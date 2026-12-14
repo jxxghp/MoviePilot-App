@@ -398,7 +398,7 @@ test('弹幕配置读取失败/不完整时不开放保存资格，重试读取�
 /** 执行编辑器生产草稿与保存方法，传输使用测试仓库。 */
 function musicEditor(repo, item, isDefaultRule) {
   const source = fs.readFileSync(path.join(root, 'harmony/features/subscribe/src/main/ets/HarmonySubscribeEditorSheet.ets'), 'utf8')
-  const methods = ['hydrateFromItem', 'buildUpdatedItem', 'handleSave'].map(name => {
+  const methods = ['hydrateFromItem', 'validInterval', 'buildUpdatedItem', 'handleSave'].map(name => {
     const start = source.search(new RegExp('^  private (?:async )?' + name + '\\(', 'm'))
     assert.ok(start >= 0)
     return source.slice(start, source.indexOf('\n  }', start) + 4)
@@ -433,6 +433,37 @@ test('音乐默认规则保存五项后重新读取，保留旧扩展字段和�
   Object.assign(reopened, { edAudioQuality: '', edAudioFormat: '', edMinBitrate: 0, edMinBitDepth: 0, edMinSampleRate: 0 })
   await reopened.handleSave()
   for (const key of ['audio_quality', 'audio_format', 'min_bitrate', 'min_bit_depth', 'min_sample_rate']) assert.equal(writes[1].value[key], null)
+})
+
+test('默认规则和单条编辑只接受整数小时，明确切回系统传 null，隐藏时保留原值', async () => {
+  const { repo, values, writes } = repository()
+  values.DefaultMovieSubscribeConfig = { search_interval: 12, sites: [7] }
+  const single = repo.parseSubscribeRecord({ id: 48, name: '合成剧集', type: '电视剧', season: 0, search_interval: 12 })
+  repo.putJson = async (segments, body) => { writes.push({ value: JSON.parse(body) }); return response(null) }
+  for (const defaults of [true, false]) {
+    const item = defaults ? await repo.fetchDefaultSubscribeConfig('电影') : single
+    for (const raw of ['', '0', '-1', '1.5', '1e2', '8761', '999999999999']) {
+      const editor = musicEditor(repo, item, defaults)
+      assert.equal(editor.edInterval, '12')
+      editor.edInterval = raw
+      const count = writes.length
+      await editor.handleSave()
+      assert.equal(writes.length, count)
+      assert.equal(editor.dismissed, false)
+    }
+    for (const raw of ['1', '7', '8760', null]) {
+      const editor = musicEditor(repo, item, defaults)
+      editor.edInterval = raw
+      await editor.handleSave()
+      assert.equal(editor.dismissed, true)
+      assert.equal(writes.at(-1).value.search_interval, raw === null ? null : Number(raw))
+    }
+    const hidden = musicEditor(repo, item, defaults)
+    Object.assign(hidden, { resourceSearchEnable: false, edInterval: '', edInclude: '测试' })
+    await hidden.handleSave()
+    assert.equal(hidden.dismissed, true)
+    assert.equal(writes.at(-1).value.search_interval, 12)
+  }
 })
 
 test('音乐单条规则拒绝业务失败和非 JSON 回执，重试成功才关闭和清缓存，清空传 null', async () => {
@@ -509,5 +540,86 @@ test('快捷订阅由服务端继承默认规则，仅打开对应 ID 的有效�
     await refused.handleToggleSubscribe()
     assert.equal(refused.isSubscribed, false)
     assert.equal(refused.showSubscribeEditorSheet, false)
+  }
+})
+
+/** 执行订阅页真实选择、详情读取与退出方法，菜单和网络使用可控制的替身。 */
+function subscriptionPage(repo) {
+  const source = fs.readFileSync(path.join(root, 'harmony/features/subscribe/src/main/ets/SubscribePages.ets'), 'utf8')
+  const methods = ['chooseDefaultRule', 'onRulePermissionChanged', 'openEditor', 'finishEditing', 'aboutToDisappear'].map(name => {
+    const start = source.search(new RegExp('^  (?:private )?(?:async )?' + name + '\\(', 'm'))
+    assert.ok(start >= 0)
+    return source.slice(start, source.indexOf('\n  }', start) + 4)
+  })
+  const exports = {}
+  vm.runInNewContext(compile('exports.Page = class { ' + methods.join('\n') + ' }'), {
+    exports, MoviePilotRepository: { shared: () => repo, allowsMediaType: () => true },
+  })
+  const page = Object.assign(new exports.Page(), { editorRequest: 0, canAdmin: true, musicEnabled: true, showEditor: false,
+    getUIContext: () => ({ getPromptAction: () => ({ showActionMenu: async options => {
+      page.choices = Array.from(options.buttons, button => button.text)
+      return { index: 2 }
+    } }) }), openFilesSheet: item => { page.files = item } })
+  return page
+}
+
+test('订阅页默认规则仅管理员可用，关闭音乐不提供音乐入口，单条从详情进入并可转到文件', async () => {
+  const { repo, values } = repository()
+  values.DefaultMusicSubscribeConfig = { min_sample_rate: 176400 }
+  const page = subscriptionPage(repo)
+  page.canAdmin = false
+  await page.chooseDefaultRule()
+  assert.equal(page.choices, undefined)
+  page.canAdmin = true
+  page.musicEnabled = false
+  await page.chooseDefaultRule()
+  assert.deepEqual(page.choices, ['电影默认订阅规则', '电视剧默认订阅规则'])
+  assert.equal(page.showEditor, false)
+  page.musicEnabled = true
+  await page.chooseDefaultRule()
+  assert.equal(page.choices[2], '音乐默认订阅规则')
+  assert.equal(page.showEditor && page.editingDefault, true)
+  assert.equal(page.editingSub.minSampleRate, 176400)
+  page.canAdmin = false
+  page.onRulePermissionChanged()
+  assert.equal(page.showEditor, false)
+  page.finishEditing()
+  repo.get = async segments => response({ id: 32, type: '音乐', name: '专辑', audio_format: 'PCM' })
+  for (const [type, id] of [['音乐', 33], ['电影', 32]]) {
+    await page.openEditor(type, id)
+    assert.equal(page.showEditor, false)
+    assert.match(page.feedbackMsg, /失败/)
+  }
+  await page.openEditor('音乐', 32)
+  assert.equal(page.showEditor, true)
+  assert.equal(page.editingDefault, false)
+  assert.equal(page.editingSub.audioFormat, 'PCM')
+  page.pendingFiles = page.editingSub
+  page.finishEditing()
+  assert.equal(page.files.id, 32)
+  assert.equal(page.pendingFiles, null)
+})
+
+test('订阅页拒绝过期响应，权限变化或读取失败时不进入可保存表单', async () => {
+  for (const reason of ['denied', 'logout', 'disabled', 'disappeared', 'failed', 'replaced']) {
+    const { repo } = repository()
+    let epoch = 2
+    repo.authLifecycleGeneration = () => epoch
+    const page = subscriptionPage(repo)
+    let resolve
+    repo.fetchDefaultSubscribeConfig = () => new Promise(done => { resolve = done })
+    const pending = page.openEditor('音乐')
+    if (reason === 'denied') { page.canAdmin = false; page.onRulePermissionChanged() }
+    if (reason === 'logout') epoch++
+    if (reason === 'disabled') page.musicEnabled = false
+    if (reason === 'disappeared') page.aboutToDisappear()
+    if (reason === 'replaced') {
+      repo.fetchDefaultSubscribeConfig = async () => ({ type: '电影', id: 0 })
+      await page.openEditor('电影')
+    }
+    resolve(reason === 'failed' ? null : { type: '音乐', id: 0 })
+    await pending
+    assert.equal(page.showEditor, reason === 'replaced', reason)
+    if (reason === 'replaced') assert.equal(page.editingSub.type, '电影')
   }
 })

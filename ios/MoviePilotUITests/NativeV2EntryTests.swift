@@ -1977,6 +1977,12 @@ final class NativeV2EntryTests: XCTestCase {
     let add = app.buttons["native-sysmod-directory-add"]
     XCTAssertTrue(add.waitForExistence(timeout: 10))
     tap(add, app: app)
+    let createDirectory = app.buttons["新增目录"]
+    XCTAssertTrue(createDirectory.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["新增存储"].exists)
+    // 菜单已在前台，滚动底层目录页会关闭菜单。
+    XCTAssertTrue(createDirectory.isHittable)
+    createDirectory.tap()
     let name = app.textFields["例如：电影主目录"]
     XCTAssertTrue(name.waitForExistence(timeout: 8))
     tap(name, app: app)
@@ -2329,6 +2335,13 @@ final class NativeV2EntryTests: XCTestCase {
     tap(tabButton("搜索", app: app), app: app)
     XCTAssertTrue(app.textFields["native-media-search-query"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["native-media-search-kind-music"].exists)
+
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    tap(app.buttons["native-subscriptions-default-rules"], app: app)
+    XCTAssertTrue(app.buttons["电影默认订阅规则"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.buttons["音乐默认订阅规则"].exists)
+    app.buttons["电影默认订阅规则"].tap()
+    tap(app.buttons["native-subscribe-editor-cancel"], app: app)
 
     openSettingsHub(app: app)
     let subscribeSettings = app.buttons["native-settings-subscribe-search"]
@@ -4516,6 +4529,122 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(snapshot.values["MusicRssSites"] as? [Int], [3])
   }
 
+  /// 管理员从订阅页打开默认规则，取消草稿后编辑单条，重开验证两条路径相互独立。
+  func testNativeSubscriptionRuleShortcutAndMusicEdit() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "music-subscription")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    let rules = app.buttons["native-subscriptions-default-rules"]
+    let format = app.buttons["native-subscribe-editor-audio-format"]
+    let save = app.buttons["native-subscribe-editor-save"]
+    let cancel = app.buttons["native-subscribe-editor-cancel"]
+
+    /// 走顶栏原生菜单，确认三种规则均可选。
+    func openDefaults() {
+      tap(rules, app: app)
+      let music = app.buttons["音乐默认订阅规则"]
+      XCTAssertTrue(music.waitForExistence(timeout: 6))
+      XCTAssertTrue(app.buttons["电影默认订阅规则"].exists)
+      XCTAssertTrue(app.buttons["电视剧默认订阅规则"].exists)
+      music.tap()
+      XCTAssertTrue(format.waitForExistence(timeout: 10))
+      XCTAssertTrue(format.label.contains("CUSTOM"), format.label)
+    }
+
+    /// 从订阅卡片的长按菜单重新读取单条订阅。
+    func openAlbum() {
+      let card = app.descendants(matching: .any)["native-subscribe-card-703"].firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 10))
+      card.press(forDuration: 1.0)
+      tap(app.buttons["编辑订阅规则"], app: app)
+      XCTAssertTrue(format.waitForExistence(timeout: 10))
+      XCTAssertFalse(app.buttons["native-subscribe-editor-search-imdb"].exists)
+    }
+
+    openDefaults()
+    tap(format, app: app)
+    tap(app.buttons["APE"], app: app)
+    XCTAssertTrue(save.isEnabled)
+    tap(cancel, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openAlbum()
+    XCTAssertTrue(format.label.contains("WMA"), format.label)
+    tap(format, app: app)
+    tap(app.buttons["PCM"], app: app)
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openAlbum()
+    XCTAssertTrue(format.label.contains("PCM"), format.label)
+    XCTAssertFalse(save.isEnabled)
+    capture("音乐单条订阅重开")
+    tap(cancel, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openDefaults()
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["PUT api/v1/subscribe/"], 1)
+    let snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+  }
+
+  /// 在同一张订阅卡片上验证周期输入、明确清空、再次读取和默认规则隔离。
+  func testNativeSubscriptionSearchInterval() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "music-subscription")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    let mode = app.buttons["native-subscribe-editor-interval-mode"]
+    let field = app.textFields["native-subscribe-editor-interval-hours"]
+    let save = app.buttons["native-subscribe-editor-save"]
+
+    /// 从卡片长按进入，检查重新读回的实际表单。
+    func openAlbum() {
+      let card = app.descendants(matching: .any)["native-subscribe-card-703"].firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 10))
+      card.press(forDuration: 1.0)
+      tap(app.buttons["编辑订阅规则"], app: app)
+      XCTAssertTrue(mode.waitForExistence(timeout: 10))
+      reveal(mode, app: app)
+    }
+
+    openAlbum()
+    XCTAssertFalse(field.exists)
+    mode.tap()
+    app.buttons["自定义小时数…"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "24")
+    for raw in ["", "0", "8761", "1.5", "-1", "1", "8760", "7"] {
+      replacePlainText(field, with: raw, app: app)
+      XCTAssertEqual(save.isEnabled, ["1", "8760", "7"].contains(raw), raw)
+    }
+    capture("订阅搜索间隔七小时")
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openAlbum()
+    XCTAssertEqual(field.value as? String, "7")
+    mode.tap()
+    app.buttons["跟随系统设置"].firstMatch.tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openAlbum()
+    XCTAssertFalse(field.exists)
+    XCTAssertFalse(save.isEnabled)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["PUT api/v1/subscribe/"], 2)
+    let snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+  }
+
+  /// 普通订阅成员保留列表和单条操作，不展示全局配置入口。
+  func testNativeSubscriptionRulesHiddenForMembers() async throws {
+    let app = try await signInToNativeBusiness("b")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    XCTAssertTrue(app.scrollViews["native-subscriptions-scroll"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-subscriptions-default-rules"].exists)
+  }
+
   /// 从设置编辑五项音频门槛，确认失败保留草稿、重新打开和显式清空均不覆盖其它配置。
   func testNativeMusicDefaultRuleRoundTrip() async throws {
     continueAfterFailure = false
@@ -4587,7 +4716,9 @@ final class NativeV2EntryTests: XCTestCase {
     snapshot = try await settingsWriteSnapshot()
     XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, [key, key])
     let cleared = try XCTUnwrap(snapshot.values[key] as? [String: Any])
-    for field in ["audio_quality", "audio_format", "min_bitrate", "min_bit_depth", "min_sample_rate"] {
+    for field in [
+      "audio_quality", "audio_format", "min_bitrate", "min_bit_depth", "min_sample_rate",
+    ] {
       XCTAssertTrue(cleared[field] is NSNull, field)
     }
     XCTAssertEqual(cleared["sites"] as? [Int], [3])

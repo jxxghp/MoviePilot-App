@@ -124,6 +124,8 @@ export struct HarmonySubscribeEditorSheet {
 
   @Prop item: MpSubscribeItem;
   @Prop isDefaultRule: boolean = false;
+  @Prop enableFiles: boolean = false;
+  onOpenFiles: (target: MpSubscribeItem) => void = () => {};
   onDismiss: () => void = () => {};
   onSaved: (updated: MpSubscribeItem, message: string) => void = () => {};
   onDeleted: (deleted: MpSubscribeItem) => void = () => {};
@@ -153,7 +155,7 @@ export struct HarmonySubscribeEditorSheet {
   @State private edMediaCategory: string = '';
   @State private edCustomWords: string = '';
   @State private edSearchImdb: boolean = false;
-  @State private edInterval: number = 0;
+  @State private edInterval: string | null = null;
   @State private allSites: MpSiteItem[] = [];
   @State private allDownloaders: MpServiceConfig[] = [];
   @State private allRuleGroups: MpFilterRuleGroup[] = [];
@@ -167,7 +169,9 @@ export struct HarmonySubscribeEditorSheet {
   aboutToAppear(): void {
     if (!MoviePilotRepository.allowsMediaType(this.item.type)) { this.onDismiss(); return; }
     this.hydrateFromItem();
-    this.loadAuxiliaryOptions();
+    this.loadAuxiliaryOptions().catch(() => {
+      this.errorTip = '部分可选项读取失败，保留原有选择';
+    });
   }
 
   /** 撤销已经打开的音乐编辑器，原订阅与草稿不写回服务器。 */
@@ -203,7 +207,7 @@ export struct HarmonySubscribeEditorSheet {
     this.edMediaCategory = sub.mediaCategory ?? '';
     this.edCustomWords = sub.customWords ?? '';
     this.edSearchImdb = Boolean(sub.searchImdbid);
-    this.edInterval = sub.interval ?? 0;
+    this.edInterval = (sub.interval ?? 0) > 0 ? String(sub.interval) : null;
   }
 
   /** 编辑音乐订阅和默认规则时只读取音乐订阅范围。 */
@@ -235,6 +239,13 @@ export struct HarmonySubscribeEditorSheet {
     } else {
       this.edFilterGroups = [...this.edFilterGroups, name];
     }
+  }
+
+  /** 仅关闭自定义时跟随系统，空输入和超界值不能触发保存。 */
+  private validInterval(): boolean {
+    if (!this.resourceSearchEnable || this.edInterval === null) { return true; }
+    const hours = Number(this.edInterval);
+    return /^[0-9]+$/.test(this.edInterval) && hours >= 1 && hours <= 8760;
   }
 
   /** 从草稿构造单条订阅与默认规则共用的保存数据。 */
@@ -285,7 +296,7 @@ export struct HarmonySubscribeEditorSheet {
       customWords: this.edCustomWords.trim(),
       searchImdbid: this.resourceSearchEnable ? this.edSearchImdb : Boolean(this.item.searchImdbid),
       showEditDialog: this.edShowEditDialog,
-      interval: this.resourceSearchEnable ? this.edInterval : (this.item.interval ?? 0),
+      interval: this.resourceSearchEnable ? Number(this.edInterval ?? 0) : (this.item.interval ?? 0),
       date: this.item.date,
       rawJson: this.item.rawJson
     };
@@ -293,7 +304,7 @@ export struct HarmonySubscribeEditorSheet {
 
   /** 仅在服务端确认成功后关闭，失败可继续修改原草稿。 */
   private async handleSave(): Promise<void> {
-    if (this.isSaving || this.deletingSubscribe) { return; }
+    if (this.isSaving || this.deletingSubscribe || !this.validInterval()) { return; }
     this.isSaving = true;
     this.errorTip = '';
     const updated = this.buildUpdatedItem();
@@ -379,7 +390,7 @@ export struct HarmonySubscribeEditorSheet {
         title: this.isDefaultRule ? `默认订阅规则 · ${this.item.type}` : `编辑订阅 · ${this.item.name}`,
         cancelText: '取消',
         actionText: this.isSaving ? '保存中' : '保存',
-        actionEnabled: !this.isSaving && !this.deletingSubscribe,
+        actionEnabled: !this.isSaving && !this.deletingSubscribe && this.validInterval(),
         onCancel: () => { if (!this.isSaving && !this.deletingSubscribe) { this.onDismiss(); } },
         onAction: () => { this.handleSave(); }
       })
@@ -393,6 +404,35 @@ export struct HarmonySubscribeEditorSheet {
 
       Scroll() {
         Column({ space: 14 }) {
+          if (this.enableFiles && !this.isDefaultRule && this.item.id > 0) {
+            Column() {
+              CinematicPanel({ panelPadding: 13, cornerRadius: 16, interactive: true }) {
+                Row({ space: 10 }) {
+                  SymbolGlyph($r('sys.symbol.folder'))
+                    .fontSize(17)
+                    .fontColor([this.accentHex])
+                  Column({ space: 2 }) {
+                    Text('查看订阅文件详情')
+                      .fontSize(14.5)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(mpPrimaryText(this.isDark))
+                    Text('查看各集已下载种子文件、媒体库入库路径与一键播放')
+                      .fontSize(11.5)
+                      .fontColor(mpSecondaryText(this.isDark))
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .layoutWeight(1)
+                  SymbolGlyph($r('sys.symbol.chevron_forward'))
+                    .fontSize(14)
+                    .fontColor([mpSecondaryText(this.isDark)])
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+            .enabled(!this.isSaving && !this.deletingSubscribe)
+            .onClick(() => { this.onOpenFiles(this.item); })
+          }
           if (!this.isDefaultRule && (this.resourceSearchEnable || this.item.type === '电视剧')) {
             HarmonyFormSectionHeader({
               title: this.item.type === '电视剧'
@@ -616,21 +656,25 @@ export struct HarmonySubscribeEditorSheet {
               }
               if (this.resourceSearchEnable) {
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
-                Row({ space: 8 }) {
-                  Text('搜索间隔').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Text(this.edInterval <= 0 ? '跟随系统' : `${this.edInterval} 小时`)
-                    .fontSize(13).fontColor(mpSecondaryText(this.isDark))
-                  Button('−')
-                    .height(30).width(34).borderRadius(15)
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .onClick(() => { this.edInterval = Math.max(0, this.edInterval - 1); })
-                  Button('+')
-                    .height(30).width(34).borderRadius(15)
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .onClick(() => { this.edInterval = Math.min(8760, this.edInterval + 1); })
-                }.width('100%')
+                HarmonyFormToggleRow({
+                  label: '自定义搜索间隔',
+                  subtitle: this.edInterval === null ? '跟随系统' : '',
+                  checked: this.edInterval !== null,
+                  enabledToggle: !this.isSaving,
+                  onChange: (enabled: boolean) => { this.edInterval = enabled ? (this.edInterval ?? '24') : null; }
+                })
+                if (this.edInterval !== null) {
+                  HarmonyFormDivider()
+                  HarmonyFormInputRow({
+                    label: '搜索间隔（小时）',
+                    value: this.edInterval ?? '',
+                    placeholder: '1–8760',
+                    inputType: InputType.Number,
+                    enabledInput: !this.isSaving,
+                    errorText: this.validInterval() ? '' : '请输入 1–8760 的整数小时',
+                    onChange: (v: string) => { this.edInterval = v; }
+                  })
+                }
               }
             }
           }

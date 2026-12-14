@@ -38,11 +38,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -55,7 +55,6 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
@@ -109,6 +108,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -129,6 +129,7 @@ import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeCardListSkeleton
 import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormToggleRow
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
@@ -243,15 +244,36 @@ fun SubscriptionsScreen(
         directory = directory,
         resolveImage = { repository.resolveImageUrl(it, maxWidth = 96) },
     )
-    var editingItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    val canAdmin = avatarSession?.permissions?.admin == true
+    val editor = remember(avatarScope, canAdmin, musicFeatureEnabled) {
+        val initialMusicEnabled = musicFeatureEnabled
+        SubscriptionRuleEditor(canAdmin, initialMusicEnabled) {
+            val latest = repository.session.value as? SessionState.Authenticated
+            latest != null && latest.permissions.admin == canAdmin &&
+                repository.musicEnabled.value == initialMusicEnabled && currentAvatarScope === avatarScope &&
+                avatarScope.matches(repository, latest.serverUrl, latest.token, latest.identity)
+        }
+    }
+
+    /** 快捷入口和卡片长按均等待服务端详情，读取失败时不挂载空表单。 */
+    fun openRules(type: String, id: Int? = null) {
+        if (!repository.allowsMediaType(type)) return
+        scope.launch {
+            val opened = editor.open(type, id) {
+                if (id == null) repository.fetchDefaultSubscribeConfig(type).getOrNull()
+                else repository.fetchSubscriptionDetail(id)
+            }
+            if (!opened) editor.error?.let { snackbar?.showSnackbar(it) }
+        }
+    }
+
     var viewingFilesItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
-    var actionSheetSub by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var actionSheetSub by remember(avatarScope) { mutableStateOf<SubscribeItemDto?>(null) }
     var searchingSubId by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(musicFeatureEnabled) {
         if (!musicFeatureEnabled) {
             if (selectedCategory == "music") selectedCategory = "all"
-            if (editingItem?.type == "音乐") editingItem = null
             if (viewingFilesItem?.type == "音乐") viewingFilesItem = null
             if (actionSheetSub?.type == "音乐") actionSheetSub = null
         }
@@ -291,6 +313,7 @@ fun SubscriptionsScreen(
 
     // 唯一目录读取入口：owner 更新只向同一协程送入快照，不取消/重启在途读取；头像水合不触发重读。
     LaunchedEffect(avatarScope) {
+        /** 仅允许同一登录实例接收头像目录。 */
         fun isCurrentAvatarScope(): Boolean {
             val latest = repository.session.value as? SessionState.Authenticated
             return currentAvatarScope === avatarScope && avatarScope.matches(
@@ -318,6 +341,7 @@ fun SubscriptionsScreen(
         if (foregroundRevision > 0) autoReloadIfNeeded()
     }
 
+    /** 同一时刻仅触发一次订阅搜索。 */
     fun triggerSubSearch(sub: SubscribeItemDto) {
         if (!repository.resourceSearchEnabled.value) return
         if (searchingSubId != null) return
@@ -337,6 +361,7 @@ fun SubscriptionsScreen(
         }
     }
 
+    /** 切换暂停状态并保留撤销操作。 */
     fun toggleSubWithUndo(sub: SubscribeItemDto) {
         val prevState = sub.state
         val nextState = if (prevState == "S") "R" else "S"
@@ -372,6 +397,27 @@ fun SubscriptionsScreen(
             )
         },
         actions = {
+            if (editor.defaultTypes.isNotEmpty()) {
+                var expanded by remember(editor) { mutableStateOf(false) }
+                Box {
+                    ExpressiveHeaderActionButton(
+                        icon = Icons.Rounded.FilterList,
+                        contentDescription = "默认订阅规则",
+                        onClick = { expanded = true },
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        editor.defaultTypes.forEach { type ->
+                            DropdownMenuItem(
+                                text = { Text("${type}默认订阅规则") },
+                                onClick = {
+                                    expanded = false
+                                    openRules(type)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.History,
                 contentDescription = "订阅历史",
@@ -754,7 +800,7 @@ fun SubscriptionsScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     actionSheetSub = null
-                                    editingItem = target
+                                    openRules(target.type, target.id)
                                 }
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -811,33 +857,35 @@ fun SubscriptionsScreen(
     }
 
     // 分组订阅编辑玻璃弹窗
-    editingItem?.let { current ->
+    editor.draft?.let { current ->
         SubscribeEditorSheet(
             item = current,
             repository = repository,
-            onDismiss = { editingItem = null },
+            isDefaultRule = current.id == 0,
+            isSaving = editor.saving,
+            saveError = editor.error,
+            onDismiss = editor::dismiss,
             onOpenFiles = if (current.id > 0) {
                 {
-                    editingItem = null
+                    editor.dismiss()
                     viewingFilesItem = current
                 }
-            } else {
-                null
-            },
-            onDelete = {
-                editingItem = null
-                confirmDeleteItem = current
-            },
+            } else null,
+            onDelete = if (current.id > 0) {
+                {
+                    editor.dismiss()
+                    confirmDeleteItem = current
+                }
+            } else null,
             onSave = { updated ->
                 scope.launch {
-                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
-                    if (ok) {
-                        items = items.map { if (it.id == current.id) updated else it }
-                        editingItem = null
-                        snackbar?.showSnackbar("已保存「${updated.name}」订阅配置")
-                    } else {
-                        snackbar?.showSnackbar(msg)
-                    }
+                    val message = editor.save(
+                        updated,
+                        saveDefault = repository::saveDefaultSubscribeConfig,
+                        saveItem = { repository.createOrUpdateSubscriptionWithMessage(it, isUpdate = true) },
+                    ) ?: return@launch
+                    if (current.id > 0) items = items.map { if (it.id == current.id) updated else it }
+                    snackbar?.showSnackbar(message)
                 }
             },
         )
@@ -904,6 +952,7 @@ fun SubscribeEditorSheet(
     onDelete: (() -> Unit)? = null,
     isDefaultRule: Boolean = false,
     isSaving: Boolean = false,
+    saveError: String? = null,
     onSave: (SubscribeItemDto) -> Unit,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
@@ -938,7 +987,8 @@ fun SubscribeEditorSheet(
     var showGroupsPicker by remember { mutableStateOf(false) }
     var searchImdbId by remember(item) { mutableStateOf(item.searchImdbId) }
     var showEditDialog by remember(item) { mutableStateOf(item.showEditDialog) }
-    var intervalHours by remember(item) { mutableIntStateOf(item.searchInterval ?: 0) }
+    var interval by remember(item) { mutableStateOf(SubscriptionInterval(item.searchInterval?.toString())) }
+    val canSave = !isSaving && (!resourceSearchEnabled || interval.valid)
 
     var keyword by remember(item) { mutableStateOf(item.keyword) }
     var includeWord by remember(item) { mutableStateOf(item.include) }
@@ -952,7 +1002,7 @@ fun SubscribeEditorSheet(
     var allDownloaders by remember { mutableStateOf<List<com.moviepilot.rustbridge.ServiceConfigDto>>(emptyList()) }
     var isLoadingOptions by remember { mutableStateOf(true) }
 
-    LaunchedEffect(resourceSearchEnabled) {
+    LaunchedEffect(resourceSearchEnabled, item.type) {
         if (!resourceSearchEnabled) {
             showSitesPicker = false
         }
@@ -997,7 +1047,7 @@ fun SubscribeEditorSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                NativeAdaptivePill("取消", selected = false, onClick = onDismiss)
+                NativeAdaptivePill("取消", selected = false, enabled = !isSaving, onClick = onDismiss)
                 Text(
                     text = if (isDefaultRule) {
                         "默认订阅规则 · ${item.type}"
@@ -1014,9 +1064,10 @@ fun SubscribeEditorSheet(
                 )
                 NativeAdaptivePill(
                     title = if (isSaving) "保存中…" else if (isDefaultRule || item.id > 0) "保存" else "确认添加",
-                    selected = true,
+                    selected = canSave,
+                    enabled = canSave,
                     onClick = {
-                        if (!isSaving) onSave(
+                        if (canSave) onSave(
                             item.copy(
                                 season = seasonText.trim().toIntOrNull(),
                                 totalEpisode = totalEpText.trim().toIntOrNull() ?: 0,
@@ -1042,7 +1093,7 @@ fun SubscribeEditorSheet(
                                 filterGroups = selectedFilterGroups.toList(),
                                 searchImdbId = searchImdbId,
                                 showEditDialog = showEditDialog,
-                                searchInterval = intervalHours.takeIf { it > 0 },
+                                searchInterval = if (resourceSearchEnabled) interval.hours else item.searchInterval,
                                 keyword = keyword,
                                 include = includeWord,
                                 exclude = excludeWord,
@@ -1062,11 +1113,14 @@ fun SubscribeEditorSheet(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
 
+            if (!saveError.isNullOrBlank()) {
+                Text(saveError, color = colors.danger, fontSize = 14.sp)
+            }
             if (!isDefaultRule && onOpenFiles != null) {
                 CinematicPanel(
                     padding = 14.dp,
                     showsShadow = false,
-                    modifier = Modifier.clickable(onClick = onOpenFiles),
+                    modifier = Modifier.clickable(enabled = !isSaving, onClick = onOpenFiles),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1344,30 +1398,24 @@ fun SubscribeEditorSheet(
                     }
                     if (resourceSearchEnabled) {
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("搜索间隔", color = colors.textPrimary, fontSize = 15.sp)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(if (intervalHours <= 0) "默认" else "${intervalHours}h", color = colors.textSecondary, fontSize = 14.sp)
-                                Row(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(colors.chipFill)
-                                        .border(0.6.dp, colors.chipBorder, CircleShape),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    IconButton(onClick = { if (intervalHours > 0) intervalHours-- }, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Rounded.Remove, contentDescription = "减少", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                                    }
-                                    Box(Modifier.width(0.8.dp).height(16.dp).background(colors.divider))
-                                    IconButton(onClick = { intervalHours++ }, enabled = intervalHours < 8760, modifier = Modifier.size(34.dp)) {
-                                        Icon(Icons.Rounded.Add, contentDescription = "增加", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
+                        NativeFormToggleRow(
+                            label = "自定义搜索间隔",
+                            subtitle = if (interval.text == null) "跟随系统" else null,
+                            checked = interval.text != null,
+                            enabled = !isSaving,
+                            onCheckedChange = { interval = interval.custom(it) },
+                        )
+                        interval.text?.let { text ->
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            NativeFormInputRow(
+                                label = "搜索间隔（小时）",
+                                value = text,
+                                placeholder = "1–8760",
+                                errorText = if (interval.valid) null else "请输入 1–8760 的整数小时",
+                                enabled = !isSaving,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                onValueChange = { interval = SubscriptionInterval(it) },
+                            )
                         }
                     }
                 }
@@ -1394,6 +1442,7 @@ fun SubscribeEditorSheet(
             if (!isDefaultRule && onDelete != null) {
                 Button(
                     onClick = onDelete,
+                    enabled = !isSaving,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = colors.danger.copy(alpha = 0.16f),
                         contentColor = colors.danger,

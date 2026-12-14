@@ -401,7 +401,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected",
                     "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
-                    "music-disabled-refreshed",
+                    "music-disabled-refreshed", "music-subscription",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-resume", "agent-callback-claimed",
@@ -478,6 +478,12 @@ class NativeHandler(BaseHTTPRequestHandler):
                             "completed_episode": 9, "best_version": 0,
                         },
                     ]
+                    if mode == "music-subscription":
+                        profile["sub_items"] = [{
+                            "id": 703, "name": "合成专辑", "year": "2026", "type": "音乐",
+                            "media_source": "musicbrainz", "media_id": "album-703", "state": "R",
+                            "music_type": "album", "audio_format": "WMA", "min_sample_rate": 88200,
+                        }]
                     profile["downloads"] = [
                         {
                             "downloader": "Qbittorrent", "hash": "abc123def456",
@@ -697,7 +703,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             if endpoint == "api/v1/download/add":
                 self.download_add_endpoint(name, body)
                 return
-            if endpoint in {"api/v1/storage/list", "api/v1/storage/mkdir", "api/v1/storage/delete"}:
+            if endpoint in {"api/v1/storage/manage", "api/v1/storage/list", "api/v1/storage/mkdir", "api/v1/storage/delete"}:
                 self.storage_endpoint(name, endpoint, body)
                 return
             if re.fullmatch(r"api/v1/workflow/[0-9]+/(?:run|start|pause|reset)", endpoint):
@@ -889,6 +895,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/transfer/queue",
             "api/v1/widget/context",
             "api/v1/message/web",
+            "api/v1/storage/catalog",
             "api/v1/storage/options",
             "api/v1/system/env",
             "api/v1/subscribe/calendar",
@@ -1159,6 +1166,11 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "owner": "0123456789abcdef0123456789abcdef",
                 "availableContents": ["overview", "downloads", "imports", "subscriptions"],
             }
+        elif endpoint == "api/v1/storage/catalog":
+            value = [
+                {"type": "local", "name": "本地", "icon": "mdi-harddisk", "remote": False},
+                {"type": "smb", "name": "SMB", "icon": "mdi-folder-network", "remote": True},
+            ]
         elif endpoint == "api/v1/storage/options":
             value = self.storage_options(mode)
         elif endpoint == "api/v1/workflow":
@@ -1607,6 +1619,15 @@ class NativeHandler(BaseHTTPRequestHandler):
             payload = json.loads(body)
         except (ValueError, TypeError):
             self.reply(422, {"success": False})
+            return
+        if endpoint == "api/v1/storage/manage":
+            # 仅本地实例已配置。其它目标或非容量操作仍视为未预期的请求。
+            if name != "a" or payload != {"target": "local", "action": "usage", "params": {}}:
+                with self.server.lock:
+                    self.server.unexpected["POST storage/manage unexpected operation"] += 1
+                self.reply(422, {"success": False})
+                return
+            self.reply(200, {"success": True, "data": {"total": 1073741824, "available": 268435456}})
             return
         if mode == "storage-instances":
             self.storage_instance_endpoint(name, endpoint, payload)

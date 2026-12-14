@@ -167,9 +167,9 @@ struct NativeSubscribeEditorSheet: View {
     return lower == "音乐" || lower == "music"
   }
 
+  /// 自定义输入未完成时保留原文，不将空串、符号或小数误解为跟随系统。
   private var isSearchIntervalValid: Bool {
-    guard let hours = draft.searchInterval else { return true }
-    return (1...8760).contains(hours)
+    draft.intervalText == nil || draft.searchInterval != nil
   }
 
   private var hasChanges: Bool {
@@ -311,6 +311,9 @@ struct NativeSubscribeEditorSheet: View {
       }
     }
     .nativeGlassSheet()
+    .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
+      if !enabled, let loaded { draft.intervalText = loaded.intervalText }
+    }
     .onChange(of: policyStore.isMusicEnabled) { enabled in
       if !enabled && isMusicSubscribe { dismiss() }
     }
@@ -517,7 +520,7 @@ struct NativeSubscribeEditorSheet: View {
         Button {
           draft.searchInterval = nil
         } label: {
-          if draft.searchInterval == nil {
+          if draft.intervalText == nil {
             Label("跟随系统设置", systemImage: "checkmark")
           } else {
             Text("跟随系统设置")
@@ -535,7 +538,7 @@ struct NativeSubscribeEditorSheet: View {
             }
           }
         }
-        if draft.searchInterval == nil {
+        if draft.intervalText == nil {
           Button("自定义小时数…") {
             draft.searchInterval = 24
           }
@@ -543,12 +546,13 @@ struct NativeSubscribeEditorSheet: View {
       } label: {
         menuRowLabel(
           "搜索间隔",
-          value: draft.searchInterval.map { "自定义 · \($0) 小时" } ?? "跟随系统"
+          value: draft.intervalText == nil ? "跟随系统" : "自定义"
         )
       }
       .buttonStyle(.plain)
+      .accessibilityIdentifier("native-subscribe-editor-interval-mode")
 
-      if draft.searchInterval != nil {
+      if draft.intervalText != nil {
         CinematicFormDivider()
         HStack(spacing: 8) {
           VStack(alignment: .leading, spacing: 2) {
@@ -563,15 +567,13 @@ struct NativeSubscribeEditorSheet: View {
           TextField(
             "1–8760",
             text: Binding(
-              get: { draft.searchInterval.map(String.init) ?? "" },
-              set: { raw in
-                let digits = raw.filter(\.isNumber)
-                draft.searchInterval = Int(digits) ?? 0
-              }
+              get: { draft.intervalText ?? "" },
+              set: { draft.intervalText = $0 }
             )
           )
           .textFieldStyle(.plain)
           .keyboardType(.numberPad)
+          .accessibilityIdentifier("native-subscribe-editor-interval-hours")
           .font(.subheadline.monospacedDigit())
           .foregroundStyle(isSearchIntervalValid ? .primary : NativeTheme.danger)
           .multilineTextAlignment(.trailing)
@@ -1265,6 +1267,9 @@ struct NativeSubscribeEditorSheet: View {
         let detail = try await session.request(
           detailEndpoint, as: NativeSubscribeDetailRaw.self, requiring: .init(category: .subscribe)
         ).value
+        guard detail.id == subID, let type = detail.type, !type.isEmpty else {
+          throw APIError.invalidResponse
+        }
         snapshot = NativeSubscribeDetailDraft(raw: detail).normalizedFilterOptions()
       case .create(let seed):
         let key = Self.defaultConfigSettingKey(for: seed.mediaType)
@@ -1404,7 +1409,7 @@ struct NativeSubscribeEditorSheet: View {
           method: .post,
           body: body
         )
-        try await session.perform(endpoint)
+        try await session.perform(endpoint, requiring: .init(category: .admin))
       }
       try Task.checkCancellation()
       loaded = draft
@@ -1664,6 +1669,7 @@ private struct NativeSubEpisodeGroupOption: Decodable, Sendable, Identifiable {
 
 /// 单条详情与默认规则共用的服务端订阅字段。
 private struct NativeSubscribeDetailRaw: Decodable, Sendable {
+  let id: Int?
   let type: String?
   let mediaSource: String?
   let mediaID: String?
@@ -1694,9 +1700,9 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   let minBitDepth: Int?
   let minSampleRate: Int?
 
-  /// 映射剧集分组接口字段及其兼容命名。
+  /// 映射单条订阅与默认规则的服务端字段。
   private enum CodingKeys: String, CodingKey {
-    case type, quality, resolution, effect, sites, keyword, include, exclude, season, downloader
+    case id, type, quality, resolution, effect, sites, keyword, include, exclude, season, downloader
     case mediaSource = "media_source"
     case mediaID = "media_id"
     case bestVersion = "best_version"
@@ -1721,6 +1727,7 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   /// 兼容历史标志位与不同来源的媒体编号。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try? c.decode(Int.self, forKey: .id)
     type = try? c.decode(String.self, forKey: .type)
     mediaSource = try? c.decode(String.self, forKey: .mediaSource)
     if let strMid = try? c.decode(String.self, forKey: .mediaID) {
@@ -1789,7 +1796,18 @@ private struct NativeSubscribeDetailDraft: Equatable {
   var bestVersionFull = false
   var searchImdbID = false
   var showEditDialog = false
-  var searchInterval: Int? = nil
+  var intervalText: String?
+
+  /// 只接受由十进制数字组成的有效小时数，明确关闭自定义时才清空草稿。
+  var searchInterval: Int? {
+    get {
+      guard let intervalText, intervalText.utf8.allSatisfy({ (48...57).contains($0) }),
+        let hours = Int(intervalText), (1...8760).contains(hours)
+      else { return nil }
+      return hours
+    }
+    set { intervalText = newValue.map(String.init) }
+  }
   var sites: Set<Int> = []
   var filterGroups: Set<String> = []
   var keyword = ""
@@ -1824,11 +1842,7 @@ private struct NativeSubscribeDetailDraft: Equatable {
     bestVersionFull = bestVersion && (raw.bestVersionFull ?? false)
     searchImdbID = (raw.searchImdbID ?? 0) == 1
     showEditDialog = raw.showEditDialog ?? false
-    if let interval = raw.searchInterval, interval > 0 {
-      searchInterval = interval
-    } else {
-      searchInterval = nil
-    }
+    intervalText = raw.searchInterval.map(String.init)
     sites = Set(raw.sites ?? [])
     filterGroups = Set(raw.filterGroups ?? [])
     keyword = raw.keyword ?? ""
@@ -1953,7 +1967,7 @@ private struct NativeSubscribeDetailDraft: Equatable {
       "downloader": downloader.trimmingCharacters(in: .whitespacesAndNewlines),
       "save_path": savePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ? NSNull() : savePath.trimmingCharacters(in: .whitespacesAndNewlines),
-      "search_interval": (searchInterval ?? 0) > 0 ? searchInterval! : NSNull(),
+      "search_interval": searchInterval ?? NSNull(),
       "include": include.trimmingCharacters(in: .whitespacesAndNewlines),
       "exclude": exclude.trimmingCharacters(in: .whitespacesAndNewlines),
     ]

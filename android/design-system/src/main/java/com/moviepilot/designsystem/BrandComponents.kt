@@ -446,6 +446,7 @@ fun NativeAdaptivePill(
     tint: Color? = null,
     leadingContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
     val scheme = MaterialTheme.colorScheme
@@ -470,7 +471,7 @@ fun NativeAdaptivePill(
             .clip(CircleShape)
             .background(bgColor, CircleShape)
             .border(0.8.dp, borderColor, CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
