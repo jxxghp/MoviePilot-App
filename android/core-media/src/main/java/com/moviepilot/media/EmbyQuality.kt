@@ -3,6 +3,16 @@ package com.moviepilot.media
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 
+/** 只接受同一服务器、同一影片版本的新直连会话。 */
+internal fun freshEmbyRoute(previous: String, candidate: String): Boolean {
+    val old = previous.toHttpUrlOrNull() ?: return false
+    val next = candidate.toHttpUrlOrNull() ?: return false
+    return old.newBuilder().query(null).fragment(null).build() == next.newBuilder().query(null).fragment(null).build() &&
+        old.queryParameter("MediaSourceId") == next.queryParameter("MediaSourceId") &&
+        old.queryParameter("PlaySessionId") != next.queryParameter("PlaySessionId") &&
+        embyQualityUrl(candidate, EmbyQuality.HD, "") != null
+}
+
 /** 从当前转码地址提取精确的停止目标，禁止对缺少会话标识的设备发起清理。 */
 internal fun stopEmbyEncodingRequest(activeUrl: String): Request? {
     val source = activeUrl.toHttpUrlOrNull() ?: return null

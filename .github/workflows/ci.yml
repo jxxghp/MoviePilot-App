@@ -154,11 +154,14 @@ jobs:
         run: rustup target add aarch64-linux-android
       - name: Run Android unit tests and verify Release APK gate
         run: bash tools/android/build-android.sh artifacts
+      - name: Name Emby test APK
+        if: github.ref == 'refs/heads/feat/android-emby-quality'
+        run: mv artifacts/*.apk artifacts/MoviePilot-Emby-Test4-arm64.apk
       - name: Upload Emby test APK
         if: github.ref == 'refs/heads/feat/android-emby-quality'
         uses: actions/upload-artifact@v4
         with:
-          name: MoviePilot-Emby-arm64
+          name: MoviePilot-Emby-Test4-arm64
           path: artifacts/*.apk
           if-no-files-found: error
       # 只保留共享传输测试报告，便于定位真实 Call 的取消异常，不上传构建目录。

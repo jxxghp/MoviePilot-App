@@ -6,6 +6,20 @@ import org.junit.Test
 
 /** 校验反代路径、版本选择和 HLS 会话关联。 */
 class EmbyQualityTest {
+    /** 新档位必须使用新会话，拒绝跨源、跨影片和跨版本的替换。 */
+    @Test fun rotateSessionForNextQuality() {
+        val next = url.replace("=session", "=next")
+        assertTrue(freshEmbyRoute(url, next))
+        assertFalse(freshEmbyRoute(url, url))
+        assertFalse(freshEmbyRoute(url, next.replace("8443", "8444")))
+        assertFalse(freshEmbyRoute(url, next.replace("/23/", "/24/")))
+        assertFalse(freshEmbyRoute(url, next.replace("a%2Bb", "other")))
+        val old = embyQualityUrl(url, EmbyQuality.FULL_HD, "device")!!
+        val hd = embyQualityUrl(next, EmbyQuality.HD, "device")!!.toHttpUrl()
+        assertEquals("session", stopEmbyEncodingRequest(old)!!.url.queryParameter("PlaySessionId"))
+        assertEquals("next", hd.queryParameter("PlaySessionId"))
+        assertEquals("4000000", hd.queryParameter("VideoBitrate"))
+    }
     private val url = "https://example.org:8443/media/emby/Videos/23/stream?static=true&MediaSourceId=a%2Bb&PlaySessionId=session"
 
     /** 切换档位沿用直连会话，并关闭自动复制视频流。 */

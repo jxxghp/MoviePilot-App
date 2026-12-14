@@ -934,6 +934,10 @@ private class PlayerSessionState(
     var decodedSize by mutableStateOf("")
     var qualityError by mutableStateOf("")
     var qualitySwitchJob: Job? = null
+    var directUrl = request.url
+    var directHeaders = request.streamHeaders
+    var encodingUsed = false
+    var refreshedTracker: PlaybackSyncSessionTracker? = null
     val supportsEmbyQuality = request.serverType.equals("emby", true) && !request.isAudio &&
         !request.isBlurayDisc && request.activeRouteKind in setOf("server_lan", "server_wan") &&
         request.streamHeaders.any { it.key.equals("X-Emby-Token", true) && it.value.isNotBlank() } &&
@@ -1166,19 +1170,43 @@ private class PlayerRuntimeController(
     fun changeEmbyQuality(quality: EmbyQuality) {
         if (!session.supportsEmbyQuality || quality == session.embyQuality) return
         if (session.qualitySwitchJob?.isActive == true) return
-        val deviceId = repository?.playbackProgressReporter?.clientId ?: return
-        val url = embyQualityUrl(request.url, quality, deviceId) ?: return
-        val position = activeCurrentPositionMs().coerceAtLeast(0L)
+        val repo = repository ?: return
+        val deviceId = repo.playbackProgressReporter.clientId
+        val refresh = quality != EmbyQuality.ORIGINAL && session.encodingUsed
         val stop = stopEmbyEncodingRequest(session.activeStreamRouteRef.get().first)
         val player = exoPlayer
-        if (stop != null && player != null) {
-            // 停止分片加载，防止旧清单在 DELETE 后重新创建原码率的转码任务。
+        if (refresh || stop != null) {
             val oldRoute = session.activeStreamRouteRef.get()
             session.qualityError = ""
-            player.stop()
             ui.hudMessage = "正在切换至 ${quality.label}"
             session.qualitySwitchJob = playerScope.launch {
-                val status = withContext(Dispatchers.IO) {
+                if (refresh) {
+                    val manifest = withTimeoutOrNull(12000L) {
+                        repo.fetchVideoStreamInfo(request.itemId, request.server, request.mediaSourceId.ifBlank { null })
+                    }
+                    val route = manifest?.playbackRoutes?.firstOrNull { candidate ->
+                        candidate.kind == request.activeRouteKind && freshEmbyRoute(session.directUrl, candidate.url) &&
+                            candidate.headers.any { it.key.equals("X-Emby-Token", true) && it.value.isNotBlank() }
+                    }
+                    val id = manifest?.playSessionId
+                    if (route == null || id.isNullOrBlank() || id == (session.refreshedTracker ?: videoSyncTracker).playSessionId) {
+                        session.qualityError = "未获取到新的 Emby 播放会话，保留当前画质"
+                        ui.hudMessage = session.qualityError
+                        return@launch
+                    }
+                    if (session.activeStreamRouteRef.get() !== oldRoute) return@launch
+                    val oldDuration = activeDurationMs()
+                    player?.stop()
+                    dispatchVideoSync("stop", durOverrideMs = oldDuration, pausedOverride = true)
+                    session.directUrl = route.url
+                    session.directHeaders = route.headers
+                    session.refreshedTracker = PlaybackSyncSessionTracker(id)
+                    hasEmittedVideoStart = false
+                }
+                val url = embyQualityUrl(session.directUrl, quality, deviceId) ?: return@launch
+                val position = activeCurrentPositionMs().coerceAtLeast(0L)
+                if (!refresh) player?.stop()
+                val status = if (stop == null) 204 else withContext(Dispatchers.IO) {
                     try {
                         val client = PlaybackHttpDataSource.createOkHttpClient(
                             originUrl = "",
@@ -1194,25 +1222,24 @@ private class PlayerRuntimeController(
                         0
                     }
                 }
-                if (status !in 200..299 && quality != EmbyQuality.ORIGINAL) {
-                    applyEmbyQuality(EmbyQuality.ORIGINAL, request.url, position)
+                applyEmbyQuality(quality, url, position)
+                if (status !in 200..299 && status != 404 && quality != EmbyQuality.ORIGINAL) {
                     val reason = if (status == 0) "网络异常" else "HTTP $status"
-                    session.qualityError = "旧转码停止失败，已切回原画 · $reason"
-                    ui.hudMessage = session.qualityError
-                } else {
-                    applyEmbyQuality(quality, url, position)
+                    session.qualityError = "旧转码清理未确认 · $reason"
                 }
             }
             return
         }
-        applyEmbyQuality(quality, url, position)
+        val url = embyQualityUrl(session.directUrl, quality, deviceId) ?: return
+        applyEmbyQuality(quality, url, activeCurrentPositionMs().coerceAtLeast(0L))
     }
 
     private fun applyEmbyQuality(quality: EmbyQuality, url: String, position: Long) {
         session.embyQuality = quality
         session.decodedSize = ""
         if (quality != EmbyQuality.ORIGINAL) session.qualityError = ""
-        session.activeStreamRouteRef.set(url to request.streamHeaders)
+        if (quality != EmbyQuality.ORIGINAL) session.encodingUsed = true
+        session.activeStreamRouteRef.set(url to session.directHeaders)
         session.currentRouteKind = if (quality == EmbyQuality.ORIGINAL) request.activeRouteKind else "emby_hls"
         session.playbackLoadFailed = false
         if (isMpvActive) {
@@ -1234,7 +1261,7 @@ private class PlayerRuntimeController(
         if (target == ResolvedAndroidEngine.ENHANCED && session.embyQuality != EmbyQuality.ORIGINAL) {
             session.embyQuality = EmbyQuality.ORIGINAL
             session.currentRouteKind = request.activeRouteKind
-            session.activeStreamRouteRef.set(request.url to request.streamHeaders)
+            session.activeStreamRouteRef.set(session.directUrl to session.directHeaders)
         }
         session.engineCarryPositionMs = activeCurrentPositionMs().coerceAtLeast(0L)
         session.suppressStopForEngineSwitchRef.set(true)
@@ -1321,7 +1348,8 @@ private class PlayerRuntimeController(
         val paused = pausedOverride ?: !activeIsPlaying()
         val audioIdx = resolveSelectedAudioIndex()
         val subIdx = resolveSelectedSubtitleIndex()
-        val decision = videoSyncTracker.step(
+        val tracker = session.refreshedTracker ?: videoSyncTracker
+        val decision = tracker.step(
             trigger = trigger,
             positionMs = pos,
             durationMs = dur.takeIf { it > 0L },
@@ -1340,7 +1368,7 @@ private class PlayerRuntimeController(
                 server = request.server,
                 mediaSourceId = request.mediaSourceId.ifBlank { null },
                 decision = decision,
-                playSessionId = request.playSessionId,
+                playSessionId = tracker.playSessionId.ifBlank { null },
                 playMethod = if (session.embyQuality == EmbyQuality.ORIGINAL) "DirectPlay" else "Transcode",
                 durationMs = dur.takeIf { it > 0L },
                 audioStreamIndex = audioIdx,
@@ -2672,11 +2700,12 @@ private fun createExoOverlayListener(
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
             if (session.embyQuality != EmbyQuality.ORIGINAL) {
+                session.qualitySwitchJob?.cancel()
                 controller.changeEmbyQuality(EmbyQuality.ORIGINAL)
                 val httpError = generateSequence<Throwable>(error) { it.cause }
                     .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                 val reason = httpError?.let { "HTTP ${it.responseCode}" } ?: error.errorCodeName
-                session.qualityError = "转码失败，已切回原画 · $reason"
+                session.qualityError = "${session.embyQuality.height}p 加载失败，已切回原画 · $reason"
                 ui.hudMessage = session.qualityError
                 return
             }
