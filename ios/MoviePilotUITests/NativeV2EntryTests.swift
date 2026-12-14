@@ -1977,6 +1977,12 @@ final class NativeV2EntryTests: XCTestCase {
     let add = app.buttons["native-sysmod-directory-add"]
     XCTAssertTrue(add.waitForExistence(timeout: 10))
     tap(add, app: app)
+    let createDirectory = app.buttons["新增目录"]
+    XCTAssertTrue(createDirectory.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["新增存储"].exists)
+    // 菜单已在前台，滚动底层目录页会关闭菜单。
+    XCTAssertTrue(createDirectory.isHittable)
+    createDirectory.tap()
     let name = app.textFields["例如：电影主目录"]
     XCTAssertTrue(name.waitForExistence(timeout: 8))
     tap(name, app: app)
