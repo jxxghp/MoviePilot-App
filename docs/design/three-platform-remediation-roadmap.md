@@ -17,7 +17,9 @@
 - App v2 基线 68ecf515 包含三端选择中断恢复 [#206](https://github.com/jxxghp/MoviePilot-App/pull/206)、[#207](https://github.com/jxxghp/MoviePilot-App/pull/207)、[#208](https://github.com/jxxghp/MoviePilot-App/pull/208) 和 Android 播放信息面板。[四项 CI 均通过](https://github.com/jxxghp/MoviePilot-App/actions/runs/49175842538)，常规流程未运行可选的完整 iOS UI 套件。#206 合并提交的 iOS 作业曾取消。
 - 后端 v3 基线 27bf9133e 包含 [#7877](https://github.com/jxxghp/MoviePilot/pull/7877) 的 90adc57e。源码已宣告 history_versions=[2]，无版本头仍兼容旧协议。Web v3 基线 98f40193 已合入 [#1018](https://github.com/jxxghp/MoviePilot-Frontend/pull/1018)，[合并检查复用](https://github.com/jxxghp/MoviePilot-Frontend/actions/runs/49173184706)成功，跳过项未单独重跑。部署与真实服务验收另记。
 - C05 App 已合入 [#196](https://github.com/jxxghp/MoviePilot-App/pull/196)，Web 的 09f1f8d4 与本地 6208fb29 的四个文件内容相同。R09 重开慢任务的三端修改保留在独立分支，尚未交付。后续采用主题分支与 PR，保留工作区已有修改。
-- R22 本轮补查发现 Android 现有 dashboard、library、media、subscribe 测试没有进入常规 Gradle 任务列表。iOS 合成设置场景通过 2/3，目录用例未选择新增菜单项，需修复测试并核验实际操作。三条尺寸警告未定位。
+- F01–F03 的三端方案已合入 v2。音乐规则 [d2194943](https://github.com/jxxghp/MoviePilot-App/actions/runs/49190358435)、快捷入口和搜索间隔 [cfc8acab](https://github.com/jxxghp/MoviePilot-App/actions/runs/49193057487)、电视剧集选项 [4026e873](https://github.com/jxxghp/MoviePilot-App/actions/runs/49195218883)、全局策略 [4430dd65](https://github.com/jxxghp/MoviePilot-App/actions/runs/49209910996) 各自合并后的四项 CI 均通过。后端新增订阅周期继承已合入 v3 的 3d295ae25。待用真实服务复核跨端默认值和单条覆盖。
+- F04 用户表单本地验证通过。Android 八个模块共 988 项测试，Swift 五组共 648 项，鸿蒙 1096 项主机测试和未签名 HAP 校验，工具测试 191 项。iOS 模拟器验证两次编辑保存和隐藏字段回读。新增、删除和设备验收仍需逐项核对。
+- R22 已将 dashboard、library、media、subscribe 纳入 Android 常规单测任务（089c0425）。iOS 目录用例已修复并通过（a07604b7）。设置和用户管理的保存转场仍有无效尺寸警告，继续定位。
 
 ### 既有交付与证据边界
 

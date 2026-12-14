@@ -2211,9 +2211,38 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(saved["email"] as? String, "edited@example.test")
     XCTAssertEqual(saved["is_otp"] as? Bool, true)
     XCTAssertEqual(saved["avatar"] as? String, "synthetic-avatar")
-    XCTAssertEqual((saved["settings"] as? [String: String])?["theme"], "dark")
+    let settings = try XCTUnwrap(saved["settings"] as? [String: Any])
+    XCTAssertEqual(settings["theme"] as? String, "dark")
+    XCTAssertEqual(settings["telegram_userid"] as? Int, 123)
     let permissions = saved["permissions"] as? [String: Any]
-    XCTAssertEqual((permissions?["features"] as? [String: Bool])?["plugin.demo.main"], false)
+    XCTAssertEqual(permissions?["features"] as? [String: Bool], ["plugin.demo.main": false])
+    XCTAssertTrue(member.waitForExistence(timeout: 10))
+    tap(member, app: app)
+    XCTAssertTrue(email.waitForExistence(timeout: 10))
+    XCTAssertEqual(email.value as? String, "edited@example.test")
+    capture("native-users-profile")
+    let nickname = app.textFields["native-user-profile-nickname"]
+    reveal(nickname, app: app)
+    tap(nickname, app: app)
+    nickname.typeText("Nickname")
+    dismissKeyboard(app)
+    let feature = app.switches["native-user-feature-subscribe.tv"]
+    reveal(feature, app: app)
+    XCTAssertTrue(feature.isHittable)
+    XCTAssertFalse(app.keyboards.firstMatch.exists)
+    capture("native-users-permissions")
+    feature.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+    tap(app.buttons["native-user-editor-save"], app: app)
+    XCTAssertTrue(member.waitForExistence(timeout: 10))
+    let (updated, _) = try await URLSession.shared.data(for: request)
+    let response = try XCTUnwrap(JSONSerialization.jsonObject(with: updated) as? [String: Any])
+    let rows = try XCTUnwrap(response["data"] as? [[String: Any]])
+    let edited = try XCTUnwrap(rows.first { $0["id"] as? Int == 20 })
+    let profile = try XCTUnwrap(edited["settings"] as? [String: Any])
+    XCTAssertEqual(profile["nickname"] as? String, "Nickname")
+    XCTAssertEqual(profile["telegram_userid"] as? Int, 123)
+    let roles = try XCTUnwrap(edited["permissions"] as? [String: Any])
+    XCTAssertEqual(roles["features"] as? [String: Bool], ["plugin.demo.main": false, "subscribe.tv": false])
   }
 
   /// P3.2b：验证多来源片库探索筛选切换与发现页模块编排开关持久化，零 WebView。
@@ -7388,6 +7417,7 @@ final class NativeV2EntryTests: XCTestCase {
   }
 
   private static let priorityScrollIdentifiers: [String] = [
+    "native-user-editor-scroll",
     "native-media-detail-scroll", "native-person-detail-scroll",
     "native-more-scroll", "native-diag-scroll", "native-appearance-scroll",
     "native-notification-settings-scroll", "native-widget-settings-scroll",

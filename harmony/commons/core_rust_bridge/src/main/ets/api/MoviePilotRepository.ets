@@ -1,3 +1,4 @@
+import { userChannels, userCategories, userFeatures } from './UserFormOptions';
 import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
 import { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './NativePasskeyProtocol';
 import { image } from '@kit.ImageKit';
@@ -804,7 +805,9 @@ export interface MpPluginItem {
   pluginColor?: string;
 }
 
+/** 携带登录代次的用户管理快照，仅供当前实例的编辑器使用。 */
 export interface MpUserItem {
+  owner: number;
   id: number;
   name: string;
   email: string;
@@ -819,7 +822,9 @@ export interface MpUserItem {
   rawJson?: string;
 }
 
+/** 用户编辑草稿，保留独立分类和子权限开关。 */
 export interface MpUserSavePayload {
+  owner: number;
   id?: number;
   name: string;
   email: string;
@@ -830,6 +835,10 @@ export interface MpUserSavePayload {
   permSearch: boolean;
   permSubscribe: boolean;
   permManage: boolean;
+  /** 昵称及渠道标识编辑值，仓储仅提交与原始设置不同的字段。 */
+  profile?: Record<string, string>;
+  /** 细粒度权限编辑值，仓储保留未变更及未知权限。 */
+  featurePermissions?: Record<string, boolean>;
 }
 
 export interface MpMessageItem {
@@ -6729,15 +6738,36 @@ export class MoviePilotRepository {
     return out;
   }
 
+  /** 只返回当前实例身份唯一且可无损写回的完整快照。 */
   async fetchUsers(): Promise<MpUserItem[]> {
+    const owner = this.settingsSessionGeneration();
     const resp = await this.get(['user'], {}, true);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const parsed = parseJsonSafe(resp.body);
+    const wrapper = asRec(parsed);
+    if (owner !== this.settingsSessionGeneration() || resp.status !== 200 ||
+      (!Array.isArray(parsed) && !(wrapper && wrapper['success'] === true && Array.isArray(wrapper['data'])))) {
+      throw new Error('用户列表读取失败');
+    }
+    const arr = unwrapArray(parsed);
     const out: MpUserItem[] = [];
+    const ids = new Set<number>();
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
-      if (!r) { continue; }
+      if (!r || typeof r['id'] !== 'number' || !Number.isSafeInteger(numVal(r, 'id')) || numVal(r, 'id') <= 0 ||
+        ids.has(numVal(r, 'id')) || typeof r['name'] !== 'string' || !strVal(r, 'name').trim() ||
+        typeof r['is_otp'] !== 'boolean' || typeof r['is_active'] !== 'boolean' || typeof r['is_superuser'] !== 'boolean' ||
+        (r['settings'] !== null && !asRec(r['settings'])) || (r['permissions'] !== null && !asRec(r['permissions'])) ||
+        (r['email'] !== null && typeof r['email'] !== 'string') || (r['avatar'] !== null && typeof r['avatar'] !== 'string')) {
+        throw new Error('用户资料不完整');
+      }
+      ids.add(numVal(r, 'id'));
       const perms = asRec(r['permissions']);
+      const features = perms ? asRec(perms['features']) : null;
+      if (perms && ((perms['features'] !== undefined && !features) ||
+        userCategories.some((item: string[]) => perms[item[0]] !== undefined && typeof perms[item[0]] !== 'boolean') ||
+        (features && Object.keys(features).some((key: string) => typeof features[key] !== 'boolean')))) {
+        throw new Error('用户权限格式错误');
+      }
       const rawAvatar = strVal(r, 'avatar');
       out.push({
         id: numVal(r, 'id'),
@@ -6747,6 +6777,7 @@ export class MoviePilotRepository {
         isSuperuser: boolVal(r, 'is_superuser', false),
         avatar: rawAvatar.startsWith('data:') ? rawAvatar : this.resolveImageUrl(rawAvatar),
         isOtp: boolVal(r, 'is_otp', false),
+        owner,
         permDiscovery: boolVal(perms, 'discovery', true),
         permSearch: boolVal(perms, 'search', true),
         permSubscribe: boolVal(perms, 'subscribe', true),
@@ -6757,87 +6788,92 @@ export class MoviePilotRepository {
     return out;
   }
 
+  /** 仅合并已编辑的字段，保持头像引用、数字渠道标识、二次验证与隐藏权限。 */
   private buildMergedUserPayload(payload: MpUserSavePayload, originalRawJson: string): string {
     const merged: Record<string, Object | null> = {};
     const orig = originalRawJson.length > 0 ? asRec(parseJsonSafe(originalRawJson)) : null;
+    if (payload.owner !== this.settingsSessionGeneration() || !this.isSuperuser || !payload.name.trim() ||
+      (payload.id === undefined ? (orig !== null || !payload.password.trim()) : (!orig || orig['id'] !== payload.id))) {
+      throw new Error('请重新读取用户资料');
+    }
     if (orig) {
-      const keys = Object.keys(orig);
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i];
-        if (k === 'password' && payload.password.length === 0) {
-          continue;
-        }
-        const v = orig[k];
-        merged[k] = v === undefined ? null : v;
+      const keys = ['id', 'avatar', 'is_otp', 'settings', 'permissions'];
+      for (let i = 0; i < keys.length; i++) { merged[keys[i]] = orig[keys[i]]; }
+    }
+    const current = orig !== null && strVal(orig, 'name').toLowerCase() === this.userName.toLowerCase();
+    merged['name'] = payload.name.trim();
+    merged['email'] = payload.email.trim() || null;
+    merged['is_active'] = current ? boolVal(orig, 'is_active') : payload.isActive;
+    merged['is_superuser'] = current ? boolVal(orig, 'is_superuser') : payload.isSuperuser;
+    if (payload.password.length > 0) { merged['password'] = payload.password; }
+    const profile: Record<string, string> = payload.profile ?? {};
+    const settings: Record<string, Object | null> = asRec(merged['settings']) ?? {};
+    const keys = ['nickname'].concat(userChannels.map((item: string[]) => item[0]));
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (profile[key] === undefined || profile[key] === String(settings[key] ?? '')) { continue; }
+      const value = profile[key].trim();
+      settings[key] = value.length > 0 || key === 'nickname' ? value : null;
+      merged['settings'] = settings;
+    }
+    if (current || payload.isSuperuser) { return JSON.stringify(merged); }
+    const perms: Record<string, Object> = asRec(merged['permissions']) ?? {};
+    const features: Record<string, Object> = asRec(perms['features']) ?? {};
+    const categories: Record<string, boolean> = {};
+    categories['discovery'] = payload.permDiscovery;
+    categories['search'] = payload.permSearch;
+    categories['subscribe'] = payload.permSubscribe;
+    categories['manage'] = payload.permManage;
+    const search = MoviePilotRepository.isResourceSearchEnabled();
+    const music = MoviePilotRepository.isMusicEnabled();
+    for (let i = 0; i < userCategories.length; i++) {
+      const key = userCategories[i][0];
+      if (key === 'search' && !search) { continue; }
+      if (!orig || categories[key] !== boolVal(perms, key, key !== 'manage')) {
+        perms[key] = categories[key];
+        merged['permissions'] = perms;
       }
     }
-    const mergedPerms: Record<string, Object | null> = {};
-    const origPerms = orig ? asRec(orig['permissions']) : null;
-    if (origPerms) {
-      const pKeys = Object.keys(origPerms);
-      for (let i = 0; i < pKeys.length; i++) {
-        const pk = pKeys[i];
-        const pv = origPerms[pk];
-        mergedPerms[pk] = pv === undefined ? null : pv;
-      }
-    }
-    mergedPerms['discovery'] = payload.isSuperuser || payload.permDiscovery;
-    mergedPerms['search'] = payload.isSuperuser || payload.permSearch;
-    mergedPerms['subscribe'] = payload.isSuperuser || payload.permSubscribe;
-    mergedPerms['manage'] = payload.isSuperuser || payload.permManage;
-
-    const trimmedName = payload.name.trim();
-    const trimmedEmail = payload.email.trim();
-    merged['name'] = trimmedName;
-    merged['email'] = trimmedEmail.length > 0 ? trimmedEmail : null;
-    merged['is_active'] = payload.isActive;
-    merged['is_superuser'] = payload.isSuperuser;
-    merged['permissions'] = mergedPerms;
-    if (payload.id !== undefined && payload.id > 0) {
-      merged['id'] = payload.id;
-    }
-    if (payload.password.length > 0) {
-      merged['password'] = payload.password;
+    for (let i = 0; i < userFeatures.length; i++) {
+      const key = userFeatures[i][0];
+      if ((!search && key.startsWith('search.')) || (!music && key === 'subscribe.music')) { continue; }
+      const value = payload.featurePermissions?.[key];
+      if (orig && (value === undefined || value === boolVal(features, key, true))) { continue; }
+      features[key] = value ?? true;
+      perms['features'] = features;
+      merged['permissions'] = perms;
     }
     return JSON.stringify(merged);
   }
 
-  /** 新增用户（`POST /api/v1/user/`，对齐 iOS `NativeUsersPage`）。 */
-  async createUser(payload: MpUserSavePayload): Promise<MpOperationOutcome> {
-    const body = this.buildMergedUserPayload(payload, '');
-    const resp = await this.postJson(['user'], body, true);
+  /** 过期回执和缺少明确业务成功标志的响应都不能关闭编辑器。 */
+  private userWriteResult(owner: number, resp: NativeHttpResponse, message: string): MpOperationOutcome {
     const rec = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
-    const msg = strVal(rec, 'message') || strVal(rec, 'detail');
-    return {
-      ok,
-      message: ok ? `已新增用户「${payload.name.trim()}」` : (msg || '新增用户失败，请检查用户名是否重复后重试')
-    };
+    if (owner !== this.settingsSessionGeneration()) { return { ok: false, message: '登录已切换' }; }
+    const ok = resp.status >= 200 && resp.status < 300 && rec !== null && rec['success'] === true;
+    return { ok, message: ok ? message : strVal(rec, 'message') || '用户操作失败，请稍后重试' };
   }
 
-  /** 更新用户资料与权限（`PUT /api/v1/user/`，合并原始快照以保留服务端细粒度字段）。 */
-  async updateUser(payload: MpUserSavePayload, originalRawJson: string = ''): Promise<MpOperationOutcome> {
-    const body = this.buildMergedUserPayload(payload, originalRawJson);
-    const resp = await this.putJson(['user'], body, true);
-    const rec = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
-    const msg = strVal(rec, 'message') || strVal(rec, 'detail');
-    return {
-      ok,
-      message: ok ? `已更新用户「${payload.name.trim()}」` : (msg || '保存用户失败，请检查用户名是否重复后重试')
-    };
+  /** 根据原始编号区分新增和更新，同一草稿只发送一次变更请求。 */
+  async saveUser(payload: MpUserSavePayload, originalRawJson: string): Promise<MpOperationOutcome> {
+    try {
+      const body = this.buildMergedUserPayload(payload, originalRawJson);
+      const create = payload.id === undefined;
+      const resp = create ? await this.postJson(['user'], body, true) : await this.putJson(['user'], body, true);
+      return this.userWriteResult(payload.owner, resp, create ? '已新增用户' : '已更新用户');
+    } catch { return { ok: false, message: '保存失败，请检查登录状态和用户资料' }; }
   }
 
-  /** 删除普通用户（`DELETE /api/v1/user/id/{id}`，与 iOS 一致）。 */
-  async deleteUser(userId: number): Promise<MpOperationOutcome> {
-    const resp = await this.deleteReq(['user', 'id', String(userId)]);
-    const rec = asRec(parseJsonSafe(resp.body));
-    const ok = resp.status >= 200 && resp.status < 300 && (rec ? boolVal(rec, 'success', true) : true);
-    const msg = strVal(rec, 'message') || strVal(rec, 'detail');
-    return {
-      ok,
-      message: ok ? '已删除用户' : (msg || '删除用户失败，请稍后重试')
-    };
+  /** 只能删除同一登录代次下的其他普通用户。 */
+  async deleteUser(user: MpUserItem): Promise<MpOperationOutcome> {
+    if (user.owner !== this.settingsSessionGeneration() || !this.isSuperuser || user.isSuperuser ||
+      user.name.toLowerCase() === this.userName.toLowerCase() || user.id <= 0) {
+      return { ok: false, message: '不能删除此用户' };
+    }
+    try {
+      const resp = await this.deleteReq(['user', 'id', String(user.id)]);
+      return this.userWriteResult(user.owner, resp, '已删除用户');
+    } catch { return { ok: false, message: '删除用户失败，请稍后重试' }; }
   }
 
   /** 拉取消息中心通知列表（严格使用 V3 `count=25` 参数）。 */

@@ -31,6 +31,92 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 用户邮箱编辑不能改写头像、二次验证、数字渠道标识和隐藏权限，切换实例后不得再提交。 */
+    @Test fun managedUserPreservesProfileAndNestedPermissionsAcrossEdits() = runBlocking {
+        ApiFixture().use { api ->
+            val raw = """{"id":20,"name":"member","email":"before@example.test","is_active":true,"is_otp":true,"is_superuser":false,"avatar":"relative.png","settings":{"theme":"dark","telegram_userid":123,"nickname":"old"},"permissions":{"manage":false,"search":false,"features":{"subscribe.music":false,"plugin.demo.main":false}},"unrelated":"omit"}"""
+            val writes = mutableListOf<String>()
+            var response = """{"success":true}"""
+            var status = 200
+            var users = "[$raw]"
+            api.route = { exchange ->
+                if (exchange.requestURI.path.endsWith("/user/") && exchange.requestMethod == "GET") {
+                    exchange.reply(200, users)
+                } else if (exchange.requestMethod in setOf("PUT", "POST", "DELETE")) {
+                    writes += exchange.requestMethod + " " + exchange.requestURI.path + " " + exchange.requestBody.reader().readText()
+                    exchange.reply(status, response)
+                } else exchange.reply(404, "{}")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val member = repo.fetchManagedUsers(owner).getOrThrow().single()
+            assertEquals("123", member.profile("telegram_userid"))
+            assertTrue(member.permission("subscribe.tv"))
+            assertTrue(member.permission("manage.site"))
+            assertFalse(member.permission("manage"))
+            assertFalse(member.permission("subscribe.music"))
+            assertTrue(member.isCurrent(20, "renamed"))
+            val draft = UserForm(member, "member", "edited@example.test", true, false)
+            assertTrue(repo.saveManagedUser(owner, draft, "").first)
+            assertTrue(writes.single().startsWith("PUT /a/api/v1/user/ "))
+            val saved = Json.parseToJsonElement(writes.single().substringAfter("/user/ ")).jsonObject
+            val source = Json.parseToJsonElement(raw).jsonObject
+            assertEquals(source.keys - "unrelated", saved.keys)
+            for (key in saved.keys - "email") assertEquals(key, source[key], saved[key])
+            assertEquals("edited@example.test", saved["email"]?.jsonPrimitive?.content)
+            val edits = UserForm(member, "renamed", "", true, false,
+                mapOf("nickname" to "new", "telegram_userid" to "", "theme" to "ignored"),
+                mapOf("subscribe.tv" to false, "subscribe.music" to true, "search" to true, "manage" to true))
+            val payload = edits.payload("", music = false, search = false)
+            assertEquals("null", payload["email"].toString())
+            assertEquals("null", payload.getValue("settings").jsonObject["telegram_userid"].toString())
+            assertEquals("new", payload.getValue("settings").jsonObject.getValue("nickname").jsonPrimitive.content)
+            assertEquals("dark", payload.getValue("settings").jsonObject.getValue("theme").jsonPrimitive.content)
+            val roles = payload.getValue("permissions").jsonObject
+            assertEquals("true", roles["manage"].toString())
+            assertEquals("false", roles["search"].toString())
+            for (key in listOf("subscribe.tv", "subscribe.music", "plugin.demo.main")) {
+                assertEquals("false", roles.getValue("features").jsonObject[key].toString())
+            }
+            for (invalid in listOf("{}", "<html>", """{"success":"true"}""", """{"success":false}""")) {
+                response = invalid
+                assertFalse(repo.saveManagedUser(owner, draft, "").first)
+            }
+            response = """{"success":true}"""
+            status = 500
+            assertFalse(repo.saveManagedUser(owner, draft, "").first)
+            status = 200
+            val creating = UserForm(null, "another", "", true, false, mapOf("nickname" to "new"))
+            assertFalse(repo.saveManagedUser(owner, creating, "").first)
+            assertTrue(repo.saveManagedUser(owner, creating, "synthetic-123").first)
+            assertTrue(writes.last().startsWith("POST /a/api/v1/user/ "))
+            assertFalse(Json.parseToJsonElement(writes.last().substringAfter("/user/ ")).jsonObject.containsKey("id"))
+            val newPermissions = UserForm(null, "new", "", true, false,
+                permissions = mapOf("subscribe.tv" to false)).payload("synthetic", music = false, search = false)
+                .getValue("permissions").jsonObject
+            assertEquals("false", newPermissions.getValue("features").jsonObject["subscribe.tv"].toString())
+            assertNull(newPermissions["search"])
+            assertNull(newPermissions.getValue("features").jsonObject["subscribe.music"])
+            users = "[$raw,$raw]"
+            assertTrue(repo.fetchManagedUsers(owner).isFailure)
+            users = "[$raw]".replace("is_superuser\":false", "is_superuser\":true")
+            val admin = repo.fetchManagedUsers(owner).getOrThrow().single()
+            assertTrue(admin.identity.isSuperuser)
+            val before = writes.size
+            assertFalse(repo.deleteManagedUser(admin).first)
+            users = users.replace("20", "7")
+            val self = repo.fetchManagedUsers(owner).getOrThrow().single()
+            assertFalse(repo.saveManagedUser(owner, UserForm(self, "renamed", "", false, false), "").first)
+            assertFalse(repo.deleteManagedUser(self).first)
+            api.login(repo, "b")
+            assertFalse(repo.saveManagedUser(owner, edits, "").first)
+            assertFalse(repo.saveManagedUser(repo.captureGlobalSearchSession(), edits, "").first)
+            assertFalse(repo.deleteManagedUser(member).first)
+            assertEquals(before, writes.size)
+        }
+    }
+
     /** 四个真实榜单接口保留首次排名，同一专辑重复或更换标题不得重复进入 Compose 列表。 */
     @Test fun musicFeedsDeduplicateAlbumsWithoutChangingFirstRankedMetadata() = runBlocking {
         ApiFixture().use { api ->

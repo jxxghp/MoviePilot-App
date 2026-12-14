@@ -29,11 +29,14 @@ function compile(source) {
   return result.outputText
 }
 const compiledRepo = compile(repoSource)
+const userOptions = {}
+vm.runInNewContext(compile(fs.readFileSync(path.join(root,
+  'harmony/commons/core_rust_bridge/src/main/ets/api/UserFormOptions.ets'), 'utf8')), { exports: userOptions })
 
 /** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
 function repository() {
   const exports = {}
-  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON } : {} })
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON } : module === './UserFormOptions' ? userOptions : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   const values = {
@@ -66,7 +69,9 @@ function method(name) {
   const end = pageSource.indexOf('\n  }', start)
   return pageSource.slice(start, end + 4)
 }
-const pageMethods = ['openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
+const pageMethods = ['userEditorOriginal', 'userEditorOriginalSettings', 'userEditorOriginalFeature', 'userEditorProfileFields',
+  'openUserEditor', 'canSubmitUserForm', 'saveUserForm', 'setUserFeatures', 'visibleUserFeatures', 'selectUserCategory',
+  'userCategoryEnabled', 'setUserCategory', 'openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
   'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'toggleScrapingSwitch', 'saveScrapingSwitchesNow',
   'openSystemEnvSheet', 'systemEnvDraft', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
   'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
@@ -75,9 +80,9 @@ const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).j
 /** 初始化各分区状态；网络、表单和错误处理均执行生产方法。 */
 function page(repo) {
   const exports = {}
-  vm.runInNewContext(compiledPage, { exports, MoviePilotRepository: { shared: () => repo } })
+  vm.runInNewContext(compiledPage, { exports, ...userOptions, MoviePilotRepository: { shared: () => repo } })
   return Object.assign(new exports.Page(), {
-    resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
+    userEditorRevision: 0, userName: "admin", musicEnabled: true, resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
     mediaSourcesLoadSeq: 0, savingMediaSources: false, loadingMediaSources: false, mediaSourcesLoaded: false,
     scrapingLoadSeq: 0, scrapingLoading: false, scrapingLoaded: false, scrapingSaving: false, showDirectoriesSheet: true,
     sysEnvLoadSeq: 0, sysEnvLoading: false, sysEnvLoaded: false, sysEnvSaving: false,
@@ -761,4 +766,102 @@ test('订阅页拒绝过期响应，权限变化或读取失败时不进入可�
     assert.equal(page.showEditor, reason === 'replaced', reason)
     if (reason === 'replaced') assert.equal(page.editingSub.type, '电影')
   }
+})
+
+/** 构造完整用户快照，在真实保存方法的请求边界回读最终 JSON。 */
+function userFixture() {
+  const { repo } = repository()
+  repo.userName = 'admin'
+  repo.isSuperuser = true
+  const user = { id: 20, name: 'member', email: 'before@example.test', is_active: true, is_superuser: false,
+    is_otp: true, avatar: 'avatar.png', settings: { theme: 'dark', telegram_userid: 123 },
+    permissions: { search: false, features: { 'plugin.demo.main': false, 'subscribe.music': false } } }
+  const writes = []
+  repo.get = async () => response([{ ...user, unrelated: 'ignored' }])
+  repo.putJson = repo.postJson = async (path, body, slash) => {
+    assert.equal(path.join('/'), 'user')
+    assert.equal(slash, true)
+    writes.push(JSON.parse(body))
+    return response(null)
+  }
+  return { repo, user, writes, editor: page(repo) }
+}
+
+test('用户编辑只改邮箱不物化缺省权限，明确清空渠道和批量选择保留隐藏项及插件权限', async () => {
+  const { repo, user, writes, editor } = userFixture()
+  const [member] = await repo.fetchUsers()
+  editor.openUserEditor(member)
+  assert.equal(editor.userEditorProfile.telegram_userid, '123')
+  assert.equal(editor.userEditorFeatures['manage.site'], true)
+  editor.userEditorEmail = 'after@example.test'
+  await editor.saveUserForm()
+  assert.deepEqual(writes[0], { ...user, email: 'after@example.test' })
+  editor.openUserEditor(member)
+  editor.musicEnabled = false
+  editor.userEditorProfile.telegram_userid = ''
+  editor.userEditorProfile.nickname = 'Nickname'
+  editor.setUserCategory('manage', true)
+  editor.selectUserCategory('subscribe', false)
+  editor.setUserFeatures(['subscribe.movie'], true)
+  editor.setUserCategory('subscribe', false)
+  editor.setUserCategory('subscribe', true)
+  await editor.saveUserForm()
+  assert.deepEqual(writes[1].settings, { ...user.settings, nickname: 'Nickname', telegram_userid: null })
+  assert.deepEqual(writes[1].permissions, { search: false, manage: true, features: { ...user.permissions.features,
+    'subscribe.tv': false, 'subscribe.share': false, 'subscribe.calendar': false } })
+})
+
+test('用户新增校验两次输入，失效回执保留草稿并清除密码，拒绝跨登录写入和管理员删除', async () => {
+  const { repo, editor, writes } = userFixture()
+  const [member] = await repo.fetchUsers()
+  editor.openUserEditor(null)
+  editor.userEditorName = 'new'
+  editor.userEditorPassword = 'synthetic'
+  assert.equal(editor.canSubmitUserForm(), false)
+  editor.userEditorConfirmation = 'synthetic'
+  editor.setUserFeatures(['subscribe.tv'], false)
+  await editor.saveUserForm()
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].id, undefined)
+  assert.equal(writes[0].permissions.features['subscribe.tv'], false)
+  editor.openUserEditor(member)
+  const originalPut = repo.putJson
+  for (const reply of [{ status: 500, body: '{"success":true}' }, { status: 200, body: 'broken' },
+    { status: 200, body: '{"success":false}' }, { status: 200, body: '{}' }, { status: 200, body: '{"success":"true"}' }]) {
+    repo.putJson = async () => reply
+    editor.userEditorPassword = editor.userEditorConfirmation = 'synthetic'
+    await editor.saveUserForm()
+    assert.equal(editor.showUserEditorSheet, true)
+    assert.equal(editor.userEditorPassword, '')
+    assert.equal(editor.userEditorConfirmation, '')
+    assert.ok(editor.userEditorError)
+  }
+  repo.putJson = originalPut
+  repo.deleteReq = async () => { writes.push('DELETE'); return response(null) }
+  assert.equal((await repo.deleteUser({ ...member, isSuperuser: true })).ok, false)
+  assert.equal((await repo.deleteUser({ ...member, name: 'admin' })).ok, false)
+  repo.nativePasskeySessionGeneration++
+  await editor.saveUserForm()
+  assert.equal((await repo.deleteUser(member)).ok, false)
+  assert.equal(writes.length, 1)
+})
+
+test('用户列表拒绝重复或不完整身份，迟到的保存失败不能覆盖新表单', async () => {
+  const { repo, editor, user } = userFixture()
+  const [member] = await repo.fetchUsers()
+  for (const rows of [[user, user], [{ ...user, settings: [] }], [{ ...user, id: 0 }], [{ ...user, permissions: { features: [] } }]]) {
+    repo.get = async () => response(rows)
+    await assert.rejects(repo.fetchUsers())
+  }
+  editor.openUserEditor(member)
+  let finish
+  repo.putJson = () => new Promise(resolve => { finish = resolve })
+  const saving = editor.saveUserForm()
+  editor.openUserEditor(null)
+  editor.userEditorName = 'new draft'
+  finish({ status: 500, body: '{}' })
+  await saving
+  assert.equal(editor.userEditorName, 'new draft')
+  assert.equal(editor.userEditorError, '')
+  assert.equal(editor.showUserEditorSheet, true)
 })

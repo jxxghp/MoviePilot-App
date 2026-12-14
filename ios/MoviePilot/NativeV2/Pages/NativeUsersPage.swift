@@ -155,6 +155,7 @@ struct NativeUsersPage: View {
     }
   }
 
+  /// 按角色分组，保持各行以用户编号标识。
   private func userGroupSection(title: String, list: [NativeUserRecord]) -> some View {
     VStack(alignment: .leading, spacing: 7) {
       Text(title)
@@ -172,6 +173,7 @@ struct NativeUsersPage: View {
     }
   }
 
+  /// 打开用户编辑器并标明当前用户和二次验证状态。
   private func userRow(_ user: NativeUserRecord) -> some View {
     let isCurrent = user.id == session.user.id
     return Button {
@@ -261,6 +263,7 @@ struct NativeUsersPage: View {
     }
   }
 
+  /// 只缓存能完整解码且身份唯一的用户列表。
   private func load(forceRefresh: Bool = false) async {
     let cacheKey = "users|all"
     if !forceRefresh,
@@ -278,20 +281,24 @@ struct NativeUsersPage: View {
       let endpoint = try APIEndpoint(path: ["user"], trailingSlash: true)
       let loaded = try await session.request(endpoint, as: [NativeUserRecord].self).value
       try Task.checkCancellation()
+      guard Set(loaded.map(\.id)).count == loaded.count else { throw APIError.invalidResponse }
       users = loaded
       NativePageDataCache.shared.set(loaded, for: cacheKey, session: session)
     } catch is CancellationError {
       return
     } catch {
-      if users.isEmpty { loadFailed = true }
+      users = []
+      NativePageDataCache.shared.remove(cacheKey, session: session)
+      loadFailed = true
     }
   }
 
+  /// 再次检查删除资格并等待业务回执后移除缓存。
   private func deleteUser(_ user: NativeUserRecord) async {
     guard canDeleteUser(user) else { return }
     do {
       let ep = try APIEndpoint(path: ["user", "id", String(user.id)], method: .delete)
-      try await session.perform(ep, requiring: .init(category: .admin))
+      _ = try await session.request(ep, as: JSONValue.self, requiring: .init(category: .admin))
       users.removeAll { $0.id == user.id }
       NativePageDataCache.shared.remove("users|all", session: session)
       NativePageDataCache.shared.remove("settingsHub|overview.v2", session: session)
@@ -310,6 +317,7 @@ private struct NativeUserRecord: Decodable, Sendable, Identifiable {
     let search: Bool?
     let subscribe: Bool?
     let manage: Bool?
+    let features: [String: Bool]?
   }
 
   let id: Int
@@ -341,9 +349,12 @@ private struct NativeUserRecord: Decodable, Sendable, Identifiable {
     name = try container.decode(String.self, forKey: .name)
     email = try container.decodeIfPresent(String.self, forKey: .email)
     avatar = try container.decodeIfPresent(String.self, forKey: .avatar)
-    isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? true
-    isSuperuser = try container.decodeIfPresent(Bool.self, forKey: .isSuperuser) ?? false
-    isOTP = try container.decodeIfPresent(Bool.self, forKey: .isOTP) ?? false
+    guard id > 0, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw APIError.invalidResponse
+    }
+    isActive = try container.decode(Bool.self, forKey: .isActive)
+    isSuperuser = try container.decode(Bool.self, forKey: .isSuperuser)
+    isOTP = try container.decode(Bool.self, forKey: .isOTP)
     permissions = try container.decodeIfPresent(Permissions.self, forKey: .permissions)
   }
 
@@ -370,21 +381,27 @@ private struct NativeUserEditorSheet: View {
   @State private var name = ""
   @State private var email = ""
   @State private var password = ""
+  @State private var confirmation = ""
   @State private var isActive = true
   @State private var isSuperuser = false
   @State private var permDiscovery = true
   @State private var permSearch = true
   @State private var permSubscribe = true
   @State private var permManage = false
+  @State private var profileValues: [String: String] = [:]
+  @State private var featurePermissions: [String: Bool] = [:]
   @State private var isSubmitting = false
   @State private var errorMessage: String?
 
   private var isCreate: Bool { existing == nil }
 
+  private var isCurrent: Bool { existing?.id == session.user.id }
+
   private var canSubmit: Bool {
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty, !isSubmitting else { return false }
-    if isCreate { return !password.isEmpty }
+    guard password == confirmation else { return false }
+    if isCreate { return !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     return true
   }
 
@@ -442,57 +459,69 @@ private struct NativeUserEditorSheet: View {
                       .accessibilityIdentifier("native-user-editor-password")
                   }
                   .padding(.horizontal, 15).padding(.vertical, 12)
+                  if isCreate || !password.isEmpty || !confirmation.isEmpty {
+                    CinematicFormDivider()
+                    HStack(spacing: 12) {
+                      Text("确认密码").font(.subheadline).frame(width: 78, alignment: .leading)
+                      SecureField("再次输入密码", text: $confirmation)
+                        .font(.subheadline).multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("native-user-editor-confirmation")
+                    }
+                    .padding(.horizontal, 15).padding(.vertical, 12)
+                    if !confirmation.isEmpty && confirmation != password {
+                      Text("两次密码不一致").font(.caption).foregroundStyle(NativeTheme.danger)
+                    }
+                  }
                 }
               }
             }
 
             VStack(alignment: .leading, spacing: 7) {
-              Text("状态与角色")
+              Text("昵称与渠道标识")
                 .font(.footnote.weight(.medium))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 6)
               CinematicPanel(padding: 0) {
                 VStack(spacing: 0) {
-                  Toggle("启用账号", isOn: $isActive)
-                    .font(.subheadline)
-                    .tint(appearance.accentColor)
-                    .padding(.horizontal, 15).padding(.vertical, 10)
-                    .accessibilityIdentifier("native-user-editor-active")
-                  CinematicFormDivider()
-                  Toggle("超级管理员", isOn: $isSuperuser)
-                    .font(.subheadline)
-                    .tint(appearance.accentColor)
-                    .padding(.horizontal, 15).padding(.vertical, 10)
-                    .accessibilityIdentifier("native-user-editor-superuser")
+                  userProfileField(title: "昵称", key: "nickname")
+                  ForEach(UserFormOptions.channels.indices, id: \.self) { index in
+                    CinematicFormDivider()
+                    userProfileField(
+                      title: UserFormOptions.channels[index].title,
+                      key: UserFormOptions.channels[index].key)
+                  }
                 }
               }
             }
 
-            if !isSuperuser {
+            if !isCurrent {
               VStack(alignment: .leading, spacing: 7) {
-                Text("功能权限")
+                Text("状态与角色")
                   .font(.footnote.weight(.medium))
                   .foregroundStyle(.secondary)
                   .padding(.horizontal, 6)
                 CinematicPanel(padding: 0) {
                   VStack(spacing: 0) {
-                    Toggle("发现与媒体浏览", isOn: $permDiscovery)
-                      .font(.subheadline).tint(appearance.accentColor)
+                    Toggle("启用账号", isOn: $isActive)
+                      .font(.subheadline)
+                      .tint(appearance.accentColor)
                       .padding(.horizontal, 15).padding(.vertical, 10)
-                    if policyStore.isResourceSearchEnabled {
-                      CinematicFormDivider()
-                      Toggle("站点资源搜索", isOn: $permSearch)
-                        .font(.subheadline).tint(appearance.accentColor)
-                        .padding(.horizontal, 15).padding(.vertical, 10)
-                    }
+                      .accessibilityIdentifier("native-user-editor-active")
                     CinematicFormDivider()
-                    Toggle("订阅管理", isOn: $permSubscribe)
-                      .font(.subheadline).tint(appearance.accentColor)
+                    Toggle("超级管理员", isOn: $isSuperuser)
+                      .font(.subheadline)
+                      .tint(appearance.accentColor)
                       .padding(.horizontal, 15).padding(.vertical, 10)
-                    CinematicFormDivider()
-                    Toggle("下载与整理管理", isOn: $permManage)
-                      .font(.subheadline).tint(appearance.accentColor)
-                      .padding(.horizontal, 15).padding(.vertical, 10)
+                      .accessibilityIdentifier("native-user-editor-superuser")
+                  }
+                }
+              }
+
+              if !isSuperuser {
+                ForEach(UserFormOptions.categories.indices, id: \.self) { index in
+                  let option = UserFormOptions.categories[index]
+                  if option.key != "search" || policyStore.isResourceSearchEnabled {
+                    permissionSection(key: option.key, title: option.title)
                   }
                 }
               }
@@ -515,7 +544,11 @@ private struct NativeUserEditorSheet: View {
           .padding(.vertical, 14)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.immediately)
+        .accessibilityIdentifier("native-user-editor-scroll")
+        .disabled(isSubmitting)
       }
+      .interactiveDismissDisabled(isSubmitting)
       .navigationTitle(isCreate ? "新增用户" : "编辑用户")
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
@@ -523,6 +556,7 @@ private struct NativeUserEditorSheet: View {
         ToolbarItem(placement: .topBarLeading) {
           Button("取消") { dismiss() }
             .tint(.primary)
+            .disabled(isSubmitting)
             .accessibilityIdentifier("native-user-editor-cancel")
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -541,6 +575,8 @@ private struct NativeUserEditorSheet: View {
         }
       }
       .onAppear {
+        profileValues = [:]
+        featurePermissions = [:]
         if let existing {
           name = existing.name
           email = existing.email ?? ""
@@ -556,35 +592,126 @@ private struct NativeUserEditorSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 每个分类单独控制可见子项，批量操作避开实例已停用的功能。
+  private func permissionSection(key: String, title: String) -> some View {
+    let category: Binding<Bool> =
+      switch key {
+      case "discovery": $permDiscovery
+      case "search": $permSearch
+      case "subscribe": $permSubscribe
+      default: $permManage
+      }
+    let features = UserFormOptions.features.filter {
+      $0.key.hasPrefix(key + ".") && ($0.key != "subscribe.music" || policyStore.isMusicEnabled)
+    }
+    return VStack(alignment: .leading, spacing: 7) {
+      Text(title + "权限").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+        .padding(.horizontal, 6)
+      CinematicPanel(padding: 0) {
+        VStack(spacing: 0) {
+          Toggle("启用" + title, isOn: category)
+            .padding(.horizontal, 15).padding(.vertical, 10)
+            .accessibilityIdentifier("native-user-category-" + key)
+          if category.wrappedValue {
+            ForEach(features.indices, id: \.self) { index in
+              let option = features[index]
+              CinematicFormDivider()
+              Toggle(option.title, isOn: featureBinding(for: option.key))
+                .padding(.horizontal, 15).padding(.vertical, 10)
+                .accessibilityIdentifier("native-user-feature-" + option.key)
+            }
+            if features.count > 1 {
+              HStack(spacing: 18) {
+                Spacer()
+                Button("全选") { for option in features { featurePermissions[option.key] = true } }
+                Button("清空") { for option in features { featurePermissions[option.key] = false } }
+              }.padding(.horizontal, 15).frame(minHeight: 44)
+            }
+          }
+        }.font(.subheadline).tint(appearance.accentColor)
+      }
+    }
+  }
+
+  /// 保留未编辑的原始渠道值，只有显式变更才写入用户设置。
+  private func userProfileField(title: String, key: String) -> some View {
+    HStack(spacing: 12) {
+      Text(title).font(.subheadline).frame(minWidth: 96, alignment: .leading).layoutPriority(1)
+      TextField(
+        "可选",
+        text: Binding(
+          get: { profileValues[key] ?? originalProfileValue(key) },
+          set: { profileValues[key] = $0 })
+      )
+      .font(.subheadline)
+      .multilineTextAlignment(.trailing)
+      .textInputAutocapitalization(.never)
+      .autocorrectionDisabled()
+      .accessibilityIdentifier("native-user-profile-" + key)
+    }
+    .padding(.horizontal, 15).padding(.vertical, 12)
+  }
+
+  /// 将字符串或旧数字型渠道标识转换为展示文本，原 JSON 类型仍以基线保存。
+  private func originalProfileValue(_ key: String) -> String {
+    guard case .object(let settings) = existing?.originalPayload["settings"],
+      let value = settings[key]
+    else { return "" }
+    switch value {
+    case .string(let text): return text
+    case .number(let number):
+      return Int(exactly: number).map { String($0) } ?? String(number)
+    default: return ""
+    }
+  }
+
+  /// 仅缓存用户显式切换的功能权限，邮件等无关编辑不会物化缺省权限。
+  private func featureBinding(for key: String) -> Binding<Bool> {
+    Binding(
+      get: { featurePermissions[key] ?? existing?.permissions?.features?[key] ?? true },
+      set: { featurePermissions[key] = $0 })
+  }
+
   /// 合并用户快照后提交完整更新，避免后端默认值覆盖表单未编辑的安全字段。
   private func submit() async {
+    guard canSubmit else { return }
     isSubmitting = true
     errorMessage = nil
     defer {
       isSubmitting = false
       password = ""
+      confirmation = ""
     }
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
     var payload: [String: JSONValue] = [
       "name": .string(trimmedName),
       "email": trimmedEmail.isEmpty ? .null : .string(trimmedEmail),
-      "is_active": .bool(isActive),
-      "is_superuser": .bool(isSuperuser),
-      "permissions": .object([
-        "discovery": .bool(isSuperuser || permDiscovery),
-        "search": .bool(isSuperuser || permSearch),
-        "subscribe": .bool(isSuperuser || permSubscribe),
-        "manage": .bool(isSuperuser || permManage),
-      ]),
+      "is_active": .bool(isCurrent ? existing?.isActive ?? isActive : isActive),
+      "is_superuser": .bool(isCurrent ? existing?.isSuperuser ?? isSuperuser : isSuperuser),
     ]
-    if let existing {
-      payload["id"] = .number(Double(existing.id))
-    }
     if !password.isEmpty {
       payload["password"] = .string(password)
     }
-    payload = UserManagementPayload.merging(original: existing?.originalPayload ?? [:], edits: payload)
+    var profileEdits: [String: JSONValue] = [:]
+    for (key, value) in profileValues {
+      let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+      if text != originalProfileValue(key) {
+        profileEdits[key] = key == "nickname" || !text.isEmpty ? .string(text) : .null
+      }
+    }
+    if !profileEdits.isEmpty { payload["settings"] = .object(profileEdits) }
+    if !isCurrent && !isSuperuser {
+      payload["permissions"] = UserManagementPayload.permissionChanges(
+        original: existing?.originalPayload,
+        categories: [
+          "discovery": permDiscovery, "search": permSearch,
+          "subscribe": permSubscribe, "manage": permManage,
+        ], features: featurePermissions, music: policyStore.isMusicEnabled,
+        search: policyStore.isResourceSearchEnabled)
+    }
+    payload = UserManagementPayload.merging(
+      original: existing?.originalPayload ?? [:], edits: payload)
     do {
       let body = try JSONEncoder().encode(payload)
       let endpoint = try APIEndpoint(
@@ -592,7 +719,8 @@ private struct NativeUserEditorSheet: View {
         method: isCreate ? .post : .put,
         body: body,
         trailingSlash: true)
-      try await session.perform(endpoint, requiring: PermissionRequirement(category: .admin))
+      _ = try await session.request(
+        endpoint, as: JSONValue.self, requiring: PermissionRequirement(category: .admin))
       try Task.checkCancellation()
       onSaved(isCreate ? "已新增用户「\(trimmedName)」。" : "已更新用户「\(trimmedName)」。")
       dismiss()

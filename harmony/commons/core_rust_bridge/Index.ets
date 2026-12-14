@@ -296,3 +296,5 @@ export {
 
 export { NativePasskeyAuthenticator } from './src/main/ets/api/NativePasskeyAuthenticator';
 export { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './src/main/ets/api/NativePasskeyProtocol';
+
+export { userChannels, userCategories, userFeatures } from './src/main/ets/api/UserFormOptions';

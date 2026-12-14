@@ -112,7 +112,10 @@ import com.moviepilot.rustbridge.StorageIdentity
 import com.moviepilot.rustbridge.StorageInstancePayload
 import com.moviepilot.rustbridge.StorageUsageDto
 import com.moviepilot.rustbridge.SubscribeSearchSettingsDto
-import com.moviepilot.rustbridge.UserIdentity
+import com.moviepilot.rustbridge.ManagedUser
+import com.moviepilot.rustbridge.UserForm
+import com.moviepilot.rustbridge.UserFormOptions
+import com.moviepilot.designsystem.NativeFormSearchBar
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -121,10 +124,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * 用户管理页面（统一使用 `ExpressiveTintedScaffold` + `logo_avatar_default` 头像回退）：
- * 支持管理员/普通成员分组展示、新增用户（`POST /api/v1/user/`）与删除非当前用户（`DELETE /api/v1/user/id/{id}`）。
- */
+/** 通过管理员和普通成员分组进入同一张新增或编辑表单，当前账号和管理员不提供删除。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsersManagementScreen(
@@ -137,36 +137,48 @@ fun UsersManagementScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
-    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val owner by repository.globalSearchSession.collectAsState()
+    val session by repository.session.collectAsState()
+    val currentId = (session as? SessionState.Authenticated)?.identity?.id ?: 0
+    var users by remember(owner) { mutableStateOf<List<ManagedUser>>(emptyList()) }
+    var query by remember(owner) { mutableStateOf("") }
+    var loading by remember(owner) { mutableStateOf(true) }
+    var failed by remember(owner) { mutableStateOf(false) }
+    var editing by remember(owner) { mutableStateOf<ManagedUser?>(null) }
+    var showEditor by remember(owner) { mutableStateOf(false) }
+    var confirmDeleteUser by remember(owner) { mutableStateOf<ManagedUser?>(null) }
+    var refresh by remember(owner) { mutableStateOf(0) }
 
-    var users by remember { mutableStateOf<List<UserIdentity>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var showCreateSheet by remember { mutableStateOf(false) }
-    var confirmDeleteUser by remember { mutableStateOf<UserIdentity?>(null) }
-
-    suspend fun reloadUsers() {
-        users = repository.fetchUsers()
-        isLoading = false
+    LaunchedEffect(owner, refresh) {
+        loading = true
+        val result = repository.fetchManagedUsers(owner)
+        users = result.getOrDefault(emptyList())
+        failed = result.isFailure
+        loading = false
     }
-
-    LaunchedEffect(Unit) { reloadUsers() }
-
-    val admins = remember(users) { users.filter { it.isSuperuser } }
-    val members = remember(users) { users.filter { !it.isSuperuser } }
+    val matches = remember(users, query) {
+        users.filter { user ->
+            val term = query.trim()
+            user.identity.name.contains(term, true) || user.identity.email.contains(term, true) ||
+                user.profile("nickname").contains(term, true)
+        }
+    }
+    val (admins, members) = matches.partition { it.identity.isSuperuser }
+    val openEditor: (ManagedUser?) -> Unit = { editing = it; showEditor = true }
 
     ExpressiveTintedScaffold(
-        title = if (isLoading && users.isEmpty()) "用户管理" else "用户管理 (${users.size})",
+        title = if (loading) "用户管理" else "用户管理 (${users.size})",
         subtitle = "账号角色、权限分配与安全管理",
         onBack = onBack,
         actions = {
             ExpressiveHeaderActionButton(
                 icon = Icons.Outlined.PersonAdd,
                 contentDescription = "新增用户",
-                onClick = { showCreateSheet = true },
+                onClick = { openEditor(null) },
             )
         },
     ) {
-        if (isLoading && users.isEmpty()) {
+        if (loading) {
             NativeCardListSkeleton(
                 style = SkeletonCardStyle.IconRow,
                 count = 4,
@@ -188,12 +200,24 @@ fun UsersManagementScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
+                if (failed) {
+                    item { TextButton(onClick = { refresh++ }) { Text("用户读取失败，重新加载") } }
+                } else {
+                    item(key = "user_search") {
+                        NativeFormSearchBar(value = query, onValueChange = { query = it }, placeholder = "搜索用户名、昵称或邮箱")
+                    }
+                    if (matches.isEmpty()) {
+                        item { Text(if (users.isEmpty()) "暂无用户" else "没有匹配的用户", color = colors.textSecondary) }
+                    }
+                }
                 if (admins.isNotEmpty()) {
                     item(key = "users_admins") {
                         UserGroupSection(
                             header = "管理员 (${admins.size})",
                             users = admins,
                             currentUserName = currentUserName,
+                            currentId = currentId,
+                            onEdit = openEditor,
                             onRequestDelete = { confirmDeleteUser = it },
                         )
                     }
@@ -204,6 +228,8 @@ fun UsersManagementScreen(
                             header = "普通成员 (${members.size})",
                             users = members,
                             currentUserName = currentUserName,
+                            currentId = currentId,
+                            onEdit = openEditor,
                             onRequestDelete = { confirmDeleteUser = it },
                         )
                     }
@@ -212,129 +238,12 @@ fun UsersManagementScreen(
         }
     }
 
-    if (showCreateSheet) {
-        var newName by remember { mutableStateOf("") }
-        var newPassword by remember { mutableStateOf("") }
-        var newEmail by remember { mutableStateOf("") }
-        var isSuperuser by remember { mutableStateOf(false) }
-        var isActive by remember { mutableStateOf(true) }
-        var permDiscovery by remember { mutableStateOf(true) }
-        var permSearch by remember { mutableStateOf(true) }
-        var permSubscribe by remember { mutableStateOf(true) }
-        var permManage by remember { mutableStateOf(false) }
-        var creating by remember { mutableStateOf(false) }
-        NativeGlassSheet(onDismissRequest = { showCreateSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text("新增用户账号", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                NativeFormSection(title = "账号信息") {
-                    NativeFormInputRow(
-                        label = "用户名",
-                        value = newName,
-                        onValueChange = { newName = it },
-                        placeholder = "输入用户名",
-                    )
-                    NativeFormDivider()
-                    NativeFormInputRow(
-                        label = "初始登录密码",
-                        value = newPassword,
-                        onValueChange = { newPassword = it },
-                        placeholder = "输入密码",
-                        isPassword = true,
-                    )
-                    NativeFormDivider()
-                    NativeFormInputRow(
-                        label = "邮箱",
-                        value = newEmail,
-                        onValueChange = { newEmail = it },
-                        placeholder = "可选",
-                    )
-                }
-                NativeFormSection(title = "身份与状态") {
-                    NativeFormToggleRow(
-                        label = "设为超级管理员",
-                        checked = isSuperuser,
-                        onCheckedChange = { isSuperuser = it },
-                    )
-                    NativeFormDivider()
-                    NativeFormToggleRow(
-                        label = "启用此账号",
-                        checked = isActive,
-                        onCheckedChange = { isActive = it },
-                    )
-                }
-                if (!isSuperuser) {
-                    NativeFormSection(title = "细粒度功能权限") {
-                        NativeFormToggleRow(
-                            label = "探索与推荐浏览",
-                            checked = permDiscovery,
-                            onCheckedChange = { permDiscovery = it },
-                        )
-                        if (resourceSearchEnabled) {
-                            NativeFormDivider()
-                            NativeFormToggleRow(
-                                label = "站点资源搜索",
-                                checked = permSearch,
-                                onCheckedChange = { permSearch = it },
-                            )
-                        }
-                        NativeFormDivider()
-                        NativeFormToggleRow(
-                            label = "影视订阅管理",
-                            checked = permSubscribe,
-                            onCheckedChange = { permSubscribe = it },
-                        )
-                        NativeFormDivider()
-                        NativeFormToggleRow(
-                            label = "下载与整理文件管理",
-                            checked = permManage,
-                            onCheckedChange = { permManage = it },
-                        )
-                    }
-                }
-                Button(
-                    enabled = !creating && newName.isNotBlank() && newPassword.isNotBlank(),
-                    onClick = {
-                        creating = true
-                        scope.launch {
-                            val perms = if (isSuperuser) {
-                                mapOf("discovery" to true, "search" to true, "subscribe" to true, "manage" to true)
-                            } else {
-                                mapOf(
-                                    "discovery" to permDiscovery,
-                                    "search" to permSearch,
-                                    "subscribe" to permSubscribe,
-                                    "manage" to permManage,
-                                )
-                            }
-                            val (ok, msg) = repository.createUser(
-                                name = newName,
-                                password = newPassword,
-                                email = newEmail,
-                                isSuperuser = isSuperuser,
-                                isActive = isActive,
-                                permissions = perms,
-                            )
-                            creating = false
-                            if (ok) {
-                                showCreateSheet = false
-                                reloadUsers()
-                            }
-                            snackbar?.showSnackbar(msg)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Text(if (creating) "正在创建…" else "创建用户", fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(16.dp))
+    if (showEditor) {
+        androidx.compose.runtime.key(owner, editing) {
+            UserEditorSheet(repository, owner, editing, editing?.isCurrent(currentId, currentUserName) == true, onDismiss = { showEditor = false }) { message ->
+                showEditor = false
+                refresh++
+                scope.launch { snackbar?.showSnackbar(message) }
             }
         }
     }
@@ -343,7 +252,7 @@ fun UsersManagementScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteUser = null },
             title = { Text("确认删除用户") },
-            text = { Text("确定要永久删除账号「${target.name}」吗？") },
+            text = { Text("确定要永久删除账号「${target.identity.name}」吗？") },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteUser = null }) { Text("取消") }
             },
@@ -351,10 +260,12 @@ fun UsersManagementScreen(
                 TextButton(
                     onClick = {
                         val deleting = target
+                        val deleteOwner = owner
                         confirmDeleteUser = null
                         scope.launch {
-                            val (ok, msg) = repository.deleteUserById(deleting.id)
-                            if (ok) reloadUsers()
+                            val (ok, msg) = repository.deleteManagedUser(deleting)
+                            if (!repository.isGlobalSearchSessionCurrent(deleteOwner)) return@launch
+                            if (ok) refresh++
                             snackbar?.showSnackbar(msg)
                         }
                     },
@@ -366,40 +277,148 @@ fun UsersManagementScreen(
     }
 }
 
+/** 共用分组输入行和半屏容器，写入失败保留资料和权限，清除两次密码输入。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PermissionToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun UserEditorSheet(
+    repository: MoviePilotRepository,
+    owner: Any,
+    original: ManagedUser?,
+    isCurrent: Boolean,
+    onDismiss: () -> Unit,
+    onSaved: (String) -> Unit,
+) {
     val colors = LocalMoviePilotColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = colors.textPrimary, fontSize = 13.5.sp)
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
-        )
+    val scope = rememberCoroutineScope()
+    val music by repository.musicEnabled.collectAsState()
+    val search by repository.resourceSearchEnabled.collectAsState()
+    val creating = original == null
+    var name by remember { mutableStateOf(original?.identity?.name.orEmpty()) }
+    var email by remember { mutableStateOf(original?.identity?.email.orEmpty()) }
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var active by remember { mutableStateOf(original?.identity?.isActive ?: true) }
+    var superuser by remember { mutableStateOf(original?.identity?.isSuperuser ?: false) }
+    val profile = remember { mutableStateMapOf<String, String>() }
+    val permissions = remember { mutableStateMapOf<String, Boolean>() }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    /** 未改动选项直接读取原始记录，缺省功能按 Web 默认勾选。 */
+    fun checked(key: String) = permissions[key] ?: original?.permission(key) ?: (key != "manage")
+
+    NativeGlassSheet(onDismissRequest = { if (!saving) onDismiss() }) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(if (creating) "新增用户" else "编辑用户", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            NativeFormSection(title = "账号资料") {
+                NativeFormInputRow("用户名", name, { name = it }, placeholder = "必填", enabled = !saving)
+                NativeFormDivider()
+                NativeFormInputRow("昵称", profile["nickname"] ?: original?.profile("nickname").orEmpty(),
+                    { profile["nickname"] = it }, placeholder = "可选", enabled = !saving)
+                NativeFormDivider()
+                NativeFormInputRow("邮箱", email, { email = it }, placeholder = "可选", enabled = !saving)
+                NativeFormDivider()
+                NativeFormInputRow(if (creating) "密码" else "重置密码", password, { password = it },
+                    placeholder = if (creating) "输入初始密码" else "留空不修改", isPassword = true, enabled = !saving)
+                if (creating || password.isNotEmpty() || confirmation.isNotEmpty()) {
+                    NativeFormDivider()
+                    NativeFormInputRow("确认密码", confirmation, { confirmation = it }, isPassword = true, enabled = !saving,
+                        errorText = if (confirmation.isNotEmpty() && password != confirmation) "两次密码不一致" else null)
+                }
+            }
+            if (!isCurrent) {
+                NativeFormSection(title = "状态与角色") {
+                    NativeFormToggleRow("启用账号", active, { active = it }, enabled = !saving)
+                    NativeFormDivider()
+                    NativeFormToggleRow("超级管理员", superuser, { superuser = it }, enabled = !saving)
+                }
+            }
+            NativeFormSection(title = "渠道用户标识") {
+                UserFormOptions.channels.entries.forEachIndexed { index, (key, label) ->
+                    if (index > 0) NativeFormDivider()
+                    NativeFormInputRow(label, profile[key] ?: original?.profile(key).orEmpty(), { profile[key] = it },
+                        placeholder = "可选", enabled = !saving)
+                }
+            }
+            if (!isCurrent && !superuser) {
+                for ((category, label) in UserFormOptions.categories) {
+                    if (category == "search" && !search) continue
+                    val features = UserFormOptions.features.filterKeys {
+                        it.startsWith(category + ".") && (music || it != "subscribe.music")
+                    }
+                    val enabled = checked(category)
+                    NativeFormSection(title = label + "权限") {
+                        NativeFormToggleRow("启用" + label, enabled, { permissions[category] = it }, enabled = !saving)
+                        if (enabled) {
+                            for ((key, title) in features) {
+                                NativeFormDivider()
+                                NativeFormToggleRow(title, checked(key), { permissions[key] = it }, enabled = !saving)
+                            }
+                            if (features.size > 1) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(enabled = !saving, onClick = { features.keys.forEach { permissions[it] = true } }) { Text("全选") }
+                                    TextButton(enabled = !saving, onClick = { features.keys.forEach { permissions[it] = false } }) { Text("清空") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            error?.let { Text(it, color = colors.danger) }
+            Button(
+                enabled = !saving && name.isNotBlank() && (!creating || password.isNotBlank()) && password == confirmation,
+                onClick = {
+                    if (!saving) {
+                        saving = true
+                        error = null
+                        val draft = UserForm(original, name, email, active, superuser, profile.toMap(), permissions.toMap())
+                        scope.launch {
+                            try {
+                                val (ok, message) = repository.saveManagedUser(owner, draft, password)
+                                if (repository.isGlobalSearchSessionCurrent(owner)) {
+                                    if (ok) onSaved(message) else error = message
+                                }
+                            } finally {
+                                password = ""
+                                confirmation = ""
+                                saving = false
+                            }
+                        }
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) { Text(if (saving) "保存中…" else "保存", fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(16.dp))
+        }
     }
 }
 
+/** 整行进入编辑页，仅其他普通成员显示删除操作。 */
 @Composable
 private fun UserGroupSection(
     header: String,
-    users: List<UserIdentity>,
+    users: List<ManagedUser>,
     currentUserName: String,
-    onRequestDelete: (UserIdentity) -> Unit,
+    currentId: Int,
+    onEdit: (ManagedUser) -> Unit,
+    onRequestDelete: (ManagedUser) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(header, color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
         CinematicPanel(padding = 0.dp, showsShadow = false) {
             Column {
-                users.forEachIndexed { idx, user ->
-                    val isCurrent = user.name.equals(currentUserName, ignoreCase = true)
+                users.forEachIndexed { idx, record ->
+                    val user = record.identity
+                    val isCurrent = record.isCurrent(currentId, currentUserName)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable(onClickLabel = "编辑用户") { onEdit(record) }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -421,6 +440,9 @@ private fun UserGroupSection(
                                     NativeAdaptiveBadge("2FA", tint = colors.brand)
                                 }
                             }
+                            if (record.profile("nickname").isNotBlank()) {
+                                Text(record.profile("nickname"), color = colors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                             if (user.email.isNotBlank()) {
                                 Text(user.email, color = colors.textSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -429,10 +451,10 @@ private fun UserGroupSection(
                             if (user.isActive) "正常" else "停用",
                             tint = if (user.isActive) colors.success else colors.danger,
                         )
-                        if (!isCurrent && user.id > 0) {
+                        if (!isCurrent && !user.isSuperuser && user.id > 0) {
                             Spacer(Modifier.width(4.dp))
                             IconButton(
-                                onClick = { onRequestDelete(user) },
+                                onClick = { onRequestDelete(record) },
                                 modifier = Modifier.size(34.dp),
                             ) {
                                 Icon(
