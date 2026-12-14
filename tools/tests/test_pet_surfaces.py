@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 
-CHROME = shutil.which('chromium') or shutil.which('google-chrome')
+CHROME = shutil.which('google-chrome') or shutil.which('chromium')
 ASSETS = Path(__file__).resolve().parents[2] / 'shared/plugin-shell/assets'
 
 
@@ -36,9 +36,10 @@ class PetSurfacesTest(unittest.TestCase):
                 check(cards().length === 0)
                 document.title = 'passed'
               </script>''', encoding='utf-8')
-            args = [CHROME, '--headless', '--disable-gpu', '--dump-dom',
-                    '--user-data-dir=' + directory, page.as_uri()]
+            args = [CHROME, '--headless', '--disable-gpu', '--disable-dev-shm-usage',
+                    '--dump-dom', '--user-data-dir=' + str(page.parent / 'profile'), page.as_uri()]
             if hasattr(os, 'geteuid') and os.geteuid() == 0:
                 args.insert(1, '--no-sandbox')
-            result = subprocess.run(args, capture_output=True, text=True, timeout=30, check=True)
+            result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('<title>passed</title>', result.stdout, result.stderr)
