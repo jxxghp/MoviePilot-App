@@ -154,6 +154,7 @@ export struct MusicAlbumArtistSheetHost {
     this.loadingArtist = false;
   }
 
+  /** 以专辑身份订阅或取消，规则读取失败仍保留订阅状态。 */
   private async handleToggleSubscribe(): Promise<void> {
     const detail = this.albumDetail;
     if (!detail || this.mutatingSubscribe) {
@@ -180,26 +181,12 @@ export struct MusicAlbumArtistSheetHost {
           this.statusTip = res.message || '已添加音乐专辑订阅';
           if (res.id > 0 && await repo.shouldShowEditDialogOnSubscribe('音乐')) {
             const loadedSub = await repo.fetchSubscriptionDetail(res.id);
-            this.activeSubscribeEditor = loadedSub ?? {
-              id: res.id,
-              name: detail.title,
-              year: detail.year,
-              type: '音乐',
-              season: 0,
-              totalEpisode: 0,
-              lackEpisode: 0,
-              state: 'R',
-              posterUrl: detail.coverUrl,
-              backdropUrl: '',
-              vote: 0,
-              description: detail.overview,
-              savePath: '',
-              quality: '',
-              resolution: '',
-              mediaSource: src,
-              mediaId: targetId
-            };
-            this.showSubscribeEditorSheet = true;
+            if (loadedSub !== null) {
+              this.activeSubscribeEditor = loadedSub;
+              this.showSubscribeEditorSheet = true;
+            } else {
+              this.statusTip = '已订阅，规则读取失败，请到我的订阅中编辑';
+            }
           }
         } else {
           this.statusTip = res.message || '订阅专辑失败';

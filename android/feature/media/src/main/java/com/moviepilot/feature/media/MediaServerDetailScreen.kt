@@ -1476,7 +1476,7 @@ fun MediaServerDetailScreen(
                                                             subscriptionState.draft = repository.prepareMediaLibrarySubscription(seed, season, complete)
                                                             if (subscriptionState.draft == null) {
                                                                 feedbackIsError = true
-                                                                feedback = "缺少可用媒体标识，暂不能添加订阅"
+                                                                feedback = "无法获取媒体标识或默认订阅规则，请重试"
                                                             }
                                                         } finally { subscriptionState.preparing = false }
                                                     }

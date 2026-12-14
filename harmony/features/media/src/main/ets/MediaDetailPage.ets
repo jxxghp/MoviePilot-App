@@ -415,6 +415,7 @@ export struct HarmonyMediaDetailPage {
     }
   }
 
+  /** 按媒体和季发起订阅，新增成功后只编辑服务端已确认的详情。 */
   private async handleAddSubscribe(targetSeason?: number): Promise<void> {
     if (this.mutatingSubscribe) { return; }
     const media = this.activeMedia();
@@ -444,26 +445,13 @@ export struct HarmonyMediaDetailPage {
           const repo = MoviePilotRepository.shared();
           if (await repo.shouldShowEditDialogOnSubscribe(mtype)) {
             const loadedSub = await repo.fetchSubscriptionDetail(res.id);
-            this.activeSubscribeEditor = loadedSub ?? {
-              id: res.id,
-              name: media.title,
-              year: media.year,
-              type: mtype,
-              season: seasonToUse ?? 0,
-              totalEpisode: 0,
-              lackEpisode: 0,
-              state: 'R',
-              posterUrl: media.posterUrl,
-              backdropUrl: media.backdropUrl,
-              vote: media.vote,
-              description: media.overview,
-              savePath: '',
-              quality: '',
-              resolution: '',
-              mediaSource: media.source,
-              mediaId: media.mediaId || media.tmdbId || media.doubanId || media.id
-            };
-            this.showSubscribeEditorSheet = true;
+            if (loadedSub !== null) {
+              this.activeSubscribeEditor = loadedSub;
+              this.showSubscribeEditorSheet = true;
+            } else {
+              this.statusIsError = true;
+              this.statusMsg = '已订阅，规则读取失败，请到我的订阅中编辑';
+            }
           }
         }
       } else {
@@ -1726,6 +1714,7 @@ export struct HarmonyMediaSeasonDetailPage {
     this.playingEpisodeNum = -1;
   }
 
+  /** 切换本季订阅状态并提示独立的详情加载结果。 */
   private async toggleSeasonSubscribe(): Promise<void> {
     if (this.mutatingSubscribe) { return; }
     const sNum = this.seasonInfo.seasonNumber;
@@ -1766,26 +1755,13 @@ export struct HarmonyMediaSeasonDetailPage {
       this.statusMsg = res.message || `已订阅${this.seasonDisplayTitle()}`;
       if (res.id > 0 && await repo.shouldShowEditDialogOnSubscribe('电视剧')) {
         const loadedSub = await repo.fetchSubscriptionDetail(res.id);
-        this.activeSubscribeEditor = loadedSub ?? {
-          id: res.id,
-          name: this.seriesItem.title,
-          year: this.seriesItem.year,
-          type: '电视剧',
-          season: sNum,
-          totalEpisode: this.seasonInfo.episodeCount,
-          lackEpisode: 0,
-          state: 'R',
-          posterUrl: this.seasonInfo.posterUrl || this.seriesItem.posterUrl,
-          backdropUrl: this.seriesItem.backdropUrl,
-          vote: this.seriesItem.vote,
-          description: this.seasonInfo.overview || this.seriesItem.overview,
-          savePath: '',
-          quality: '',
-          resolution: '',
-          mediaSource: this.seriesItem.source,
-          mediaId: this.seriesItem.mediaId || this.seriesItem.tmdbId || this.seriesItem.doubanId || this.seriesItem.id
-        };
-        this.showSubscribeEditorSheet = true;
+        if (loadedSub !== null) {
+          this.activeSubscribeEditor = loadedSub;
+          this.showSubscribeEditorSheet = true;
+        } else {
+          this.statusIsError = true;
+          this.statusMsg = '已订阅，规则读取失败，请到我的订阅中编辑';
+        }
       }
     } else {
       this.statusIsError = true;

@@ -394,3 +394,120 @@ test('弹幕配置读取失败/不完整时不开放保存资格，重试读取�
   assert.match(pageSource, /\.enabled\(!this\.dmBusy && this\.dmLoaded\)/)
   assert.match(pageSource, /if \(this\.dmBusy \|\| !this\.dmLoaded\) \{ return; \}/)
 })
+
+/** 执行编辑器生产草稿与保存方法，传输使用测试仓库。 */
+function musicEditor(repo, item, isDefaultRule) {
+  const source = fs.readFileSync(path.join(root, 'harmony/features/subscribe/src/main/ets/HarmonySubscribeEditorSheet.ets'), 'utf8')
+  const methods = ['hydrateFromItem', 'buildUpdatedItem', 'handleSave'].map(name => {
+    const start = source.search(new RegExp('^  private (?:async )?' + name + '\\(', 'm'))
+    assert.ok(start >= 0)
+    return source.slice(start, source.indexOf('\n  }', start) + 4)
+  })
+  const exports = {}
+  vm.runInNewContext(compile('exports.Editor = class { ' + methods.join('\n') + ' }'), {
+    exports, MoviePilotRepository: { shared: () => repo, normalizeSubscribeFilterOption: repo.constructor.normalizeSubscribeFilterOption },
+  })
+  const editor = Object.assign(new exports.Editor(), { item, resourceSearchEnable: true, isDefaultRule, dismissed: false,
+    onSaved: updated => { editor.saved = updated }, onDismiss: () => { editor.dismissed = true } })
+  editor.hydrateFromItem()
+  return editor
+}
+
+test('音乐默认规则保存五项后重新读取，保留旧扩展字段和站点，兼容旧开关', async () => {
+  const { repo, values, writes } = repository()
+  values.DefaultMusicSubscribeConfig = { audio_format: 'CUSTOM', sites: [17], extension: 'keep', show_edit_dialog: '1', best_version: 1 }
+  const editor = musicEditor(repo, await repo.fetchDefaultSubscribeConfig('音乐'), true)
+  assert.equal(editor.edAudioFormat, 'CUSTOM')
+  assert.equal(editor.edShowEditDialog, true)
+  assert.equal(editor.edBestVersion, true)
+  Object.assign(editor, { edAudioQuality: 'hires|lossless', edAudioFormat: 'AIFF', edMinBitrate: 320000, edMinBitDepth: 24, edMinSampleRate: 176400 })
+  await editor.handleSave()
+  assert.equal(editor.dismissed, true)
+  assert.equal(writes[0].key, 'DefaultMusicSubscribeConfig')
+  values.DefaultMusicSubscribeConfig = writes[0].value
+  assert.equal(writes[0].value.extension, 'keep')
+  assert.deepEqual(writes[0].value.sites, [17])
+  const reopened = musicEditor(repo, await repo.fetchDefaultSubscribeConfig('音乐'), true)
+  assert.deepEqual([reopened.edAudioQuality, reopened.edAudioFormat, reopened.edMinBitrate, reopened.edMinBitDepth, reopened.edMinSampleRate],
+    ['hires|lossless', 'AIFF', 320000, 24, 176400])
+  Object.assign(reopened, { edAudioQuality: '', edAudioFormat: '', edMinBitrate: 0, edMinBitDepth: 0, edMinSampleRate: 0 })
+  await reopened.handleSave()
+  for (const key of ['audio_quality', 'audio_format', 'min_bitrate', 'min_bit_depth', 'min_sample_rate']) assert.equal(writes[1].value[key], null)
+})
+
+test('音乐单条规则拒绝业务失败和非 JSON 回执，重试成功才关闭和清缓存，清空传 null', async () => {
+  const { repo, writes } = repository()
+  const item = repo.parseSubscribeRecord({ id: 48, name: '合成专辑', type: '音乐', audio_format: 'WMA', min_sample_rate: 88200, min_bit_depth: 16 })
+  const editor = musicEditor(repo, item, false)
+  repo.cachedSubscriptions = [item]
+  editor.edAudioFormat = 'PCM'
+  for (const body of ['{"success":false}', 'bad', '{}']) {
+    repo.putJson = async () => ({ status: 200, body })
+    await editor.handleSave()
+    assert.equal(editor.dismissed, false)
+    assert.equal(editor.edAudioFormat, 'PCM')
+    assert.ok(editor.errorTip)
+    assert.equal(repo.cachedSubscriptions.length, 1)
+  }
+  repo.putJson = async (segments, body) => { writes.push(JSON.parse(body)); return response(null) }
+  await editor.handleSave()
+  assert.equal(editor.dismissed, true)
+  assert.equal(repo.cachedSubscriptions, null)
+  assert.equal(writes[0].id, 48)
+  assert.equal(writes[0].audio_format, 'PCM')
+  assert.equal(writes[0].min_sample_rate, 88200)
+  const reopened = musicEditor(repo, repo.parseSubscribeRecord(writes[0]), false)
+  Object.assign(reopened, { edAudioFormat: '', edMinSampleRate: 0, edMinBitDepth: 0 })
+  await reopened.handleSave()
+  for (const key of ['audio_quality', 'audio_format', 'min_bitrate', 'min_bit_depth', 'min_sample_rate']) assert.equal(writes[1][key], null)
+})
+
+/** 运行专辑弹窗的实际订阅流程，详情读取失败时保留已经创建的订阅。 */
+function musicSubscriptionSheet(repo) {
+  const source = fs.readFileSync(path.join(root, 'harmony/features/discover/src/main/ets/MusicSheets.ets'), 'utf8')
+  const start = source.indexOf('  private async handleToggleSubscribe(')
+  assert.ok(start >= 0)
+  const exports = {}
+  vm.runInNewContext(compile('exports.Sheet = class { ' + source.slice(start, source.indexOf('\n  }', start) + 4) + ' }'), {
+    exports, MoviePilotRepository: { shared: () => repo },
+  })
+  return Object.assign(new exports.Sheet(), { albumDetail: { title: '合成专辑', mediaId: 'alb', mediaSource: 'musicbrainz',
+    year: '2026', totalTracks: 9 }, isSubscribed: false, showSubscribeEditorSheet: false })
+}
+
+test('快捷订阅由服务端继承默认规则，仅打开对应 ID 的有效详情，读取失败不重发创建', async () => {
+  const { repo } = repository()
+  const detail = { id: 57, name: '合成专辑', type: '音乐', min_sample_rate: 176400, search_interval: 7 }
+  const posts = []
+  repo.postJson = async (segments, body) => { posts.push(JSON.parse(body)); return response({ id: 57 }) }
+  for (const read of [async () => { throw new Error('offline') }, async () => response({ ...detail, id: 58 }),
+    async () => ({ status: 200, body: JSON.stringify({ success: false, data: detail }) }), async () => response({ id: 57 })]) {
+    repo.get = async segments => segments[0] === 'system' ? response({ value: { show_edit_dialog: 1 } }) : read()
+    const sheet = musicSubscriptionSheet(repo)
+    await sheet.handleToggleSubscribe()
+    assert.equal(sheet.isSubscribed, true)
+    assert.match(sheet.statusTip, /规则读取失败/)
+    assert.equal(sheet.showSubscribeEditorSheet, false)
+    assert.equal(sheet.mutatingSubscribe, false)
+  }
+  repo.get = async segments => segments[0] === 'system' ? response({ value: { show_edit_dialog: true } }) : response(detail)
+  const sheet = musicSubscriptionSheet(repo)
+  await sheet.handleToggleSubscribe()
+  assert.equal(sheet.showSubscribeEditorSheet, true)
+  assert.equal(sheet.activeSubscribeEditor.interval, 7)
+  assert.equal(sheet.activeSubscribeEditor.minSampleRate, 176400)
+  assert.equal(posts.length, 5)
+  for (const post of posts) {
+    assert.equal(post.music_type, 'album')
+    assert.equal(post.total_tracks, 9)
+    assert.equal('best_version' in post, false)
+    assert.equal('search_interval' in post, false)
+  }
+  for (const body of ['bad', '{}', '{"success":"true"}', '{"success":false}']) {
+    repo.postJson = async () => ({ status: 200, body })
+    const refused = musicSubscriptionSheet(repo)
+    await refused.handleToggleSubscribe()
+    assert.equal(refused.isSubscribed, false)
+    assert.equal(refused.showSubscribeEditorSheet, false)
+  }
+})

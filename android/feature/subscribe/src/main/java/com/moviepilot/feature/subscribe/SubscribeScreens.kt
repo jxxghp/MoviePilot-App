@@ -1331,7 +1331,7 @@ fun SubscribeEditorSheet(
                             }
                         }
                     }
-                    if (resourceSearchEnabled) {
+                    if (resourceSearchEnabled && item.type != "音乐") {
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1341,6 +1341,8 @@ fun SubscribeEditorSheet(
                             Text("使用 IMDB ID 精确搜索", color = colors.textPrimary, fontSize = 15.sp)
                             Switch(checked = searchImdbId, onCheckedChange = { searchImdbId = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
                         }
+                    }
+                    if (resourceSearchEnabled) {
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
@@ -1361,7 +1363,7 @@ fun SubscribeEditorSheet(
                                         Icon(Icons.Rounded.Remove, contentDescription = "减少", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                                     }
                                     Box(Modifier.width(0.8.dp).height(16.dp).background(colors.divider))
-                                    IconButton(onClick = { intervalHours++ }, modifier = Modifier.size(34.dp)) {
+                                    IconButton(onClick = { intervalHours++ }, enabled = intervalHours < 8760, modifier = Modifier.size(34.dp)) {
                                         Icon(Icons.Rounded.Add, contentDescription = "增加", tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                                     }
                                 }
@@ -1449,14 +1451,18 @@ private val SUBSCRIBE_AUDIO_QUALITY_OPTIONS = listOf(
 private val SUBSCRIBE_AUDIO_FORMAT_OPTIONS = listOf(
     "" to "全部",
     "DSD|FLAC|ALAC|APE|WAV|AIFF|PCM" to "无损格式",
-    "FLAC" to "FLAC",
     "DSD" to "DSD",
+    "FLAC" to "FLAC",
     "ALAC" to "ALAC",
+    "APE" to "APE",
     "WAV" to "WAV",
+    "AIFF" to "AIFF",
+    "PCM" to "PCM",
     "MP3" to "MP3",
     "AAC" to "AAC",
     "OGG" to "OGG",
     "OPUS" to "OPUS",
+    "WMA" to "WMA",
 )
 
 private val SUBSCRIBE_AUDIO_BITRATE_OPTIONS = listOf(
@@ -1478,7 +1484,9 @@ private val SUBSCRIBE_AUDIO_SAMPLE_RATE_OPTIONS = listOf(
     0 to "不限",
     44100 to "44.1 kHz",
     48000 to "48 kHz",
+    88200 to "88.2 kHz",
     96000 to "96 kHz",
+    176400 to "176.4 kHz",
     192000 to "192 kHz",
 )
 
@@ -1569,6 +1577,7 @@ private fun EditorInfoRow(label: String, value: String) {
     }
 }
 
+/** 订阅表单统一使用设置页的行内输入及键盘避让。 */
 @Composable
 private fun EditorInlineInputRow(
     label: String,

@@ -464,6 +464,7 @@ struct NativeSubscribeEditorSheet: View {
     }
   }
 
+  /// 音乐默认规则和单条订阅共享格式及音质门槛，数值保持服务端单位。
   private var musicQualitySection: some View {
     groupedSection("音乐音质与洗版") {
       presetMenuRow(
@@ -480,11 +481,15 @@ struct NativeSubscribeEditorSheet: View {
         id: "audio-format"
       )
       CinematicFormDivider()
-      intMenuRow("最低码率", selection: $draft.minBitrate, options: Self.audioBitrateOptions)
+      intMenuRow(
+        "最低码率", selection: $draft.minBitrate, options: Self.audioBitrateOptions, id: "bitrate")
       CinematicFormDivider()
-      intMenuRow("最低位深", selection: $draft.minBitDepth, options: Self.audioBitDepthOptions)
+      intMenuRow(
+        "最低位深", selection: $draft.minBitDepth, options: Self.audioBitDepthOptions, id: "bit-depth")
       CinematicFormDivider()
-      intMenuRow("最低采样率", selection: $draft.minSampleRate, options: Self.audioSampleRateOptions)
+      intMenuRow(
+        "最低采样率", selection: $draft.minSampleRate, options: Self.audioSampleRateOptions,
+        id: "sample-rate")
       CinematicFormDivider()
       toggleRow("自动洗版（升级更高音质）", isOn: $draft.bestVersion, id: "best-version")
       if isDefaultMode {
@@ -1059,11 +1064,12 @@ struct NativeSubscribeEditorSheet: View {
     .accessibilityIdentifier("native-subscribe-editor-\(id)")
   }
 
-  /// 构建带整数选项及自定义入口的参数菜单。
+  /// 展示整数预设值，保留其他客户端写入的自定义数值。
   private func intMenuRow(
     _ label: String,
     selection: Binding<Int>,
-    options: [(value: Int, title: String)]
+    options: [(value: Int, title: String)],
+    id: String
   ) -> some View {
     let displayTitle =
       options.first(where: { $0.value == selection.wrappedValue })?.title
@@ -1084,6 +1090,7 @@ struct NativeSubscribeEditorSheet: View {
       menuRowLabel(label, value: displayTitle)
     }
     .buttonStyle(.plain)
+    .accessibilityIdentifier("native-subscribe-editor-\(id)")
   }
 
   /// 构建剧集序号输入行并统一过滤非数字字符。
@@ -1263,8 +1270,8 @@ struct NativeSubscribeEditorSheet: View {
         let key = Self.defaultConfigSettingKey(for: seed.mediaType)
         let ep = try APIEndpoint(
           path: ["system", "setting", "public", key], responseContract: .payload)
-        let rawData = (try? await session.requestPayload(ep).value) ?? Data()
-        var initial = NativeSubscribeDetailDraft.fromDefaultSettingPayload(
+        let rawData = try await session.requestPayload(ep).value
+        var initial = try NativeSubscribeDetailDraft.fromDefaultSettingPayload(
           rawData, fallbackMediaType: seed.mediaType
         ).normalizedFilterOptions()
         initial.mediaSource = seed.mediaSource
@@ -1280,7 +1287,7 @@ struct NativeSubscribeEditorSheet: View {
         let ep = try APIEndpoint(
           path: ["system", "setting", "public", key], responseContract: .payload)
         let rawData = try await session.requestPayload(ep).value
-        snapshot = NativeSubscribeDetailDraft.fromDefaultSettingPayload(
+        snapshot = try NativeSubscribeDetailDraft.fromDefaultSettingPayload(
           rawData, fallbackMediaType: mediaType
         ).normalizedFilterOptions()
       }
@@ -1349,8 +1356,9 @@ struct NativeSubscribeEditorSheet: View {
     return result
   }
 
+  /// 保存成功后才通知父页刷新，拒绝或超时均保留当前草稿。
   private func save() async {
-    guard let baseline = loaded, hasChanges, isSearchIntervalValid else { return }
+    guard !isSaving, let baseline = loaded, hasChanges, isSearchIntervalValid else { return }
     isSaving = true
     errorMessage = nil
     defer { isSaving = false }
@@ -1389,15 +1397,14 @@ struct NativeSubscribeEditorSheet: View {
         onCreated?(seed.season != nil ? (draft.season ?? seed.season) : nil)
       case .defaultRule(let mediaType):
         let key = Self.defaultConfigSettingKey(for: mediaType)
-        let payload = draft.defaultRuleWritePayload(mediaType: mediaType)
+        let payload = try draft.updatedDefaultRule(relativeTo: baseline)
         let body = try JSONSerialization.data(withJSONObject: payload)
         let endpoint = try APIEndpoint(
           path: ["system", "setting", key],
           method: .post,
-          body: body,
-          responseContract: .payload
+          body: body
         )
-        _ = try await session.requestPayload(endpoint)
+        try await session.perform(endpoint)
       }
       try Task.checkCancellation()
       loaded = draft
@@ -1410,6 +1417,7 @@ struct NativeSubscribeEditorSheet: View {
     }
   }
 
+  /// 经用户确认后按订阅编号删除并刷新父页。
   private func deleteSubscribe() async {
     guard let subID = subscribeID else { return }
     isDeleting = true
@@ -1463,8 +1471,9 @@ struct NativeSubscribeEditorSheet: View {
   private static let audioFormatOptions: [(String, String)] = [
     ("", "全部"),
     ("DSD|FLAC|ALAC|APE|WAV|AIFF|PCM", "无损格式"),
-    ("FLAC", "FLAC"), ("DSD", "DSD"), ("ALAC", "ALAC"), ("WAV", "WAV"),
-    ("MP3", "MP3"), ("AAC", "AAC"), ("OGG", "OGG"), ("OPUS", "OPUS"),
+    ("DSD", "DSD"), ("FLAC", "FLAC"), ("ALAC", "ALAC"), ("APE", "APE"),
+    ("WAV", "WAV"), ("AIFF", "AIFF"), ("PCM", "PCM"),
+    ("MP3", "MP3"), ("AAC", "AAC"), ("OGG", "OGG"), ("OPUS", "OPUS"), ("WMA", "WMA"),
   ]
 
   private static let audioBitrateOptions: [(Int, String)] = [
@@ -1477,7 +1486,8 @@ struct NativeSubscribeEditorSheet: View {
   ]
 
   private static let audioSampleRateOptions: [(Int, String)] = [
-    (0, "不限"), (44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz"), (192000, "192 kHz"),
+    (0, "不限"), (44100, "44.1 kHz"), (48000, "48 kHz"), (88200, "88.2 kHz"),
+    (96000, "96 kHz"), (176400, "176.4 kHz"), (192000, "192 kHz"),
   ]
 }
 
@@ -1652,6 +1662,7 @@ private struct NativeSubEpisodeGroupOption: Decodable, Sendable, Identifiable {
   }
 }
 
+/// 单条详情与默认规则共用的服务端订阅字段。
 private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   let type: String?
   let mediaSource: String?
@@ -1707,6 +1718,7 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
     case minSampleRate = "min_sample_rate"
   }
 
+  /// 兼容历史标志位与不同来源的媒体编号。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     type = try? c.decode(String.self, forKey: .type)
@@ -1764,7 +1776,9 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   }
 }
 
+/// 编辑中的订阅字段，默认规则额外保留原始对象以便增量合并。
 private struct NativeSubscribeDetailDraft: Equatable {
+  private var defaultSettingData: Data?
   var mediaType = ""
   var mediaSource = ""
   var mediaID = ""
@@ -1795,8 +1809,10 @@ private struct NativeSubscribeDetailDraft: Equatable {
   var minBitDepth = 0
   var minSampleRate = 0
 
+  /// 仅供首次载入前展示空状态。
   init() {}
 
+  /// 按字段还原编辑状态，音频数值保留服务端单位。
   init(raw: NativeSubscribeDetailRaw) {
     mediaType = raw.type ?? ""
     mediaSource = raw.mediaSource ?? ""
@@ -1833,29 +1849,37 @@ private struct NativeSubscribeDetailDraft: Equatable {
     minSampleRate = max(raw.minSampleRate ?? 0, 0)
   }
 
-  /// 从默认设置负载构造编辑草稿，并使用媒体类型补全缺省值。
-  static func fromDefaultSettingPayload(_ data: Data, fallbackMediaType: String) -> Self {
-    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      var empty = Self()
-      empty.mediaType = fallbackMediaType
-      return empty
-    }
-    let outer = (json["data"] as? [String: Any]) ?? json
-    let valueDict = (outer["value"] as? [String: Any]) ?? [:]
-    if let valueData = try? JSONSerialization.data(withJSONObject: valueDict),
-      let decoded = try? JSONDecoder().decode(NativeSubscribeDetailRaw.self, from: valueData)
-    {
-      var built = Self(raw: decoded)
-      built.mediaType = fallbackMediaType
-      return built
-    }
-    var empty = Self()
-    empty.mediaType = fallbackMediaType
-    return empty
+  /// 只把明确未设置的 null 当空规则，损坏或缺失的配置交给界面重试。
+  static func fromDefaultSettingPayload(_ data: Data, fallbackMediaType: String) throws -> Self {
+    guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let success = envelope["success"] as? NSNumber,
+      CFGetTypeID(success) == CFBooleanGetTypeID(), success.boolValue,
+      let container = envelope["data"] as? [String: Any], let value = container["value"],
+      let fields = value is NSNull ? [:] : value as? [String: Any]
+    else { throw APIError.invalidResponse }
+    let valueData = try JSONSerialization.data(withJSONObject: fields)
+    var built = Self(raw: try JSONDecoder().decode(NativeSubscribeDetailRaw.self, from: valueData))
+    built.defaultSettingData = valueData
+    built.mediaType = fallbackMediaType
+    return built
   }
 
+  /// 默认设置接口替换整份对象，仅覆盖用户修改的字段，保留其它客户端的扩展字段及旧写法。
+  func updatedDefaultRule(relativeTo baseline: Self) throws -> [String: Any] {
+    guard let data = baseline.defaultSettingData,
+      var original = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { throw APIError.invalidResponse }
+    let previous = baseline.defaultRuleWritePayload(mediaType: baseline.mediaType) as NSDictionary
+    for (key, value) in defaultRuleWritePayload(mediaType: baseline.mediaType) {
+      if (previous[key] as? NSObject)?.isEqual(value) != true { original[key] = value }
+    }
+    return original
+  }
+
+  /// 单条更新仅发送变化字段，显式清空的值写作 null。
   func writePayload(id: Int, relativeTo baseline: Self) -> [String: Any] {
     var payload: [String: Any] = ["id": id]
+    /// 文本清空时标记为 null，未变动的字段不发。
     func assignOptional(_ key: String, _ current: String, _ old: String) {
       let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
       let oldTrimmed = old.trimmingCharacters(in: .whitespacesAndNewlines)

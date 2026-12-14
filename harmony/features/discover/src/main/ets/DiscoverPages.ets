@@ -275,6 +275,7 @@ struct PosterCard {
     return mediaServerShowsWatchedBadge(this.item);
   }
 
+  /** 海报快捷订阅成功后仅允许编辑已读回的规则。 */
   @Builder
   private posterContextMenuBuilder() {
     Menu() {
@@ -291,26 +292,12 @@ struct PosterCard {
             try { promptAction.showToast({ message: res.message, duration: 2000 }); } catch { /* ignore */ }
             if (res.ok && res.id > 0 && await repo.shouldShowEditDialogOnSubscribe(this.item.type)) {
               const loadedSub = await repo.fetchSubscriptionDetail(res.id);
-              this.activeQuickEditor = loadedSub ?? {
-                id: res.id,
-                name: this.item.title,
-                year: this.item.year,
-                type: this.item.type,
-                season: this.item.type === '电视剧' ? 1 : 0,
-                totalEpisode: 0,
-                lackEpisode: 0,
-                state: 'R',
-                posterUrl: this.item.posterUrl,
-                backdropUrl: this.item.backdropUrl,
-                vote: this.item.vote,
-                description: this.item.overview,
-                savePath: '',
-                quality: '',
-                resolution: '',
-                mediaSource: this.item.source,
-                mediaId: this.item.mediaId || this.item.tmdbId || this.item.doubanId || this.item.id
-              };
-              this.showQuickEditorSheet = true;
+              if (loadedSub !== null) {
+                this.activeQuickEditor = loadedSub;
+                this.showQuickEditorSheet = true;
+              } else {
+                try { promptAction.showToast({ message: '已订阅，规则读取失败，请到我的订阅中编辑', duration: 2500 }); } catch { /* 页面已离开 */ }
+              }
             }
           })
       }

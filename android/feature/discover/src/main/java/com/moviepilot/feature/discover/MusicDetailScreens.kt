@@ -414,14 +414,10 @@ fun MusicAlbumDetailScreen(
                                         if (ok) isSubscribed = true
                                         feedback = msg to !ok
                                         if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
-                                            activeSubscribeEditor = repository.fetchSubscriptionDetail(subId) ?: SubscribeItemDto(
-                                                id = subId,
-                                                name = resolvedTitle,
-                                                year = resolvedYear,
-                                                type = "音乐",
-                                                mediaSource = resolvedSource,
-                                                mediaId = seed.id,
-                                            )
+                                            activeSubscribeEditor = repository.fetchSubscriptionDetail(subId)
+                                            if (activeSubscribeEditor == null) {
+                                                feedback = "已订阅，规则读取失败，请到我的订阅中编辑" to true
+                                            }
                                         }
                                     }
                                 }
