@@ -5565,10 +5565,6 @@ export struct HarmonySettingsHubPage {
     ChannelSettingsSheet({
       resourceSearchEnable: this.resourceSearchEnable,
       onClose: () => { this.showNotificationsSheet = false; },
-      onOpenAuthorization: () => {
-        this.showNotificationsSheet = false;
-        this.showAuthorizationSheet = true;
-      },
       onChanged: (next: MpChannelSettings) => {
         this.channelSettings = next;
         this.channelCount = next.connections.length;

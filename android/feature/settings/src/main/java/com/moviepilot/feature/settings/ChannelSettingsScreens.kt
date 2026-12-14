@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
@@ -305,14 +304,13 @@ private fun isDirectImageUrl(url: String?): Boolean {
  * 新版通知渠道设置主页面（完整对齐 V3 `/api/v1/notification/channels` 架构与 Web `ChannelFeatureSettings.vue`）：
  * - 按 `orders["notification"]` 顺序展示共享渠道连接卡片及通知路由/机器人交互摘要；
  * - 支持新增共享连接、统一 3 页签编辑弹窗（连接配置 / 通知管理 / 交互管理）、卡片上下排序、带引用计数确认的安全删除；
- * - 集成全局通知设置（`NotificationSwitchs` 9 类消息 + `NotificationSendTime`）及渠道授权快捷入口。
+ * - 集成全局通知设置（`NotificationSwitchs` 9 类消息 + `NotificationSendTime`）。
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationsSettingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
-    onOpenAuthorization: (() -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
@@ -400,13 +398,6 @@ fun NotificationsSettingsScreen(
                 contentDescription = "全局通知设置",
                 onClick = { showGlobalSettings = true },
             )
-            if (onOpenAuthorization != null) {
-                ExpressiveHeaderActionButton(
-                    icon = Icons.Rounded.Key,
-                    contentDescription = "渠道授权",
-                    onClick = onOpenAuthorization,
-                )
-            }
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.Add,
                 contentDescription = "新增通知渠道",
@@ -447,14 +438,6 @@ fun NotificationsSettingsScreen(
                             icon = Icons.Rounded.NotificationsActive,
                             onClick = { showGlobalSettings = true },
                         )
-                        if (onOpenAuthorization != null) {
-                            NativeAdaptivePill(
-                                title = "渠道授权管理",
-                                selected = false,
-                                icon = Icons.Rounded.Key,
-                                onClick = onOpenAuthorization,
-                            )
-                        }
                         NativeAdaptivePill(
                             title = "新增渠道连接",
                             selected = true,

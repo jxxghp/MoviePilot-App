@@ -2205,7 +2205,6 @@ fun MoviePilotRootShell(
                                                                     AppRoute.NotificationsSettings -> NotificationsSettingsScreen(
                                                                         repository = repository,
                                                                         onBack = ::popRoute,
-                                                                        onOpenAuthorization = { pushRoute(AppRoute.ChannelAuthorization) },
                                                                     )
                                                                     AppRoute.ChannelAuthorization -> ChannelAuthorizationScreen(
                                                                         repository = repository,

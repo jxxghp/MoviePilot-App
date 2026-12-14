@@ -249,5 +249,6 @@ test('渠道辅助规则校验与页面接线检查（12 渠道字段、丢弃�
   assert.match(settingsSource, /ChannelSettingsSheet/)
   assert.match(settingsSource, /ChannelAuthorizationSheet/)
   assert.match(channelSheetSource, /全局通知设置/)
+  assert.doesNotMatch(channelSheetSource, /onOpenAuthorization|Button\('渠道授权'\)/)
   assert.match(authSheetSource, /formatBindingCommand/)
 })

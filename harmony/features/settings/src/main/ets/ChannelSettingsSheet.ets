@@ -65,7 +65,7 @@ import {
 
 /**
  * 新版 V3 通知渠道设置半模态（单 Sheet 多视图切换，避免鸿蒙嵌套 `bindSheet` 冲突）：
- * - `list`：按 `orders.notification` 排序展示共享连接、排序、删除引用提示、全局通知设置与渠道授权入口；
+ * - `list`：按 `orders.notification` 排序展示共享连接、排序、删除引用提示与全局通知设置；
  * - `create`：创建新的共享连接（严格仅提交连接配置字段）；
  * - `editor`：三段式切换（连接配置 / 通知管理 / 交互管理），保留各自草稿与乐观锁版本号，含 409 冲突自动重载；
  * - `global`：全局通知消息范围（9 类含智能体）与发送时间窗口（`NotificationSendTime`）。
@@ -76,7 +76,6 @@ export struct ChannelSettingsSheet {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop resourceSearchEnable: boolean = true;
   onClose: () => void = () => {};
-  onOpenAuthorization: () => void = () => {};
   onChanged: (settings: MpChannelSettings) => void = () => {};
 
   // 顶层视图状态：'list' | 'create' | 'editor' | 'global'
@@ -1149,18 +1148,11 @@ export struct ChannelSettingsSheet {
 
   @Builder
   private buildListView() {
-    Row({ space: 10 }) {
-      Button('全局通知设置')
-        .layoutWeight(1).height(38).borderRadius(19)
-        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '18'))
-        .fontColor(this.accentHex).fontSize(13).fontWeight(FontWeight.Medium)
-        .onClick(() => { this.openGlobalView(); })
-      Button('渠道授权')
-        .layoutWeight(1).height(38).borderRadius(19)
-        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-        .fontColor(mpPrimaryText(this.isDark)).fontSize(13).fontWeight(FontWeight.Medium)
-        .onClick(() => { this.onOpenAuthorization(); })
-    }.width('100%')
+    Button('全局通知设置')
+      .width('100%').height(38).borderRadius(19)
+      .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '18'))
+      .fontColor(this.accentHex).fontSize(13).fontWeight(FontWeight.Medium)
+      .onClick(() => { this.openGlobalView(); })
 
     if (this.loading && this.settings === null) {
       HarmonyCardGridSkeleton({
