@@ -933,6 +933,7 @@ private class PlayerSessionState(
     var embyQuality by mutableStateOf(EmbyQuality.ORIGINAL)
     var decodedSize by mutableStateOf("")
     var qualityError by mutableStateOf("")
+    var qualitySwitchJob: Job? = null
     val supportsEmbyQuality = request.serverType.equals("emby", true) && !request.isAudio &&
         !request.isBlurayDisc && request.activeRouteKind in setOf("server_lan", "server_wan") &&
         request.streamHeaders.any { it.key.equals("X-Emby-Token", true) && it.value.isNotBlank() } &&
@@ -1164,12 +1165,53 @@ private class PlayerRuntimeController(
     /** HLS 分片由原生内核同源鉴权，换流沿用当前进度与外挂字幕。 */
     fun changeEmbyQuality(quality: EmbyQuality) {
         if (!session.supportsEmbyQuality || quality == session.embyQuality) return
+        if (session.qualitySwitchJob?.isActive == true) return
         val deviceId = repository?.playbackProgressReporter?.clientId ?: return
         val url = embyQualityUrl(request.url, quality, deviceId) ?: return
         val position = activeCurrentPositionMs().coerceAtLeast(0L)
+        val stop = stopEmbyEncodingRequest(session.activeStreamRouteRef.get().first)
+        val player = exoPlayer
+        if (stop != null && player != null) {
+            // 停止分片加载，防止旧清单在 DELETE 后重新创建原码率的转码任务。
+            val oldRoute = session.activeStreamRouteRef.get()
+            session.qualityError = ""
+            player.stop()
+            ui.hudMessage = "正在切换至 ${quality.label}"
+            session.qualitySwitchJob = playerScope.launch {
+                val status = withContext(Dispatchers.IO) {
+                    try {
+                        val client = PlaybackHttpDataSource.createOkHttpClient(
+                            originUrl = "",
+                            headers = emptyMap(),
+                            allowSelfSignedTls = request.allowSelfSignedTls ||
+                                runCatching { NativeSecretStore(context).allowSelfSignedTls }.getOrDefault(false),
+                            streamUrl = oldRoute.first,
+                            streamHeaders = oldRoute.second,
+                        ).newBuilder().followRedirects(false).retryOnConnectionFailure(false)
+                            .callTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build()
+                        client.newCall(stop).execute().use { it.code }
+                    } catch (_: java.io.IOException) {
+                        0
+                    }
+                }
+                if (status !in 200..299 && quality != EmbyQuality.ORIGINAL) {
+                    applyEmbyQuality(EmbyQuality.ORIGINAL, request.url, position)
+                    val reason = if (status == 0) "网络异常" else "HTTP $status"
+                    session.qualityError = "旧转码停止失败，已切回原画 · $reason"
+                    ui.hudMessage = session.qualityError
+                } else {
+                    applyEmbyQuality(quality, url, position)
+                }
+            }
+            return
+        }
+        applyEmbyQuality(quality, url, position)
+    }
+
+    private fun applyEmbyQuality(quality: EmbyQuality, url: String, position: Long) {
         session.embyQuality = quality
         session.decodedSize = ""
-        session.qualityError = ""
+        if (quality != EmbyQuality.ORIGINAL) session.qualityError = ""
         session.activeStreamRouteRef.set(url to request.streamHeaders)
         session.currentRouteKind = if (quality == EmbyQuality.ORIGINAL) request.activeRouteKind else "emby_hls"
         session.playbackLoadFailed = false
@@ -2573,6 +2615,7 @@ private fun PlayerExoEngineEffect(controller: PlayerRuntimeController) {
         }
         onDispose {
             ep.removeListener(listener)
+            session.qualitySwitchJob?.cancel()
             nightModeEffect.release()
             if (controller.ownsPlayer) {
                 val isEngineSwitch = session.suppressStopForEngineSwitchRef.compareAndSet(true, false)

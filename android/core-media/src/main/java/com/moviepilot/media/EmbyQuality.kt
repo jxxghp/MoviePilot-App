@@ -1,6 +1,23 @@
 package com.moviepilot.media
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+
+/** 从当前转码地址提取精确的停止目标，禁止对缺少会话标识的设备发起清理。 */
+internal fun stopEmbyEncodingRequest(activeUrl: String): Request? {
+    val source = activeUrl.toHttpUrlOrNull() ?: return null
+    val path = source.pathSegments
+    if (path.size < 3 || !path[path.size - 3].equals("Videos", true) || path.last() != "master.m3u8") return null
+    val device = source.queryParameter("DeviceId")?.takeIf { it.isNotBlank() } ?: return null
+    val session = source.queryParameter("PlaySessionId")?.takeIf { it.isNotBlank() } ?: return null
+    val url = source.newBuilder().query(null).fragment(null)
+        .removePathSegment(path.lastIndex)
+        .setPathSegment(path.lastIndex - 1, "ActiveEncodings")
+        .addQueryParameter("DeviceId", device)
+        .addQueryParameter("PlaySessionId", session)
+        .build()
+    return Request.Builder().url(url).delete().build()
+}
 
 /** 直连视频的输出上限。 */
 internal enum class EmbyQuality(val label: String, val height: Int, val mbps: Int) {

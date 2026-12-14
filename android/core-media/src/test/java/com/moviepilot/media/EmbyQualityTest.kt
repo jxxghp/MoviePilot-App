@@ -30,4 +30,15 @@ class EmbyQualityTest {
         assertNull(embyQualityUrl(url.replace("Videos", "proxy"), EmbyQuality.HD, "device"))
         assertNull(embyQualityUrl(url.substringBefore('?'), EmbyQuality.HD, "device"))
     }
+
+    /** 多次切档只清理正在播放的设备会话，拒绝缺少标识的请求。 */
+    @Test fun stopOnlyCurrentEncoding() {
+        val full = embyQualityUrl(url, EmbyQuality.FULL_HD, "android+A")!!
+        val stop = stopEmbyEncodingRequest(full)!!
+        assertEquals("DELETE", stop.method)
+        assertEquals("https://example.org:8443/media/emby/Videos/ActiveEncodings?DeviceId=android%2BA&PlaySessionId=session", stop.url.toString())
+        assertNull(stopEmbyEncodingRequest(url))
+        assertNull(stopEmbyEncodingRequest(full.replace("DeviceId=", "missing=")))
+        assertNull(stopEmbyEncodingRequest(full.replace("PlaySessionId=", "missing=")))
+    }
 }
