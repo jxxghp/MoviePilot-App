@@ -34,7 +34,7 @@ android {
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.moviepilot.app"
+        applicationId = "com.moviepilot.app.embytest"
         minSdk = 29
         targetSdk = 35
         versionCode = (project.findProperty("MOVIEPILOT_VERSION_CODE") as String?)?.toIntOrNull() ?: 2000301

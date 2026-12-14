@@ -1,0 +1,29 @@
+package com.moviepilot.media
+
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.*
+import org.junit.Test
+
+/** 校验反代路径、版本选择和 HLS 会话隔离。 */
+class EmbyQualityTest {
+    private val url = "https://example.org:8443/media/emby/Videos/23/stream?static=true&MediaSourceId=a%2Bb"
+
+    /** 切换档位不能继承静态流参数或复用旧分片。 */
+    @Test fun switchesQuality() {
+        val hd = embyQualityUrl(url, EmbyQuality.HD, "device")!!.toHttpUrl()
+        val sd = embyQualityUrl(url, EmbyQuality.SD, "device")!!.toHttpUrl()
+        assertEquals("https://example.org:8443/media/emby/Videos/23/master.m3u8", hd.newBuilder().query(null).build().toString())
+        assertEquals("a+b", hd.queryParameter("MediaSourceId"))
+        assertNull(hd.queryParameter("static"))
+        assertEquals("720", hd.queryParameter("MaxHeight"))
+        assertEquals("4000000", hd.queryParameter("VideoBitrate"))
+        assertNotEquals(hd.queryParameter("PlaySessionId"), sd.queryParameter("PlaySessionId"))
+        assertEquals(url, embyQualityUrl(url, EmbyQuality.ORIGINAL, "device"))
+    }
+
+    /** 后台代理和缺少媒体版本的地址不能用于请求转码。 */
+    @Test fun rejectsOtherRoutes() {
+        assertNull(embyQualityUrl(url.replace("Videos", "proxy"), EmbyQuality.HD, "device"))
+        assertNull(embyQualityUrl(url.substringBefore('?'), EmbyQuality.HD, "device"))
+    }
+}

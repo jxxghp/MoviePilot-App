@@ -437,6 +437,7 @@ fun formatDurationMs(ms: Long): String {
 
 /** 格式化媒体服务器播放方式描述（供右上角弹出菜单与内核面板展示，不占用顶部标题空间）。 */
 private fun formatPlaybackRouteSummary(routeKind: String): String? = when (routeKind) {
+    "emby_hls" -> "Emby 转码 · HLS"
     "server_lan" -> "直流播放 · 局域网直连"
     "server_wan" -> "直流播放 · 外网直连"
     "strm_direct" -> "直流播放 · STRM 直链"
@@ -929,6 +930,12 @@ private class PlayerSessionState(
     val activeStreamRouteRef: AtomicReference<Pair<String, Map<String, String>>> =
         AtomicReference(request.url to request.streamHeaders)
     var currentRouteKind by mutableStateOf(request.activeRouteKind)
+    var embyQuality by mutableStateOf(EmbyQuality.ORIGINAL)
+    val qualityDeviceId = java.util.UUID.randomUUID().toString()
+    val supportsEmbyQuality = request.serverType.equals("emby", true) && !request.isAudio &&
+        !request.isBlurayDisc && request.activeRouteKind in setOf("server_lan", "server_wan") &&
+        request.streamHeaders.any { it.key.equals("X-Emby-Token", true) && it.value.isNotBlank() } &&
+        embyQualityUrl(request.url, EmbyQuality.ORIGINAL, qualityDeviceId) != null
     var activeEngineKind by mutableStateOf(
         if (ownsPlayer && !request.isAudio) {
             ResolvedAndroidEngine.fromId(primaryEngineId)
@@ -1153,10 +1160,36 @@ private class PlayerRuntimeController(
         )
     }
 
+    /** HLS 分片由原生内核同源鉴权，换流沿用当前进度与外挂字幕。 */
+    fun changeEmbyQuality(quality: EmbyQuality) {
+        if (!session.supportsEmbyQuality || quality == session.embyQuality) return
+        val url = embyQualityUrl(request.url, quality, session.qualityDeviceId) ?: return
+        val position = activeCurrentPositionMs().coerceAtLeast(0L)
+        session.embyQuality = quality
+        session.activeStreamRouteRef.set(url to request.streamHeaders)
+        session.currentRouteKind = if (quality == EmbyQuality.ORIGINAL) request.activeRouteKind else "emby_hls"
+        session.playbackLoadFailed = false
+        if (isMpvActive) {
+            switchVideoEngine(ResolvedAndroidEngine.NATIVE, "已切换原生内核播放转码流")
+        } else {
+            exoPlayer?.let { player ->
+                val item = player.currentMediaItem?.buildUpon() ?: MediaItem.Builder()
+                player.setMediaItem(item.setUri(Uri.parse(url)).build(), position)
+                player.prepare()
+            }
+            ui.hudMessage = "画质 · ${quality.label}"
+        }
+    }
+
     /** 播放器内一键热切换内核：保留当前进度与 `play_session_id`，绝不向媒体服务器发送 `stopped`。 */
     fun switchVideoEngine(target: ResolvedAndroidEngine, reasonNotice: String? = null) {
         // 蓝光导航固定 mpv，禁止内核热切换，避免盘内字幕/菜单失效。
         if (!ownsPlayer || request.isAudio || request.isBlurayDisc || target == session.activeEngineKind) return
+        if (target == ResolvedAndroidEngine.ENHANCED && session.embyQuality != EmbyQuality.ORIGINAL) {
+            session.embyQuality = EmbyQuality.ORIGINAL
+            session.currentRouteKind = request.activeRouteKind
+            session.activeStreamRouteRef.set(request.url to request.streamHeaders)
+        }
         session.engineCarryPositionMs = activeCurrentPositionMs().coerceAtLeast(0L)
         session.suppressStopForEngineSwitchRef.set(true)
         session.playbackLoadFailed = false
@@ -2125,7 +2158,8 @@ fun NativeMediaPlayerOverlay(
         } else {
             val built = sharedPlayer ?: buildConfiguredExoPlayer(
                 context = context,
-                request = request,
+                request = if (session.embyQuality == EmbyQuality.ORIGINAL) request else
+                    request.copy(url = session.activeStreamRouteRef.get().first),
                 resumePositionOverrideMs = session.engineCarryPositionMs,
                 activeStreamProvider = { session.activeStreamRouteRef.get() },
                 prefetchedSubtitles = session.prefetchedSubtitles.toMap(),
@@ -2588,6 +2622,11 @@ private fun createExoOverlayListener(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            if (session.embyQuality != EmbyQuality.ORIGINAL) {
+                controller.changeEmbyQuality(EmbyQuality.ORIGINAL)
+                ui.hudMessage = "Emby 转码播放失败，已切回原画"
+                return
+            }
             val currentPositionMs = ep.currentPosition.coerceAtLeast(0L)
             android.util.Log.i(
                 "PlayerEngine",
@@ -5729,12 +5768,33 @@ private fun VideoTopBarOverlay(
                 VideoIconButton(Icons.Rounded.Cast, "投屏", { ui.bumpInteraction(); ui.showCastSheet = true })
             }
             Box {
+                var pickingQuality by remember(request.url) { mutableStateOf(false) }
                 VideoIconButton(Icons.Rounded.MoreHoriz, "更多播放选项", {
+                    pickingQuality = false
                     ui.bumpInteraction(); ui.showTopMoreMenu = true
                 })
                 DropdownMenu(expanded = ui.showTopMoreMenu, onDismissRequest = {
                     ui.showTopMoreMenu = false; ui.bumpInteraction()
                 }) {
+                    if (pickingQuality) {
+                        EmbyQuality.entries.forEach { quality ->
+                            DropdownMenuItem(text = {
+                                Text(if (quality == session.embyQuality) "✓ ${quality.label}" else quality.label)
+                            }, onClick = {
+                                ui.showTopMoreMenu = false
+                                ui.bumpInteraction()
+                                controller.changeEmbyQuality(quality)
+                            })
+                        }
+                        return@DropdownMenu
+                    }
+                    if (controller.ownsPlayer && session.supportsEmbyQuality &&
+                        session.currentRouteKind in setOf(request.activeRouteKind, "emby_hls")) {
+                        VideoMoreItem("Emby 画质 · ${session.embyQuality.label}", Icons.Rounded.Tune) {
+                            pickingQuality = true
+                            ui.bumpInteraction()
+                        }
+                    }
                     if (!isLandscape && !request.blurayMenuMode && !menuOverlayVisible) {
                         if (pipSupported) {
                             VideoMoreItem("小窗播放", Icons.Rounded.PictureInPictureAlt) {
