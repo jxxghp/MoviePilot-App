@@ -690,28 +690,18 @@ fun DashboardScreen(
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         SpeedSubBox(
-                                            speed = dashboardDownloaderSpeedLabel(resourceState.downloadSpeed.value),
                                             label = "下载速度",
                                             icon = Icons.Rounded.ArrowDownward,
                                             tint = colors.success,
                                             modifier = Modifier.weight(1f),
-                                            statusText = dashboardDownloaderReadingStatusLabel(
-                                                reading = resourceState.downloadSpeed,
-                                                active = downloaderActive,
-                                            ),
-                                            statusFailed = resourceState.downloadSpeed.failed,
+                                            reading = resourceState.downloadSpeed,
                                         )
                                         SpeedSubBox(
-                                            speed = dashboardDownloaderSpeedLabel(resourceState.uploadSpeed.value),
                                             label = "上传速度",
                                             icon = Icons.Rounded.ArrowUpward,
                                             tint = colors.info,
                                             modifier = Modifier.weight(1f),
-                                            statusText = dashboardDownloaderReadingStatusLabel(
-                                                reading = resourceState.uploadSpeed,
-                                                active = downloaderActive,
-                                            ),
-                                            statusFailed = resourceState.uploadSpeed.failed,
+                                            reading = resourceState.uploadSpeed,
                                         )
                                     }
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1629,13 +1619,11 @@ private fun StatGridCard(
 /** 下载器单向速率卡；可独立显示失败、陈旧提示与最后成功时间。 */
 @Composable
 private fun SpeedSubBox(
-    speed: String,
+    reading: DashboardResourceReading,
     label: String,
     icon: ImageVector,
     tint: Color,
     modifier: Modifier = Modifier,
-    statusText: String? = null,
-    statusFailed: Boolean = false,
 ) {
     val colors = LocalMoviePilotColors.current
     Row(
@@ -1654,14 +1642,10 @@ private fun SpeedSubBox(
             Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
-            Text(speed, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(dashboardDownloaderSpeedLabel(reading.value), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(label, color = colors.textMuted, fontSize = 11.sp)
-            statusText?.let {
-                Text(
-                    text = it,
-                    color = if (statusFailed) colors.warning else colors.textMuted,
-                    fontSize = 10.sp,
-                )
+            if (reading.failed || reading.stale) {
+                Text(if (reading.failed) "更新失败" else "数据待更新", color = colors.warning, fontSize = 10.sp)
             }
         }
     }
