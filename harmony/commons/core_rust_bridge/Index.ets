@@ -185,6 +185,7 @@ export {
   MpMusicAlbumDetail,
   MpMusicArtistDetail,
   MpServiceConfig,
+  downloaderOptions, validDownloaderMapping, MpDownloaderOptions, MpDownloaderMapping,
   MpDirectoryConfig,
   MpStorageConfig,
   storageReference,

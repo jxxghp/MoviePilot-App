@@ -2016,7 +2016,11 @@ class NativeHandler(BaseHTTPRequestHandler):
                 }
             ],
             "Storages": self.storage_options(mode) if mode == "storage-instances" else [{"name": "本地存储", "type": "local"}],
-            "Downloaders": [{"name": "Qbittorrent", "type": "qbittorrent", "enabled": True, "default": True}],
+            "Downloaders": [{
+                "name": "Qbittorrent", "type": "qbittorrent", "enabled": True, "default": True,
+                "config": {"host": "http://fixture.test", "custom": "keep", "incomplete_files_ext": True},
+                "path_mapping": [["smb:/data:a", "D:/movies"]], "extension": 17,
+            }],
             "MediaServers": [{"name": "Emby 主库", "type": "emby", "enabled": True, "default": True}],
             "Notifications": [{"name": "合成推送", "type": "wechat", "enabled": True, "switchs": ["整理入库", "订阅通知"]}],
             "UserFilterRuleGroups": [{"name": "4K 优先", "media_type": "电影", "rule_string": "4K > 1080P"}],

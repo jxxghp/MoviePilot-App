@@ -2242,7 +2242,8 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(profile["nickname"] as? String, "Nickname")
     XCTAssertEqual(profile["telegram_userid"] as? Int, 123)
     let roles = try XCTUnwrap(edited["permissions"] as? [String: Any])
-    XCTAssertEqual(roles["features"] as? [String: Bool], ["plugin.demo.main": false, "subscribe.tv": false])
+    XCTAssertEqual(
+      roles["features"] as? [String: Bool], ["plugin.demo.main": false, "subscribe.tv": false])
   }
 
   /// P3.2b：验证多来源片库探索筛选切换与发现页模块编排开关持久化，零 WebView。
@@ -4867,6 +4868,60 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 实际打开原生编辑器，业务失败后保留草稿，核对重试回写和再次进入时的显示。
+  func testNativeDownloaderOptionsRetryAndRoundTrip() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let entry = app.buttons["native-settings-downloaders"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+    let row = app.buttons["native-downloader-row-0"]
+    XCTAssertTrue(row.waitForExistence(timeout: 12))
+    tap(row, app: app)
+    let save = app.buttons["native-downloader-save"]
+    XCTAssertTrue(save.waitForExistence(timeout: 12))
+    capture("native-downloader-connection")
+    toggle("native-downloader-sequentail", to: true, app: app)
+    toggle("native-downloader-suffix", to: false, app: app)
+    let storage = app.buttons["native-downloader-storage-0"]
+    reveal(storage, app: app)
+    XCTAssertTrue(storage.isHittable)
+    capture("native-downloader-options")
+    try await configure("a", mode: "settings-save-failed")
+    tap(save, app: app)
+    let confirm = app.alerts.buttons["好"]
+    XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+    confirm.tap()
+    let failed = try await settingsWriteSnapshot()
+    XCTAssertTrue(failed.writes.isEmpty)
+    XCTAssertTrue(save.isEnabled)
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    let committed = try await settingsWriteSnapshot()
+    XCTAssertEqual(committed.writes.compactMap { $0["key"] as? String }, ["Downloaders"])
+    let rows = try XCTUnwrap(committed.values["Downloaders"] as? [[String: Any]])
+    let edited = try XCTUnwrap(rows.first)
+    let config = try XCTUnwrap(edited["config"] as? [String: Any])
+    XCTAssertEqual(config["sequentail"] as? Bool, true)
+    XCTAssertEqual(config["incomplete_files_ext"] as? Bool, false)
+    XCTAssertEqual(config["custom"] as? String, "keep")
+    XCTAssertEqual(edited["extension"] as? Int, 17)
+    XCTAssertEqual(edited["path_mapping"] as? [[String]], [["smb:/data:a", "D:/movies"]])
+    app.navigationBars.buttons.firstMatch.tap()
+    tap(entry, app: app)
+    XCTAssertTrue(row.waitForExistence(timeout: 10))
+    tap(row, app: app)
+    XCTAssertTrue(save.waitForExistence(timeout: 10))
+    let suffix = app.switches["native-downloader-suffix"]
+    reveal(suffix, app: app)
+    XCTAssertEqual(suffix.value as? String, "0")
+    XCTAssertEqual(app.switches["native-downloader-sequentail"].value as? String, "1")
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
   /// 读取失败或损坏响应均不可保存默认值，重试成功后也只写用户明确修改的字段。
   func testNativeSettingsReadFailureNeverWritesDefaults() async throws {
     continueAfterFailure = false
@@ -7417,7 +7472,7 @@ final class NativeV2EntryTests: XCTestCase {
   }
 
   private static let priorityScrollIdentifiers: [String] = [
-    "native-user-editor-scroll",
+    "native-user-editor-scroll", "native-downloader-editor-scroll",
     "native-media-detail-scroll", "native-person-detail-scroll",
     "native-more-scroll", "native-diag-scroll", "native-appearance-scroll",
     "native-notification-settings-scroll", "native-widget-settings-scroll",
@@ -7435,6 +7490,7 @@ final class NativeV2EntryTests: XCTestCase {
   ]
 
   private static let toolbarActionIdentifiers: Set<String> = [
+    "native-downloader-save",
     "native-plugin-selection-done", "native-cron-apply", "native-cron-cancel",
     "native-cron-field-apply", "native-combobox-apply", "native-combobox-cancel",
     "native-modules-save", "native-modules-cancel",

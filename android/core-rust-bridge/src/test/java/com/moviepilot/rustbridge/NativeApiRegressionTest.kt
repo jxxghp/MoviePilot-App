@@ -31,6 +31,76 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 通过真实仓库验证下载选项、切换类型、默认交接及失败时不整表覆盖。 */
+    @Test fun downloaderOptionsPreserveMappingsAndRejectStaleLists() = runBlocking {
+        ApiFixture().use { api ->
+            val qb = """{"name":"A","type":"qbittorrent","enabled":true,"custom":17,"config":{"host":"http://demo.test","apikey":"synthetic","sequentail":true,"custom":"keep"},"path_mapping":[["cloud-2:/a:b","D:/media"]]}"""
+            val tr = """{"name":"B","type":"transmission","default":true,"enabled":true,"config":{"host":"http://tr.test","rename_partial_files":false}}"""
+            var rows = "[$qb,$tr]"
+            var reply = """{"success":true}"""
+            val writes = mutableListOf<String>()
+            api.route = { exchange ->
+                if (!exchange.requestURI.path.endsWith("/setting/Downloaders")) exchange.reply(404, "{}")
+                else if (exchange.requestMethod == "GET") exchange.reply(200, """{"success":true,"data":{"value":$rows}}""")
+                else {
+                    writes += exchange.requestBody.reader().readText()
+                    exchange.reply(200, reply)
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            val list = repo.fetchDownloaderSettings(owner).getOrThrow()
+            val first = list.first()
+            val mapping = first.mappings.single()
+            assertEquals("cloud-2", mapping.storage)
+            assertEquals("/a:b", mapping.path)
+            assertTrue(DownloaderMapping("C:\\a", "/b").valid)
+            assertFalse(DownloaderMapping("remote:C:/a", "/b").valid)
+            assertEquals("/a:b", mapping.select("local").source)
+            assertTrue(first.switches.getValue("incomplete_files_ext"))
+            assertFalse(list.last().switches.getValue("rename_partial_files"))
+            val draft = first.service.copy(name = "renamed", isDefault = true, apikey = "")
+            val changes = first.switches + mapOf("incomplete_files_ext" to false, "category" to true, "force_resume" to true, "first_last_piece" to true)
+            assertTrue(repo.updateDownloader(owner, first, draft, changes))
+            val saved = DownloaderSettings.parse(Json.parseToJsonElement(writes.single()))
+            assertTrue(saved.first().service.isDefault)
+            assertFalse(saved.last().service.isDefault)
+            assertEquals("", saved.first().service.apikey)
+            assertEquals(first.mappings, saved.first().mappings)
+            assertEquals(changes, saved.first().switches)
+            assertEquals("17", saved.first().source["custom"].toString())
+            assertEquals("keep", saved.first().source.getValue("config").jsonObject.getValue("custom").jsonPrimitive.content)
+            assertTrue(repo.updateDownloader(owner, first, draft.copy(type = "transmission"), mappings = emptyList()))
+            val switched = DownloaderSettings.parse(Json.parseToJsonElement(writes.last())).first()
+            val config = switched.source.getValue("config").jsonObject
+            assertEquals(setOf("username", "password", "host", "custom", "rename_partial_files"), config.keys)
+            assertTrue(switched.mappings.isEmpty())
+            assertTrue(repo.updateDownloader(owner, list.last(), null))
+            assertTrue(DownloaderSettings.parse(Json.parseToJsonElement(writes.last())).single().service.isDefault)
+            assertFalse(repo.updateDownloader(owner, first, draft.copy(name = "B")))
+            assertFalse(repo.updateDownloader(owner, first, draft, mappings = listOf(DownloaderMapping("relative", "/dl"))))
+            for (invalid in listOf("[$qb,$qb]", "[$qb,null]", "[$tr]", "{}", "broken", "[$qb]".replace("true", "42"))) {
+                rows = invalid
+                assertFalse(repo.updateDownloader(owner, first, draft))
+                assertFalse(repo.updateDownloader(owner, first, null))
+            }
+            assertEquals(3, writes.size)
+            rows = "null"
+            val new = DownloaderSettings.create(true)
+            reply = """{"success":"true"}"""
+            assertFalse(repo.updateDownloader(owner, new, draft))
+            reply = """{"success":true}"""
+            assertTrue(repo.updateDownloader(owner, new, draft))
+            val created = DownloaderSettings.parse(Json.parseToJsonElement(writes.last())).single()
+            assertTrue(created.switches.getValue("incomplete_files_ext"))
+            assertFalse(created.switches.getValue("sequentail"))
+            api.login(repo, "b")
+            assertFalse(repo.updateDownloader(owner, new, draft))
+            assertEquals(5, writes.size)
+        }
+    }
+
     /** 用户邮箱编辑不能改写头像、二次验证、数字渠道标识和隐藏权限，切换实例后不得再提交。 */
     @Test fun managedUserPreservesProfileAndNestedPermissionsAcrossEdits() = runBlocking {
         ApiFixture().use { api ->

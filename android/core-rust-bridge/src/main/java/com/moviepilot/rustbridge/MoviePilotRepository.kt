@@ -5197,56 +5197,29 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return ok
     }
 
-    /** 取得下载器配置列表。 */
-    suspend fun fetchDownloaders(): List<ServiceConfigDto> {
-        val arr = fetchSettingValue("Downloaders").asArr() ?: return emptyList()
-        return arr.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val cfg = obj["config"].asObj()
-            ServiceConfigDto(
-                name = obj.str("name") ?: return@mapNotNull null,
-                type = obj.str("type") ?: "qbittorrent",
-                enabled = obj.bool("enabled") ?: true,
-                isDefault = obj.bool("default") ?: false,
-                host = cfg?.str("host") ?: "",
-                username = cfg?.str("username") ?: "",
-                password = cfg?.str("password") ?: "",
-                rawJson = obj.toString(),
-            )
-        }
+    /** 下载与订阅页仅消费可选项，管理页单独区分空列表和读取失败。 */
+    suspend fun fetchDownloaders(): List<ServiceConfigDto> = fetchDownloaderSettings(captureGlobalSearchSession())
+        .getOrNull().orEmpty().map { it.service }
+
+    /** 加载完整快照，只有明确的空值可以表示未配置。 */
+    suspend fun fetchDownloaderSettings(owner: Any): Result<List<DownloaderSettings>> = runCatching {
+        val response = authedRequest(listOf("system", "setting", "Downloaders"), expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && isGlobalSearchSessionCurrent(owner))
+        val root = requireNotNull(json.parseToJsonElement(response.body).asObj())
+        require(root.strictBoolean("success") == true)
+        DownloaderSettings.parse(requireNotNull(root["data"].asObj()?.get("value")))
     }
 
-    /** 保存指定的下载器配置。 */
-    suspend fun saveDownloader(item: ServiceConfigDto, originalName: String? = null): Boolean {
-        val existing = fetchSettingValue("Downloaders").asArr()?.mapNotNull { it.asObj() }.orEmpty().toMutableList()
-        val matchIdx = originalName?.let { orig -> existing.indexOfFirst { it.str("name") == orig } } ?: -1
-        val baseMap = if (matchIdx >= 0) existing[matchIdx].toMutableMap() else mutableMapOf()
-        val cfgMap = (baseMap["config"].asObj() ?: JsonObject(emptyMap())).toMutableMap()
-        cfgMap["host"] = JsonPrimitive(item.host.trim())
-        if (item.username.isNotBlank() || cfgMap.containsKey("username")) cfgMap["username"] = JsonPrimitive(item.username.trim())
-        if (item.password.isNotBlank() || cfgMap.containsKey("password")) cfgMap["password"] = JsonPrimitive(item.password)
-        baseMap["name"] = JsonPrimitive(item.name.trim())
-        baseMap["type"] = JsonPrimitive(item.type.trim().ifBlank { "qbittorrent" })
-        baseMap["enabled"] = JsonPrimitive(item.enabled)
-        baseMap["default"] = JsonPrimitive(item.isDefault)
-        baseMap["config"] = JsonObject(cfgMap)
-        val updatedObj = JsonObject(baseMap)
-        if (item.isDefault) {
-            for (i in existing.indices) {
-                val m = existing[i].toMutableMap()
-                m["default"] = JsonPrimitive(false)
-                existing[i] = JsonObject(m)
-            }
-        }
-        if (matchIdx >= 0) existing[matchIdx] = updatedObj else existing.add(updatedObj)
-        return saveSettingValue("Downloaders", JsonArray(existing).toString())
-    }
-
-    /** 删除指定的下载器配置。 */
-    suspend fun deleteDownloader(name: String): Boolean {
-        val remaining = fetchSettingValue("Downloaders").asArr()?.mapNotNull { it.asObj() }
-            ?.filterNot { it.str("name") == name } ?: return false
-        return saveSettingValue("Downloaders", JsonArray(remaining).toString())
+    /** 写入前重读当前登录的配置并比对原行，空草稿表示删除。 */
+    suspend fun updateDownloader(owner: Any, original: DownloaderSettings, draft: ServiceConfigDto?,
+        switches: Map<String, Boolean> = original.switches, mappings: List<DownloaderMapping> = original.mappings): Boolean {
+        val rows = fetchDownloaderSettings(owner).getOrNull() ?: return false
+        val next = runCatching { DownloaderSettings.replace(rows, original, draft, switches, mappings) }.getOrNull() ?: return false
+        if (!resourceSearchEnabled.value) return false
+        val response = authedRequest(listOf("system", "setting", "Downloaders"), method = "POST", body = next.toString(),
+            expectedSettingsOwner = owner).getOrNull() ?: return false
+        return response.status in 200..299 && isGlobalSearchSessionCurrent(owner) &&
+            runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
     }
 
     /** 获取媒体服务器配置列表。 */

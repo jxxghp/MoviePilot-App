@@ -39,6 +39,7 @@ import {
   MpCommunityMedal,
   MpSimpleSettingItem,
   MpServiceConfig,
+  downloaderOptions, validDownloaderMapping, MpDownloaderOptions, MpDownloaderMapping,
   MpDirectoryConfig,
   MpStorageConfig,
   MpAdminStorageConfig,
@@ -2498,6 +2499,15 @@ export struct HarmonySettingsHubPage {
   @State private dirScraping: boolean = true;
   @State private dirNotify: boolean = true;
   @State private crudSaving: boolean = false;
+  @State private crudOwner: number = -1;
+  @State private downloadersLoadFailed: boolean = false;
+  @State private downloadersRevision: number = 0;
+  @State private downloadersOwner: number = -1;
+  @State private downloaderStorages: MpStorageConfig[] = [];
+  @State private downloaderError: string = '';
+  @State private mappingRevision: number = 0;
+  private downloadersLoadSequence: number = 0;
+  @State private downloaderOptions: MpDownloaderOptions = downloaderOptions({});
 
   onBack: () => void = () => {};
   onOpenSites: () => void = () => {};
@@ -2526,8 +2536,13 @@ export struct HarmonySettingsHubPage {
     if (!this.musicEnabled) { this.showDefaultSubscribeRuleSheet = false; }
   }
 
+  /** 关闭资源搜索时撤销在途读取，清理失效的下载器列表。 */
   private onResourceSearchPolicyChanged(): void {
     if (!this.resourceSearchEnable) {
+      this.downloadersLoadSequence++;
+      this.downloadersOwner = -1;
+      this.downloaders = [];
+      this.downloadersLoadFailed = false;
       this.showSubscribeSearchSheet = false;
       this.showDownloadersSheet = false;
       if (this.showCrudEditor && this.crudKind === 'downloader') {
@@ -2559,6 +2574,27 @@ export struct HarmonySettingsHubPage {
     NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
   }
 
+  /** 按登录代次和读取序号更新下载器，错误保持重试状态。 */
+  private async loadDownloaders(): Promise<void> {
+    const sequence = ++this.downloadersLoadSequence;
+    if (!this.resourceSearchEnable || !this.isSuperuser) { return; }
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    try {
+      const values = await repo.fetchDownloaders();
+      if (sequence !== this.downloadersLoadSequence || owner !== repo.settingsSessionGeneration()) { return; }
+      this.downloadersRevision++;
+      this.downloaders = values;
+      this.downloadersOwner = owner;
+      this.downloadersLoadFailed = false;
+    } catch {
+      if (sequence === this.downloadersLoadSequence && owner === repo.settingsSessionGeneration()) {
+        this.downloadersLoadFailed = true;
+        this.downloadersOwner = -1;
+      }
+    }
+  }
+
   /** 概览仅更新展示数据，不在后台刷新中覆盖已打开的可写设置草稿。 */
   private async loadSettingsSummary(): Promise<void> {
     if (!this.hasLoadedSummaryOnce) {
@@ -2572,7 +2608,7 @@ export struct HarmonySettingsHubPage {
           this.resourceSearchEnable ? repo.fetchSites() : Promise.resolve<MpSiteItem[]>([]),
           repo.fetchUsers().catch((): MpUserItem[] | null => null),
           repo.fetchCommunityMedals(),
-          this.resourceSearchEnable ? repo.fetchDownloaders() : Promise.resolve<MpServiceConfig[]>([]),
+          this.loadDownloaders(),
           repo.fetchMediaServers(),
           repo.fetchDirectories(),
           repo.fetchStorages(),
@@ -2586,7 +2622,6 @@ export struct HarmonySettingsHubPage {
         this.userListFailed = res[2] === null;
         this.users = res[2] ?? [];
         this.community = res[3];
-        this.downloaders = res[4];
         this.mediaServers = res[5];
         this.directories = res[6];
         this.storages = res[7];
@@ -2811,17 +2846,87 @@ export struct HarmonySettingsHubPage {
     if (this.resourceSearchEnable === false) {
       return;
     }
+    this.downloaderError = '';
     this.showDownloadersSheet = true;
   }
 
+  /** 映射使用公开实例，目录补足未配置的提供方。 */
+  private async loadDownloaderStorages(owner: number): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const catalog = await repo.fetchStorageCatalog();
+    if (owner !== repo.settingsSessionGeneration() || !this.resourceSearchEnable) { return; }
+    const options = this.storages.slice();
+    for (const item of catalog) {
+      if (!options.some((row: MpStorageConfig) => row.type === item.type || storageReference(row) === item.type)) {
+        options.push({ type: item.type, name: item.nameI18n || item.name });
+      }
+    }
+    this.downloaderStorages = options;
+  }
+
+  /** 只在显示时解析旧类型，未手动切换时保存原前缀。 */
+  private mappingReference(row: MpDownloaderMapping): string {
+    return resolveStorage(this.downloaderStorages, row.prefix.replace(/:$/, '') || 'local');
+  }
+
+  /** 保留目录中找不到的存储引用，供用户确认或显式修改。 */
+  private mappingChoices(row: MpDownloaderMapping): MpStorageConfig[] {
+    const value = this.mappingReference(row);
+    const choices = this.downloaderStorages.slice();
+    if (!choices.some((item: MpStorageConfig) => storageReference(item) === value)) {
+      choices.push({ type: value, name: value === 'local' ? '本地存储' : value });
+    }
+    return choices;
+  }
+
+  /** 更新首层状态以触发校验和控件刷新，正文输入不重建整行。 */
+  private updateMapping(index: number, row: MpDownloaderMapping): void {
+    const rows = this.downloaderOptions.mappings.slice();
+    rows[index] = row;
+    this.downloaderOptions.mappings = rows;
+  }
+
+  /** 删除后重建已移位的行，避免相同前缀沿用旧输入和事件下标。 */
+  private removeMapping(index: number): void {
+    const rows = this.downloaderOptions.mappings.slice();
+    rows.splice(index, 1);
+    this.mappingRevision++;
+    this.downloaderOptions.mappings = rows;
+  }
+
+  /** 校验与服务端以名称定位实例的规则一致。 */
+  private duplicateDownloader(): boolean {
+    return this.downloaders.some((row: MpServiceConfig) => row.name !== this.crudOrigName && row.name.trim() === this.crudName.trim());
+  }
+
+  /** 禁止未填完整的路径、重名或跨会话草稿提交。 */
+  private validDownloaderDraft(): boolean {
+    return this.resourceSearchEnable && this.isSuperuser && this.crudOwner === MoviePilotRepository.shared().settingsSessionGeneration() &&
+      this.crudHost.trim().length > 0 && !this.duplicateDownloader() &&
+      this.downloaderOptions.mappings.every((row: MpDownloaderMapping) => validDownloaderMapping(row));
+  }
+
+  /** 草稿绑定打开页面时的配置和登录代次，取消后不污染列表。 */
   private openServiceCrud(kind: string, item: MpServiceConfig | null): void {
     if (kind === 'downloader' && this.resourceSearchEnable === false) {
       return;
+    }
+    if (this.crudSaving) { return; }
+    const owner = MoviePilotRepository.shared().settingsSessionGeneration();
+    if (kind === 'downloader') {
+      if (this.downloadersOwner !== owner || this.downloadersLoadFailed || !this.isSuperuser) { this.loadDownloaders(); return; }
+      this.downloaderError = '';
+      this.downloaderStorages = this.storages.slice();
+      this.loadDownloaderStorages(owner);
     }
     this.crudKind = kind;
     this.crudCreate = item === null;
     this.crudOrigName = item ? item.name : '';
     this.crudRawJson = item ? item.rawJson : '';
+    this.crudOwner = owner;
+    if (kind === 'downloader') {
+      this.downloaderOptions = item?.downloader ? JSON.parse(JSON.stringify(item.downloader)) as MpDownloaderOptions : downloaderOptions({});
+    }
     this.crudName = item ? item.name : '';
     this.crudType = item ? item.type : (kind === 'downloader' ? 'qbittorrent' : 'emby');
     this.crudHost = item ? item.host : '';
@@ -2837,6 +2942,7 @@ export struct HarmonySettingsHubPage {
   /** 打开副本时固定旧类型首项，未知引用保留；选项不可用时禁止创建含糊配置。 */
   private openDirectoryCrud(item: MpDirectoryConfig | null): void {
     if (this.storages.length === 0) { this.notice = '无法加载存储选项，请刷新后重试'; return; }
+    if (this.crudSaving) { return; }
     this.crudKind = 'directory';
     this.crudCreate = item === null;
     this.crudOrigName = item ? item.name : '';
@@ -3615,7 +3721,7 @@ export struct HarmonySettingsHubPage {
 
   /** 保存当前配置副本，目录在提交边界再次执行跨实例链接限制。 */
   private async saveCrud(): Promise<void> {
-    if (this.crudKind === 'downloader' && this.resourceSearchEnable === false) { return; }
+    if (this.crudKind === 'downloader' && !this.validDownloaderDraft()) { return; }
     if (this.crudSaving || this.crudName.trim().length === 0) { return; }
     this.crudSaving = true;
     const repo = MoviePilotRepository.shared();
@@ -3624,9 +3730,9 @@ export struct HarmonySettingsHubPage {
       if (this.crudKind === 'downloader') {
         ok = await repo.saveDownloader({
           name: this.crudName.trim(), type: this.crudType, host: this.crudHost.trim(),
-          username: this.crudUser.trim(), password: this.crudPass, apikey: '', playHost: '',
-          enabled: this.crudEnabled, isDefault: this.crudDefault, rawJson: this.crudRawJson
-        }, this.crudCreate ? null : this.crudOrigName);
+          username: this.crudUser.trim(), password: this.crudPass, apikey: this.crudApiKey.trim(), playHost: '',
+          enabled: this.crudEnabled, isDefault: this.crudDefault, rawJson: this.crudRawJson, downloader: this.downloaderOptions
+        }, this.crudCreate ? null : this.crudOrigName, this.crudOwner);
       } else if (this.crudKind === 'mediaserver') {
         const useUserPass = USERPASS_MEDIASERVERS.indexOf(this.crudType.toLowerCase()) >= 0;
         ok = await repo.saveMediaServer({
@@ -3651,13 +3757,20 @@ export struct HarmonySettingsHubPage {
     } catch {
       ok = false;
     }
+    if (this.crudKind === 'downloader' && this.crudOwner !== repo.settingsSessionGeneration()) { this.crudSaving = false; this.showCrudEditor = false; return; }
     this.crudSaving = false;
+    if (this.crudKind === 'downloader' && !ok) {
+      this.downloaderError = '保存失败，请检查配置或刷新后重试';
+      return;
+    }
     if (ok) { this.showCrudEditor = false; }
     this.notice = ok ? `已保存「${this.crudName.trim()}」` : '保存失败，请检查配置';
     await this.loadSettingsSummary();
   }
 
-  private confirmDeleteItem(kind: string, name: string): void {
+  /** 确认前固定用户看到的版本，列表按钮和编辑器按钮分别使用各自的原记录。 */
+  private confirmDeleteItem(kind: string, name: string, snapshot: string = this.crudRawJson, owner: number = this.crudOwner): void {
+    if (this.crudSaving) { return; }
     const kindLabel = kind === 'downloader' ? '下载器' : (kind === 'mediaserver' ? '媒体服务器' : '整理目录');
     this.getUIContext().showAlertDialog({
       title: `删除${kindLabel}`,
@@ -3668,21 +3781,27 @@ export struct HarmonySettingsHubPage {
         value: '确认删除',
         fontColor: '#E84855',
         action: () => {
-          this.executeDeleteItem(kind, name);
+          this.executeDeleteItem(kind, name, snapshot, owner);
         }
       }
     });
   }
 
-  /** 目录读取失败时保留现有配置，并反馈失败而不是以空列表继续删除。 */
-  private async executeDeleteItem(kind: string, name: string): Promise<void> {
+  /** 读取失败时保留现有配置，下载器删除不允许跨会话或替换确认目标。 */
+  private async executeDeleteItem(kind: string, name: string, snapshot: string, owner: number): Promise<void> {
+    if (this.crudSaving) { return; }
     const repo = MoviePilotRepository.shared();
+    if (kind === 'downloader' && (!this.resourceSearchEnable || owner !== repo.settingsSessionGeneration())) { return; }
+    this.crudSaving = true;
     let ok = false;
     try {
-      if (kind === 'downloader') { ok = await repo.deleteDownloader(name); }
+      if (kind === 'downloader') { ok = await repo.deleteDownloader(name, snapshot, owner); }
       else if (kind === 'mediaserver') { ok = await repo.deleteMediaServer(name); }
       else { ok = await repo.deleteDirectory(name); }
     } catch { ok = false; }
+    this.crudSaving = false;
+    if (kind === 'downloader' && owner !== repo.settingsSessionGeneration()) { return; }
+    if (kind === 'downloader') { this.downloaderError = ok ? '' : '删除失败，请刷新后重试'; }
     if (ok) { this.showCrudEditor = false; }
     this.notice = ok ? `已删除「${name}」` : '删除失败';
     await this.loadSettingsSummary();
@@ -4354,6 +4473,7 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 下载器读取失败时保留重试入口，禁止直接新建。 */
   @Builder
   downloadersSheetBuilder() {
     Column({ space: 12 }) {
@@ -4364,6 +4484,7 @@ export struct HarmonySettingsHubPage {
         cancelText: '关闭',
         actionText: '新增',
         onCancel: () => { this.showDownloadersSheet = false; },
+        actionEnabled: this.downloadersOwner >= 0 && !this.downloadersLoadFailed && !this.crudSaving && !this.loadingSummary,
         onAction: () => {
           this.showDownloadersSheet = false;
           this.openServiceCrud('downloader', null);
@@ -4371,7 +4492,12 @@ export struct HarmonySettingsHubPage {
       })
       Scroll() {
         Column({ space: 10 }) {
-          if (this.loadingSummary && this.downloaders.length === 0) {
+          if (this.downloaderError.length > 0) {
+            Text(this.downloaderError).fontSize(13).fontColor('#E84855')
+          }
+          if (this.downloadersLoadFailed) {
+            Text('读取下载器失败，点击重试').fontSize(13).fontColor('#E84855').onClick(() => this.loadDownloaders());
+          } else if (this.loadingSummary && this.downloaders.length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'service',
               singleColumn: true,
@@ -4413,10 +4539,10 @@ export struct HarmonySettingsHubPage {
                   }
                   .width(30).height(30)
                   .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-                  .onClick(() => this.confirmDeleteItem('downloader', dl.name))
+                  .onClick(() => this.confirmDeleteItem('downloader', dl.name, dl.rawJson, this.downloadersOwner))
                 }.width('100%')
               }
-            }, (dl: MpServiceConfig) => `${dl.name}_${dl.host}_${dl.enabled}`)
+            }, (dl: MpServiceConfig) => this.downloadersRevision + '_' + dl.name)
           }
         }
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
@@ -4737,6 +4863,34 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 展示存储实例身份及两侧绝对路径，切换实例只替换旧前缀。 */
+  @Builder
+  private downloaderMappingBuilder(mapping: MpDownloaderMapping, index: number): void {
+    CinematicPanel({ panelPadding: 10, cornerRadius: 14 }) {
+      Column({ space: 8 }) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+          ForEach(this.mappingChoices(mapping), (st: MpStorageConfig) => {
+            HarmonyEntityLogoPill({
+              kind: 'storage', value: st.type, title: st.name || st.type,
+              selected: this.mappingReference(mapping) === storageReference(st),
+              onTap: () => {
+                mapping.prefix = storageReference(st) === 'local' ? '' : storageReference(st) + ':';
+                this.updateMapping(index, mapping);
+              }
+            })
+          }, (st: MpStorageConfig) => storageReference(st) + '_' + st.name)
+        }.width('100%')
+        HarmonyFormInputRow({ label: '存储路径', value: mapping.path, placeholder: '绝对路径',
+          onChange: (v: string) => { mapping.path = v; this.updateMapping(index, mapping); } })
+        HarmonyFormInputRow({ label: '下载器路径', value: mapping.destination, placeholder: '绝对路径',
+          onChange: (v: string) => { mapping.destination = v; this.updateMapping(index, mapping); },
+          errorText: validDownloaderMapping(mapping) ? '' : '请填写两侧绝对路径' })
+        Button('移除映射').fontColor('#E84855').onClick(() => this.removeMapping(index))
+      }.width('100%')
+    }
+  }
+
+  /** 服务与目录共用原生设置半屏表单，保存期间锁定操作。 */
   @Builder
   crudEditorSheetBuilder() {
     Column({ space: 12 }) {
@@ -4744,14 +4898,18 @@ export struct HarmonySettingsHubPage {
         title: `${this.crudCreate ? '新增' : '编辑'}${this.crudKind === 'downloader' ? '下载器' : (this.crudKind === 'mediaserver' ? '媒体服务器' : '整理目录')}`,
         cancelText: '取消',
         actionText: this.crudSaving ? '保存中' : '保存',
-        actionEnabled: !this.crudSaving && this.crudName.trim().length > 0,
-        onCancel: () => { this.showCrudEditor = false; },
+        actionEnabled: !this.crudSaving && this.crudName.trim().length > 0 &&
+          (this.crudKind !== 'downloader' || this.validDownloaderDraft()),
+        onCancel: () => { if (!this.crudSaving) { this.showCrudEditor = false; } },
         onAction: () => { this.saveCrud(); }
       })
 
       Scroll() {
         Column({ space: 14 }) {
           if (this.crudKind === 'downloader') {
+            if (this.downloaderError.length > 0) {
+              Text(this.downloaderError).fontSize(13).fontColor('#E84855')
+            }
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
               ForEach(DOWNLOADER_TYPES, (opt: string[]) => {
                 HarmonyEntityLogoPill({
@@ -4765,22 +4923,54 @@ export struct HarmonySettingsHubPage {
             }.width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
-                HarmonyFormInputRow({ label: '名称', value: this.crudName, placeholder: '例如：qBittorrent', onChange: (v: string) => { this.crudName = v; } })
+                HarmonyFormInputRow({ label: '名称', value: this.crudName, placeholder: '例如：qBittorrent', errorText: this.duplicateDownloader() ? '名称已存在' : '', onChange: (v: string) => { this.crudName = v; } })
                 HarmonyFormDivider()
                 HarmonyFormInputRow({ label: '服务地址', value: this.crudHost, placeholder: 'http://127.0.0.1:8080', onChange: (v: string) => { this.crudHost = v; } })
                 HarmonyFormDivider()
-                HarmonyFormInputRow({ label: '用户名', value: this.crudUser, placeholder: '输入用户名', onChange: (v: string) => { this.crudUser = v; } })
+                if (this.crudType === 'qbittorrent') {
+                  HarmonyFormInputRow({ label: 'API Key', value: this.crudApiKey, placeholder: '可选', isPassword: true, onChange: (v: string) => { this.crudApiKey = v; } })
+                  HarmonyFormDivider()
+                }
+                HarmonyFormInputRow({ label: '用户名', value: this.crudUser, placeholder: '输入用户名', enabledInput: !(this.crudType === 'qbittorrent' && this.crudApiKey.trim().length > 0), onChange: (v: string) => { this.crudUser = v; } })
                 HarmonyFormDivider()
-                HarmonyFormInputRow({ label: '密码', value: this.crudPass, placeholder: '输入密码', isPassword: true, onChange: (v: string) => { this.crudPass = v; } })
+                HarmonyFormInputRow({ label: '密码', value: this.crudPass, placeholder: '输入密码', isPassword: true, enabledInput: !(this.crudType === 'qbittorrent' && this.crudApiKey.trim().length > 0), onChange: (v: string) => { this.crudPass = v; } })
               }.width('100%')
             }
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
-                HarmonyFormToggleRow({ label: '启用此下载器', checked: this.crudEnabled, onChange: (v: boolean) => { this.crudEnabled = v; } })
+                HarmonyFormToggleRow({ label: '启用此下载器', checked: this.crudEnabled, onChange: (v: boolean) => { this.crudEnabled = v; if (!v) { this.crudDefault = false; } } })
                 HarmonyFormDivider()
-                HarmonyFormToggleRow({ label: '设为默认下载器', checked: this.crudDefault, onChange: (v: boolean) => { this.crudDefault = v; } })
+                HarmonyFormToggleRow({ label: '设为默认下载器', checked: this.crudDefault, enabledToggle: this.crudEnabled,
+                  onChange: (v: boolean) => { this.crudDefault = v; } })
               }.width('100%')
             }
+            if (this.crudType === 'qbittorrent' || this.crudType === 'transmission') {
+              HarmonyFormSectionHeader({ title: '下载选项' })
+              CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+                Column() {
+                  if (this.crudType === 'qbittorrent') {
+                    HarmonyFormToggleRow({ label: '自动分类管理', checked: this.downloaderOptions.category, onChange: (v: boolean) => { this.downloaderOptions.category = v; } })
+                    HarmonyFormDivider()
+                    HarmonyFormToggleRow({ label: '顺序下载', checked: this.downloaderOptions.sequentail, onChange: (v: boolean) => { this.downloaderOptions.sequentail = v; } })
+                    HarmonyFormDivider()
+                    HarmonyFormToggleRow({ label: '强制启动', checked: this.downloaderOptions.forceResume, onChange: (v: boolean) => { this.downloaderOptions.forceResume = v; } })
+                    HarmonyFormDivider()
+                    HarmonyFormToggleRow({ label: '优先首尾分块', checked: this.downloaderOptions.firstLastPiece, onChange: (v: boolean) => { this.downloaderOptions.firstLastPiece = v; } })
+                    HarmonyFormDivider()
+                    HarmonyFormToggleRow({ label: '未完成文件添加 .!qB', checked: this.downloaderOptions.incompleteFilesExt, subtitle: '同步到下载器全局设置', onChange: (v: boolean) => { this.downloaderOptions.incompleteFilesExt = v; } })
+                  } else {
+                    HarmonyFormToggleRow({ label: '未完成文件添加 .part', checked: this.downloaderOptions.renamePartialFiles, subtitle: '同步到下载器全局设置', onChange: (v: boolean) => { this.downloaderOptions.renamePartialFiles = v; } })
+                  }
+                }.width('100%')
+              }
+            }
+            HarmonyFormSectionHeader({ title: '路径映射' })
+            ForEach(this.downloaderOptions.mappings, (mapping: MpDownloaderMapping, index: number) => {
+              this.downloaderMappingBuilder(mapping, index)
+            }, (mapping: MpDownloaderMapping, index: number) => 'dl_path_' + this.mappingRevision + '_' + index + '_' + mapping.prefix)
+            Button('添加路径映射').onClick(() => {
+              this.downloaderOptions.mappings = [...this.downloaderOptions.mappings, { prefix: '', path: '', destination: '' }];
+            }).enabled(!this.crudSaving)
           } else if (this.crudKind === 'mediaserver') {
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
               ForEach(MEDIASERVER_TYPES.filter((opt: string[]) => this.musicEnabled || opt[0] !== 'navidrome'), (opt: string[]) => {
@@ -4912,7 +5102,7 @@ export struct HarmonySettingsHubPage {
               .fontColor('#E84855').fontWeight(FontWeight.Bold)
               .onClick(() => this.confirmDeleteItem(this.crudKind, this.crudOrigName))
           }
-        }.width('100%').padding({ bottom: 24 })
+        }.width('100%').padding({ bottom: 24 }).enabled(!this.crudSaving)
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')
   }
@@ -7967,6 +8157,7 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showCrudEditor, this.crudEditorSheetBuilder(), {
+        onWillDismiss: (action: DismissSheetAction) => { if (!this.crudSaving) { action.dismiss(); } },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
