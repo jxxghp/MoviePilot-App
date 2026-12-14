@@ -5828,13 +5828,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 解析共享连接摘要对象。 */
     private fun parseChannelConnectionInfo(obj: JsonObject): ChannelConnectionInfoDto =
         ChannelConnectionInfoDto(
-            id = obj.str("id").orEmpty(),
-            name = obj.str("name").orEmpty(),
-            provider = obj.str("provider").orEmpty(),
+            id = obj.text("id"),
+            name = obj.text("name"),
+            provider = obj.text("provider"),
             mode = obj.str("mode") ?: "standard",
-            identityNamespace = obj.str("identity_namespace").orEmpty(),
-            enabled = obj.bool("enabled") ?: true,
-            revision = obj.int("revision") ?: 1,
+            identityNamespace = obj.text("identity_namespace"),
+            enabled = obj.flag("enabled"),
+            revision = obj.integer("revision").also { require(it > 0) },
             credentialStatus = obj.str("credential_status") ?: "ready",
             inboundTokenConfigured = obj.bool("inbound_token_configured") ?: false,
             canRotateCredential = obj.bool("can_rotate_credential") ?: false,
@@ -5842,25 +5842,26 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     /** 解析单条通知投递规则对象。 */
     private fun parseNotificationRule(obj: JsonObject): NotificationRuleDto {
-        val sendTimeObj = obj["send_time"].asObj()
-        val sendTime = if (sendTimeObj != null) {
-            val start = sendTimeObj.str("start")
-            val end = sendTimeObj.str("end")
-            if (!start.isNullOrBlank() && !end.isNullOrBlank()) NotificationSendTimeDto(start, end) else null
-        } else null
-        val audiences = obj["audiences"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } }
+        val sendTime = obj["send_time"]?.takeUnless { it == JsonNull }?.let { value ->
+            val window = value as JsonObject
+            val clock = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
+            NotificationSendTimeDto(window.text("start"), window.text("end")).also {
+                require(clock.matches(it.start) && clock.matches(it.end))
+            }
+        }
+        val audiences = obj["audiences"]?.takeUnless { it == JsonNull }?.let { obj.strings("audiences") }
         return NotificationRuleDto(
             name = obj.str("name").orEmpty(),
             sendTime = sendTime,
-            messageTypes = obj["message_types"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+            messageTypes = obj.strings("message_types"),
             enabled = obj.bool("enabled") ?: true,
             audience = obj.str("audience") ?: "any",
             audiences = audiences,
-            kind = obj.str("kind") ?: "bound",
+            kind = obj.text("kind"),
             target = obj.str("target"),
             threadId = obj.str("thread_id"),
             fallbackOnly = obj.bool("fallback_only") ?: false,
-            legacyUsernames = obj["legacy_usernames"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+            legacyUsernames = if ("legacy_usernames" in obj) obj.strings("legacy_usernames") else emptyList(),
             ownerIdentity = obj.str("owner_identity"),
         )
     }
@@ -5868,43 +5869,41 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 解析通知路由对象。 */
     private fun parseNotificationRoute(obj: JsonObject): NotificationRouteDto =
         NotificationRouteDto(
-            connectionId = obj.str("connection_id").orEmpty(),
-            identityNamespace = obj.str("identity_namespace").orEmpty(),
-            enabled = obj.bool("enabled") ?: true,
-            messageTypes = obj["message_types"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
-            rules = obj["rules"].asArr()?.mapNotNull { it.asObj()?.let(::parseNotificationRule) },
-            revision = obj.int("revision") ?: 1,
+            connectionId = obj.text("connection_id"),
+            identityNamespace = obj.text("identity_namespace"),
+            enabled = obj.flag("enabled"),
+            messageTypes = if ("message_types" in obj) obj.strings("message_types") else emptyList(),
+            rules = if (obj["rules"] == null || obj["rules"] == JsonNull) null else obj.rows("rules").map(::parseNotificationRule),
+            revision = obj.integer("revision").also { require(it > 0) },
         )
 
     /** 解析交互策略对象。 */
     private fun parseInteractionPolicy(obj: JsonObject): InteractionPolicyDto =
         InteractionPolicyDto(
-            connectionId = obj.str("connection_id").orEmpty(),
-            identityNamespace = obj.str("identity_namespace").orEmpty(),
-            enabled = obj.bool("enabled") ?: false,
-            platformOptions = obj["platform_options"].asObj()?.toMap().orEmpty(),
+            connectionId = obj.text("connection_id"),
+            identityNamespace = obj.text("identity_namespace"),
+            enabled = obj.flag("enabled"),
+            platformOptions = obj["platform_options"]?.let { (it as JsonObject).toMap() }.orEmpty(),
             admission = obj.str("admission") ?: "manual",
-            admissionRules = obj["admission_rules"].asArr().orEmpty().mapNotNull { el ->
-                val ro = el.asObj() ?: return@mapNotNull null
+            admissionRules = (if ("admission_rules" in obj) obj.rows("admission_rules") else emptyList()).map { ro ->
                 AdmissionRuleDto(
                     name = ro.str("name").orEmpty(),
-                    kind = ro.str("kind") ?: "user",
+                    kind = ro.text("kind"),
                     target = ro.str("target"),
                     enabled = ro.bool("enabled") ?: true,
-                    scopes = ro["scopes"].asArr().orEmpty().mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } },
+                    scopes = ro.strings("scopes").also { require(it.isNotEmpty()) },
                 )
             },
             autoDownload = obj.str("auto_download") ?: "off",
-            autoDownloadRules = obj["auto_download_rules"].asArr().orEmpty().mapNotNull { el ->
-                val ro = el.asObj() ?: return@mapNotNull null
+            autoDownloadRules = (if ("auto_download_rules" in obj) obj.rows("auto_download_rules") else emptyList()).map { ro ->
                 InteractionMatchDto(
                     name = ro.str("name").orEmpty(),
-                    kind = ro.str("kind") ?: "user",
+                    kind = ro.text("kind"),
                     target = ro.str("target"),
                     enabled = ro.bool("enabled") ?: true,
                 )
             },
-            revision = obj.int("revision") ?: 1,
+            revision = obj.integer("revision").also { require(it > 0) },
         )
 
     /** 解析平台表单能力对象。 */
@@ -5963,10 +5962,20 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resp = authedRequest(listOf("notification", "channels")).getOrThrow()
         val root = parseChannelApiEnvelope(resp, "读取通知渠道设置失败")
         val data = root["data"].asObj() ?: error("通知渠道设置为空")
+        require(root.flag("success"))
+        val connections = data.rows("connections").map(::parseChannelConnectionInfo)
+        val notifications = data.rows("notifications").map(::parseNotificationRoute)
+        val interactions = data.rows("interactions").map(::parseInteractionPolicy)
+        val owners = connections.associate { it.id to it.identityNamespace }
+        require(owners.size == connections.size)
+        require(notifications.distinctBy { it.connectionId }.size == notifications.size &&
+            notifications.all { owners[it.connectionId] == it.identityNamespace })
+        require(interactions.distinctBy { it.connectionId }.size == interactions.size &&
+            interactions.all { owners[it.connectionId] == it.identityNamespace })
         ChannelSettingsDto(
-            connections = data["connections"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseChannelConnectionInfo) },
-            notifications = data["notifications"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseNotificationRoute) },
-            interactions = data["interactions"].asArr().orEmpty().mapNotNull { it.asObj()?.let(::parseInteractionPolicy) },
+            connections = connections,
+            notifications = notifications,
+            interactions = interactions,
             notificationTargetKinds = data["notification_target_kinds"].asObj()?.mapValues { (_, v) ->
                 v.asArr().orEmpty().mapNotNull { it.asPrim()?.content }
             }.orEmpty(),
@@ -6026,14 +6035,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 读取共享连接的可编辑表单字段与当前版本（`GET /api/v1/notification/channels/{id}/connection`）。 */
-    suspend fun fetchChannelConnectionForm(connectionId: String): Result<ChannelConnectionFormDto> = runCatching {
-        val resp = authedRequest(listOf("notification", "channels", connectionId, "connection")).getOrThrow()
+    suspend fun fetchChannelConnectionForm(connectionId: String, owner: Any = captureGlobalSearchSession()): Result<ChannelConnectionFormDto> = runCatching {
+        val resp = authedRequest(listOf("notification", "channels", connectionId, "connection"), expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner))
         val root = parseChannelApiEnvelope(resp, "读取连接表单失败")
         val data = root["data"].asObj() ?: error("连接表单为空")
+        require(root.flag("success"))
         ChannelConnectionFormDto(
-            revision = data.int("revision") ?: 1,
-            values = data["values"].asObj()?.toMap().orEmpty(),
-            editableFields = data["editable_fields"].asArr().orEmpty().mapNotNull { it.asPrim()?.content },
+            revision = data.integer("revision").also { require(it > 0) },
+            values = (data.getValue("values") as JsonObject).toMap(),
+            editableFields = data.strings("editable_fields"),
         )
     }
 
@@ -6045,7 +6056,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         expectedRevision: Int,
         providerConfig: Map<String, JsonElement>? = null,
         inboundToken: String? = null,
+        owner: Any = captureGlobalSearchSession(),
+        identity: String? = null,
     ): Result<ChannelConnectionInfoDto> = runCatching {
+        require(canConfigureSystem(owner) && expectedRevision > 0)
         val body = buildJsonObject {
             put("name", name.trim())
             put("enabled", enabled)
@@ -6055,11 +6069,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }.toString()
         val resp = authedRequest(
             segments = listOf("notification", "channels", connectionId, "connection"),
-            method = "PUT",
+            method = "PUT", expectedSettingsOwner = owner,
             body = body,
         ).getOrThrow()
         val root = parseChannelApiEnvelope(resp, "更新渠道连接失败")
         val data = root["data"].asObj() ?: error("更新连接返回数据为空")
+        require(canConfigureSystem(owner) && root.flag("success"))
+        require(data.text("id") == connectionId && data.integer("revision") >= expectedRevision)
+        require(identity == null || data.text("identity_namespace") == identity)
         parseChannelConnectionInfo(data)
     }
 
@@ -6068,23 +6085,29 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         connectionId: String,
         secret: String,
         expectedRevision: Int,
+        owner: Any = captureGlobalSearchSession(),
+        identity: String? = null,
     ): Result<ChannelConnectionInfoDto> = runCatching {
+        require(canConfigureSystem(owner) && expectedRevision > 0)
         val body = buildJsonObject {
             put("secret", secret.trim())
             put("expected_revision", expectedRevision)
         }.toString()
         val resp = authedRequest(
             segments = listOf("notification", "channels", connectionId, "credential"),
-            method = "PUT",
+            method = "PUT", expectedSettingsOwner = owner,
             body = body,
         ).getOrThrow()
         val root = parseChannelApiEnvelope(resp, "轮换连接凭据失败", allowFalseSuccess = true)
-        val data = root["data"].asObj()
+        val data = root["data"].asObj() ?: error("轮换凭据返回数据为空")
         if (root["success"] == JsonPrimitive(false)) {
             val msg = root.str("message")?.takeIf { it.isNotBlank() } ?: "平台身份待核验，连接已暂停"
             error(msg)
         }
-        parseChannelConnectionInfo(data ?: error("轮换凭据返回数据为空"))
+        require(canConfigureSystem(owner) && root.flag("success"))
+        require(data.text("id") == connectionId && data.integer("revision") >= expectedRevision)
+        require(identity == null || data.text("identity_namespace") == identity)
+        parseChannelConnectionInfo(data)
     }
 
     /** 读取共享连接删除前的成员与任务关联计数（`GET /api/v1/notification/channels/{id}/references`）。 */
@@ -6127,7 +6150,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         expectedRevision: Int,
         messageTypes: List<String>? = null,
         rules: List<NotificationRuleDto>? = null,
+        owner: Any = captureGlobalSearchSession(),
+        identity: String? = null,
     ): Result<NotificationRouteDto> = runCatching {
+        require(canConfigureSystem(owner) && expectedRevision > 0)
         val body = buildJsonObject {
             put("enabled", enabled)
             if (rules != null) {
@@ -6139,11 +6165,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }.toString()
         val resp = authedRequest(
             segments = listOf("notification", "channels", connectionId, "notification"),
-            method = "PUT",
+            method = "PUT", expectedSettingsOwner = owner,
             body = body,
         ).getOrThrow()
         val root = parseChannelApiEnvelope(resp, "保存通知路由失败")
         val data = root["data"].asObj() ?: error("保存通知路由返回数据为空")
+        require(canConfigureSystem(owner) && root.flag("success"))
+        require(data.text("connection_id") == connectionId && data.integer("revision") >= expectedRevision)
+        require(identity == null || data.text("identity_namespace") == identity)
         parseNotificationRoute(data)
     }
 
@@ -6157,7 +6186,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         admissionRules: List<AdmissionRuleDto>? = null,
         autoDownload: String? = null,
         autoDownloadRules: List<InteractionMatchDto>? = null,
+        owner: Any = captureGlobalSearchSession(),
+        identity: String? = null,
     ): Result<InteractionPolicyDto> = runCatching {
+        require(canConfigureSystem(owner) && expectedRevision > 0)
         val body = buildJsonObject {
             put("enabled", enabled)
             if (platformOptions != null) put("platform_options", JsonObject(platformOptions))
@@ -6200,11 +6232,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }.toString()
         val resp = authedRequest(
             segments = listOf("notification", "channels", connectionId, "interaction"),
-            method = "PUT",
+            method = "PUT", expectedSettingsOwner = owner,
             body = body,
         ).getOrThrow()
         val root = parseChannelApiEnvelope(resp, "保存机器人交互策略失败")
         val data = root["data"].asObj() ?: error("保存交互策略返回数据为空")
+        require(canConfigureSystem(owner) && root.flag("success"))
+        require(data.text("connection_id") == connectionId && data.integer("revision") >= expectedRevision)
+        require(identity == null || data.text("identity_namespace") == identity)
         parseInteractionPolicy(data)
     }
 
@@ -6258,68 +6293,82 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 轮换 AppPush 实例发送凭据（`POST /api/v1/notification/app/instance`）。 */
-    suspend fun rotateAppPushInstance(source: String): Result<String> = runCatching {
+    suspend fun rotateAppPushInstance(source: String, owner: Any = captureGlobalSearchSession()): Result<String> = runCatching {
+        require(canConfigureSystem(owner))
         val body = buildJsonObject { put("source", source) }.toString()
         val resp = authedRequest(
             segments = listOf("notification", "app", "instance"),
-            method = "POST",
+            method = "POST", expectedSettingsOwner = owner,
             body = body,
         ).getOrThrow()
         val root = parseChannelApiEnvelope(resp, "轮换 AppPush 实例凭据失败")
+        require(canConfigureSystem(owner) && root.flag("success"))
         root.str("message")?.takeIf { it.isNotBlank() } ?: "AppPush 实例凭据已轮换"
     }
 
-    /** 读取全局通知消息开关（`GET /api/v1/system/setting/NotificationSwitchs`），自动补齐 9 类默认消息类型。 */
-    suspend fun fetchNotificationSwitches(): Result<List<NotificationSwitchConfigDto>> = runCatching {
-        val value = fetchEditableSettingValue("NotificationSwitchs").getOrThrow()
-        val saved = if (value == JsonNull) emptyList() else value.asArr().orEmpty().mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val type = obj.str("type")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            NotificationSwitchConfigDto(
-                type = type,
-                action = obj.str("action") ?: "admin",
-                missingUser = obj.str("missing_user") ?: "admin",
-            )
+    /** 使用打开设置时捕获的管理员身份提交，拒绝失败信封和跨实例结果。 */
+    private suspend fun writeNoticeSetting(key: String, body: JsonElement, owner: Any): Boolean {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("system", "setting", key), method = "POST", body = body.toString(),
+            expectedSettingsOwner = owner).getOrThrow()
+        return canConfigureSystem(owner) && reply.status in 200..299 &&
+            json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true
+    }
+
+    /** 仅显式未设置时使用默认值，拒绝重复类型及错误的配置格式。 */
+    suspend fun fetchNotificationSwitches(owner: Any = captureGlobalSearchSession()): Result<List<NotificationSwitchConfigDto>> = runCatching {
+        val value = systemObject(owner, "setting", "NotificationSwitchs").getValue("value")
+        val saved = if (value == JsonNull) emptyList() else (value as JsonArray).map { element ->
+            val row = element as JsonObject
+            val scope = if ("action" in row) row.optionalText("action").ifEmpty { "admin" } else "all"
+            val missing = if ("missing_user" in row) row.text("missing_user") else "admin"
+            require(missing in listOf("admin", "skip"))
+            NotificationSwitchConfigDto(row.text("type"), scope, missing)
         }
-        if (saved.isEmpty()) return@runCatching DEFAULT_NOTIFICATION_SWITCHES
-        val result = saved.toMutableList()
-        DEFAULT_NOTIFICATION_SWITCHES.forEach { def ->
-            if (result.none { it.type == def.type }) result.add(def)
+        val types = saved.map { it.type }.toSet()
+        require(types.size == saved.size)
+        saved + DEFAULT_NOTIFICATION_SWITCHES.filterNot { it.type in types }
+    }
+
+    /** 消息范围独立提交，旧服务遗留值未被编辑时原样保留。 */
+    suspend fun saveNotificationSwitches(items: List<NotificationSwitchConfigDto>, owner: Any = captureGlobalSearchSession()): Result<Boolean> = runCatching {
+        require(items.isNotEmpty() && items.distinctBy { it.type }.size == items.size)
+        val payload = JsonArray(items.map { item ->
+            require(item.type.isNotBlank() && item.missingUser in listOf("admin", "skip"))
+            buildJsonObject {
+                put("type", item.type)
+                put("action", item.action)
+                put("missing_user", item.missingUser)
+            }
+        })
+        writeNoticeSetting("NotificationSwitchs", payload, owner)
+    }
+
+    /** 时段允许跨午夜。空列表对应全天，拒绝不完整的列表，保留秒值和顺序。 */
+    suspend fun fetchNotificationSchedule(owner: Any): Result<List<NotificationTimeConfigDto>> = runCatching {
+        val value = systemObject(owner, "setting", "NotificationSendTime").getValue("value")
+        val windows = when (value) {
+            JsonNull -> emptyList()
+            is JsonArray -> value.toList()
+            else -> listOf(value)
         }
-        result
+        windows.map { raw ->
+            val row = raw as JsonObject
+            NotificationTimeConfigDto(row.text("start"), row.text("end")).also { require(it.validNoticeTime()) }
+        }.ifEmpty { listOf(NotificationTimeConfigDto()) }
     }
 
-    /** 保存全局通知消息开关（`POST /api/v1/system/setting/NotificationSwitchs`）。 */
-    suspend fun saveNotificationSwitches(items: List<NotificationSwitchConfigDto>): Result<Boolean> = runCatching {
-        val payload = JsonArray(
-            items.map { item ->
-                buildJsonObject {
-                    put("type", item.type)
-                    put("action", item.action)
-                    put("missing_user", item.missingUser)
-                }
-            },
-        ).toString()
-        saveSettingValue("NotificationSwitchs", payload)
-    }
-
-    /** 读取全局通知发送时间段（`GET /api/v1/system/setting/NotificationSendTime`）。 */
-    suspend fun fetchNotificationTime(): Result<NotificationTimeConfigDto> = runCatching {
-        val value = fetchEditableSettingValue("NotificationSendTime").getOrThrow()
-        val obj = value.asObj()
-        NotificationTimeConfigDto(
-            start = obj?.str("start")?.takeIf { it.isNotBlank() } ?: "00:00",
-            end = obj?.str("end")?.takeIf { it.isNotBlank() } ?: "23:59",
-        )
-    }
-
-    /** 保存全局通知发送时间段（`POST /api/v1/system/setting/NotificationSendTime`）。 */
-    suspend fun saveNotificationTime(time: NotificationTimeConfigDto): Result<Boolean> = runCatching {
-        val payload = buildJsonObject {
-            put("start", time.start.trim())
-            put("end", time.end.trim())
-        }.toString()
-        saveSettingValue("NotificationSendTime", payload)
+    /** 单时段保留旧对象格式，多时段按原顺序提交。 */
+    suspend fun saveNotificationSchedule(windows: List<NotificationTimeConfigDto>, owner: Any): Result<Boolean> = runCatching {
+        require(windows.isNotEmpty())
+        val payload = windows.map { time ->
+            require(time.validNoticeTime())
+            buildJsonObject {
+                put("start", time.start.trim())
+                put("end", time.end.trim())
+            }
+        }
+        writeNoticeSetting("NotificationSendTime", payload.singleOrNull() ?: JsonArray(payload), owner)
     }
 
     // ==================== 渠道授权（`/api/v1/authorization` 5 分钟绑定码 + 审批/解绑/创建/批量管理） ====================

@@ -31,6 +31,201 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 渠道编辑前拒绝重复身份、错误引用和缺少版本的表单，写入后拒绝错位回执。 */
+    @Test fun noticeChannelSnapshotOwnership() = runBlocking {
+        ApiFixture().use { api ->
+            val conn = """{"id":"c","name":"群","provider":"telegram","identity_namespace":"tg:1","revision":3,"enabled":true}"""
+            val route = """{"connection_id":"c","identity_namespace":"tg:1","enabled":true,"revision":4}"""
+            val snapshot = """{"connections":[$conn],"notifications":[$route],"interactions":[]}"""
+            var response = snapshot
+            val calls = CopyOnWriteArrayList<String>()
+            api.route = { ex ->
+                calls += ex.requestMethod
+                ex.reply(200, """{"success":true,"data":$response}""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            assertTrue(repo.fetchChannelSettings().isSuccess)
+            for (bad in listOf(snapshot.replace(conn, "$conn,$conn"), snapshot.replace(route, "$route,$route"),
+                snapshot.replace(route, route.replace("tg:1", "tg:2")),
+                snapshot.replace(route, route.dropLast(1) + ""","rules":[{"kind":"bound","message_types":[],"send_time":{}}]}"""),
+                snapshot.replace("revision", "missing"))) {
+                response = bad
+                assertTrue(repo.fetchChannelSettings().isFailure)
+            }
+            response = """{"values":{},"editable_fields":[]}"""
+            assertTrue(repo.fetchChannelConnectionForm("c").isFailure)
+            response = route
+            assertTrue(repo.updateNotificationRoute("c", true, 3, identity = "tg:2").isFailure)
+            api.login(repo, "b")
+            val before = calls.size
+            assertTrue(repo.updateNotificationRoute("c", true, 3, owner = owner, identity = "tg:1").isFailure)
+            assertEquals(before, calls.size)
+        }
+    }
+
+    /** 失败读取不生成快照，跨午夜时段单独保存，重试时禁止重发已确认的开关。 */
+    @Test fun noticeSettingsPartialSaveAndRecovery() = runBlocking {
+        ApiFixture().use { api ->
+            var switches = "null"
+            var clock = """{"start":"22:00"}"""
+            var failTime = false
+            val writes = CopyOnWriteArrayList<String>()
+            api.route = route@{ ex ->
+                val name = ex.requestURI.path.substringAfterLast('/')
+                require(name in listOf("NotificationSwitchs", "NotificationSendTime"))
+                if (ex.requestMethod == "POST") {
+                    writes += name
+                    val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                    if (name == "NotificationSwitchs") switches = body else if (failTime) {
+                        ex.reply(200, """{"success":false}""")
+                        return@route
+                    } else clock = body
+                    ex.reply(200, """{"success":true}""")
+                } else {
+                    val value = if (name == "NotificationSwitchs") switches else clock
+                    ex.reply(200, """{"success":true,"data":{"value":$value}}""")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            assertTrue(runCatching { NoticeSettings.load(repo, owner) }.isFailure)
+            clock = """[{"start":"22:00","end":"07:00"},{"start":"12:00:00","end":"13:00:60"}]"""
+            assertTrue(runCatching { NoticeSettings.load(repo, owner) }.isFailure)
+            clock = "[]"
+            val base = NoticeSettings.load(repo, owner)
+            val night = base.saveTime(listOf(NotificationTimeConfigDto("22:00", "07:00"), NotificationTimeConfigDto("12:00:30", "13:00")))
+            assertEquals("12:00:30", night.time.last().start)
+            assertTrue(runCatching { night.saveTime(night.time + NotificationTimeConfigDto("07:00:60", "18:00")) }.isFailure)
+            assertEquals(listOf("NotificationSendTime"), writes.toList())
+            val draft = night.switches.toMutableList().apply { this[0] = first().copy(action = "user,admin", missingUser = "skip") }
+            val saved = night.saveSwitches(draft)
+            val next = listOf(NotificationTimeConfigDto("21:00", "07:00"), night.time.last())
+            failTime = true
+            assertTrue(runCatching { saved.saveTime(next) }.isFailure)
+            failTime = false
+            val confirmed = saved.saveTime(next)
+            assertEquals(confirmed.switches, draft)
+            assertEquals(next, confirmed.time)
+            assertEquals(listOf("NotificationSendTime", "NotificationSwitchs", "NotificationSendTime", "NotificationSendTime"), writes.toList())
+            clock = """{"start":"20:00","end":"09:00"}"""
+            assertTrue(runCatching { confirmed.saveTime(night.time) }.isFailure)
+            switches = """[{"type":"重复"},{"type":"重复"}]"""
+            assertTrue(runCatching { NoticeSettings.load(repo, owner) }.isFailure)
+            api.login(repo, "b")
+            assertTrue(runCatching { confirmed.saveTime(base.time) }.isFailure)
+            assertEquals(4, writes.size)
+        }
+    }
+
+    /** 合成 HTTP 服务校验并发写、显式清空、跨场景保留、回读漂移和会话隔离。 */
+    @Test fun noticeTemplateRevisionAndOwnership() = runBlocking {
+        ApiFixture().use { api ->
+            val writes = CopyOnWriteArrayList<String>()
+            var version = "a"
+            var value = "null"
+            val other = """{"downloadAdded":{"text":"并发修改"}}"""
+            api.route = route@{ ex ->
+                val data = when (ex.requestMethod + " " + ex.requestURI.path.removePrefix("/a/api/v1/")) {
+                    "GET system/notification/template/organizeSuccess/context" ->
+                        """{"template_type":"organizeSuccess","source_label":"整理历史","defaults":{"title":"默认"},"variables":["title"],"configuration":{"value":$value,"revision":"$version"}}"""
+                    "POST system/setting/NotificationTemplates" -> {
+                        require(ex.requestURI.query == "expected_revision=$version")
+                        val text = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                        writes += text
+                        if (version == "a") {
+                            value = other
+                            version = "b"
+                            ex.reply(409, "{}")
+                            return@route
+                        }
+                        val old = version
+                        if (old == "b") value = text
+                        version = if (old == "b") "c" else "d"
+                        """{"changed":true,"values_redacted":false,"saved_value":$text,"previous_revision":"$old","revision":"$version"}"""
+                    }
+                    else -> error("意外的请求")
+                }
+                ex.reply(200, """{"success":true,"message":"","data":$data}""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val service = NoticeService(repo, repo.captureGlobalSearchSession())
+            val base = service.load("organizeSuccess")
+            assertNull(base.record)
+            val draft = mapOf("title" to "")
+            assertTrue(runCatching { service.save(base, draft) }.exceptionOrNull() is NoticeConflict)
+            assertEquals(listOf("""{"organizeSuccess":{"title":""}}"""), writes.toList())
+            val saved = service.save(service.load(base.scene), draft)
+            assertEquals(draft, saved.current)
+            assertEquals("c", saved.revision)
+            assertEquals(Json.parseToJsonElement("""{"downloadAdded":{"text":"并发修改"},"organizeSuccess":{"title":""}}"""), Json.parseToJsonElement(writes.last()))
+            assertTrue(runCatching { service.save(saved, emptyMap()) }.isFailure)
+            assertEquals("{}", Json.parseToJsonElement(writes.last()).jsonObject[base.scene].toString())
+            api.login(repo, "b")
+            assertTrue(runCatching { service.load(base.scene) }.isFailure)
+            assertTrue(runCatching { service.save(saved, draft) }.isFailure)
+            assertTrue(runCatching { NoticeService(repo, repo.captureGlobalSearchSession()).save(saved, draft) }.isFailure)
+            assertEquals(3, writes.size)
+        }
+    }
+
+    /** 预览绑定场景、上下文与格式，试发许可不能复用，查询保留分页和中文。 */
+    @Test fun noticeTemplatePreviewAndSendOnce() = runBlocking {
+        ApiFixture().use { api ->
+            val requests = CopyOnWriteArrayList<String>()
+            val rendered = """{"valid":true,"empty":false,"errors":[],"message":{"format":"plain","title":"合成标题"},"fallback_reason":"普通格式"}"""
+            api.route = { ex ->
+                val path = ex.requestMethod + " " + ex.requestURI.path.removePrefix("/a/api/v1/system/notification/template/")
+                val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+                val data = when (path) {
+                    "GET subscribeComplete/context/options" -> {
+                        require(ex.requestURI.query.split('&').toSet() == setOf("query=合成", "media_type=电影", "page=2", "count=20"))
+                        """{"items":[{"id":"017","label":"合成影片","media_type":"电影"}],"count":20,"total":21,"page":2}"""
+                    }
+                    "POST preview" -> { requests += body; rendered }
+                    "POST test" -> { requests += body; """{"accepted":true,"preview":$rendered}""" }
+                    else -> error(path)
+                }
+                ex.reply(200, """{"success":true,"message":"","data":$data}""")
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val service = NoticeService(repo, repo.captureGlobalSearchSession())
+            val page = service.options("subscribeComplete", "合成", "电影", 2)
+            assertFalse(page.hasNext)
+            val input = NoticeInput("subscribeComplete", emptyMap(), page.items.single().id, true, """{"title":"临时"}""")
+            val other = NoticeInput("subscribeComplete", emptyMap(), null, true, """{"title":"临时"}""")
+            assertTrue(runCatching { service.send(input) }.isFailure)
+            assertTrue(service.preview(input).valid)
+            assertTrue(runCatching { service.send(other) }.isFailure)
+            assertTrue(runCatching { service.send(input) }.isFailure)
+            assertEquals("普通格式", service.preview(input).fallback)
+            assertTrue(service.send(input).first)
+            assertTrue(runCatching { service.send(input) }.isFailure)
+            assertEquals(3, requests.size)
+            assertEquals(Json.parseToJsonElement("""{"template_type":"subscribeComplete","template":{},"channel":"telegram","format":"rich","context":{"record_id":"017","overrides":{"title":"临时"}}}"""), Json.parseToJsonElement(requests.first()))
+            assertEquals("all", Json.parseToJsonElement(requests.last()).jsonObject.text("target"))
+        }
+    }
+
+    /** 拒绝未知字段、嵌套变量、矛盾的预览结果和超长输入。 */
+    @Test fun noticeTemplateMalformedData() {
+        val scene = "subscribeAdded"
+        val limit = "🎬".repeat(32768)
+        assertTrue(runCatching { NoticeInput(scene, mapOf("text" to limit), "1", false, "") }.isSuccess)
+        assertTrue(runCatching { NoticeInput(scene, mapOf("text" to limit + "x"), "1", false, "") }.isFailure)
+        assertTrue(runCatching { NoticeInput(scene, mapOf("unknown" to ""), "1", false, "") }.isFailure)
+        for (bad in listOf("{}", """{"title":{"text":1}}""", """{"title":[[1]]}""", """{"title":9007199254740992}""")) {
+            assertTrue(runCatching { NoticeInput(scene, emptyMap(), null, false, bad) }.isFailure)
+        }
+        assertTrue(runCatching { NoticePreview(Json.parseToJsonElement("""{"valid":true,"empty":false,"errors":[],"message":{"format":"plain","html":"<b>内容</b>"}}""").jsonObject) }.isFailure)
+        val invalid = NoticePreview(Json.parseToJsonElement("""{"valid":false,"empty":true,"errors":[{"field":"text","message":"格式错误","line":2}]}""").jsonObject)
+        assertEquals("普通正文 2行 格式错误", invalid.errors.single())
+    }
+
     /** 真实传输校验版本冲突、引用变化、历史回滚、读回差异与跨账号草稿拒绝。 */
     @Test fun classificationPolicyReviewConflictAndReadback() = runBlocking {
         ApiFixture().use { api ->

@@ -36,6 +36,14 @@ export const CHANNEL_MESSAGE_TYPES: string[] = [
   '其它'
 ];
 
+/** 批量选择只影响当前可见的事件，保留扩展项及隐藏的站点。 */
+export function toggleVisibleMessages(selected: string[], available: string[]): string[] {
+  if (available.every((item: string) => selected.includes(item))) {
+    return selected.filter((item: string) => !available.includes(item));
+  }
+  return selected.concat(available.filter((item: string) => !selected.includes(item)));
+}
+
 /** 内置通知渠道类型及中文名称回退。 */
 export const BUILTIN_CHANNEL_PROVIDERS: ChannelLabeledOption[] = [
   { value: 'wechat', label: '企业微信' },

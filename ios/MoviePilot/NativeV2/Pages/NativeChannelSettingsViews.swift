@@ -568,6 +568,7 @@ struct NativeChannelCreateSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 切换新连接类型时填充适用默认值。
   private func applyProviderDefaults(for targetProvider: String) {
     switch targetProvider.lowercased() {
     case "wechat":
@@ -586,6 +587,7 @@ struct NativeChannelCreateSheet: View {
     }
   }
 
+  /// 校验后创建新连接。
   private func submit() async {
     let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty else { return }
@@ -670,6 +672,11 @@ struct NativeChannelEditorSheet: View {
   @State private var editableFields: [String] = []
   @State private var inboundTokenInput = ""
   @State private var newCredentialSecret = ""
+  private var editingLocked: Bool {
+    isSavingConnection || isSavingNotification || isSavingInteraction || isDeletingConnection
+      || isRotatingCredential || isRotatingAppPush
+  }
+
   @State private var isSavingConnection = false
   @State private var isRotatingCredential = false
   @State private var isRotatingAppPush = false
@@ -739,7 +746,7 @@ struct NativeChannelEditorSheet: View {
       (initialTab == .interaction && policy == nil) ? .connection : initialTab
     _activeTab = State(initialValue: resolvedTab)
 
-    _connectionRevision = State(initialValue: conn?.revision ?? 1)
+    _connectionRevision = State(initialValue: conn?.revision ?? 0)
     _draftName = State(initialValue: conn?.name ?? "")
     _draftEnabled = State(initialValue: conn?.enabled ?? true)
 
@@ -748,7 +755,7 @@ struct NativeChannelEditorSheet: View {
       initialValue: Set(route?.messageTypes ?? ChannelSettingsHelper.allMessageTypes)
     )
     _draftNotifyRules = State(initialValue: route?.rules ?? [])
-    _notifyRevision = State(initialValue: route?.revision ?? 1)
+    _notifyRevision = State(initialValue: route?.revision ?? 0)
 
     _draftInteractEnabled = State(initialValue: policy?.enabled ?? false)
     let rawGuild: String = {
@@ -761,7 +768,7 @@ struct NativeChannelEditorSheet: View {
     _draftAdmissionRules = State(initialValue: policy?.admissionRules ?? [])
     _draftAutoDownload = State(initialValue: policy?.autoDownload ?? "off")
     _draftAutoDownloadRules = State(initialValue: policy?.autoDownloadRules ?? [])
-    _interactRevision = State(initialValue: policy?.revision ?? 1)
+    _interactRevision = State(initialValue: policy?.revision ?? 0)
   }
 
   private var connection: ChannelConnectionInfoRecord? {
@@ -789,7 +796,7 @@ struct NativeChannelEditorSheet: View {
   }
 
   private var notificationTargetKinds: [String] {
-    snapshot.notificationTargetKinds[connectionID] ?? []
+    snapshot.notificationTargetKinds[connectionID] ?? capabilities.targetKinds
   }
 
   private var allowedAdmissionModes: [String] {
@@ -854,16 +861,18 @@ struct NativeChannelEditorSheet: View {
         }
         .scrollIndicators(.hidden)
       }
+      .disabled(editingLocked)
+      .interactiveDismissDisabled(editingLocked)
       .navigationTitle(connection?.name ?? "渠道设置")
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { dismiss() }
+          Button("关闭") { dismiss() }.disabled(editingLocked)
             .tint(.primary)
         }
         ToolbarItem(placement: .confirmationAction) {
-          saveToolbarButton
+          saveToolbarButton.disabled(editingLocked).accessibilityIdentifier("native-channel-save")
         }
       }
       .task(id: connectionID) {
@@ -1055,6 +1064,7 @@ struct NativeChannelEditorSheet: View {
             HStack(spacing: 12) {
               Text("连接名称").font(.body)
               TextField("连接显示名称", text: $draftName)
+                .accessibilityIdentifier("native-channel-name")
                 .multilineTextAlignment(.trailing)
                 .font(.body)
             }
@@ -1420,13 +1430,14 @@ struct NativeChannelEditorSheet: View {
 
       CinematicPanel(padding: 0) {
         Toggle("启用主动通知", isOn: $draftNotifyEnabled)
+          .accessibilityIdentifier("native-channel-notify")
           .font(.body)
           .tint(appearance.accentColor)
           .padding(.horizontal, 16)
           .frame(minHeight: 54)
       }
 
-      if !notificationTargetKinds.isEmpty {
+      if notificationRoute?.rules != nil {
         VStack(alignment: .leading, spacing: 10) {
           HStack {
             sectionCaption("投递规则（\(draftNotifyRules.count) 条）")
@@ -1460,13 +1471,13 @@ struct NativeChannelEditorSheet: View {
             sectionCaption("消息类型")
             Spacer()
             Button(
-              draftNotifyMessageTypes.count == ChannelSettingsHelper.allMessageTypes.count
+              draftNotifyMessageTypes.isSuperset(of: ChannelSettingsHelper.allMessageTypes)
                 ? "清空" : "全选"
             ) {
-              if draftNotifyMessageTypes.count == ChannelSettingsHelper.allMessageTypes.count {
-                draftNotifyMessageTypes.removeAll()
+              if draftNotifyMessageTypes.isSuperset(of: ChannelSettingsHelper.allMessageTypes) {
+                draftNotifyMessageTypes.subtract(ChannelSettingsHelper.allMessageTypes)
               } else {
-                draftNotifyMessageTypes = Set(ChannelSettingsHelper.allMessageTypes)
+                draftNotifyMessageTypes.formUnion(ChannelSettingsHelper.allMessageTypes)
               }
             }
             .font(.footnote.weight(.medium))
@@ -1512,6 +1523,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 展示单条投递规则及可用操作。
   private func notificationRuleRow(_ rule: ChannelNotificationRule) -> some View {
     let kindText = ChannelSettingsHelper.targetKindLabel(rule.kind, capabilities: capabilities)
     let targetDisplay: String? = {
@@ -1815,6 +1827,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 显示渠道配置分组标题。
   private func sectionCaption(_ text: String) -> some View {
     Text(text)
       .font(.footnote.weight(.medium))
@@ -1822,6 +1835,7 @@ struct NativeChannelEditorSheet: View {
       .padding(.horizontal, 4)
   }
 
+  /// 以内联面板提示可能丢失的配置。
   private func warningPanel(_ text: String) -> some View {
     CinematicPanel(padding: 12) {
       HStack(alignment: .top, spacing: 8) {
@@ -1837,14 +1851,19 @@ struct NativeChannelEditorSheet: View {
 
   // MARK: - 网络动作与冲突刷新
 
+  /// 核对连接修订后再开放表单字段。
   private func loadConnectionForm() async {
     connectionFormLoading = true
+    connectionFormLoaded = false
     defer { connectionFormLoading = false }
     do {
       let form = try await NativeChannelSettingsAPI.fetchConnectionForm(
         connectionID: connectionID, session: session)
       guard !Task.isCancelled else { return }
-      connectionRevision = form.revision
+      guard form.revision == connectionRevision else {
+        banner = (true, "连接已变化，请重新打开核对。")
+        return
+      }
       editableFields = form.editableFields
       draftOriginalValues = form.values
       var textMap: [String: String] = [:]
@@ -1866,6 +1885,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 按需拉取允许选择的本地账号。
   private func loadNotificationAccounts() async {
     if let accounts = try? await NativeChannelSettingsAPI.fetchNotificationAccounts(
       session: session)
@@ -1874,22 +1894,45 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
-  private func reloadAllAfterConflictOrMutation(message: String, isError: Bool) async {
+  /// 仅提交成功的标签采用最新数据，冲突或其他标签的草稿保留原修订，避免覆盖并发修改。
+  private func reloadAllAfterConflictOrMutation(
+    message: String, isError: Bool, saved: NativeChannelEditorTab? = nil,
+    confirmedRevision: Int? = nil
+  ) async {
     do {
       let latest = try await NativeChannelSettingsAPI.fetchSettings(session: session)
+      guard let conn = latest.connections.first(where: { $0.id == connectionID }),
+        conn.identityNamespace == connection?.identityNamespace
+      else {
+        onSnapshotMutated("连接已发生变化，请重新打开。", false)
+        dismiss()
+        return
+      }
+      if let saved {
+        let readback: Int?
+        switch saved {
+        case .connection: readback = conn.revision
+        case .notification: readback = latest.notificationRoute(for: connectionID)?.revision
+        case .interaction: readback = latest.interactionPolicy(for: connectionID)?.revision
+        }
+        guard let confirmedRevision, readback == confirmedRevision else {
+          banner = (true, "回读版本已变化，草稿已保留，请重新打开核对。")
+          return
+        }
+      }
       snapshot = latest
-      if let conn = latest.connections.first(where: { $0.id == connectionID }) {
+      if saved == .connection {
         connectionRevision = conn.revision
         draftName = conn.name
         draftEnabled = conn.enabled
       }
-      if let route = latest.notificationRoute(for: connectionID) {
+      if saved == .notification, let route = latest.notificationRoute(for: connectionID) {
         notifyRevision = route.revision
         draftNotifyEnabled = route.enabled
         draftNotifyMessageTypes = Set(route.messageTypes)
         draftNotifyRules = route.rules ?? []
       }
-      if let policy = latest.interactionPolicy(for: connectionID) {
+      if saved == .interaction, let policy = latest.interactionPolicy(for: connectionID) {
         interactRevision = policy.revision
         draftInteractEnabled = policy.enabled
         draftPlatformOptions = policy.platformOptions
@@ -1903,15 +1946,20 @@ struct NativeChannelEditorSheet: View {
         draftAutoDownload = policy.autoDownload
         draftAutoDownloadRules = policy.autoDownloadRules
       }
-      await loadConnectionForm()
+      if saved == .connection {
+        await loadConnectionForm()
+        if !connectionFormLoaded { return }
+      }
       banner = (isError, message)
       onSnapshotMutated(nil, false)
     } catch {
-      banner = (true, message)
+      banner = (true, isError ? message : "提交后读取失败，请重新打开核对。")
     }
   }
 
+  /// 仅提交连接白名单字段和当前修订号。
   private func saveConnection() async {
+    guard !editingLocked, connectionFormLoaded else { return }
     let trimmedName = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedName.isEmpty else { return }
     if capabilities.inboundToken,
@@ -1953,25 +2001,34 @@ struct NativeChannelEditorSheet: View {
       let res = try await NativeChannelSettingsAPI.updateConnection(
         connectionID: connectionID, payload: payload, session: session)
       if res.success {
+        guard let receipt = res.data, receipt.id == connectionID,
+          receipt.identityNamespace == connection?.identityNamespace,
+          receipt.revision >= connectionRevision
+        else {
+          banner = (true, "回执与当前连接不符，草稿已保留。")
+          return
+        }
         inboundTokenInput = ""
-        await reloadAllAfterConflictOrMutation(message: "连接配置已保存。", isError: false)
-        onSnapshotMutated("已保存连接「\(trimmedName)」。", false)
+        await reloadAllAfterConflictOrMutation(
+          message: "连接配置已保存。", isError: false, saved: .connection,
+          confirmedRevision: res.data?.revision)
       } else {
         banner = (true, res.message.isEmpty ? "保存连接配置失败。" : res.message)
       }
     } catch {
       if NativeChannelSettingsAPI.isConflict(error) {
         await reloadAllAfterConflictOrMutation(
-          message: "其他页面已更新此连接，已自动重新读取最新配置。", isError: true)
+          message: "其他页面已更新此连接，草稿已保留，请返回后重新打开核对。", isError: true)
       } else {
         banner = (true, "保存连接配置失败，请检查名称或参数后重试。")
       }
     }
   }
 
+  /// 核验同一平台身份的凭据轮换结果。
   private func rotateCredential() async {
     let secret = newCredentialSecret.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !secret.isEmpty else { return }
+    guard !editingLocked, connectionFormLoaded, !secret.isEmpty else { return }
     isRotatingCredential = true
     banner = nil
     defer { isRotatingCredential = false }
@@ -1981,25 +2038,38 @@ struct NativeChannelEditorSheet: View {
       let res = try await NativeChannelSettingsAPI.rotateCredential(
         connectionID: connectionID, payload: payload, session: session)
       newCredentialSecret = ""
+      if res.success || res.data?.requiresVerification == true {
+        guard let receipt = res.data, receipt.id == connectionID,
+          receipt.identityNamespace == connection?.identityNamespace,
+          receipt.revision >= connectionRevision
+        else {
+          banner = (true, "回执与当前连接不符，草稿已保留。")
+          return
+        }
+      }
       if res.success {
-        await reloadAllAfterConflictOrMutation(message: "凭据核验通过并已完成轮换。", isError: false)
+        await reloadAllAfterConflictOrMutation(
+          message: "凭据核验通过并已完成轮换。", isError: false, saved: .connection,
+          confirmedRevision: res.data?.revision)
       } else if res.data?.requiresVerification == true {
         let msg =
           res.message.isEmpty ? "平台身份待核验，连接已暂停。已刷新设置，请核对后重新核验。" : res.message
-        await reloadAllAfterConflictOrMutation(message: msg, isError: true)
+        await reloadAllAfterConflictOrMutation(
+          message: msg, isError: true, saved: .connection, confirmedRevision: res.data?.revision)
       } else {
         banner = (true, res.message.isEmpty ? "凭据核验失败，请检查密钥是否正确。" : res.message)
       }
     } catch {
       if NativeChannelSettingsAPI.isConflict(error) {
         await reloadAllAfterConflictOrMutation(
-          message: "连接版本已变化，已自动刷新最新设置。", isError: true)
+          message: "连接版本已变化，草稿已保留，请返回后重新打开核对。", isError: true)
       } else {
         banner = (true, "凭据轮换失败，请稍后重试。")
       }
     }
   }
 
+  /// 为当前连接轮换推送凭据。
   private func rotateAppPush() async {
     guard let name = connection?.name, !name.isEmpty else { return }
     isRotatingAppPush = true
@@ -2018,6 +2088,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 读取删除连接涉及的引用。
   private func prepareDeleteConnection() async {
     isLoadingDeleteRefs = true
     defer { isLoadingDeleteRefs = false }
@@ -2026,6 +2097,7 @@ struct NativeChannelEditorSheet: View {
     showsDeleteConfirm = true
   }
 
+  /// 提交已确认的连接和规则版本。
   private func performDeleteConnection() async {
     isDeletingConnection = true
     defer { isDeletingConnection = false }
@@ -2053,8 +2125,12 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 保存投递规则，不改变其他标签的编辑。
   private func saveNotificationRoute() async {
-    if !notificationTargetKinds.isEmpty {
+    guard !editingLocked, notifyRevision > 0, let route = notificationRoute,
+      route.identityNamespace == connection?.identityNamespace
+    else { return }
+    if notificationRoute?.rules != nil {
       for rule in draftNotifyRules {
         if let err = rule.validationError(
           allowedKinds: notificationTargetKinds, capabilities: capabilities)
@@ -2069,16 +2145,14 @@ struct NativeChannelEditorSheet: View {
     defer { isSavingNotification = false }
 
     let payload: ChannelNotificationRouteEditPayload
-    if !notificationTargetKinds.isEmpty {
+    if notificationRoute?.rules != nil {
       payload = ChannelNotificationRouteEditPayload(
         enabled: draftNotifyEnabled,
         rules: draftNotifyRules.map { $0.normalizedForSubmit() },
         expectedRevision: notifyRevision
       )
     } else {
-      let orderedTypes = ChannelSettingsHelper.allMessageTypes.filter {
-        draftNotifyMessageTypes.contains($0)
-      }
+      let orderedTypes = ChannelSettingsHelper.selectedTypes(draftNotifyMessageTypes)
       payload = ChannelNotificationRouteEditPayload(
         enabled: draftNotifyEnabled,
         messageTypes: orderedTypes,
@@ -2090,20 +2164,30 @@ struct NativeChannelEditorSheet: View {
       let res = try await NativeChannelSettingsAPI.updateNotificationRoute(
         connectionID: connectionID, payload: payload, session: session)
       if res.success {
-        await reloadAllAfterConflictOrMutation(message: "通知管理配置已保存。", isError: false)
+        guard let receipt = res.data, receipt.connectionId == connectionID,
+          receipt.identityNamespace == connection?.identityNamespace,
+          receipt.revision >= notifyRevision
+        else {
+          banner = (true, "回执与当前连接不符，草稿已保留。")
+          return
+        }
+        await reloadAllAfterConflictOrMutation(
+          message: "通知管理配置已保存。", isError: false, saved: .notification,
+          confirmedRevision: res.data?.revision)
       } else {
         banner = (true, res.message.isEmpty ? "保存通知管理配置失败。" : res.message)
       }
     } catch {
       if NativeChannelSettingsAPI.isConflict(error) {
         await reloadAllAfterConflictOrMutation(
-          message: "其他页面已更新通知路由，已自动重新读取最新配置。", isError: true)
+          message: "其他页面已更新通知路由，草稿已保留，请返回后重新打开核对。", isError: true)
       } else {
         banner = (true, "保存通知管理配置失败，请检查规则后重试。")
       }
     }
   }
 
+  /// 清空已配置规则前要求确认。
   private func attemptSaveInteraction() {
     let admissionClearsRules =
       (draftAdmission == "manual" || draftAdmission == "open") && !draftAdmissionRules.isEmpty
@@ -2120,12 +2204,21 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 只提交当前模式支持的交互配置。
   private func saveInteractionPolicy(confirmedClearRules: Bool) async {
+    guard !editingLocked, interactRevision > 0, let policy = interactionPolicy,
+      policy.identityNamespace == connection?.identityNamespace
+    else { return }
     let effectiveAdmissionRules =
       (draftAdmission == "manual_rules" || draftAdmission == "rules") ? draftAdmissionRules : []
     let effectiveDownloadRules =
       draftAutoDownload == "specified" ? draftAutoDownloadRules : []
 
+    guard
+      confirmedClearRules
+        || (effectiveAdmissionRules.count == draftAdmissionRules.count
+          && effectiveDownloadRules.count == draftAutoDownloadRules.count)
+    else { return }
     for rule in effectiveAdmissionRules {
       if let err = rule.validationError {
         banner = (true, err)
@@ -2167,18 +2260,23 @@ struct NativeChannelEditorSheet: View {
       let res = try await NativeChannelSettingsAPI.updateInteractionPolicy(
         connectionID: connectionID, payload: payload, session: session)
       if res.success {
-        if confirmedClearRules {
-          draftAdmissionRules = effectiveAdmissionRules
-          draftAutoDownloadRules = effectiveDownloadRules
+        guard let receipt = res.data, receipt.connectionId == connectionID,
+          receipt.identityNamespace == connection?.identityNamespace,
+          receipt.revision >= interactRevision
+        else {
+          banner = (true, "回执与当前连接不符，草稿已保留。")
+          return
         }
-        await reloadAllAfterConflictOrMutation(message: "交互管理配置已保存。", isError: false)
+        await reloadAllAfterConflictOrMutation(
+          message: "交互管理配置已保存。", isError: false, saved: .interaction,
+          confirmedRevision: res.data?.revision)
       } else {
         banner = (true, res.message.isEmpty ? "保存交互管理配置失败。" : res.message)
       }
     } catch {
       if NativeChannelSettingsAPI.isConflict(error) {
         await reloadAllAfterConflictOrMutation(
-          message: "其他页面已更新交互策略，已自动重新读取最新配置。", isError: true)
+          message: "其他页面已更新交互策略，草稿已保留，请返回后重新打开核对。", isError: true)
       } else {
         banner = (true, "保存交互管理配置失败，请检查规则后重试。")
       }
@@ -2202,6 +2300,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 同步二维码与登录状态。
   private func applyClawBotStatus(_ data: ClawBotStatusData) {
     clawBotConnected = data.connected ?? false
     clawBotAccountID = data.accountId
@@ -2219,6 +2318,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 轮询当前连接的机器人状态。
   private func pollClawBotStatusLoop() async {
     await fetchClawBotStatus(autoGenerate: true)
     while !Task.isCancelled && !clawBotConnected {
@@ -2232,6 +2332,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 读取扫码登录进度。
   private func fetchClawBotStatus(autoGenerate: Bool) async {
     clawBotLoading = true
     defer { clawBotLoading = false }
@@ -2253,6 +2354,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 请求新的二维码。
   private func refreshClawBotQRCode() async {
     clawBotActionBusy = true
     defer { clawBotActionBusy = false }
@@ -2279,6 +2381,7 @@ struct NativeChannelEditorSheet: View {
     }
   }
 
+  /// 解除当前连接的机器人登录。
   private func logoutClawBot() async {
     clawBotActionBusy = true
     defer { clawBotActionBusy = false }
@@ -2723,6 +2826,7 @@ private struct NativeNotificationRuleEditorSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 保留与投递目标匹配的受众。
   private func reconcileAudiences(for nextKind: String) {
     if nextKind == "all" {
       selectedAudiences = ["all"]
@@ -3128,8 +3232,13 @@ private struct NativeAutoDownloadRuleEditorSheet: View {
 /// 全局通知设置弹窗：配置 9 类消息的通知范围与缺失操作用户回退策略，以及全局通知发送时段。
 @MainActor
 struct NativeGlobalNotificationSettingsSheet: View {
-  private struct SettingValueEnvelope<Value: Decodable & Sendable>: Decodable, Sendable {
-    let value: Value?
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  @State private var baseline: NoticeSettings?
+  @State private var confirmDiscard = false
+
+  private var changed: Bool {
+    guard let baseline else { return false }
+    return switches != baseline.switches || schedule != baseline.time
   }
 
   let session: NativeSession
@@ -3138,8 +3247,7 @@ struct NativeGlobalNotificationSettingsSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var switches: [GlobalNotificationSwitchRecord] =
     GlobalNotificationSwitchRecord.defaults
-  @State private var startTime = "00:00"
-  @State private var endTime = "23:59"
+  @State private var schedule = NoticeSchedule()
   @State private var isLoading = true
   @State private var isSaving = false
   @State private var feedback: (isError: Bool, text: String)?
@@ -3149,7 +3257,6 @@ struct NativeGlobalNotificationSettingsSheet: View {
     ("admin", "仅管理员"),
     ("user", "仅操作用户"),
     ("user,admin", "操作用户与管理员"),
-    ("none", "不通知"),
   ]
 
   private static let missingUserOptions: [(value: String, label: String)] = [
@@ -3158,8 +3265,7 @@ struct NativeGlobalNotificationSettingsSheet: View {
   ]
 
   private var timeValid: Bool {
-    ChannelNotificationSendTime.isValidClock(startTime)
-      && ChannelNotificationSendTime.isValidClock(endTime)
+    schedule.valid
   }
 
   var body: some View {
@@ -3184,39 +3290,21 @@ struct NativeGlobalNotificationSettingsSheet: View {
 
             if isLoading {
               NativeCardListSkeletonView(count: 4, style: .formPanel)
+            } else if baseline == nil {
+              Button("重试") { Task { await loadAll() } }
+                .accessibilityIdentifier("global-notice-retry")
             } else {
               VStack(alignment: .leading, spacing: 8) {
                 Text("全局通知发送时间（系统时区）")
                   .font(.footnote.weight(.medium))
                   .foregroundStyle(.secondary)
                   .padding(.horizontal, 4)
-                CinematicPanel(padding: 0) {
-                  VStack(spacing: 0) {
-                    HStack {
-                      Text("开始时间").font(.body)
-                      Spacer()
-                      TextField("00:00", text: $startTime)
-                        .multilineTextAlignment(.trailing)
-                        .font(.body.monospaced())
-                        .keyboardType(.numbersAndPunctuation)
-                        .frame(width: 90)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 52)
-                    CinematicFormDivider()
-                    HStack {
-                      Text("结束时间").font(.body)
-                      Spacer()
-                      TextField("23:59", text: $endTime)
-                        .multilineTextAlignment(.trailing)
-                        .font(.body.monospaced())
-                        .keyboardType(.numbersAndPunctuation)
-                        .frame(width: 90)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 52)
-                  }
+                ForEach(schedule.windows.indices, id: \.self) { index in
+                  timePanel(index)
                 }
+                Button("添加时段") {
+                  schedule.windows.append(.init(start: "08:00", end: "18:00"))
+                }.accessibilityIdentifier("global-notice-add")
                 if !timeValid {
                   Text("请填写有效的 HH:MM 24 小时制时间（如 08:00 至 23:00）。")
                     .font(.caption)
@@ -3232,7 +3320,11 @@ struct NativeGlobalNotificationSettingsSheet: View {
                   .padding(.horizontal, 4)
                 CinematicPanel(padding: 0) {
                   VStack(spacing: 0) {
-                    ForEach(Array(switches.indices), id: \.self) { idx in
+                    ForEach(
+                      switches.indices.filter {
+                        policyStore.isResourceSearchEnabled || switches[$0].type != "站点"
+                      }, id: \.self
+                    ) { idx in
                       if idx > 0 { CinematicFormDivider() }
                       VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -3244,7 +3336,7 @@ struct NativeGlobalNotificationSettingsSheet: View {
                               Button {
                                 switches[idx].action = opt.value
                               } label: {
-                                if switches[idx].action == opt.value {
+                                if normalizedScope(switches[idx].action) == opt.value {
                                   Label(opt.label, systemImage: "checkmark")
                                 } else {
                                   Text(opt.label)
@@ -3262,6 +3354,7 @@ struct NativeGlobalNotificationSettingsSheet: View {
                             }
                           }
                           .buttonStyle(.plain)
+                          .accessibilityIdentifier("global-notice-scope-\(idx)")
                         }
 
                         if switches[idx].includesPersonalScope {
@@ -3311,13 +3404,14 @@ struct NativeGlobalNotificationSettingsSheet: View {
           .padding(.vertical, 16)
         }
         .scrollIndicators(.hidden)
+        .disabled(isSaving)
       }
       .navigationTitle("全局通知设置")
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { dismiss() }
+          Button("关闭") { if changed { confirmDiscard = true } else { dismiss() } }
             .tint(.primary)
             .disabled(isSaving)
         }
@@ -3332,41 +3426,87 @@ struct NativeGlobalNotificationSettingsSheet: View {
             }
           }
           .tint(.primary)
-          .disabled(isLoading || isSaving || !timeValid)
+          .disabled(isLoading || isSaving || !timeValid || !changed)
+          .accessibilityIdentifier("global-notice-save")
         }
+      }
+      .interactiveDismissDisabled(isSaving || changed)
+      .alert("放弃当前修改？", isPresented: $confirmDiscard) {
+        Button("取消", role: .cancel) {}
+        Button("放弃", role: .destructive) { dismiss() }
       }
       .task { await loadAll() }
     }
     .nativeGlassSheet()
   }
 
-  private func actionLabel(_ value: String) -> String {
-    Self.actionOptions.first(where: { $0.value == value })?.label ?? value
+  /// 时段沿用输入行样式，移除单项不会影响其他窗口。
+  private func timePanel(_ index: Int) -> some View {
+    CinematicPanel(padding: 0) {
+      VStack(spacing: 0) {
+        ForEach([true, false], id: \.self) { start in
+          let key = start ? "start" : "end"
+          let suffix = index == 0 ? "" : "-\(index)"
+          if !start { CinematicFormDivider() }
+          HStack {
+            Text(start ? "开始时间" : "结束时间").font(.body)
+            Spacer()
+            TextField(start ? "00:00" : "23:59", text: clockBinding(index, start: start))
+              .accessibilityIdentifier("global-notice-\(key)\(suffix)")
+              .multilineTextAlignment(.trailing)
+              .font(.body.monospaced())
+              .keyboardType(.numbersAndPunctuation)
+              .frame(width: 112)
+          }.padding(.horizontal, 16).frame(minHeight: 52)
+        }
+        if schedule.windows.count > 1 {
+          CinematicFormDivider()
+          Button("移除时段", role: .destructive) {
+            if schedule.windows.indices.contains(index) { schedule.windows.remove(at: index) }
+          }.frame(minHeight: 44).accessibilityIdentifier("global-notice-remove-\(index)")
+        }
+      }
+    }
   }
 
+  /// 输入法在移除行后仍可能访问此前的绑定。
+  private func clockBinding(_ index: Int, start: Bool) -> Binding<String> {
+    Binding(
+      get: {
+        guard schedule.windows.indices.contains(index) else { return "" }
+        return start ? schedule.windows[index].start : schedule.windows[index].end
+      },
+      set: { value in
+        guard schedule.windows.indices.contains(index) else { return }
+        if start {
+          schedule.windows[index].start = value
+        } else {
+          schedule.windows[index].end = value
+        }
+      })
+  }
+
+  /// 旧版允许相反顺序的双选值，展示为同一选项，未编辑时保留原值。
+  private func normalizedScope(_ value: String) -> String {
+    value == "admin,user" ? "user,admin" : value
+  }
+
+  /// 未知范围仍显示原值供核对。
+  private func actionLabel(_ value: String) -> String {
+    if value == "none" { return "不通知（旧配置）" }
+    return Self.actionOptions.first(where: { $0.value == normalizedScope(value) })?.label ?? value
+  }
+
+  /// 两项配置完整读取后再开放编辑，失败时只提供重试。
   private func loadAll() async {
     isLoading = true
+    feedback = nil
     defer { isLoading = false }
     do {
-      let switchEP = try APIEndpoint(path: ["system", "setting", "NotificationSwitchs"])
-      let timeEP = try APIEndpoint(path: ["system", "setting", "NotificationSendTime"])
-      async let switchRes = session.request(
-        switchEP,
-        as: SettingValueEnvelope<[GlobalNotificationSwitchRecord]>.self,
-        requiring: PermissionRequirement(category: .admin)
-      ).value.value
-      async let timeRes = session.request(
-        timeEP,
-        as: SettingValueEnvelope<ChannelNotificationSendTime>.self,
-        requiring: PermissionRequirement(category: .admin)
-      ).value.value
-      let (loadedSwitches, loadedTime) = try await (switchRes, timeRes)
-      guard !Task.isCancelled else { return }
-      switches = GlobalNotificationSwitchRecord.mergeWithDefaults(loadedSwitches)
-      if let loadedTime {
-        startTime = loadedTime.start
-        endTime = loadedTime.end
-      }
+      let latest = try await GlobalNoticeService(session: session).load()
+      baseline = latest
+      switches = latest.switches
+      schedule = latest.time
     } catch is CancellationError {
       return
     } catch {
@@ -3374,25 +3514,28 @@ struct NativeGlobalNotificationSettingsSheet: View {
     }
   }
 
+  /// 每项独立回读确认，部分成功时保留输入，再次保存只提交未确认项。
   private func saveAll() async {
-    guard timeValid else { return }
+    guard let original = baseline, timeValid, changed, !isSaving, !isLoading else { return }
     isSaving = true
     feedback = nil
     defer { isSaving = false }
     do {
-      let switchBody = try JSONEncoder().encode(switches)
-      let switchEP = try APIEndpoint(
-        path: ["system", "setting", "NotificationSwitchs"], method: .post, body: switchBody)
-      let timeBody = try JSONEncoder().encode(
-        ChannelNotificationSendTime(start: startTime, end: endTime))
-      let timeEP = try APIEndpoint(
-        path: ["system", "setting", "NotificationSendTime"], method: .post, body: timeBody)
-      try await session.perform(switchEP, requiring: PermissionRequirement(category: .admin))
-      try await session.perform(timeEP, requiring: PermissionRequirement(category: .admin))
+      let draft = try NoticeSettings(
+        switches: switches, time: schedule)
+      try await GlobalNoticeService(session: session).save(base: original, draft: draft) {
+        baseline = $0
+      }
       onSaved("全局通知设置已保存。")
       dismiss()
     } catch {
-      feedback = (true, "保存全局通知设置失败，请稍后重试。")
+      if baseline != original {
+        feedback = (true, "通知范围已保存，发送时段未确认，请核对后重试。")
+      } else if case NoticeFailure.stale = error {
+        feedback = (true, "远端设置已变化，草稿已保留，请重新打开核对。")
+      } else {
+        feedback = (true, "保存未确认，草稿已保留，请核对后重试。")
+      }
     }
   }
 }

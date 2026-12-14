@@ -11610,6 +11610,7 @@ export class MoviePilotRepository {
 
   // ==================== 新版通知渠道、交互策略与全局通知设置（V3） ====================
 
+  /** 提取能力列表中的字符串。 */
   private parseStringList(v: Object | null | undefined): string[] {
     const arr = asArr(v);
     const out: string[] = [];
@@ -11619,6 +11620,7 @@ export class MoviePilotRepository {
     return out;
   }
 
+  /** 保留平台和规则名称映射。 */
   private parseStringRecord(v: Object | null | undefined): Record<string, string> {
     const rec = asRec(v);
     const out: Record<string, string> = {};
@@ -11633,6 +11635,7 @@ export class MoviePilotRepository {
     return out;
   }
 
+  /** 按连接分组读取选项列表。 */
   private parseStringListRecord(v: Object | null | undefined): Record<string, string[]> {
     const rec = asRec(v);
     const out: Record<string, string[]> = {};
@@ -11644,7 +11647,38 @@ export class MoviePilotRepository {
     return out;
   }
 
+  /** 渠道修订号不得由默认值代替，也不能四舍五入。 */
+  private channelRevision(row: Record<string, Object>): number {
+    const value = row['revision'];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || Number(value) < 1) {
+      throw new Error('渠道修订号无效');
+    }
+    return Number(value);
+  }
+
+  /** 校验连接身份和开关，避免空值覆盖当前连接。 */
+  private requireChannelIdentity(row: Record<string, Object>, connection: boolean): void {
+    const fields = connection ? ['id', 'name', 'provider', 'identity_namespace'] : ['connection_id', 'identity_namespace'];
+    if (fields.some((key: string) => typeof row[key] !== 'string' || !String(row[key]).trim()) ||
+      typeof row['enabled'] !== 'boolean') { throw new Error('渠道标识或状态无效'); }
+  }
+
+  /** 每条规则都须可解析，禁止过滤损坏的行后回写。 */
+  private channelRows(value: Object, optional: boolean = false): Record<string, Object>[] {
+    if (optional && value === undefined) { return []; }
+    if (!Array.isArray(value)) { throw new Error('渠道设置列表无效'); }
+    const result: Record<string, Object>[] = [];
+    for (const item of value as Object[]) {
+      const row = asRec(item);
+      if (!row) { throw new Error('渠道设置项无效'); }
+      result.push(row);
+    }
+    return result;
+  }
+
+  /** 读取共享连接的版本及平台标识。 */
   private parseChannelConnectionInfo(r: Record<string, Object>): MpChannelConnectionInfo {
+    this.requireChannelIdentity(r, true);
     return {
       id: strVal(r, 'id'),
       name: strVal(r, 'name'),
@@ -11652,23 +11686,38 @@ export class MoviePilotRepository {
       mode: strVal(r, 'mode', 'standard'),
       identityNamespace: strVal(r, 'identity_namespace'),
       enabled: boolVal(r, 'enabled', false),
-      revision: Math.max(1, Math.round(numVal(r, 'revision', 1))),
+      revision: this.channelRevision(r),
       credentialStatus: strVal(r, 'credential_status', 'ready'),
       inboundTokenConfigured: boolVal(r, 'inbound_token_configured', false),
       canRotateCredential: boolVal(r, 'can_rotate_credential', false)
     };
   }
 
+  /** 可编辑字段不能通过过滤非字符串元素进行修复。 */
+  private channelStrings(value: Object, optional: boolean = false): string[] {
+    if (optional && value === undefined) { return []; }
+    if (!Array.isArray(value) || (value as Object[]).some((item: Object) => typeof item !== 'string')) {
+      throw new Error('渠道选项格式无效');
+    }
+    return (value as string[]).slice();
+  }
+
+  /** 防止损坏的目标在保存时变为默认收件人。 */
+  private channelKind(row: Record<string, Object>): string {
+    if (typeof row['kind'] !== 'string' || !String(row['kind']).trim()) { throw new Error('渠道规则类型无效'); }
+    return String(row['kind']);
+  }
+
+  /** 还原投递规则中的多选范围和旧版单选值。 */
   private parseNotificationRule(r: Record<string, Object>): MpNotificationRule {
-    const sendTimeRec = asRec(r['send_time']);
-    const sendTime: MpNotificationSendTime | null = sendTimeRec
-      ? { start: strVal(sendTimeRec, 'start', '00:00'), end: strVal(sendTimeRec, 'end', '23:59') }
-      : null;
+    const window = r['send_time'];
+    const sendTime = window === undefined || window === null ? null : this.checkedWindow(window);
+    if (sendTime && (sendTime.start.length !== 5 || sendTime.end.length !== 5)) { throw new Error('投递时段无效'); }
     const rawAud = r['audiences'];
     const audience = strVal(r, 'audience', 'any');
     let audiences: string[] = [];
-    if (Array.isArray(rawAud)) {
-      audiences = this.parseStringList(rawAud);
+    if (rawAud !== undefined && rawAud !== null) {
+      audiences = this.channelStrings(rawAud);
     } else if (audience !== 'any' && audience.length > 0) {
       audiences = [audience];
     }
@@ -11678,19 +11727,20 @@ export class MoviePilotRepository {
     return {
       name: strVal(r, 'name'),
       sendTime: sendTime,
-      messageTypes: this.parseStringList(r['message_types']),
+      messageTypes: this.channelStrings(r['message_types']),
       enabled: boolVal(r, 'enabled', true),
       audience: audience,
       audiences: audiences,
-      kind: strVal(r, 'kind', 'bound'),
+      kind: this.channelKind(r),
       target: targetStr.length > 0 ? targetStr : null,
       threadId: threadStr.length > 0 ? threadStr : null,
       fallbackOnly: boolVal(r, 'fallback_only', false),
-      legacyUsernames: this.parseStringList(r['legacy_usernames']),
+      legacyUsernames: this.channelStrings(r['legacy_usernames'], true),
       ownerIdentity: ownerStr.length > 0 ? ownerStr : null
     };
   }
 
+  /** 提交当前投递目标和完整可选字段。 */
   private serializeNotificationRule(rule: MpNotificationRule): Record<string, Object | null> {
     const out: Record<string, Object | null> = {};
     out['name'] = rule.name.trim();
@@ -11716,60 +11766,51 @@ export class MoviePilotRepository {
     return out;
   }
 
+  /** 区分未启用独立规则与空规则列表。 */
   private parseNotificationRoute(r: Record<string, Object>): MpNotificationRoute {
-    let rules: MpNotificationRule[] | null = null;
-    if (r['rules'] !== undefined && r['rules'] !== null && Array.isArray(r['rules'])) {
-      rules = [];
-      const arr = asArr(r['rules']);
-      for (let i = 0; i < arr.length; i++) {
-        const item = asRec(arr[i]);
-        if (item) { rules.push(this.parseNotificationRule(item)); }
-      }
-    }
+    this.requireChannelIdentity(r, false);
+    const rules = r['rules'] === undefined || r['rules'] === null ? null : this.channelRows(r['rules'])
+      .map((row: Record<string, Object>) => this.parseNotificationRule(row));
     return {
       connectionId: strVal(r, 'connection_id'),
       identityNamespace: strVal(r, 'identity_namespace'),
       enabled: boolVal(r, 'enabled', false),
-      messageTypes: this.parseStringList(r['message_types']),
+      messageTypes: this.channelStrings(r['message_types'], true),
       rules: rules,
-      revision: Math.max(1, Math.round(numVal(r, 'revision', 1)))
+      revision: this.channelRevision(r)
     };
   }
 
+  /** 解析自动下载匹配条件。 */
   private parseInteractionMatch(r: Record<string, Object>): MpInteractionMatch {
     const targetStr = strVal(r, 'target');
     return {
       name: strVal(r, 'name'),
-      kind: strVal(r, 'kind', 'user'),
+      kind: this.channelKind(r),
       target: targetStr.length > 0 ? targetStr : null,
       enabled: boolVal(r, 'enabled', true)
     };
   }
 
+  /** 读取准入规则与授权范围。 */
   private parseAdmissionRule(r: Record<string, Object>): MpAdmissionRule {
     const targetStr = strVal(r, 'target');
     return {
       name: strVal(r, 'name'),
-      kind: strVal(r, 'kind', 'user'),
+      kind: this.channelKind(r),
       target: targetStr.length > 0 ? targetStr : null,
       enabled: boolVal(r, 'enabled', true),
-      scopes: this.parseStringList(r['scopes'])
+      scopes: this.channelStrings(r['scopes'])
     };
   }
 
+  /** 校验交互配置及其所属连接。 */
   private parseInteractionPolicy(r: Record<string, Object>): MpInteractionPolicy {
-    const admRaw = asArr(r['admission_rules']);
-    const admissionRules: MpAdmissionRule[] = [];
-    for (let i = 0; i < admRaw.length; i++) {
-      const item = asRec(admRaw[i]);
-      if (item) { admissionRules.push(this.parseAdmissionRule(item)); }
-    }
-    const dlRaw = asArr(r['auto_download_rules']);
-    const autoDownloadRules: MpInteractionMatch[] = [];
-    for (let i = 0; i < dlRaw.length; i++) {
-      const item = asRec(dlRaw[i]);
-      if (item) { autoDownloadRules.push(this.parseInteractionMatch(item)); }
-    }
+    this.requireChannelIdentity(r, false);
+    const admissionRules = this.channelRows(r['admission_rules'], true)
+      .map((row: Record<string, Object>) => this.parseAdmissionRule(row));
+    const autoDownloadRules = this.channelRows(r['auto_download_rules'], true)
+      .map((row: Record<string, Object>) => this.parseInteractionMatch(row));
     return {
       connectionId: strVal(r, 'connection_id'),
       identityNamespace: strVal(r, 'identity_namespace'),
@@ -11779,10 +11820,11 @@ export class MoviePilotRepository {
       admissionRules: admissionRules,
       autoDownload: strVal(r, 'auto_download', 'off'),
       autoDownloadRules: autoDownloadRules,
-      revision: Math.max(1, Math.round(numVal(r, 'revision', 1)))
+      revision: this.channelRevision(r)
     };
   }
 
+  /** 读取平台向编辑器声明的能力。 */
   private parseChannelCapabilities(r: Record<string, Object>): MpChannelPlatformCapabilities {
     const form = strVal(r, 'interaction_form');
     return {
@@ -11805,23 +11847,20 @@ export class MoviePilotRepository {
   async fetchChannelSettings(): Promise<MpChannelSettings> {
     const resp = await this.get(['notification', 'channels']);
     const data = this.requireApiDataObject(resp, '读取通知渠道设置失败');
-    const connRaw = asArr(data['connections']);
-    const connections: MpChannelConnectionInfo[] = [];
-    for (let i = 0; i < connRaw.length; i++) {
-      const rec = asRec(connRaw[i]);
-      if (rec) { connections.push(this.parseChannelConnectionInfo(rec)); }
-    }
-    const notifRaw = asArr(data['notifications']);
-    const notifications: MpNotificationRoute[] = [];
-    for (let i = 0; i < notifRaw.length; i++) {
-      const rec = asRec(notifRaw[i]);
-      if (rec) { notifications.push(this.parseNotificationRoute(rec)); }
-    }
-    const interRaw = asArr(data['interactions']);
-    const interactions: MpInteractionPolicy[] = [];
-    for (let i = 0; i < interRaw.length; i++) {
-      const rec = asRec(interRaw[i]);
-      if (rec) { interactions.push(this.parseInteractionPolicy(rec)); }
+    const connections = this.channelRows(data['connections'])
+      .map((row: Record<string, Object>) => this.parseChannelConnectionInfo(row));
+    const notifications = this.channelRows(data['notifications'])
+      .map((row: Record<string, Object>) => this.parseNotificationRoute(row));
+    const interactions = this.channelRows(data['interactions'])
+      .map((row: Record<string, Object>) => this.parseInteractionPolicy(row));
+    const owners = new Map<string, string>();
+    for (const item of connections) { owners.set(item.id, item.identityNamespace); }
+    if (owners.size !== connections.length ||
+      new Set(notifications.map((item: MpNotificationRoute) => item.connectionId)).size !== notifications.length ||
+      new Set(interactions.map((item: MpInteractionPolicy) => item.connectionId)).size !== interactions.length ||
+      notifications.some((item: MpNotificationRoute) => owners.get(item.connectionId) !== item.identityNamespace) ||
+      interactions.some((item: MpInteractionPolicy) => owners.get(item.connectionId) !== item.identityNamespace)) {
+      throw new Error('渠道标识重复或与连接不匹配');
     }
     const capRec = asRec(data['capabilities']) ?? {};
     const capabilities: Record<string, MpChannelPlatformCapabilities> = {};
@@ -11884,10 +11923,15 @@ export class MoviePilotRepository {
   async fetchChannelConnectionForm(connectionId: string): Promise<MpChannelConnectionForm> {
     const resp = await this.get(['notification', 'channels', connectionId, 'connection']);
     const data = this.requireApiDataObject(resp, '读取连接配置表单失败');
+    const values = asRec(data['values']);
+    const editable = this.parseStringList(data['editable_fields']);
+    if (!values || !Array.isArray(data['editable_fields']) || editable.length !== asArr(data['editable_fields']).length) {
+      throw new Error('渠道可编辑字段无效');
+    }
     return {
-      revision: Math.max(1, Math.round(numVal(data, 'revision', 1))),
-      values: asRec(data['values']) ?? {},
-      editableFields: this.parseStringList(data['editable_fields'])
+      revision: this.channelRevision(data),
+      values: values,
+      editableFields: editable
     };
   }
 
@@ -12106,18 +12150,19 @@ export class MoviePilotRepository {
     const value = await this.fetchSystemSettingValue('NotificationSwitchs');
     if (value === null) { return []; }
     if (!Array.isArray(value)) { throw new Error('NotificationSwitchs 配置不是数组'); }
-    const arr = asArr(value);
     const out: MpNotificationSwitchItem[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const rec = asRec(arr[i]);
-      if (!rec) { continue; }
-      const t = strVal(rec, 'type');
-      if (t.length === 0) { continue; }
-      out.push({
-        type: t,
-        action: strVal(rec, 'action', 'admin'),
-        missingUser: strVal(rec, 'missing_user', 'admin')
-      });
+    const seen = new Set<string>();
+    for (const item of value as Object[]) {
+      const rec = asRec(item);
+      if (!rec || typeof rec['type'] !== 'string' || !String(rec['type']).trim() || seen.has(String(rec['type'])) ||
+        (rec['action'] !== undefined && rec['action'] !== null && typeof rec['action'] !== 'string') ||
+        (rec['missing_user'] !== undefined && rec['missing_user'] !== 'skip' && rec['missing_user'] !== 'admin')) {
+        throw new Error('通知范围配置无效');
+      }
+      const type = String(rec['type']);
+      seen.add(type);
+      out.push({ type: type, action: rec['action'] === undefined ? 'all' : String(rec['action'] ?? '') || 'admin',
+        missingUser: String(rec['missing_user'] ?? 'admin') });
     }
     return out;
   }
@@ -12136,24 +12181,29 @@ export class MoviePilotRepository {
     return this.settingsWriteSucceeded(resp);
   }
 
-  /** 读取全局通知发送时间窗口（`GET /api/v1/system/setting/NotificationSendTime`）。 */
-  async fetchNotificationTime(): Promise<MpNotificationSendTime> {
-    const value = await this.fetchSystemSettingValue('NotificationSendTime');
-    if (value === null) { return { start: '00:00', end: '23:59' }; }
+  /** 验证完整时段，不截断旧数据中的秒值。 */
+  private checkedWindow(value: Object): MpNotificationSendTime {
     const rec = asRec(value);
-    if (!rec) { throw new Error('NotificationSendTime 配置格式无效'); }
-    return {
-      start: strVal(rec, 'start', '00:00'),
-      end: strVal(rec, 'end', '23:59')
-    };
+    const valid = /^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/;
+    if (!rec || typeof rec['start'] !== 'string' || typeof rec['end'] !== 'string' ||
+      !valid.test(String(rec['start'])) || !valid.test(String(rec['end']))) { throw new Error('发送时间配置无效'); }
+    return { start: String(rec['start']), end: String(rec['end']) };
   }
 
-  /** 保存全局通知发送时间窗口（`POST /api/v1/system/setting/NotificationSendTime`）。 */
-  async saveNotificationTime(time: MpNotificationSendTime): Promise<boolean> {
-    const payload: Record<string, Object> = {};
-    payload['start'] = time.start.trim() || '00:00';
-    payload['end'] = time.end.trim() || '23:59';
-    const resp = await this.postJson(['system', 'setting', 'NotificationSendTime'], JSON.stringify(payload));
+  /** 读取单个或多个时段，未设置和空列表表示全天。 */
+  async fetchNotificationSchedule(): Promise<MpNotificationSendTime[]> {
+    const value = await this.fetchSystemSettingValue('NotificationSendTime');
+    if (value === null || (Array.isArray(value) && value.length === 0)) { return [{ start: '00:00', end: '23:59' }]; }
+    const windows: Object[] = Array.isArray(value) ? value as Object[] : [value];
+    return windows.map((item: Object) => this.checkedWindow(item));
+  }
+
+  /** 单时段按旧对象格式保存，多时段按展示顺序写入。 */
+  async saveNotificationSchedule(times: MpNotificationSendTime[]): Promise<boolean> {
+    if (!times.length) { throw new Error('请至少保留一个时段'); }
+    const payload = times.map((item: MpNotificationSendTime) => this.checkedWindow(item));
+    const body = payload.length === 1 ? JSON.stringify(payload[0]) : JSON.stringify(payload);
+    const resp = await this.postJson(['system', 'setting', 'NotificationSendTime'], body);
     return this.settingsWriteSucceeded(resp);
   }
 }

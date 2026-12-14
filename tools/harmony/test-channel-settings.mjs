@@ -140,6 +140,34 @@ test('新版渠道聚合读取、排序、连接/通知/交互 CRUD、凭据轮�
   )
 })
 
+test('拒绝重复渠道、错位规则、损坏的内嵌项和虚构的表单版本', async () => {
+  const { repo } = createHarness()
+  const { helper } = createHarness()
+  const selected = helper.toggleVisibleMessages(['站点', '扩展事件'], ['订阅'])
+  assert.deepEqual(Array.from(selected), ['站点', '扩展事件', '订阅'])
+  assert.deepEqual(Array.from(helper.toggleVisibleMessages(selected, ['订阅'])), ['站点', '扩展事件'])
+  const connection = { id: 'c', name: '测试', provider: 'telegram', identity_namespace: 'tg:1', revision: 2, enabled: true }
+  const route = { connection_id: 'c', identity_namespace: 'tg:1', revision: 3, enabled: true }
+  const base = { connections: [connection], notifications: [route], interactions: [route] }
+  let data = base
+  repo.get = async () => ({ status: 200, body: JSON.stringify({ success: true, data }) })
+  assert.equal((await repo.fetchChannelSettings()).connections.length, 1)
+  for (const patch of [
+    { connections: [connection, connection] }, { interactions: [route, route] }, { notifications: [route, route] },
+    { notifications: [{ ...route, identity_namespace: 'tg:2' }] }, { interactions: [{ ...route, revision: 0 }] },
+    { notifications: [{ ...route, rules: [{ kind: 'bound', message_types: [], send_time: {} }] }] },
+    { notifications: [{ ...route, rules: [false] }] }, { interactions: [{ ...route, admission_rules: [null] }] },
+    { connections: [{ ...connection, revision: undefined }] }, { interactions: undefined },
+  ]) {
+    data = { ...base, ...patch }
+    await assert.rejects(repo.fetchChannelSettings())
+  }
+  for (const revision of [undefined, 0, null, 1.1, '1']) {
+    data = { values: {}, editable_fields: [], revision }
+    await assert.rejects(repo.fetchChannelConnectionForm('c'))
+  }
+})
+
 test('全局通知开关、NotificationSendTime、微信客服管理与 AppPush 轮换契约', async () => {
   const { repo, helper } = createHarness()
   const writes = []
@@ -166,11 +194,11 @@ test('全局通知开关、NotificationSendTime、微信客服管理与 AppPush 
   assert.equal(helper.globalSwitchHasPersonalScope('user,admin'), true)
   assert.equal(helper.globalSwitchHasPersonalScope('admin'), false)
 
-  const time = await repo.fetchNotificationTime()
+  const [time] = await repo.fetchNotificationSchedule()
   assert.deepEqual({ start: time.start, end: time.end }, { start: '07:30', end: '23:00' })
 
   assert.equal(await repo.saveNotificationSwitches(merged), true)
-  assert.equal(await repo.saveNotificationTime({ start: '08:00', end: '22:30' }), true)
+  assert.equal(await repo.saveNotificationSchedule([{ start: '08:00', end: '22:30' }]), true)
   assert.equal(writes[0].path, 'system/setting/NotificationSwitchs')
   assert.equal(writes[0].body[0].missing_user, 'skip')
   assert.equal(writes[1].path, 'system/setting/NotificationSendTime')
@@ -251,4 +279,146 @@ test('渠道辅助规则校验与页面接线检查（12 渠道字段、丢弃�
   assert.match(channelSheetSource, /全局通知设置/)
   assert.doesNotMatch(channelSheetSource, /onOpenAuthorization|Button\('渠道授权'\)/)
   assert.match(authSheetSource, /formatBindingCommand/)
+})
+
+/** 使用生产模板和全局设置代码，只替换请求与平台 JSON。 */
+function noticeHarness() {
+  const { repo, api, helper } = createHarness()
+  const modules = { '@kit.ArkTS': { JSON }, '@moviepilot/core_rust_bridge': api, './ChannelSettingsHelper': helper }
+  for (const name of ['NoticeTemplates', 'NoticeService', 'NoticeSettings']) {
+    const exports = {}
+    vm.runInNewContext(compile(read('harmony/features/settings/src/main/ets/' + name + '.ets')), {
+      exports, require: key => { assert.ok(modules[key], key); return modules[key] },
+    })
+    modules['./' + name] = exports
+  }
+  const scene = 'organizeSuccess'
+  const state = { owner: 3, writes: [], revision: 'a', value: null, NotificationSwitchs: null, NotificationSendTime: null }
+  const reply = data => ({ status: 200, body: JSON.stringify({ success: true, data }) })
+  repo.canConfigureSystem = owner => owner === state.owner
+  api.MoviePilotRepository.allowsMediaType = type => type !== '音乐'
+  repo.get = async (path, query) => {
+    if (path.at(-1) === 'context') return reply({ template_type: scene, defaults: { title: '系统' },
+      source_label: '整理历史', variables: ['title'], configuration: { value: state.value, revision: state.revision } })
+    if (path.at(-1) === 'options') {
+      assert.deepEqual({ ...query }, { page: '2', count: '20', media_type: '电影', query: '电影名' })
+      return reply({ page: 2, total: 21, count: 20, items: [{ id: '017', label: '影片' }] })
+    }
+    return reply({ value: state[path.at(-1)] })
+  }
+  repo.postJsonQuery = async (path, query, body) => {
+    assert.equal(path.join('/'), 'system/setting/NotificationTemplates')
+    assert.equal(query.expected_revision, state.revision)
+    const previous = state.revision
+    state.writes.push(JSON.parse(body))
+    if (previous === 'a') {
+      state.revision = 'b'
+      state.value = { downloadAdded: { text: '并发修改' } }
+      return { status: 409, body: '{}' }
+    }
+    state.revision = previous === 'b' ? 'c' : 'd'
+    if (!state.drift) state.value = JSON.parse(body)
+    return reply({ previous_revision: previous, revision: state.revision, changed: true, saved_value: JSON.parse(body), values_redacted: false })
+  }
+  const preview = { valid: true, empty: false, message: { format: 'plain', title: '合成标题' }, errors: [] }
+  repo.postJson = async (path, body) => {
+    const key = path.at(-1)
+    state.writes.push({ key, body: JSON.parse(body) })
+    if (key === 'preview') return reply(preview)
+    if (key === 'test') return reply({ accepted: true, preview })
+    if (key === state.fail) return { status: 200, body: '{"success":false}' }
+    state[key] = JSON.parse(body)
+    return reply(null)
+  }
+  const service = new modules['./NoticeService'].NoticeService(repo, state.owner)
+  const settings = new modules['./NoticeSettings'].NoticeSettings(repo, state.owner)
+  return { ...modules['./NoticeTemplates'], ...modules['./NoticeService'], service, settings, state, scene, repo }
+}
+
+test('无记录可保存，冲突保留并发场景，显式清空及回读漂移均按完整快照校验', async () => {
+  const { service, state, scene, NoticeConflict, NoticeService, repo } = noticeHarness()
+  const base = await service.load(scene)
+  assert.equal(base.record, null)
+  await assert.rejects(service.save(base, { title: '' }), NoticeConflict)
+  const latest = await service.save(await service.load(scene), { title: '' })
+  assert.equal(latest.revision, 'c')
+  assert.deepEqual(state.writes.at(-1), { organizeSuccess: { title: '' }, downloadAdded: { text: '并发修改' } })
+  state.drift = true
+  await assert.rejects(service.save(latest, {}))
+  assert.deepEqual(state.writes.at(-1).organizeSuccess, {})
+  state.owner++
+  await assert.rejects(service.load(scene))
+  await assert.rejects(new NoticeService(repo, state.owner).save(latest, {}))
+  assert.equal(state.writes.length, 3)
+})
+
+test('记录分页、媒体过滤和预览绑定，修改输入和重复试发都不发送请求', async () => {
+  const { service, noticeInput, state, scene } = noticeHarness()
+  const page = await service.options(scene, '电影名', '电影', 2)
+  assert.equal(page.hasNext, false)
+  await assert.rejects(service.options(scene, '电影名', '音乐', 2))
+  const input = noticeInput(scene, {}, page.items[0], true, '{"title":"临时"}')
+  const other = noticeInput(scene, {}, null, true, '{"title":"临时"}')
+  await assert.rejects(service.send(input))
+  await service.preview(input)
+  await assert.rejects(service.send(other))
+  await assert.rejects(service.send(input))
+  await service.preview(input)
+  assert.equal((await service.send(input)).accepted, true)
+  await assert.rejects(service.send(input))
+  assert.deepEqual(state.writes.map(w => w.key), ['preview', 'preview', 'test'])
+  assert.deepEqual(state.writes.at(-1).body, { template_type: scene, template: {}, format: 'rich', channel: 'telegram',
+    context: { record_id: '017', overrides: { title: '临时' } }, target: 'all' })
+  service.close()
+  await assert.rejects(service.preview(input))
+})
+
+test('拒绝矛盾预览、嵌套变量、未知模板字段和超长源码', () => {
+  const { scene, noticeInput, NoticePreview, validNotice } = noticeHarness()
+  for (const overrides of ['{}', '{"title":{}}', '{"title":[[1]]}', '{"title":9007199254740992}']) {
+    assert.throws(() => noticeInput(scene, {}, null, false, overrides))
+  }
+  assert.equal(validNotice({ title: '🎬'.repeat(32768) }), true)
+  assert.equal(validNotice({ title: '🎬'.repeat(32768) + 'x' }), false)
+  assert.equal(validNotice({ other: '' }), false)
+  assert.throws(() => new NoticePreview({ valid: true, empty: false, errors: [], message: { format: 'plain', html: 'x' } }))
+  assert.equal(new NoticePreview({ valid: false, empty: true, errors: [{ field: 'text', message: '格式错误', line: 2 }] }).errors[0], '普通正文 2行 格式错误')
+})
+
+test('全局设置读取不全时禁止保存，单改时段不写范围，部分失败只重试未确认项', async () => {
+  const { settings, state } = noticeHarness()
+  const noon = { start: '12:00:30', end: '13:00' }
+  const windows = start => [{ start, end: '07:00' }, noon]
+  state.NotificationSendTime = [{ start: '22:00', end: '07:00' }, { start: '08:00:60', end: '13:00' }]
+  await assert.rejects(settings.load())
+  state.NotificationSendTime = { start: '22:00' }
+  await assert.rejects(settings.load())
+  await assert.rejects(settings.save([], windows('00:00')))
+  assert.equal(state.writes.length, 0)
+  state.NotificationSendTime = []
+  await settings.load()
+  assert.equal(settings.time()[0].end, '23:59')
+  const items = settings.switches()
+  await settings.save(items, windows('22:00'))
+  assert.equal(settings.time()[1].start, '12:00:30')
+  const copy = settings.time()
+  copy[0].start = '09:00'
+  assert.equal(settings.time()[0].start, '22:00')
+  await assert.rejects(settings.save(items, windows('10:00:60')))
+  await assert.rejects(settings.save(items, []))
+  assert.deepEqual(state.writes.map(w => w.key), ['NotificationSendTime'])
+  items[0].action = 'user,admin'
+  items[0].missingUser = 'skip'
+  state.fail = 'NotificationSendTime'
+  await assert.rejects(settings.save(items, windows('21:00')), /通知范围已保存/)
+  state.fail = ''
+  await settings.save(items, windows('21:00'))
+  assert.deepEqual(state.writes.map(w => w.key), ['NotificationSendTime', 'NotificationSwitchs', 'NotificationSendTime', 'NotificationSendTime'])
+  assert.equal(state.NotificationSwitchs[0].missing_user, 'skip')
+  assert.equal(settings.changed(items, windows('21:00')), false)
+  state.NotificationSendTime[0].start = '20:00'
+  await assert.rejects(settings.save(items, windows('12:00')))
+  state.owner++
+  await assert.rejects(settings.save(items, windows('12:00')))
+  assert.equal(state.writes.length, 4)
 })

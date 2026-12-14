@@ -1,3 +1,5 @@
+import { NoticeTemplatesSheet } from './NoticeTemplatesSheet';
+import { NoticeSettings } from './NoticeSettings';
 import {
   MoviePilotRepository,
   MpAdmissionRule,
@@ -50,10 +52,10 @@ import {
   countDiscardedInteractionRules,
   defaultGlobalNotificationSwitches,
   globalSwitchHasPersonalScope,
+  toggleVisibleMessages,
   interactionRuleKindLabel,
   isDirectQrImageSource,
   isNotificationRuleValid,
-  mergeGlobalNotificationSwitches,
   notificationAudienceLabel,
   notificationTargetKindLabel,
   notificationTargetNeedsAddress,
@@ -67,18 +69,22 @@ import {
  * 新版 V3 通知渠道设置半模态（单 Sheet 多视图切换，避免鸿蒙嵌套 `bindSheet` 冲突）：
  * - `list`：按 `orders.notification` 排序展示共享连接、排序、删除引用提示与全局通知设置；
  * - `create`：创建新的共享连接（严格仅提交连接配置字段）；
- * - `editor`：三段式切换（连接配置 / 通知管理 / 交互管理），保留各自草稿与乐观锁版本号，含 409 冲突自动重载；
+ * - `editor`：三段式切换（连接配置 / 通知管理 / 交互管理），保留各自草稿与乐观锁版本号，发生冲突时保留原草稿；
  * - `global`：全局通知消息范围（9 类含智能体）与发送时间窗口（`NotificationSendTime`）。
  */
 @Component
 export struct ChannelSettingsSheet {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @Prop owner: number = -1;
+  @Prop music: boolean = false;
+  @Link noticeBusy: boolean;
+  @Link noticeChanged: boolean;
   @Prop resourceSearchEnable: boolean = true;
   onClose: () => void = () => {};
   onChanged: (settings: MpChannelSettings) => void = () => {};
 
-  // 顶层视图状态：'list' | 'create' | 'editor' | 'global'
+  // 顶层视图状态 'list' | 'create' | 'editor' | 'global' | 'templates'
   @State private viewMode: string = 'list';
   @State private loading: boolean = false;
   @State private busy: boolean = false;
@@ -120,7 +126,7 @@ export struct ChannelSettingsSheet {
 
   // 通知管理草稿
   @State private notifEnabled: boolean = false;
-  @State private notifRevision: number = 1;
+  @State private notifRevision: number = 0;
   @State private notifMessageTypes: string[] = [];
   @State private notifUsesRules: boolean = false;
   @State private notifRules: MpNotificationRule[] = [];
@@ -141,7 +147,7 @@ export struct ChannelSettingsSheet {
 
   // 交互管理草稿
   @State private interEnabled: boolean = false;
-  @State private interRevision: number = 1;
+  @State private interRevision: number = 0;
   @State private interPlatformOptions: Record<string, Object> = {};
   @State private interGuildId: string = '';
   @State private interAdmission: string = 'manual';
@@ -161,21 +167,30 @@ export struct ChannelSettingsSheet {
   @State private globalLoading: boolean = false;
   @State private globalSaving: boolean = false;
   @State private globalSwitches: MpNotificationSwitchItem[] = defaultGlobalNotificationSwitches();
-  @State private globalTimeStart: string = '00:00';
-  @State private globalTimeEnd: string = '23:59';
+  @State private globalWindows: MpNotificationSendTime[] = [];
 
+  private globalSession: NoticeSettings | null = null;
+  @State private globalReady: boolean = false;
+  @State private connReady: boolean = false;
+  private formGeneration: number = 0;
+  private identity: string = '';
   private disposed: boolean = false;
 
+  /** 打开弹层后加载共享渠道。 */
   aboutToAppear(): void {
     this.disposed = false;
     this.reloadSettings(true);
   }
 
+  /** 离开后撤销表单读取、通知请求和轮询。 */
   aboutToDisappear(): void {
     this.disposed = true;
+    this.formGeneration++;
+    this.globalSession?.close();
     this.stopClawBotPolling();
   }
 
+  /** 撤销当前的二维码轮询。 */
   private stopClawBotPolling(): void {
     this.clawGen += 1;
     if (this.clawPollTimer >= 0) {
@@ -184,6 +199,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 按稳定标识读取当前共享连接。 */
   private currentConnection(): MpChannelConnectionInfo | null {
     if (!this.settings || this.selectedId.length === 0) { return null; }
     for (let i = 0; i < this.settings.connections.length; i++) {
@@ -194,6 +210,12 @@ export struct ChannelSettingsSheet {
     return null;
   }
 
+  /** 全选和清空沿用相同的可见范围。 */
+  private allMessagesSelected(): boolean {
+    return CHANNEL_MESSAGE_TYPES.every((item: string) => (!this.resourceSearchEnable && item === '站点') || this.notifMessageTypes.includes(item));
+  }
+
+  /** 读取当前连接的投递路由。 */
   private currentNotificationRoute(): MpNotificationRoute | null {
     if (!this.settings || this.selectedId.length === 0) { return null; }
     for (let i = 0; i < this.settings.notifications.length; i++) {
@@ -204,6 +226,7 @@ export struct ChannelSettingsSheet {
     return null;
   }
 
+  /** 读取当前连接的交互策略。 */
   private currentInteractionPolicy(): MpInteractionPolicy | null {
     if (!this.settings || this.selectedId.length === 0) { return null; }
     for (let i = 0; i < this.settings.interactions.length; i++) {
@@ -214,11 +237,13 @@ export struct ChannelSettingsSheet {
     return null;
   }
 
+  /** 读取当前连接的渠道能力。 */
   private currentCapabilities(): MpChannelPlatformCapabilities | null {
     if (!this.settings || this.selectedId.length === 0) { return null; }
     return this.settings.capabilities[this.selectedId] ?? null;
   }
 
+  /** 按渠道标识查找通知路由。 */
   private routeForId(id: string): MpNotificationRoute | null {
     if (!this.settings) { return null; }
     for (let i = 0; i < this.settings.notifications.length; i++) {
@@ -227,6 +252,7 @@ export struct ChannelSettingsSheet {
     return null;
   }
 
+  /** 按渠道标识查找机器人策略。 */
   private interactionForId(id: string): MpInteractionPolicy | null {
     if (!this.settings) { return null; }
     for (let i = 0; i < this.settings.interactions.length; i++) {
@@ -235,47 +261,51 @@ export struct ChannelSettingsSheet {
     return null;
   }
 
+  /** 绑定打开时的实例和用户，不把旧配置发送给切换后的账号。 */
+  private active(): boolean { return !this.disposed && MoviePilotRepository.shared().canConfigureSystem(this.owner); }
+
   /** 重新读取新版渠道设置并同步通知父组件更新概览计数。 */
-  private async reloadSettings(showLoader: boolean = false): Promise<void> {
+  private async reloadSettings(showLoader: boolean = false): Promise<boolean> {
+    if (!this.active()) { return false; }
     if (showLoader) { this.loading = true; }
     try {
       const next = await MoviePilotRepository.shared().fetchChannelSettings();
-      if (this.disposed) { return; }
+      if (!this.active()) { return false; }
       this.settings = next;
       this.onChanged(next);
       if (this.viewMode === 'editor' && this.selectedId.length > 0) {
-        if (!this.currentConnection()) {
+        if (this.currentConnection()?.identityNamespace !== this.identity) {
           this.stopClawBotPolling();
           this.viewMode = 'list';
-        } else {
-          this.hydrateRouteAndInteractionDrafts();
+          this.feedbackErr = true;
+          this.feedback = '连接已变化，请重新打开';
+          return false;
         }
       }
+      return true;
     } catch (error) {
       if (!this.disposed) {
         this.feedbackErr = true;
         this.feedback = (error as Error).message || '加载通知渠道设置失败';
       }
+      return false;
     } finally {
       if (!this.disposed) { this.loading = false; }
     }
   }
 
-  /** 统一处理写操作异常：遇到 409 版本冲突时提示并自动重新加载最新状态。 */
+  /** 冲突时保留表单原值和修订号，避免无提示地覆盖其他管理员的修改。 */
   private async handleMutationError(error: Object, fallback: string): Promise<void> {
+    if (!this.active()) { return; }
     this.feedbackErr = true;
     const msg = (error as Error).message || fallback;
     if (isMpConflictError(error)) {
-      this.feedback = `${msg}（已自动刷新最新配置）`;
+      this.feedback = this.viewMode === 'editor' ? '配置已变化，草稿已保留，请返回后重新打开核对' : msg;
       await this.reloadSettings(false);
-      if (this.viewMode === 'editor' && this.selectedId.length > 0) {
-        await this.loadConnectionForm(this.selectedId);
-      }
-    } else {
-      this.feedback = msg;
-    }
+    } else { this.feedback = msg; }
   }
 
+  /** 建立空白连接草稿。 */
   private openCreateView(): void {
     this.stopClawBotPolling();
     this.feedback = '';
@@ -288,6 +318,7 @@ export struct ChannelSettingsSheet {
     this.viewMode = 'create';
   }
 
+  /** 切换新连接类型并载入相关默认项。 */
   private selectCreateProvider(provider: string): void {
     this.createProvider = provider;
     this.createWechatMode = 'app';
@@ -297,6 +328,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 创建只替换单字段的表单副本。 */
   private setDraftMapValue(source: Record<string, Object>, key: string, value: Object): Record<string, Object> {
     const next: Record<string, Object> = {};
     const keys = Object.keys(source);
@@ -307,12 +339,14 @@ export struct ChannelSettingsSheet {
     return next;
   }
 
+  /** 读取动态表单的文本值。 */
   private readMapString(source: Record<string, Object>, key: string): string {
     const v = source[key];
     if (v === undefined || v === null) { return ''; }
     return String(v);
   }
 
+  /** 读取动态表单的布尔值。 */
   private readMapBool(source: Record<string, Object>, key: string): boolean {
     const v = source[key];
     return v === true || v === 'true';
@@ -350,6 +384,9 @@ export struct ChannelSettingsSheet {
   private openConnectionEditor(conn: MpChannelConnectionInfo): void {
     this.stopClawBotPolling();
     this.selectedId = conn.id;
+    this.identity = conn.identityNamespace;
+    this.ruleAccounts = [];
+    this.connReady = false;
     this.editorTab = 0;
     this.notifRuleEditIdx = -1;
     this.interRuleEditorMode = '';
@@ -371,7 +408,7 @@ export struct ChannelSettingsSheet {
     const caps = this.settings?.capabilities[conn.id];
     if (caps && caps.accountTargets) {
       MoviePilotRepository.shared().fetchNotificationRuleAccounts().then((items: MpNotificationRuleAccount[]) => {
-        if (!this.disposed) { this.ruleAccounts = items; }
+        if (this.active() && this.selectedId === conn.id) { this.ruleAccounts = items; }
       }).catch(() => {});
     }
     if (conn.provider === 'wechatclawbot' || (caps && caps.loginManagement)) {
@@ -390,12 +427,13 @@ export struct ChannelSettingsSheet {
       this.notifRules = route.rules ? route.rules.slice() : [];
     } else {
       this.notifEnabled = false;
-      this.notifRevision = 1;
+      this.notifRevision = 0;
       this.notifMessageTypes = [];
       this.notifUsesRules = false;
       this.notifRules = [];
     }
     const policy = this.currentInteractionPolicy();
+    this.interRevision = 0;
     if (policy) {
       this.interEnabled = policy.enabled;
       this.interRevision = policy.revision;
@@ -408,6 +446,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 复制平台字段，保留未知配置。 */
   private cloneObj(src: Record<string, Object>): Record<string, Object> {
     const out: Record<string, Object> = {};
     const keys = Object.keys(src);
@@ -421,10 +460,15 @@ export struct ChannelSettingsSheet {
   private async loadConnectionForm(connectionId: string): Promise<void> {
     const conn = this.currentConnection();
     if (!conn) { return; }
+    if (!this.active()) { return; }
+    const generation = ++this.formGeneration;
+    this.connReady = false;
     this.connLoading = true;
     try {
       const form = await MoviePilotRepository.shared().fetchChannelConnectionForm(connectionId);
-      if (this.disposed || this.selectedId !== connectionId) { return; }
+      if (!this.active() || this.selectedId !== connectionId || generation !== this.formGeneration) { return; }
+      if (form.revision !== conn.revision) { throw new Error('连接已变化，请返回后重试'); }
+      this.connReady = true;
       this.connRevision = form.revision;
       this.connEditableFields = form.editableFields.slice();
       this.connValues = applyProviderConfigDefaults(conn.provider, form.values);
@@ -433,19 +477,19 @@ export struct ChannelSettingsSheet {
         this.connWechatMode = modeVal === 'bot' ? 'bot' : (conn.mode === 'bot' ? 'bot' : 'app');
       }
     } catch (error) {
-      if (!this.disposed) {
+      if (this.active() && generation === this.formGeneration) {
         this.feedbackErr = true;
         this.feedback = (error as Error).message || '读取连接表单失败';
       }
     } finally {
-      if (!this.disposed) { this.connLoading = false; }
+      if (!this.disposed && generation === this.formGeneration) { this.connLoading = false; }
     }
   }
 
   /** 保存连接配置（严格仅提交 `editableFields` 白名单内允许编辑的字段）。 */
   private async saveConnectionTab(): Promise<void> {
     const conn = this.currentConnection();
-    if (this.busy || !conn || this.connName.trim().length === 0) { return; }
+    if (!this.active() || !this.connReady || this.busy || this.connRotating || !conn || conn.identityNamespace !== this.identity || this.connName.trim().length === 0) { return; }
     this.busy = true;
     this.feedback = '';
     this.feedbackErr = false;
@@ -467,10 +511,13 @@ export struct ChannelSettingsSheet {
         inboundToken: this.connInboundToken.trim().length > 0 ? this.connInboundToken.trim() : undefined,
         expectedRevision: this.connRevision
       });
+      if (!this.active() || updated.id !== conn.id || updated.identityNamespace !== this.identity || updated.revision < this.connRevision) { throw new Error('连接身份已变化'); }
       this.connRevision = updated.revision;
       this.connInboundToken = '';
-      await this.reloadSettings(false);
+      if (!await this.reloadSettings(false)) { return; }
+      if (this.viewMode !== 'editor' || this.selectedId !== conn.id) { return; }
       await this.loadConnectionForm(conn.id);
+      if (!this.connReady) { return; }
       if (!this.disposed) {
         this.feedbackErr = false;
         this.feedback = `已保存连接「${updated.name}」`;
@@ -485,7 +532,7 @@ export struct ChannelSettingsSheet {
   /** 提交同身份凭据核验与轮换，若返回 `verification_required` 则提示并刷新状态。 */
   private async submitRotateCredential(): Promise<void> {
     const conn = this.currentConnection();
-    if (this.connRotating || !conn || this.connRotateSecret.trim().length === 0) { return; }
+    if (!this.active() || !this.connReady || this.busy || this.connRotating || !conn || conn.identityNamespace !== this.identity || this.connRotateSecret.trim().length === 0) { return; }
     this.connRotating = true;
     this.feedback = '';
     this.feedbackErr = false;
@@ -495,9 +542,15 @@ export struct ChannelSettingsSheet {
         this.connRotateSecret.trim(),
         this.connRevision
       );
+      if (!this.active() || !res.connection || res.connection.id !== conn.id ||
+        res.connection.identityNamespace !== this.identity || res.connection.revision < this.connRevision) {
+        throw new Error('连接身份已变化，请核对后重试');
+      }
       this.connRotateSecret = '';
-      await this.reloadSettings(false);
+      if (!await this.reloadSettings(false)) { return; }
+      if (this.viewMode !== 'editor' || this.selectedId !== conn.id) { return; }
       await this.loadConnectionForm(conn.id);
+      if (!this.connReady) { return; }
       if (!this.disposed) {
         if (!res.success || (res.connection && res.connection.credentialStatus === 'verification_required')) {
           this.feedbackErr = true;
@@ -517,7 +570,7 @@ export struct ChannelSettingsSheet {
   /** 轮换 AppPush 实例发送凭据。 */
   private async submitRotateAppPush(): Promise<void> {
     const conn = this.currentConnection();
-    if (this.busy || !conn) { return; }
+    if (!this.active() || this.busy || !conn || conn.identityNamespace !== this.identity) { return; }
     this.busy = true;
     this.feedback = '';
     this.feedbackErr = false;
@@ -560,6 +613,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 轮询当前连接的扫码进度。 */
   private async pollClawBotStatus(gen: number, connectionId: string): Promise<void> {
     if (this.disposed || gen !== this.clawGen || this.selectedId !== connectionId) { return; }
     try {
@@ -582,6 +636,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 同步渠道扫码状态。 */
   private applyClawBotData(data: Record<string, Object> | null): void {
     if (!data) { return; }
     this.clawConnected = data['connected'] === true;
@@ -693,11 +748,13 @@ export struct ChannelSettingsSheet {
 
   // ==================== 通知管理 Tab 与投递规则 CRUD ====================
 
+  /** 获取当前连接允许的投递目标。 */
   private allowedTargetKinds(): string[] {
     if (!this.settings || this.selectedId.length === 0) { return []; }
     return this.settings.notificationTargetKinds[this.selectedId] ?? [];
   }
 
+  /** 初始化一条新增或既有的投递规则。 */
   private openNotifRuleEditor(idx: number): void {
     const kinds = this.allowedTargetKinds();
     this.notifRuleEditIdx = idx;
@@ -730,6 +787,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 转换本地投递草稿为接口模型。 */
   private buildDraftNotificationRule(): MpNotificationRule {
     const needsAddr = notificationTargetNeedsAddress(this.draftRuleKind);
     const caps = this.currentCapabilities();
@@ -755,6 +813,7 @@ export struct ChannelSettingsSheet {
     };
   }
 
+  /** 校验并暂存单条投递规则。 */
   private commitDraftNotifRule(): void {
     const rule = this.buildDraftNotificationRule();
     const caps = this.currentCapabilities();
@@ -774,9 +833,11 @@ export struct ChannelSettingsSheet {
     this.feedback = '';
   }
 
+  /** 提交投递规则并保留其他标签草稿。 */
   private async saveNotificationTab(): Promise<void> {
     const conn = this.currentConnection();
-    if (this.busy || !conn) { return; }
+    if (!this.active() || this.busy || !conn || conn.identityNamespace !== this.identity) { return; }
+    if (!this.currentNotificationRoute() || this.notifRevision < 1) { return; }
     this.busy = true;
     this.feedback = '';
     this.feedbackErr = false;
@@ -787,8 +848,14 @@ export struct ChannelSettingsSheet {
         messageTypes: this.notifUsesRules ? undefined : this.notifMessageTypes,
         expectedRevision: this.notifRevision
       });
+      if (!this.active() || updated.connectionId !== conn.id || updated.identityNamespace !== this.identity ||
+        updated.revision < this.notifRevision) { throw new Error('投递规则身份已变化'); }
       this.notifRevision = updated.revision;
-      await this.reloadSettings(false);
+      this.notifRules = updated.rules?.slice() ?? [];
+      this.notifUsesRules = updated.rules !== null;
+      this.notifMessageTypes = updated.messageTypes.slice();
+      if (!await this.reloadSettings(false) || !this.active() || this.selectedId !== conn.id || this.viewMode !== 'editor') { return; }
+      if (this.currentNotificationRoute()?.revision !== updated.revision) { throw new Error('渠道已变化，请重新打开核对'); }
       if (!this.disposed) {
         this.feedbackErr = false;
         this.feedback = '已保存通知投递设置';
@@ -802,17 +869,21 @@ export struct ChannelSettingsSheet {
 
   // ==================== 交互管理 Tab 与准入/自动下载规则 CRUD ====================
 
+  /** 读取接入模式选项。 */
   private allowedAdmissionModes(): string[] {
     if (!this.settings || this.selectedId.length === 0) { return ['manual']; }
     return this.settings.admissionModes[this.selectedId] ?? ['manual'];
   }
 
+  /** 读取允许的交互匹配方式。 */
   private allowedInteractionRuleKinds(): string[] {
     if (!this.settings || this.selectedId.length === 0) { return []; }
     return this.settings.ruleKinds[this.selectedId] ?? [];
   }
 
+  /** 一次只编辑一项交互规则。 */
   private openInterRuleEditor(mode: string, idx: number): void {
+    if (this.interRuleEditorMode.length > 0) { return; }
     const kinds = this.allowedInteractionRuleKinds();
     this.interRuleEditorMode = mode;
     this.interRuleEditIdx = idx;
@@ -839,6 +910,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 应用单条准入或下载规则。 */
   private commitDraftInterRule(): void {
     const isPrivate = this.draftInterKind === 'private';
     if (!isPrivate && this.draftInterTarget.trim().length === 0) {
@@ -911,9 +983,11 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 提交已确认的交互策略。 */
   private async executeSaveInteractionTab(): Promise<void> {
     const conn = this.currentConnection();
-    if (this.busy || !conn) { return; }
+    if (!this.active() || this.busy || !conn || conn.identityNamespace !== this.identity) { return; }
+    if (!this.currentInteractionPolicy() || this.interRevision < 1) { return; }
     this.busy = true;
     this.feedback = '';
     this.feedbackErr = false;
@@ -935,8 +1009,13 @@ export struct ChannelSettingsSheet {
         autoDownloadRules: keepsDl ? this.interAutoDownloadRules : [],
         expectedRevision: this.interRevision
       });
+      if (!this.active() || updated.connectionId !== conn.id || updated.identityNamespace !== this.identity ||
+        updated.revision < this.interRevision) { throw new Error('交互规则身份已变化'); }
       this.interRevision = updated.revision;
-      await this.reloadSettings(false);
+      this.interAdmissionRules = updated.admissionRules.slice();
+      this.interAutoDownloadRules = updated.autoDownloadRules.slice();
+      if (!await this.reloadSettings(false) || !this.active() || this.selectedId !== conn.id || this.viewMode !== 'editor') { return; }
+      if (this.currentInteractionPolicy()?.revision !== updated.revision) { throw new Error('渠道已变化，请重新打开核对'); }
       if (!this.disposed) {
         this.feedbackErr = false;
         this.feedback = '已保存交互管理设置';
@@ -950,72 +1029,114 @@ export struct ChannelSettingsSheet {
 
   // ==================== 全局通知设置视图 ====================
 
+  /** 任一配置读取失败都保留重试入口，不开放默认值写入。 */
   private async openGlobalView(): Promise<void> {
+    if (!this.active() || this.globalLoading || this.globalSaving) { return; }
     this.stopClawBotPolling();
+    this.globalSession?.close();
+    const service = new NoticeSettings(MoviePilotRepository.shared(), this.owner);
+    this.globalSession = service;
     this.feedback = '';
     this.feedbackErr = false;
     this.viewMode = 'global';
+    this.globalReady = false;
     this.globalLoading = true;
     try {
-      const res = await Promise.all([
-        MoviePilotRepository.shared().fetchNotificationSwitches().catch(() => [] as MpNotificationSwitchItem[]),
-        MoviePilotRepository.shared().fetchNotificationTime().catch(() => ({ start: '00:00', end: '23:59' } as MpNotificationSendTime))
-      ]);
-      if (this.disposed) { return; }
-      this.globalSwitches = mergeGlobalNotificationSwitches(res[0]);
-      this.globalTimeStart = res[1].start;
-      this.globalTimeEnd = res[1].end;
-    } catch (error) {
+      await service.load();
+      if (this.disposed || service !== this.globalSession) { return; }
+      this.globalSwitches = service.switches();
+      this.globalWindows = service.time();
+      this.globalReady = true;
+      this.trackGlobal();
+    } catch {
+      if (this.disposed || service !== this.globalSession) { return; }
       this.feedbackErr = true;
-      this.feedback = (error as Error).message || '读取全局通知设置失败';
+      this.feedback = '读取全局通知设置失败';
     } finally {
-      if (!this.disposed) { this.globalLoading = false; }
+      if (service === this.globalSession) { this.globalLoading = false; }
     }
   }
 
+  /** 对比独立基线，供保存按钮和手势关闭判断。 */
+  private trackGlobal(): void {
+    this.noticeChanged = this.globalSession?.changed(this.globalSwitches, this.globalWindows) ?? false;
+  }
+
+  /** 仅明确放弃时退出已修改的全局设置。 */
+  private leaveGlobal(): void {
+    if (this.globalSaving) { return; }
+    const close = (): void => {
+      this.globalSession?.close();
+      this.globalSession = null;
+      this.globalLoading = false;
+      this.noticeChanged = false;
+      this.feedback = '';
+      this.viewMode = 'list';
+    };
+    if (!this.noticeChanged) { close(); return; }
+    this.getUIContext().showAlertDialog({ title: '放弃当前修改？', message: '未保存的通知设置将丢失。',
+      primaryButton: { value: '继续编辑', action: () => {} }, secondaryButton: { value: '放弃', action: close } });
+  }
+
+  /** 只替换正在编辑的时段，避免连带改动已保存的基线。 */
+  private updateWindow(index: number, start: boolean, value: string): void {
+    if (this.globalSaving || index >= this.globalWindows.length) { return; }
+    const windows = this.globalWindows.slice();
+    const old = windows[index];
+    windows[index] = { start: start ? value : old.start, end: start ? old.end : value };
+    this.globalWindows = windows;
+    this.trackGlobal();
+  }
+
+  /** 兼容双选值的旧排列，保留未修改的原始字符串。 */
+  private displayScope(value: string): string {
+    return value === 'admin,user' ? 'user,admin' : value;
+  }
+
+  /** 修改指定事件的通知范围。 */
   private updateGlobalSwitchAction(idx: number, action: string): void {
     const next = this.globalSwitches.slice();
     const cur = next[idx];
     next[idx] = { type: cur.type, action: action, missingUser: cur.missingUser };
     this.globalSwitches = next;
+    this.trackGlobal();
   }
 
+  /** 修改无操作用户时的投递策略。 */
   private updateGlobalSwitchMissingUser(idx: number, missingUser: string): void {
     const next = this.globalSwitches.slice();
     const cur = next[idx];
     next[idx] = { type: cur.type, action: cur.action, missingUser: missingUser };
     this.globalSwitches = next;
+    this.trackGlobal();
   }
 
+  /** 分别保存已改动的配置，失败后保留草稿和已经成功的基线。 */
   private async saveGlobalNotificationSettings(): Promise<void> {
-    if (this.globalSaving) { return; }
-    const clockRe = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
-    if (!clockRe.test(this.globalTimeStart.trim()) || !clockRe.test(this.globalTimeEnd.trim())) {
-      this.feedbackErr = true;
-      this.feedback = '发送时间格式无效，请使用 24 小时制 HH:MM（如 08:00）';
-      return;
-    }
+    const service = this.globalSession;
+    if (!service || !this.globalReady || this.globalSaving || !this.noticeChanged) { return; }
     this.globalSaving = true;
+    this.noticeBusy = true;
     this.feedback = '';
     this.feedbackErr = false;
     try {
-      const okSw = await MoviePilotRepository.shared().saveNotificationSwitches(this.globalSwitches);
-      const okTm = await MoviePilotRepository.shared().saveNotificationTime({
-        start: this.globalTimeStart.trim(),
-        end: this.globalTimeEnd.trim()
-      });
-      if (!this.disposed) {
-        this.feedbackErr = !(okSw && okTm);
-        this.feedback = (okSw && okTm) ? '已保存全局通知设置' : '部分全局通知设置保存失败';
-      }
+      await service.save(this.globalSwitches, this.globalWindows);
+      if (!this.active() || service !== this.globalSession) { return; }
+      this.globalWindows = service.time();
+      this.feedback = '已保存全局通知设置';
     } catch (error) {
       this.feedbackErr = true;
       this.feedback = (error as Error).message || '保存全局通知设置失败';
     } finally {
-      this.globalSaving = false;
+      if (!this.disposed) {
+        this.globalSaving = false;
+        this.noticeBusy = false;
+        this.trackGlobal();
+      }
     }
   }
 
+  /** 切换多选项并保留顺序。 */
   private toggleStringInList(list: string[], val: string): string[] {
     if (list.includes(val)) {
       return list.filter((x: string) => x !== val);
@@ -1025,6 +1146,7 @@ export struct ChannelSettingsSheet {
     return next;
   }
 
+  /** 生成当前子页标题。 */
   private headerTitle(): string {
     if (this.viewMode === 'create') { return '新增通知渠道连接'; }
     if (this.viewMode === 'global') { return '全局通知设置'; }
@@ -1036,6 +1158,7 @@ export struct ChannelSettingsSheet {
     return count > 0 ? `通知渠道 (${count})` : '通知渠道';
   }
 
+  /** 显示当前子页操作名称。 */
   private headerActionText(): string {
     if (this.viewMode === 'list') { return '新增连接'; }
     if (this.viewMode === 'create') { return this.busy ? '创建中' : '创建'; }
@@ -1043,24 +1166,40 @@ export struct ChannelSettingsSheet {
     return this.busy ? '保存中' : '保存';
   }
 
+  /** 阻止加载中、未应用规则或空表单的保存。 */
   private headerActionEnabled(): boolean {
     if (this.viewMode === 'list') { return !this.busy; }
     if (this.viewMode === 'create') {
       return !this.busy && this.createName.trim().length > 0 &&
         (this.createProvider !== 'custom' || this.createCustomProvider.trim().length > 0);
     }
-    if (this.viewMode === 'global') { return !this.globalSaving && !this.globalLoading; }
-    if (this.editorTab === 0) { return !this.busy && !this.connLoading && this.connName.trim().length > 0; }
+    if (this.viewMode === 'global') { return this.globalReady && !this.globalSaving && this.noticeChanged; }
+    if (this.connRotating || (this.editorTab === 1 && (!this.currentNotificationRoute() || this.notifRevision < 1)) ||
+      (this.editorTab === 2 && (!this.currentInteractionPolicy() || this.interRevision < 1))) { return false; }
+    if (this.editorTab === 1 && this.notifRuleEditIdx !== -1) { return false; }
+    if (this.editorTab === 2 && this.interRuleEditorMode.length > 0) { return false; }
+    if (this.editorTab === 0) { return this.connReady && !this.busy && !this.connLoading && this.connName.trim().length > 0; }
     return !this.busy;
   }
 
+  /** 按连接能力返回可用标签。 */
   private editorTabLabels(): string[] {
     return this.currentInteractionPolicy() !== null
       ? ['连接配置', '通知管理', '交互管理']
       : ['连接配置', '通知管理'];
   }
 
+  /** 通知模板与其他视图共用单层弹窗。 */
   build() {
+    if (this.viewMode === 'templates') {
+      NoticeTemplatesSheet({ owner: this.owner, music: this.music, busy: $noticeBusy, changed: $noticeChanged,
+        onBack: () => { this.viewMode = 'list'; } })
+    } else { this.channels() }
+  }
+
+  /** 渠道与全局设置标题栏保持固定，标签独立保存。 */
+  @Builder
+  private channels() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
         title: this.headerTitle(),
@@ -1068,6 +1207,8 @@ export struct ChannelSettingsSheet {
         actionText: this.headerActionText(),
         actionEnabled: this.headerActionEnabled(),
         onCancel: () => {
+          if (this.busy || this.connRotating) { return; }
+          if (this.viewMode === 'global') { this.leaveGlobal(); return; }
           if (this.viewMode === 'list') {
             this.stopClawBotPolling();
             this.onClose();
@@ -1080,6 +1221,7 @@ export struct ChannelSettingsSheet {
           }
         },
         onAction: () => {
+          if (!this.active() || !this.headerActionEnabled()) { return; }
           if (this.viewMode === 'list') {
             this.openCreateView();
           } else if (this.viewMode === 'create') {
@@ -1108,9 +1250,7 @@ export struct ChannelSettingsSheet {
           options: this.editorTabLabels(),
           selectedIndex: this.editorTab,
           onSelect: (idx: number) => {
-            this.editorTab = idx;
-            this.notifRuleEditIdx = -1;
-            this.interRuleEditorMode = '';
+            if (!this.busy) { this.editorTab = idx; }
           }
         })
       }
@@ -1136,6 +1276,7 @@ export struct ChannelSettingsSheet {
         .width('100%')
         .padding({ bottom: 24 })
       }
+      .enabled(!this.globalSaving && !this.busy)
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
@@ -1146,8 +1287,16 @@ export struct ChannelSettingsSheet {
     .height('100%')
   }
 
+  /** 展示模板、全局设置和共享连接。 */
   @Builder
   private buildListView() {
+    if (MoviePilotRepository.shared().canConfigureSystem(this.owner)) {
+      Button('通知模板')
+        .width('100%').height(38).borderRadius(19)
+        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '18'))
+        .fontColor(this.accentHex).fontSize(13).fontWeight(FontWeight.Medium)
+        .onClick(() => { this.feedback = ''; this.viewMode = 'templates'; })
+    }
     Button('全局通知设置')
       .width('100%').height(38).borderRadius(19)
       .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '18'))
@@ -1254,6 +1403,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 展示新连接表单。 */
   @Builder
   private buildCreateView() {
     HarmonyFormSectionHeader({ title: '选择渠道类型' })
@@ -1340,6 +1490,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 展示身份固定的连接配置。 */
   @Builder
   private buildConnectionTab() {
     if (this.currentConnection() !== null) {
@@ -1439,7 +1590,7 @@ export struct ChannelSettingsSheet {
                 .width('100%').height(40).borderRadius(20)
                 .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2C' : '18'))
                 .fontColor(this.accentHex).fontWeight(FontWeight.Bold)
-                .enabled(!this.connRotating && this.connRotateSecret.trim().length > 0)
+                .enabled(this.connReady && !this.connRotating && this.connRotateSecret.trim().length > 0)
                 .onClick(() => { this.submitRotateCredential(); })
             }.width('100%')
           }
@@ -1499,6 +1650,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 展示通知范围和规则。 */
   @Builder
   private buildNotificationTab() {
     CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
@@ -1564,11 +1716,11 @@ export struct ChannelSettingsSheet {
       Row() {
         HarmonyFormSectionHeader({ title: `启用消息类型（已选 ${this.notifMessageTypes.length} 项）` })
         Blank()
-        Text(this.notifMessageTypes.length >= CHANNEL_MESSAGE_TYPES.length ? '清空' : '全选')
+        Text(this.allMessagesSelected() ? '清空' : '全选')
           .fontSize(12.5).fontColor(this.accentHex)
           .onClick(() => {
             const avail = CHANNEL_MESSAGE_TYPES.filter((t: string) => this.resourceSearchEnable || t !== '站点');
-            this.notifMessageTypes = this.notifMessageTypes.length >= avail.length ? [] : avail;
+            this.notifMessageTypes = toggleVisibleMessages(this.notifMessageTypes, avail);
           })
       }.width('100%')
       CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
@@ -1585,6 +1737,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 编辑单条投递规则。 */
   @Builder
   private buildNotifRuleForm() {
     CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
@@ -1711,6 +1864,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 展示接入和自动下载策略。 */
   @Builder
   private buildInteractionTab() {
     CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
@@ -1827,6 +1981,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 编辑准入或下载规则。 */
   @Builder
   private buildInterRuleForm() {
     CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
@@ -1884,6 +2039,7 @@ export struct ChannelSettingsSheet {
     }
   }
 
+  /** 完整读取后展示全局通知设置。 */
   @Builder
   private buildGlobalView() {
     if (this.globalLoading) {
@@ -1891,29 +2047,43 @@ export struct ChannelSettingsSheet {
         LoadingProgress().width(20).height(20).color(this.accentHex)
         Text('正在加载全局通知设置…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
       }.width('100%')
+    } else if (!this.globalReady) {
+      Button('重试').onClick(() => { this.openGlobalView(); })
     } else {
-      HarmonyFormSectionHeader({ title: '全局发送时间窗口（24 小时制 HH:MM）' })
-      CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-        Column() {
-          HarmonyFormInputRow({
-            label: '开始时间',
-            value: this.globalTimeStart,
-            placeholder: '00:00',
-            onChange: (v: string) => { this.globalTimeStart = v; }
-          })
-          HarmonyFormDivider()
-          HarmonyFormInputRow({
-            label: '结束时间',
-            value: this.globalTimeEnd,
-            placeholder: '23:59',
-            onChange: (v: string) => { this.globalTimeEnd = v; }
-          })
-        }.width('100%')
-      }
+      HarmonyFormSectionHeader({ title: '全局发送时段（系统时区）' })
+      ForEach(this.globalWindows, (item: MpNotificationSendTime, index: number) => {
+        CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
+          Column() {
+            HarmonyFormInputRow({
+              label: '开始时间', value: this.globalWindows[index]?.start ?? '', placeholder: '00:00',
+              onChange: (v: string) => { this.updateWindow(index, true, v); }
+            })
+            HarmonyFormDivider()
+            HarmonyFormInputRow({
+              label: '结束时间', value: this.globalWindows[index]?.end ?? '', placeholder: '23:59',
+              onChange: (v: string) => { this.updateWindow(index, false, v); }
+            })
+            if (this.globalWindows.length > 1) {
+              Button('移除时段').type(ButtonType.Normal).backgroundColor(Color.Transparent)
+                .fontColor(Color.Red).onClick(() => {
+                  this.globalWindows = this.globalWindows.filter((entry: MpNotificationSendTime, i: number) => i !== index);
+                  this.trackGlobal();
+                })
+            }
+          }.width('100%')
+        }
+      }, (item: MpNotificationSendTime, index: number) => index.toString())
+      Button('添加时段').onClick(() => {
+        const windows = this.globalWindows.slice();
+        windows.push({ start: '08:00', end: '18:00' });
+        this.globalWindows = windows;
+        this.trackGlobal();
+      })
 
       HarmonyFormSectionHeader({ title: '消息类型通知范围与无用户回退策略' })
       Column({ space: 10 }) {
         ForEach(this.globalSwitches, (sw: MpNotificationSwitchItem, sIdx: number) => {
+          if (this.resourceSearchEnable || sw.type !== '站点') {
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 8 }) {
               Text(sw.type).fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
@@ -1921,12 +2091,15 @@ export struct ChannelSettingsSheet {
                 ForEach(GLOBAL_SWITCH_ACTION_OPTIONS, (opt: ChannelLabeledOption) => {
                   NativeAdaptivePill({
                     title: opt.label,
-                    selected: sw.action === opt.value,
+                    selected: this.displayScope(sw.action) === opt.value,
                     onTap: () => { this.updateGlobalSwitchAction(sIdx, opt.value); }
                   })
                 }, (opt: ChannelLabeledOption) => `gact_${sw.type}_${opt.value}`)
               }.width('100%')
 
+              if (!['all', 'user', 'admin', 'user,admin'].includes(this.displayScope(sw.action))) {
+                Text('原有范围 ' + sw.action).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              }
               if (globalSwitchHasPersonalScope(sw.action)) {
                 Row({ space: 8 }) {
                   Text('无操作用户时').fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
@@ -1940,6 +2113,7 @@ export struct ChannelSettingsSheet {
                 }.width('100%')
               }
             }.width('100%')
+          }
           }
         }, (sw: MpNotificationSwitchItem) => `gsw_${sw.type}_${sw.action}_${sw.missingUser}`)
       }.width('100%')

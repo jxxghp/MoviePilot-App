@@ -64,27 +64,35 @@ public struct ChannelSettingsSnapshot: Decodable, Sendable, Equatable {
   /// 解码渠道设置总快照，对可选扩展字典提供默认空值。
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    connections =
-      (try? c.decodeIfPresent([ChannelConnectionInfoRecord].self, forKey: .connections)) ?? []
-    notifications =
-      (try? c.decodeIfPresent([ChannelNotificationRoute].self, forKey: .notifications)) ?? []
-    interactions =
-      (try? c.decodeIfPresent([ChannelInteractionPolicy].self, forKey: .interactions)) ?? []
+    connections = try c.decode([ChannelConnectionInfoRecord].self, forKey: .connections)
+    notifications = try c.decode([ChannelNotificationRoute].self, forKey: .notifications)
+    interactions = try c.decode([ChannelInteractionPolicy].self, forKey: .interactions)
+    var owners: [String: String] = [:]
+    for item in connections {
+      guard owners.updateValue(item.identityNamespace, forKey: item.id) == nil else {
+        throw NoticeFailure.invalid
+      }
+    }
+    guard Set(notifications.map(\.connectionId)).count == notifications.count,
+      Set(interactions.map(\.connectionId)).count == interactions.count,
+      notifications.allSatisfy({ owners[$0.connectionId] == $0.identityNamespace }),
+      interactions.allSatisfy({ owners[$0.connectionId] == $0.identityNamespace })
+    else { throw NoticeFailure.invalid }
     notificationTargetKinds =
-      (try? c.decodeIfPresent([String: [String]].self, forKey: .notificationTargetKinds)) ?? [:]
+      (try c.decodeIfPresent([String: [String]].self, forKey: .notificationTargetKinds)) ?? [:]
     admissionModes =
-      (try? c.decodeIfPresent([String: [String]].self, forKey: .admissionModes)) ?? [:]
-    ruleKinds = (try? c.decodeIfPresent([String: [String]].self, forKey: .ruleKinds)) ?? [:]
-    orders = (try? c.decodeIfPresent([String: [String]].self, forKey: .orders)) ?? [:]
-    providers = (try? c.decodeIfPresent([String: String].self, forKey: .providers)) ?? [:]
+      (try c.decodeIfPresent([String: [String]].self, forKey: .admissionModes)) ?? [:]
+    ruleKinds = (try c.decodeIfPresent([String: [String]].self, forKey: .ruleKinds)) ?? [:]
+    orders = (try c.decodeIfPresent([String: [String]].self, forKey: .orders)) ?? [:]
+    providers = (try c.decodeIfPresent([String: String].self, forKey: .providers)) ?? [:]
     capabilities =
-      (try? c.decodeIfPresent(
+      (try c.decodeIfPresent(
         [String: ChannelPlatformCapabilitiesRecord].self, forKey: .capabilities))
       ?? [:]
     canEditProviderConfig =
-      (try? c.decodeIfPresent(Bool.self, forKey: .canEditProviderConfig)) ?? true
+      (try c.decodeIfPresent(Bool.self, forKey: .canEditProviderConfig)) ?? true
     canDeleteConnections =
-      (try? c.decodeIfPresent(Bool.self, forKey: .canDeleteConnections)) ?? true
+      (try c.decodeIfPresent(Bool.self, forKey: .canDeleteConnections)) ?? true
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -144,17 +152,21 @@ public struct ChannelConnectionInfoRecord: Decodable, Sendable, Identifiable, Eq
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     id = try c.decode(String.self, forKey: .id)
-    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? id
-    provider = (try? c.decodeIfPresent(String.self, forKey: .provider)) ?? ""
-    mode = (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? "standard"
-    identityNamespace = (try? c.decodeIfPresent(String.self, forKey: .identityNamespace)) ?? ""
-    enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false
-    revision = (try? c.decodeIfPresent(Int.self, forKey: .revision)) ?? 1
-    credentialStatus = (try? c.decodeIfPresent(String.self, forKey: .credentialStatus)) ?? "ready"
+    name = try c.decode(String.self, forKey: .name)
+    provider = try c.decode(String.self, forKey: .provider)
+    mode = (try c.decodeIfPresent(String.self, forKey: .mode)) ?? "standard"
+    identityNamespace = try c.decode(String.self, forKey: .identityNamespace)
+    guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !identityNamespace.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { throw NoticeFailure.invalid }
+    enabled = try c.decode(Bool.self, forKey: .enabled)
+    revision = try c.decode(Int.self, forKey: .revision)
+    guard revision > 0 else { throw NoticeFailure.invalid }
+    credentialStatus = (try c.decodeIfPresent(String.self, forKey: .credentialStatus)) ?? "ready"
     inboundTokenConfigured =
-      (try? c.decodeIfPresent(Bool.self, forKey: .inboundTokenConfigured)) ?? false
+      (try c.decodeIfPresent(Bool.self, forKey: .inboundTokenConfigured)) ?? false
     canRotateCredential =
-      (try? c.decodeIfPresent(Bool.self, forKey: .canRotateCredential)) ?? false
+      (try c.decodeIfPresent(Bool.self, forKey: .canRotateCredential)) ?? false
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -331,18 +343,18 @@ public struct ChannelNotificationRule: Codable, Sendable, Equatable, Identifiabl
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     localID = UUID()
-    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-    sendTime = try? c.decodeIfPresent(ChannelNotificationSendTime.self, forKey: .sendTime)
-    messageTypes = (try? c.decodeIfPresent([String].self, forKey: .messageTypes)) ?? []
-    enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
-    audience = (try? c.decodeIfPresent(String.self, forKey: .audience)) ?? "any"
-    audiences = try? c.decodeIfPresent([String].self, forKey: .audiences)
-    kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "bound"
-    target = try? c.decodeIfPresent(String.self, forKey: .target)
-    threadId = try? c.decodeIfPresent(String.self, forKey: .threadId)
-    fallbackOnly = (try? c.decodeIfPresent(Bool.self, forKey: .fallbackOnly)) ?? false
-    legacyUsernames = (try? c.decodeIfPresent([String].self, forKey: .legacyUsernames)) ?? []
-    ownerIdentity = try? c.decodeIfPresent(String.self, forKey: .ownerIdentity)
+    name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+    sendTime = try c.decodeIfPresent(ChannelNotificationSendTime.self, forKey: .sendTime)
+    messageTypes = try c.decode([String].self, forKey: .messageTypes)
+    enabled = (try c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+    audience = (try c.decodeIfPresent(String.self, forKey: .audience)) ?? "any"
+    audiences = try c.decodeIfPresent([String].self, forKey: .audiences)
+    kind = try c.decode(String.self, forKey: .kind)
+    target = try c.decodeIfPresent(String.self, forKey: .target)
+    threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+    fallbackOnly = (try c.decodeIfPresent(Bool.self, forKey: .fallbackOnly)) ?? false
+    legacyUsernames = (try c.decodeIfPresent([String].self, forKey: .legacyUsernames)) ?? []
+    ownerIdentity = try c.decodeIfPresent(String.self, forKey: .ownerIdentity)
   }
 
   /// 编码为严格满足后端 `NotificationRule` (`extra="forbid"`) 契约的 JSON。
@@ -495,11 +507,15 @@ public struct ChannelNotificationRoute: Decodable, Sendable, Equatable {
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     connectionId = try c.decode(String.self, forKey: .connectionId)
-    identityNamespace = (try? c.decodeIfPresent(String.self, forKey: .identityNamespace)) ?? ""
-    enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false
-    messageTypes = (try? c.decodeIfPresent([String].self, forKey: .messageTypes)) ?? []
-    rules = try? c.decodeIfPresent([ChannelNotificationRule].self, forKey: .rules)
-    revision = (try? c.decodeIfPresent(Int.self, forKey: .revision)) ?? 1
+    identityNamespace = try c.decode(String.self, forKey: .identityNamespace)
+    guard !connectionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !identityNamespace.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { throw NoticeFailure.invalid }
+    enabled = try c.decode(Bool.self, forKey: .enabled)
+    messageTypes = (try c.decodeIfPresent([String].self, forKey: .messageTypes)) ?? []
+    rules = try c.decodeIfPresent([ChannelNotificationRule].self, forKey: .rules)
+    revision = try c.decode(Int.self, forKey: .revision)
+    guard revision > 0 else { throw NoticeFailure.invalid }
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -540,10 +556,10 @@ public struct ChannelInteractionMatch: Codable, Sendable, Equatable, Identifiabl
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     localID = UUID()
-    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-    kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "user"
-    target = try? c.decodeIfPresent(String.self, forKey: .target)
-    enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+    name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+    kind = try c.decode(String.self, forKey: .kind)
+    target = try c.decodeIfPresent(String.self, forKey: .target)
+    enabled = (try c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
   }
 
   /// 编码为严格满足 `InteractionMatch` (`extra="forbid"`) 的 JSON。
@@ -610,11 +626,11 @@ public struct ChannelAdmissionRule: Codable, Sendable, Equatable, Identifiable {
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     localID = UUID()
-    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
-    kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "user"
-    target = try? c.decodeIfPresent(String.self, forKey: .target)
-    enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
-    scopes = (try? c.decodeIfPresent([String].self, forKey: .scopes)) ?? []
+    name = (try c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+    kind = try c.decode(String.self, forKey: .kind)
+    target = try c.decodeIfPresent(String.self, forKey: .target)
+    enabled = (try c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? true
+    scopes = try c.decode([String].self, forKey: .scopes)
   }
 
   /// 编码为严格满足 `AdmissionRule` (`extra="forbid"`) 的 JSON。
@@ -691,17 +707,21 @@ public struct ChannelInteractionPolicy: Decodable, Sendable, Equatable {
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     connectionId = try c.decode(String.self, forKey: .connectionId)
-    identityNamespace = (try? c.decodeIfPresent(String.self, forKey: .identityNamespace)) ?? ""
-    enabled = (try? c.decodeIfPresent(Bool.self, forKey: .enabled)) ?? false
+    identityNamespace = try c.decode(String.self, forKey: .identityNamespace)
+    guard !connectionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      !identityNamespace.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { throw NoticeFailure.invalid }
+    enabled = try c.decode(Bool.self, forKey: .enabled)
     platformOptions =
-      (try? c.decodeIfPresent([String: JSONValue].self, forKey: .platformOptions)) ?? [:]
-    admission = (try? c.decodeIfPresent(String.self, forKey: .admission)) ?? "manual"
+      (try c.decodeIfPresent([String: JSONValue].self, forKey: .platformOptions)) ?? [:]
+    admission = (try c.decodeIfPresent(String.self, forKey: .admission)) ?? "manual"
     admissionRules =
-      (try? c.decodeIfPresent([ChannelAdmissionRule].self, forKey: .admissionRules)) ?? []
-    autoDownload = (try? c.decodeIfPresent(String.self, forKey: .autoDownload)) ?? "off"
+      (try c.decodeIfPresent([ChannelAdmissionRule].self, forKey: .admissionRules)) ?? []
+    autoDownload = (try c.decodeIfPresent(String.self, forKey: .autoDownload)) ?? "off"
     autoDownloadRules =
-      (try? c.decodeIfPresent([ChannelInteractionMatch].self, forKey: .autoDownloadRules)) ?? []
-    revision = (try? c.decodeIfPresent(Int.self, forKey: .revision)) ?? 1
+      (try c.decodeIfPresent([ChannelInteractionMatch].self, forKey: .autoDownloadRules)) ?? []
+    revision = try c.decode(Int.self, forKey: .revision)
+    guard revision > 0 else { throw NoticeFailure.invalid }
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -731,9 +751,10 @@ public struct ChannelConnectionFormSnapshot: Decodable, Sendable, Equatable {
   /// 解码连接表单快照。
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    revision = (try? c.decodeIfPresent(Int.self, forKey: .revision)) ?? 1
-    values = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .values)) ?? [:]
-    editableFields = (try? c.decodeIfPresent([String].self, forKey: .editableFields)) ?? []
+    revision = try c.decode(Int.self, forKey: .revision)
+    guard revision > 0 else { throw NoticeFailure.invalid }
+    values = try c.decode([String: JSONValue].self, forKey: .values)
+    editableFields = try c.decode([String].self, forKey: .editableFields)
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -1072,10 +1093,16 @@ public struct GlobalNotificationSwitchRecord: Codable, Sendable, Equatable, Iden
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     type = try c.decode(String.self, forKey: .type)
-    action = (try? c.decodeIfPresent(String.self, forKey: .action)) ?? "admin"
-    missingUser = (try? c.decodeIfPresent(String.self, forKey: .missingUser)) ?? "admin"
+    let scope = c.contains(.action) ? try c.decodeIfPresent(String.self, forKey: .action) : "all"
+    action = scope?.isEmpty == false ? (scope ?? "admin") : "admin"
+    missingUser =
+      c.contains(.missingUser) ? try c.decode(String.self, forKey: .missingUser) : "admin"
+    guard !type.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      ["admin", "skip"].contains(missingUser)
+    else { throw NoticeFailure.invalid }
   }
 
+  /// 沿用后端缺少用户时的回退字段名。
   private enum CodingKeys: String, CodingKey {
     case type, action
     case missingUser = "missing_user"
@@ -1203,6 +1230,12 @@ public enum ChannelSettingsHelper {
       return match.name
     }
     return provider.isEmpty ? "自定义渠道" : provider
+  }
+
+  /// 保留旧渠道或插件扩展的消息类型，已知项使用界面顺序。
+  public static func selectedTypes(_ selected: Set<String>) -> [String] {
+    allMessageTypes.filter { selected.contains($0) }
+      + selected.subtracting(allMessageTypes).sorted()
   }
 
   /// 按 `orders["notification"]` 排序连接列表，任何不在顺序表中的连接按原序追加在后。
