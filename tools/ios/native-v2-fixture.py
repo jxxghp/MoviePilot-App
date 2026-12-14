@@ -179,6 +179,10 @@ class NativeFixture(ThreadingHTTPServer):
                     "SUBSCRIBE_MODE": "spider",
                     "SUBSCRIBE_RSS_INTERVAL": 30,
                     "SUBSCRIBE_SEARCH": False,
+                    "SUBSCRIBE_SEARCH_INTERVAL": 24,
+                    "LOCAL_EXISTS_SEARCH": True,
+                    "SEARCH_MULTIPLE_NAME": False,
+                    "DOWNLOAD_SUBTITLE": True,
                     "TORRENT_TAG": "MOVIEPILOT",
                     "MEDIASERVER_SYNC_INTERVAL": 6,
                     "GLOBAL_IMAGE_CACHE": True,
@@ -546,6 +550,10 @@ class NativeHandler(BaseHTTPRequestHandler):
                         "SUBSCRIBE_MODE": "spider",
                         "SUBSCRIBE_RSS_INTERVAL": 30,
                         "SUBSCRIBE_SEARCH": False,
+                        "SUBSCRIBE_SEARCH_INTERVAL": 24,
+                        "LOCAL_EXISTS_SEARCH": True,
+                        "SEARCH_MULTIPLE_NAME": False,
+                        "DOWNLOAD_SUBTITLE": True,
                         "TORRENT_TAG": "MOVIEPILOT",
                         "MEDIASERVER_SYNC_INTERVAL": 6,
                         "GLOBAL_IMAGE_CACHE": True,
@@ -1899,6 +1907,8 @@ class NativeHandler(BaseHTTPRequestHandler):
             return
         with self.server.lock:
             self.server.profiles[name]["env"].update(updates)
+            for key in updates:
+                self.server.profiles[name]["counts"][f"ENV {key}"] += 1
         self.reply(200, {"success": True, "message": "", "data": None})
 
     def system_setting_read_endpoint(self, name, endpoint):

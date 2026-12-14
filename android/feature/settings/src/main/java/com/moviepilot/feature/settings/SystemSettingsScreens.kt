@@ -453,6 +453,72 @@ private fun UserGroupSection(
     }
 }
 
+/** 使用标准设置行展示选项，保留服务端原值，未读取时禁用菜单。 */
+@Composable
+private fun SubscriptionChoice(
+    title: String, value: String?, options: Map<String, String>, enabled: Boolean, suffix: String = "", onChoose: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        SimpleSettingRow(title, options[value] ?: value?.let { it + suffix } ?: "读取失败") {
+            if (enabled && value != null) expanded = true
+        }
+        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
+            options.forEach { (id, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    expanded = false
+                    onChoose(id)
+                })
+            }
+        }
+    }
+}
+
+/** 订阅策略和搜索设置共用标准分组、分隔线和开关，周期只在定时搜索开启时可选。 */
+@Composable
+private fun SubscriptionPolicyForm(settings: SubscribeSearchSettingsDto, enabled: Boolean, update: (SubscribeSearchSettingsDto) -> Unit) {
+    val policy = settings.policy
+    NativeFormSection(title = "订阅与刷新") {
+        SubscriptionChoice("订阅模式", policy.mode, mapOf("spider" to "自动", "rss" to "RSS 订阅"), enabled) {
+            update(settings.copy(policy = policy.copy(mode = it)))
+        }
+        NativeFormDivider()
+        SubscriptionChoice("刷新周期", policy.refreshMinutes?.toString(),
+            listOf(5, 10, 20, 30, 60, 720, 1440).associate { it.toString() to "$it 分钟" }, enabled, " 分钟") {
+            update(settings.copy(policy = policy.copy(refreshMinutes = it.toInt())))
+        }
+        NativeFormDivider()
+        SubscriptionChoice("补全搜索策略", settings.strategy,
+            mapOf("smart" to "智能", "full" to "全量", "single_page" to "单页"), enabled) {
+            update(settings.copy(strategy = it))
+        }
+        NativeFormDivider()
+        NativeFormToggleRow("定时搜索", policy.timedSearch == true,
+            { update(settings.copy(policy = policy.copy(timedSearch = it))) },
+            enabled = enabled && policy.timedSearch != null, subtitle = "洗版订阅始终使用全量搜索")
+        if (policy.timedSearch == true) {
+            NativeFormDivider()
+            SubscriptionChoice("搜索周期", policy.searchHours?.toString(),
+                listOf(24, 72, 168).associate { it.toString() to "$it 小时" }, enabled, " 小时") {
+                update(settings.copy(policy = policy.copy(searchHours = it.toInt())))
+            }
+        }
+        NativeFormDivider()
+        NativeFormToggleRow("检查本地媒体库", policy.checkLibrary == true,
+            { update(settings.copy(policy = policy.copy(checkLibrary = it))) }, enabled = enabled && policy.checkLibrary != null)
+    }
+    NativeFormSection(title = "搜索与下载") {
+        NativeFormInputRow("下载标签", policy.torrentTag.orEmpty(),
+            { update(settings.copy(policy = policy.copy(torrentTag = it))) }, enabled = enabled && policy.torrentTag != null)
+        NativeFormDivider()
+        NativeFormToggleRow("多名称搜索", policy.multipleNames == true,
+            { update(settings.copy(policy = policy.copy(multipleNames = it))) }, enabled = enabled && policy.multipleNames != null)
+        NativeFormDivider()
+        NativeFormToggleRow("下载站点字幕", policy.downloadSubtitle == true,
+            { update(settings.copy(policy = policy.copy(downloadSubtitle = it))) }, enabled = enabled && policy.downloadSubtitle != null)
+    }
+}
+
 /**
  * 订阅与搜索配置页（统一使用 `ExpressiveTintedScaffold`，站点多选面板展示真实站点 Favicon 与 `logo_site` 回退）。
  */
@@ -468,7 +534,8 @@ fun SubscribeSearchSettingsScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
 
-    var settings by remember { mutableStateOf(SubscribeSearchSettingsDto()) }
+    val settingsOwner by repository.globalSearchSession.collectAsState()
+    var settings by remember(settingsOwner) { mutableStateOf(SubscribeSearchSettingsDto()) }
     var isSaving by remember { mutableStateOf(false) }
     var rulePickerTarget by remember { mutableStateOf<String?>(null) }
     var allSites by remember { mutableStateOf<List<SiteItemDto>>(emptyList()) }
@@ -533,7 +600,8 @@ fun SubscribeSearchSettingsScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(settingsOwner) {
+        isLoading = true
         coroutineScope {
             val settingsDef = async { repository.fetchSubscribeSearchSettings() }
             val sitesDef = async { loadSiteOptions() }
@@ -586,7 +654,7 @@ fun SubscribeSearchSettingsScreen(
             if (defaultRuleType != null && defaultRuleReadFailed && !isLoadingDefaultRule) {
                 TextButton(onClick = { defaultRuleType?.let(::loadDefaultRule) }) { Text("重试读取默认订阅规则") }
             }
-            if (!isLoading && (settings.loadedValues.keys.count { it != "MusicIndexerSites" && it != "MusicRssSites" } < 6 || !settings.ruleGroupsLoaded)) {
+            if (!isLoading && settings.needsReload(musicFeatureEnabled)) {
                 Text("部分设置尚未成功读取，仅可保存已读取并修改的字段", color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
                 TextButton(onClick = { scope.launch { reloadSettings() } }, enabled = !isSaving) { Text("重试读取设置") }
             }
@@ -663,29 +731,8 @@ fun SubscribeSearchSettingsScreen(
                     }
 
                     item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("订阅刷新模式", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-                            CinematicPanel(padding = 16.dp, showsShadow = false) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(if ("SUBSCRIBE_MODE" in settings.loadedValues) "订阅模式" else "订阅模式（读取失败）", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        NativeAdaptivePill(
-                                            title = "站点爬虫",
-                                            selected = settings.subscribeMode != "rss",
-                                            onClick = { if (!isSaving && "SUBSCRIBE_MODE" in settings.loadedValues) settings = settings.copy(subscribeMode = "spider") },
-                                        )
-                                        NativeAdaptivePill(
-                                            title = "RSS 订阅",
-                                            selected = settings.subscribeMode == "rss",
-                                            onClick = { if (!isSaving && "SUBSCRIBE_MODE" in settings.loadedValues) settings = settings.copy(subscribeMode = "rss") },
-                                        )
-                                    }
-                                }
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            SubscriptionPolicyForm(settings, !isSaving) { settings = it }
                         }
                     }
 
@@ -3872,6 +3919,7 @@ private fun MediaServerAccountBindSheet(
     }
 }
 
+/** 同类设置统一展示标题、当前值和进入选择的箭头。 */
 @Composable
 private fun SimpleSettingRow(title: String, value: String, onClick: () -> Unit) {
     val colors = LocalMoviePilotColors.current

@@ -85,6 +85,7 @@ def main():
                              "testNativeSubscriptionSearchInterval",
                              "testNativeSubscriptionSeriesRules",
                              "testNativeSubscriptionRulesHiddenForMembers",
+                             "testNativeSubscriptionGlobalPolicy",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
                              "testNativeDashboardRefreshesBackgroundServicesOnReturn",

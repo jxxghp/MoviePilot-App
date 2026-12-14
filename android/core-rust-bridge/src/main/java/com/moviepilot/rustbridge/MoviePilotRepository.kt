@@ -1231,6 +1231,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         cancellable: Boolean = false,
         expectedResourceSession: DashboardResourceSessionSnapshot? = null,
         expectedNotificationSession: NotificationSyncSessionSnapshot? = null,
+        expectedSettingsOwner: Any? = null,
     ): Result<NativeHttpResponse> {
         if (!musicEnabled.value && (
                 segments.firstOrNull() == "music" ||
@@ -1271,6 +1272,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
         val (onAuthFailure, cookieRequest) = synchronized(sessionLock) {
             if (_session.value !== current) return Result.failure(IllegalStateException("请求所属会话已切换"))
+            if (expectedSettingsOwner != null && expectedSettingsOwner !== _globalSearchSession.value) {
+                return Result.failure(IllegalStateException("设置所属会话已切换"))
+            }
             val onAuthFailure = if (expectedResourceSession != null) {
                 val expectedAuth = dashboardResourceAuth(expectedResourceSession)
                 if (expectedAuth == null || expectedAuth.serverUrl != auth.serverUrl || expectedAuth.token != auth.token) {
@@ -6270,8 +6274,42 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return Result.success(sites.sortedBy { it.pri })
     }
 
+    /** 单条编辑只需规则候选，避免请求管理页的站点和系统参数。 */
+    suspend fun fetchSubscriptionRuleOptions(): List<FilterRuleGroupDto>? {
+        val rows = readEditableResource(listOf("rule", "groups"), query = listOf("include_usage" to "false"))
+            .getOrNull().asObj()?.get("rule_groups").asArr() ?: return null
+        return rows.map { row ->
+            val item = row.asObj() ?: return null
+            val name = item["name"].asPrim()?.takeIf { it.isString && it.content.isNotBlank() }?.content ?: return null
+            FilterRuleGroupDto(name, item.str("rule_string").orEmpty())
+        }.distinctBy { it.name }
+    }
+
+    /** 环境开关严格按类型读取，保留服务端已有的自定义周期和旧模式。 */
+    private suspend fun readSubscriptionPolicy(): SubscriptionPolicy {
+        val response = authedRequest(listOf("system", "env")).getOrNull() ?: return SubscriptionPolicy()
+        if (response.status !in 200..299) return SubscriptionPolicy()
+        val root = runCatching { json.parseToJsonElement(response.body).asObj() }.getOrNull()
+        if (root?.get("success") != JsonPrimitive(true)) return SubscriptionPolicy()
+        val env = root["data"].asObj() ?: return SubscriptionPolicy()
+        /** 区分未读和合法的空标签。 */
+        fun text(key: String) = env[key].asPrim()?.takeIf { it.isString }?.content
+        /** 字符串布尔值不是环境配置的有效回执。 */
+        fun flag(key: String) = env[key].asPrim()?.takeUnless { it.isString }?.booleanOrNull
+        /** 周期只接受正整数，不能把错误响应变为默认时间。 */
+        fun period(key: String) = env[key].asPrim()?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
+        return SubscriptionPolicy(
+            mode = text("SUBSCRIBE_MODE")?.takeIf { it.isNotBlank() },
+            refreshMinutes = period("SUBSCRIBE_RSS_INTERVAL"), timedSearch = flag("SUBSCRIBE_SEARCH"),
+            searchHours = period("SUBSCRIBE_SEARCH_INTERVAL"), checkLibrary = flag("LOCAL_EXISTS_SEARCH"),
+            multipleNames = flag("SEARCH_MULTIPLE_NAME"), downloadSubtitle = flag("DOWNLOAD_SUBTITLE"),
+            torrentTag = text("TORRENT_TAG"),
+        )
+    }
+
     /** 逐字段读取订阅与搜索设置，原值只包含成功且格式正确的字段。 */
     suspend fun fetchSubscribeSearchSettings(): SubscribeSearchSettingsDto {
+        val owner = captureGlobalSearchSession()
         val values = mutableMapOf<String, String>()
         /** 站点 ID 列表只有整列有效才具备保存基线。 */
         suspend fun siteIds(key: String): List<Int> {
@@ -6286,13 +6324,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val indexer = siteIds("IndexerSites")
         val musicRss = if (musicEnabled.value) siteIds("MusicRssSites") else emptyList()
         val musicIndexer = if (musicEnabled.value) siteIds("MusicIndexerSites") else emptyList()
-        val modeValue = fetchEditableSettingValue("SUBSCRIBE_MODE").getOrNull()
-        val mode = if (modeValue == JsonNull) "spider" else modeValue.asPrim()?.takeIf { it.isString }?.content
-        if (mode != null) values["SUBSCRIBE_MODE"] = JsonPrimitive(mode).toString()
-        val rows = readEditableResource(listOf("rule", "groups"), query = listOf("include_usage" to "false"))
-            .getOrNull().asObj()?.get("rule_groups").asArr()
-        val catalogValid = rows != null && rows.all { it.asObj()?.str("name") != null }
-        val groups = if (catalogValid) rows!!.map { FilterRuleGroupDto(it.asObj()!!.str("name")!!, it.asObj()!!.str("rule_string") ?: "") }.distinctBy { it.name } else emptyList()
+        val policy = readSubscriptionPolicy()
+        values.putAll(policy.values())
+        val raw = fetchEditableSettingValue("SubscribeSearchStrategy").getOrNull()
+        val strategy = if (raw == JsonNull) "smart" else raw.asPrim()?.takeIf { it.isString && it.content.isNotBlank() }?.content
+        if (strategy != null) values["SubscribeSearchStrategy"] = JsonPrimitive(strategy).toString()
+        val groups = fetchSubscriptionRuleOptions()
         /** 规则组选择保留合法空值，同时拒绝部分无效列表。 */
         suspend fun selection(key: String): List<String> {
             val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
@@ -6305,11 +6342,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val subscribe = selection("SubscribeFilterRuleGroups")
         val best = selection("BestVersionFilterRuleGroups")
         val search = selection("SearchFilterRuleGroups")
+        if (!isGlobalSearchSessionCurrent(owner)) return SubscribeSearchSettingsDto()
         return SubscribeSearchSettingsDto(
+            sessionOwner = owner, policy = policy, strategy = strategy,
             rssSiteIds = rss, indexerSiteIds = indexer, musicIndexerSiteIds = musicIndexer,
-            musicRssSiteIds = musicRss, subscribeMode = mode ?: "spider", filterRuleGroups = groups,
+            musicRssSiteIds = musicRss, filterRuleGroups = groups.orEmpty(),
             subscribeRuleGroups = subscribe, bestVersionRuleGroups = best, searchRuleGroups = search,
-            ruleGroupsLoaded = catalogValid && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in values }, loadedValues = values,
+            ruleGroupsLoaded = groups != null && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in values }, loadedValues = values,
         )
     }
 
@@ -6317,9 +6356,32 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     suspend fun saveSubscribeSearchSettings(settings: SubscribeSearchSettingsDto): SubscribeSearchSettingsSaveResult {
         val saved = settings.loadedValues.toMutableMap()
         val failed = mutableSetOf<String>()
-        settings.changedValues().forEach { (key, value) ->
-            if ((key == "MusicIndexerSites" || key == "MusicRssSites") && !musicEnabled.value) return@forEach
-            if (saveSettingValue(key, value)) saved[key] = value else failed += key
+        val env = settings.policy.values()
+        val changes = settings.changedValues()
+        val owner = settings.sessionOwner
+        for ((key, value) in changes) {
+            if (owner == null || !isGlobalSearchSessionCurrent(owner)) {
+                return SubscribeSearchSettingsSaveResult(SubscribeSearchSettingsDto(), changes.keys)
+            }
+            if ((key == "MusicIndexerSites" || key == "MusicRssSites") && !musicEnabled.value) continue
+            val valid = when (key) {
+                "SubscribeSearchStrategy" -> settings.strategy in setOf("smart", "single_page", "full")
+                "SUBSCRIBE_MODE" -> settings.policy.mode in setOf("spider", "rss")
+                "SUBSCRIBE_SEARCH_INTERVAL", "SUBSCRIBE_RSS_INTERVAL" -> (value.toIntOrNull() ?: 0) > 0
+                else -> true
+            }
+            if (!valid) {
+                failed += key
+                continue
+            }
+            // 每个环境字段单独确认，部分失败时无需重放已经生效的设置。
+            val path = if (key in env) listOf("system", "env") else listOf("system", "setting", key)
+            val body = if (key in env) JsonObject(mapOf(key to json.parseToJsonElement(value))).toString() else value
+            val response = authedRequest(path, method = "POST", body = body, expectedSettingsOwner = owner).getOrNull()
+            if (!isGlobalSearchSessionCurrent(owner)) return SubscribeSearchSettingsSaveResult(SubscribeSearchSettingsDto(), changes.keys)
+            val success = response != null && response.status in 200..299 &&
+                runCatching { json.parseToJsonElement(response.body).asObj()?.get("success") }.getOrNull() == JsonPrimitive(true)
+            if (success) saved[key] = value else failed += key
         }
         return SubscribeSearchSettingsSaveResult(settings.copy(loadedValues = saved), failed)
     }

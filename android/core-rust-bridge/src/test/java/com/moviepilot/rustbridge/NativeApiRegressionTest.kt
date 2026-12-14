@@ -2043,11 +2043,92 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 环境参数按单个字段写入，规则、站点和枚举互不覆盖，失败只重试未确认部分。 */
+    @Test fun subscriptionPolicyUsesTypedEnvironmentAndRetriesOnlyRejectedChanges() = runBlocking {
+        ApiFixture().use { api ->
+            val writes = mutableListOf<String>()
+            val values = mutableMapOf(
+                "SUBSCRIBE_MODE" to "\"spider\"", "SUBSCRIBE_RSS_INTERVAL" to "15",
+                "SUBSCRIBE_SEARCH" to "false", "SUBSCRIBE_SEARCH_INTERVAL" to "24", "LOCAL_EXISTS_SEARCH" to "true",
+                "SEARCH_MULTIPLE_NAME" to "false", "DOWNLOAD_SUBTITLE" to "false", "TORRENT_TAG" to "\"TAG\"",
+            )
+            var strategy = "null"
+            var reject = true
+            api.route = { exchange ->
+                val path = exchange.requestURI.path.removePrefix("/a/api/v1/")
+                when {
+                    path == "rule/groups" -> exchange.reply(200, """{"success":true,"data":{"rule_groups":[]}}""")
+                    path == "system/env" && exchange.requestMethod == "POST" -> {
+                        val patch = Json.parseToJsonElement(exchange.requestBody.bufferedReader().readText()).jsonObject
+                        val (key, value) = patch.entries.single()
+                        assertTrue(key in values)
+                        writes += key
+                        if (reject && key == "SUBSCRIBE_SEARCH_INTERVAL") exchange.reply(200, """{"success":false}""")
+                        else {
+                            values[key] = value.toString()
+                            exchange.reply(200, """{"success":true}""")
+                        }
+                    }
+                    path == "system/env" -> {
+                        val env = buildJsonObject { values.forEach { (key, value) -> put(key, Json.parseToJsonElement(value)) } }
+                        exchange.reply(200, """{"success":true,"data":$env}""")
+                    }
+                    path == "system/setting/SubscribeSearchStrategy" -> {
+                        if (exchange.requestMethod == "POST") {
+                            writes += "strategy"
+                            strategy = exchange.requestBody.bufferedReader().readText()
+                        }
+                        exchange.reply(200, """{"success":true,"data":{"value":$strategy}}""")
+                    }
+                    else -> {
+                        assertEquals("GET", exchange.requestMethod)
+                        assertFalse(path.removePrefix("system/setting/") in values)
+                        exchange.reply(200, """{"success":true,"data":{"value":[]}}""")
+                    }
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val loaded = repo.fetchSubscribeSearchSettings()
+            assertFalse(loaded.needsReload(true))
+            assertEquals("smart", loaded.strategy)
+            assertTrue(loaded.changedValues().isEmpty())
+            assertTrue(loaded.copy(policy = loaded.policy.copy(searchHours = 72)).changedValues().isEmpty())
+            val draft = loaded.copy(strategy = "single_page", policy = SubscriptionPolicy("rss", 720, true, 72, false, true, true, ""))
+            val failed = repo.saveSubscribeSearchSettings(draft)
+            assertEquals(setOf("SUBSCRIBE_SEARCH_INTERVAL"), failed.failedKeys)
+            assertEquals(failed.failedKeys, failed.settings.changedValues().keys)
+            assertEquals(9, writes.size)
+            assertEquals(9, writes.distinct().size)
+            reject = false
+            val saved = repo.saveSubscribeSearchSettings(failed.settings)
+            assertTrue(saved.success)
+            assertEquals(10, writes.size)
+            assertEquals("SUBSCRIBE_SEARCH_INTERVAL", writes.last())
+            assertEquals("\"single_page\"", strategy)
+            assertEquals("\"\"", values["TORRENT_TAG"])
+            assertEquals(saved.settings, repo.fetchSubscribeSearchSettings())
+            val full = repo.saveSubscribeSearchSettings(saved.settings.copy(strategy = "full"))
+            assertTrue(full.success)
+            assertEquals("\"full\"", strategy)
+            values["SUBSCRIBE_SEARCH"] = "\"true\""
+            values["SUBSCRIBE_RSS_INTERVAL"] = "-1"
+            val partial = repo.fetchSubscribeSearchSettings()
+            assertTrue(partial.needsReload(true))
+            assertNull(partial.policy.timedSearch)
+            assertNull(partial.policy.refreshMinutes)
+            assertTrue(partial.copy(policy = partial.policy.copy(timedSearch = false, refreshMinutes = 30)).changedValues().isEmpty())
+            val stale = partial.copy(strategy = "smart")
+            api.login(repo, "a")
+            assertFalse(repo.saveSubscribeSearchSettings(stale).success)
+            assertEquals(11, writes.size)
+        }
+    }
+
     /** 三类优先级分别读取和写回；默认可清空，重新读取保留选择，失败不能假成功或清空。 */
     @Test fun subscribeSearchRuleGroupsRoundTripIndependently() = runBlocking {
         ApiFixture().use { api ->
             val values = mutableMapOf(
-                "RssSites" to "[3]", "MusicRssSites" to "[11]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[3,9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "RssSites" to "[3]", "MusicRssSites" to "[11]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[3,9]", "SubscribeSearchStrategy" to "null",
                 "SubscribeFilterRuleGroups" to "[\"已有规则\"]", "BestVersionFilterRuleGroups" to "null",
                 "SearchFilterRuleGroups" to "[\"搜索规则\"]",
             )
@@ -2056,7 +2137,9 @@ class NativeApiRegressionTest {
             var writes = 0
             api.route = { exchange ->
                 val path = exchange.requestURI.path.removePrefix("/a/api/v1/")
-                if (path == "rule/groups") {
+                if (path == "system/env") {
+                    exchange.reply(200, """{"success":true,"data":{"SUBSCRIBE_MODE":"rss"}}""")
+                } else if (path == "rule/groups") {
                     assertEquals("include_usage=false", exchange.requestURI.rawQuery)
                     exchange.reply(200, """{"success":true,"data":{"rule_groups":[{"name":"已有规则"},{"name":"洗版规则"},{"name":"搜索规则"}]}}""")
                 } else {
@@ -2100,7 +2183,7 @@ class NativeApiRegressionTest {
     @Test fun subscribeSearchSettingsKeepUnknownFieldsAndPartialSaveDrafts() = runBlocking {
         ApiFixture().use { api ->
             val values = mutableMapOf(
-                "RssSites" to "[3]", "MusicRssSites" to "[11]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[9]", "SUBSCRIBE_MODE" to "\"rss\"",
+                "RssSites" to "[3]", "MusicRssSites" to "[11]", "MusicIndexerSites" to "[7]", "IndexerSites" to "[9]", "SubscribeSearchStrategy" to "null",
                 "SubscribeFilterRuleGroups" to "[]", "BestVersionFilterRuleGroups" to "[]", "SearchFilterRuleGroups" to "[]",
             )
             val writes = mutableListOf<String>()
@@ -2128,7 +2211,7 @@ class NativeApiRegressionTest {
                     failedKey = key; malformed = invalidBody
                     val unknown = repo.fetchSubscribeSearchSettings()
                     assertFalse(unknown.loadedValues.containsKey(key))
-                    val forgedDraft = unknown.copy(musicRssSiteIds = listOf(12), musicIndexerSiteIds = listOf(42), rssSiteIds = listOf(77), indexerSiteIds = listOf(88), subscribeMode = "spider",
+                    val forgedDraft = unknown.copy(musicRssSiteIds = listOf(12), musicIndexerSiteIds = listOf(42), rssSiteIds = listOf(77), indexerSiteIds = listOf(88), strategy = "full",
                         subscribeRuleGroups = listOf("new"), bestVersionRuleGroups = listOf("new"), searchRuleGroups = listOf("new"))
                     assertFalse(forgedDraft.changedValues().containsKey(key))
                 }

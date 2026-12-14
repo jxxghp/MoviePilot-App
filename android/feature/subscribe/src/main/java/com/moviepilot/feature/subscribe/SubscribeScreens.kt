@@ -1025,7 +1025,7 @@ fun SubscribeEditorSheet(
             } else {
                 null
             }
-            val groupsDef = async { repository.fetchSubscribeSearchSettings().filterRuleGroups.map { it.name }.filter { it.isNotBlank() } }
+            val groupsDef = async { repository.fetchSubscriptionRuleOptions().orEmpty().map { it.name } }
             val dlsDef = if (resourceSearchEnabled) {
                 async { repository.fetchDownloaders().filter { it.enabled } }
             } else {

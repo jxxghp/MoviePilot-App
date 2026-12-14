@@ -524,6 +524,38 @@ data class FilterRuleGroupDto(
     val ruleString: String = "",
 )
 
+/** 仅包含订阅页用到的环境字段，避免把整个系统配置保存在草稿中。 */
+@Serializable
+data class SubscriptionPolicy(
+    val mode: String? = null,
+    val refreshMinutes: Int? = null,
+    val timedSearch: Boolean? = null,
+    val searchHours: Int? = null,
+    val checkLibrary: Boolean? = null,
+    val multipleNames: Boolean? = null,
+    val downloadSubtitle: Boolean? = null,
+    val torrentTag: String? = null,
+) {
+    /** 以原始 JSON 类型比对，缺失或非法字段不参与提交。 */
+    fun values(): Map<String, String> = buildMap {
+        mode?.let { put("SUBSCRIBE_MODE", JsonPrimitive(it).toString()) }
+        refreshMinutes?.let { put("SUBSCRIBE_RSS_INTERVAL", it.toString()) }
+        timedSearch?.let { put("SUBSCRIBE_SEARCH", it.toString()) }
+        searchHours?.let { put("SUBSCRIBE_SEARCH_INTERVAL", it.toString()) }
+        checkLibrary?.let { put("LOCAL_EXISTS_SEARCH", it.toString()) }
+        multipleNames?.let { put("SEARCH_MULTIPLE_NAME", it.toString()) }
+        downloadSubtitle?.let { put("DOWNLOAD_SUBTITLE", it.toString()) }
+        torrentTag?.let { put("TORRENT_TAG", JsonPrimitive(it).toString()) }
+    }
+
+    /** 失败字段重读时只填空缺，不替换已编辑值。 */
+    fun mergeUnread(other: SubscriptionPolicy) = SubscriptionPolicy(
+        mode ?: other.mode, refreshMinutes ?: other.refreshMinutes, timedSearch ?: other.timedSearch,
+        searchHours ?: other.searchHours, checkLibrary ?: other.checkLibrary, multipleNames ?: other.multipleNames,
+        downloadSubtitle ?: other.downloadSubtitle, torrentTag ?: other.torrentTag,
+    )
+}
+
 /** 订阅与搜索系统设置聚合状态。 */
 @Serializable
 data class SubscribeSearchSettingsDto(
@@ -531,7 +563,9 @@ data class SubscribeSearchSettingsDto(
     val indexerSiteIds: List<Int> = emptyList(),
     val musicIndexerSiteIds: List<Int> = emptyList(),
     val musicRssSiteIds: List<Int> = emptyList(),
-    val subscribeMode: String = "spider",
+    val policy: SubscriptionPolicy = SubscriptionPolicy(),
+    val strategy: String? = null,
+    @kotlinx.serialization.Transient internal val sessionOwner: Any? = null,
     val filterRuleGroups: List<FilterRuleGroupDto> = emptyList(),
     val subscribeRuleGroups: List<String> = emptyList(),
     val bestVersionRuleGroups: List<String> = emptyList(),
@@ -545,29 +579,38 @@ data class SubscribeSearchSettingsDto(
         "MusicIndexerSites" to kotlinx.serialization.json.JsonArray(musicIndexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "MusicRssSites" to kotlinx.serialization.json.JsonArray(musicRssSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "IndexerSites" to kotlinx.serialization.json.JsonArray(indexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
-        "SUBSCRIBE_MODE" to kotlinx.serialization.json.JsonPrimitive(subscribeMode).toString(),
+        "SubscribeSearchStrategy" to JsonPrimitive(strategy).toString(),
         "SubscribeFilterRuleGroups" to kotlinx.serialization.json.JsonArray(subscribeRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "BestVersionFilterRuleGroups" to kotlinx.serialization.json.JsonArray(bestVersionRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
         "SearchFilterRuleGroups" to kotlinx.serialization.json.JsonArray(searchRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
-    )
+    ) + policy.values().filterKeys { it != "SUBSCRIBE_SEARCH_INTERVAL" || policy.timedSearch == true }
+
+    /** 规则、站点和各环境字段均可独立补读。 */
+    fun needsReload(music: Boolean): Boolean = !ruleGroupsLoaded || strategy == null ||
+        policy.values().size != 8 || "RssSites" !in loadedValues || "IndexerSites" !in loadedValues ||
+        (music && ("MusicIndexerSites" !in loadedValues || "MusicRssSites" !in loadedValues))
 
     /** 仅返回已经成功读取且被用户改变的字段。 */
     fun changedValues(): Map<String, String> = editableValues().filter { (key, value) -> loadedValues[key]?.let { it != value } == true }
 
     /** 重试只补齐未知字段，保留已加载字段的原值和用户草稿。 */
-    fun mergeUnread(reloaded: SubscribeSearchSettingsDto): SubscribeSearchSettingsDto = copy(
-        rssSiteIds = if ("RssSites" in loadedValues) rssSiteIds else reloaded.rssSiteIds,
-        musicIndexerSiteIds = if ("MusicIndexerSites" in loadedValues) musicIndexerSiteIds else reloaded.musicIndexerSiteIds,
-        musicRssSiteIds = if ("MusicRssSites" in loadedValues) musicRssSiteIds else reloaded.musicRssSiteIds,
-        indexerSiteIds = if ("IndexerSites" in loadedValues) indexerSiteIds else reloaded.indexerSiteIds,
-        subscribeMode = if ("SUBSCRIBE_MODE" in loadedValues) subscribeMode else reloaded.subscribeMode,
-        subscribeRuleGroups = if ("SubscribeFilterRuleGroups" in loadedValues) subscribeRuleGroups else reloaded.subscribeRuleGroups,
-        bestVersionRuleGroups = if ("BestVersionFilterRuleGroups" in loadedValues) bestVersionRuleGroups else reloaded.bestVersionRuleGroups,
-        searchRuleGroups = if ("SearchFilterRuleGroups" in loadedValues) searchRuleGroups else reloaded.searchRuleGroups,
-        filterRuleGroups = if (ruleGroupsLoaded) filterRuleGroups else reloaded.filterRuleGroups,
-        ruleGroupsLoaded = ruleGroupsLoaded || reloaded.ruleGroupsLoaded,
-        loadedValues = reloaded.loadedValues + loadedValues,
-    )
+    fun mergeUnread(reloaded: SubscribeSearchSettingsDto): SubscribeSearchSettingsDto = when {
+        sessionOwner !== reloaded.sessionOwner -> reloaded
+        else -> copy(
+            rssSiteIds = if ("RssSites" in loadedValues) rssSiteIds else reloaded.rssSiteIds,
+            musicIndexerSiteIds = if ("MusicIndexerSites" in loadedValues) musicIndexerSiteIds else reloaded.musicIndexerSiteIds,
+            musicRssSiteIds = if ("MusicRssSites" in loadedValues) musicRssSiteIds else reloaded.musicRssSiteIds,
+            indexerSiteIds = if ("IndexerSites" in loadedValues) indexerSiteIds else reloaded.indexerSiteIds,
+            policy = policy.mergeUnread(reloaded.policy),
+            strategy = strategy ?: reloaded.strategy,
+            subscribeRuleGroups = if ("SubscribeFilterRuleGroups" in loadedValues) subscribeRuleGroups else reloaded.subscribeRuleGroups,
+            bestVersionRuleGroups = if ("BestVersionFilterRuleGroups" in loadedValues) bestVersionRuleGroups else reloaded.bestVersionRuleGroups,
+            searchRuleGroups = if ("SearchFilterRuleGroups" in loadedValues) searchRuleGroups else reloaded.searchRuleGroups,
+            filterRuleGroups = if (ruleGroupsLoaded) filterRuleGroups else reloaded.filterRuleGroups,
+            ruleGroupsLoaded = ruleGroupsLoaded || reloaded.ruleGroupsLoaded,
+            loadedValues = reloaded.loadedValues + loadedValues,
+        )
+    }
 }
 
 /** 逐字段保存回执，成功字段推进原值，失败字段继续保留待保存草稿。 */

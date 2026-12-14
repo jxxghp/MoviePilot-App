@@ -2188,6 +2188,11 @@ export class MoviePilotRepository {
   /** 当前用户权限解析状态；未完成服务端校验前不向 UI 授予受保护入口。 */
   permissionState: HarmonyPermissionState = newUnknownPermissionState();
 
+  /** 订阅设置读写使用同一登录代次，用户资料刷新无需销毁草稿。 */
+  settingsSessionGeneration(): number {
+    return this.nativePasskeySessionGeneration;
+  }
+
   /** 用既有认证代次标识对话归属，不包含令牌、实例地址或用户资料。 */
   agentConversationScopeID(): string {
     return `harmony-agent:${this.nativePasskeySessionGeneration}`;
@@ -9989,7 +9994,7 @@ export class MoviePilotRepository {
     return value.trim();
   }
 
-  /** 读取布尔型系统设置（如 `SUBSCRIBE_SEARCH` / `SEARCH_MULTIPLE_NAME` / `MEDIASERVER_SYNC`）。 */
+  /** 读取布尔型系统设置（如 `MEDIASERVER_SYNC`）。 */
   async fetchSystemSettingBool(key: string, fallback: boolean = false): Promise<boolean> {
     const value = await this.fetchSystemSettingValue(key);
     if (value === null) { return fallback; }
@@ -10133,6 +10138,29 @@ export class MoviePilotRepository {
   async saveSystemSettingNumberArray(key: string, ids: number[]): Promise<boolean> {
     const resp = await this.postJson(['system', 'setting', key], JSON.stringify(ids));
     return this.settingsWriteSucceeded(resp);
+  }
+
+  /** 只返回订阅与搜索页需要的环境设置，拒绝缺字段、错误类型和无效周期。 */
+  async fetchSubscriptionPolicy(): Promise<Record<string, Object>> {
+    const response = await this.get(['system', 'env']);
+    const env = this.requireSettingsObject(response, '读取订阅环境配置失败');
+    const result: Record<string, Object> = {};
+    for (const key of ['SUBSCRIBE_MODE', 'TORRENT_TAG']) {
+      const value = env[key];
+      if (typeof value !== 'string' || (key === 'SUBSCRIBE_MODE' && !value.trim())) { throw new Error('订阅配置格式无效'); }
+      result[key] = value;
+    }
+    for (const key of ['SUBSCRIBE_SEARCH', 'LOCAL_EXISTS_SEARCH', 'SEARCH_MULTIPLE_NAME', 'DOWNLOAD_SUBTITLE']) {
+      const value = env[key];
+      if (typeof value !== 'boolean') { throw new Error('订阅开关格式无效'); }
+      result[key] = value;
+    }
+    for (const key of ['SUBSCRIBE_RSS_INTERVAL', 'SUBSCRIBE_SEARCH_INTERVAL']) {
+      const value = env[key];
+      if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) { throw new Error('订阅周期格式无效'); }
+      result[key] = value;
+    }
+    return result;
   }
 
   /** 读取系统环境变量配置（`GET /api/v1/system/env`）。 */

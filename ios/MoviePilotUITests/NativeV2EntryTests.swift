@@ -4784,6 +4784,60 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(cleared["extension"] as? [String: Bool], ["keep": true])
   }
 
+  /// 管理页通过两个接口分别保存策略和环境值，重开后验证选项、搜索周期与开关。
+  func testNativeSubscriptionGlobalPolicy() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let entry = app.buttons["native-settings-subscribe-search"]
+    let save = app.buttons["native-settings-subscribe-save"]
+    let strategy = app.buttons["native-policy-strategy"]
+    let hours = app.buttons["native-policy-hours"]
+    tap(entry, app: app)
+    XCTAssertTrue(strategy.waitForExistence(timeout: 12))
+    XCTAssertFalse(save.isEnabled)
+    XCTAssertFalse(hours.exists)
+    tap(strategy, app: app)
+    XCTAssertTrue(app.buttons["单页"].waitForExistence(timeout: 6))
+    app.buttons["单页"].tap()
+    toggle("native-policy-timed", to: true, app: app)
+    tap(hours, app: app)
+    XCTAssertTrue(app.buttons["72 小时"].waitForExistence(timeout: 6))
+    app.buttons["72 小时"].tap()
+    toggle("native-policy-names", to: true, app: app)
+    toggle("native-policy-subtitle", to: false, app: app)
+    capture("订阅策略和搜索设置")
+    try await configure("a", mode: "settings-save-failed")
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["保存失败，修改已保留，请再次保存。"].waitForExistence(timeout: 10))
+    XCTAssertTrue(save.isEnabled)
+    try await configure("a", mode: "ready")
+    tap(save, app: app)
+    XCTAssertTrue(app.staticTexts["已保存订阅与搜索设置。"].waitForExistence(timeout: 10))
+    XCTAssertFalse(save.isEnabled)
+    app.navigationBars.buttons.firstMatch.tap()
+    tap(entry, app: app)
+    XCTAssertTrue(strategy.waitForExistence(timeout: 12))
+    reveal(strategy, app: app)
+    XCTAssertTrue(strategy.label.contains("单页"), strategy.label)
+    XCTAssertTrue(hours.label.contains("72 小时"), hours.label)
+    XCTAssertEqual(app.switches["native-policy-names"].value as? String, "1")
+    XCTAssertEqual(app.switches["native-policy-subtitle"].value as? String, "0")
+    XCTAssertFalse(save.isEnabled)
+    let snapshot = try await settingsWriteSnapshot()
+    XCTAssertEqual(snapshot.writes.compactMap { $0["key"] as? String }, ["SubscribeSearchStrategy"])
+    XCTAssertEqual(snapshot.values["SubscribeSearchStrategy"] as? String, "single_page")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/system/env"], 4)
+    for key in [
+      "SUBSCRIBE_SEARCH", "SUBSCRIBE_SEARCH_INTERVAL", "SEARCH_MULTIPLE_NAME", "DOWNLOAD_SUBTITLE",
+    ] {
+      XCTAssertEqual(counts["a"]?["ENV " + key], 1)
+    }
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 读取失败或损坏响应均不可保存默认值，重试成功后也只写用户明确修改的字段。
   func testNativeSettingsReadFailureNeverWritesDefaults() async throws {
     continueAfterFailure = false
