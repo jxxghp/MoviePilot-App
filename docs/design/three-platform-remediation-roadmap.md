@@ -18,8 +18,9 @@
 - 后端 v3 基线 27bf9133e 包含 [#7877](https://github.com/jxxghp/MoviePilot/pull/7877) 的 90adc57e。源码已宣告 history_versions=[2]，无版本头仍兼容旧协议。Web v3 基线 98f40193 已合入 [#1018](https://github.com/jxxghp/MoviePilot-Frontend/pull/1018)，[合并检查复用](https://github.com/jxxghp/MoviePilot-Frontend/actions/runs/49173184706)成功，跳过项未单独重跑。部署与真实服务验收另记。
 - C05 App 已合入 [#196](https://github.com/jxxghp/MoviePilot-App/pull/196)，Web 的 09f1f8d4 与本地 6208fb29 的四个文件内容相同。R09 重开慢任务的三端修改保留在独立分支，尚未交付。后续采用主题分支与 PR，保留工作区已有修改。
 - F01–F03 的三端方案已合入 v2。音乐规则 [d2194943](https://github.com/jxxghp/MoviePilot-App/actions/runs/49190358435)、快捷入口和搜索间隔 [cfc8acab](https://github.com/jxxghp/MoviePilot-App/actions/runs/49193057487)、电视剧集选项 [4026e873](https://github.com/jxxghp/MoviePilot-App/actions/runs/49195218883)、全局策略 [4430dd65](https://github.com/jxxghp/MoviePilot-App/actions/runs/49209910996) 各自合并后的四项 CI 均通过。后端新增订阅周期继承已合入 v3 的 3d295ae25。待用真实服务复核跨端默认值和单条覆盖。
-- F04 用户表单本地验证通过。Android 八个模块共 988 项测试，Swift 五组共 648 项，鸿蒙 1096 项主机测试和未签名 HAP 校验，工具测试 191 项。iOS 模拟器验证两次编辑保存和隐藏字段回读。新增、删除和设备验收仍需逐项核对。
-- R22 已将 dashboard、library、media、subscribe 纳入 Android 常规单测任务（089c0425）。iOS 目录用例已修复并通过（a07604b7）。设置和用户管理的保存转场仍有无效尺寸警告，继续定位。
+- F04 用户表单 [#216](https://github.com/jxxghp/MoviePilot-App/pull/216) 已合入 v2，[5a960f33 四项 CI](https://github.com/jxxghp/MoviePilot-App/actions/runs/49215840375) 均通过。常规 CI 跳过可选的 iOS 完整界面测试。Android 八个模块共 988 项测试，Swift 五组共 648 项，鸿蒙 1096 项主机测试和未签名 HAP 校验，工具测试 191 项。iOS 模拟器验证两次编辑保存和隐藏字段回读。新增、删除和设备验收仍需逐项核对。
+- F05 下载器配置已通过本地验证。Android 桥接和设置模块 741 项、Swift 650 项、鸿蒙 1101 项和未签名 HAP 校验、工具测试 191 项通过。iPhone 17 模拟器验证失败保留草稿、重试与重新进入后回读。未连接真实下载器，设备操作及后缀同步效果待核。下批 F06 单独核对下载任务编辑。
+- R22 已将 dashboard、library、media、subscribe 纳入 Android 常规单测任务（089c0425）。iOS 目录用例已修复并通过（a07604b7）。设置、用户管理和下载器编辑器仍有无效尺寸警告，继续定位。
 
 ### 既有交付与证据边界
 
@@ -58,7 +59,7 @@
 | 4 播放与文件增强 | R19 字幕字体管理 | B09 | 可支持平台有导入、排序、删除及回退，真实缺字 / 嵌入字体验收 | 待开始 |
 | 4 插件设备能力 | R20 分享、通知、选择与扫码 | C01、C02、C03、C04、C05 | 参数不静默忽略；完成 / 打开 / 取消准确；延时和相机真实可用或准确声明限制；依赖 R07 | 分享、通知、选择器和扫码已有实现，待系统交互及低版本验收 |
 | 4 插件音频能力 | R21 频谱、歌词、播控与媒体保存 | C06、C07、C08 | 区分接口和可用性；时间轴、系统动作、真实 MIME 与保存目标准确；依赖 R07 | 待开始 |
-| 5 持续门禁与收口 | R22 全量业务测试与最小 UI 回归 | E01、E02 | 已有测试进入门禁；最低跨端 UI 场景可执行；共享安全和合同门禁不漏跑 | 部分测试已纳入 CI，仍缺四个 Android 模块及跨端 UI 验收 |
+| 5 持续门禁与收口 | R22 全量业务测试与最小 UI 回归 | E01、E02 | 已有测试进入门禁；最低跨端 UI 场景可执行；共享安全和合同门禁不漏跑 | Android 常规构建已列入 15 个模块的单测任务，待跨端 UI 验收 |
 | 5 持续门禁与收口 | R23 能力说明与最终验收 | E04 | 清理历史架构误导，更新能力矩阵；汇总全部叶子与三端运行验证，无未处理审计项 | 路线图已复核，能力说明与最终验收待补 |
 
 39 组项均映射一次；第 7 节的格式、后台、投屏、自签名、大屏、旧系统等运行矩阵随相关叶子持续补证，最终在 R23 核查。

@@ -36,7 +36,7 @@ vm.runInNewContext(compile(fs.readFileSync(path.join(root,
 /** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
 function repository() {
   const exports = {}
-  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON } : module === './UserFormOptions' ? userOptions : {} })
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   const values = {
@@ -50,6 +50,7 @@ function repository() {
     SEARCH_MULTIPLE_NAME: false, SUBSCRIBE_RSS_INTERVAL: 17, SUBSCRIBE_SEARCH_INTERVAL: 72, TORRENT_TAG: 'TAG',
     LOCAL_EXISTS_SEARCH: true, DOWNLOAD_SUBTITLE: true }
   repo.nativePasskeySessionGeneration = 3
+  repo.isSuperuser = true
   const writes = []
   repo.get = async segments => segments[0] === 'rule'
     ? response({ rule_groups: [{ name: '4K' }, { name: 'HDR' }] })
@@ -361,8 +362,8 @@ test('默认规则读取失败不创建编辑器；成功规则的未知字段�
 
 test('数组配置写前读取失败或结构损坏时，新增、编辑、删除都不能发送覆盖请求', async () => {
   const { repo, writes } = repository()
-  const item = { name: 'synthetic', type: 'emby', host: '', username: '', password: '', apikey: '', playHost: '', enabled: true, isDefault: false, rawJson: '{}' }
-  const actions = [() => repo.saveDownloader(item, null), () => repo.saveDownloader(item, 'old'), () => repo.deleteDownloader('old'),
+  const item = { name: 'synthetic', type: 'qbittorrent', host: 'http://synthetic', username: '', password: '', apikey: '', playHost: '', enabled: true, isDefault: false, rawJson: '{}', downloader: { category: false, sequentail: false, forceResume: false, firstLastPiece: false, incompleteFilesExt: true, renamePartialFiles: true, mappings: [] } }
+  const actions = [() => repo.saveDownloader(item, null, repo.settingsSessionGeneration()), () => repo.saveDownloader(item, 'old', repo.settingsSessionGeneration()), () => repo.deleteDownloader('old', '{"name":"old"}', repo.settingsSessionGeneration()),
     () => repo.saveMediaServer(item, null), () => repo.saveMediaServer(item, 'old'), () => repo.deleteMediaServer('old'),
     () => repo.saveNotificationChannel('new', 'telegram', true, null), () => repo.deleteNotificationChannel('old')]
   for (const failure of [...failures, response({ value: [null] }), response({ value: {} })]) {
@@ -370,20 +371,20 @@ test('数组配置写前读取失败或结构损坏时，新增、编辑、删�
     for (const action of actions) await assert.rejects(action)
     assert.equal(writes.length, 0)
   }
-  repo.get = async () => response({ value: [{ name: 'existing', extra: { preserved: true } }] })
-  await repo.saveDownloader(item, null)
+  repo.get = async () => response({ value: [{ name: 'existing', type: 'qbittorrent', enabled: true, default: true, extra: { preserved: true }, config: { host: 'http://old' }, path_mapping: [] }] })
+  await repo.saveDownloader(item, null, repo.settingsSessionGeneration())
   assert.equal(writes[0].value.length, 2)
   assert.deepEqual(writes[0].value[0].extra, { preserved: true })
 })
 
 test('服务数组嵌套配置或已知字段类型损坏时，编辑与删除都不降格为空配置', async () => {
   const { repo, writes } = repository()
-  const item = { name: 'synthetic', type: 'emby', host: '', username: '', password: '', apikey: '', playHost: '', enabled: true, isDefault: false, rawJson: '{}' }
+  const item = { name: 'synthetic', type: 'qbittorrent', host: 'http://synthetic', username: '', password: '', apikey: '', playHost: '', enabled: true, isDefault: false, rawJson: '{}', downloader: { category: false, sequentail: false, forceResume: false, firstLastPiece: false, incompleteFilesExt: true, renamePartialFiles: true, mappings: [] } }
   for (const entry of [{ name: 'old', config: [] }, { name: 'old', config: 42 }, { name: 'old', enabled: 'false' },
     { name: 'old', default: 0 }, { name: 'old', config: { host: ['bad'] } }]) {
     repo.get = async () => response({ value: [entry] })
-    await assert.rejects(() => repo.saveDownloader(item, 'old'))
-    await assert.rejects(() => repo.deleteDownloader('old'))
+    await assert.rejects(() => repo.saveDownloader(item, 'old', repo.settingsSessionGeneration()))
+    await assert.rejects(() => repo.deleteDownloader('old', '{"name":"old"}', repo.settingsSessionGeneration()))
     await assert.rejects(() => repo.saveMediaServer(item, 'old'))
     assert.equal(writes.length, 0)
   }

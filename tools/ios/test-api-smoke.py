@@ -86,6 +86,7 @@ def main():
                              "testNativeSubscriptionSeriesRules",
                              "testNativeSubscriptionRulesHiddenForMembers",
                              "testNativeSubscriptionGlobalPolicy",
+                             "testNativeDownloaderOptionsRetryAndRoundTrip",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
                              "testNativeDashboardRefreshesBackgroundServicesOnReturn",

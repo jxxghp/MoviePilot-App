@@ -2787,6 +2787,7 @@ struct NativeDownloadersManagePage: View {
                     .contentShape(Rectangle())
                   }
                   .buttonStyle(.plain)
+                  .accessibilityIdentifier("native-downloader-row-\(idx)")
                   .contextMenu {
                     Button {
                       editingIndex = idx
@@ -2829,8 +2830,8 @@ struct NativeDownloadersManagePage: View {
       }
     }
     .sheet(isPresented: $showsCreateSheet) {
-      NativeDownloaderEditorSheet(initial: nil) { created in
-        Task { await saveAddingOrUpdating(created, replaceAt: nil) }
+      NativeDownloaderEditorSheet(session: session, initial: nil) { created in
+        await persist(original: nil, draft: created)
       }
     }
     .sheet(
@@ -2840,13 +2841,13 @@ struct NativeDownloadersManagePage: View {
     ) {
       if let idx = editingIndex, items.indices.contains(idx) {
         NativeDownloaderEditorSheet(
-          initial: items[idx],
+          session: session, initial: items[idx],
           onDelete: {
             editingIndex = nil
             pendingDeleteIndex = idx
           }
         ) { updated in
-          Task { await saveAddingOrUpdating(updated, replaceAt: idx) }
+          await persist(original: items[idx], draft: updated)
         }
       }
     }
@@ -2858,7 +2859,8 @@ struct NativeDownloadersManagePage: View {
     ) {
       Button("删除", role: .destructive) {
         if let idx = pendingDeleteIndex, items.indices.contains(idx) {
-          Task { await deleteAt(idx) }
+          let target = items[idx]
+          Task { _ = await persist(original: target, draft: nil) }
         }
       }
       Button("取消", role: .cancel) {}
@@ -2870,17 +2872,12 @@ struct NativeDownloadersManagePage: View {
 
   /// 完整读取成功前禁止全量写回，刷新失败时保留列表并提供重试。
   private func load() async {
-    guard !isLoading, !isSaving else { return }
+    guard !isLoading, !isSaving, editingIndex == nil, !showsCreateSheet else { return }
     isLoading = true
     hasLoaded = false
     defer { isLoading = false }
     do {
-      let ep = try APIEndpoint(path: ["system", "setting", "Downloaders"])
-      items =
-        try await session.request(
-          ep, as: NativeSettingValue<[NativeDownloaderConf]>.self,
-          requiring: .init(category: .admin)
-        ).value.value ?? []
+      items = try await readDownloaders()
       hasLoaded = true
       feedback = nil
     } catch {
@@ -2888,59 +2885,49 @@ struct NativeDownloadersManagePage: View {
     }
   }
 
-  /// 基于已加载的完整列表生成修改，保留其它服务配置。
-  private func saveAddingOrUpdating(_ item: NativeDownloaderConf, replaceAt index: Int?) async {
-    var next = items
-    if item.isDefault {
-      for i in next.indices { next[i].isDefault = false }
-    }
-    if let index, next.indices.contains(index) {
-      next[index] = item
-    } else {
-      next.append(item)
-    }
-    // 确保启用列表中至多且至少有一个默认下载器
-    if !next.contains(where: { $0.isDefault && $0.enabled }),
-      let firstEnabled = next.firstIndex(where: \.enabled)
-    {
-      next[firstEnabled].isDefault = true
-    }
-    await persist(
-      next, successMessage: index == nil ? "已新增下载器「\(item.name)」。" : "已保存下载器「\(item.name)」。")
+  /// 写前重读完整列表，拒绝身份重复或未知的响应。
+  private func readDownloaders() async throws -> [NativeDownloaderConf] {
+    let ep = try APIEndpoint(path: ["system", "setting", "Downloaders"])
+    let values =
+      try await session.request(
+        ep, as: NativeSettingValue<[NativeDownloaderConf]>.self,
+        requiring: .init(category: .admin)
+      ).value.value ?? []
+    guard NativeDownloaderConf.unique(values) else { throw NativeDownloaderConf.Failure.conflict }
+    return values
   }
 
-  /// 删除明确选中的已加载配置，未读取列表时不执行。
-  private func deleteAt(_ idx: Int) async {
-    guard hasLoaded, items.indices.contains(idx) else { return }
-    var next = items
-    let removed = next.remove(at: idx)
-    await persist(next, successMessage: "已删除下载器「\(removed.name)」。")
-  }
-
-  /// 仅在完整列表可用时串行提交全量配置，禁止读取失败后的新增覆盖服务端列表。
-  private func persist(_ next: [NativeDownloaderConf], successMessage: String) async {
-    guard hasLoaded, !isLoading, !isSaving else { return }
+  /// 仅在目标行与初始快照一致时保存，业务失败保留可重试草稿。
+  private func persist(original: NativeDownloaderConf?, draft: NativeDownloaderConf?) async -> Bool
+  {
+    guard hasLoaded, !isLoading, !isSaving else { return false }
     isSaving = true
     defer { isSaving = false }
     do {
+      let rows = try await readDownloaders()
+      let next = try NativeDownloaderConf.updating(rows, original: original, draft: draft)
       let body = try JSONEncoder().encode(next)
       let ep = try APIEndpoint(
         path: ["system", "setting", "Downloaders"], method: .post, body: body)
-      try await session.perform(ep, requiring: .init(category: .admin))
+      _ = try await session.request(ep, as: JSONValue.self, requiring: .init(category: .admin))
       items = next
       NativePageDataCache.shared.remove("settingsHub|overview.v2", session: session)
-      feedback = (false, successMessage)
+      feedback = (false, draft == nil ? "已删除下载器。" : "已保存下载器。")
+      return true
     } catch {
-      feedback = (true, "保存下载器配置失败。")
+      feedback = (true, "保存下载器失败，请检查名称或刷新后重试。")
+      return false
     }
   }
 }
 
+/// 下载器类型、连接、专属选项与双向路径映射共用同一份可重试草稿。
 @MainActor
 private struct NativeDownloaderEditorSheet: View {
+  let session: NativeSession
   let initial: NativeDownloaderConf?
   var onDelete: (() -> Void)? = nil
-  let onSave: (NativeDownloaderConf) -> Void
+  let onSave: (NativeDownloaderConf) async -> Bool
 
   @Environment(\.dismiss) private var dismiss
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -2955,13 +2942,24 @@ private struct NativeDownloaderEditorSheet: View {
   @State private var sequentail: Bool
   @State private var forceResume: Bool
   @State private var firstLastPiece: Bool
-  @State private var pathMappingText: String
+  @State private var apiKey: String
+  @State private var qbSuffix: Bool
+  @State private var trSuffix: Bool
+  @State private var mappings: [DownloaderMapping]
+  @State private var storages: [NativeStorageOption] = []
+  @State private var saving = false
+  @State private var failed = false
+  private var usingKey: Bool {
+    type == "qbittorrent" && !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
 
+  /// 依据已读取的原始配置初始化草稿，保留明确关闭的后缀开关。
   init(
-    initial: NativeDownloaderConf?,
+    session: NativeSession, initial: NativeDownloaderConf?,
     onDelete: (() -> Void)? = nil,
-    onSave: @escaping (NativeDownloaderConf) -> Void
+    onSave: @escaping (NativeDownloaderConf) async -> Bool
   ) {
+    self.session = session
     self.initial = initial
     self.onDelete = onDelete
     self.onSave = onSave
@@ -2976,9 +2974,10 @@ private struct NativeDownloaderEditorSheet: View {
     _sequentail = State(initialValue: initial?.configBool("sequentail") ?? false)
     _forceResume = State(initialValue: initial?.configBool("force_resume") ?? false)
     _firstLastPiece = State(initialValue: initial?.configBool("first_last_piece") ?? false)
-    _pathMappingText = State(
-      initialValue: (initial?.pathMapping ?? []).map { $0.joined(separator: ":") }.joined(
-        separator: "\n"))
+    _apiKey = State(initialValue: initial?.configString("apikey") ?? "")
+    _qbSuffix = State(initialValue: initial?.configBool("incomplete_files_ext") ?? true)
+    _trSuffix = State(initialValue: initial?.configBool("rename_partial_files") ?? true)
+    _mappings = State(initialValue: initial?.mappings ?? [])
   }
 
   private static let downloaderChoices: [NativeBrandChoiceItem] = [
@@ -3015,6 +3014,8 @@ private struct NativeDownloaderEditorSheet: View {
                   .padding(.horizontal, 16).padding(.vertical, 12)
                 CinematicFormDivider()
                 Toggle("设为默认下载器", isOn: $isDefault)
+                  .disabled(!enabled)
+                  .onChange(of: enabled) { if !$0 { isDefault = false } }
                   .font(.body).tint(appearance.accentColor)
                   .padding(.horizontal, 16).padding(.vertical, 12)
               }
@@ -3024,14 +3025,24 @@ private struct NativeDownloaderEditorSheet: View {
               VStack(spacing: 0) {
                 rowField("服务地址", placeholder: "http://192.168.1.2:8080", text: $host)
                 CinematicFormDivider()
-                rowField("用户名", placeholder: "可选", text: $username)
+                if type == "qbittorrent" {
+                  HStack(spacing: 12) {
+                    Text("API Key").font(.subheadline)
+                    SecureField("可选", text: $apiKey).font(.subheadline).multilineTextAlignment(
+                      .trailing
+                    )
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                  }.padding(.horizontal, 15).padding(.vertical, 11)
+                  CinematicFormDivider()
+                }
+                rowField("用户名", placeholder: "可选", text: $username).disabled(usingKey)
                 CinematicFormDivider()
                 HStack(spacing: 12) {
                   Text("密码").font(.subheadline).frame(width: 82, alignment: .leading)
                   SecureField("可选", text: $password)
                     .font(.subheadline).multilineTextAlignment(.trailing)
                 }
-                .padding(.horizontal, 15).padding(.vertical, 11)
+                .padding(.horizontal, 15).padding(.vertical, 11).disabled(usingKey)
               }
             }
 
@@ -3043,20 +3054,33 @@ private struct NativeDownloaderEditorSheet: View {
                     .padding(.horizontal, 15).padding(.vertical, 10)
                   CinematicFormDivider()
                   Toggle("顺序下载", isOn: $sequentail)
+                    .accessibilityIdentifier("native-downloader-sequentail")
                     .font(.subheadline).tint(appearance.accentColor)
                     .padding(.horizontal, 15).padding(.vertical, 10)
                   CinematicFormDivider()
-                  Toggle("强制继续", isOn: $forceResume)
+                  Toggle("强制启动", isOn: $forceResume)
                     .font(.subheadline).tint(appearance.accentColor)
                     .padding(.horizontal, 15).padding(.vertical, 10)
                   CinematicFormDivider()
-                  Toggle("优先首尾文件块", isOn: $firstLastPiece)
+                  Toggle("优先首尾分块", isOn: $firstLastPiece)
                     .font(.subheadline).tint(appearance.accentColor)
                     .padding(.horizontal, 15).padding(.vertical, 10)
                 }
               }
             }
 
+            if type == "qbittorrent" || type == "transmission" {
+              CinematicPanel(padding: 14) {
+                Toggle(isOn: type == "qbittorrent" ? $qbSuffix : $trSuffix) {
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text(type == "qbittorrent" ? "未完成文件添加 .!qB" : "未完成文件添加 .part").font(
+                      .subheadline)
+                    Text("同步到下载器全局设置").font(.caption).foregroundStyle(.secondary)
+                  }
+                }.tint(appearance.accentColor).accessibilityIdentifier("native-downloader-suffix")
+              }
+            }
+            mappingSection
             if let onDelete {
               CinematicPanel(padding: 0) {
                 Button(role: .destructive) {
@@ -3072,48 +3096,121 @@ private struct NativeDownloaderEditorSheet: View {
             }
           }
           .padding(.horizontal, CinematicStyle.margin).padding(.vertical, 14)
+          .disabled(saving)
         }
+        .accessibilityIdentifier("native-downloader-editor-scroll")
+        .scrollDismissesKeyboard(.immediately)
+      }
+      .interactiveDismissDisabled(saving)
+      .task { await loadStorageOptions() }
+      .alert("保存失败，请检查名称或刷新后重试", isPresented: $failed) {
+        Button("好", role: .cancel) {}
       }
       .navigationTitle(initial == nil ? "新增下载器" : "编辑下载器")
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("取消") { dismiss() }
+          Button("取消") { dismiss() }.disabled(saving)
             .tint(.primary)
         }
         ToolbarItem(placement: .topBarTrailing) {
-          Button("保存") {
-            var config = initial?.config ?? [:]
-            config["host"] = .string(host.trimmingCharacters(in: .whitespacesAndNewlines))
-            config["username"] = .string(username.trimmingCharacters(in: .whitespacesAndNewlines))
-            config["password"] = .string(password)
-            if type == "qbittorrent" {
-              config["category"] = .bool(category)
-              config["sequentail"] = .bool(sequentail)
-              config["force_resume"] = .bool(forceResume)
-              config["first_last_piece"] = .bool(firstLastPiece)
-            }
-            let updated = NativeDownloaderConf(
-              name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-              type: type,
-              isDefault: isDefault,
-              enabled: enabled,
-              config: config,
-              pathMapping: initial?.pathMapping
-            )
-            onSave(updated)
-            dismiss()
-          }
-          .fontWeight(.semibold)
-          .tint(.primary)
-          .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+          Button("保存") { Task { await save() } }
+            .accessibilityIdentifier("native-downloader-save")
+            .fontWeight(.semibold).tint(.primary)
+            .disabled(
+              saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !mappings.allSatisfy(\.valid))
         }
       }
     }
     .nativeGlassSheet()
   }
 
+  /// 保留旧类型和未知实例的前缀，只有显式选择时切换实例。
+  private var mappingSection: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("路径映射").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 6)
+      ForEach(mappings.indices, id: \.self) { index in
+        mappingPanel(index)
+      }
+      Button("添加路径映射") { mappings.append(DownloaderMapping()) }.padding(.horizontal, 8)
+    }
+  }
+
+  /// 路径主体与实例引用分开编辑，允许本地和下载器使用盘符绝对路径。
+  private func mappingPanel(_ index: Int) -> some View {
+    let row = mappings[index]
+    let selected = NativeStorageOption.resolve(row.reference, in: storages)
+    return CinematicPanel(padding: 0) {
+      VStack(spacing: 0) {
+        Menu {
+          ForEach(storages) { storage in
+            Button(storage.title) {
+              mappings[index].prefix = storage.value == "local" ? "" : storage.value + ":"
+            }
+          }
+        } label: {
+          HStack {
+            Text("存储")
+            Spacer()
+            Text(storages.first(where: { $0.value == selected })?.title ?? selected)
+            Image(systemName: "chevron.up.chevron.down")
+          }.font(.subheadline).padding(14)
+        }.accessibilityIdentifier("native-downloader-storage-\(index)")
+        CinematicFormDivider()
+        rowField("存储路径", placeholder: "绝对路径", text: $mappings[index].path)
+        CinematicFormDivider()
+        rowField("下载器路径", placeholder: "绝对路径", text: $mappings[index].destination)
+        if !row.valid { Text("请填写两侧绝对路径").font(.caption).foregroundStyle(.secondary) }
+        Button("移除映射", role: .destructive) { mappings.remove(at: index) }.padding(10)
+      }
+    }
+  }
+
+  /// 优先展示已配置实例，目录补足未配置类型，加载失败保留原路径。
+  private func loadStorageOptions() async {
+    var options: [NativeStorageOption] = []
+    if let ep = try? APIEndpoint(path: ["storage", "options"]),
+      let values = try? await session.request(ep, as: [NativeStorageOption].self).value
+    {
+      options = values
+    }
+    let catalog = await NativeStorageManageAPI.fetchCatalog(session: session)
+    for item in catalog where !options.contains(where: { $0.type == item.type }) {
+      options.append(NativeStorageOption(value: item.type, title: item.displayName))
+    }
+    if !Task.isCancelled { storages = options }
+  }
+
+  /// 构建类型专属字段，保存未确认时不退出编辑器。
+  private func save() async {
+    guard !saving else { return }
+    saving = true
+    defer { saving = false }
+    let fields: [String: JSONValue] = [
+      "host": .string(host.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "username": .string(username.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "password": .string(password),
+      "apikey": .string(apiKey.trimmingCharacters(in: .whitespacesAndNewlines)),
+      "category": .bool(category), "sequentail": .bool(sequentail),
+      "force_resume": .bool(forceResume),
+      "first_last_piece": .bool(firstLastPiece), "incomplete_files_ext": .bool(qbSuffix),
+      "rename_partial_files": .bool(trSuffix),
+    ]
+    guard
+      let updated = try? NativeDownloaderConf(
+        original: initial, name: name, type: type, enabled: enabled,
+        isDefault: isDefault, fields: fields, mappings: mappings), await onSave(updated)
+    else {
+      failed = true
+      return
+    }
+    dismiss()
+  }
+
+  /// 行内文本输入与其他设置页统一右对齐。
   private func rowField(_ label: String, placeholder: String, text: Binding<String>) -> some View {
     HStack(spacing: 12) {
       Text(label).font(.subheadline).frame(width: 82, alignment: .leading)
@@ -4593,58 +4690,7 @@ private struct NativeBindingCodeData: Decodable, Sendable {
   }
 }
 
-private struct NativeDownloaderConf: Codable, Sendable {
-  var name: String
-  var type: String
-  var isDefault: Bool
-  var enabled: Bool
-  var config: [String: JSONValue]
-  var pathMapping: [[String]]?
-
-  var hostSummary: String {
-    let h = configString("host")
-    return h.isEmpty ? "未配置地址" : h
-  }
-
-  func configString(_ key: String) -> String {
-    if case .string(let s) = config[key] { return s }
-    return ""
-  }
-
-  func configBool(_ key: String) -> Bool {
-    if case .bool(let b) = config[key] { return b }
-    return false
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case name, type, enabled, config
-    case isDefault = "default"
-    case pathMapping = "path_mapping"
-  }
-
-  init(
-    name: String, type: String, isDefault: Bool, enabled: Bool, config: [String: JSONValue],
-    pathMapping: [[String]]?
-  ) {
-    self.name = name
-    self.type = type
-    self.isDefault = isDefault
-    self.enabled = enabled
-    self.config = config
-    self.pathMapping = pathMapping
-  }
-
-  init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    name = (try? c.decode(String.self, forKey: .name)) ?? ""
-    type = (try? c.decode(String.self, forKey: .type)) ?? "qbittorrent"
-    isDefault = (try? c.decode(Bool.self, forKey: .isDefault)) ?? false
-    enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? true
-    config = (try? c.decode([String: JSONValue].self, forKey: .config)) ?? [:]
-    pathMapping = try? c.decode([[String]].self, forKey: .pathMapping)
-  }
-}
-
+/// 媒体服务器列表及编辑器共用的配置快照。
 private struct NativeMediaServerConf: Codable, Sendable {
   var name: String
   var type: String

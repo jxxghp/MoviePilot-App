@@ -1102,7 +1102,61 @@ export interface MpMusicArtistDetail {
   albums: MpMusicAlbum[];
 }
 
+/** 路径主体与原始实例前缀分离，编辑本地盘符时不把盘符解析为远端实例。 */
+export interface MpDownloaderMapping {
+  prefix: string;
+  path: string;
+  destination: string;
+}
+
+/** 新增和编辑共用的类型专属开关。 */
+export interface MpDownloaderOptions {
+  category: boolean;
+  sequentail: boolean;
+  forceResume: boolean;
+  firstLastPiece: boolean;
+  incompleteFilesExt: boolean;
+  renamePartialFiles: boolean;
+  mappings: MpDownloaderMapping[];
+}
+
+/** 本地允许 Windows 绝对路径，远端必须为 POSIX 绝对路径。 */
+export function validDownloaderMapping(row: MpDownloaderMapping): boolean {
+  const drive = /^[A-Za-z]:[\\/]/;
+  return (row.path.startsWith('/') || ((row.prefix === '' || row.prefix === 'local:') && drive.test(row.path))) &&
+    (row.destination.startsWith('/') || drive.test(row.destination));
+}
+
+/** 从完整快照解码开关和映射，拒绝丢失损坏行后以缩短列表覆盖原值。 */
+export function downloaderOptions(row: Record<string, Object>): MpDownloaderOptions {
+  const cfg = asRec(row['config']);
+  if (cfg) {
+    for (const key of ['category', 'sequentail', 'force_resume', 'first_last_piece', 'incomplete_files_ext', 'rename_partial_files']) {
+      if (cfg[key] !== undefined && typeof cfg[key] !== 'boolean') { throw new Error('下载选项格式无效'); }
+    }
+  }
+  const paths = row['path_mapping'];
+  if (paths !== undefined && paths !== null && !Array.isArray(paths)) { throw new Error('路径映射格式无效'); }
+  const mappings: MpDownloaderMapping[] = [];
+  for (const raw of asArr(paths)) {
+    const pair = asArr(raw);
+    if (pair.length !== 2 || typeof pair[0] !== 'string' || typeof pair[1] !== 'string') { throw new Error('路径映射行无效'); }
+    const source = pair[0] as string;
+    const match = /^[A-Za-z0-9][A-Za-z0-9_.-]*:/.exec(source);
+    const prefix = match && !/^[A-Za-z]:/.test(source) ? match[0] : '';
+    mappings.push({ prefix: prefix, path: source.slice(prefix.length), destination: pair[1] as string });
+  }
+  return {
+    category: boolVal(cfg, 'category'), sequentail: boolVal(cfg, 'sequentail'),
+    forceResume: boolVal(cfg, 'force_resume'), firstLastPiece: boolVal(cfg, 'first_last_piece'),
+    incompleteFilesExt: boolVal(cfg, 'incomplete_files_ext', true), renamePartialFiles: boolVal(cfg, 'rename_partial_files', true),
+    mappings: mappings
+  };
+}
+
+/** 服务摘要与只读快照，下载器额外保留编辑所需选项。 */
 export interface MpServiceConfig {
+  downloader?: MpDownloaderOptions;
   name: string;
   type: string;
   host: string;
@@ -9154,73 +9208,111 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 目录写回使用原生大整数 JSON，其他既有设置保持原序列化契约。 */
+  /** 目录和下载器写回使用原生大整数 JSON，其他既有设置保持原序列化契约。 */
   private async saveRawSettingArray(key: string, items: Record<string, Object>[], preserveIntegers: boolean = false): Promise<boolean> {
     const payload = preserveIntegers ? StorageJSON.stringify(items) : JSON.stringify(items);
     const resp = await this.postJson(['system', 'setting', key], payload);
     return this.settingsWriteSucceeded(resp);
   }
 
+  /** 严格解析列表后才允许编辑，身份不能重复或缺失。 */
   async fetchDownloaders(): Promise<MpServiceConfig[]> {
-    const raw = await this.fetchRawSettingArray('Downloaders');
+    const owner = this.settingsSessionGeneration();
+    const raw = await this.fetchRawSettingArray('Downloaders', true);
+    if (owner !== this.settingsSessionGeneration()) { throw new Error('登录已切换'); }
+    const names = new Set<string>();
     return raw.map((r: Record<string, Object>): MpServiceConfig => {
       const cfg = asRec(r['config']);
+      const name = strVal(r, 'name');
+      const type = strVal(r, 'type');
+      if (!name.trim() || !type.trim() || names.has(name.trim())) { throw new Error('下载器名称或类型冲突'); }
+      names.add(name.trim());
       return {
-        name: strVal(r, 'name'),
-        type: strVal(r, 'type', 'qbittorrent'),
-        host: strVal(cfg, 'host'),
-        username: strVal(cfg, 'username'),
-        password: strVal(cfg, 'password'),
-        apikey: '',
-        playHost: '',
-        enabled: boolVal(r, 'enabled', true),
-        isDefault: boolVal(r, 'default', false),
-        rawJson: JSON.stringify(r)
+        name: name, type: type, host: strVal(cfg, 'host'), username: strVal(cfg, 'username'), password: strVal(cfg, 'password'),
+        apikey: strVal(cfg, 'apikey'), playHost: '', enabled: boolVal(r, 'enabled'), isDefault: boolVal(r, 'default'),
+        rawJson: StorageJSON.stringify(r), downloader: downloaderOptions(r)
       };
     });
   }
 
-  /** 写前必须成功读取完整下载器列表，失败不得以新条目覆盖原有配置。 */
-  async saveDownloader(item: MpServiceConfig, originalName: string | null): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('Downloaders');
-    let obj: Record<string, Object> = {};
-    if (item.rawJson.length > 2) {
-      const p = asRec(parseJsonSafe(item.rawJson));
-      if (p) { obj = p; }
+  /** 重建完整目标行，禁止解析失败时用空对象覆盖扩展字段。 */
+  private downloaderSnapshot(row: MpServiceConfig): Record<string, Object> {
+    const obj = asRec(parseStorageJson(row.rawJson));
+    if (!obj) { throw new Error('下载器快照损坏'); }
+    return obj;
+  }
+
+  /** 写前检查登录和功能开关，失效草稿也不能向新实例发起读取。 */
+  private canWriteDownloader(owner: number): boolean {
+    return owner === this.settingsSessionGeneration() && this.isSuperuser && MoviePilotRepository.isResourceSearchEnabled();
+  }
+
+  /** 新增与编辑统一写入，目标消失或被修改时禁止降格为新增。 */
+  async saveDownloader(item: MpServiceConfig, originalName: string | null, owner: number): Promise<boolean> {
+    if (!this.canWriteDownloader(owner)) { return false; }
+    const list = await this.fetchDownloaders();
+    if (owner !== this.settingsSessionGeneration() || !item.name.trim() || !item.host.trim() || !item.type.trim()) { return false; }
+    const index = list.findIndex((row: MpServiceConfig) => row.name === originalName);
+    if (originalName !== null && (index < 0 || item.rawJson !== list[index].rawJson)) { return false; }
+    if (list.some((row: MpServiceConfig, i: number) => i !== index && row.name.trim() === item.name.trim())) { return false; }
+    const options = item.downloader;
+    if (!options || !options.mappings.every((row: MpDownloaderMapping) => validDownloaderMapping(row))) { return false; }
+    const obj: Record<string, Object> = index < 0 ? {} : this.downloaderSnapshot(list[index]);
+    const source: Record<string, Object> = asRec(obj['config']) ?? {};
+    const cfg: Record<string, Object> = {};
+    const previous = strVal(obj, 'type');
+    const removed: string[] = previous === 'qbittorrent'
+      ? ['apikey', 'category', 'sequentail', 'force_resume', 'first_last_piece', 'incomplete_files_ext']
+      : previous === 'transmission' ? ['rename_partial_files'] : [];
+    for (const key of Object.keys(source)) {
+      if (previous === item.type || !removed.includes(key)) { cfg[key] = source[key]; }
     }
-    const cfg = asRec(obj['config']) ?? {};
+    if (item.type === 'qbittorrent') {
+      cfg['apikey'] = item.apikey.trim();
+      cfg['category'] = options.category;
+      cfg['sequentail'] = options.sequentail;
+      cfg['force_resume'] = options.forceResume;
+      cfg['first_last_piece'] = options.firstLastPiece;
+      cfg['incomplete_files_ext'] = options.incompleteFilesExt;
+    } else if (item.type === 'transmission') { cfg['rename_partial_files'] = options.renamePartialFiles; }
     cfg['host'] = item.host.trim();
     cfg['username'] = item.username.trim();
     cfg['password'] = item.password;
     obj['name'] = item.name.trim();
     obj['type'] = item.type;
     obj['enabled'] = item.enabled;
-    obj['default'] = item.isDefault;
+    obj['default'] = item.enabled && item.isDefault;
     obj['config'] = cfg;
+    obj['path_mapping'] = options.mappings.map((row: MpDownloaderMapping): string[] => [row.prefix + row.path, row.destination]);
+    const next = list.map((row: MpServiceConfig): Record<string, Object> => this.downloaderSnapshot(row));
+    if (index < 0) { next.push(obj); } else { next[index] = obj; }
+    return this.writeDownloaders(next, item.enabled && item.isDefault ? next.indexOf(obj) : -1, owner);
+  }
 
-    const next: Record<string, Object>[] = [];
-    let replaced = false;
-    for (let i = 0; i < list.length; i++) {
-      const cur = list[i];
-      if (item.isDefault) { cur['default'] = false; }
-      if (originalName !== null && strVal(cur, 'name') === originalName) {
-        next.push(obj);
-        replaced = true;
-      } else {
-        next.push(cur);
-      }
+  /** 删除只针对用户看到的原记录，其他实例即使有新变更也完整保留。 */
+  async deleteDownloader(name: string, original: string, owner: number): Promise<boolean> {
+    if (!this.canWriteDownloader(owner)) { return false; }
+    const list = await this.fetchDownloaders();
+    const index = list.findIndex((row: MpServiceConfig) => row.name === name && row.rawJson === original);
+    if (index < 0) { return false; }
+    list.splice(index, 1);
+    return this.writeDownloaders(list.map((row: MpServiceConfig): Record<string, Object> => this.downloaderSnapshot(row)), -1, owner);
+  }
+
+  /** 从启用实例选出唯一默认项，提交前和返回后都核实登录归属。 */
+  private async writeDownloaders(rows: Record<string, Object>[], selected: number, owner: number): Promise<boolean> {
+    if (!this.canWriteDownloader(owner)) { return false; }
+    let index = selected;
+    if (index < 0) { index = rows.findIndex((row: Record<string, Object>) => boolVal(row, 'enabled') && boolVal(row, 'default')); }
+    if (index < 0) { index = rows.findIndex((row: Record<string, Object>) => boolVal(row, 'enabled')); }
+    for (let i = 0; i < rows.length; i++) {
+      if (boolVal(rows[i], 'default') !== (i === index)) { rows[i]['default'] = i === index; }
     }
-    if (!replaced) { next.push(obj); }
-    return this.saveRawSettingArray('Downloaders', next);
+    const saved = await this.saveRawSettingArray('Downloaders', rows, true);
+    return saved && owner === this.settingsSessionGeneration();
   }
 
-  /** 严格读取后仅移除目标下载器，未知列表不执行整数组覆盖。 */
-  async deleteDownloader(name: string): Promise<boolean> {
-    const list = await this.fetchRawSettingArray('Downloaders');
-    const next = list.filter((r: Record<string, Object>) => strVal(r, 'name') !== name);
-    return this.saveRawSettingArray('Downloaders', next);
-  }
-
+  /** 读取媒体服务器摘要和原始配置。 */
   async fetchMediaServers(): Promise<MpServiceConfig[]> {
     const raw = await this.fetchRawSettingArray('MediaServers');
     return raw.map((r: Record<string, Object>): MpServiceConfig => {

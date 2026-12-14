@@ -103,6 +103,8 @@ import com.moviepilot.rustbridge.DanmakuConfigDto
 import com.moviepilot.rustbridge.DirectoryConfigDto
 import com.moviepilot.rustbridge.MediaServerAccountBindingDto
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.DownloaderSettings
+import com.moviepilot.rustbridge.DownloaderMapping
 import com.moviepilot.rustbridge.ServiceConfigDto
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SiteItemDto
@@ -1129,29 +1131,46 @@ fun DownloadersSettingsScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
-    var list by remember { mutableStateOf<List<ServiceConfigDto>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var editingItem by remember { mutableStateOf<ServiceConfigDto?>(null) }
-    var isCreateMode by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<ServiceConfigDto?>(null) }
+    val owner by repository.globalSearchSession.collectAsState()
+    var list by remember(owner) { mutableStateOf<List<DownloaderSettings>>(emptyList()) }
+    var storages by remember(owner) { mutableStateOf<List<StorageConfigDto>>(emptyList()) }
+    var isLoading by remember(owner) { mutableStateOf(true) }
+    var failed by remember(owner) { mutableStateOf(false) }
+    var editingItem by remember(owner) { mutableStateOf<DownloaderSettings?>(null) }
+    var confirmDelete by remember(owner) { mutableStateOf<DownloaderSettings?>(null) }
+    var saving by remember(owner) { mutableStateOf(false) }
+    var feedback by remember(owner) { mutableStateOf("") }
 
+    /** 加载失败时只提供重试，防止用户把未知列表当作新配置。 */
     suspend fun reload() {
-        list = repository.fetchDownloaders()
+        isLoading = true
+        val result = repository.fetchDownloaderSettings(owner)
+        if (!repository.isGlobalSearchSessionCurrent(owner)) return
+        failed = result.isFailure
+        list = result.getOrNull().orEmpty()
         isLoading = false
     }
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(owner) { reload() }
+    LaunchedEffect(owner, editingItem) {
+        if (editingItem == null) return@LaunchedEffect
+        val instances = repository.fetchStorages()
+        val types = repository.fetchStorageCatalog().filter { item -> instances.none { it.type == item.type } }
+        if (repository.isGlobalSearchSessionCurrent(owner)) {
+            storages = (instances + types.map { StorageConfigDto(it.displayName, it.type) }).distinctBy { it.reference }
+        }
+    }
 
     ExpressiveTintedScaffold(
         title = "下载器",
         subtitle = if (isLoading && list.isEmpty()) "qBittorrent · Transmission · rTorrent" else "已配置 ${list.size} 个下载客户端",
         onBack = onBack,
         actions = {
-            ExpressiveHeaderActionButton(
+            if (!failed && !isLoading && !saving) ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.Add,
                 contentDescription = "添加下载器",
                 onClick = {
-                    isCreateMode = true
-                    editingItem = ServiceConfigDto(name = "", type = "qbittorrent", enabled = true, isDefault = list.isEmpty())
+                    feedback = ""
+                    editingItem = DownloaderSettings.create(list.isEmpty())
                 },
             )
         },
@@ -1178,7 +1197,9 @@ fun DownloadersSettingsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (list.isEmpty()) {
+                if (failed) {
+                    item { TextButton(onClick = { scope.launch { reload() } }) { Text("读取下载器失败，点击重试") } }
+                } else if (list.isEmpty()) {
                     item(key = "dl_empty") {
                         CinematicPanel(padding = 20.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1188,12 +1209,13 @@ fun DownloadersSettingsScreen(
                         }
                     }
                 }
-                items(list, key = { it.name }) { dl ->
+                items(list, key = { it.service.name }) { row ->
+                    val dl = row.service
                     CinematicPanel(
                         padding = 16.dp,
                         modifier = Modifier.clickable {
-                            isCreateMode = false
-                            editingItem = dl
+                            feedback = ""
+                            editingItem = row
                         },
                     ) {
                         Row(
@@ -1229,7 +1251,12 @@ fun DownloadersSettingsScreen(
         }
     }
 
-    editingItem?.let { current ->
+    editingItem?.let { row ->
+        val current = row.service
+        val isCreateMode = current.name.isEmpty()
+        var apiKey by remember(row) { mutableStateOf(current.apikey) }
+        var switches by remember(row) { mutableStateOf(row.switches) }
+        var mappings by remember(row) { mutableStateOf(row.mappings) }
         var name by remember(current, isCreateMode) { mutableStateOf(current.name) }
         var type by remember(current, isCreateMode) { mutableStateOf(current.type.ifBlank { "qbittorrent" }) }
         var host by remember(current, isCreateMode) { mutableStateOf(current.host) }
@@ -1237,7 +1264,8 @@ fun DownloadersSettingsScreen(
         var password by remember(current, isCreateMode) { mutableStateOf(current.password) }
         var enabled by remember(current, isCreateMode) { mutableStateOf(current.enabled) }
         var isDefault by remember(current, isCreateMode) { mutableStateOf(current.isDefault) }
-        var saving by remember { mutableStateOf(false) }
+        val duplicate = list.any { it !== row && it.service.name.trim() == name.trim() }
+        val apiKeyActive = type == "qbittorrent" && apiKey.isNotBlank()
         val downloaderTypes = remember {
             listOf(
                 "qbittorrent" to "qBittorrent",
@@ -1246,7 +1274,7 @@ fun DownloadersSettingsScreen(
             )
         }
 
-        NativeGlassSheet(onDismissRequest = { editingItem = null }) {
+        NativeGlassSheet(onDismissRequest = { if (!saving) editingItem = null }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1263,28 +1291,45 @@ fun DownloadersSettingsScreen(
                             leadingContent = {
                                 NativeEntityLogo(kind = "downloader", value = k, size = 18.dp, cornerRadius = 5.dp)
                             },
-                            onClick = { type = k },
+                            onClick = { if (!saving) type = k },
                         )
                     }
                 }
                 NativeFormSection(title = "连接参数") {
-                    NativeFormInputRow(label = "名称", value = name, onValueChange = { name = it }, placeholder = "例如：qBittorrent")
+                    NativeFormInputRow(label = "名称", value = name, onValueChange = { name = it }, placeholder = "例如：qBittorrent", enabled = !saving, errorText = if (duplicate) "名称已存在" else null)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "服务地址", value = host, onValueChange = { host = it }, placeholder = "http://127.0.0.1:8080", monospace = true)
+                    NativeFormInputRow(label = "服务地址", value = host, onValueChange = { host = it }, placeholder = "http://127.0.0.1:8080", monospace = true, enabled = !saving)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "用户名", value = username, onValueChange = { username = it }, placeholder = "输入用户名")
+                    if (type == "qbittorrent") {
+                        NativeFormInputRow("API Key", apiKey, { apiKey = it }, placeholder = "可选", isPassword = true, enabled = !saving)
+                        NativeFormDivider()
+                    }
+                    NativeFormInputRow(label = "用户名", value = username, onValueChange = { username = it }, placeholder = "输入用户名", enabled = !saving && !apiKeyActive)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "密码", value = password, onValueChange = { password = it }, placeholder = "输入密码", isPassword = true)
+                    NativeFormInputRow(label = "密码", value = password, onValueChange = { password = it }, placeholder = "输入密码", isPassword = true, enabled = !saving && !apiKeyActive)
                 }
                 NativeFormSection {
-                    NativeFormToggleRow(label = "启用此下载器", checked = enabled, onCheckedChange = { enabled = it })
+                    NativeFormToggleRow(label = "启用此下载器", checked = enabled, onCheckedChange = { enabled = it; if (!it) isDefault = false }, enabled = !saving)
                     NativeFormDivider()
-                    NativeFormToggleRow(label = "设为默认下载器", checked = isDefault, onCheckedChange = { isDefault = it })
+                    NativeFormToggleRow(label = "设为默认下载器", checked = isDefault, onCheckedChange = { isDefault = it }, enabled = enabled && !saving)
                 }
+                val options = DownloaderSettings.options(type)
+                if (options.isNotEmpty()) {
+                    NativeFormSection(title = "下载选项") {
+                        options.entries.forEachIndexed { index, (key, label) ->
+                            if (index > 0) NativeFormDivider()
+                            NativeFormToggleRow(label, switches.getValue(key), { switches = switches + (key to it) },
+                                enabled = !saving, subtitle = if (key == "incomplete_files_ext" || key == "rename_partial_files")
+                                    "同步到下载器全局设置" else null)
+                        }
+                    }
+                }
+                DownloaderMappings(mappings, storages, !saving) { mappings = it }
+                if (feedback.isNotBlank()) Text(feedback, color = colors.danger)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (!isCreateMode) {
                         Button(
-                            onClick = { confirmDelete = current },
+                            onClick = { confirmDelete = row }, enabled = !saving,
                             colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.18f), contentColor = colors.danger),
                             shape = CircleShape,
                             modifier = Modifier.height(48.dp),
@@ -1295,18 +1340,21 @@ fun DownloadersSettingsScreen(
                         }
                     }
                     Button(
-                        enabled = !saving && name.isNotBlank() && host.isNotBlank(),
+                        enabled = !saving && !duplicate && name.isNotBlank() && host.isNotBlank() && mappings.all { it.valid },
                         onClick = {
                             saving = true
                             scope.launch {
-                                val ok = repository.saveDownloader(
-                                    item = current.copy(name = name, type = type, host = host, username = username, password = password, enabled = enabled, isDefault = isDefault),
-                                    originalName = if (isCreateMode) null else current.name,
-                                )
+                                val ok = repository.updateDownloader(owner, row, current.copy(name = name, type = type, host = host,
+                                    username = username, password = password, apikey = apiKey, enabled = enabled, isDefault = isDefault), switches, mappings)
+                                if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
                                 saving = false
+                                if (!ok) {
+                                    feedback = "保存失败，请检查配置或重新读取列表"
+                                    return@launch
+                                }
                                 editingItem = null
                                 reload()
-                                snackbar?.showSnackbar(if (ok) "已保存下载器「$name」" else "保存失败，请检查配置")
+                                if (repository.isGlobalSearchSessionCurrent(owner)) snackbar?.showSnackbar("已保存下载器「$name」")
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
@@ -1325,21 +1373,58 @@ fun DownloadersSettingsScreen(
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
             title = { Text("确认删除下载器") },
-            text = { Text("确定要删除「${target.name}」吗？") },
+            text = { Text("确定要删除「${target.service.name}」吗？") },
             confirmButton = {
                 TextButton(onClick = {
                     val deleting = target
                     confirmDelete = null
-                    editingItem = null
+                    saving = true
                     scope.launch {
-                        val ok = repository.deleteDownloader(deleting.name)
+                        val ok = repository.updateDownloader(owner, deleting, null)
+                        if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                        saving = false
+                        if (!ok) {
+                            feedback = "删除失败，请重新读取列表"
+                            return@launch
+                        }
+                        editingItem = null
                         reload()
-                        snackbar?.showSnackbar(if (ok) "已删除下载器「${deleting.name}」" else "删除失败")
+                        if (repository.isGlobalSearchSessionCurrent(owner)) snackbar?.showSnackbar("已删除下载器「${deleting.service.name}」")
                     }
                 }) { Text("删除", color = colors.danger) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
         )
+    }
+}
+
+/** 分开编辑存储和下载器路径，保留旧提供方别名、未知实例以及 Windows 盘符。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DownloaderMappings(rows: List<DownloaderMapping>, storages: List<StorageConfigDto>, enabled: Boolean,
+    onChange: (List<DownloaderMapping>) -> Unit) {
+    NativeFormSection(title = "路径映射") {
+        rows.forEachIndexed { index, row ->
+            val current = StorageIdentity.find(storages, row.storage)?.reference ?: row.storage
+            val options = (storages + StorageConfigDto("本地", "local") + StorageConfigDto(current, current)).distinctBy { it.reference }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (option in options) {
+                    NativeAdaptivePill(title = option.name, selected = option.reference == current,
+                        leadingContent = { NativeEntityLogo(kind = "storage", value = option.type, size = 18.dp, cornerRadius = 5.dp) },
+                        onClick = { if (enabled) onChange(rows.toMutableList().apply { set(index, row.select(option.reference)) }) })
+                }
+            }
+            NativeFormInputRow("存储路径", row.path, { value ->
+                onChange(rows.toMutableList().apply { set(index, row.copy(source = row.prefix + value)) })
+            }, enabled = enabled, placeholder = "绝对路径")
+            NativeFormDivider()
+            NativeFormInputRow("下载器路径", row.destination, { value ->
+                onChange(rows.toMutableList().apply { set(index, row.copy(destination = value)) })
+            }, enabled = enabled, placeholder = "绝对路径", errorText = if (row.valid) null else "请填写两侧绝对路径")
+            TextButton(enabled = enabled, onClick = { onChange(rows.filterIndexed { i, _ -> i != index }) }) { Text("移除映射") }
+            NativeFormDivider()
+        }
+        TextButton(enabled = enabled, onClick = { onChange(rows + DownloaderMapping()) }) { Text("添加路径映射") }
     }
 }
 
