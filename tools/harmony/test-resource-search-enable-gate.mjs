@@ -391,8 +391,9 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(editorSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonyFormSectionHeader\(\{\s*title:\s*'下载与保存'\s*\}\)[\s\S]*?Text\('下载器'\)[\s\S]*?kind:\s*'downloader'[\s\S]*?HarmonyFormInputRow\(\{[\s\S]*?label:\s*'保存路径'/)
   assert.match(editorSrc, /title: this\.resourceSearchEnable \? '站点与优先级规则' : '优先级规则'/)
   assert.match(editorSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*Row\(\)\s*\{\s*Text\('订阅站点'\)/)
-  assert.match(editorSrc, /if \(this\.resourceSearchEnable && this\.item\.type !== '音乐'\)\s*\{[\s\S]*?Text\('使用 IMDB ID 精确搜索'\)[\s\S]*?if \(this\.resourceSearchEnable\)[\s\S]*?Text\('搜索间隔'\)/)
-  for (const field of ['keyword', 'savePath', 'downloader', 'sites', 'searchImdbid', 'interval']) {
+  assert.match(editorSrc, /if \(this\.resourceSearchEnable && this\.item\.type !== '音乐'\)\s*\{[\s\S]*?Text\('使用 IMDB ID 精确搜索'\)[\s\S]*?if \(this\.resourceSearchEnable\)[\s\S]*?HarmonyFormToggleRow\(\{\s*label: '自定义搜索间隔'[\s\S]*?label: '搜索间隔（小时）'/)
+  assert.match(editorSrc, /interval: this\.resourceSearchEnable \? Number\(this\.edInterval \?\? 0\) : \(this\.item\.interval \?\? 0\)/)
+  for (const field of ['keyword', 'savePath', 'downloader', 'sites', 'searchImdbid']) {
     assert.match(editorSrc, new RegExp(field + ': this\\.resourceSearchEnable \\? this\\.ed[^:]+: .*this\\.item\\.' + field))
   }
 

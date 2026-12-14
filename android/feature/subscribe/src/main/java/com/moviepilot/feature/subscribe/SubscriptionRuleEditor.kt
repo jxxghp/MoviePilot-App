@@ -76,3 +76,13 @@ internal class SubscriptionRuleEditor(
         error = null
     }
 }
+
+/** 空引用表示跟随系统，编辑中的空串、非整数和超界值不能被当作清空指令。 */
+internal data class SubscriptionInterval(val text: String?) {
+    val hours = text?.takeIf { value -> value.all { it in '0'..'9' } }
+        ?.toIntOrNull()?.takeIf { it in 1..8760 }
+    val valid = text == null || hours != null
+
+    /** 与 Web 一致，重新开启自定义周期时默认使用一天。 */
+    fun custom(enabled: Boolean) = SubscriptionInterval(if (enabled) text ?: "24" else null)
+}

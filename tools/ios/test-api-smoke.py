@@ -82,6 +82,7 @@ def main():
                              "testNativeMusicSubscriptionSiteScope",
                              "testNativeMusicDefaultRuleRoundTrip",
                              "testNativeSubscriptionRuleShortcutAndMusicEdit",
+                             "testNativeSubscriptionSearchInterval",
                              "testNativeSubscriptionRulesHiddenForMembers",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",

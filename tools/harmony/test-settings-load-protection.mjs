@@ -398,7 +398,7 @@ test('弹幕配置读取失败/不完整时不开放保存资格，重试读取�
 /** 执行编辑器生产草稿与保存方法，传输使用测试仓库。 */
 function musicEditor(repo, item, isDefaultRule) {
   const source = fs.readFileSync(path.join(root, 'harmony/features/subscribe/src/main/ets/HarmonySubscribeEditorSheet.ets'), 'utf8')
-  const methods = ['hydrateFromItem', 'buildUpdatedItem', 'handleSave'].map(name => {
+  const methods = ['hydrateFromItem', 'validInterval', 'buildUpdatedItem', 'handleSave'].map(name => {
     const start = source.search(new RegExp('^  private (?:async )?' + name + '\\(', 'm'))
     assert.ok(start >= 0)
     return source.slice(start, source.indexOf('\n  }', start) + 4)
@@ -433,6 +433,37 @@ test('音乐默认规则保存五项后重新读取，保留旧扩展字段和�
   Object.assign(reopened, { edAudioQuality: '', edAudioFormat: '', edMinBitrate: 0, edMinBitDepth: 0, edMinSampleRate: 0 })
   await reopened.handleSave()
   for (const key of ['audio_quality', 'audio_format', 'min_bitrate', 'min_bit_depth', 'min_sample_rate']) assert.equal(writes[1].value[key], null)
+})
+
+test('默认规则和单条编辑只接受整数小时，明确切回系统传 null，隐藏时保留原值', async () => {
+  const { repo, values, writes } = repository()
+  values.DefaultMovieSubscribeConfig = { search_interval: 12, sites: [7] }
+  const single = repo.parseSubscribeRecord({ id: 48, name: '合成剧集', type: '电视剧', season: 0, search_interval: 12 })
+  repo.putJson = async (segments, body) => { writes.push({ value: JSON.parse(body) }); return response(null) }
+  for (const defaults of [true, false]) {
+    const item = defaults ? await repo.fetchDefaultSubscribeConfig('电影') : single
+    for (const raw of ['', '0', '-1', '1.5', '1e2', '8761', '999999999999']) {
+      const editor = musicEditor(repo, item, defaults)
+      assert.equal(editor.edInterval, '12')
+      editor.edInterval = raw
+      const count = writes.length
+      await editor.handleSave()
+      assert.equal(writes.length, count)
+      assert.equal(editor.dismissed, false)
+    }
+    for (const raw of ['1', '7', '8760', null]) {
+      const editor = musicEditor(repo, item, defaults)
+      editor.edInterval = raw
+      await editor.handleSave()
+      assert.equal(editor.dismissed, true)
+      assert.equal(writes.at(-1).value.search_interval, raw === null ? null : Number(raw))
+    }
+    const hidden = musicEditor(repo, item, defaults)
+    Object.assign(hidden, { resourceSearchEnable: false, edInterval: '', edInclude: '测试' })
+    await hidden.handleSave()
+    assert.equal(hidden.dismissed, true)
+    assert.equal(writes.at(-1).value.search_interval, 12)
+  }
 })
 
 test('音乐单条规则拒绝业务失败和非 JSON 回执，重试成功才关闭和清缓存，清空传 null', async () => {

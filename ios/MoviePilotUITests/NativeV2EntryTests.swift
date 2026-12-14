@@ -4587,6 +4587,55 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(snapshot.writes.isEmpty)
   }
 
+  /// 在同一张订阅卡片上验证周期输入、明确清空、再次读取和默认规则隔离。
+  func testNativeSubscriptionSearchInterval() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "music-subscription")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    let mode = app.buttons["native-subscribe-editor-interval-mode"]
+    let field = app.textFields["native-subscribe-editor-interval-hours"]
+    let save = app.buttons["native-subscribe-editor-save"]
+
+    /// 从卡片长按进入，检查重新读回的实际表单。
+    func openAlbum() {
+      let card = app.descendants(matching: .any)["native-subscribe-card-703"].firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 10))
+      card.press(forDuration: 1.0)
+      tap(app.buttons["编辑订阅规则"], app: app)
+      XCTAssertTrue(mode.waitForExistence(timeout: 10))
+      reveal(mode, app: app)
+    }
+
+    openAlbum()
+    XCTAssertFalse(field.exists)
+    mode.tap()
+    app.buttons["自定义小时数…"].tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "24")
+    for raw in ["", "0", "8761", "1.5", "-1", "1", "8760", "7"] {
+      replacePlainText(field, with: raw, app: app)
+      XCTAssertEqual(save.isEnabled, ["1", "8760", "7"].contains(raw), raw)
+    }
+    capture("订阅搜索间隔七小时")
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openAlbum()
+    XCTAssertEqual(field.value as? String, "7")
+    mode.tap()
+    app.buttons["跟随系统设置"].firstMatch.tap()
+    XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openAlbum()
+    XCTAssertFalse(field.exists)
+    XCTAssertFalse(save.isEnabled)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["PUT api/v1/subscribe/"], 2)
+    let snapshot = try await settingsWriteSnapshot()
+    XCTAssertTrue(snapshot.writes.isEmpty)
+  }
+
   /// 普通订阅成员保留列表和单条操作，不展示全局配置入口。
   func testNativeSubscriptionRulesHiddenForMembers() async throws {
     let app = try await signInToNativeBusiness("b")

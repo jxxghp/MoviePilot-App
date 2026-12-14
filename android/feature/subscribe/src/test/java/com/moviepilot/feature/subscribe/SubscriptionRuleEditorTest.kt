@@ -16,6 +16,23 @@ class SubscriptionRuleEditorTest {
     private val album = SubscribeItemDto(id = 73, type = "音乐", name = "专辑", audioFormat = "AIFF")
     private val defaults = album.copy(id = 0, name = "音乐")
 
+    /** 区分切回系统与未输入，粘贴非法值不能变成另一个合法小时数。 */
+    @Test fun customIntervalRequiresWholeHoursAndExplicitReset() {
+        val system = SubscriptionInterval(null)
+        assertTrue(system.valid)
+        assertNull(system.hours)
+        assertEquals(24, system.custom(true).hours)
+        for (hours in listOf(1, 7, 8760)) {
+            val custom = SubscriptionInterval(hours.toString())
+            assertTrue(custom.valid)
+            assertEquals(hours, custom.hours)
+            assertEquals(system, custom.custom(false))
+        }
+        for (raw in listOf("", "0", "-1", "+1", "1.5", "1e2", "8761", "9999999999999")) {
+            assertFalse(raw, SubscriptionInterval(raw).valid)
+        }
+    }
+
     /** 管理员可见全部启用类型，普通成员只读单条详情。 */
     @Test fun menuFollowsPermissionAndMusicSwitch() = runTest {
         val member = SubscriptionRuleEditor(false, true) { true }
