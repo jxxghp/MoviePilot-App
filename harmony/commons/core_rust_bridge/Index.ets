@@ -303,5 +303,7 @@ export { userChannels, userCategories, userFeatures } from './src/main/ets/api/U
 export { SiteDraft, SiteEditor } from './src/main/ets/api/SiteEditor';
 export { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload }
   from './src/main/ets/api/DownloadTaskSettings';
+export { SystemPolicy } from './src/main/ets/api/SystemPolicy';
+export { SystemField } from './src/main/ets/api/SystemField';
 export { SitePolicy } from './src/main/ets/api/SitePolicy';
 export { siteFields } from './src/main/ets/api/SiteFormOptions';

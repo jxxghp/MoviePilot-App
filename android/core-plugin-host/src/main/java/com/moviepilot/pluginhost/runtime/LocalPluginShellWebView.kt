@@ -107,7 +107,7 @@ private data class RemotePluginEntryMeta(
  * Android 端本地预热极简联邦运行时宿主（Route A）：
  * - 透明 `WebView` 直接叠加在 Compose 原生背景上，自动响应深浅主题、Material You 与 AMOLED 纯黑；
  * - 零前端 3000 端口依赖，零 WebView Bearer Token 暴露；
- * - 失败时提供「重新加载」与「用兼容网页容器打开」一键回退。
+ * - 独立页失败时提供重新加载和兼容网页入口，内嵌仪表板由宿主移除。
  */
 @Composable
 fun LocalPluginShellWebView(
@@ -119,6 +119,7 @@ fun LocalPluginShellWebView(
     chromeController: VuePluginChromeController? = null,
     pluginHasPage: Boolean = false,
     onFallbackToLegacy: () -> Unit,
+    onDashboardUnavailable: (() -> Unit)? = null,
     onRequestExit: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -462,6 +463,12 @@ fun LocalPluginShellWebView(
                 }
             }
         }
+    }
+
+    // 联邦入口缺失、组件加载或渲染失败均不在仪表板内展示网页错误页。
+    if (surface == VuePluginSurface.Dashboard && onDashboardUnavailable != null && errorMessage != null) {
+        LaunchedEffect(pluginId, mountProps) { onDashboardUnavailable() }
+        return
     }
 
     Box(modifier = modifier.fillMaxSize()) {

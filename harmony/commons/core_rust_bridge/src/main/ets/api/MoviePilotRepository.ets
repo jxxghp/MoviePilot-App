@@ -1,3 +1,4 @@
+import { SystemPolicy } from './SystemPolicy';
 import { SitePolicy } from './SitePolicy';
 import { userChannels, userCategories, userFeatures } from './UserFormOptions';
 import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
@@ -10548,13 +10549,47 @@ export class MoviePilotRepository {
     return result;
   }
 
+  /** 管理员和登录代次必须同时匹配，不受资源搜索开关影响。 */
+  canConfigureSystem(owner: number): boolean {
+    return this.isSuperuser && this.settingsSessionGeneration() === owner;
+  }
+
+  /** 按当前环境快照读取动态模块，旧版本不提供模块配置时跳过。 */
+  async readSystemPolicy(owner: number): Promise<SystemPolicy> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
+    const env = await this.fetchSystemEnv();
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    let catalog: Object[] = [];
+    if (env['MODULE_ENABLE'] !== undefined) {
+      const response = await this.get(['system', 'module-settings']);
+      const rows = this.requireSettingsObject(response, '模块读取失败')['modules'];
+      if (!this.canConfigureSystem(owner) || !Array.isArray(rows)) { throw new Error('无效模块配置'); }
+      catalog = rows as Object[];
+    }
+    return new SystemPolicy(owner, env, catalog);
+  }
+
+  /** 对照服务端最新设置，仅提交未生效差量，回读失败保留草稿。 */
+  async saveSystemPolicy(policy: SystemPolicy, draft: Record<string, string>): Promise<void> {
+    const latest = await this.readSystemPolicy(policy.owner);
+    const changes = policy.patch(draft, latest, MoviePilotRepository.isResourceSearchEnabled());
+    if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
+    if (!Object.keys(changes).length) { return; }
+    const reply = await this.postJson(['system', 'env'], JSON.stringify(changes));
+    if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(reply)) { throw new Error('未能保存设置'); }
+    const saved = await this.readSystemPolicy(policy.owner);
+    if (Object.keys(policy.patch(draft, saved, MoviePilotRepository.isResourceSearchEnabled())).length) {
+      throw new Error('部分配置未生效');
+    }
+  }
+
   /** 读取系统环境变量配置（`GET /api/v1/system/env`）。 */
   async fetchSystemEnv(): Promise<Record<string, Object>> {
     const resp = await this.get(['system', 'env']);
     const root = this.requireSettingsObject(resp, '读取系统环境配置失败');
     if (Object.keys(root).length === 0 || root['VERSION'] === undefined) { throw new Error('系统环境配置格式无效'); }
     const strings: string[] = ['PROXY_HOST', 'GITHUB_PROXY', 'PIP_PROXY', 'APP_DOMAIN', 'TMDB_API_DOMAIN', 'TMDB_IMAGE_DOMAIN',
-      'MOVIEPILOT_AUTO_UPDATE', 'LOG_LEVEL', 'VERSION', 'TZ'];
+      'LOG_LEVEL', 'VERSION', 'TZ'];
     const booleans: string[] = ['DOH_ENABLE', 'AUTO_UPDATE_RESOURCE', 'BIG_MEMORY_MODE', 'GLOBAL_IMAGE_CACHE', 'DEBUG'];
     const numbers: string[] = ['SUBSCRIBE_RSS_INTERVAL', 'MEDIASERVER_SYNC_INTERVAL', 'TRANSFER_THREADS'];
     for (const key of strings) {

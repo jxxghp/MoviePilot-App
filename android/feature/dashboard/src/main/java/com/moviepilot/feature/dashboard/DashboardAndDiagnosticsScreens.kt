@@ -399,7 +399,13 @@ fun DashboardScreen(
 
     val pluginTargetSession = resourceSession?.takeIf { isCurrentSessionScope(it) }
     val currentPluginMetas by rememberUpdatedState(pluginMetas.associateBy(::pluginDashboardModuleId))
-    val enabledPluginCardIds = modules.filter { it.enabled && it.pluginMeta != null }.map { it.id }.toSet()
+    // 失败仅影响当前刷新周期的单个分区，不能将临时失败持久化为用户关闭。
+    val unavailable = remember(repository, resourceSession, dashboardScopeKey, dashboardRefreshRevision) {
+        mutableStateOf(emptySet<String>())
+    }
+    val enabledPluginCardIds = modules.filter {
+        it.enabled && it.pluginMeta != null && it.id !in unavailable.value
+    }.map { it.id }.toSet()
     val currentPluginRequest by rememberUpdatedState(pluginTargetSession to dashboardRefreshRevision)
     val currentDashboardVisible by rememberUpdatedState(isVisible)
     val currentDashboardLifecycle by rememberUpdatedState(lifecycleOwner)
@@ -863,7 +869,7 @@ fun DashboardScreen(
                 else -> false
             }
 
-            val enabledModules = visibleDashboardModules(modules, resourceSearchEnabled).filter { it.enabled }
+            val enabledModules = visibleDashboardModules(modules, resourceSearchEnabled, unavailable.value).filter { it.enabled }
 
             if (isInitialLoading) {
                 NativeDashboardSkeleton()
@@ -1042,6 +1048,7 @@ fun DashboardScreen(
                                             pluginId = meta.id,
                                             vueSession = vueSession,
                                             dashboardActive = pluginsActive,
+                                            onDashboardUnavailable = { unavailable.value += mod.id },
                                             onRequestExit = onBackToDiscover,
                                         )
                                     }
@@ -1130,7 +1137,7 @@ fun DashboardScreen(
                         },
                     )
                 }
-                val editableModules = visibleDashboardModules(modules, resourceSearchEnabled)
+                val editableModules = visibleDashboardModules(modules, resourceSearchEnabled, unavailable.value)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -1167,6 +1174,7 @@ fun DashboardScreen(
                                         val reordered = moveVisibleDashboardModule(
                                             modules = modules.toList(),
                                             moduleId = mod.id,
+                                            unavailable = unavailable.value,
                                             moveUp = true,
                                             resourceSearchEnabled = resourceSearchEnabled,
                                         )
@@ -1189,6 +1197,7 @@ fun DashboardScreen(
                                         val reordered = moveVisibleDashboardModule(
                                             modules = modules.toList(),
                                             moduleId = mod.id,
+                                            unavailable = unavailable.value,
                                             moveUp = false,
                                             resourceSearchEnabled = resourceSearchEnabled,
                                         )

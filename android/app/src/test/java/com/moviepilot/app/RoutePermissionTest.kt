@@ -14,6 +14,7 @@ class RoutePermissionTest {
         assertNull(checkRoutePermission(AppRoute.Sites, permissions))
         assertNull(checkRoutePermission(AppRoute.Workflows, permissions))
         assertNotNull(checkRoutePermission(AppRoute.Users, permissions))
+        assertNotNull(checkRoutePermission(AppRoute.SystemSettings, permissions))
     }
 
     /** 缺少 manage 的普通账号仍被拦截，超级管理员维持既有全权限。 */
@@ -45,6 +46,7 @@ class RoutePermissionTest {
             AppRoute.Files(),
             AppRoute.History(),
             AppRoute.SettingsHub,
+            AppRoute.SystemSettings,
             AppRoute.GlobalSearch("dune"),
         )
 

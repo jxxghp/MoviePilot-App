@@ -1188,6 +1188,7 @@ fun NativePluginDataPageView(
     vueSession: VuePluginSessionPayload? = null,
     onTriggerAction: (suspend (api: String, method: String, paramsJson: String?) -> Pair<Boolean, String>)? = null,
     dashboardActive: Boolean = true,
+    onDashboardUnavailable: (() -> Unit)? = null,
     onRequestExit: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1201,9 +1202,15 @@ fun NativePluginDataPageView(
     val nodes = document.elements
     val treeError = remember(nodes) { validateNativePluginTree(nodes) }
 
-    if (renderMode.equals("vue", ignoreCase = true) && vueSession != null && pluginId.isNotBlank()) {
+    if (renderMode.trim().equals("vue", ignoreCase = true)) {
+        if (vueSession == null || pluginId.isBlank()) {
+            androidx.compose.runtime.LaunchedEffect(rawPageJson) { onDashboardUnavailable?.invoke() }
+            return
+        }
         if (dashboardActive) {
-            IsolatedVuePluginWebView(
+            LocalPluginShellWebView(
+                onFallbackToLegacy = { onDashboardUnavailable?.invoke() },
+                onDashboardUnavailable = onDashboardUnavailable,
                 pluginId = pluginId,
                 session = vueSession,
                 surface = VuePluginSurface.Dashboard,

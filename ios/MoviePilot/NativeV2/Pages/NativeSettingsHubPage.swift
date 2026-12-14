@@ -359,7 +359,7 @@ struct NativeSettingsHubPage: View {
     let countFmt: (Int) -> String = { count in
       unit.isEmpty ? "\(count)" : "\(count) \(unit)"
     }
-    return settingsGroup(t("基础"), footer: t("底层代理、并发与高级系统参数请在 Web 管理台配置。")) {
+    return settingsGroup(t("基础")) {
       if policyStore.isResourceSearchEnabled {
         navRow(
           title: t("订阅与搜索"), subtitle: t("站点范围 · 规则组"), symbol: "magnifyingglass.circle",
@@ -383,6 +383,11 @@ struct NativeSettingsHubPage: View {
         symbol: "server.rack",
         id: "native-settings-mediaservers"
       ) { onNavigate(.mediaServersManage) }
+      settingsRowDivider
+      navRow(
+        title: t("高级设置"), subtitle: t("网络、更新与系统参数"), symbol: "slider.horizontal.3",
+        id: "native-workspace-settings"
+      ) { onNavigate(.settings) }
       settingsRowDivider
       navRow(
         title: t("整理与目录"), subtitle: t("目录、存储与刮削"), symbol: "folder.badge.gearshape",
@@ -2401,7 +2406,7 @@ struct NativeMediaSourceSettingsPage: View {
               )
             }
 
-            Text("仅展示后端已启用的媒体数据源模块；关闭或启用内置模块请在 Web 高级设置中调整。")
+            Text("仅展示后端已启用的媒体数据源模块；关闭或启用内置模块请在高级设置中调整。")
               .font(.caption)
               .foregroundStyle(.secondary)
               .padding(.horizontal, 8)

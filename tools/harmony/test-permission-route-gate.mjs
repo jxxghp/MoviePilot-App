@@ -187,6 +187,7 @@ test('管理员系统设置与用户深链保留受 admin 门禁的路由身份�
   })
   const page = Object.assign(new indexExports.IndexHarness(), {
     permissionState: resolved({}, true),
+    isSuperuser: true,
     resourceSearchEnable: true,
     musicEnabled: true,
     exploreSource: 'tmdb_movies',
@@ -200,7 +201,14 @@ test('管理员系统设置与用户深链保留受 admin 门禁的路由身份�
   assert.equal(page.routeZoomKeys.length, page.routeStack.length)
   page.applyDeepLinkJson(JSON.stringify({ kind: 'users' }))
   assert.deepEqual(Array.from(page.routeStack), ['users'])
-  assert.deepEqual(settingsRequests, [['mp_open_settings_sheet', 'users']])
+  const expected = [['mp_open_settings_sheet', 'system'], ['mp_open_settings_sheet', 'users']]
+  assert.deepEqual(settingsRequests, expected)
+  page.permissionState = resolved({ manage: true })
+  page.isSuperuser = false
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'systemSettings' }))
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'settings', sub: 'system' }))
+  assert.deepEqual(settingsRequests, expected)
+  assert.deepEqual(Array.from(page.routeStack), ['users'])
 })
 
 test('权限刷新检查整个导航返回栈，不能从允许的子页返回已失权父页', () => {

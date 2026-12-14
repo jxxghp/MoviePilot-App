@@ -4922,6 +4922,45 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         "manage.site" !in flags || flags.strictBoolean("manage.site") == true
     }
 
+    /** 高级设置独立于资源搜索开关，要求当前实例的超级管理员身份。 */
+    fun canConfigureSystem(owner: Any): Boolean = synchronized(sessionLock) {
+        owner === _globalSearchSession.value && (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true
+    }
+
+    /** 严格解包管理员配置，防止串用旧会话与失败信封。 */
+    private suspend fun systemObject(owner: Any, path: String): JsonObject {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("system", path), expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val root = json.parseToJsonElement(reply.body) as JsonObject
+        require(root.strictBoolean("success") == true)
+        return root.getValue("data") as JsonObject
+    }
+
+    /** 模块标识由服务端返回，旧后端缺少模块配置时只编辑已提供的环境项。 */
+    suspend fun readSystemPolicy(owner: Any): Result<SystemPolicy> = runCatching {
+        val env = systemObject(owner, "env")
+        val catalog = if ("MODULE_ENABLE" in env) systemObject(owner, "module-settings").getValue("modules") as JsonArray
+            else JsonArray(emptyList())
+        SystemPolicy(owner, env, catalog)
+    }
+
+    /** 仅发一次差量，再读回确认。失败时保留原基线以便重试未生效字段。 */
+    suspend fun saveSystemPolicy(policy: SystemPolicy, draft: Map<String, String>): Result<SystemPolicy> = runCatching {
+        val owner = policy.owner
+        val latest = readSystemPolicy(owner).getOrThrow()
+        val patch = policy.patch(draft, latest, resourceSearchEnabled.value)
+        if (patch.isEmpty()) return@runCatching latest
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("system", "env"), method = "POST", body = patch.toString(),
+            expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        require(json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true)
+        val saved = readSystemPolicy(owner).getOrThrow()
+        check(policy.patch(draft, saved, resourceSearchEnabled.value).isEmpty())
+        saved
+    }
+
     /** 站点系统配置仅供当前实例的超级管理员使用。 */
     fun canConfigureSites(owner: Any): Boolean = synchronized(sessionLock) {
         canManageSites(owner) && (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true

@@ -91,6 +91,7 @@ def main():
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
                              "testNativeDashboardRefreshesBackgroundServicesOnReturn",
+                             "testNativeDashboardHidesUnsupportedVueWidgets", "testNativeSystemSettingsAndUsersFlows",
                              "testNativeMediaSourceFailurePreservesSelection",
                              "testNativeSubscriptionsPullDownSearchAndFilterBar",
                              "testNativeDownloadSettingsPartialRetryAndClassification",

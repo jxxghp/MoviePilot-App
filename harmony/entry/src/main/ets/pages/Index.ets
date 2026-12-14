@@ -425,7 +425,8 @@ struct Index {
   private applyDeepLinkJson(rawJson: string): void {
     try {
       const obj = JSON.parse(rawJson) as Record<string, Object>;
-      const kind = String(obj['kind'] ?? 'discover');
+      const target = String(obj['kind'] ?? 'discover');
+      const kind = target === 'settings' && obj['sub'] === 'system' ? 'systemSettings' : target;
       const denied = this.deepLinkDeniedReason(kind, String(obj['source'] ?? ''));
       if (denied.length > 0) {
         this.showPermissionToast(denied);
@@ -520,7 +521,9 @@ struct Index {
         this.routeStack = [];
         this.routeZoomKeys = [];
         HarmonyMediaZoomStore.clear();
-        this.pushRoute(kind === 'systemSettings' ? 'systemSettings' : 'settings');
+        const advanced = kind === 'systemSettings';
+        AppStorage.setOrCreate('mp_open_settings_sheet', advanced && this.isSuperuser ? 'system' : '');
+        this.pushRoute(advanced ? 'systemSettings' : 'settings');
       } else if (kind === 'playDirect') {
         const directUrl = String(obj['direct_url'] ?? '').trim();
         if (directUrl.length > 0) {

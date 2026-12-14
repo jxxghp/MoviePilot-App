@@ -33,10 +33,16 @@ const userOptions = {}
 vm.runInNewContext(compile(fs.readFileSync(path.join(root,
   'harmony/commons/core_rust_bridge/src/main/ets/api/UserFormOptions.ets'), 'utf8')), { exports: userOptions })
 
+const systemTypes = {}
+for (const name of ['SystemField', 'SystemForm', 'SystemPolicy']) {
+  const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', name + '.ets'), 'utf8')
+  vm.runInNewContext(compile(source), { exports: systemTypes, require: () => systemTypes })
+}
+
 /** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
 function repository() {
   const exports = {}
-  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : {} })
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : module === './SystemPolicy' ? systemTypes : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   const values = {
@@ -74,7 +80,7 @@ const pageMethods = ['userEditorOriginal', 'userEditorOriginalSettings', 'userEd
   'openUserEditor', 'canSubmitUserForm', 'saveUserForm', 'setUserFeatures', 'visibleUserFeatures', 'selectUserCategory',
   'userCategoryEnabled', 'setUserCategory', 'openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
   'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'toggleScrapingSwitch', 'saveScrapingSwitchesNow',
-  'openSystemEnvSheet', 'systemEnvDraft', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
+  'openSystemEnvSheet', 'setSystemValue', 'systemRows', 'systemGroups', 'systemChanged', 'closeSystemEnvSheet', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
   'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
 const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).join('\n')} }`)
 
@@ -332,8 +338,8 @@ test('高级设置未知不可写，成功快照仅保存修改字段，不把�
   await view.saveSystemEnvSettings()
   assert.equal(writes.length, 0)
   await view.openSystemEnvSheet()
-  view.envDebug = true
-  view.envGithubProxy = 'not-provided-by-server'
+  view.setSystemValue('DEBUG', 'true')
+  view.setSystemValue('GITHUB_PROXY', 'not-provided-by-server')
   await view.saveSystemEnvSettings()
   assert.deepEqual(writes[0], { key: 'env', value: { DEBUG: true } })
   for (const data of [{}, { VERSION: '3', DEBUG: {} }, { VERSION: '3', TRANSFER_THREADS: [] }]) {
@@ -865,4 +871,57 @@ test('用户列表拒绝重复或不完整身份，迟到的保存失败不能�
   assert.equal(editor.userEditorName, 'new draft')
   assert.equal(editor.userEditorError, '')
   assert.equal(editor.showUserEditorSheet, true)
+})
+
+test('高级设置保留未知模块，兼容旧更新开关并在部分成功后只重试失败项', async () => {
+  const { repo, env, writes } = repository()
+  const view = page(repo)
+  Object.assign(env, { MODULE_ENABLE: { legacy: false }, DB_TYPE: 'postgresql', DB_WAL_ENABLE: false,
+    MOVIEPILOT_AUTO_UPDATE: true, GITHUB_TOKEN: null, SECURITY_IMAGE_DOMAINS: [], LOG_BACKUP_COUNT: 3 })
+  const modules = [{ id: 'demo', name: '演示', enabled: true }]
+  repo.get = async path => response(path.at(-1) === 'env' ? env : { modules })
+  repo.postJson = async (path, body) => {
+    writes.push(JSON.parse(body))
+    env.DEBUG = true
+    if (writes.length > 1) {
+      env.MODULE_ENABLE = writes.at(-1).MODULE_ENABLE
+      modules[0].enabled = false
+    }
+    return response(null)
+  }
+  await view.openSystemEnvSheet()
+  assert.equal(view.sysDraft.MOVIEPILOT_AUTO_UPDATE, 'true')
+  assert.equal(view.sysDraft.GITHUB_TOKEN, undefined)
+  const group = view.sysPolicy.fields.find(row => row.key === 'DB_WAL_ENABLE').group
+  assert.equal(view.systemRows(group).some(row => row.key === 'DB_WAL_ENABLE'), false)
+  assert.ok(view.systemGroups().includes('内置模块'))
+  view.setSystemValue('DEBUG', 'true')
+  view.setSystemValue('module:demo', 'false')
+  view.setSystemValue('SECURITY_IMAGE_DOMAINS', 'a,,b')
+  await view.saveSystemEnvSettings()
+  assert.equal(writes.length, 0)
+  view.setSystemValue('SECURITY_IMAGE_DOMAINS', '')
+  await view.saveSystemEnvSettings()
+  assert.equal(view.showSystemEnvSheet, true)
+  assert.deepEqual(writes[0], { DEBUG: true, MODULE_ENABLE: { demo: false, legacy: false } })
+  await view.saveSystemEnvSettings()
+  assert.deepEqual(writes[1], { MODULE_ENABLE: { demo: false, legacy: false } })
+  assert.equal(view.showSystemEnvSheet, false)
+  assert.equal(view.sysPolicy, null)
+  env.MOVIEPILOT_AUTO_UPDATE = 'release'
+  await view.openSystemEnvSheet()
+  assert.equal(view.sysDraft.MOVIEPILOT_AUTO_UPDATE, 'true')
+  view.setSystemValue('LOG_BACKUP_COUNT', '5')
+  env.LOG_BACKUP_COUNT = 4
+  await view.saveSystemEnvSettings()
+  assert.equal(writes.length, 2)
+  env.LOG_BACKUP_COUNT = 3
+  repo.nativePasskeySessionGeneration++
+  await view.saveSystemEnvSettings()
+  assert.equal(writes.length, 2)
+  modules.push(modules[0])
+  await view.openSystemEnvSheet()
+  assert.equal(view.sysEnvLoaded, false)
+  repo.isSuperuser = false
+  await assert.rejects(() => repo.readSystemPolicy(repo.settingsSessionGeneration()))
 })

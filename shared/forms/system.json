@@ -1,0 +1,1379 @@
+{
+  "readOnly": [
+    "DB_TYPE",
+    "VERSION",
+    "TZ"
+  ],
+  "authorization": [
+    "GITHUB_TOKEN"
+  ],
+  "modules": "MODULE_ENABLE",
+  "fields": [
+    {
+      "group": "常规与更新",
+      "key": "GLOBAL_IMAGE_CACHE",
+      "title": "全局图片缓存",
+      "kind": "toggle"
+    },
+    {
+      "group": "常规与更新",
+      "key": "APP_DOMAIN",
+      "title": "外网访问域名",
+      "kind": "text"
+    },
+    {
+      "group": "常规与更新",
+      "key": "AUXILIARY_AUTH_ENABLE",
+      "title": "辅助认证",
+      "kind": "toggle"
+    },
+    {
+      "group": "常规与更新",
+      "key": "COMMUNITY_MEDALS_ENABLE",
+      "title": "社区勋章",
+      "kind": "toggle"
+    },
+    {
+      "group": "常规与更新",
+      "key": "BIG_MEMORY_MODE",
+      "title": "大内存模式",
+      "kind": "toggle"
+    },
+    {
+      "group": "常规与更新",
+      "key": "DB_WAL_ENABLE",
+      "title": "SQLiteWAL模式",
+      "kind": "toggle",
+      "when": {
+        "DB_TYPE": "sqlite"
+      }
+    },
+    {
+      "group": "常规与更新",
+      "key": "MOVIEPILOT_AUTO_UPDATE",
+      "title": "检查稳定版本更新",
+      "kind": "toggle"
+    },
+    {
+      "group": "常规与更新",
+      "key": "MOVIEPILOT_UPDATE_DEV",
+      "title": "跟踪开发版本",
+      "kind": "toggle"
+    },
+    {
+      "group": "常规与更新",
+      "key": "AUTO_UPDATE_RESOURCE",
+      "title": "检查站点资源更新",
+      "kind": "toggle"
+    },
+    {
+      "group": "常规与更新",
+      "key": "WALLPAPER",
+      "title": "登录壁纸",
+      "kind": "text",
+      "choices": [
+        [
+          "tmdb",
+          "TMDB"
+        ],
+        [
+          "bing",
+          "必应"
+        ],
+        [
+          "mediaserver",
+          "媒体服务器"
+        ],
+        [
+          "static",
+          "静态图片"
+        ],
+        [
+          "customize",
+          "自定义接口"
+        ],
+        [
+          "",
+          "关闭"
+        ]
+      ]
+    },
+    {
+      "group": "常规与更新",
+      "key": "CUSTOMIZE_WALLPAPER_API_URL",
+      "title": "壁纸接口",
+      "kind": "optional",
+      "when": {
+        "WALLPAPER": "customize"
+      }
+    },
+    {
+      "group": "常规与更新",
+      "key": "WALLPAPER_IMAGE_URL",
+      "title": "壁纸图片地址",
+      "kind": "optional",
+      "when": {
+        "WALLPAPER": "static"
+      }
+    },
+    {
+      "group": "常规与更新",
+      "key": "WALLPAPER_ROTATION_INTERVAL",
+      "title": "轮换间隔",
+      "kind": "integer",
+      "choices": [
+        [
+          "0",
+          "不轮换"
+        ],
+        [
+          "15",
+          "15秒"
+        ],
+        [
+          "60",
+          "1分钟"
+        ],
+        [
+          "300",
+          "5分钟"
+        ],
+        [
+          "600",
+          "10分钟"
+        ],
+        [
+          "1800",
+          "30分钟"
+        ],
+        [
+          "3600",
+          "1小时"
+        ],
+        [
+          "21600",
+          "6小时"
+        ],
+        [
+          "43200",
+          "12小时"
+        ],
+        [
+          "86400",
+          "1天"
+        ]
+      ]
+    },
+    {
+      "group": "常规与更新",
+      "key": "API_TOKEN",
+      "title": "API令牌（至少16字符）",
+      "kind": "secret"
+    },
+    {
+      "group": "网络与代理",
+      "key": "PROXY_HOST",
+      "title": "代理服务器",
+      "kind": "secret"
+    },
+    {
+      "group": "网络与代理",
+      "key": "GITHUB_PROXY",
+      "title": "GitHub代理",
+      "kind": "secret"
+    },
+    {
+      "group": "网络与代理",
+      "key": "PIP_PROXY",
+      "title": "PIP镜像源",
+      "kind": "secret"
+    },
+    {
+      "group": "网络与代理",
+      "key": "DOH_ENABLE",
+      "title": "启用DoH解析",
+      "kind": "toggle"
+    },
+    {
+      "group": "网络与代理",
+      "key": "DOH_RESOLVERS",
+      "title": "解析服务器",
+      "kind": "text",
+      "when": {
+        "DOH_ENABLE": "true"
+      }
+    },
+    {
+      "group": "网络与代理",
+      "key": "DOH_DOMAINS",
+      "title": "解析域名",
+      "kind": "text",
+      "when": {
+        "DOH_ENABLE": "true"
+      }
+    },
+    {
+      "group": "网络与代理",
+      "key": "SECURITY_IMAGE_DOMAINS",
+      "title": "受信图片域名（逗号分隔）",
+      "kind": "list"
+    },
+    {
+      "group": "网络与代理",
+      "key": "IMAGE_PROXY_ALLOWED_PRIVATE_RANGES",
+      "title": "图片代理私网范围（逗号分隔）",
+      "kind": "list"
+    },
+    {
+      "group": "备份与清理",
+      "key": "DB_BACKUP_ENABLE",
+      "title": "自动备份数据库",
+      "kind": "toggle"
+    },
+    {
+      "group": "备份与清理",
+      "key": "DB_BACKUP_ON_UPGRADE",
+      "title": "升级前备份",
+      "kind": "toggle",
+      "when": {
+        "DB_BACKUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DB_BACKUP_CRON",
+      "title": "备份周期（Cron）",
+      "kind": "text",
+      "when": {
+        "DB_BACKUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DB_BACKUP_PATH",
+      "title": "备份目录",
+      "kind": "optional",
+      "when": {
+        "DB_BACKUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DB_BACKUP_RETENTION_DAYS",
+      "title": "备份保留天数",
+      "kind": "integer",
+      "when": {
+        "DB_BACKUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DB_BACKUP_MAX_COUNT",
+      "title": "最多保留份数",
+      "kind": "integer",
+      "when": {
+        "DB_BACKUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_ENABLE",
+      "title": "自动清理数据",
+      "kind": "toggle"
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_MESSAGE_DAYS",
+      "title": "消息保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_DOWNLOAD_HISTORY_DAYS",
+      "title": "下载历史保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_SITE_USERDATA_DAYS",
+      "title": "站点流量保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_TRANSFER_HISTORY_DAYS",
+      "title": "整理历史保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_DOWNLOAD_FAILURE_DAYS",
+      "title": "下载失败保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_SUBSCRIBE_HISTORY_DAYS",
+      "title": "订阅历史保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_AGENT_CHAT_DAYS",
+      "title": "助手会话保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_AGENT_TASK_RUN_DAYS",
+      "title": "任务记录保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_OUTBOX_COMPLETED_DAYS",
+      "title": "已发消息保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "备份与清理",
+      "key": "DATA_CLEANUP_OUTBOX_DEAD_DAYS",
+      "title": "死信保留天数（0停用）",
+      "kind": "integer",
+      "when": {
+        "DATA_CLEANUP_ENABLE": "true"
+      }
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "RECOGNIZE_PLUGIN_FIRST",
+      "title": "插件优先识别",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "MEDIA_RECOGNIZE_SHARE",
+      "title": "共享媒体识别",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "META_CACHE_EXPIRE",
+      "title": "元数据缓存（小时）",
+      "kind": "integer"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "TMDB_API_DOMAIN",
+      "title": "TMDB接口域名",
+      "kind": "text"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "TMDB_API_KEY",
+      "title": "TMDB密钥",
+      "kind": "secret"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "TMDB_IMAGE_DOMAIN",
+      "title": "TMDB图片域名",
+      "kind": "text"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "TMDB_LOCALE",
+      "title": "TMDB语言",
+      "kind": "text",
+      "choices": [
+        [
+          "zh",
+          "简体中文"
+        ],
+        [
+          "zh-TW",
+          "繁体中文"
+        ],
+        [
+          "en",
+          "英语"
+        ]
+      ]
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "BANGUMI_PROXY_ENABLE",
+      "title": "启用Bangumi代理",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "BANGUMI_API_DOMAIN",
+      "title": "Bangumi接口域名",
+      "kind": "text",
+      "when": {
+        "BANGUMI_PROXY_ENABLE": "true"
+      }
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "BANGUMI_IMAGE_DOMAIN",
+      "title": "Bangumi图片域名",
+      "kind": "text",
+      "when": {
+        "BANGUMI_PROXY_ENABLE": "true"
+      }
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "SCRAP_FOLLOW_TMDB",
+      "title": "刮削跟随TMDB",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "TMDB_SCRAP_ORIGINAL_IMAGE",
+      "title": "使用原始语种图片",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "SCRAP_IMAGE_ALIAS",
+      "title": "图片别名",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "SCRAP_4K_BACKGROUND",
+      "title": "4K背景",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "SCRAP_SEASON_IMAGE_TO_ROOT",
+      "title": "季图片复制到根目录",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "FANART_ENABLE",
+      "title": "启用Fanart",
+      "kind": "toggle"
+    },
+    {
+      "group": "媒体与元数据",
+      "key": "FANART_LANG",
+      "title": "图片语言优先级",
+      "kind": "text",
+      "when": {
+        "FANART_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_ENABLE",
+      "title": "启用音乐",
+      "kind": "toggle"
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_SITE_ACCESS_ENABLE",
+      "title": "音乐站点访问",
+      "kind": "toggle",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "ACOUSTID_API_KEY",
+      "title": "AcoustID密钥",
+      "kind": "secret",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "THEAUDIODB_API_KEY",
+      "title": "TheAudioDB密钥",
+      "kind": "secret",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_COVER_PROXY",
+      "title": "封面代理",
+      "kind": "secret",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_TRACK_MATCH",
+      "title": "曲目匹配",
+      "kind": "text",
+      "choices": [
+        [
+          "strict",
+          "严格匹配"
+        ],
+        [
+          "fallback_ignore_duration",
+          "失败后忽略时长"
+        ],
+        [
+          "ignore_duration",
+          "忽略时长"
+        ]
+      ],
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_RELEASE_REGION_PRIORITY",
+      "title": "发行地区优先级",
+      "kind": "text",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_RELEASE_SCRIPT_PRIORITY",
+      "title": "发行文字优先级",
+      "kind": "text",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_ARTIST_CANONICAL_NAME",
+      "title": "艺人规范名",
+      "kind": "toggle",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_ARTIST_NAME_FALLBACK",
+      "title": "艺人别名回退",
+      "kind": "text",
+      "choices": [
+        [
+          "none",
+          "保留原名"
+        ],
+        [
+          "zh_then_latin",
+          "中文优先"
+        ],
+        [
+          "latin_then_zh",
+          "拉丁文字优先"
+        ]
+      ],
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_METADATA_TO_SIMPLIFIED",
+      "title": "元数据转简体",
+      "kind": "toggle",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_LOCAL_COVER_ENABLE",
+      "title": "本地封面",
+      "kind": "toggle",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_CUE_ENABLE",
+      "title": "读取CUE",
+      "kind": "toggle",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "LRCLIB_BASE_URL",
+      "title": "LRCLIB地址",
+      "kind": "text",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "AMLL_BASE_URL",
+      "title": "AMLL地址",
+      "kind": "text",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "LYRICS_BATCH_TIMEOUT",
+      "title": "歌词查询时限（秒）",
+      "kind": "integer",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "LYRICS_PROVIDER_RETRY_MAX_WAIT",
+      "title": "歌词重试等待上限（秒）",
+      "kind": "integer",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "音乐与歌词",
+      "key": "MUSIC_LYRICS_TO_SIMPLIFIED",
+      "title": "歌词转简体",
+      "kind": "toggle",
+      "when": {
+        "MUSIC_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_ENABLE",
+      "title": "启用智能助手",
+      "kind": "toggle"
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_GLOBAL",
+      "title": "全局助手",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_HIDE_ENTRY",
+      "title": "隐藏入口",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_VERBOSE",
+      "title": "显示详细过程",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_KNOWLEDGE_ENABLE",
+      "title": "知识库",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_PET",
+      "title": "助手形象ID",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_OUTPUT_LANGUAGE",
+      "title": "输出语言",
+      "kind": "text",
+      "choices": [
+        [
+          "zh-CN",
+          "简体中文"
+        ],
+        [
+          "zh-TW",
+          "繁体中文"
+        ],
+        [
+          "en-US",
+          "英语"
+        ],
+        [
+          "ja-JP",
+          "日语"
+        ],
+        [
+          "ko-KR",
+          "韩语"
+        ]
+      ],
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_JOB_INTERVAL",
+      "title": "任务检查周期",
+      "kind": "integer",
+      "choices": [
+        [
+          "0",
+          "关闭"
+        ],
+        [
+          "1",
+          "1小时"
+        ],
+        [
+          "3",
+          "3小时"
+        ],
+        [
+          "6",
+          "6小时"
+        ],
+        [
+          "12",
+          "12小时"
+        ],
+        [
+          "24",
+          "1天"
+        ],
+        [
+          "168",
+          "1周"
+        ],
+        [
+          "720",
+          "30天"
+        ]
+      ],
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_AGENT_RETRY_TRANSFER",
+      "title": "整理失败时重试",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_RECOMMEND_ENABLED",
+      "title": "智能推荐",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_RECOMMEND_USER_PREFERENCE",
+      "title": "推荐偏好",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true",
+        "AI_RECOMMEND_ENABLED": "true"
+      }
+    },
+    {
+      "group": "智能助手",
+      "key": "AI_RECOMMEND_MAX_ITEMS",
+      "title": "推荐数量",
+      "kind": "integer",
+      "min": 1,
+      "when": {
+        "AI_AGENT_ENABLE": "true",
+        "AI_RECOMMEND_ENABLED": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_PROVIDER",
+      "title": "模型供应商",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_MODEL",
+      "title": "模型名称",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_API_PROTOCOL",
+      "title": "API协议",
+      "kind": "text",
+      "choices": [
+        [
+          "auto",
+          "自动"
+        ],
+        [
+          "chat_completions",
+          "ChatCompletions"
+        ],
+        [
+          "responses",
+          "Responses"
+        ]
+      ],
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_BASE_URL_PRESET",
+      "title": "接口预设",
+      "kind": "optional",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_BASE_URL",
+      "title": "接口地址",
+      "kind": "optional",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_API_KEY",
+      "title": "模型密钥",
+      "kind": "secret",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_WEB_SEARCH_MODE",
+      "title": "联网搜索",
+      "kind": "text",
+      "choices": [
+        [
+          "local",
+          "本地"
+        ],
+        [
+          "builtin",
+          "内置"
+        ],
+        [
+          "auto",
+          "自动"
+        ],
+        [
+          "disabled",
+          "关闭"
+        ]
+      ],
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_THINKING_LEVEL",
+      "title": "思考强度",
+      "kind": "optional",
+      "choices": [
+        [
+          "off",
+          "关闭"
+        ],
+        [
+          "auto",
+          "自动"
+        ],
+        [
+          "minimal",
+          "minimal"
+        ],
+        [
+          "low",
+          "low"
+        ],
+        [
+          "medium",
+          "medium"
+        ],
+        [
+          "high",
+          "high"
+        ],
+        [
+          "max",
+          "max"
+        ],
+        [
+          "xhigh",
+          "xhigh"
+        ]
+      ],
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_TEMPERATURE",
+      "title": "温度（0至2）",
+      "kind": "decimal",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      },
+      "min": 0,
+      "max": 2
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_MAX_CONTEXT_TOKENS",
+      "title": "最大上下文（K）",
+      "kind": "integer",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_USER_AGENT",
+      "title": "自定义User-Agent",
+      "kind": "optional",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_USE_PROXY",
+      "title": "使用代理",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_SUPPORT_IMAGE_INPUT",
+      "title": "图片输入",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_SUPPORT_AUDIO_INPUT",
+      "title": "音频输入",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "LLM_SUPPORT_AUDIO_OUTPUT",
+      "title": "音频输出",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_INPUT_PROVIDER",
+      "title": "语音识别提供方",
+      "kind": "text",
+      "choices": [
+        [
+          "openai",
+          "openai"
+        ],
+        [
+          "openai_chat_audio",
+          "openai_chat_audio"
+        ],
+        [
+          "mimo",
+          "mimo"
+        ],
+        [
+          "minimax",
+          "minimax"
+        ]
+      ],
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_INPUT_MODEL",
+      "title": "识别模型",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_INPUT_API_KEY",
+      "title": "识别密钥",
+      "kind": "secret",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_INPUT_BASE_URL",
+      "title": "识别接口地址",
+      "kind": "optional",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_INPUT_LANGUAGE",
+      "title": "识别语言",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_OUTPUT_PROVIDER",
+      "title": "语音合成提供方",
+      "kind": "text",
+      "choices": [
+        [
+          "openai",
+          "openai"
+        ],
+        [
+          "openai_chat_audio",
+          "openai_chat_audio"
+        ],
+        [
+          "mimo",
+          "mimo"
+        ],
+        [
+          "minimax",
+          "minimax"
+        ]
+      ],
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_OUTPUT_MODEL",
+      "title": "合成模型",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_OUTPUT_API_KEY",
+      "title": "合成密钥",
+      "kind": "secret",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_OUTPUT_BASE_URL",
+      "title": "合成接口地址",
+      "kind": "optional",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_OUTPUT_VOICE",
+      "title": "音色",
+      "kind": "text",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "模型与音频",
+      "key": "AUDIO_OUTPUT_INCLUDE_TEXT",
+      "title": "附带文字",
+      "kind": "toggle",
+      "when": {
+        "AI_AGENT_ENABLE": "true"
+      }
+    },
+    {
+      "group": "日志与统计",
+      "key": "DEBUG",
+      "title": "调试模式",
+      "kind": "toggle"
+    },
+    {
+      "group": "日志与统计",
+      "key": "LOG_LEVEL",
+      "title": "日志级别",
+      "kind": "text",
+      "choices": [
+        [
+          "DEBUG",
+          "DEBUG"
+        ],
+        [
+          "INFO",
+          "INFO"
+        ],
+        [
+          "WARNING",
+          "WARNING"
+        ],
+        [
+          "ERROR",
+          "ERROR"
+        ],
+        [
+          "CRITICAL",
+          "CRITICAL"
+        ]
+      ],
+      "when": {
+        "DEBUG": "false"
+      }
+    },
+    {
+      "group": "日志与统计",
+      "key": "LOG_MAX_FILE_SIZE",
+      "title": "单个文件上限（MB）",
+      "kind": "integer",
+      "min": 1
+    },
+    {
+      "group": "日志与统计",
+      "key": "LOG_BACKUP_COUNT",
+      "title": "备份文件数",
+      "kind": "integer",
+      "min": 1
+    },
+    {
+      "group": "日志与统计",
+      "key": "LOG_FILE_FORMAT",
+      "title": "日志文件格式",
+      "kind": "text"
+    },
+    {
+      "group": "日志与统计",
+      "key": "SUBSCRIBE_STATISTIC_SHARE",
+      "title": "共享订阅统计",
+      "kind": "toggle"
+    },
+    {
+      "group": "日志与统计",
+      "key": "PLUGIN_STATISTIC_SHARE",
+      "title": "共享插件统计",
+      "kind": "toggle"
+    },
+    {
+      "group": "日志与统计",
+      "key": "USAGE_STATISTIC_SHARE",
+      "title": "共享使用统计",
+      "kind": "toggle"
+    },
+    {
+      "group": "日志与统计",
+      "key": "WORKFLOW_STATISTIC_SHARE",
+      "title": "共享工作流统计",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "TRANSFER_THREADS",
+      "title": "整理并发线程",
+      "kind": "integer",
+      "min": 1
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "TRANSFER_MAX_FAILED_RETRIES",
+      "title": "失败重试上限",
+      "kind": "integer",
+      "min": 1,
+      "max": 10
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "TRANSFER_SUCCESS_NOTIFICATION_AGGREGATION",
+      "title": "汇总整理成功通知",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "TRANSFER_FAILURE_NOTIFICATION_AGGREGATION",
+      "title": "汇总整理失败通知",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "TRANSFER_COPY_TRY_REFLINK",
+      "title": "尝试写时复制",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "PLUGIN_AUTO_RELOAD",
+      "title": "自动重载插件",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "PLUGIN_LOCAL_REPO_PATHS",
+      "title": "本地插件目录",
+      "kind": "optional"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "API_DOCS_ENABLE",
+      "title": "启用API文档",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "RUST_ACCEL",
+      "title": "Rust加速",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "ENCODING_DETECTION_PERFORMANCE_MODE",
+      "title": "编码检测性能模式",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "MONITOR_NETWORK_FAST_MODE",
+      "title": "网络监控快速模式",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "FS_PROXY_ENABLED",
+      "title": "启用文件系统代理",
+      "kind": "toggle"
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "FS_PROXY_TIMEOUT",
+      "title": "单次操作时限（秒）",
+      "kind": "integer",
+      "min": 5,
+      "when": {
+        "FS_PROXY_ENABLED": "true"
+      }
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "FS_PROXY_STALL_TIMEOUT",
+      "title": "无响应时限（秒）",
+      "kind": "integer",
+      "min": 10,
+      "when": {
+        "FS_PROXY_ENABLED": "true"
+      }
+    },
+    {
+      "group": "整理与实验功能",
+      "key": "MEDIASERVER_SYNC_INTERVAL",
+      "title": "媒体库同步间隔（小时）",
+      "kind": "integer"
+    }
+  ],
+  "notes": [
+    "只读字段不提交",
+    "GitHub 授权由专用授权接口管理",
+    "内置模块依赖 /system/module-settings",
+    "有序的 RECOGNIZE_SOURCE、SCRAP_SOURCE、SEARCH_SOURCE、MEDIASERVER_SYNC 使用媒体来源专页",
+    "敏感字段在客户端使用安全输入",
+    "环境缺项保持不可编辑"
+  ]
+}

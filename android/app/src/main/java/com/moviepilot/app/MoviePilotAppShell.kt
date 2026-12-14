@@ -133,6 +133,7 @@ import com.moviepilot.feature.settings.DownloadersSettingsScreen
 import com.moviepilot.feature.settings.MediaServerAccountBindingsScreen
 import com.moviepilot.feature.settings.MediaServersSettingsScreen
 import com.moviepilot.feature.settings.MediaSourcesSettingsScreen
+import com.moviepilot.feature.settings.SystemSettingsScreen
 import com.moviepilot.feature.settings.NotificationsSettingsScreen
 import com.moviepilot.feature.settings.PlaybackPreferencesScreen
 import com.moviepilot.feature.settings.PlaybackInfoPreferencesScreen
@@ -257,6 +258,8 @@ sealed interface AppRoute {
     data object Users : AppRoute
     data object SubscribeSearchSettings : AppRoute
     data object MediaSourcesSettings : AppRoute
+    /** 管理员高级设置不依赖资源搜索功能。 */
+    data object SystemSettings : AppRoute
     data object DownloadersSettings : AppRoute
     data object MediaServersSettings : AppRoute
     data object MediaServerAccountBindings : AppRoute
@@ -323,6 +326,7 @@ internal fun checkRoutePermission(
         AppRoute.Users,
         AppRoute.SubscribeSearchSettings,
         AppRoute.MediaSourcesSettings,
+        AppRoute.SystemSettings,
         AppRoute.DownloadersSettings,
         AppRoute.MediaServersSettings,
         AppRoute.DirectoriesSettings,
@@ -1441,7 +1445,8 @@ fun MoviePilotRootShell(
                         val target = when (sub) {
                             "users" -> AppRoute.Users
                             "subscribe" -> AppRoute.SubscribeSearchSettings
-                            "sources", "system" -> AppRoute.MediaSourcesSettings
+                            "sources" -> AppRoute.MediaSourcesSettings
+                            "system" -> AppRoute.SystemSettings
                             "downloaders" -> AppRoute.DownloadersSettings
                             "mediaservers" -> AppRoute.MediaServersSettings
                             "mediaserver-bindings", "account-bindings" -> AppRoute.MediaServerAccountBindings
@@ -1455,7 +1460,7 @@ fun MoviePilotRootShell(
                         if (target != null) pushRoute(target, MainTab.Workspace)
                     }
                     "users" -> pushRoute(AppRoute.Users, MainTab.Workspace)
-                    "systemSettings" -> pushRoute(AppRoute.MediaSourcesSettings, MainTab.Workspace)
+                    "systemSettings" -> pushRoute(AppRoute.SystemSettings, MainTab.Workspace)
                     "playbackSettings" -> pushRoute(AppRoute.PlaybackSettings, MainTab.Workspace)
                     "diagnostics" -> {
                         val sec = obj["section"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()
@@ -1884,6 +1889,7 @@ fun MoviePilotRootShell(
                                                                         onOpenUsers = { pushRoute(AppRoute.Users) },
                                                                         onOpenSubscribeSearch = { pushRoute(AppRoute.SubscribeSearchSettings) },
                                                                         onOpenMediaSources = { pushRoute(AppRoute.MediaSourcesSettings) },
+                                                                        onOpenSystemSettings = { pushRoute(AppRoute.SystemSettings) },
                                                                         onOpenDownloaders = { pushRoute(AppRoute.DownloadersSettings) },
                                                                         onOpenMediaServers = { pushRoute(AppRoute.MediaServersSettings) },
                                                                         onOpenMediaServerBindings = { pushRoute(AppRoute.MediaServerAccountBindings) },
@@ -2198,6 +2204,7 @@ fun MoviePilotRootShell(
                                                                     AppRoute.Users -> UsersManagementScreen(repository, s.identity.name, onBack = ::popRoute)
                                                                     AppRoute.SubscribeSearchSettings -> SubscribeSearchSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaSourcesSettings -> MediaSourcesSettingsScreen(repository, onBack = ::popRoute)
+                                                                    AppRoute.SystemSettings -> SystemSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.DownloadersSettings -> DownloadersSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaServersSettings -> MediaServersSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaServerAccountBindings -> MediaServerAccountBindingsScreen(repository, onBack = ::popRoute)

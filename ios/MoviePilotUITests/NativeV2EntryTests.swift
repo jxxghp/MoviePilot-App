@@ -2198,10 +2198,14 @@ final class NativeV2EntryTests: XCTestCase {
     reveal(settingsEntry, app: app)
     XCTAssertTrue(settingsEntry.waitForExistence(timeout: 10))
     tap(settingsEntry, app: app)
-    XCTAssertTrue(app.scrollViews["native-settings-scroll"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.scrollViews["native-system-settings-scroll"].waitForExistence(timeout: 10))
     let saveBtn = app.buttons["native-settings-save"]
     XCTAssertTrue(saveBtn.waitForExistence(timeout: 10))
     XCTAssertFalse(saveBtn.isEnabled)
+    XCTAssertTrue(app.switches["native-settings-image-cache"].waitForExistence(timeout: 12))
+    XCTAssertFalse(app.switches["native-settings-db-wal-enable"].exists)
+    XCTAssertTrue(app.switches["native-settings-module:test"].exists)
+    capture("advanced-system-admin")
     toggle("native-settings-image-cache", to: false, app: app)
     XCTAssertTrue(saveBtn.isEnabled)
     tap(saveBtn, app: app)
@@ -2223,9 +2227,26 @@ final class NativeV2EntryTests: XCTestCase {
     usersScroll.swipeDown()
     XCTAssertEqual(app.webViews.count, 0)
 
+    if #available(iOS 16.4, *) {
+      app.launchArguments = arguments
+      app.open(URL(string: "moviepilot://system-settings")!)
+      XCTAssertTrue(app.scrollViews["native-system-settings-scroll"].waitForExistence(timeout: 15))
+      let imageCache = app.switches["native-settings-image-cache"]
+      XCTAssertTrue(imageCache.waitForExistence(timeout: 10))
+      XCTAssertEqual(imageCache.value as? String, "0")
+      XCTAssertFalse(saveBtn.isEnabled)
+    }
     let counts = try await stats()
-    XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/system/env"] ?? 0, 1)
+    XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/system/env"] ?? 0, 3)
+    if #available(iOS 16.4, *) {
+      XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/system/module-settings"] ?? 0, 4)
+    } else {
+      XCTAssertEqual(counts["a"]?["GET api/v1/system/module-settings"], 3)
+    }
     XCTAssertEqual(counts["a"]?["POST api/v1/system/env"], 1)
+    XCTAssertEqual(counts["a"]?["ENV GLOBAL_IMAGE_CACHE"], 1)
+    XCTAssertNil(counts["a"]?["ENV MODULE_ENABLE"])
+    XCTAssertNil(counts["a"]?["ENV SEARCH_SOURCE"])
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/user"] ?? 0, 1)
     XCTAssertEqual(counts["unexpected"], [:])
   }
@@ -4397,6 +4418,36 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["GET api/v1/plugin/page/DemoPlugin"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 混合目录只展示原生仪表板，Vue 空卡和带参数的分区均不占用组件编排位置。
+  func testNativeDashboardHidesUnsupportedVueWidgets() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "dashboard-mixed")
+    defer { app.terminate() }
+    tap(tabButton("我的", app: app), app: app)
+    let chart = app.staticTexts["近 7 日任务分布"]
+    XCTAssertTrue(chart.waitForExistence(timeout: 15))
+    reveal(chart, app: app)
+    XCTAssertFalse(app.descendants(matching: .any)["native-dashboard-plugin-VueCompatDemo"].exists)
+    XCTAssertEqual(app.webViews.count, 0)
+    capture("dashboard-native-only")
+    tap(app.buttons["native-dashboard-edit-widgets"], app: app)
+    XCTAssertTrue(app.buttons["native-dashboard-widgets-save"].waitForExistence(timeout: 8))
+    let row = app.staticTexts["合成插件统计"].firstMatch
+    let list = app.collectionViews.firstMatch
+    for _ in 0..<4 where !row.isHittable { list.swipeUp() }
+    XCTAssertTrue(row.isHittable)
+    XCTAssertFalse(app.staticTexts["远程空卡"].exists)
+    XCTAssertFalse(app.staticTexts["远程参数卡"].exists)
+    capture("dashboard-editor-native-only")
+    tap(app.buttons["native-dashboard-widgets-save"], app: app)
+    XCTAssertTrue(chart.waitForExistence(timeout: 8))
+    let counts = try await stats()
+    for path in ["VueCompatDemo", "VueCompatDemo/extra", "DemoPlugin"] {
+      XCTAssertEqual(counts["a"]?["GET api/v1/plugin/dashboard/\(path)"], 1)
+    }
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
@@ -7765,7 +7816,7 @@ final class NativeV2EntryTests: XCTestCase {
     "native-downloads-scroll", "native-subscriptions-scroll", "native-calendar-scroll",
     "native-resource-search-scroll", "native-history-scroll", "native-sites-scroll",
     "native-messages-scroll", "native-files-scroll", "native-workflows-scroll",
-    "native-settings-scroll", "native-users-scroll",
+    "native-system-settings-scroll", "native-settings-scroll", "native-users-scroll",
     "native-media-search-scroll", "native-discover-grid", "native-discover-page",
   ]
 

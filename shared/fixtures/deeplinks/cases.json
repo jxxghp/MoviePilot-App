@@ -5,6 +5,8 @@
     { "url": "moviepilot://explore/douban_movies", "kind": "explore", "source": "douban_movies" },
     { "url": "moviepilot://dashboard", "kind": "dashboard" },
     { "url": "moviepilot://settings", "kind": "settings" },
+    { "url": "moviepilot://system-settings", "kind": "systemSettings" },
+    { "url": "moviepilot://settings/system", "kind": "systemSettings" },
     { "url": "moviepilot://search?q=%E6%B5%81%E6%B5%AA%E5%9C%B0%E7%90%83&type=media", "kind": "search", "query": "流浪地球", "searchKind": "media" },
     { "url": "moviepilot://media/tmdb/550?type=movie", "kind": "mediaDetail", "source": "themoviedb", "mediaId": "550", "mediaType": "电影" },
     { "url": "moviepilot://media/douban/1292052?type=tv", "kind": "mediaDetail", "source": "douban", "mediaId": "1292052", "mediaType": "电视剧" },
