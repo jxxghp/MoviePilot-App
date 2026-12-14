@@ -4587,6 +4587,64 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(snapshot.writes.isEmpty)
   }
 
+  /// 通过真实菜单选择剧集组、特别篇和类别，并重开验证保存结果与集数保护。
+  func testNativeSubscriptionSeriesRules() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    let total = app.textFields["native-subscribe-editor-total-episode"]
+    let start = app.textFields["native-subscribe-editor-start-episode"]
+    let group = app.buttons["native-subscribe-editor-episode-group"]
+    let season = app.buttons["native-subscribe-editor-season"]
+    let category = app.buttons["native-subscribe-editor-media-category"]
+    let save = app.buttons["native-subscribe-editor-save"]
+
+    /// 每次都从订阅卡片读取最新详情。
+    func openSeries() {
+      let card = app.descendants(matching: .any)["native-subscribe-card-702"].firstMatch
+      XCTAssertTrue(card.waitForExistence(timeout: 10))
+      card.press(forDuration: 1.0)
+      let edit = app.buttons["编辑订阅规则"]
+      XCTAssertTrue(edit.waitForExistence(timeout: 8))
+      edit.tap()
+      XCTAssertTrue(total.waitForExistence(timeout: 10))
+    }
+
+    /// 原生菜单弹出时直接点选目标，避免滚动关闭菜单。
+    func choose(_ field: XCUIElement, _ label: String) {
+      tap(field, app: app)
+      let button = app.buttons[label]
+      XCTAssertTrue(button.waitForExistence(timeout: 6), label)
+      button.tap()
+    }
+
+    openSeries()
+    replacePlainText(total, with: "1.5", app: app)
+    XCTAssertFalse(save.isEnabled)
+    replacePlainText(total, with: "24", app: app)
+    replacePlainText(start, with: "3", app: app)
+    XCTAssertTrue(save.isEnabled)
+    choose(group, "剧场版与正篇顺序（2 季 · 24 集）")
+    choose(season, "第 0 季（特别篇 / Specials）")
+    choose(category, "国产剧")
+    save.tap()
+    XCTAssertTrue(save.waitForNonExistence(timeout: 10))
+    openSeries()
+    XCTAssertEqual(total.value as? String, "24")
+    XCTAssertEqual(start.value as? String, "3")
+    reveal(group, app: app)
+    XCTAssertTrue(group.label.contains("剧场版与正篇顺序"), group.label)
+    XCTAssertTrue(season.label.contains("第 0 季"), season.label)
+    XCTAssertTrue(category.label.contains("国产剧"), category.label)
+    XCTAssertFalse(save.isEnabled)
+    capture("剧集组与特别篇重开")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["PUT api/v1/subscribe/"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/media/groups/111"], 2)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 在同一张订阅卡片上验证周期输入、明确清空、再次读取和默认规则隔离。
   func testNativeSubscriptionSearchInterval() async throws {
     continueAfterFailure = false

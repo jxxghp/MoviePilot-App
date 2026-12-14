@@ -2714,6 +2714,32 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return parsed
     }
 
+    /** 按策略顺序加载当前媒体类别，兼容旧版按名称索引的对象。 */
+    suspend fun fetchSubscriptionCategories(type: String): List<String> {
+        val root = readEditableResource(listOf("media", "category")).getOrNull().asObj() ?: return emptyList()
+        val values = root[canonicalMediaType(type)]
+        val names = values.asArr()?.mapNotNull { it.asPrim()?.takeIf { value -> value.isString }?.content }
+            ?: values.asObj()?.keys.orEmpty()
+        return names.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+
+    /** 仅按 TMDB 剧集身份读取分组，保存时使用原始 ID，名称和季集数只用于展示。 */
+    suspend fun fetchSubscriptionEpisodeGroups(item: SubscribeItemDto): List<Pair<String, String>> {
+        val id = item.mediaId.trim()
+        if (!isTvType(item.type) || normalizeMediaSource(item.mediaSource) != "themoviedb" ||
+            !id.matches(Regex("[1-9][0-9]*"))) return emptyList()
+        val groups = readEditableResource(listOf("media", "groups", id)).getOrNull().asArr().orEmpty()
+        return groups.mapNotNull { entry ->
+            val group = entry.asObj() ?: return@mapNotNull null
+            val key = group["id"].asPrim()?.takeIf { it.isString || it.intOrNull != null }?.content?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val name = group.str("name")?.takeIf { it.isNotBlank() } ?: key
+            val seasons = group.int("group_count") ?: 0
+            val episodes = group.int("episode_count") ?: 0
+            key to (name + "（" + seasons + " 季 · " + episodes + " 集）")
+        }.distinctBy { it.first }
+    }
+
     /** 按订阅 ID 拉取单条订阅完整规则详情（`GET /api/v1/subscribe/{id}`）。 */
     suspend fun fetchSubscriptionDetail(id: Int): SubscribeItemDto? {
         if (id <= 0) return null
@@ -3423,7 +3449,13 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         baseMap["episode_group"] = JsonPrimitive(item.episodeGroup)
         baseMap["include"] = JsonPrimitive(item.include)
         baseMap["exclude"] = JsonPrimitive(item.exclude)
-        baseMap["media_category"] = JsonPrimitive(item.mediaCategory)
+        // 服务端优先按稳定 ID 解析分类。未编辑时省略整对字段，改选或清空只提交路径。
+        val previousCategory = baseMap.remove("media_category").asPrim()?.content?.takeUnless { it == "null" }.orEmpty()
+        baseMap.remove("media_category_id")
+        val category = item.mediaCategory.trim()
+        if (!isUpdate || category != previousCategory.trim()) {
+            baseMap["media_category"] = if (category.isEmpty()) JsonNull else JsonPrimitive(category)
+        }
         baseMap["custom_words"] = JsonPrimitive(item.customWords)
 
         return submitSubscription(JsonObject(baseMap), isUpdate, item.id)

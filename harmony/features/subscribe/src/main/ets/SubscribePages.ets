@@ -730,8 +730,9 @@ export struct HarmonySubscriptionsPage {
     return this.items.filter((i: MpSubscribeItem) => i.type === this.filter);
   }
 
+  /** 显式为零的季号表示特别篇，不能映射到第一季。 */
   private episodeTag(ep: MpCalendarEpisodeItem): string {
-    const s = ep.seasonNumber > 0 ? `S${String(ep.seasonNumber).padStart(2, '0')}` : 'S01';
+    const s = ep.seasonNumber >= 0 ? `S${String(ep.seasonNumber).padStart(2, '0')}` : 'S01';
     const e = ep.episodeNumber > 0 ? `E${String(ep.episodeNumber).padStart(2, '0')}` : '';
     return `${s}${e}`;
   }
@@ -1105,7 +1106,9 @@ export struct HarmonySubscriptionsPage {
                       .width('100%')
 
                     Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                      if ((this.filesInfo?.subscribe ?? this.filesTargetSub)!.season > 0) {
+                      if ((this.filesInfo?.subscribe ?? this.filesTargetSub)!.type === '电视剧' &&
+                        (this.filesInfo?.subscribe ?? this.filesTargetSub)!.hasSeason !== false &&
+                        (this.filesInfo?.subscribe ?? this.filesTargetSub)!.season >= 0) {
                         NativeAdaptiveBadge({
                           text: `S${String((this.filesInfo?.subscribe ?? this.filesTargetSub)!.season).padStart(2, '0')}`,
                           tintHex: this.accentHex,
@@ -1595,7 +1598,7 @@ export struct HarmonySubscriptionsPage {
                         })
                       }
                       Column({ space: 5 }) {
-                        Text(`${sub.name}${sub.season > 0 ? ' S' + String(sub.season).padStart(2, '0') : ''}`)
+                        Text(`${sub.name}${sub.type === '电视剧' && sub.hasSeason !== false && sub.season >= 0 ? ' S' + String(sub.season).padStart(2, '0') : ''}`)
                           .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).maxLines(1).width('100%')
                         if (sub.totalEpisode > 0) {
                           Text(`已更新 ${RustCoreBridge.computeSubscribeProgress(sub.totalEpisode, sub.lackEpisode).label}`)
@@ -1711,7 +1714,7 @@ export struct HarmonySubscriptionsPage {
                           .maxLines(2)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .layoutWeight(1)
-                        if (sub.type === '电视剧' && sub.season > 0) {
+                        if (sub.type === '电视剧' && sub.hasSeason !== false && sub.season >= 0) {
                           NativeAdaptiveBadge({
                             text: `第 ${sub.season} 季`,
                             tintHex: this.accentHex
@@ -2485,7 +2488,7 @@ struct HarmonySubscribeRowCard {
 
         Column({ space: 6 }) {
           Row({ space: 8 }) {
-            Text(`${this.sub.name}${this.sub.season > 0 ? ' S' + String(this.sub.season).padStart(2, '0') : ''}`)
+            Text(`${this.sub.name}${this.sub.type === '电视剧' && this.sub.hasSeason !== false && this.sub.season >= 0 ? ' S' + String(this.sub.season).padStart(2, '0') : ''}`)
               .fontSize(15.5)
               .fontWeight(FontWeight.Bold)
               .fontColor('#F8FAFC')

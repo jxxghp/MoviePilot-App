@@ -554,6 +554,12 @@ export interface MpNotificationSwitchItem {
   missingUser: string;
 }
 
+/** 订阅表单候选值，保存原始标识而非界面标题。 */
+export interface MpSubscribeOption {
+  value: string;
+  label: string;
+}
+
 /** 订阅列表及文件详情共用条目，保留媒体来源与逐集信息以定位首个缺集。 */
 export interface MpSubscribeItem extends SubscribeAirInput {
   id: number;
@@ -4869,6 +4875,53 @@ export class MoviePilotRepository {
     };
   }
 
+  /** 读取当前媒体类别的有序选项，兼容按名称索引的旧对象。 */
+  async fetchSubscriptionCategories(type: string): Promise<MpSubscribeOption[]> {
+    const resp = await this.get(['media', 'category']);
+    const root = asRec(parseJsonSafe(resp.body));
+    if (resp.status !== 200 || !root || (root['success'] !== undefined && root['success'] !== true)) { return []; }
+    const entries = (asRec(root['data']) ?? root)[normalizeMediaTypeForV3(type)];
+    const legacy = asRec(entries);
+    const values: Object[] = legacy ? Object.keys(legacy) : asArr(entries);
+    const options: MpSubscribeOption[] = [];
+    const seen = new Set<string>();
+    for (const entry of values) {
+      if (typeof entry !== 'string') { continue; }
+      const name = entry.trim();
+      if (!name || seen.has(name)) { continue; }
+      seen.add(name);
+      options.push({ value: name, label: name });
+    }
+    return options;
+  }
+
+  /** 仅 TMDB 剧集请求分组列表，忽略缺失标识及重复记录。 */
+  async fetchSubscriptionEpisodeGroups(item: MpSubscribeItem): Promise<MpSubscribeOption[]> {
+    const id = (item.mediaId ?? '').trim();
+    if (item.type !== '电视剧' || normalizeMediaSourceCode(item.mediaSource ?? '') !== 'themoviedb' ||
+      !/^[1-9][0-9]*$/.test(id)) { return []; }
+    const resp = await this.get(['media', 'groups', id]);
+    const parsed = parseJsonSafe(resp.body);
+    const root = asRec(parsed);
+    if (resp.status !== 200 || (root && root['success'] !== undefined && root['success'] !== true)) { return []; }
+    const options: MpSubscribeOption[] = [];
+    const seen = new Set<string>();
+    for (const row of unwrapArray(parsed)) {
+      const group = asRec(row);
+      if (!group) { continue; }
+      const key = group['id'];
+      if (typeof key !== 'string' && (typeof key !== 'number' || !Number.isInteger(key))) { continue; }
+      const value = String(key).trim();
+      if (!value || seen.has(value)) { continue; }
+      seen.add(value);
+      const name = strVal(group, 'name').trim() || value;
+      const seasons = numVal(group, 'group_count');
+      const episodes = numVal(group, 'episode_count');
+      options.push({ value: value, label: name + '（' + seasons + ' 季 · ' + episodes + ' 集）' });
+    }
+    return options;
+  }
+
   /** 拉取订阅列表，供列表、编辑及文件弹窗共用。 */
   async fetchSubscriptions(strictWidget: boolean = false): Promise<MpSubscribeItem[]> {
     const resp = await this.get(['subscribe'], {}, true);
@@ -8619,7 +8672,17 @@ export class MoviePilotRepository {
     let payloadObj: Record<string, Object | null> = {};
     if (sub.rawJson && sub.rawJson.length > 2) {
       const parsed = asRec(parseJsonSafe(sub.rawJson));
-      if (parsed) { payloadObj = parsed; }
+      if (parsed) {
+        // 旧稳定 ID 优先级高于路径。只在改选或清空时提交分类路径，让后端重新解析。
+        for (const field of Object.keys(parsed)) {
+          if (field !== 'media_category_id' && field !== 'media_category') { payloadObj[field] = parsed[field]; }
+        }
+        if (sub.mediaCategory !== undefined && sub.mediaCategory.trim() !== strVal(parsed, 'media_category').trim()) {
+          payloadObj['media_category'] = sub.mediaCategory.trim() || null;
+        }
+      }
+    } else if (sub.mediaCategory !== undefined) {
+      payloadObj['media_category'] = sub.mediaCategory.trim() || null;
     }
     payloadObj['id'] = sub.id;
     payloadObj['name'] = sub.name;
@@ -8633,9 +8696,8 @@ export class MoviePilotRepository {
     payloadObj['best_version_full'] = (sub.bestVersion && sub.bestVersionFull) ? 1 : 0;
     payloadObj['save_path'] = sub.savePath;
     if (sub.keyword !== undefined) { payloadObj['keyword'] = sub.keyword; }
-    if (sub.mediaCategory !== undefined) { payloadObj['media_category'] = sub.mediaCategory; }
     if (sub.type === '电视剧') {
-      payloadObj['season'] = sub.season >= 0 ? sub.season : 1;
+      payloadObj['season'] = sub.hasSeason === false || sub.season < 0 ? null : sub.season;
       payloadObj['total_episode'] = Math.max(0, sub.totalEpisode);
       payloadObj['start_episode'] = Math.max(0, sub.startEpisode ?? 0);
     }

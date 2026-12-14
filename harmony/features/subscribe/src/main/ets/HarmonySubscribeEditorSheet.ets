@@ -1,6 +1,7 @@
 import {
   MoviePilotRepository,
   MpSubscribeItem,
+  MpSubscribeOption,
   MpSiteItem,
   MpServiceConfig,
   MpFilterRuleGroup
@@ -20,13 +21,7 @@ import {
   mpSecondaryText
 } from '@moviepilot/design_system';
 
-/** 同时保存选项标题与服务端过滤值，避免把本地化标题写入订阅。 */
-interface SubscribeEditorFilterOption {
-  value: string;
-  label: string;
-}
-
-const EDITOR_QUALITY_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_QUALITY_OPTIONS: MpSubscribeOption[] = [
   { value: '', label: '全部' },
   { value: 'Blu-?Ray.+VC-?1|Blu-?Ray.+AVC|UHD.+blu-?ray.+HEVC|MiniBD', label: '蓝光原盘' },
   { value: 'Remux', label: 'Remux' },
@@ -38,14 +33,14 @@ const EDITOR_QUALITY_OPTIONS: SubscribeEditorFilterOption[] = [
   { value: '[Hx].?264|AVC', label: 'H264' }
 ];
 
-const EDITOR_RESOLUTION_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_RESOLUTION_OPTIONS: MpSubscribeOption[] = [
   { value: '', label: '全部' },
   { value: '4K|2160p|x2160', label: '4K' },
   { value: '1080[pi]|x1080', label: '1080p' },
   { value: '720[pi]|x720', label: '720p' }
 ];
 
-const EDITOR_EFFECT_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_EFFECT_OPTIONS: MpSubscribeOption[] = [
   { value: '', label: '全部' },
   { value: 'Dolby[\\s.]+Vision|DOVI|[\\s.]+DV[\\s.]+', label: '杜比视界' },
   { value: 'Dolby[\\s.]*\\+?Atmos|Atmos', label: '杜比全景声' },
@@ -53,14 +48,14 @@ const EDITOR_EFFECT_OPTIONS: SubscribeEditorFilterOption[] = [
   { value: '[\\s.]+SDR[\\s.]+', label: 'SDR' }
 ];
 
-const EDITOR_AUDIO_QUALITY_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_AUDIO_QUALITY_OPTIONS: MpSubscribeOption[] = [
   { value: '', label: '全部' },
   { value: 'hires', label: 'Hi-Res' },
   { value: 'hires|lossless', label: '无损及以上' },
   { value: 'lossy', label: '有损' }
 ];
 
-const EDITOR_AUDIO_FORMAT_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_AUDIO_FORMAT_OPTIONS: MpSubscribeOption[] = [
   { value: '', label: '全部' },
   { value: 'DSD|FLAC|ALAC|APE|WAV|AIFF|PCM', label: '无损格式' },
   { value: 'DSD', label: 'DSD' },
@@ -77,7 +72,7 @@ const EDITOR_AUDIO_FORMAT_OPTIONS: SubscribeEditorFilterOption[] = [
   { value: 'WMA', label: 'WMA' }
 ];
 
-const EDITOR_AUDIO_BITRATE_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_AUDIO_BITRATE_OPTIONS: MpSubscribeOption[] = [
   { value: '0', label: '不限' },
   { value: '128000', label: '128 kbps' },
   { value: '192000', label: '192 kbps' },
@@ -85,14 +80,14 @@ const EDITOR_AUDIO_BITRATE_OPTIONS: SubscribeEditorFilterOption[] = [
   { value: '320000', label: '320 kbps' }
 ];
 
-const EDITOR_AUDIO_BIT_DEPTH_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_AUDIO_BIT_DEPTH_OPTIONS: MpSubscribeOption[] = [
   { value: '0', label: '不限' },
   { value: '16', label: '16-bit' },
   { value: '24', label: '24-bit' },
   { value: '32', label: '32-bit' }
 ];
 
-const EDITOR_AUDIO_SAMPLE_RATE_OPTIONS: SubscribeEditorFilterOption[] = [
+const EDITOR_AUDIO_SAMPLE_RATE_OPTIONS: MpSubscribeOption[] = [
   { value: '0', label: '不限' },
   { value: '44100', label: '44.1 kHz' },
   { value: '48000', label: '48 kHz' },
@@ -103,7 +98,7 @@ const EDITOR_AUDIO_SAMPLE_RATE_OPTIONS: SubscribeEditorFilterOption[] = [
 ];
 
 /** 判断是否需要额外显示已有的非预设值。 */
-function hasEditorPreset(options: SubscribeEditorFilterOption[], current: string): boolean {
+function hasEditorPreset(options: MpSubscribeOption[], current: string): boolean {
   for (let i = 0; i < options.length; i++) {
     if (options[i].value === current) { return true; }
   }
@@ -156,6 +151,8 @@ export struct HarmonySubscribeEditorSheet {
   @State private edCustomWords: string = '';
   @State private edSearchImdb: boolean = false;
   @State private edInterval: string | null = null;
+  @State private categories: MpSubscribeOption[] = [];
+  @State private episodeGroups: MpSubscribeOption[] = [];
   @State private allSites: MpSiteItem[] = [];
   @State private allDownloaders: MpServiceConfig[] = [];
   @State private allRuleGroups: MpFilterRuleGroup[] = [];
@@ -169,6 +166,15 @@ export struct HarmonySubscribeEditorSheet {
   aboutToAppear(): void {
     if (!MoviePilotRepository.allowsMediaType(this.item.type)) { this.onDismiss(); return; }
     this.hydrateFromItem();
+    if (!this.isDefaultRule) {
+      const repo = MoviePilotRepository.shared();
+      repo.fetchSubscriptionCategories(this.item.type).then((options: MpSubscribeOption[]) => {
+        this.categories = options;
+      }).catch(() => { this.categories = []; });
+      repo.fetchSubscriptionEpisodeGroups(this.item).then((options: MpSubscribeOption[]) => {
+        this.episodeGroups = options;
+      }).catch(() => { this.episodeGroups = []; });
+    }
     this.loadAuxiliaryOptions().catch(() => {
       this.errorTip = '部分可选项读取失败，保留原有选择';
     });
@@ -196,7 +202,7 @@ export struct HarmonySubscribeEditorSheet {
     this.edKeyword = sub.keyword ?? '';
     this.edTotalEp = sub.totalEpisode > 0 ? String(sub.totalEpisode) : '';
     this.edStartEp = (sub.startEpisode ?? 0) > 0 ? String(sub.startEpisode) : '';
-    this.edSeason = sub.season >= 0 && sub.type === '电视剧' ? String(sub.season) : '';
+    this.edSeason = sub.hasSeason !== false && sub.season >= 0 && sub.type === '电视剧' ? String(sub.season) : '';
     this.edEpGroup = sub.episodeGroup ?? '';
     this.edSavePath = sub.savePath ?? '';
     this.edDownloader = sub.downloader ?? '';
@@ -248,9 +254,25 @@ export struct HarmonySubscribeEditorSheet {
     return /^[0-9]+$/.test(this.edInterval) && hours >= 1 && hours <= 8760;
   }
 
+  /** 空值保留默认语义，不允许将负号、小数或超长数字改写成其它集数。 */
+  private validNumber(value: string, maximum: number = 2147483647): boolean {
+    return value === '' || (/^[0-9]+$/.test(value) && Number(value) <= maximum);
+  }
+
+  /** 旧订阅超过选项范围时仍允许编辑其它字段，改季时限制在 0–100。 */
+  private validSeason(): boolean {
+    return this.validNumber(this.edSeason, 100) || (this.item.hasSeason !== false && this.edSeason === String(this.item.season));
+  }
+
+  /** 提交方法与顶栏使用相同校验，隐藏的默认规则不校验剧集字段。 */
+  private validDraft(): boolean {
+    return this.validInterval() && (this.isDefaultRule || this.item.type !== '电视剧' ||
+      (this.validSeason() && this.validNumber(this.edTotalEp) && this.validNumber(this.edStartEp)));
+  }
+
   /** 从草稿构造单条订阅与默认规则共用的保存数据。 */
   private buildUpdatedItem(): MpSubscribeItem {
-    const parsedSeason = this.edSeason.trim().length > 0 ? Number(this.edSeason.trim()) : this.item.season;
+    const series = !this.isDefaultRule && this.item.type === '电视剧';
     const parsedTotal = this.edTotalEp.trim().length > 0 ? Number(this.edTotalEp.trim()) : 0;
     const parsedStart = this.edStartEp.trim().length > 0 ? Number(this.edStartEp.trim()) : 0;
     return {
@@ -258,8 +280,8 @@ export struct HarmonySubscribeEditorSheet {
       name: this.item.name,
       year: this.item.year,
       type: this.item.type,
-      season: Number.isFinite(parsedSeason) && parsedSeason >= 0 ? Math.trunc(parsedSeason) : this.item.season,
-      hasSeason: this.item.hasSeason,
+      season: series ? Number(this.edSeason) : this.item.season,
+      hasSeason: series ? this.edSeason.length > 0 : this.item.hasSeason,
       totalEpisode: Number.isFinite(parsedTotal) && parsedTotal >= 0 ? Math.trunc(parsedTotal) : 0,
       lackEpisode: this.item.lackEpisode,
       state: this.item.state,
@@ -304,7 +326,7 @@ export struct HarmonySubscribeEditorSheet {
 
   /** 仅在服务端确认成功后关闭，失败可继续修改原草稿。 */
   private async handleSave(): Promise<void> {
-    if (this.isSaving || this.deletingSubscribe || !this.validInterval()) { return; }
+    if (this.isSaving || this.deletingSubscribe || !this.validDraft()) { return; }
     this.isSaving = true;
     this.errorTip = '';
     const updated = this.buildUpdatedItem();
@@ -367,20 +389,34 @@ export struct HarmonySubscribeEditorSheet {
 
   /** 影视与音乐沿用相同的换行选择布局，保留非预设值直至用户主动改选。 */
   @Builder
-  filterOptions(title: string, options: SubscribeEditorFilterOption[], selected: string, choose: (value: string) => void) {
+  filterOptions(title: string, options: MpSubscribeOption[], selected: string, choose: (value: string) => void) {
     Text(title).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
     Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-      ForEach(options, (option: SubscribeEditorFilterOption) => {
+      ForEach(options, (option: MpSubscribeOption) => {
         NativeAdaptivePill({
           title: option.label,
           selected: selected === option.value,
           onTap: () => { choose(option.value); }
         })
-      }, (option: SubscribeEditorFilterOption) => title + '_' + option.value + '_' + String(selected === option.value))
+      }, (option: MpSubscribeOption) => title + '_' + option.value + '_' + String(selected === option.value))
       if (selected.length > 0 && !hasEditorPreset(options, selected)) {
         Text('自定义 (' + selected + ')').fontSize(13).fontColor(this.accentHex)
       }
     }
+  }
+
+  /** 使用本端换行选项选择剧集组和分类，输入框仍允许手动填写与清空。 */
+  @Builder
+  suggestions(options: MpSubscribeOption[], selected: string, choose: (value: string) => void) {
+    Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+      ForEach(options, (option: MpSubscribeOption) => {
+        NativeAdaptivePill({
+          title: option.label,
+          selected: selected === option.value,
+          onTap: () => { choose(option.value); }
+        })
+      }, (option: MpSubscribeOption) => option.value + '_' + String(selected === option.value))
+    }.padding({ left: 16, right: 16, bottom: 12 })
   }
 
   /** 默认规则和单条订阅共用编辑器，按媒体类型切换可用字段。 */
@@ -390,7 +426,7 @@ export struct HarmonySubscribeEditorSheet {
         title: this.isDefaultRule ? `默认订阅规则 · ${this.item.type}` : `编辑订阅 · ${this.item.name}`,
         cancelText: '取消',
         actionText: this.isSaving ? '保存中' : '保存',
-        actionEnabled: !this.isSaving && !this.deletingSubscribe && this.validInterval(),
+        actionEnabled: !this.isSaving && !this.deletingSubscribe && this.validDraft(),
         onCancel: () => { if (!this.isSaving && !this.deletingSubscribe) { this.onDismiss(); } },
         onAction: () => { this.handleSave(); }
       })
@@ -457,6 +493,7 @@ export struct HarmonySubscribeEditorSheet {
                   HarmonyFormInputRow({
                     label: '总集数',
                     value: this.edTotalEp,
+                    errorText: this.validNumber(this.edTotalEp) ? '' : '请填写非负整数',
                     placeholder: '自动',
                     inputType: InputType.Number,
                     onChange: (v: string) => { this.edTotalEp = v; }
@@ -465,6 +502,7 @@ export struct HarmonySubscribeEditorSheet {
                   HarmonyFormInputRow({
                     label: '开始集数',
                     value: this.edStartEp,
+                    errorText: this.validNumber(this.edStartEp) ? '' : '请填写非负整数',
                     placeholder: '1',
                     inputType: InputType.Number,
                     onChange: (v: string) => { this.edStartEp = v; }
@@ -473,6 +511,7 @@ export struct HarmonySubscribeEditorSheet {
                   HarmonyFormInputRow({
                     label: '指定季',
                     value: this.edSeason,
+                    errorText: this.validSeason() ? '' : '可填 0–100，0 为特别篇',
                     placeholder: '0~100',
                     inputType: InputType.Number,
                     onChange: (v: string) => { this.edSeason = v; }
@@ -484,6 +523,9 @@ export struct HarmonySubscribeEditorSheet {
                     placeholder: '留空使用默认分组',
                     onChange: (v: string) => { this.edEpGroup = v; }
                   })
+                  if (this.episodeGroups.length > 0) {
+                    this.suggestions(this.episodeGroups, this.edEpGroup, (value: string) => { this.edEpGroup = value; })
+                  }
                 }
               }.width('100%')
             }
@@ -703,6 +745,9 @@ export struct HarmonySubscribeEditorSheet {
                   placeholder: '留空自动识别',
                   onChange: (v: string) => { this.edMediaCategory = v; }
                 })
+                if (this.categories.length > 0) {
+                  this.suggestions(this.categories, this.edMediaCategory, (value: string) => { this.edMediaCategory = value; })
+                }
                 if (this.item.type !== '音乐') {
                   HarmonyFormDivider()
                   HarmonyFormInputRow({

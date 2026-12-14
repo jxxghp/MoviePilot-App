@@ -172,6 +172,22 @@ struct NativeSubscribeEditorSheet: View {
     draft.intervalText == nil || draft.searchInterval != nil
   }
 
+  /// 保存前校验可见的周期和集数，表单与保存方法共用同一条件。
+  private var validNumbers: Bool {
+    isSearchIntervalValid
+      && (isDefaultMode || !isTvSubscribe
+        || (Self.validNumber(draft.totalText) && Self.validNumber(draft.startText)))
+  }
+
+  /// 集数允许留空，禁止将小数、负数或溢出输入改写成其它合法值。
+  private static func validNumber(_ text: String, maximum: Int = Int(Int32.max)) -> Bool {
+    if text.isEmpty { return true }
+    guard text.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int(text) else {
+      return false
+    }
+    return value <= maximum
+  }
+
   private var hasChanges: Bool {
     if case .create = mode { return loaded != nil }
     guard let loaded else { return false }
@@ -265,7 +281,7 @@ struct NativeSubscribeEditorSheet: View {
             Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
           }
           .tint(.primary)
-          .disabled(isSaving || loaded == nil || !hasChanges || !isSearchIntervalValid)
+          .disabled(isSaving || loaded == nil || !hasChanges || !validNumbers)
           .accessibilityIdentifier("native-subscribe-editor-save")
         }
       }
@@ -292,6 +308,7 @@ struct NativeSubscribeEditorSheet: View {
           applyCustomPrompt(prompt, value: customInputBuffer)
           activeCustomPrompt = nil
         }
+        .disabled(prompt == .season && !Self.validNumber(customInputBuffer, maximum: 100))
         Button("取消", role: .cancel) {
           activeCustomPrompt = nil
         }
@@ -406,7 +423,7 @@ struct NativeSubscribeEditorSheet: View {
         }
         episodeNumberRow(
           label: "总集数",
-          value: $draft.totalEpisode,
+          text: $draft.totalText,
           emptyPlaceholder: "自动获取",
           unitSuffix: "集",
           id: "total-episode"
@@ -414,7 +431,7 @@ struct NativeSubscribeEditorSheet: View {
         CinematicFormDivider()
         episodeNumberRow(
           label: "开始集数",
-          value: $draft.startEpisode,
+          text: $draft.startText,
           emptyPlaceholder: "从第 1 集起",
           unitSuffix: "集",
           id: "start-episode"
@@ -1095,55 +1112,50 @@ struct NativeSubscribeEditorSheet: View {
     .accessibilityIdentifier("native-subscribe-editor-\(id)")
   }
 
-  /// 构建剧集序号输入行并统一过滤非数字字符。
+  /// 保留未完成的集数输入，步进和手动输入都能清空并回到默认值。
   private func episodeNumberRow(
     label: String,
-    value: Binding<Int>,
+    text: Binding<String>,
     emptyPlaceholder: String,
     unitSuffix: String,
     id: String
   ) -> some View {
-    HStack(spacing: 8) {
-      Text(label).font(.body).foregroundStyle(.primary)
-      Spacer(minLength: 8)
-      TextField(
-        emptyPlaceholder,
-        text: Binding(
-          get: { value.wrappedValue > 0 ? String(value.wrappedValue) : "" },
-          set: { raw in
-            let digits = raw.filter(\.isNumber)
-            value.wrappedValue = min(max(Int(digits) ?? 0, 0), 9999)
-          }
-        )
-      )
-      .textFieldStyle(.plain)
-      .keyboardType(.numberPad)
-      .font(.subheadline.monospacedDigit())
-      .foregroundStyle(.primary)
-      .multilineTextAlignment(.trailing)
-      .frame(maxWidth: 110)
-      .accessibilityIdentifier("native-subscribe-editor-\(id)")
-
-      if value.wrappedValue > 0 {
-        Text(unitSuffix)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+    let valid = Self.validNumber(text.wrappedValue)
+    return HStack(spacing: 8) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(label).font(.body).foregroundStyle(.primary)
+        if !valid {
+          Text("请填写非负整数").font(.caption2).foregroundStyle(NativeTheme.danger)
+        }
       }
-
+      Spacer(minLength: 8)
+      TextField(emptyPlaceholder, text: text)
+        .textFieldStyle(.plain)
+        .keyboardType(.numberPad)
+        .font(.subheadline.monospacedDigit())
+        .foregroundStyle(valid ? .primary : NativeTheme.danger)
+        .multilineTextAlignment(.trailing)
+        .frame(maxWidth: 110)
+        .accessibilityIdentifier("native-subscribe-editor-\(id)")
+      if !text.wrappedValue.isEmpty {
+        Text(unitSuffix).font(.subheadline).foregroundStyle(.secondary)
+      }
       Stepper(
         "",
         value: Binding(
-          get: { value.wrappedValue },
-          set: { value.wrappedValue = min(max($0, 0), 9999) }
+          get: { valid ? (Int(text.wrappedValue) ?? 0) : 0 },
+          set: { text.wrappedValue = $0 > 0 ? String($0) : "" }
         ),
-        in: 0...9999
+        in: 0...Int(Int32.max)
       )
       .labelsHidden()
+      .disabled(!valid)
     }
     .padding(.horizontal, 16).padding(.vertical, 10)
     .frame(minHeight: 52)
   }
 
+  /// 规则和路径使用统一的行内文本输入。
   private func inputRow(
     _ label: String, text: Binding<String>, placeholder: String, id: String
   ) -> some View {
@@ -1326,14 +1338,16 @@ struct NativeSubscribeEditorSheet: View {
 
       // 电视剧 + TMDB 来源时自动拉取剧集组（对齐 Web `getEpisodeGroups`）
       if !isDefaultMode,
-        snapshot.mediaSource == "themoviedb",
-        !snapshot.mediaID.isEmpty,
+        ["themoviedb", "tmdb"].contains(snapshot.mediaSource.lowercased()),
+        snapshot.mediaID.first != "0", (Int(snapshot.mediaID) ?? 0) > 0,
+        snapshot.mediaID.utf8.allSatisfy({ (48...57).contains($0) }),
         snapshot.mediaType == "电视剧" || snapshot.mediaType.lowercased() == "tv"
       {
         if let ep = try? APIEndpoint(path: ["media", "groups", snapshot.mediaID]),
           let groups = try? await session.request(ep, as: [NativeSubEpisodeGroupOption].self).value
         {
-          episodeGroups = groups
+          var seen = Set<String>()
+          episodeGroups = groups.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
         }
       }
     } catch is CancellationError {
@@ -1353,7 +1367,9 @@ struct NativeSubscribeEditorSheet: View {
     var result: [String: [String]] = [:]
     for (typeKey, rawVal) in container {
       if let arr = rawVal as? [String] {
-        result[typeKey] = arr.filter { !$0.isEmpty }
+        var seen = Set<String>()
+        result[typeKey] = arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .filter { !$0.isEmpty && seen.insert($0).inserted }
       } else if let dict = rawVal as? [String: Any] {
         result[typeKey] = dict.keys.filter { !$0.isEmpty }.sorted()
       }
@@ -1363,7 +1379,7 @@ struct NativeSubscribeEditorSheet: View {
 
   /// 保存成功后才通知父页刷新，拒绝或超时均保留当前草稿。
   private func save() async {
-    guard !isSaving, let baseline = loaded, hasChanges, isSearchIntervalValid else { return }
+    guard !isSaving, let baseline = loaded, hasChanges, validNumbers else { return }
     isSaving = true
     errorMessage = nil
     defer { isSaving = false }
@@ -1652,18 +1668,17 @@ private struct NativeSubEpisodeGroupOption: Decodable, Sendable, Identifiable {
     case episodeCount = "episode_count"
   }
 
+  /// 缺少标识的分组交给列表丢弃，避免生成无法提交的本地标识。
   init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    if let strID = try? c.decode(String.self, forKey: .id) {
-      id = strID
-    } else if let intID = try? c.decode(Int.self, forKey: .id) {
-      id = String(intID)
-    } else {
-      id = UUID().uuidString
-    }
-    name = (try? c.decode(String.self, forKey: .name)) ?? id
-    groupCount = (try? c.decode(Int.self, forKey: .groupCount)) ?? 0
-    episodeCount = (try? c.decode(Int.self, forKey: .episodeCount)) ?? 0
+    let c = try? decoder.container(keyedBy: CodingKeys.self)
+    let stringID = try? c?.decode(String.self, forKey: .id)
+    let numberID = try? c?.decode(Int.self, forKey: .id)
+    id = (stringID ?? numberID.map(String.init) ?? "").trimmingCharacters(
+      in: .whitespacesAndNewlines)
+    let title = (try? c?.decode(String.self, forKey: .name)) ?? ""
+    name = title.isEmpty ? id : title
+    groupCount = (try? c?.decode(Int.self, forKey: .groupCount)) ?? 0
+    episodeCount = (try? c?.decode(Int.self, forKey: .episodeCount)) ?? 0
   }
 }
 
@@ -1817,8 +1832,16 @@ private struct NativeSubscribeDetailDraft: Equatable {
   var mediaCategory = ""
   var episodeGroup = ""
   var season: Int? = nil
-  var totalEpisode = 0
-  var startEpisode = 0
+  var totalText = ""
+  var startText = ""
+  var totalEpisode: Int {
+    get { Int(totalText) ?? 0 }
+    set { totalText = newValue > 0 ? String(newValue) : "" }
+  }
+  var startEpisode: Int {
+    get { Int(startText) ?? 0 }
+    set { startText = newValue > 0 ? String(newValue) : "" }
+  }
   var downloader = ""
   var savePath = ""
   var audioQuality = ""

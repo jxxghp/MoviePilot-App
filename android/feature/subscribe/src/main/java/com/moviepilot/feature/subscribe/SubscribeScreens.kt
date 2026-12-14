@@ -988,7 +988,11 @@ fun SubscribeEditorSheet(
     var searchImdbId by remember(item) { mutableStateOf(item.searchImdbId) }
     var showEditDialog by remember(item) { mutableStateOf(item.showEditDialog) }
     var interval by remember(item) { mutableStateOf(SubscriptionInterval(item.searchInterval?.toString())) }
-    val canSave = !isSaving && (!resourceSearchEnabled || interval.valid)
+    val validSeason = validSubscriptionNumber(seasonText, 100) || seasonText == item.season?.toString()
+    val validTotal = validSubscriptionNumber(totalEpText)
+    val validStart = validSubscriptionNumber(startEpText)
+    val canSave = !isSaving && (!resourceSearchEnabled || interval.valid) &&
+        (isDefaultRule || item.type != "电视剧" || (validSeason && validTotal && validStart))
 
     var keyword by remember(item) { mutableStateOf(item.keyword) }
     var includeWord by remember(item) { mutableStateOf(item.include) }
@@ -996,6 +1000,14 @@ fun SubscribeEditorSheet(
     var mediaCategory by remember(item) { mutableStateOf(item.mediaCategory) }
     var customWords by remember(item) { mutableStateOf(item.customWords) }
 
+    var categories by remember(item) { mutableStateOf<List<String>>(emptyList()) }
+    var episodeGroups by remember(item) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(item, isDefaultRule) {
+        if (!isDefaultRule) categories = repository.fetchSubscriptionCategories(item.type)
+    }
+    LaunchedEffect(item, isDefaultRule) {
+        if (!isDefaultRule) episodeGroups = repository.fetchSubscriptionEpisodeGroups(item)
+    }
     var allSites by remember { mutableStateOf<List<com.moviepilot.rustbridge.SiteItemDto>>(emptyList()) }
     val siteIcons = remember { mutableStateMapOf<Int, String>() }
     var allRuleGroups by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -1094,7 +1106,7 @@ fun SubscribeEditorSheet(
                                 searchImdbId = searchImdbId,
                                 showEditDialog = showEditDialog,
                                 searchInterval = if (resourceSearchEnabled) interval.hours else item.searchInterval,
-                                keyword = keyword,
+                                keyword = if (resourceSearchEnabled) keyword else item.keyword,
                                 include = includeWord,
                                 exclude = excludeWord,
                                 mediaCategory = mediaCategory,
@@ -1159,13 +1171,28 @@ fun SubscribeEditorSheet(
                             if (resourceSearchEnabled) {
                                 HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                             }
-                            EditorInlineInputRow("总集数", totalEpText, "留空自动获取") { totalEpText = it.filter(Char::isDigit) }
+                            NativeFormInputRow(
+                                label = "总集数", value = totalEpText, placeholder = "留空自动获取",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                errorText = if (validTotal) null else "请填写非负整数",
+                                onValueChange = { totalEpText = it },
+                            )
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                            EditorInlineInputRow("开始集数", startEpText, "从第几集开始订阅") { startEpText = it.filter(Char::isDigit) }
+                            NativeFormInputRow(
+                                label = "开始集数", value = startEpText, placeholder = "从第几集开始订阅",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                errorText = if (validStart) null else "请填写非负整数",
+                                onValueChange = { startEpText = it },
+                            )
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                            EditorInlineInputRow("指定季号", seasonText, "0(特别篇)~100，留空默认") { seasonText = it.filter(Char::isDigit) }
+                            NativeFormInputRow(
+                                label = "指定季号", value = seasonText, placeholder = "0(特别篇)~100，留空默认",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                errorText = if (validSeason) null else "可填 0–100，0 为特别篇",
+                                onValueChange = { seasonText = it },
+                            )
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                            EditorInlineInputRow("指定剧集组", episodeGroup, "可选 TMDB 剧集组") { episodeGroup = it }
+                            EditorSuggestedInput("指定剧集组", episodeGroup, "默认季集", episodeGroups) { episodeGroup = it }
                         }
                     }
                 }
@@ -1430,7 +1457,9 @@ fun SubscribeEditorSheet(
                     EditorInlineInputRow("排除规则", excludeWord, "正则，如 枪版|CAM") { excludeWord = it }
                     if (!isDefaultRule) {
                         HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("自定义类别", mediaCategory, "留空自动识别") { mediaCategory = it }
+                        EditorSuggestedInput("自定义类别", mediaCategory, "自动识别", categories.map { it to it }) {
+                            mediaCategory = it
+                        }
                         if (item.type != "音乐") {
                             HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
                             EditorInlineInputRow("自定义识别词", customWords, "支持多条或 @global") { customWords = it }
@@ -1610,6 +1639,41 @@ private fun EditorMappedPickerRow(
     }
 }
 
+/** 保留自定义输入，行末菜单按服务端顺序展示可选值，选中后写回标识。 */
+@Composable
+private fun EditorSuggestedInput(
+    label: String,
+    value: String,
+    placeholder: String,
+    options: List<Pair<String, String>>,
+    onSelect: (String) -> Unit,
+) {
+    var expanded by remember(options) { mutableStateOf(false) }
+    NativeFormInputRow(
+        label = label,
+        value = value,
+        placeholder = placeholder,
+        subtitle = options.firstOrNull { it.first == value && it.second != value }?.second,
+        onValueChange = onSelect,
+        trailing = {
+            if (options.isNotEmpty()) {
+                Box {
+                    IconButton(onClick = { expanded = true }) {
+                        Icon(Icons.Rounded.UnfoldMore, contentDescription = "选择" + label)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(text = { Text(placeholder) }, onClick = { onSelect(""); expanded = false })
+                        options.forEach { (key, title) ->
+                            DropdownMenuItem(text = { Text(title) }, onClick = { onSelect(key); expanded = false })
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+/** 展示只读摘要并提示可进入明细。 */
 @Composable
 private fun EditorInfoRow(label: String, value: String) {
     val colors = LocalMoviePilotColors.current
@@ -2434,7 +2498,7 @@ fun SubscribeFilesSheet(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    if (isTv && (sub?.season ?: 0) > 0) {
+                                    if (isTv && (sub?.season ?: -1) >= 0) {
                                         NativeAdaptiveBadge("S%02d".format(sub!!.season), tint = colors.accent)
                                     }
                                     if (!sub?.year.isNullOrBlank()) {
@@ -3442,7 +3506,7 @@ private fun SubscribeHistoryItemCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    if (item.type == "电视剧" && (item.season ?: 0) > 0) {
+                    if (item.type == "电视剧" && (item.season ?: -1) >= 0) {
                         NativeAdaptiveBadge(
                             text = "第 ${item.season} 季",
                             tint = colors.accent,
@@ -3532,8 +3596,9 @@ private fun SubscribeHistoryItemCard(
     }
 }
 
+/** 历史记录保留明确指定的第零季，未指定时仅展示片名。 */
 private fun SubscribeItemDto.historyDisplayTitle(): String =
-    if (type == "电视剧" && (season ?: 0) > 0) "$name 第 $season 季" else name
+    if (type == "电视剧" && (season ?: -1) >= 0) "$name 第 $season 季" else name
 
 /** 订阅是否具备进入影片详情页所需的媒体身份（音乐订阅与缺少数据源 ID 的旧订阅不支持）。 */
 private fun SubscribeItemDto.canOpenMediaDetail(): Boolean =
