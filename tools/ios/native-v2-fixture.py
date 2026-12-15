@@ -453,7 +453,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "task-settings", "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed", "downloader-partial",
                     "schedule-updated", "schedule-failed", "message-pages", "calendar-week-pages",
-                    "partial-discovery-failed", "subscribe-failed", "subscribe-share-pages", "mediaserver", "emby-quality", "multipart",
+                    "partial-discovery-failed", "subscribe-failed", "subscribe-share-pages", "subscribe-popular-pages",
+                    "mediaserver", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected", "history-pages",
@@ -1450,6 +1451,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 return
             value = dict(matched)
         elif endpoint == "api/v1/subscribe/popular":
+            if mode == "subscribe-popular-pages":
+                self.subscribe_popular_fixture(name, query)
+                return
             stype = query.get("stype", ["电影"])[0]
             item = self.media(101 if stype == "电影" else 111, stype)
             item["popularity"] = 420
@@ -1597,6 +1601,47 @@ class NativeHandler(BaseHTTPRequestHandler):
             digits = "".join(ch for ch in raw_id if ch.isdigit()) or "101"
             item_id = int(digits[-3:]) if len(digits) > 3 else int(digits)
             value = self.media(item_id, media_type, media_source=media_src, raw_id=raw_id)
+        self.reply(200, {"success": True, "message": "", "data": value}, self.resource_headers(name))
+
+    def subscribe_popular_fixture(self, name, query):
+        """验证推荐分区、服务端条件和原页重试，保留业务路由的统一响应包络。"""
+        scenarios = {
+            ("电影", "count", "", ""): "movie-default",
+            ("电影", "time", "", ""): "movie-latest",
+            ("电视剧", "count", "", ""): "tv-default",
+            ("电视剧", "rating", "", ""): "tv-rating",
+            ("电视剧", "rating", "16", ""): "tv-animation",
+            ("电视剧", "rating", "16", "8"): "tv-filtered",
+        }
+        stype, order, genre, rating = (query.get(key, [""])[0]
+                                       for key in ("stype", "sort_type", "genre_id", "min_rating"))
+        scenario = scenarios.get((stype, order, genre, rating))
+        page = query.get("page", [""])[0]
+        if (not scenario or query.get("count") != ["30"] or page not in {"1", "2", "3", "4"}
+                or set(query) - {"stype", "sort_type", "genre_id", "min_rating", "count", "page"}):
+            self.reply(422, {"success": False})
+            return
+        with self.server.lock:
+            counts = self.server.profiles[name]["counts"]
+            key = f"popular:{scenario}:page:{page}"
+            counts[key] += 1
+            failing = scenario == "tv-filtered" and page == "2" and counts[key] == 1
+        if failing:
+            self.reply(503, {"success": False})
+            return
+        if scenario == "tv-filtered":
+            first = dict(self.media(111, stype), title="合成榜单第 1 季", season=1, popularity=420)
+            second = dict(first, title="合成榜单第 2 季", season=2, popularity=320)
+            third = dict(self.media(112, stype), title="合成榜单第三页", season=1, popularity=125)
+            value = {"1": [first], "2": [first, second], "3": [third], "4": []}[page]
+        elif page == "1":
+            titles = {
+                "movie-default": "合成热门电影", "movie-latest": "合成最新电影",
+                "tv-default": "合成热门剧集", "tv-rating": "合成高分剧集", "tv-animation": "合成动画剧集",
+            }
+            value = [dict(self.media(101 if stype == "电影" else 111, stype), title=titles[scenario], popularity=25)]
+        else:
+            value = []
         self.reply(200, {"success": True, "message": "", "data": value}, self.resource_headers(name))
 
     def media_coverage_endpoint(self, name, body):

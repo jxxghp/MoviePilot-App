@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -150,6 +151,8 @@ import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.CalendarEntryDto
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.PopularSubscriptionFilters
+import com.moviepilot.rustbridge.PopularSubscriptionSort
 import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SubscribeCommunityShare
@@ -2017,7 +2020,7 @@ fun SubscribeCommunityScreen(
     }
 }
 
-/** 订阅广场保留热门推荐视图，社区分享使用服务端搜索和独立分页。 */
+/** 订阅广场在热门电影、热门剧集与社区分享之间切换，并保持各分类的筛选。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubscribeCommunityContent(
@@ -2036,14 +2039,14 @@ private fun SubscribeCommunityContent(
     val owner = repository.session.collectAsState().value as? SessionState.Authenticated
     val authScope = repository.globalSearchSession.collectAsState().value
     val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val cols = AdaptiveDeviceLayout.posterGridColumns()
     val tabKeys = remember { listOf("popular_movie", "popular_tv", "shares") }
     val tabLabels = remember { listOf("热门电影", "热门剧集", "社区分享") }
     var internalIdx by rememberSaveable { mutableIntStateOf(0) }
     val selectedIdx = externalTabIndex ?: internalIdx
     val tab = tabKeys[selectedIdx.coerceIn(0, tabKeys.lastIndex)]
-    var popular by remember(tab, authScope) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
-    var isLoading by remember(tab, authScope) { mutableStateOf(true) }
+    var movieFilters by remember(authScope) { mutableStateOf(PopularSubscriptionFilters()) }
+    var tvFilters by remember(authScope) { mutableStateOf(PopularSubscriptionFilters()) }
+    var isLoadingShares by remember(tab, authScope) { mutableStateOf(true) }
     var shares by remember(authScope) { mutableStateOf<List<SubscribeCommunityShare>>(emptyList()) }
     var draftName by remember(authScope) { mutableStateOf("") }
     var shareLookup by remember(authScope) { mutableStateOf("") }
@@ -2058,7 +2061,6 @@ private fun SubscribeCommunityContent(
     var forkingId by remember(authScope) { mutableStateOf<String?>(null) }
     var pendingForkShare by remember(authScope) { mutableStateOf<SubscribeCommunityShare?>(null) }
     val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
 
     /** 服务端关键词与原始页码绑定，刷新或切换账号会使在途续页失效。 */
     suspend fun loadShares(first: Boolean) {
@@ -2068,7 +2070,7 @@ private fun SubscribeCommunityContent(
         val name = shareLookup
         if (first) {
             shareGeneration += 1
-            isLoading = true
+            isLoadingShares = true
             isLoadingMoreShares = false
             if (appliedName != name) {
                 appliedName = name
@@ -2076,7 +2078,7 @@ private fun SubscribeCommunityContent(
                 sharesHaveMore = false
             }
         } else {
-            if (isLoading || isLoadingMoreShares || !sharesHaveMore || failedSharePage == 1) return
+            if (isLoadingShares || isLoadingMoreShares || !sharesHaveMore || failedSharePage == 1) return
             isLoadingMoreShares = true
         }
         val generation = shareGeneration
@@ -2097,7 +2099,7 @@ private fun SubscribeCommunityContent(
             if (first) listState.requestScrollToItem(0)
         } finally {
             if (shareGeneration == generation) {
-                if (first) isLoading = false else isLoadingMoreShares = false
+                if (first) isLoadingShares = false else isLoadingMoreShares = false
             }
         }
     }
@@ -2115,9 +2117,6 @@ private fun SubscribeCommunityContent(
         } else {
             shareGeneration += 1
             isLoadingMoreShares = false
-            isLoading = true
-            popular = repository.fetchSubscribePopular(if (tab == "popular_movie") "电影" else "电视剧", 1)
-            isLoading = false
         }
     }
 
@@ -2146,42 +2145,46 @@ private fun SubscribeCommunityContent(
             Spacer(Modifier.height(14.dp))
         }
 
-        if (tab == "shares") {
-            NativeFormSearchBar(
-                value = draftName,
-                onValueChange = { value ->
-                    draftName = value
-                    if (value.isEmpty() && shareLookup.isNotEmpty()) submitShareSearch()
-                },
-                placeholder = "搜索社区分享",
-                modifier = Modifier.padding(horizontal = margin, vertical = 6.dp),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { submitShareSearch() }),
-                trailing = {
-                    TextButton(onClick = { submitShareSearch() }) { Text("搜索") }
-                },
+        if (tab != "shares") {
+            val television = tab == "popular_tv"
+            PopularSubscriptionsContent(
+                repository = repository,
+                television = television,
+                filters = if (television) tvFilters else movieFilters,
+                onFilter = { if (television) tvFilters = it else movieFilters = it },
+                onOpenMedia = onOpenMedia,
+                bottomPadding = bottomPadding,
+                modifier = Modifier.weight(1f),
             )
+            return@Column
         }
 
-        if (isLoading && (if (tab == "shares") shares.isEmpty() else popular.isEmpty())) {
-            if (tab == "shares") {
-                NativeCardListSkeleton(
-                    style = SkeletonCardStyle.PosterRow,
-                    count = 5,
-                    columns = AdaptiveDeviceLayout.cardGridColumns(),
-                    contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding),
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                NativePosterGridSkeleton(
-                    columns = cols,
-                    contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding),
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        } else if (tab == "shares") {
+        NativeFormSearchBar(
+            value = draftName,
+            onValueChange = { value ->
+                draftName = value
+                if (value.isEmpty() && shareLookup.isNotEmpty()) submitShareSearch()
+            },
+            placeholder = "搜索社区分享",
+            modifier = Modifier.padding(horizontal = margin, vertical = 6.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { submitShareSearch() }),
+            trailing = {
+                TextButton(onClick = { submitShareSearch() }) { Text("搜索") }
+            },
+        )
+
+        if (isLoadingShares && shares.isEmpty()) {
+            NativeCardListSkeleton(
+                style = SkeletonCardStyle.PosterRow,
+                count = 5,
+                columns = AdaptiveDeviceLayout.cardGridColumns(),
+                contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding),
+                modifier = Modifier.weight(1f),
+            )
+        } else {
             PullToRefreshBox(
-                isRefreshing = isLoading,
+                isRefreshing = isLoadingShares,
                 onRefresh = { scope.launch { loadShares(first = true) } },
                 modifier = Modifier.weight(1f),
             ) {
@@ -2303,7 +2306,7 @@ private fun SubscribeCommunityContent(
                             }
                         }
                     }
-                    if (sharesHaveMore && failedSharePage != 1 && !isLoading) {
+                    if (sharesHaveMore && failedSharePage != 1 && !isLoadingShares) {
                         item {
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 if (isLoadingMoreShares) {
@@ -2316,32 +2319,6 @@ private fun SubscribeCommunityContent(
                             }
                         }
                     }
-                }
-            }
-        } else {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Fixed(cols),
-                contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                items(popular, key = { "${it.resolvedId}-${it.title}" }) { item ->
-                    val hotText = when {
-                        item.popularityCount >= 1000 -> "🔥 ${String.format("%.1fk", item.popularityCount / 1000.0)}"
-                        item.popularityCount > 0 -> "🔥 ${item.popularityCount}"
-                        else -> null
-                    }
-                    NativePosterCard(
-                        title = item.title,
-                        year = item.year,
-                        posterUrl = item.posterPath,
-                        voteAverage = item.voteAverage,
-                        inLibrary = item.inLibrary,
-                        bottomBadgeText = hotText,
-                        onClick = { onOpenMedia(item) },
-                    )
                 }
             }
         }
@@ -2383,6 +2360,209 @@ private fun SubscribeCommunityContent(
             },
         )
     }
+}
+
+/** 按媒体分类与当前筛选读取推荐，保留已显示的续页及失败页的重试入口。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PopularSubscriptionsContent(
+    repository: MoviePilotRepository,
+    television: Boolean,
+    filters: PopularSubscriptionFilters,
+    onFilter: (PopularSubscriptionFilters) -> Unit,
+    onOpenMedia: (MediaCardItem) -> Unit,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val owner = repository.session.collectAsState().value as? SessionState.Authenticated
+    val authScope = repository.globalSearchSession.collectAsState().value
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val columns = AdaptiveDeviceLayout.posterGridColumns()
+    val colors = LocalMoviePilotColors.current
+    val contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding)
+    val genres = remember(television) { MoviePilotRepository.popularSubscriptionGenres(television) }
+    val ratingOptions = remember { (0..10).map { it to if (it == 0) "不限评分" else "评分 ≥ $it" } }
+
+    key(authScope, television, filters) {
+        val scope = rememberCoroutineScope()
+        val gridState = rememberLazyGridState()
+        var items by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
+        var generation by remember { mutableIntStateOf(0) }
+        var loadingFirst by remember { mutableStateOf(true) }
+        var loadingMore by remember { mutableStateOf(false) }
+        var nextPage by remember { mutableIntStateOf(2) }
+        var hasMore by remember { mutableStateOf(false) }
+        var failedPage by remember { mutableStateOf<Int?>(null) }
+
+        /** 仅按实际收到的原始页翻页，刷新和会话切换使旧请求失效。 */
+        suspend fun load(first: Boolean) {
+            val session = owner ?: return
+            val page = if (first) 1 else nextPage
+            if (first) {
+                generation += 1
+                loadingFirst = true
+                loadingMore = false
+            } else {
+                if (loadingFirst || loadingMore || !hasMore || failedPage == 1) return
+                loadingMore = true
+            }
+            val request = generation
+            failedPage = null
+            try {
+                val type = if (television) "电视剧" else "电影"
+                val result = repository.fetchSubscribePopular(type, page, filters, session).getOrNull()
+                currentCoroutineContext().ensureActive()
+                if (generation != request || repository.globalSearchSession.value !== authScope) return
+                if (result == null) {
+                    failedPage = page
+                    return
+                }
+                val existing = if (first) emptyList() else items
+                val known = existing.mapTo(mutableSetOf(), ::popularSubscriptionKey)
+                items = existing + result.items.filter { known.add(popularSubscriptionKey(it)) }
+                hasMore = result.hasMore
+                nextPage = page + 1
+                if (first) gridState.requestScrollToItem(0)
+            } finally {
+                if (generation == request) {
+                    if (first) loadingFirst = false else loadingMore = false
+                }
+            }
+        }
+
+        LaunchedEffect(authScope, owner != null) { load(first = true) }
+
+        Column(modifier = modifier) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = margin, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    PopularSubscriptionMenu(
+                        title = filters.sort.label,
+                        active = filters.sort != PopularSubscriptionSort.COUNT,
+                        options = PopularSubscriptionSort.entries.map { it to it.label },
+                        onSelect = { onFilter(filters.copy(sort = it)) },
+                    )
+                }
+                item {
+                    PopularSubscriptionMenu(
+                        title = genres.firstOrNull { it.first == filters.genreId }?.second ?: "全部类型",
+                        active = filters.genreId != null,
+                        options = listOf(null to "全部类型") + genres,
+                        onSelect = { onFilter(filters.copy(genreId = it)) },
+                    )
+                }
+                item {
+                    PopularSubscriptionMenu(
+                        title = ratingOptions[filters.minRating].second,
+                        active = filters.minRating > 0,
+                        options = ratingOptions,
+                        onSelect = { onFilter(filters.copy(minRating = it)) },
+                    )
+                }
+            }
+
+            if (loadingFirst && items.isEmpty()) {
+                NativePosterGridSkeleton(
+                    columns = columns,
+                    contentPadding = contentPadding,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                PullToRefreshBox(
+                    isRefreshing = loadingFirst,
+                    onRefresh = { scope.launch { load(first = true) } },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(columns),
+                        contentPadding = contentPadding,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        if (failedPage == 1 || (items.isEmpty() && !hasMore)) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        if (failedPage == 1) "暂时无法载入热门推荐" else "暂无热门推荐",
+                                        color = colors.textSecondary,
+                                    )
+                                    if (failedPage == 1) {
+                                        TextButton(onClick = { scope.launch { load(first = true) } }) { Text("重试") }
+                                    }
+                                }
+                            }
+                        }
+                        items(items, key = ::popularSubscriptionKey) { item ->
+                            val hotText = when {
+                                item.popularityCount >= 1000 -> "🔥 ${String.format("%.1fk", item.popularityCount / 1000.0)}"
+                                item.popularityCount > 0 -> "🔥 ${item.popularityCount}"
+                                else -> null
+                            }
+                            NativePosterCard(
+                                title = item.title,
+                                year = item.year,
+                                posterUrl = item.posterPath,
+                                voteAverage = item.voteAverage,
+                                inLibrary = item.inLibrary,
+                                bottomBadgeText = hotText,
+                                onClick = { onOpenMedia(item) },
+                            )
+                        }
+                        if (hasMore && failedPage != 1 && !loadingFirst) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    if (loadingMore) {
+                                        CircularProgressIndicator(Modifier.size(24.dp))
+                                    } else {
+                                        TextButton(onClick = { scope.launch { load(first = false) } }) {
+                                            Text(if (failedPage == null) "加载更多" else "读取失败，重试")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 展示当前筛选和系统菜单，沿用订阅广场的胶囊样式。 */
+@Composable
+private fun <T> PopularSubscriptionMenu(
+    title: String,
+    active: Boolean,
+    options: List<Pair<T, String>>,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        NativeAdaptivePill(
+            title = title,
+            selected = active,
+            onClick = { expanded = true },
+            icon = Icons.Rounded.UnfoldMore,
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (value, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    expanded = false
+                    onSelect(value)
+                })
+            }
+        }
+    }
+}
+
+/** 同一来源的同一媒体与季只显示一次，保留无法取得业务编号的不同年份条目。 */
+private fun popularSubscriptionKey(item: MediaCardItem): String {
+    val identity = item.mediaId ?: item.tmdbId?.toString() ?: item.doubanId ?: item.bangumiId?.toString()
+    return listOf(item.source, identity ?: "${item.title}/${item.year}", item.type, item.season).joinToString("|")
 }
 
 

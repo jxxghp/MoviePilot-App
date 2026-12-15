@@ -81,6 +81,23 @@ data class MediaCardItem(
 /** 社区分享的服务端标识与用于原生展示和复用的媒体信息。 */
 data class SubscribeCommunityShare(val id: String, val card: MediaCardItem)
 
+/** 热门推荐使用服务端排序枚举，界面标签不参与请求。 */
+enum class PopularSubscriptionSort(val value: String, val label: String) {
+    COUNT("count", "热度"),
+    TIME("time", "最新"),
+    RATING("rating", "评分"),
+}
+
+/** 同一电影或剧集分区发给服务端的热门推荐筛选。 */
+data class PopularSubscriptionFilters(
+    val sort: PopularSubscriptionSort = PopularSubscriptionSort.COUNT,
+    val genreId: Int? = null,
+    val minRating: Int = 0,
+)
+
+/** 热门推荐的一页结果，是否继续由服务端原始页决定。 */
+data class PopularSubscriptionPage(val items: List<MediaCardItem>, val hasMore: Boolean)
+
 /** 媒体服务器继续观看条目。 */
 @Serializable
 data class ContinueWatchingItem(

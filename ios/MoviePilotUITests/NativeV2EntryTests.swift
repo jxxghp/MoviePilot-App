@@ -2688,6 +2688,77 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 热门订阅提交媒体分类、排序和筛选，短页可继续，原页重试后保留不同季并到达末页。
+  func testNativePopularSubscriptionsFilterAndPage() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "subscribe-popular-pages")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    tap(app.buttons["native-subscriptions-community"], app: app)
+
+    /// 根据海报卡片的可访问标题匹配测试数据。
+    func poster(_ title: String) -> XCUIElementQuery {
+      app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title))
+    }
+
+    /// 展开现有原生筛选菜单并选择目标项目。
+    func select(_ label: String, in menu: String) {
+      tap(app.buttons["native-community-popular-\(menu)"], app: app)
+      let option = app.buttons[label].firstMatch
+      XCTAssertTrue(option.waitForExistence(timeout: 5))
+      option.tap()
+    }
+
+    XCTAssertTrue(poster("合成热门电影").firstMatch.waitForExistence(timeout: 10))
+    select("最新", in: "sort")
+    XCTAssertTrue(poster("合成最新电影").firstMatch.waitForExistence(timeout: 10))
+    XCTAssertFalse(poster("合成热门电影").firstMatch.exists)
+    let television = app.buttons["native-community-tab-热门剧集"]
+    tap(television, app: app)
+    XCTAssertTrue(poster("合成热门剧集").firstMatch.waitForExistence(timeout: 10))
+    select("评分", in: "sort")
+    XCTAssertTrue(poster("合成高分剧集").firstMatch.waitForExistence(timeout: 10))
+    select("动画", in: "genre")
+    XCTAssertTrue(poster("合成动画剧集").firstMatch.waitForExistence(timeout: 10))
+    select("评分 ≥ 8", in: "rating")
+
+    let first = poster("合成榜单第 1 季")
+    XCTAssertTrue(first.firstMatch.waitForExistence(timeout: 10))
+    let next = app.buttons["native-community-popular-next-page"]
+    tap(next, app: app)
+    let retry = app.buttons.matching(identifier: "native-community-popular-next-page")
+      .matching(NSPredicate(format: "label == %@", "读取失败，重试")).firstMatch
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    XCTAssertTrue(first.firstMatch.exists)
+    tap(retry, app: app)
+    XCTAssertTrue(poster("合成榜单第 2 季").firstMatch.waitForExistence(timeout: 10))
+    XCTAssertEqual(first.count, 1)
+    tap(next, app: app)
+    XCTAssertTrue(poster("合成榜单第三页").firstMatch.waitForExistence(timeout: 10))
+    capture("subscribe-popular-filtered-page-three")
+    tap(next, app: app)
+    XCTAssertTrue(
+      XCTWaiter.wait(
+        for: [
+          XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: next)
+        ], timeout: 10) == .completed)
+    XCTAssertTrue(poster("合成榜单第三页").firstMatch.exists)
+
+    tap(app.buttons["native-community-tab-热门电影"], app: app)
+    XCTAssertTrue(poster("合成最新电影").firstMatch.waitForExistence(timeout: 10))
+    tap(television, app: app)
+    XCTAssertTrue(first.firstMatch.waitForExistence(timeout: 10))
+    XCTAssertFalse(poster("合成榜单第三页").firstMatch.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["popular:movie-default:page:1"], 1)
+    XCTAssertEqual(counts["a"]?["popular:movie-latest:page:1"], 2)
+    XCTAssertEqual(counts["a"]?["popular:tv-filtered:page:1"], 2)
+    XCTAssertEqual(counts["a"]?["popular:tv-filtered:page:2"], 2)
+    XCTAssertEqual(counts["a"]?["popular:tv-filtered:page:3"], 1)
+    XCTAssertEqual(counts["a"]?["popular:tv-filtered:page:4"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 冷启动读取音乐关闭策略后仍显示影视推荐，只隐藏音乐入口且不发起音乐请求。
   func testNativeMusicDisabledHidesDiscoverySearchAndSettings() async throws {
     let app = try await signInToNativeBusiness(mode: "music-disabled")

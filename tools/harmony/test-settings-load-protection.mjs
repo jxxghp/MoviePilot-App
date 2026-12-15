@@ -828,7 +828,7 @@ test('快捷订阅由服务端继承默认规则，仅打开对应 ID 的有效�
 /** 执行订阅页真实选择、详情读取与退出方法，菜单和网络使用可控制的替身。 */
 function subscriptionPage(repo) {
   const source = fs.readFileSync(path.join(root, 'harmony/features/subscribe/src/main/ets/SubscribePages.ets'), 'utf8')
-  const methods = ['chooseDefaultRule', 'onRulePermissionChanged', 'openEditor', 'finishEditing', 'aboutToDisappear'].map(name => {
+  const methods = ['chooseDefaultRule', 'onRulePermissionChanged', 'openEditor', 'finishEditing', 'aboutToDisappear', 'invalidatePopularPage'].map(name => {
     const start = source.search(new RegExp('^  (?:private )?(?:async )?' + name + '\\(', 'm'))
     assert.ok(start >= 0)
     return source.slice(start, source.indexOf('\n  }', start) + 4)
@@ -837,7 +837,7 @@ function subscriptionPage(repo) {
   vm.runInNewContext(compile('exports.Page = class { ' + methods.join('\n') + ' }'), {
     exports, MoviePilotRepository: { shared: () => repo, allowsMediaType: () => true },
   })
-  const page = Object.assign(new exports.Page(), { editorRequest: 0, canAdmin: true, musicEnabled: true, showEditor: false,
+  const page = Object.assign(new exports.Page(), { editorRequest: 0, popularGeneration: 0, canAdmin: true, musicEnabled: true, showEditor: false,
     getUIContext: () => ({ getPromptAction: () => ({ showActionMenu: async options => {
       page.choices = Array.from(options.buttons, button => button.text)
       return { index: 2 }

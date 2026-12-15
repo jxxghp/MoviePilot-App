@@ -96,6 +96,9 @@ export {
 
 export {
   MoviePilotRepository,
+  MpPopularSubscription,
+  MpPopularSubscriptionFilters,
+  MpPopularSubscriptionPage,
   AGENT_ATTACHMENT_MAX_BYTES,
   MpLoginResult,
   MpUsageReportingConfig,

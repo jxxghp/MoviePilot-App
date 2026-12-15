@@ -85,6 +85,26 @@ export interface MpMediaItem {
   tvdbId?: string;
 }
 
+/** 热门订阅的排序与类型、最低评分由服务端处理。 */
+export interface MpPopularSubscriptionFilters {
+  sort: string;
+  genreId: number;
+  minRating: number;
+}
+
+/** 热门推荐卡保留榜单身份和订阅人数；详情仍使用统一媒体卡模型。 */
+export interface MpPopularSubscription {
+  key: string;
+  media: MpMediaItem;
+  popularity: number;
+}
+
+/** 服务端的空页表示读完；筛选后的短页仍可继续。 */
+export interface MpPopularSubscriptionPage {
+  items: MpPopularSubscription[];
+  hasMore: boolean;
+}
+
 /** 只在整剧或单季展示其自身的非负未看集数，不从库存或进度推算。 */
 export function mediaServerUnplayedEpisodeCount(item: MpMediaItem): number | undefined {
   const kind = (item.serverItemType ?? '').toLowerCase();
@@ -6865,20 +6885,35 @@ export class MoviePilotRepository {
     return this.fetchMediaServerBrowseFiltered(serverName, libraryId, '', 'DateCreated', '', page);
   }
 
-  async fetchSubscribePopular(mediaType: string = '电影'): Promise<MpMediaItem[]> {
+  /** 在同一热门分区和筛选下读取指定页，失败由页面保留当前列表并重试。 */
+  async fetchSubscribePopular(mediaType: string, page: number,
+    filters: MpPopularSubscriptionFilters): Promise<MpPopularSubscriptionPage> {
     const q: Record<string, string> = {};
     q['stype'] = mediaType;
-    q['page'] = '1';
+    q['page'] = String(page);
     q['count'] = '30';
+    q['sort_type'] = filters.sort;
+    if (filters.genreId > 0) { q['genre_id'] = String(filters.genreId); }
+    if (filters.minRating > 0) { q['min_rating'] = String(filters.minRating); }
     const resp = await this.get(['subscribe', 'popular'], q);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
-    const out: MpMediaItem[] = [];
+    const parsed = parseJsonSafe(resp.body);
+    if (resp.status !== 200 || !hasArrayPayload(parsed) || asRec(parsed)?.['success'] === false) {
+      throw new Error('读取热门订阅失败');
+    }
+    const arr = unwrapArray(parsed);
+    const out: MpPopularSubscription[] = [];
     for (let i = 0; i < arr.length; i++) {
       const it = this.parseMediaItem(arr[i], 'subscribe_popular');
-      if (it) { out.push(it); }
+      const raw = asRec(arr[i]);
+      if (it && raw) {
+        const remoteId = it.mediaId || it.tmdbId || it.doubanId || strVal(raw, 'media_id');
+        const key = JSON.stringify([
+          it.source, remoteId || it.title, it.type, strVal(raw, 'season'), remoteId ? '' : it.year
+        ]);
+        out.push({ key, media: it, popularity: numVal(raw, 'popularity', 0) });
+      }
     }
-    return out;
+    return { items: out, hasMore: arr.length > 0 };
   }
 
   /** 使用后端关键词搜索和页码契约，传输或解码失败交给页面重试。 */
