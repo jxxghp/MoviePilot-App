@@ -156,6 +156,17 @@ for (const [name, invalidate] of [
   })
 }
 
+test('仅指定的 REST 请求延长读超时', async () => {
+  const h = harness()
+  const regular = h.transport.execute(`${instance}/api/v1/user/current`, 'GET', oldToken)
+  const slow = h.transport.execute(`${instance}/api/v1/search/title?keyword=movie`, 'GET', oldToken, '', 'application/json', undefined, 90000)
+  assert.equal(h.clients[0].options.readTimeout, 35000)
+  assert.equal(h.clients[1].options.readTimeout, 90000)
+  h.clients[0].completion.resolve(response(200, '{}'))
+  h.clients[1].completion.resolve(response(200, '[]'))
+  await Promise.all([regular, slow])
+})
+
 test('当前 401 / 过期型 403 触发失效，普通 403 与候选令牌不注销会话', async () => {
   for (const [status, body, token, expected] of [
     [401, '', oldToken, 1], [403, 'token expired', oldToken, 1],
