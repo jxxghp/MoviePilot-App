@@ -789,6 +789,7 @@ private struct NativeWorkflowEditorDetail: Decodable, Sendable {
 
 // MARK: - 社区工作流分享页（与订阅广场/插件市场统一的推入导航）
 
+/// 在原生工作流广场浏览、搜索和复用服务端分页返回的分享。
 @MainActor
 private struct NativeWorkflowCommunityPage: View {
   let session: NativeSession
@@ -796,83 +797,120 @@ private struct NativeWorkflowCommunityPage: View {
 
   @Environment(\.dismiss) private var dismiss
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  private static let pageSize = 30
   @State private var shares: [NativeWorkflowShareItem] = []
+  @State private var searchDraft = ""
+  @State private var searchName = ""
+  @State private var appliedName = ""
+  @State private var owner: NativeSessionScope?
+  @State private var reload = 0
+  @State private var generation = 0
+  @State private var nextPage = 1
+  @State private var hasOlderShares = false
   @State private var isLoading = true
+  @State private var isLoadingMore = false
+  @State private var failedPage: Int?
   @State private var pendingFork: NativeWorkflowShareItem?
 
+  /// 延续工作流卡片样式，使用原生导航搜索和列表续页。
   var body: some View {
+    let currentSearch = owner == session.scope && appliedName == searchName
+    let visibleShares = currentSearch ? shares : []
     ZStack {
       CinematicBackground()
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          if isLoading && shares.isEmpty {
+        LazyVStack(alignment: .leading, spacing: 12) {
+          if failedPage == 1 && currentSearch {
+            CinematicPanel {
+              VStack(spacing: 8) {
+                Text("暂时无法载入社区工作流").foregroundStyle(.secondary)
+                Button("重试") { Task { await loadPage(reset: true) } }
+                  .frame(minHeight: 44)
+                  .accessibilityIdentifier("native-workflow-share-retry")
+              }
+              .frame(maxWidth: .infinity)
+            }
+          }
+          if (isLoading || !currentSearch) && visibleShares.isEmpty {
             NativeCardListSkeletonView(count: 4, style: .workflowCard)
               .transition(.opacity)
-          } else if shares.isEmpty {
-            CinematicPanel {
-              Text("暂无社区工作流分享").font(.subheadline).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 120)
+          } else if visibleShares.isEmpty {
+            if failedPage != 1 {
+              CinematicPanel {
+                Text("暂无匹配的社区工作流").font(.subheadline).foregroundStyle(.secondary)
+                  .frame(maxWidth: .infinity, minHeight: 120)
+              }
             }
-          } else {
-            ForEach(shares) { share in
-              Button {
-                pendingFork = share
-              } label: {
-                CinematicPanel(padding: 14) {
-                  VStack(alignment: .leading, spacing: 9) {
-                    HStack(alignment: .top, spacing: 8) {
-                      VStack(alignment: .leading, spacing: 4) {
-                        Text(share.displayTitle)
-                          .font(.headline)
-                          .foregroundStyle(.primary)
-                          .multilineTextAlignment(.leading)
-                        if let comment = share.displaySummary {
-                          Text(comment)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .multilineTextAlignment(.leading)
-                        }
-                      }
-                      Spacer(minLength: 6)
-                      if share.count > 0 {
-                        NativeAdaptiveBadge("\(share.count) 复用", tint: NativeTheme.brand)
-                      }
-                    }
-
-                    HStack(spacing: 12) {
-                      if let trigger = share.triggerDisplayText {
-                        Label(trigger, systemImage: share.triggerSymbol)
-                          .font(.caption.monospaced())
-                          .foregroundStyle(.secondary)
-                          .lineLimit(1)
-                      }
-                      if share.actionCount > 0 {
-                        Label("\(share.actionCount) 个动作", systemImage: "square.grid.2x2")
+          }
+          ForEach(visibleShares) { share in
+            Button {
+              pendingFork = share
+            } label: {
+              CinematicPanel(padding: 14) {
+                VStack(alignment: .leading, spacing: 9) {
+                  HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                      Text(share.displayTitle)
+                        .font(.headline)
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.leading)
+                      if let comment = share.displaySummary {
+                        Text(comment)
                           .font(.caption)
                           .foregroundStyle(.secondary)
+                          .lineLimit(3)
+                          .multilineTextAlignment(.leading)
                       }
                     }
-
-                    HStack(spacing: 10) {
-                      if let user = share.shareUser, !user.isEmpty {
-                        Label(user, systemImage: "person.circle")
-                          .font(.caption2)
-                          .foregroundStyle(.secondary)
-                      }
-                      Spacer()
-                      if let date = share.date, !date.isEmpty {
-                        Text(date)
-                          .font(.caption2.monospacedDigit())
-                          .foregroundStyle(.secondary)
-                      }
+                    Spacer(minLength: 6)
+                    if share.count > 0 {
+                      NativeAdaptiveBadge("\(share.count) 复用", tint: NativeTheme.brand)
                     }
                   }
-                  .frame(maxWidth: .infinity, alignment: .leading)
+
+                  HStack(spacing: 12) {
+                    if let trigger = share.triggerDisplayText {
+                      Label(trigger, systemImage: share.triggerSymbol)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                    if share.actionCount > 0 {
+                      Label("\(share.actionCount) 个动作", systemImage: "square.grid.2x2")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
+                  }
+
+                  HStack(spacing: 10) {
+                    if let user = share.shareUser, !user.isEmpty {
+                      Label(user, systemImage: "person.circle")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if let date = share.date, !date.isEmpty {
+                      Text(date)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    }
+                  }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
               }
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("native-workflow-share-\(share.id)")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-workflow-share-\(share.id)")
+          }
+          if currentSearch && hasOlderShares && !isLoading && failedPage != 1 {
+            if isLoadingMore {
+              ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+            } else {
+              Button(failedPage == nil ? "加载更多" : "读取失败，重试") {
+                Task { await loadPage(reset: false) }
+              }
+              .frame(maxWidth: .infinity, minHeight: 44)
+              .accessibilityIdentifier("native-workflow-share-next-page")
             }
           }
         }
@@ -881,12 +919,20 @@ private struct NativeWorkflowCommunityPage: View {
         .frame(maxWidth: .infinity)
       }
       .scrollIndicators(.hidden)
-      .refreshable { await loadShares() }
+      .refreshable { await loadPage(reset: true) }
       .modifier(NativeSoftTopScrollEdge())
+      .accessibilityIdentifier("native-workflow-share-scroll")
     }
     .navigationTitle("社区分享")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .searchable(text: $searchDraft, prompt: "搜索社区工作流")
+    .onSubmit(of: .search) { submitSearch() }
+    .onChange(of: searchDraft) { value in
+      if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !searchName.isEmpty {
+        submitSearch()
+      }
+    }
     .alert(
       "复用工作流",
       isPresented: Binding(
@@ -898,25 +944,74 @@ private struct NativeWorkflowCommunityPage: View {
     } message: { share in
       Text("确认将「\(share.displayTitle)」复制到我的工作流吗？")
     }
-    .task { await loadShares() }
+    .task(id: "\(session.scope.generation)|\(reload)") { await loadPage(reset: true) }
+    .onDisappear { generation += 1 }
   }
 
-  private func loadShares() async {
-    isLoading = true
-    defer { isLoading = false }
+  /// 提交搜索时更新服务端关键词，并重新读取第一页。
+  private func submitSearch() {
+    searchName = searchDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    reload += 1
+  }
+
+  /// 只接受当前搜索请求的结果，续页失败时保留已读取的分享与页码。
+  private func loadPage(reset: Bool) async {
+    let name = searchName
+    if reset {
+      generation += 1
+      isLoading = true
+      isLoadingMore = false
+      if owner != session.scope || appliedName != name {
+        owner = session.scope
+        appliedName = name
+        shares = []
+        pendingFork = nil
+        hasOlderShares = false
+      }
+    } else {
+      guard owner == session.scope, hasOlderShares, !isLoading, !isLoadingMore, failedPage != 1
+      else { return }
+      isLoadingMore = true
+    }
+    let request = generation
+    let page = reset ? 1 : nextPage
+    failedPage = nil
+    defer {
+      if generation == request {
+        if reset { isLoading = false } else { isLoadingMore = false }
+      }
+    }
     do {
-      let ep = try APIEndpoint(
-        path: ["workflow", "shares"],
-        query: [URLQueryItem(name: "page", value: "1"), URLQueryItem(name: "count", value: "30")])
-      shares = try await session.request(
-        ep, as: [NativeWorkflowShareItem].self, requiring: .init(category: .manage)
-      ).value
-    } catch {
+      let loaded = try await fetchShares(page: page, name: name)
+      guard generation == request, searchName == name, owner == session.scope else { return }
+      if reset { shares = [] }
+      var seen = Set(shares.map(\.id))
+      shares.append(contentsOf: loaded.filter { seen.insert($0.id).inserted })
+      nextPage = page + 1
+      hasOlderShares = loaded.count >= Self.pageSize
+    } catch is CancellationError {
       return
+    } catch {
+      if generation == request && searchName == name { failedPage = page }
     }
   }
 
+  /// 使用后端工作流广场提供的页码、每页数量与名称筛选。
+  private func fetchShares(page: Int, name: String) async throws -> [NativeWorkflowShareItem] {
+    var query = [
+      URLQueryItem(name: "page", value: String(page)),
+      URLQueryItem(name: "count", value: String(Self.pageSize)),
+    ]
+    if !name.isEmpty { query.append(URLQueryItem(name: "name", value: name)) }
+    let endpoint = try APIEndpoint(path: ["workflow", "shares"], query: query)
+    return try await session.request(
+      endpoint, as: [NativeWorkflowShareItem].self, requiring: .init(category: .manage)
+    ).value
+  }
+
+  /// 确认后复用当前账号可见的社区工作流。
   private func forkShare(_ share: NativeWorkflowShareItem) async {
+    guard owner == session.scope else { return }
     do {
       let body = try JSONEncoder().encode(share)
       let ep = try APIEndpoint(path: ["workflow", "fork"], method: .post, body: body)

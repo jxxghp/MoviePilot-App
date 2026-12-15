@@ -119,6 +119,17 @@ export struct HarmonyWorkflowCanvasPage {
   @State private loading: boolean = true;
   @State private workflowLoadError: string = '';
   @State private loadingShares: boolean = false;
+  @State private loadingMoreShares: boolean = false;
+  @State private failedSharePage: number = 0;
+  @State private sharesHaveMore: boolean = false;
+  @State private shareDraft: string = '';
+  private shareName: string = '';
+  private appliedShareName: string = '';
+  private shareOwner: number = -1;
+  private shareGeneration: number = 0;
+  private shareNextPage: number = 1;
+  private sharesReady: boolean = false;
+  private static readonly SHARE_PAGE_SIZE: number = 30;
   @State private busyWfId: number = -1;
   @State private forkingId: number = -1;
   @State private notice: string = '';
@@ -176,8 +187,17 @@ export struct HarmonyWorkflowCanvasPage {
 
   onBack: () => void = () => {};
 
+  /** 进入工作流页面时读取自己的工作流。 */
   aboutToAppear(): void {
     this.loadWorkflows();
+    if (this.wfTabIdx === 1) { this.loadSharePage(true); }
+  }
+
+  /** 离开页面时使仍在读取的社区工作流失效。 */
+  aboutToDisappear(): void {
+    this.shareGeneration += 1;
+    this.loadingShares = false;
+    this.loadingMoreShares = false;
   }
 
   /** 读取工作流列表；请求失败时展示错误态，不伪装成空列表。 */
@@ -193,15 +213,64 @@ export struct HarmonyWorkflowCanvasPage {
     this.loading = false;
   }
 
-  private async loadSharesIfNeeded(): Promise<void> {
-    if (this.shares.length > 0 || this.loadingShares) { return; }
-    this.loadingShares = true;
-    try {
-      this.shares = await MoviePilotRepository.shared().fetchWorkflowShares();
-    } catch {
-      this.shares = [];
+  /** 只提交明确的搜索词，清空后恢复服务端的默认目录。 */
+  private submitShareSearch(): void {
+    this.shareName = this.shareDraft.trim();
+    this.loadSharePage(true);
+  }
+
+  /** 刷新从第一页开始，后续页保留已经显示的工作流与服务端顺序。 */
+  private async loadSharePage(reset: boolean): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.authLifecycleGeneration();
+    if (reset) {
+      this.shareGeneration += 1;
+      this.loadingShares = true;
+      this.loadingMoreShares = false;
+      if (this.shareOwner >= 0 && this.shareOwner !== owner) {
+        this.shareDraft = '';
+        this.shareName = '';
+      }
+      if (this.shareOwner !== owner || this.appliedShareName !== this.shareName) {
+        this.shareOwner = owner;
+        this.appliedShareName = this.shareName;
+        this.shares = [];
+        this.sharesReady = false;
+        this.sharesHaveMore = false;
+      }
+    } else {
+      if (this.shareOwner !== owner || this.loadingShares || this.loadingMoreShares ||
+        !this.sharesHaveMore || this.failedSharePage === 1) { return; }
+      this.loadingMoreShares = true;
     }
-    this.loadingShares = false;
+    const requested = this.shareGeneration;
+    const page = reset ? 1 : this.shareNextPage;
+    this.failedSharePage = 0;
+    try {
+      const batch = await repo.fetchWorkflowShares(page, HarmonyWorkflowCanvasPage.SHARE_PAGE_SIZE, this.shareName);
+      if (requested !== this.shareGeneration || owner !== repo.authLifecycleGeneration()) { return; }
+      const shown: MpWorkflowShareItem[] = reset ? [] : this.shares.slice();
+      const known = new Set<number>(shown.map((item: MpWorkflowShareItem): number => item.id));
+      for (const item of batch) {
+        if (!known.has(item.id)) {
+          known.add(item.id);
+          shown.push(item);
+        }
+      }
+      this.shares = shown;
+      this.shareNextPage = page + 1;
+      this.sharesHaveMore = batch.length >= HarmonyWorkflowCanvasPage.SHARE_PAGE_SIZE;
+      this.sharesReady = true;
+    } catch {
+      if (requested === this.shareGeneration && owner === repo.authLifecycleGeneration()) {
+        this.failedSharePage = page;
+      }
+    } finally {
+      if (requested === this.shareGeneration && owner === repo.authLifecycleGeneration()) {
+        this.loadingShares = false;
+        this.loadingMoreShares = false;
+      }
+    }
   }
 
   private stateLabel(state: string): string {
@@ -415,11 +484,15 @@ export struct HarmonyWorkflowCanvasPage {
     }
   }
 
+  /** 复用本账号可见的工作流分享并刷新自己的工作流列表。 */
   private async handleForkShare(sh: MpWorkflowShareItem): Promise<void> {
-    if (this.forkingId === sh.id) { return; }
+    const repo = MoviePilotRepository.shared();
+    if (this.forkingId === sh.id || this.shareOwner !== repo.authLifecycleGeneration()) { return; }
+    const owner = this.shareOwner;
     this.forkingId = sh.id;
-    const ok = await MoviePilotRepository.shared().forkWorkflow(sh);
+    const ok = await repo.forkWorkflow(sh);
     this.forkingId = -1;
+    if (owner !== repo.authLifecycleGeneration()) { return; }
     this.notice = ok ? `已复用工作流「${sh.shareTitle || sh.name}」` : '复用工作流失败';
     if (ok) {
       await this.loadWorkflows();
@@ -1443,8 +1516,7 @@ export struct HarmonyWorkflowCanvasPage {
             if (this.wfTabIdx === 0) {
               this.loadWorkflows();
             } else {
-              this.shares = [];
-              this.loadSharesIfNeeded();
+              this.loadSharePage(true);
             }
           },
           onTrailingClick: () => { this.openCreateWorkflow(); }
@@ -1458,8 +1530,9 @@ export struct HarmonyWorkflowCanvasPage {
           selectedIndex: this.wfTabIdx,
           onSelect: (idx: number) => {
             this.wfTabIdx = idx;
-            if (idx === 1) {
-              this.loadSharesIfNeeded();
+            if (idx === 1 && (this.shareOwner !== MoviePilotRepository.shared().authLifecycleGeneration() ||
+              (!this.sharesReady && !this.loadingShares))) {
+              this.loadSharePage(true);
             }
           }
         })
@@ -1596,18 +1669,36 @@ export struct HarmonyWorkflowCanvasPage {
             }.padding({ left: 16, right: 16, bottom: 44 })
           }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
         } else {
-          if (this.loadingShares) {
+          Row({ space: 8 }) {
+            HarmonyFormSearchBar({
+              value: this.shareDraft,
+              placeholder: '搜索社区工作流',
+              onChange: (value: string) => {
+                this.shareDraft = value;
+                if (value.trim().length === 0 && this.shareName.length > 0) { this.submitShareSearch(); }
+              },
+              onSubmit: () => this.submitShareSearch()
+            }).layoutWeight(1)
+            NativeAdaptivePill({ title: '搜索', onTap: () => this.submitShareSearch() })
+          }.width('100%').padding({ left: 16, right: 16, top: 4, bottom: 6 })
+          if (this.failedSharePage === 1) {
+            Row({ space: 10 }) {
+              Text('暂时无法载入社区工作流').fontSize(13).fontColor(mpSecondaryText(this.isDark))
+              NativeAdaptivePill({ title: '重试', onTap: () => { this.loadSharePage(true); } })
+            }.width('100%').justifyContent(FlexAlign.Center).padding(8)
+          }
+          if (this.loadingShares && this.shares.length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'workflow',
               fillViewport: true,
               bottomPadding: 44
             })
-          } else if (this.shares.length === 0) {
+          } else if (this.shares.length === 0 && this.failedSharePage === 0) {
             Column({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.share')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-              Text('暂无社区共享工作流').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+              Text('暂无匹配的社区工作流').fontSize(14).fontColor(mpSecondaryText(this.isDark))
             }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
-          } else {
+          } else if (this.shares.length > 0) {
             Grid() {
               ForEach(this.shares, (sh: MpWorkflowShareItem) => {
                 GridItem() {
@@ -1643,9 +1734,21 @@ export struct HarmonyWorkflowCanvasPage {
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
             .columnsGap(12)
             .rowsGap(10)
-            .padding({ left: 16, right: 16, bottom: 44 })
+            .padding({ left: 16, right: 16, bottom: this.sharesHaveMore ? 12 : 44 })
             .scrollBar(BarState.Off)
             .layoutWeight(1)
+          }
+          if (this.sharesHaveMore && !this.loadingShares && this.failedSharePage !== 1) {
+            Row() {
+              if (this.loadingMoreShares) {
+                LoadingProgress().width(24).height(24).color(this.accentHex)
+              } else {
+                NativeAdaptivePill({
+                  title: this.failedSharePage > 1 ? '读取失败，重试' : '加载更多',
+                  onTap: () => { this.loadSharePage(false); }
+                })
+              }
+            }.width('100%').justifyContent(FlexAlign.Center).padding({ bottom: 24 })
           }
         }
       }

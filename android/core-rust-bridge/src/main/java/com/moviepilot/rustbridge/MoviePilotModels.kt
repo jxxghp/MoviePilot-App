@@ -1140,7 +1140,13 @@ data class WorkflowShareDto(
     val count: Int = 0,
     val date: String = "",
     val rawJson: String = "",
-)
+) {
+    /** 优先以分享记录 ID 去重，旧数据没有 ID 时保留名称对应的记录。 */
+    val listKey: String get() = if (id > 0) "id:$id" else "name:$name"
+}
+
+/** 社区工作流的一页结果，续页状态按服务端原始条数计算。 */
+data class WorkflowSharePageDto(val items: List<WorkflowShareDto>, val hasMore: Boolean)
 
 /** 整理队列任务条目。 */
 @Serializable

@@ -5019,6 +5019,48 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(description.value as? String, "合成编辑草稿")
   }
 
+  /// 用原生搜索查询完整工作流目录，续页失败仍能重试并取得第三页。
+  func testNativeWorkflowCommunitySearchPages() async throws {
+    let app = try await signInToNativeBusiness(mode: "workflow-community-pages")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-workflows", app: app)
+    tap(app.buttons["native-workflows-switch-mode"], app: app)
+    XCTAssertTrue(app.buttons["native-workflow-share-901"].waitForExistence(timeout: 10))
+
+    let content = app.scrollViews["native-workflow-share-scroll"]
+    let field = app.searchFields.firstMatch
+    if !field.isHittable { content.swipeDown() }
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    XCTAssertTrue(field.isHittable)
+    field.tap()
+    field.typeText("galaxy\n")
+    XCTAssertTrue(app.buttons["native-workflow-share-1101"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-workflow-share-901"].exists)
+
+    let more = app.buttons["native-workflow-share-next-page"]
+    for _ in 0..<14 where !more.isHittable { content.swipeUp(velocity: .fast) }
+    XCTAssertTrue(more.isHittable)
+    more.tap()
+    let retry = app.buttons.matching(identifier: "native-workflow-share-next-page")
+      .matching(NSPredicate(format: "label == %@", "读取失败，重试")).firstMatch
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    retry.tap()
+    let next = app.buttons.matching(identifier: "native-workflow-share-next-page")
+      .matching(NSPredicate(format: "label == %@", "加载更多")).firstMatch
+    XCTAssertTrue(next.waitForExistence(timeout: 10))
+    next.tap()
+    let oldest = app.buttons["native-workflow-share-1161"]
+    if !oldest.isHittable { content.swipeUp() }
+    XCTAssertTrue(oldest.waitForExistence(timeout: 10))
+    XCTAssertFalse(more.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["workflow-share:page:1"], 1)
+    XCTAssertEqual(counts["a"]?["workflow-share:page:2"], 2)
+    XCTAssertEqual(counts["a"]?["workflow-share:page:3"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+    capture("workflow-community-search-page-three")
+  }
+
   /// 完整详情门禁、CAS 冲突草稿、连续保存版本推进与社区复用均走真实原生页面。
   func testNativeWorkflowCanvasEditSaveAndCommunityFork() async throws {
     continueAfterFailure = false

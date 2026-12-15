@@ -5439,9 +5439,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         segments: List<String>,
         trailingSlash: Boolean = false,
         query: List<Pair<String, String>> = emptyList(),
+        expectedSession: SessionState.Authenticated? = null,
     ): Result<JsonElement> {
-        val response = authedRequest(segments, trailingSlash = trailingSlash, query = query)
-            .getOrElse { return Result.failure(it) }
+        val response = authedRequest(
+            segments, trailingSlash = trailingSlash, query = query, expectedSession = expectedSession,
+            cancellable = expectedSession != null,
+        ).getOrElse { return Result.failure(it) }
         if (response.status !in 200..299) return Result.failure(IllegalStateException("读取失败（HTTP ${response.status}），请重试"))
         val root = runCatching { json.parseToJsonElement(response.body) }.getOrNull()
             ?: return Result.failure(IllegalStateException("响应格式错误，请重试"))
@@ -7089,12 +7092,26 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 社区工作流读取失败显式返回错误，保留原有列表供重试。 */
-    suspend fun fetchWorkflowShares(page: Int = 1): Result<List<WorkflowShareDto>> {
-        val root = readEditableResource(listOf("workflow", "shares"), query = listOf("page" to page.toString(), "count" to "20"))
+    suspend fun fetchWorkflowShares(page: Int = 1): Result<List<WorkflowShareDto>> =
+        fetchWorkflowSharePage(page, 20, "").map { it.items }
+
+    /** 绑定当前登录会话，按服务端名称与页码读取社区工作流。 */
+    suspend fun fetchWorkflowSharePage(
+        page: Int,
+        count: Int,
+        name: String,
+        owner: SessionState.Authenticated? = null,
+    ): Result<WorkflowSharePageDto> {
+        val query = buildList {
+            add("page" to page.toString())
+            add("count" to count.toString())
+            name.trim().takeIf { it.isNotEmpty() }?.let { add("name" to it) }
+        }
+        val root = readEditableResource(listOf("workflow", "shares"), query = query, expectedSession = owner)
             .getOrElse { return Result.failure(it) }
         val rows = root.asArr() ?: root.asObj()?.get("items").asArr() ?: root.asObj()?.get("list").asArr()
             ?: return Result.failure(IllegalStateException("社区工作流列表格式错误，请重试"))
-        return Result.success(rows.mapNotNull { el ->
+        val items = rows.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             WorkflowShareDto(
                 id = obj.int("id") ?: 0,
@@ -7107,7 +7124,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 date = obj.str("date") ?: "",
                 rawJson = obj.toString(),
             )
-        })
+        }
+        return Result.success(WorkflowSharePageDto(items, hasMore = rows.size >= count))
     }
 
     /** 立即执行指定工作流（`POST /api/v1/workflow/{id}/run?from_begin=...`）。 */
@@ -7179,7 +7197,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 复用社区分享工作流（`POST /api/v1/workflow/fork`）。 */
-    suspend fun forkWorkflowShare(share: WorkflowShareDto): Pair<Boolean, String> {
+    suspend fun forkWorkflowShare(
+        share: WorkflowShareDto,
+        owner: SessionState.Authenticated? = null,
+    ): Pair<Boolean, String> {
         val bodyJson = share.rawJson.takeIf { it.isNotBlank() } ?: JsonObject(
             mapOf(
                 "id" to JsonPrimitive(share.id),
@@ -7194,6 +7215,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             segments = listOf("workflow", "fork"),
             method = "POST",
             body = bodyJson,
+            expectedSession = owner,
         ).getOrNull() ?: return false to "网络请求失败"
         val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
         val ok = obj?.bool("success") ?: (resp.status in 200..299)

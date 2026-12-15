@@ -84,6 +84,37 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 工作流分享按当前账号和名称请求，使用原始条数判断续页。 */
+    @Test fun workflowSharePageUsesQueryAndOriginalSize() = runBlocking {
+        ApiFixture().use { api ->
+            val queries = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                require(exchange.requestURI.path.endsWith("/api/v1/workflow/shares"))
+                val query = java.net.URLDecoder.decode(exchange.requestURI.rawQuery, Charsets.UTF_8.name())
+                queries += query
+                when (query) {
+                    "page=1&count=2&name=movie schedule" -> exchange.reply(
+                        200, """{"success":true,"data":[{"id":41,"name":"movie schedule"},{}]}""",
+                    )
+                    "page=2&count=2&name=movie schedule" -> exchange.reply(503, "{}")
+                    "page=1&count=2" -> exchange.reply(200, """{"success":true,"data":[]}""")
+                    else -> error("意外的工作流分享查询")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = requireNotNull(repo.session.value as? SessionState.Authenticated)
+            val first = repo.fetchWorkflowSharePage(1, 2, " movie schedule ", owner).getOrThrow()
+            assertEquals(41, first.items.single().id)
+            assertTrue(first.hasMore)
+            assertTrue(repo.fetchWorkflowSharePage(2, 2, "movie schedule", owner).isFailure)
+            assertFalse(repo.fetchWorkflowSharePage(1, 2, "", owner).getOrThrow().hasMore)
+            api.login(repo, "b")
+            assertTrue(repo.fetchWorkflowSharePage(1, 2, "movie schedule", owner).isFailure)
+            assertEquals(3, queries.size)
+        }
+    }
+
     /** 分页使用后端 count，区分带类型消息、已读完、网关失败与切换认证。 */
     @Test fun messageCenterPageContract() = runBlocking {
         ApiFixture().use { api ->
