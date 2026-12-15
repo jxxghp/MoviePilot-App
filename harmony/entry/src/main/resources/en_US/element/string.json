@@ -57,6 +57,10 @@
       "value": "Business Notifications"
     },
     {
+      "name": "mp_05c46fa3",
+      "value": "Move Down"
+    },
+    {
       "name": "mp_060bd69b",
       "value": "Album artwork"
     },
@@ -229,6 +233,10 @@
       "value": "Documentary"
     },
     {
+      "name": "mp_1435bce4",
+      "value": "Unable to read the selected font."
+    },
+    {
       "name": "mp_14fa7995",
       "value": "Switch server"
     },
@@ -303,6 +311,10 @@
     {
       "name": "mp_19c0b3d2",
       "value": "Passkey verification expired. Try again."
+    },
+    {
+      "name": "mp_19ead8f5",
+      "value": "Font settings are unavailable. Try again."
     },
     {
       "name": "mp_1_1_d1d3a4ce",
@@ -425,6 +437,10 @@
       "value": "Playback Preferences"
     },
     {
+      "name": "mp_252720cc",
+      "value": "Delete Subtitle Font?"
+    },
+    {
       "name": "mp_25e74dce",
       "value": "Current"
     },
@@ -507,6 +523,10 @@
     {
       "name": "mp_2d526151",
       "value": "Download incomplete"
+    },
+    {
+      "name": "mp_2d935ae8",
+      "value": "The font file or library exceeds its size limit."
     },
     {
       "name": "mp_2e151582",
@@ -647,6 +667,10 @@
     {
       "name": "mp_381cf593",
       "value": "Connection timed out. Choose a reachable server address or try again later."
+    },
+    {
+      "name": "mp_38ca9538",
+      "value": "Applies to enhanced playback and takes effect the next time you play a video."
     },
     {
       "name": "mp_394d4c33",
@@ -801,6 +825,10 @@
       "value": "Search & Metadata Sources"
     },
     {
+      "name": "mp_4a9676ba",
+      "value": "Import Font"
+    },
+    {
       "name": "mp_4ad838e2",
       "value": "None / Path Token"
     },
@@ -851,6 +879,10 @@
     {
       "name": "mp_4cb5971f",
       "value": "Picture in Picture"
+    },
+    {
+      "name": "mp_4ce90d3f",
+      "value": "Imported Fonts"
     },
     {
       "name": "mp_4d0b4688",
@@ -965,6 +997,10 @@
       "value": "Playback Engine"
     },
     {
+      "name": "mp_5965384f",
+      "value": "Subtitle Fonts"
+    },
+    {
       "name": "mp_5982c44c",
       "value": "Reload"
     },
@@ -1031,6 +1067,10 @@
     {
       "name": "mp_613305fc",
       "value": "Font Size"
+    },
+    {
+      "name": "mp_622e51a5",
+      "value": "Default Font"
     },
     {
       "name": "mp_62fb7fbb",
@@ -1433,6 +1473,10 @@
       "value": "Now playing"
     },
     {
+      "name": "mp_8a0c8397",
+      "value": "Move Up"
+    },
+    {
       "name": "mp_8a895958",
       "value": "Try another search or pull to refresh."
     },
@@ -1727,6 +1771,10 @@
     {
       "name": "mp_adf03240",
       "value": "Not enabled"
+    },
+    {
+      "name": "mp_ae740598",
+      "value": "Built-in Font"
     },
     {
       "name": "mp_aee1d4e2",
@@ -2723,6 +2771,10 @@
     {
       "name": "mp_f8ef7f2a",
       "value": "Playback speed"
+    },
+    {
+      "name": "mp_f951f164",
+      "value": "Use Custom Fonts"
     },
     {
       "name": "mp_f9578f6e",

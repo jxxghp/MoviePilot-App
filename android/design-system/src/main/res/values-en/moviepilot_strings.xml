@@ -15,6 +15,7 @@
     <string name="mp_02e6ffb1" formatted="false">Hardware Preferred</string>
     <string name="mp_03c62efa" formatted="false">Embedded · %1$s</string>
     <string name="mp_04758171" formatted="false">Business Notifications</string>
+    <string name="mp_05c46fa3" formatted="false">Move Down</string>
     <string name="mp_060bd69b" formatted="false">Album artwork</string>
     <string name="mp_061c171e" formatted="false">Previous page preview</string>
     <string name="mp_062f3683" formatted="false">Talk</string>
@@ -58,6 +59,7 @@
     <string name="mp_130448bc" formatted="false">Pause</string>
     <string name="mp_135f634f" formatted="false">Animation</string>
     <string name="mp_13a1e043" formatted="false">Documentary</string>
+    <string name="mp_1435bce4" formatted="false">Unable to read the selected font.</string>
     <string name="mp_14fa7995" formatted="false">Switch server</string>
     <string name="mp_15_3e0c2a0a" formatted="false">Every 15 minutes</string>
     <string name="mp_15cdd697" formatted="false">System Native</string>
@@ -77,6 +79,7 @@
     <string name="mp_199d45f0" formatted="false">Renew</string>
     <string name="mp_19a9d20f" formatted="false">Notification server updated. Generate a new pairing code.</string>
     <string name="mp_19c0b3d2" formatted="false">Passkey verification expired. Try again.</string>
+    <string name="mp_19ead8f5" formatted="false">Font settings are unavailable. Try again.</string>
     <string name="mp_1_1_d1d3a4ce" formatted="false">January 1 each year</string>
     <string name="mp_1_eea4bd1a" formatted="false">First day of each month</string>
     <string name="mp_1a317b13" formatted="false">Sign-in password</string>
@@ -107,6 +110,7 @@
     <string name="mp_2484f5fd" formatted="false">Fit</string>
     <string name="mp_24e1b9a7" formatted="false">Five fields: minute, hour, day, month, weekday.</string>
     <string name="mp_24ebb954" formatted="false">Playback Preferences</string>
+    <string name="mp_252720cc" formatted="false">Delete Subtitle Font?</string>
     <string name="mp_25e74dce" formatted="false">Current</string>
     <string name="mp_2734d825" formatted="false">Take Photo or Video</string>
     <string name="mp_273926ce" formatted="false">Show media names</string>
@@ -128,6 +132,7 @@
     <string name="mp_2bac3354" formatted="false">Unable to start audio. Check your device\'s sound settings.</string>
     <string name="mp_2ca6432c" formatted="false">Poster available</string>
     <string name="mp_2d526151" formatted="false">Download incomplete</string>
+    <string name="mp_2d935ae8" formatted="false">The font file or library exceeds its size limit.</string>
     <string name="mp_2e151582" formatted="false">Loading poster</string>
     <string name="mp_2e728a38" formatted="false">Subtitle Size</string>
     <string name="mp_2f116b7d" formatted="false">Switch</string>
@@ -163,6 +168,7 @@
     <string name="mp_38108eaa" formatted="false">Refresh</string>
     <string name="mp_38175011" formatted="false">%1$s\nValid for ten minutes and one use. Paste only into your own notification page.</string>
     <string name="mp_381cf593" formatted="false">Connection timed out. Choose a reachable server address or try again later.</string>
+    <string name="mp_38ca9538" formatted="false">Applies to enhanced playback and takes effect the next time you play a video.</string>
     <string name="mp_394d4c33" formatted="false">Enter your authenticator verification code.</string>
     <string name="mp_39ac7fcd" formatted="false">Added</string>
     <string name="mp_3a0fab49" formatted="false">Load more</string>
@@ -201,6 +207,7 @@
     <string name="mp_483f2e6e" formatted="false">Presets</string>
     <string name="mp_48afa072" formatted="false">Could not open the installation source. Try again later.</string>
     <string name="mp_48fcdf28" formatted="false">Search &amp; Metadata Sources</string>
+    <string name="mp_4a9676ba" formatted="false">Import Font</string>
     <string name="mp_4ad838e2" formatted="false">None / Path Token</string>
     <string name="mp_4ae7f129" formatted="false">Your session has expired. Please sign in again.</string>
     <string name="mp_4b81846f" formatted="false">Server</string>
@@ -214,6 +221,7 @@
     <string name="mp_4c97c6f9" formatted="false">Unable to play</string>
     <string name="mp_4caf3160" formatted="false">The connection timed out. Retry or change the address.</string>
     <string name="mp_4cb5971f" formatted="false">Picture in Picture</string>
+    <string name="mp_4ce90d3f" formatted="false">Imported Fonts</string>
     <string name="mp_4d0b4688" formatted="false">Cancel</string>
     <string name="mp_4d5c89f2" formatted="false">Widgets using this profile will stop displaying content.</string>
     <string name="mp_4d87e771" formatted="false">Change interface language</string>
@@ -242,6 +250,7 @@
     <string name="mp_58421bd3" formatted="false">Picture in Picture is not ready. Wait for the video to start, then try again.</string>
     <string name="mp_58ce18ea" formatted="false">Transfer &amp; Directories</string>
     <string name="mp_58d5873b" formatted="false">Playback Engine</string>
+    <string name="mp_5965384f" formatted="false">Subtitle Fonts</string>
     <string name="mp_5982c44c" formatted="false">Reload</string>
     <string name="mp_5984ebc4" formatted="false">Select or enter</string>
     <string name="mp_59d109c7" formatted="false">Matching danmaku…</string>
@@ -259,6 +268,7 @@
     <string name="mp_5fc0ca7e" formatted="false">Completed subscription history will be displayed here</string>
     <string name="mp_6113c5ff" formatted="false">Resubscribe</string>
     <string name="mp_613305fc" formatted="false">Font Size</string>
+    <string name="mp_622e51a5" formatted="false">Default Font</string>
     <string name="mp_62fb7fbb" formatted="false">Loading failed, retry</string>
     <string name="mp_637471eb" formatted="false">Administrator created. Please sign in.</string>
     <string name="mp_63f6267b" formatted="false">Subscribe &amp; Search</string>
@@ -359,6 +369,7 @@
     <string name="mp_89752c1f" formatted="false">Network Test</string>
     <string name="mp_89a13d65" formatted="false">Added “%1$s” to your subscriptions.</string>
     <string name="mp_89e77dae" formatted="false">Now playing</string>
+    <string name="mp_8a0c8397" formatted="false">Move Up</string>
     <string name="mp_8a895958" formatted="false">Try another search or pull to refresh.</string>
     <string name="mp_8b826b8b" formatted="false">First-time Setup</string>
     <string name="mp_8bfbb87b" formatted="false">Current page while going back</string>
@@ -433,6 +444,7 @@
     <string name="mp_acc35bb4" formatted="false">Page resources failed to load. Check the connection and retry.</string>
     <string name="mp_acf014bf" formatted="false">Progress</string>
     <string name="mp_adf03240" formatted="false">Not enabled</string>
+    <string name="mp_ae740598" formatted="false">Built-in Font</string>
     <string name="mp_aee1d4e2" formatted="false">Health Check</string>
     <string name="mp_af908096" formatted="false">Mode</string>
     <string name="mp_afb3c40c" formatted="false">Music</string>
@@ -682,6 +694,7 @@
     <string name="mp_f8d2d907" formatted="false">Danmaku Types</string>
     <string name="mp_f8dede89" formatted="false">The service returned a redirect. Check the full service address.</string>
     <string name="mp_f8ef7f2a" formatted="false">Playback speed</string>
+    <string name="mp_f951f164" formatted="false">Use Custom Fonts</string>
     <string name="mp_f9578f6e" formatted="false">Top Fixed</string>
     <string name="mp_f9e6afb1" formatted="false">Notification server</string>
     <string name="mp_fa6968d9" formatted="false">All genres</string>
