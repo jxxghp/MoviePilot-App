@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 from collections import Counter
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -451,7 +452,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 if name not in self.server.profiles or mode not in {
                     "task-settings", "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed", "downloader-partial",
-                    "schedule-updated", "schedule-failed", "message-pages",
+                    "schedule-updated", "schedule-failed", "message-pages", "calendar-week-pages",
                     "partial-discovery-failed", "subscribe-failed", "subscribe-share-pages", "mediaserver", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
@@ -1487,6 +1488,35 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.reply(422, {"detail": "start/end required"})
                 return
             start = query["start"][0]
+            if mode == "calendar-week-pages":
+                try:
+                    start_date = date.fromisoformat(start)
+                    end_date = date.fromisoformat(query["end"][0])
+                except ValueError:
+                    self.reply(422, {"success": False})
+                    return
+                if (start_date.weekday() != 6 or end_date - start_date != timedelta(days=7)
+                        or query.get("count") != ["100"] or page not in {"1", "2"}):
+                    self.reply(422, {"success": False})
+                    return
+                with self.server.lock:
+                    counts = self.server.profiles[name]["counts"]
+                    key = f"calendar-week:page:{page}"
+                    counts[key] += 1
+                    fail = page == "2" and counts[key] == 1
+                if fail:
+                    self.reply(503, {"success": False})
+                    return
+                rows = range(1, 101) if page == "1" else [101]
+                later_in_week = (start_date + timedelta(days=4)).isoformat()
+                payload = {"items": [
+                    {"date": start if index == 101 else later_in_week, "episodes": [],
+                     "subscribe": {"id": 9700 + index, "name": f"合成日历第 {index} 条", "type": "电影",
+                                   "media_source": "themoviedb", "media_id": str(9700 + index)}}
+                    for index in rows
+                ], "total": 101}
+                self.reply(200, {"success": True, "message": "", "data": payload})
+                return
             value = {
                 "items": [{
                     "date": start,
@@ -1554,7 +1584,6 @@ class NativeHandler(BaseHTTPRequestHandler):
             value = [self.media(101, "电影"), self.media(111, "电视剧")]
         elif re.fullmatch(r"api/v1/tmdb/[0-9]+/[0-9]+", endpoint):
             # 固定目标第十集为三天后，列表同时覆盖已上映电影与即将播出的剧集。
-            from datetime import date, timedelta
             value = [{"episode_number": number, "air_date": (date.today() + timedelta(days=number - 7)).isoformat()}
                      for number in range(1, 13)]
         else:

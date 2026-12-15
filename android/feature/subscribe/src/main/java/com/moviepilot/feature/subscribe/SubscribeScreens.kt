@@ -1724,45 +1724,35 @@ fun CalendarScreen(
     onOpenMedia: (MediaCardItem) -> Unit = {},
 ) {
     val colors = LocalMoviePilotColors.current
-    val haptic = LocalHapticFeedback.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
-    val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
     val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
-    var weekOffset by rememberSaveable { mutableIntStateOf(0) }
     var selectedDateStr by rememberSaveable { mutableStateOf(today.toString()) }
     val selectedDate = remember(selectedDateStr) {
         runCatching { LocalDate.parse(selectedDateStr) }.getOrDefault(today)
     }
-    var calendarEntries by remember { mutableStateOf<List<CalendarEntryDto>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isRefreshing by remember { mutableStateOf(false) }
+    val weekStart = selectedDate.minusDays((selectedDate.dayOfWeek.value % 7).toLong())
+    var calendarEntries by remember(repository, weekStart) { mutableStateOf<List<CalendarEntryDto>>(emptyList()) }
+    var isLoading by remember(repository, weekStart) { mutableStateOf(true) }
+    var isRefreshing by remember(repository, weekStart) { mutableStateOf(false) }
+    var calendarError by remember(repository, weekStart) { mutableStateOf<String?>(null) }
+    var refreshAttempt by remember(repository, weekStart) { mutableIntStateOf(0) }
 
-    var calendarError by remember { mutableStateOf<String?>(null) }
-    val weekStart = remember(today, weekOffset) {
-        val sundayOffset = today.dayOfWeek.value % 7
-        today.minusDays(sundayOffset.toLong()).plusWeeks(weekOffset.toLong())
-    }
-
-    /** 按可见周请求日历，取消旧请求时不覆盖新周数据。 */
-    suspend fun reloadCalendar() {
+    LaunchedEffect(repository, weekStart, refreshAttempt) {
+        calendarError = null
         try {
-            calendarError = null
-            if (repository != null) calendarEntries = repository.fetchSubscribeCalendar(weekStart, weekStart.plusDays(7))
+            val entries = repository?.fetchSubscribeCalendar(weekStart, weekStart.plusDays(7)).orEmpty()
+            currentCoroutineContext().ensureActive()
+            calendarEntries = entries
         } catch (error: kotlinx.coroutines.CancellationException) {
             throw error
         } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
             calendarError = error.message ?: "加载日历失败，请重试"
         } finally {
             isLoading = false
             isRefreshing = false
         }
-    }
-
-    LaunchedEffect(repository, weekStart) {
-        isLoading = true
-        reloadCalendar()
     }
 
     val weekDates = remember(weekStart) { (0L..6L).map { weekStart.plusDays(it) } }
@@ -1780,11 +1770,8 @@ fun CalendarScreen(
         actions = {
             NativeAdaptivePill(
                 title = "今天",
-                selected = selectedDate == today && weekOffset == 0,
-                onClick = {
-                    weekOffset = 0
-                    selectedDateStr = today.toString()
-                },
+                selected = selectedDate == today,
+                onClick = { selectedDateStr = today.toString() },
             )
         },
     ) {
@@ -1797,7 +1784,7 @@ fun CalendarScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { weekOffset-- }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { selectedDateStr = weekStart.minusWeeks(1).toString() }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一周", tint = colors.textSecondary)
                 }
                 weekDates.forEachIndexed { idx, d ->
@@ -1849,7 +1836,7 @@ fun CalendarScreen(
                         )
                     }
                 }
-                IconButton(onClick = { weekOffset++ }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { selectedDateStr = weekStart.plusWeeks(1).toString() }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一周", tint = colors.textSecondary)
                 }
             }
@@ -1875,8 +1862,10 @@ fun CalendarScreen(
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = {
-                    isRefreshing = true
-                    scope.launch { reloadCalendar() }
+                    if (!isLoading && !isRefreshing) {
+                        isRefreshing = true
+                        refreshAttempt++
+                    }
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
@@ -1891,7 +1880,7 @@ fun CalendarScreen(
                         contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 24.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        item {
+                        if (calendarError == null) item {
                             CinematicPanel(padding = 22.dp) {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),

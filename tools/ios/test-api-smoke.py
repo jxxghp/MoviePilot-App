@@ -97,6 +97,7 @@ def main():
                              "testNativeSubscriptionsPullDownSearchAndFilterBar",
                              "testNativeDownloadSettingsPartialRetryAndClassification",
                              "testNativeDownloadsSubscriptionsAndCalendarFlows",
+                             "testNativeCalendarCompletesWeekPaginationAfterRetry",
                              "testNativeSubscriptionAirTimeAndLongPressMenu",
                              "testIPadLoginAndColdLaunchWithSidebarTabs", "testAdaptiveIPadAndDuoNavigationShowcase",
                              "testNativeDiscoverLoadsArtworkAndPaginatedDetail"]

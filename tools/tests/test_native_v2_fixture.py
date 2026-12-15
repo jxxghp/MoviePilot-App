@@ -267,6 +267,24 @@ class NativeFixtureTests(unittest.TestCase):
         self.assertFalse(result["data"]["permissions"]["subscribe"])
         self.assertFalse(result["data"]["permissions"]["discovery"])
 
+    def test_calendar_week_fixture_retries_second_page(self):
+        """周历场景校验本地周窗口，并在第二页重试后交付第 101 条排期。"""
+        config = b'{"profile":"a","mode":"calendar-week-pages","reset":true}'
+        self.assertEqual(self.request("/__native/config", config)[0], 200)
+        path = "/a/api/v1/subscribe/calendar"
+        window = "?start=2026-12-27&end=2027-01-03&count=100"
+        token = "synthetic-native-a"
+        self.assertEqual(self.request(path + "?start=2026-12-28&end=2027-01-04&count=100", token=token)[0], 422)
+        status, result = self.request(path + window + "&page=1", token=token)
+        page = result["data"]
+        self.assertEqual((status, len(page["items"]), page["total"]), (200, 100, 101))
+        self.assertEqual(self.request(path + window + "&page=2", token=token)[0], 503)
+        status, result = self.request(path + window + "&page=2", token=token)
+        page = result["data"]
+        self.assertEqual((status, len(page["items"]), page["total"]), (200, 1, 101))
+        self.assertEqual(page["items"][0]["date"], "2026-12-27")
+        self.assertEqual(page["items"][0]["subscribe"]["id"], 9801)
+
     def test_subscription_schedule_and_editor_groups_are_reachable(self):
         """排期与规则编辑使用真实 HTTP 路由，不能因处理器未登记而静默返回 404。"""
         status, season = self.request("/a/api/v1/tmdb/111/1", token="synthetic-native-a")
