@@ -62,9 +62,12 @@ export class HarmonyBusinessNotifications {
   private queue: Promise<void> = Promise.resolve();
   private handled: string[] = [];
   private retiringProfile: string = '';
+  private readonly repository: MoviePilotRepository;
 
   /** 生产环境使用原生仓库，测试可注入会话和响应。 */
-  constructor(private readonly repository: MoviePilotRepository) {}
+  constructor(repository: MoviePilotRepository) {
+    this.repository = repository;
+  }
 
   /** 主 Ability、根页及设置共用一份注册状态。 */
   static shared(): HarmonyBusinessNotifications {
@@ -88,7 +91,6 @@ export class HarmonyBusinessNotifications {
     this.enqueue(async () => {
       const binding = HarmonyBusinessNotifications.read(context);
       if (!binding) { return; }
-      this.retiringProfile = binding.installation;
       const session = this.currentSession();
       if (binding.retired || !session || session.scope !== binding.scope) {
         if (this.sessionGeneration >= 0) {
@@ -113,6 +115,7 @@ export class HarmonyBusinessNotifications {
     try {
       const binding = HarmonyBusinessNotifications.read(context);
       if (!binding) { return; }
+      this.retiringProfile = binding.installation;
       binding.retired = true;
       try { HarmonyBusinessNotifications.save(context, binding); } catch {}
       if (session?.scope === binding.scope) {
@@ -340,7 +343,10 @@ export class HarmonyBusinessNotifications {
   /** 通过原生仓库向同源后端发送绑定动作，通知身份由服务端注入。 */
   private async request(session: BusinessPushSession, binding: BusinessPushBinding, action: BusinessPushAction,
     token: string = '', topic: string = ''): Promise<Record<string, Object>> {
-    const fields: Record<string, string> = { action, installation: binding.installation, origin: session.origin };
+    const fields: Record<string, string> = {};
+    fields['action'] = action;
+    fields['installation'] = binding.installation;
+    fields['origin'] = session.origin;
     if (action === 'register') { fields['token'] = token; fields['topic'] = topic; }
     const result = await this.repository.postJson(['notification', 'app', 'harmony'], JSON.stringify(fields));
     if (result.status !== 200) { throw new Error('请更新 MoviePilot 服务并启用 AppPush 渠道'); }

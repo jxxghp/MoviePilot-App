@@ -161,7 +161,9 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
   const entryExports = {}
   vm.runInNewContext(entryAbilityCode, {
     exports: entryExports,
+    canIUse: () => false,
     require(specifier) {
+      if (specifier === '@kit.PushKit') return {}
       if (specifier === '@kit.AbilityKit') {
         return {
           UIAbility: FakeUIAbility,
@@ -187,6 +189,7 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
       if (specifier === '@moviepilot/core_rust_bridge') {
         return {
           RustCoreBridge: { parseDeepLinkJson: () => '', detectPlayableMediaKind: () => '' },
+          HarmonyBusinessNotifications: { intentFromWant: () => null },
           NativeHuksStore,
           CloudflareAccessOAuthManager: { shared: () => ({ handleCallbackUrl() {} }) },
           PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() {}, handleCallbackUrl() {} }) },
