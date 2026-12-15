@@ -22,7 +22,10 @@ import {
   pluginMarketRepositoryKey,
   prunePluginMarketFacetSelection
 } from './PluginMarketFacets';
-import { bundleManager } from '@kit.AbilityKit';
+import { common, Want } from '@kit.AbilityKit';
+import {
+  checkHarmonyClientRelease, HarmonyClientRelease, harmonyClientInstallation, harmonyClientReleasePage
+} from './ClientRelease';
 import { preferences } from '@kit.ArkData';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
@@ -2499,6 +2502,13 @@ export struct HarmonySettingsHubPage {
   // 弹层开关
   @State private showAppearanceSheet: boolean = false;
   @State private showLanguageSheet: boolean = false;
+  @State private showClientUpdateSheet: boolean = false;
+  @State private clientUpdateBusy: boolean = false;
+  @State private clientUpdateFailed: boolean = false;
+  @State private clientReleaseOpenFailed: boolean = false;
+  @State private clientRelease: HarmonyClientRelease | null = null;
+  private clientUpdateGeneration: number = 0;
+  private readonly clientInstallation = harmonyClientInstallation();
   @State private showUsersSheet: boolean = false;
   @State private showUserEditorSheet: boolean = false;
   @State private userSearchText: string = '';
@@ -6322,6 +6332,95 @@ export struct HarmonySettingsHubPage {
     return this.windowWidthVp > this.windowHeightVp && this.windowHeightVp > 0 && this.windowHeightVp < 520;
   }
 
+  /** 检查当前安装渠道，关闭旧弹窗后丢弃该次响应。 */
+  private async checkClientUpdate(): Promise<void> {
+    const generation = ++this.clientUpdateGeneration;
+    this.clientUpdateBusy = true;
+    this.clientUpdateFailed = false;
+    this.clientRelease = null;
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const release = await checkHarmonyClientRelease(context, this.clientInstallation);
+      if (generation === this.clientUpdateGeneration) { this.clientRelease = release; }
+    } catch {
+      if (generation === this.clientUpdateGeneration) { this.clientUpdateFailed = true; }
+    } finally {
+      if (generation === this.clientUpdateGeneration) { this.clientUpdateBusy = false; }
+    }
+  }
+
+  /** 打开对应包名的应用市场或官方 GitHub 发行页。 */
+  private async openClientRelease(): Promise<void> {
+    const generation = this.clientUpdateGeneration;
+    const page = this.clientRelease?.url ?? harmonyClientReleasePage(this.clientInstallation.appGallery);
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.clientReleaseOpenFailed = false;
+    try {
+      const want: Want = { action: 'ohos.want.action.viewData', uri: page };
+      if (this.clientInstallation.appGallery) { want.bundleName = 'com.huawei.hmsapp.appgallery'; }
+      await context.startAbility(want);
+    } catch {
+      if (generation === this.clientUpdateGeneration) { this.clientReleaseOpenFailed = true; }
+    }
+  }
+
+  /** 在当前语言展示结果，商店没有返回版本名时只提示有可用更新。 */
+  private clientUpdateStatus(locale: string, release: HarmonyClientRelease | null, failed: boolean): string {
+    const context = this.getUIContext();
+    if (failed) { return harmonyText(locale, context, '暂时无法检查客户端更新'); }
+    if (!release) { return ''; }
+    if (!release.available) { return harmonyText(locale, context, '当前版本已是最新'); }
+    return release.version
+      ? harmonyText(locale, context, '发现新版 v%@', release.version)
+      : harmonyText(locale, context, '应用市场有可用更新');
+  }
+
+  /** 沿用设置的分组表单和右侧值布局。 */
+  @Builder
+  clientUpdateSheetBuilder() {
+    Column({ space: 14 }) {
+      HarmonySheetHeader({
+        title: harmonyText(this.locale, this.getUIContext(), '客户端更新'),
+        cancelText: harmonyText(this.locale, this.getUIContext(), '完成'),
+        onCancel: () => { this.showClientUpdateSheet = false; }
+      })
+      CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+        Column() {
+          HarmonyFormValueRow({
+            label: harmonyText(this.locale, this.getUIContext(), '当前版本'),
+            value: this.clientInstallation.version.length > 0 ? 'v' + this.clientInstallation.version : '—',
+            showChevron: false
+          })
+          HarmonyFormDivider()
+          HarmonyFormValueRow({
+            label: harmonyText(this.locale, this.getUIContext(), '检查更新'),
+            value: harmonyText(this.locale, this.getUIContext(), this.clientUpdateBusy ? '正在检查更新…' : '重新检查'),
+            showChevron: !this.clientUpdateBusy,
+            onTap: () => { if (!this.clientUpdateBusy) { this.checkClientUpdate(); } }
+          })
+          if (this.clientRelease || this.clientUpdateFailed) {
+            Text(this.clientUpdateStatus(this.locale, this.clientRelease, this.clientUpdateFailed))
+              .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%').padding(16)
+          }
+        }.width('100%')
+      }
+      HarmonyFormValueRow({
+        label: harmonyText(this.locale, this.getUIContext(),
+          this.clientInstallation.appGallery ? '打开应用市场' : '查看官方发布'),
+        placeholder: '',
+        onTap: () => { this.openClientRelease(); }
+      })
+      if (!this.clientInstallation.appGallery) {
+        Text(harmonyText(this.locale, this.getUIContext(), 'GitHub 提供未签名 HAP，安装前需使用适用的证书签名。'))
+          .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+      }
+      if (this.clientReleaseOpenFailed) {
+        Text(harmonyText(this.locale, this.getUIContext(), '无法打开安装来源，请稍后重试'))
+          .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+      }
+    }.padding(20).width('100%')
+  }
+
   /** 打开服务器更新半模态面板并读取服务端状态。 */
   private openServerUpdateSheet(): void {
     this.serverUpdateError = '';
@@ -8733,16 +8832,15 @@ export struct HarmonySettingsHubPage {
                 })
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
               }
-              Row({ space: 12 }) {
-                Stack({ alignContent: Alignment.Center }) {
-                  SymbolGlyph($r('sys.symbol.checkmark_shield')).fontSize(16).fontColor([this.accentHex])
+              HarmonyFormValueRow({
+                label: harmonyText(this.locale, this.getUIContext(), '客户端更新'),
+                value: this.clientInstallation.version.length > 0 ? 'v' + this.clientInstallation.version : '—',
+                onTap: () => {
+                  this.showClientUpdateSheet = true;
+                  this.clientReleaseOpenFailed = false;
+                  this.checkClientUpdate();
                 }
-                .width(28).height(28).borderRadius(8)
-                .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '26' : '18'))
-
-                Text('客户端版本').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                NativeAdaptiveBadge({ text: `v${resolveHarmonyAppVersion()}`, tintHex: this.accentHex })
-              }.width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+              })
               Divider().color(HarmonyThemeColors.divider(this.isDark))
               HarmonySettingsRow({
                 title: '通行密钥',
@@ -8810,6 +8908,15 @@ export struct HarmonySettingsHubPage {
       .layoutWeight(1)
       .width('100%')
 
+      Blank().width(0).height(0).bindSheet($$this.showClientUpdateSheet, this.clientUpdateSheetBuilder(), {
+        onDisappear: () => { this.clientUpdateGeneration++; },
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
       Blank().width(0).height(0).bindSheet($$this.showLanguageSheet, this.languageSheetBuilder(), {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -9028,16 +9135,4 @@ export struct HarmonySettingsHubPage {
     .width('100%')
     .height('100%')
   }
-}
-
-function resolveHarmonyAppVersion(): string {
-  try {
-    const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-    if (info && typeof info.versionName === 'string' && info.versionName.length > 0) {
-      return info.versionName;
-    }
-  } catch {
-    // fallback
-  }
-  return '2.0.3';
 }

@@ -26,6 +26,9 @@ data class AppReleaseInfo(
     val checksumsUrl: String,
 )
 
+/** GitHub Release 中与本设备匹配的官方 APK 文件名与 Android 版本。 */
+internal data class AndroidReleaseApk(val name: String, val version: String)
+
 /** 客户端自更新的偏好和 GitHub Release 查询、校验、系统安装交接逻辑。 */
 class AppUpdateRepository(context: Context) {
     private val appContext = context.applicationContext
@@ -82,32 +85,27 @@ class AppUpdateRepository(context: Context) {
             }
         }
         val release = JSONObject(json)
-        val tag = release.optString("tag_name").trim().removePrefix("v")
-        require(tag.isNotBlank() && !release.optBoolean("draft") && !release.optBoolean("prerelease")) {
+        require(parseVersion(release.optString("tag_name")) != null &&
+            !release.optBoolean("draft") && !release.optBoolean("prerelease")) {
             "GitHub 未返回有效的稳定版信息"
         }
         val assets = release.optJSONArray("assets") ?: error("Release 未提供安装包")
         val isArm64 = android.os.Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
-        val preferredName = if (isArm64) "MoviePilot-$tag-android-arm64-v8a.apk" else "MoviePilot-$tag-android-universal.apk"
-        val universalName = "MoviePilot-$tag-android-universal.apk"
-        var apk: JSONObject? = null
-        var checksum: JSONObject? = null
-        for (index in 0 until assets.length()) {
-            val asset = assets.optJSONObject(index) ?: continue
-            when (asset.optString("name")) {
-                preferredName -> apk = asset
-                universalName -> if (apk == null) apk = asset
-                "SHA256SUMS" -> checksum = asset
+        val byName = buildMap<String, JSONObject> {
+            for (index in 0 until assets.length()) {
+                val asset = assets.optJSONObject(index) ?: continue
+                put(asset.optString("name"), asset)
             }
         }
-        val selectedApk = apk ?: error("Release 中没有适用于此设备架构的 APK")
-        val checksumAsset = checksum ?: error("Release 未提供 SHA256SUMS，已停止安装以保护设备")
+        val selectedApk = selectAndroidApk(byName.keys, isArm64)
+            ?: error("Release 中没有适用于此设备架构的 APK")
+        val checksumAsset = byName["SHA256SUMS"] ?: error("Release 未提供 SHA256SUMS，已停止安装以保护设备")
         return AppReleaseInfo(
-            version = tag,
+            version = selectedApk.version,
             notes = release.optString("body").trim().take(MAX_RELEASE_NOTES_CHARS),
             releaseUrl = requireGithubUrl(release.optString("html_url")),
-            apkName = selectedApk.optString("name"),
-            apkUrl = requireGithubUrl(selectedApk.optString("browser_download_url")),
+            apkName = selectedApk.name,
+            apkUrl = requireGithubUrl(byName.getValue(selectedApk.name).optString("browser_download_url")),
             checksumsUrl = requireGithubUrl(checksumAsset.optString("browser_download_url")),
         )
     }
@@ -202,6 +200,7 @@ class AppUpdateRepository(context: Context) {
     }
 
     companion object {
+        internal const val RELEASES_PAGE = "https://github.com/jxxghp/MoviePilot-App/releases"
         private const val PREFERENCES = "moviepilot_app_update_v1"
         private const val KEY_AUTOMATIC_CHECKS = "automatic_checks_enabled"
         private const val KEY_RATE_LIMIT_UNTIL = "github_rate_limit_until_ms"
@@ -215,6 +214,23 @@ class AppUpdateRepository(context: Context) {
         private const val MAX_APK_BYTES = 250L * 1024L * 1024L
         private const val MAX_RELEASE_NOTES_CHARS = 12_000
         private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+        private val ANDROID_APK = Regex("""MoviePilot-(\d+\.\d+\.\d+)-android-(arm64-v8a|universal)\.apk""")
+
+        /** 从产物名读取 Android 独立版本，ARM64 设备优先使用精简包。 */
+        internal fun selectAndroidApk(names: Iterable<String>, isArm64: Boolean): AndroidReleaseApk? {
+            var selected: AndroidReleaseApk? = null
+            for (name in names) {
+                val match = ANDROID_APK.matchEntire(name) ?: continue
+                val version = match.groupValues[1]
+                val arm64 = match.groupValues[2] == "arm64-v8a"
+                if (arm64 && !isArm64 || parseVersion(version) == null) continue
+                val previous = selected
+                if (previous == null || isNewerVersion(version, previous.version) || version == previous.version && arm64) {
+                    selected = AndroidReleaseApk(name, version)
+                }
+            }
+            return selected
+        }
 
         /** 比较稳定版语义版本号，拒绝用低版本降级覆盖安装。 */
         fun isNewerVersion(candidate: String, current: String): Boolean {
