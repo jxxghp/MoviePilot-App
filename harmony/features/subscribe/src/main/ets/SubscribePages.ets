@@ -2,6 +2,7 @@ import { promptAction } from '@kit.ArkUI';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { HarmonySubscribeEditorSheet } from './HarmonySubscribeEditorSheet';
+import { HarmonySubscribeCalendar } from './HarmonySubscribeCalendar';
 import { SubscribeAirTimeLine } from './SubscribeAirTimeLine';
 import { SubscribeCardBackdropSpec, SubscribePosterTone } from './SubscribePosterTone';
 import {
@@ -14,7 +15,6 @@ import {
   MpSubscribeLibraryFile,
   MpSubscribeEpisodeFiles,
   MpSubscribeFilesInfo,
-  MpCalendarEpisodeItem,
   MpStorageConfig,
   findStorage,
   MpRemoteImage
@@ -58,7 +58,7 @@ function inferPathResolutionTag(rawText: string): string {
 /**
  * 鸿蒙「订阅」中心：
  * - 一级页采用统一大胶囊切换「我的订阅 / 订阅广场 / 追剧日历」，支持二级独立模式直达「追剧日历」或「订阅广场」；
- * - 追剧日历真实消费 `GET /api/v1/subscribe/calendar` 展示剧集排期并支持直达详情；
+ * - 追剧日历按可见周读取排期，可选择日期并直达媒体详情；
  * - 订阅广场支持点击热门海报或分享卡片查看详情，以及「复用订阅」（`POST /api/v1/subscribe/fork`）；
  * - 订阅编辑器全量搭载品牌图标（下载器与真实站点图标）并无损提交。
  */
@@ -92,9 +92,8 @@ export struct HarmonySubscriptionsPage {
   private shareAuth: number = -1;
   private sharesReady: boolean = false;
   private static readonly SHARE_PAGE_SIZE: number = 30;
-  @State private loadingCalendar: boolean = false;
+  @State private calendarRefreshRevision: number = 0;
   @State private items: MpSubscribeItem[] = [];
-  @State private calendarItems: MpCalendarEpisodeItem[] = [];
   @State private popularMovies: MpMediaItem[] = [];
   @State private popularTvs: MpMediaItem[] = [];
   @State private shares: MpSubscribeShareItem[] = [];
@@ -167,8 +166,6 @@ export struct HarmonySubscriptionsPage {
       return;
     }
     if (this.initialMode === 'calendar') {
-      this.loadCalendar();
-      this.loadSubscriptions();
       return;
     }
     if (this.initialMode === 'history') {
@@ -196,8 +193,11 @@ export struct HarmonySubscriptionsPage {
     }
   }
 
+  /** 订阅发生变更时刷新当前订阅列表或日历周。 */
   private onSubscriptionsRefreshRevChanged(): void {
-    if (this.initialMode === 'mine') {
+    if (this.initialMode === 'calendar' || this.mainTabIndex === 2) {
+      this.calendarRefreshRevision += 1;
+    } else if (this.initialMode === 'mine') {
       this.loadSubscriptions();
     }
   }
@@ -317,16 +317,6 @@ export struct HarmonySubscriptionsPage {
     MoviePilotRepository.shared().invalidateSubscribeAirSchedules();
     this.airRefreshToken++;
     try { await this.loadSubscriptions(); } finally { this.refreshing = false; }
-  }
-
-  private async loadCalendar(): Promise<void> {
-    this.loadingCalendar = true;
-    try {
-      this.calendarItems = await MoviePilotRepository.shared().fetchSubscribeCalendar();
-    } catch (error) {
-      this.feedbackMsg = (error as Error).message || '加载日历失败，请重试';
-    }
-    this.loadingCalendar = false;
   }
 
   /** 热门推荐与分享目录分别保留原生视图和读取状态。 */
@@ -645,37 +635,6 @@ export struct HarmonySubscriptionsPage {
     }, 120);
   }
 
-  /** 优先复用订阅的完整来源身份，避免把豆瓣或 Bangumi 订阅误认为 TMDB。 */
-  private openCalendarMediaDetail(ep: MpCalendarEpisodeItem): void {
-    const subscription = this.items.find((item: MpSubscribeItem) => item.id === ep.subscribeId);
-    if (subscription) {
-      this.openSubMediaDetail(subscription);
-      return;
-    }
-    const item: MpMediaItem = {
-      id: ep.tmdbId || ep.id,
-      mediaId: ep.tmdbId ? `tmdb:${ep.tmdbId}` : '',
-      tmdbId: ep.tmdbId,
-      doubanId: '',
-      title: ep.title,
-      enTitle: '',
-      year: ep.airDate.length >= 4 ? ep.airDate.substring(0, 4) : '',
-      type: '电视剧',
-      overview: ep.overview,
-      vote: 0,
-      posterUrl: ep.posterUrl,
-      backdropUrl: '',
-      logoUrl: '',
-      source: 'themoviedb',
-      inLibrary: false,
-      subtitle: '',
-      percent: 0,
-      serverName: '',
-      playUrl: ''
-    };
-    this.onOpenMedia(item);
-  }
-
   private openShareMediaDetail(sh: MpSubscribeShareItem): void {
     const tmdb = sh.tmdbId ?? '';
     const douban = sh.doubanId ?? '';
@@ -793,23 +752,10 @@ export struct HarmonySubscriptionsPage {
     return this.items.filter((i: MpSubscribeItem) => i.type === t).length;
   }
 
-  private calendarFallbackTvItems(): MpSubscribeItem[] {
-    return this.items.filter((i: MpSubscribeItem) => i.type === '电视剧');
-  }
-
+  /** 根据当前媒体筛选与音乐可用状态展示订阅列表。 */
   private filteredItems(): MpSubscribeItem[] {
-    if (this.initialMode === 'calendar') {
-      return this.calendarFallbackTvItems();
-    }
     if (this.filter === '全部') { return this.items.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type)); }
     return this.items.filter((i: MpSubscribeItem) => i.type === this.filter);
-  }
-
-  /** 显式为零的季号表示特别篇，不能映射到第一季。 */
-  private episodeTag(ep: MpCalendarEpisodeItem): string {
-    const s = ep.seasonNumber >= 0 ? `S${String(ep.seasonNumber).padStart(2, '0')}` : 'S01';
-    const e = ep.episodeNumber > 0 ? `E${String(ep.episodeNumber).padStart(2, '0')}` : '';
-    return `${s}${e}`;
   }
 
   private posterColumnsTemplate(): string {
@@ -1561,152 +1507,15 @@ export struct HarmonySubscriptionsPage {
     .layoutWeight(1)
   }
 
+  /** 订阅入口与深链共享可翻周的日历，并沿用同一个媒体详情跳转。 */
   @Builder
   calendarListBuilder() {
-    if (this.loadingCalendar || (this.loading && this.calendarItems.length === 0 && this.items.length === 0)) {
-      HarmonyPosterRowCardGridSkeleton({
-        variant: 'calendar',
-        fillViewport: true,
-        bottomPadding: this.showBack ? 44 : 128
-      })
-    } else if (this.calendarItems.length > 0) {
-      Grid() {
-        ForEach(this.calendarItems, (ep: MpCalendarEpisodeItem) => {
-          GridItem() {
-            Column() {
-              CinematicPanel({ panelPadding: 13, cornerRadius: 18, interactive: true }) {
-                Row({ space: 12 }) {
-                  if (ep.posterUrl.length > 0) {
-                    MpRemoteImage({
-                      src: ep.posterUrl,
-                      imgWidth: 64,
-                      imgHeight: 94,
-                      imgRadius: 10,
-                      placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                    })
-                  } else {
-                    Column()
-                      .width(64)
-                      .height(94)
-                      .borderRadius(10)
-                      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                  }
-
-                  Column({ space: 6 }) {
-                    Row({ space: 8 }) {
-                      NativeAdaptiveBadge({
-                        text: ep.airDate.length > 0 ? ep.airDate : '近期播出',
-                        tintHex: this.accentHex,
-                        filled: true
-                      })
-                      NativeAdaptiveBadge({
-                        text: this.episodeTag(ep),
-                        tintHex: '#34C759'
-                      })
-                    }.width('100%')
-
-                    Text(ep.title)
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-
-                    if (ep.episodeTitle.length > 0) {
-                      Text(ep.episodeTitle)
-                        .fontSize(12.5)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(mpPrimaryText(this.isDark))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .width('100%')
-                    }
-
-                    if (ep.overview.length > 0) {
-                      Text(ep.overview)
-                        .fontSize(11.5)
-                        .fontColor(mpSecondaryText(this.isDark))
-                        .maxLines(2)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        .width('100%')
-                    }
-                  }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-                }
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .onClick(() => this.openCalendarMediaDetail(ep))
-          }
-        }, (ep: MpCalendarEpisodeItem) => ep.id)
-      }
-      .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
-      .columnsGap(12)
-      .rowsGap(12)
-      .padding({ left: 16, right: 16, top: 4, bottom: this.showBack ? 44 : 128 })
-      .scrollBar(BarState.Off)
-      .layoutWeight(1)
-    } else if (this.calendarFallbackTvItems().length > 0) {
-      // 若服务端暂未生成剧集排期，回退展示在追剧集进度列表
-      Scroll() {
-        Column({ space: 12 }) {
-          Text('暂无未来单集排期，以下为当前订阅剧集：')
-            .fontSize(12)
-            .fontColor(mpSecondaryText(this.isDark))
-            .width('100%')
-          Grid() {
-            ForEach(this.calendarFallbackTvItems(), (sub: MpSubscribeItem) => {
-              GridItem() {
-                Column() {
-                  CinematicPanel({ panelPadding: 13, cornerRadius: 18, interactive: true }) {
-                    Row({ space: 12 }) {
-                      if (sub.posterUrl.length > 0) {
-                        MpRemoteImage({
-                          src: sub.posterUrl,
-                          imgWidth: 58,
-                          imgHeight: 86,
-                          imgRadius: 10,
-                          placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                        })
-                      }
-                      Column({ space: 5 }) {
-                        Text(`${sub.name}${sub.type === '电视剧' && sub.hasSeason !== false && sub.season >= 0 ? ' S' + String(sub.season).padStart(2, '0') : ''}`)
-                          .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).maxLines(1).width('100%')
-                        if (sub.totalEpisode > 0) {
-                          Text(`已更新 ${RustCoreBridge.computeSubscribeProgress(sub.totalEpisode, sub.lackEpisode).label}`)
-                            .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                        }
-                      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-                    }.width('100%')
-                  }
-                }
-                .width('100%')
-                .onClick(() => this.openSubMediaDetail(sub))
-              }
-            }, (sub: MpSubscribeItem) => `cal_fallback_${sub.id}`)
-          }
-          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
-          .columnsGap(12)
-          .rowsGap(12)
-          .width('100%')
-        }
-        .padding({ left: 16, right: 16, top: 4, bottom: this.showBack ? 44 : 128 })
-      }
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
-      .layoutWeight(1)
-    } else {
-      Column({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.calendar')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-        Text('暂无近期追剧日历排期').fontSize(14).fontColor(mpSecondaryText(this.isDark))
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .justifyContent(FlexAlign.Center)
-    }
+    HarmonySubscribeCalendar({
+      refreshRevision: this.calendarRefreshRevision,
+      bottomPadding: this.showBack ? 44 : 128,
+      onOpenSubscription: (subscription: MpSubscribeItem) => this.openSubMediaDetail(subscription)
+    })
+    .layoutWeight(1)
   }
 
   @Builder
@@ -1941,9 +1750,7 @@ export struct HarmonySubscriptionsPage {
       if (this.showBack) {
         NativeBackHeader({
           title: this.initialMode === 'calendar'
-            ? ((this.loadingCalendar || (this.loading && this.calendarItems.length === 0))
-              ? '追剧日历'
-              : `追剧日历 (${this.calendarItems.length > 0 ? this.calendarItems.length : this.calendarFallbackTvItems().length})`)
+            ? '追剧日历'
             : (this.initialMode === 'square'
               ? '订阅广场'
               : (this.initialMode === 'history'
@@ -1956,7 +1763,7 @@ export struct HarmonySubscriptionsPage {
           onBack: () => this.onBack(),
           onTrailingClick: () => {
             if (this.initialMode === 'calendar') {
-              this.loadCalendar();
+              this.calendarRefreshRevision += 1;
             } else if (this.initialMode === 'history') {
               this.reloadHistoryFirstPage();
             }

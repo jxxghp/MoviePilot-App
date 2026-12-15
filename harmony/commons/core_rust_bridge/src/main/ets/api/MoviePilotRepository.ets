@@ -228,16 +228,11 @@ export interface MpCommunityState {
 
 /** 展开的日历事件；保留订阅归属以复用正确来源的详情入口。 */
 export interface MpCalendarEpisodeItem {
-  subscribeId?: number;
   id: string;
-  title: string;
+  subscription: MpSubscribeItem;
   episodeTitle: string;
   airDate: string;
-  seasonNumber: number;
   episodeNumber: number;
-  posterUrl: string;
-  overview: string;
-  tmdbId: string;
 }
 
 export interface MpWorkflowActionNode {
@@ -5453,50 +5448,49 @@ export class MoviePilotRepository {
     };
   }
 
-  /** 使用本地日期格式，避免 UTC 转换令日历窗口偏移一天。 */
-  private calendarDate(date: Date): string {
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  }
-
-  /** 读取未来 31 天的分页日历，按真实嵌套订阅和分集响应展开。 */
-  async fetchSubscribeCalendar(): Promise<MpCalendarEpisodeItem[]> {
-    const start = new Date();
-    const end = new Date(start.getTime());
-    end.setDate(end.getDate() + 31);
-    const subscriptions = await this.fetchSubscriptions();
+  /** 分页读取本地日期窗口 [start, end)，保留电影和分集，以及详情跳转所需的订阅身份。 */
+  async fetchSubscribeCalendar(start: string, end: string): Promise<MpCalendarEpisodeItem[]> {
+    const owner = this.authLifecycleGeneration();
+    // 旧版日历摘要可能没有来源标识，使用同一账号的订阅列表补足。
+    const subscriptions = await this.fetchSubscriptions().catch((): MpSubscribeItem[] => []);
+    const byId = new Map<number, MpSubscribeItem>();
+    subscriptions.forEach((subscription: MpSubscribeItem) => { byId.set(subscription.id, subscription); });
     const out: MpCalendarEpisodeItem[] = [];
     let page = 1;
     let consumed = 0;
     while (true) {
+      if (owner !== this.authLifecycleGeneration()) { throw new Error('日历所属会话已变更'); }
       const query: Record<string, string> = {
-        'start': this.calendarDate(start), 'end': this.calendarDate(end), 'page': String(page), 'count': '200'
+        'start': start, 'end': end, 'page': String(page), 'count': '200'
       };
       const resp = await this.get(['subscribe', 'calendar'], query);
+      if (owner !== this.authLifecycleGeneration()) { throw new Error('日历所属会话已变更'); }
       if (resp.status !== 200) { throw new Error(`加载日历失败（HTTP ${resp.status}）`); }
       const root = unwrapObject(parseJsonSafe(resp.body));
-      if (!root) { throw new Error('日历响应格式无效'); }
+      const total = root?.['total'];
+      if (!root || !Array.isArray(root['items']) || typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) {
+        throw new Error('日历响应格式无效');
+      }
       const events = asArr(root['items']);
-      for (let i = 0; i < events.length; i++) {
-        const event = asRec(events[i]);
-        const sub = event ? asRec(event['subscribe']) : null;
-        if (!sub) { continue; }
-        const details = subscriptions.find((item: MpSubscribeItem) => item.id === numVal(sub, 'id'));
+      for (const value of events) {
+        const event = asRec(value);
+        const summary = this.parseSubscribeRecord(event ? asRec(event['subscribe']) : null);
+        const date = strVal(event, 'date');
+        if (!summary || date < start || date >= end) { continue; }
+        const subscription = byId.get(summary.id) ?? summary;
         const episodes = event ? asArr(event['episodes']) : [];
         const count = Math.max(1, episodes.length);
         for (let j = 0; j < count; j++) {
           const ep = j < episodes.length ? asRec(episodes[j]) : null;
           const episodeNumber = numVal(ep, 'episode_number', 0);
           out.push({
-            id: `${numVal(sub, 'id')}_${strVal(event, 'date')}_${episodeNumber}`, subscribeId: numVal(sub, 'id'),
-            title: strVal(sub, 'name'), episodeTitle: strVal(ep, 'name'),
-            airDate: strVal(event, 'date'), seasonNumber: numVal(sub, 'season', 1),
-            episodeNumber: episodeNumber, posterUrl: this.resolveImageUrl(strVal(sub, 'poster')),
-            overview: details ? details.description : '', tmdbId: details ? strVal(asRec(parseJsonSafe(details.rawJson ?? '{}')), 'tmdbid') : ''
+            id: `${summary.id}_${date}_${episodeNumber}`, subscription,
+            airDate: date, episodeNumber, episodeTitle: strVal(ep, 'name')
           });
         }
       }
       consumed += events.length;
-      if (events.length === 0 || consumed >= numVal(root, 'total')) { break; }
+      if (events.length === 0 || consumed >= total) { break; }
       page++;
     }
     return out;

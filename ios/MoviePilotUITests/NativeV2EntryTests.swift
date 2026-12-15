@@ -1730,6 +1730,52 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 验证周窗口内完整读取，续页失败后重试，并在切换到下一周时选择新周周日。
+  func testNativeCalendarCompletesWeekPaginationAfterRetry() async throws {
+    let app = try await signInToNativeBusiness(mode: "calendar-week-pages")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-calendar", app: app)
+    let retry = app.buttons["native-calendar-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    let before = try await stats()
+    XCTAssertEqual(before["a"]?["calendar-week:page:1"], 1)
+    XCTAssertEqual(before["a"]?["calendar-week:page:2"], 1)
+    tap(retry, app: app)
+
+    let days = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "native-calendar-day-"))
+    let firstDay = days.firstMatch
+    XCTAssertTrue(firstDay.waitForExistence(timeout: 8))
+    let firstDate = firstDay.identifier.replacingOccurrences(of: "native-calendar-day-", with: "")
+    tap(firstDay, app: app)
+    let finalTitle = "合成日历第 101 条"
+    let finalRow = app.descendants(matching: .any)[
+      "native-calendar-entry-\(firstDate)|9801|\(finalTitle)"
+    ].firstMatch
+    XCTAssertTrue(finalRow.waitForExistence(timeout: 10))
+    XCTAssertFalse(retry.exists)
+    let afterRetry = try await stats()
+    XCTAssertEqual(afterRetry["a"]?["calendar-week:page:1"], 2)
+    XCTAssertEqual(afterRetry["a"]?["calendar-week:page:2"], 2)
+
+    tap(app.buttons["native-calendar-next-week"], app: app)
+    let changed = NSPredicate { _, _ in
+      firstDay.exists && firstDay.identifier != "native-calendar-day-\(firstDate)"
+    }
+    await fulfillment(of: [expectation(for: changed, evaluatedWith: nil)], timeout: 10)
+    let nextDate = firstDay.identifier.replacingOccurrences(of: "native-calendar-day-", with: "")
+    let nextRow = app.descendants(matching: .any)[
+      "native-calendar-entry-\(nextDate)|9801|\(finalTitle)"
+    ].firstMatch
+    XCTAssertTrue(nextRow.waitForExistence(timeout: 10))
+    XCTAssertFalse(finalRow.exists)
+    let afterNextWeek = try await stats()
+    XCTAssertEqual(afterNextWeek["a"]?["calendar-week:page:1"], 3)
+    XCTAssertEqual(afterNextWeek["a"]?["calendar-week:page:2"], 3)
+    XCTAssertEqual(afterNextWeek["unexpected"], [:])
+    capture("native-calendar-week-page-101")
+  }
+
   /// 验证卡片真实排期、下拉刷新及完整长按菜单，并通过菜单打开规则编辑页。
   func testNativeSubscriptionAirTimeAndLongPressMenu() async throws {
     let app = try await signInToNativeBusiness()
