@@ -136,8 +136,8 @@ await audio?.clearNowPlaying()
 三端对扩展字段的实际处理：
 
 - **Android 媒体通知图标与动作映射**：状态栏小图标统一采用单色实心爱心图标，`liked` 采用实心 / 空心爱心图标；`customActions` 的 `icon` 支持精确映射 `repeat` / `loop`（列表循环）、`repeat-one` / `repeat_one` / `loop-one`（单曲循环）、`shuffle` / `random`（随机播放）、`heart` / `like`（红心）、`lyric`（歌词）等专属单色矢量图标。
-- **歌词同步**：iOS / Android 会结合播放进度自动推进逐行歌词并同步至桌面小组件；HarmonyOS 按 `setNowPlaying()` 传入的 `positionMs` 匹配当前歌词行。
-- **平台控制中心差异**：iOS 将 `customActions` 第一项映射到系统书签命令；HarmonyOS 已转发收藏和系统 `commonCommand` 事件，当前不直接把 `customActions` 渲染为系统播控中心额外按钮。
+- 三端按播放位置更新当前歌词并同步桌面小组件。鸿蒙的原生播放以播放器位置为准，插件自播以上报位置、倍速和播放状态为准。插件自播暂停或拖动后，重新上报位置和状态。鸿蒙同时提交完整 LRC，API 17 起也提交系统单行歌词字段。
+- Android 媒体通知可展示自定义动作。iOS 将第一项映射到系统书签，鸿蒙转发与当前曲目动作 ID 匹配的系统 `commonCommand`。通过 `native.device.getCapabilities()` 的 `features['audio.setNowPlaying'].parameters` 查询 `timedLyrics`、`commandForwarding` 和 `customButtons`。方法结果 `registered` 表示系统播控是否成功注册。
 - `setNowPlaying()` 只注册播控信息，不负责开始播放；结束会话时显式调用 `stop()` 和 `clearNowPlaying()`。
 
 ---

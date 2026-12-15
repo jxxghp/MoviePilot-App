@@ -19,6 +19,7 @@ import { HarmonyPluginCapsuleManager } from './HarmonyPluginCapsule';
 import { HarmonyPluginNotificationService } from './HarmonyPluginNotificationService';
 import { HarmonyPluginPickerService } from './HarmonyPluginPickerService';
 import { HarmonyPluginScanService, HarmonyPluginScanManager, HarmonyPluginScanKitDriver } from './HarmonyPluginScanService';
+import { HarmonyPluginDeviceUiGate } from './HarmonyPluginDeviceUiGate';
 import {
   NativeWidgetSessionEnvelope,
   NativeWidgetReadGuard,
@@ -31,6 +32,80 @@ interface PluginWidgetSessionCapture extends NativeWidgetSessionEnvelope {
   token: string;
   server: string;
   user: string;
+}
+
+/** 插件提交的一条已校验歌词。 */
+interface PluginLyricLine {
+  timeMs: number;
+  text: string;
+}
+
+/** 从系统解码器取得的实际媒体格式与默认文件扩展名。 */
+interface PluginMediaFormat {
+  mimeType: string;
+  extension: string;
+}
+
+/** 按播放器位置查找歌词，并提供系统播控使用的 LRC 时间轴。 */
+class HarmonyPluginLyrics {
+  private plain: string = '';
+  private timeline: PluginLyricLine[] = [];
+
+  /** 更新显式提交的字段，新曲目从空白歌词开始。 */
+  update(payload: Record<string, Object>, newTrack: boolean): void {
+    if (newTrack || typeof payload['lyrics'] === 'string') {
+      this.plain = typeof payload['lyrics'] === 'string' ? (payload['lyrics'] as string).trim() : '';
+    }
+    const rawLines = payload['lyricLines'];
+    if (!Array.isArray(rawLines)) {
+      if (newTrack) { this.timeline = []; }
+      return;
+    }
+    const lines = rawLines as Object[];
+    const byTime = new Map<number, string>();
+    for (const raw of lines) {
+      if (!raw || typeof raw !== 'object') { continue; }
+      const line = raw as Record<string, Object>;
+      const time = line['timeMs'];
+      const text = line['text'];
+      if (typeof time === 'number' && Number.isFinite(time) && time >= 0 && typeof text === 'string' && text.trim()) {
+        byTime.set(Math.floor(time), text.trim());
+      }
+    }
+    this.timeline = [];
+    byTime.forEach((text: string, timeMs: number): void => {
+      this.timeline.push({ timeMs, text });
+    });
+    this.timeline.sort((left, right) => left.timeMs - right.timeMs);
+  }
+
+  /** 返回当前位置的歌词，向前拖动后也重新按时间查找。 */
+  lineAt(positionMs: number): string {
+    let low = 0;
+    let high = this.timeline.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (this.timeline[middle].timeMs <= positionMs) { low = middle + 1; }
+      else { high = middle; }
+    }
+    return low > 0 ? this.timeline[low - 1].text : this.plain;
+  }
+
+  /** 查询是否需要在曲目播放时推进歌词。 */
+  hasTiming(): boolean {
+    return this.timeline.length > 0;
+  }
+
+  /** 将时间轴交给系统播控，纯文本继续供不解析 LRC 的界面显示。 */
+  asLrc(): string {
+    if (this.timeline.length === 0) { return this.plain; }
+    return this.timeline.map((line: PluginLyricLine): string => {
+      const minute = String(Math.floor(line.timeMs / 60000)).padStart(2, '0');
+      const second = String(Math.floor(line.timeMs / 1000) % 60).padStart(2, '0');
+      const millis = String(line.timeMs % 1000).padStart(3, '0');
+      return `[${minute}:${second}.${millis}]${line.text.replace(/[\r\n]+/g, ' ')}`;
+    }).join('\n');
+  }
 }
 
 /**
@@ -108,6 +183,21 @@ export class HarmonyPluginNativeCapabilities {
   private nowPlayingAlbum: string = '';
   private nowPlayingDurationMs: number = 0;
   private nowPlayingLyrics: string = '';
+  private nowPlayingArtworkUrl: string = '';
+  private nowPlayingArtworkRequest: http.HttpRequest | null = null;
+  private nowPlayingTimeline: HarmonyPluginLyrics = new HarmonyPluginLyrics();
+  private nowPlayingMetadata: avSession.AVMetadata | null = null;
+  private nowPlayingRevision: number = 0;
+  private nowPlayingWork: Promise<void> = Promise.resolve();
+  private nowPlayingWidgetRevision: number = 0;
+  private nowPlayingLyricTimer: number = -1;
+  private nowPlayingPlaybackId: string = '';
+  private nowPlayingAnchorMs: number = 0;
+  private nowPlayingAnchorTime: number = 0;
+  private nowPlayingRate: number = 0;
+  private nowPlayingMoving: boolean = false;
+  private nowPlayingCustomActions: Set<string> = new Set<string>();
+  private nowPlayingRemoteSeek: boolean = true;
   private nowPlayingLiked: boolean = false;
   private nowPlayingHasLike: boolean = false;
   private nowPlayingCanNext: boolean = false;
@@ -420,6 +510,42 @@ export class HarmonyPluginNativeCapabilities {
     if (scanner.available(this.getContext())) { caps.push('device.scanCode'); }
     if (HarmonyPluginPickerService.hasCamera(this.getContext())) { caps.push('device.camera'); }
     features['device.notify'] = notifyFeature;
+    const hasContext = this.getContext() !== null;
+    const nowPlayingSupport = hasContext && canIUse('SystemCapability.Multimedia.AVSession.Core')
+      ? 'supported' : 'unavailable';
+    const nowPlayingParameters: Record<string, string> = {
+      'timedLyrics': hasContext ? 'supported' : 'unavailable',
+      'commandForwarding': nowPlayingSupport,
+      'customActions': nowPlayingSupport,
+      'customButtons': 'unsupported'
+    };
+    features['audio.setNowPlaying'] = {
+      'support': hasContext ? 'partial' : 'unavailable',
+      'parameters': nowPlayingParameters,
+      'limitations': nowPlayingSupport === 'supported' ? ['SYSTEM_CUSTOM_BUTTONS_UNAVAILABLE'] : ['AVSESSION_UNAVAILABLE']
+    } as Record<string, Object>;
+    const spectrumParameters: Record<string, string> = { 'enabled': 'unsupported' };
+    features['audio.setSpectrum'] = {
+      'support': 'unsupported',
+      'parameters': spectrumParameters,
+      'limitations': ['AVPLAYER_PCM_OUTPUT_UNAVAILABLE']
+    } as Record<string, Object>;
+    const saveParameters: Record<string, string> = {
+      'destination.documents': hasContext ? 'supported' : 'unavailable',
+      'destination.photos': 'unsupported',
+      'mimeType': 'supported'
+    };
+    features['device.saveMedia'] = {
+      'support': hasContext ? 'partial' : 'unavailable',
+      'parameters': saveParameters,
+      'limitations': hasContext ? ['DOCUMENT_PICKER', 'REQUIRES_RECOGNIZED_MEDIA'] : ['NO_UI_CONTEXT']
+    } as Record<string, Object>;
+    const recordParameters: Record<string, string> = { 'format.m4a': 'supported', 'format.wav': 'unsupported' };
+    features['audio.record.start'] = {
+      'support': 'partial',
+      'parameters': recordParameters,
+      'limitations': ['AAC_M4A_ONLY', 'MICROPHONE_PERMISSION_REQUIRED']
+    } as Record<string, Object>;
     const obj: Record<string, Object> = {
       'platform': 'harmony',
       'osVersion': deviceInfo.osFullName || `API ${deviceInfo.sdkApiVersion}`,
@@ -702,38 +828,112 @@ export class HarmonyPluginNativeCapabilities {
     return this.pickerService;
   }
 
+  /** 验证系统识别的媒体格式，等待文档选择器实际完成后报告保存结果。 */
   private async handleSaveMedia(requestId: string, payload: Record<string, Object>): Promise<void> {
-    const fileName = typeof payload['fileName'] === 'string' && (payload['fileName'] as string).length > 0
-      ? (payload['fileName'] as string)
-      : `moviepilot_${Date.now()}.png`;
+    const context = this.getContext();
+    if (!context || !this.deviceOwnerCurrent()) {
+      this.sendErr(requestId, 'NO_CONTEXT', 409, '原设备会话已失效');
+      return;
+    }
     const bytes = await this.resolveMediaBytes(payload);
-    if (!bytes || bytes.byteLength === 0) {
+    if (!this.deviceOwnerCurrent()) { return; }
+    if (!bytes || bytes.byteLength === 0 || bytes.byteLength > HarmonyPluginNativeCapabilities.MAX_BASE64_BYTES) {
       this.sendErr(requestId, 'INVALID_MEDIA', 400, '无法获取待保存的媒体内容');
       return;
     }
+    const data = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const format = await this.identifySaveMedia(data);
+    if (!this.deviceOwnerCurrent()) { return; }
+    if (!format) {
+      this.sendErr(requestId, 'INVALID_MEDIA', 400, '无法识别待保存的媒体格式');
+      return;
+    }
+    const fileName = typeof payload['fileName'] === 'string' ? (payload['fileName'] as string).trim() : '';
+    const cleanName = fileName.replace(/[<>:"/\\|?*\x00-\x1F]/g, '_').replace(/^\.+/, '');
+    const defaultName = `moviepilot_${Date.now()}${format.extension}`;
+    const gate = HarmonyPluginDeviceUiGate.shared();
+    const lease = gate.acquire(HarmonyPluginDeviceUiGate.ownerIdentity(), 'saveMedia');
+    if (!lease) {
+      this.sendErr(requestId, 'PICKER_BUSY', 409, '已有设备界面正在使用');
+      return;
+    }
     try {
-      const docPicker = new picker.DocumentViewPicker();
+      const docPicker = new picker.DocumentViewPicker(context);
       const saveOpt = new picker.DocumentSaveOptions();
-      saveOpt.newFileNames = [fileName];
+      saveOpt.newFileNames = [cleanName || defaultName];
       const uris = await docPicker.save(saveOpt);
+      if (!this.deviceOwnerCurrent()) { return; }
       if (uris.length === 0) {
-        this.sendOk(requestId, '{"saved":false}');
+        this.sendOk(requestId, '{"saved":false,"cancelled":true}');
         return;
       }
       const f = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(f.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      fileIo.closeSync(f);
-      this.sendOk(requestId, '{"saved":true}');
+      try {
+        const written = fileIo.writeSync(f.fd, data);
+        if (written !== data.byteLength) { throw new Error('媒体文件未写完整'); }
+      } finally {
+        fileIo.closeSync(f);
+      }
+      this.sendOk(requestId, JSON.stringify({ saved: true, mimeType: format.mimeType, destination: 'documents' }));
     } catch (err) {
-      this.sendErr(requestId, 'SAVE_MEDIA_FAILED', 500, err ? String(err) : '保存媒体失败');
+      if (this.deviceOwnerCurrent()) {
+        this.sendErr(requestId, 'SAVE_MEDIA_FAILED', 500, err ? String(err) : '保存媒体失败');
+      }
+    } finally {
+      gate.release(lease);
     }
   }
 
+  /** 先读取图像元数据，再用系统音视频解析器识别实际编码。 */
+  private async identifySaveMedia(buffer: ArrayBuffer): Promise<PluginMediaFormat | null> {
+    let source: image.ImageSource | null = null;
+    try {
+      source = image.createImageSource(buffer);
+      const mimeType = (await source.getImageInfo()).mimeType.toLowerCase();
+      if (mimeType.startsWith('image/')) {
+        return { mimeType, extension: mimeType === 'image/jpeg' ? '.jpg' : `.${mimeType.split('/')[1].split('+')[0]}` };
+      }
+    } catch { /* 继续尝试读取音视频元数据。 */ }
+    finally {
+      if (source) { await source.release().catch(() => {}); }
+    }
+    if (!canIUse('SystemCapability.Multimedia.Media.AVMetadataExtractor')) { return null; }
+    let extractor: media.AVMetadataExtractor | null = null;
+    try {
+      extractor = await media.createAVMetadataExtractor();
+      const bytes = new Uint8Array(buffer);
+      extractor.dataSrc = {
+        fileSize: buffer.byteLength,
+        callback: (out: ArrayBuffer, requested: number, pos?: number): number => {
+          if (pos === undefined || pos < 0) { return -2; }
+          const count = Math.min(requested, bytes.byteLength - pos, out.byteLength);
+          if (count <= 0) { return -1; }
+          new Uint8Array(out).set(bytes.subarray(pos, pos + count));
+          return count;
+        }
+      };
+      const meta = await extractor.fetchMetadata();
+      let mimeType = (meta.mimeType ?? '').split(';')[0].trim().toLowerCase();
+      if (mimeType === 'video/mp4' && meta.hasVideo === 'no' && meta.hasAudio === 'yes') { mimeType = 'audio/mp4'; }
+      if (!mimeType.startsWith('audio/') && !mimeType.startsWith('video/')) { return null; }
+      const suffixes: Record<string, string> = { 'audio/mp4': '.m4a', 'audio/mpeg': '.mp3', 'video/mp4': '.mp4',
+        'video/quicktime': '.mov', 'video/x-matroska': '.mkv', 'audio/x-wav': '.wav' };
+      return { mimeType, extension: suffixes[mimeType] ?? '' };
+    } catch {
+      return null;
+    } finally {
+      if (extractor) { await extractor.release().catch(() => {}); }
+    }
+  }
+
+  /** 使用唯一的数据源读取媒体，鉴权请求仅使用校验过的插件 API 路径。 */
   private async resolveMediaBytes(payload: Record<string, Object>): Promise<Uint8Array | null> {
     const rawB64 = typeof payload['base64'] === 'string' ? (payload['base64'] as string) : '';
     if (rawB64.length > 0) {
       try {
-        return this.base64Helper.decodeSync(this.stripDataUriPrefix(rawB64));
+        const data = this.stripDataUriPrefix(rawB64);
+        if (data.length > Math.ceil(HarmonyPluginNativeCapabilities.MAX_BASE64_BYTES / 3) * 4) { return null; }
+        return this.base64Helper.decodeSync(data);
       } catch {
         return null;
       }
@@ -826,7 +1026,12 @@ export class HarmonyPluginNativeCapabilities {
 
   // MARK: - Audio Recording (`audio.record.*`)
 
+  /** 先检查录音容器；系统录音器的 AAC/M4A 结果保持原始媒体类型。 */
   private async handleRecordStart(requestId: string, payload: Record<string, Object>): Promise<void> {
+    if (payload['format'] !== undefined && payload['format'] !== 'm4a') {
+      this.sendErr(requestId, 'UNSUPPORTED_PARAMETER', 400, '当前设备桥支持 M4A 录音');
+      return;
+    }
     const granted = await this.checkOrRequestOhosPermission('ohos.permission.MICROPHONE', true);
     if (!granted) {
       this.sendErr(requestId, 'PERMISSION_DENIED', 403, '未获得麦克风权限，请在系统设置中允许访问麦克风');
@@ -1135,6 +1340,10 @@ export class HarmonyPluginNativeCapabilities {
       player.on('timeUpdate', (ms: number) => {
         if (this.playbackId === playId && Number.isFinite(ms) && ms >= 0) {
           this.playbackPositionMs = Math.floor(ms);
+          if (this.nowPlayingPlaybackId === playId) {
+            this.nowPlayingAnchorMs = this.playbackPositionMs;
+            this.refreshNowPlayingLyric(this.playbackPositionMs, this.playbackState === 'playing');
+          }
         }
       });
       player.on('durationUpdate', (ms: number) => {
@@ -1147,6 +1356,7 @@ export class HarmonyPluginNativeCapabilities {
         const msg = err ? String(err.message ?? err) : '音频播放失败';
         this.playbackState = 'error';
         this.stopPlaybackProgressTimer();
+        this.emitPlaybackState();
         this.sendDeviceEvent('audio.play.error', `{"playbackId":${JSON.stringify(playId)},"code":"AVPLAYER_ERROR","message":${JSON.stringify(msg)}}`);
         if (!responded) {
           responded = true;
@@ -1268,20 +1478,24 @@ export class HarmonyPluginNativeCapabilities {
     this.sendOk(requestId, JSON.stringify(this.currentPlaybackStatusObj()));
   }
 
+  /** 拖动原生播放器后立即刷新播控位置和当前歌词。 */
   private handleAudioSeek(requestId: string, payload: Record<string, Object>): void {
     const posMs = typeof payload['positionMs'] === 'number' ? Math.max(0, Math.floor(payload['positionMs'] as number)) : 0;
     if (this.avPlayer) {
       try { this.avPlayer.seek(posMs); } catch { /* ignore */ }
       this.playbackPositionMs = posMs;
+      this.syncPluginAvSessionState();
     }
     this.sendOk(requestId, JSON.stringify(this.currentPlaybackStatusObj()));
   }
 
+  /** 将原生播放速度同步到系统进度。 */
   private handleAudioSetRate(requestId: string, payload: Record<string, Object>): void {
     const rate = typeof payload['rate'] === 'number' ? Math.max(0.5, Math.min(2.0, payload['rate'] as number)) : 1.0;
     this.playbackRate = rate;
     if (this.avPlayer) {
       this.applyPlaybackRate(this.avPlayer, rate);
+      this.syncPluginAvSessionState();
     }
     this.sendOk(requestId, `{"playbackId":${JSON.stringify(this.playbackId)},"rate":${rate}}`);
   }
@@ -1313,6 +1527,7 @@ export class HarmonyPluginNativeCapabilities {
     }
   }
 
+  /** 停止原生播放器并冻结对应系统会话的播放位置。 */
   private async stopInlinePlayback(emitEvent: boolean): Promise<void> {
     const oldId = this.playbackId;
     this.stopPlaybackProgressTimer();
@@ -1331,6 +1546,9 @@ export class HarmonyPluginNativeCapabilities {
     }
     this.playbackId = '';
     this.playbackState = 'idle';
+    if (oldId.length > 0 && this.nowPlayingPlaybackId === oldId) {
+      this.syncPluginAvSessionState();
+    }
     this.playbackDurationMs = 0;
     this.playbackPositionMs = 0;
     HarmonyPluginCapsuleManager.shared().syncAudioPlaybackState(this.activePluginId, false);
@@ -1493,7 +1711,7 @@ export class HarmonyPluginNativeCapabilities {
       this.activePluginId,
       this.playbackState === 'playing'
     );
-    if (this.nowPlayingActive && this.pluginAvSession) {
+    if (this.nowPlayingActive && this.nowPlayingPlaybackId.length > 0) {
       this.syncPluginAvSessionState();
     }
   }
@@ -1516,35 +1734,7 @@ export class HarmonyPluginNativeCapabilities {
     const positionMs = typeof payload['positionMs'] === 'number' ? Math.max(0, Math.floor(payload['positionMs'] as number)) : this.playbackPositionMs;
     const isPlaying = typeof payload['isPlaying'] === 'boolean' ? (payload['isPlaying'] as boolean) : (this.playbackState === 'playing');
     const rate = typeof payload['rate'] === 'number' ? (payload['rate'] as number) : this.playbackRate;
-    this.nowPlayingCanNext = typeof payload['canNext'] === 'boolean' ? (payload['canNext'] as boolean) : false;
-    this.nowPlayingCanPrevious = typeof payload['canPrevious'] === 'boolean' ? (payload['canPrevious'] as boolean) : false;
-    let resolvedLyrics = typeof payload['lyrics'] === 'string' ? (payload['lyrics'] as string).trim() : '';
-    if (Array.isArray(payload['lyricLines'])) {
-      const lines = payload['lyricLines'] as Object[];
-      let bestText = '';
-      let bestTime = -1;
-      for (let i = 0; i < lines.length; i++) {
-        const rec = lines[i] as Record<string, Object>;
-        const t = typeof rec['timeMs'] === 'number' ? Math.floor(rec['timeMs'] as number) : -1;
-        const txt = typeof rec['text'] === 'string' ? (rec['text'] as string).trim() : '';
-        if (t >= 0 && t <= positionMs && t >= bestTime && txt.length > 0) {
-          bestTime = t;
-          bestText = txt;
-        }
-      }
-      if (bestText.length > 0) {
-        resolvedLyrics = bestText;
-      }
-    }
-    if (resolvedLyrics.length > 0) {
-      this.nowPlayingLyrics = resolvedLyrics;
-    }
-    if (typeof payload['liked'] === 'boolean') {
-      this.nowPlayingHasLike = true;
-      this.nowPlayingLiked = payload['liked'] as boolean;
-    }
-
-    await this.applyNowPlayingSession(
+    const registered = await this.applyNowPlayingSession(
       title,
       artist,
       album,
@@ -1554,9 +1744,10 @@ export class HarmonyPluginNativeCapabilities {
       isPlaying,
       rate,
       capsuleTitle,
-      capsuleArtist
+      capsuleArtist,
+      payload
     );
-    this.sendOk(requestId, '{"registered":true}');
+    this.sendOk(requestId, registered ? '{"registered":true}' : '{"registered":false}');
   }
 
   /** 创建或更新插件系统媒体会话，并同步当前播放元数据。 */
@@ -1570,78 +1761,140 @@ export class HarmonyPluginNativeCapabilities {
     isPlaying: boolean,
     rate: number,
     capsuleTitle: string = '',
-    capsuleArtist: string = ''
-  ): Promise<void> {
+    capsuleArtist: string = '',
+    payload: Record<string, Object> = {}
+  ): Promise<boolean> {
     const ctx = this.getContext();
-    if (!ctx) {
-      return;
+    if (!ctx || this.widgetOwnerClosed) {
+      return false;
     }
+    const newTrack = !this.nowPlayingActive || this.nowPlayingPlaybackId !== this.playbackId ||
+      this.nowPlayingTitle !== title || this.nowPlayingArtist !== artist || this.nowPlayingAlbum !== album;
+    this.nowPlayingCanNext = payload['canNext'] === true;
+    this.nowPlayingCanPrevious = payload['canPrevious'] === true;
+    this.nowPlayingRemoteSeek = payload['canSeek'] !== false;
+    if (newTrack || typeof payload['liked'] === 'boolean') {
+      this.nowPlayingHasLike = typeof payload['liked'] === 'boolean';
+      this.nowPlayingLiked = payload['liked'] === true;
+    }
+    if (newTrack || Array.isArray(payload['customActions'])) {
+      this.nowPlayingCustomActions = new Set<string>();
+      const actions = payload['customActions'];
+      if (Array.isArray(actions)) {
+        for (const value of actions as Object[]) {
+          if (!value || typeof value !== 'object') { continue; }
+          const id = (value as Record<string, Object>)['id'];
+          if (typeof id === 'string' && id.trim().length > 0) { this.nowPlayingCustomActions.add(id.trim()); }
+        }
+      }
+    }
+    const revision = ++this.nowPlayingRevision;
+    this.nowPlayingMetadata = null;
     this.nowPlayingActive = true;
     this.nowPlayingTitle = title;
     this.nowPlayingArtist = artist;
     this.nowPlayingAlbum = album;
     this.nowPlayingDurationMs = durationMs;
+    this.nowPlayingPlaybackId = this.playbackId;
+    this.nowPlayingTimeline.update(payload, newTrack);
+    if (artworkUrl !== this.nowPlayingArtworkUrl) {
+      this.nowPlayingArtworkUrl = artworkUrl;
+      this.cancelNowPlayingArtwork();
+    }
+    const buffering = payload['isBuffering'] === true || payload['state'] === 'buffering' ||
+      (this.nowPlayingPlaybackId.length > 0 && (this.playbackState === 'buffering' || this.playbackState === 'loading'));
+    this.setNowPlayingPosition(positionMs, isPlaying && !buffering, rate);
+    this.nowPlayingLyrics = this.nowPlayingTimeline.lineAt(this.currentNowPlayingPosition());
+    HarmonyPluginCapsuleManager.shared().syncAudioPlaybackState(
+      this.activePluginId, isPlaying, title, artist, artworkUrl, capsuleTitle, capsuleArtist
+    );
+    this.syncNowPlayingWidgetStore(true, this.nowPlayingMoving, positionMs).catch(() => {});
+    const commit = this.nowPlayingWork.then((): Promise<boolean> =>
+      this.publishNowPlayingMetadata(ctx, revision, artworkUrl)
+    );
+    this.nowPlayingWork = commit.then(() => {}, () => {});
+    return await commit;
+  }
 
+  /** 创建媒体会话并绑定当前系统会话的回调。 */
+  private async openNowPlayingSession(ctx: common.UIAbilityContext): Promise<avSession.AVSession> {
+    const s = await avSession.createAVSession(ctx, 'MoviePilotPluginAudio', 'audio');
+    const active = (): boolean => this.pluginAvSession === s && this.nowPlayingActive && !this.widgetOwnerClosed;
     try {
-      if (!this.pluginAvSession) {
-        const s = await avSession.createAVSession(ctx, 'MoviePilotPluginAudio', 'audio');
-        s.on('play', () => {
-          if (this.avPlayer) {
-            this.avPlayer.play().catch(() => {});
-            this.playbackState = 'playing';
-            this.startPlaybackProgressTimer();
-            this.emitPlaybackState();
-          }
-          this.sendDeviceEvent('audio.remoteCommand', '{"command":"play"}');
-        });
-        s.on('pause', () => {
-          if (this.avPlayer) {
-            this.avPlayer.pause().catch(() => {});
-            this.playbackState = 'paused';
-            this.emitPlaybackState();
-          }
-          this.sendDeviceEvent('audio.remoteCommand', '{"command":"pause"}');
-        });
-        s.on('stop', () => {
-          this.stopInlinePlayback(true).catch(() => {});
-          this.clearNowPlayingSession().catch(() => {});
-          this.sendDeviceEvent('audio.remoteCommand', '{"command":"stop"}');
-        });
-        s.on('playNext', () => {
-          this.sendDeviceEvent('audio.remoteCommand', '{"command":"next"}');
-        });
-        s.on('playPrevious', () => {
-          this.sendDeviceEvent('audio.remoteCommand', '{"command":"previous"}');
-        });
-        s.on('seek', (timeMs: number) => {
-          const target = Math.max(0, Math.floor(timeMs));
-          if (this.avPlayer) {
-            try { this.avPlayer.seek(target); } catch { /* ignore */ }
-            this.playbackPositionMs = target;
-            this.syncPluginAvSessionState();
-          }
-          this.sendDeviceEvent('audio.remoteCommand', `{"command":"seek","positionMs":${target}}`);
-        });
-        s.on('toggleFavorite', () => {
-          this.nowPlayingLiked = !this.nowPlayingLiked;
+      s.on('play', () => {
+        if (!active()) { return; }
+        if (this.avPlayer) {
+          this.avPlayer.play().catch(() => {});
+          this.playbackState = 'playing';
+          this.startPlaybackProgressTimer();
+          this.emitPlaybackState();
+        }
+        this.sendDeviceEvent('audio.remoteCommand', '{"command":"play"}');
+      });
+      s.on('pause', () => {
+        if (!active()) { return; }
+        if (this.avPlayer) {
+          this.avPlayer.pause().catch(() => {});
+          this.playbackState = 'paused';
+          this.emitPlaybackState();
+        }
+        this.sendDeviceEvent('audio.remoteCommand', '{"command":"pause"}');
+      });
+      s.on('stop', () => {
+        if (!active()) { return; }
+        this.stopInlinePlayback(true).catch(() => {});
+        this.clearNowPlayingSession().catch(() => {});
+        this.sendDeviceEvent('audio.remoteCommand', '{"command":"stop"}');
+      });
+      s.on('playNext', () => {
+        if (active() && this.nowPlayingCanNext) { this.sendDeviceEvent('audio.remoteCommand', '{"command":"next"}'); }
+      });
+      s.on('playPrevious', () => {
+        if (active() && this.nowPlayingCanPrevious) { this.sendDeviceEvent('audio.remoteCommand', '{"command":"previous"}'); }
+      });
+      s.on('seek', (timeMs: number) => {
+        if (!active() || !this.nowPlayingRemoteSeek || !Number.isFinite(timeMs)) { return; }
+        const target = Math.max(0, Math.floor(timeMs));
+        if (this.avPlayer && this.nowPlayingPlaybackId === this.playbackId) {
+          try { this.avPlayer.seek(target); } catch { /* ignore */ }
+          this.playbackPositionMs = target;
           this.syncPluginAvSessionState();
+        }
+        this.sendDeviceEvent('audio.remoteCommand', `{"command":"seek","positionMs":${target}}`);
+      });
+      s.on('toggleFavorite', () => {
+        if (!active()) { return; }
+        this.nowPlayingLiked = !this.nowPlayingLiked;
+        this.publishNowPlayingState();
+        this.sendDeviceEvent(
+          'audio.remoteCommand',
+          `{"command":"toggleLike","liked":${this.nowPlayingLiked ? 'true' : 'false'}}`
+        );
+      });
+      s.on('commonCommand', (cmdStr: string) => {
+        if (active() && this.nowPlayingCustomActions.has(cmdStr)) {
           this.sendDeviceEvent(
             'audio.remoteCommand',
-            `{"command":"toggleLike","liked":${this.nowPlayingLiked ? 'true' : 'false'}}`
+            `{"command":"custom","actionId":${JSON.stringify(cmdStr)}}`
           );
-        });
-        s.on('commonCommand', (cmdStr: string) => {
-          if (cmdStr && cmdStr.length > 0) {
-            this.sendDeviceEvent(
-              'audio.remoteCommand',
-              `{"command":"custom","actionId":${JSON.stringify(cmdStr)}}`
-            );
-          }
-        });
-        await s.activate();
-        this.pluginAvSession = s;
-      }
+        }
+      });
+      await s.activate();
+      return s;
+    } catch {
+      try { await s.destroy(); } catch { /* ignore */ }
+      throw new Error('无法激活系统媒体会话');
+    }
+  }
 
+  /** 发布当前曲目的会话元数据；过期更新不会重建已清除的播控。 */
+  private async publishNowPlayingMetadata(ctx: common.UIAbilityContext, revision: number, artworkUrl: string): Promise<boolean> {
+    if (!this.nowPlayingActive || revision !== this.nowPlayingRevision ||
+      !this.deviceOwnerCurrent() || !canIUse('SystemCapability.Multimedia.AVSession.Core')) { return false; }
+    try {
+      const session = this.pluginAvSession ?? await this.openNowPlayingSession(ctx);
+      this.pluginAvSession = session;
+      if (revision !== this.nowPlayingRevision) { return false; }
       try {
         const deepLinkUri = this.activePluginId.length > 0
           ? `moviepilot://plugin/${encodeURIComponent(this.activePluginId)}?surface=data`
@@ -1657,71 +1910,116 @@ export class HarmonyPluginNativeCapabilities {
           actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
         };
         const agent = await wantAgent.getWantAgent(agentInfo);
-        await this.pluginAvSession.setLaunchAbility(agent);
+        if (revision !== this.nowPlayingRevision) { return false; }
+        await session.setLaunchAbility(agent);
       } catch {
         // 模拟器或受限环境忽略 LaunchAbility 配置异常
       }
 
-      const meta: avSession.AVMetadata = {
-        assetId: this.playbackId || 'mp_plugin_audio',
-        title: title,
-        artist: artist,
-        album: album,
-        lyric: this.nowPlayingLyrics.length > 0 ? this.nowPlayingLyrics : undefined,
-        subtitle: this.nowPlayingLyrics.length > 0 ? this.nowPlayingLyrics : undefined,
-        duration: durationMs > 0 ? durationMs : undefined
-      };
+      if (revision !== this.nowPlayingRevision) { return false; }
       const resolvedArtwork = await this.resolveArtworkMediaImage(artworkUrl);
+      if (revision !== this.nowPlayingRevision) { return false; }
+      const position = this.currentNowPlayingPosition();
+      this.nowPlayingLyrics = this.nowPlayingTimeline.lineAt(position);
+      const meta: avSession.AVMetadata = {
+        assetId: this.nowPlayingPlaybackId || 'mp_plugin_audio',
+        title: this.nowPlayingTitle,
+        artist: this.nowPlayingArtist,
+        album: this.nowPlayingAlbum,
+        lyric: this.nowPlayingTimeline.asLrc(),
+        duration: this.nowPlayingDurationMs > 0 ? this.nowPlayingDurationMs : undefined
+      };
+      this.applyCurrentLyric(meta);
       if (resolvedArtwork !== null) {
         meta.mediaImage = resolvedArtwork;
       }
-      await this.pluginAvSession.setAVMetadata(meta);
-      const isBufferingNow = this.avPlayer !== null && (this.playbackState === 'buffering' || this.playbackState === 'loading');
-      const effectivePlaying = isPlaying && !isBufferingNow;
-      await this.pluginAvSession.setAVPlaybackState({
-        state: effectivePlaying ? avSession.PlaybackState.PLAYBACK_STATE_PLAY : avSession.PlaybackState.PLAYBACK_STATE_PAUSE,
-        speed: effectivePlaying ? rate : 0,
-        isFavorite: this.nowPlayingLiked,
-        position: {
-          elapsedTime: Math.max(0, positionMs),
-          updateTime: Date.now()
-        }
-      });
+      await session.setAVMetadata(meta);
+      if (revision !== this.nowPlayingRevision) { return false; }
+      this.nowPlayingMetadata = meta;
+      await session.setAVPlaybackState(this.nowPlayingState());
+      if (revision !== this.nowPlayingRevision) { return false; }
+      this.syncNowPlayingWidgetStore(true, this.nowPlayingMoving, this.currentNowPlayingPosition()).catch(() => {});
+      return true;
     } catch {
-      // 预览器或受限环境忽略 AVSession 异常
+      return false;
     }
-    HarmonyPluginCapsuleManager.shared().syncAudioPlaybackState(
-      this.activePluginId,
-      isPlaying,
-      title,
-      artist,
-      artworkUrl,
-      capsuleTitle,
-      capsuleArtist
-    );
-    await this.syncNowPlayingWidgetStore(true, isPlaying, positionMs);
   }
 
   /** 将真实播放器状态同步到系统媒体会话。 */
   private syncPluginAvSessionState(): void {
-    const playing = this.playbackState === 'playing';
+    if (!this.nowPlayingActive || this.nowPlayingPlaybackId.length === 0) { return; }
+    const position = this.playbackId === this.nowPlayingPlaybackId ? this.playbackPositionMs : this.nowPlayingAnchorMs;
+    this.setNowPlayingPosition(position, this.playbackState === 'playing', this.playbackRate);
+    this.refreshNowPlayingLyric(position, this.nowPlayingMoving);
+    this.publishNowPlayingState();
+  }
+
+  /** 更新时间锚点；内联播放器使用真实进度，插件自播歌词按最近一次上报推进。 */
+  private setNowPlayingPosition(positionMs: number, playing: boolean, rate: number): void {
+    this.nowPlayingAnchorMs = Number.isFinite(positionMs) ? Math.max(0, positionMs) : 0;
+    this.nowPlayingAnchorTime = Date.now();
+    this.nowPlayingRate = Number.isFinite(rate) ? Math.max(0, rate) : 0;
+    this.nowPlayingMoving = playing;
+    if (this.nowPlayingLyricTimer !== -1) {
+      clearInterval(this.nowPlayingLyricTimer);
+      this.nowPlayingLyricTimer = -1;
+    }
+    if (this.nowPlayingMoving && this.nowPlayingRate > 0 && this.nowPlayingPlaybackId.length === 0 &&
+      this.nowPlayingTimeline.hasTiming()) {
+      this.nowPlayingLyricTimer = setInterval(() => {
+        this.refreshNowPlayingLyric(this.currentNowPlayingPosition(), true);
+      }, 250);
+    }
+  }
+
+  /** 返回当前进度，并在已知总时长时限制在媒体范围内。 */
+  private currentNowPlayingPosition(): number {
+    let position = this.nowPlayingAnchorMs;
+    if (this.nowPlayingPlaybackId.length > 0 && this.nowPlayingPlaybackId === this.playbackId) {
+      position = this.playbackPositionMs;
+    } else if (this.nowPlayingMoving && this.nowPlayingPlaybackId.length === 0) {
+      position += Math.max(0, Date.now() - this.nowPlayingAnchorTime) * this.nowPlayingRate;
+    }
+    return Math.floor(this.nowPlayingDurationMs > 0 ? Math.min(this.nowPlayingDurationMs, position) : position);
+  }
+
+  /** 提交完整的时间轴和当前行；单行歌词字段从系统 API 17 起可用。 */
+  private applyCurrentLyric(metadata: avSession.AVMetadata): void {
+    metadata.subtitle = this.nowPlayingLyrics;
+    if (deviceInfo.sdkApiVersion >= 17) { metadata.singleLyricText = this.nowPlayingLyrics; }
+  }
+
+  /** 当前行变化时才更新会话元数据与桌面卡片。 */
+  private refreshNowPlayingLyric(position: number, playing: boolean): void {
+    if (!this.nowPlayingActive) { return; }
+    const lyric = this.nowPlayingTimeline.lineAt(position);
+    if (lyric === this.nowPlayingLyrics) { return; }
+    this.nowPlayingLyrics = lyric;
+    const metadata = this.nowPlayingMetadata;
+    if (metadata && this.pluginAvSession) {
+      this.applyCurrentLyric(metadata);
+      this.pluginAvSession.setAVMetadata(metadata).catch(() => {});
+    }
+    this.syncNowPlayingWidgetStore(true, playing, position).catch(() => {});
+  }
+
+  /** 构造与歌词同一时钟的系统播控进度。 */
+  private nowPlayingState(): avSession.AVPlaybackState {
+    return {
+      state: this.nowPlayingMoving ? avSession.PlaybackState.PLAYBACK_STATE_PLAY : avSession.PlaybackState.PLAYBACK_STATE_PAUSE,
+      speed: this.nowPlayingMoving ? this.nowPlayingRate : 0,
+      isFavorite: this.nowPlayingLiked,
+      position: { elapsedTime: this.currentNowPlayingPosition(), updateTime: Date.now() }
+    };
+  }
+
+  /** 同步暂停、拖动、倍速或收藏等状态变化。 */
+  private publishNowPlayingState(): void {
     if (this.pluginAvSession) {
-      try {
-        this.pluginAvSession.setAVPlaybackState({
-          state: playing ? avSession.PlaybackState.PLAYBACK_STATE_PLAY : avSession.PlaybackState.PLAYBACK_STATE_PAUSE,
-          speed: playing ? this.playbackRate : 0,
-          isFavorite: this.nowPlayingLiked,
-          position: {
-            elapsedTime: Math.max(0, this.playbackPositionMs),
-            updateTime: Date.now()
-          }
-        }).catch(() => {});
-      } catch {
-        // ignore
-      }
+      this.pluginAvSession.setAVPlaybackState(this.nowPlayingState()).catch(() => {});
     }
     if (this.nowPlayingActive) {
-      this.syncNowPlayingWidgetStore(true, playing, this.playbackPositionMs).catch(() => {});
+      this.syncNowPlayingWidgetStore(true, this.nowPlayingMoving, this.currentNowPlayingPosition()).catch(() => {});
     }
   }
 
@@ -1729,12 +2027,6 @@ export class HarmonyPluginNativeCapabilities {
   private async resolveArtworkMediaImage(rawArtworkUrl: string): Promise<image.PixelMap | string | null> {
     const trimmed = rawArtworkUrl.trim();
     if (trimmed.length === 0) {
-      if (this.nowPlayingArtworkPixelMap) {
-        try { await this.nowPlayingArtworkPixelMap.release(); } catch { /* ignore */ }
-      }
-      this.nowPlayingArtworkPixelMap = null;
-      this.nowPlayingArtworkKey = '';
-      this.nowPlayingWidgetArtworkPath = '';
       return null;
     }
     const origin = this.getServerUrl();
@@ -1759,6 +2051,7 @@ export class HarmonyPluginNativeCapabilities {
 
     const token = this.getAuthToken();
     const req = http.createHttp();
+    this.nowPlayingArtworkRequest = req;
     try {
       const headers: Record<string, string> = {};
       if (attachAuth) {
@@ -1781,57 +2074,93 @@ export class HarmonyPluginNativeCapabilities {
         readTimeout: 15000,
         expectDataType: http.HttpDataType.ARRAY_BUFFER
       });
-      req.destroy();
+      if (this.nowPlayingArtworkRequest !== req) { return null; }
       if (resp.responseCode >= 200 && resp.responseCode < 300 && resp.result instanceof ArrayBuffer && resp.result.byteLength > 0) {
         const src = image.createImageSource(resp.result);
-        const pm = await src.createPixelMap({ desiredSize: { width: 512, height: 512 } });
-        try { await src.release(); } catch { /* ignore */ }
-        if (this.nowPlayingArtworkPixelMap) {
-          try { await this.nowPlayingArtworkPixelMap.release(); } catch { /* ignore */ }
+        let pm: image.PixelMap;
+        try {
+          pm = await src.createPixelMap({ desiredSize: { width: 512, height: 512 } });
+        } finally {
+          await src.release().catch(() => {});
         }
+        if (this.nowPlayingArtworkRequest !== req) {
+          await pm.release().catch(() => {});
+          return null;
+        }
+        const previous = this.nowPlayingArtworkPixelMap;
         this.nowPlayingArtworkKey = fullUrl;
         this.nowPlayingArtworkPixelMap = pm;
-        this.nowPlayingWidgetArtworkPath = await this.packPixelMapToWidgetFile(pm, 'widget_now_playing.jpg');
+        if (previous) { previous.release().catch(() => {}); }
+        const artworkPath = await this.packPixelMapToWidgetFile(pm, 'widget_now_playing.jpg');
+        if (this.nowPlayingArtworkRequest !== req) { return null; }
+        this.nowPlayingWidgetArtworkPath = artworkPath;
         return pm;
       }
     } catch {
-      try { req.destroy(); } catch { /* ignore */ }
+      return attachAuth ? null : fullUrl;
+    } finally {
+      if (this.nowPlayingArtworkRequest === req) {
+        this.nowPlayingArtworkRequest = null;
+        req.destroy();
+      }
     }
     return attachAuth ? null : fullUrl;
+  }
+
+  /** 撤销旧封面请求并释放该曲目的图片。 */
+  private cancelNowPlayingArtwork(): void {
+    const request = this.nowPlayingArtworkRequest;
+    this.nowPlayingArtworkRequest = null;
+    if (request) {
+      try { request.destroy(); } catch { /* ignore */ }
+    }
+    const pixelMap = this.nowPlayingArtworkPixelMap;
+    this.nowPlayingArtworkPixelMap = null;
+    this.nowPlayingArtworkKey = '';
+    this.nowPlayingWidgetArtworkPath = '';
+    if (pixelMap) { pixelMap.release().catch(() => {}); }
   }
 
   /** 释放系统媒体会话与封面资源，并撤除播放卡片状态。 */
   private async clearNowPlayingSession(): Promise<void> {
     const wasActive = this.nowPlayingActive;
+    const revision = ++this.nowPlayingRevision;
     this.nowPlayingActive = false;
     this.nowPlayingTitle = '';
     this.nowPlayingArtist = '';
     this.nowPlayingAlbum = '';
     this.nowPlayingDurationMs = 0;
     this.nowPlayingLyrics = '';
+    this.nowPlayingTimeline.update({}, true);
+    this.nowPlayingMetadata = null;
+    this.nowPlayingPlaybackId = '';
+    this.nowPlayingCustomActions.clear();
+    this.setNowPlayingPosition(0, false, 0);
     this.nowPlayingLiked = false;
     this.nowPlayingHasLike = false;
     this.nowPlayingCanNext = false;
     this.nowPlayingCanPrevious = false;
-    this.nowPlayingArtworkKey = '';
-    this.nowPlayingWidgetArtworkPath = '';
-    if (this.nowPlayingArtworkPixelMap) {
-      try { await this.nowPlayingArtworkPixelMap.release(); } catch { /* ignore */ }
-      this.nowPlayingArtworkPixelMap = null;
-    }
-    if (this.pluginAvSession) {
-      const s = this.pluginAvSession;
+    this.nowPlayingArtworkUrl = '';
+    this.cancelNowPlayingArtwork();
+    const close = this.nowPlayingWork.then(async () => {
+      const session = this.pluginAvSession;
       this.pluginAvSession = null;
-      try { await s.deactivate(); } catch { /* ignore */ }
-      try { await s.destroy(); } catch { /* ignore */ }
-    }
+      if (session) {
+        await session.deactivate().catch(() => {});
+        await session.destroy().catch(() => {});
+      }
+    });
+    this.nowPlayingWork = close.catch(() => {});
     if (wasActive) {
       HarmonyPluginCapsuleManager.shared().syncAudioPlaybackState(
         this.activePluginId,
         this.playbackState === 'playing'
       );
-      await this.syncNowPlayingWidgetStore(false, false, 0);
+      if (revision === this.nowPlayingRevision) {
+        await this.syncNowPlayingWidgetStore(false, false, 0);
+      }
     }
+    await close;
   }
 
   // MARK: - HarmonyOS Desktop Widget Bridge & Form Provider Sync
@@ -1927,13 +2256,14 @@ export class HarmonyPluginNativeCapabilities {
     isPlaying: boolean,
     positionMs: number
   ): Promise<void> {
+    const revision = ++this.nowPlayingWidgetRevision;
     const ctx = this.getContext();
     if (!ctx) {
       return;
     }
     try {
       const envelope = await this.currentWidgetEnvelope(ctx);
-      if (!envelope || !this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
+      if (revision !== this.nowPlayingWidgetRevision || !envelope || !this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
       const pref = preferences.getPreferencesSync(ctx, {
         name: HarmonyPluginNativeCapabilities.SECURE_PREF_NAME
       });
@@ -1961,10 +2291,10 @@ export class HarmonyPluginNativeCapabilities {
         'generatedAt': envelope.generatedAt,
         'expiresAt': envelope.expiresAt
       };
-      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
+      if (revision !== this.nowPlayingWidgetRevision || !this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
       pref.putSync(HarmonyPluginNativeCapabilities.KEY_NOW_PLAYING_WIDGET, JSON.stringify(record));
       await pref.flush();
-      if (!this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
+      if (revision !== this.nowPlayingWidgetRevision || !this.widgetEnvelopeStillCurrent(ctx, envelope)) { return; }
       this.pushUpdateToActiveForms(pref, 'nowPlaying', record);
     } catch {
       // ignore preferences error
