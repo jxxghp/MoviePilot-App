@@ -23,6 +23,7 @@ import {
 import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
   CinematicPanel,
+  PetCardEdge,
   CustomModulePref,
   DEFAULT_DISCOVER_MODULES,
   NativeAdaptiveBadge,
@@ -250,6 +251,7 @@ function formatCommaInt(n: number): string {
 /** 通用 2:3 海报，最新入库的观看角标与普通推荐的库存标记相互独立。 */
 @Component
 struct PosterCard {
+  private petEdge: PetCardEdge = new PetCardEdge();
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @Prop item: MpMediaItem = {
     id: '', mediaId: '', tmdbId: '', doubanId: '', title: '', enTitle: '', year: '', type: '电影',
@@ -387,6 +389,9 @@ struct PosterCard {
         }
       }
       .id(this.zoomAnchorId)
+      .onAreaChange((_old: Area, area: Area) => { this.petEdge.measure(area); })
+      .onVisibleAreaChange([0], (visible: boolean) => { this.petEdge.setVisible(visible); })
+      .onDisAppear(() => { this.petEdge.setVisible(false); })
       .shadow({ radius: 10, color: this.isDark ? '#30000000' : '#14000000', offsetY: 4 })
 
       Text(this.item.title)
@@ -966,6 +971,7 @@ export struct HarmonyDiscoverPage {
                   }
                 }
                 .id(`mp_zoom_tr_${it.id}`)
+                .attributeModifier(new PetCardEdge())
                 Text(it.title)
                   .fontSize(14)
                   .fontWeight(FontWeight.Bold)
@@ -1308,6 +1314,7 @@ export struct HarmonyDiscoverPage {
                 .clip(true)
                 .border({ width: 0.6, color: '#22FFFFFF' })
                 .id(`mp_zoom_cw_${entry.id}`)
+                .attributeModifier(new PetCardEdge())
                 .shadow({ radius: 10, color: '#30000000', offsetY: 4 })
 
                 Text(entry.title)

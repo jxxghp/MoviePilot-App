@@ -20,6 +20,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
+  PetCardEdge,
   HarmonySheetHeader,
   NativeAdaptiveBadge,
   NativeAdaptivePill,
@@ -1487,6 +1488,7 @@ export struct HarmonyMediaServerDetailPage {
                   }
                 }
                 .id(`mp_zoom_sim_${sim.id}_${sim.mediaId}`)
+                .attributeModifier(new PetCardEdge())
                 .shadow({ radius: 10, color: this.isDark ? '#34000000' : '#14000000', offsetY: 4 })
 
                 Text(sim.title)

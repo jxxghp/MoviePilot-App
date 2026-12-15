@@ -90,6 +90,8 @@ import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.FloatingAgentMascot
 import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.PetCardEdges
+import com.moviepilot.designsystem.LocalPetPageKey
 import com.moviepilot.pluginhost.VuePluginSessionPayload
 import com.moviepilot.rustbridge.AgentPetDeclarationDto
 import com.moviepilot.rustbridge.AgentPetSelection
@@ -859,6 +861,27 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
             if (slot.isShellReady) {
                 slot.bridge.sendAgentState(latest)
                 slot.bridge.sendVisualTokens(visualTokens)
+            }
+        }
+
+        val pageKey = LocalPetPageKey.current
+        LaunchedEffect(slot, isMounted, motionActive, widthDp, heightDp, density, pageKey) {
+            if (!pet.isStageMode || !isMounted) return@LaunchedEffect
+            val web = slot.webView
+            if (!motionActive) {
+                web.evaluateJavascript("window.__mpPetSurfaces?.([])", null)
+                return@LaunchedEffect
+            }
+            val origin = IntArray(2)
+            var previous = ""
+            PetCardEdges.changes.collect {
+                androidx.compose.runtime.withFrameNanos { }
+                web.getLocationInWindow(origin)
+                val rows = PetCardEdges.snapshot(web.windowToken, pageKey, origin, density.density).toString()
+                if (rows != previous && !slot.disposed) {
+                    web.evaluateJavascript("window.__mpPetSurfaces?.($rows)", null)
+                    previous = rows
+                }
             }
         }
 

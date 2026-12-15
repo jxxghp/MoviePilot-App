@@ -56,6 +56,7 @@ export {
   mpMutedText,
   CinematicAmbientGradient,
   CinematicPanel,
+  PetCardEdge,
   NativeTopStatusBarBlur,
   NativeBackHeader,
   HarmonyPageHeader,

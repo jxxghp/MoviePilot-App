@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MoviePilotAPI
 import MoviePilotCore
@@ -1287,6 +1288,16 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
     syncWindowHitRegion(size: size, safeArea: safeArea)
   }
 
+  /// 同步独立舞台里的卡片上沿，面板打开或舞台隐藏时清空。
+  private func syncCardEdges(active: Bool, size: CGSize) {
+    guard controller.isMounted else { return }
+    let rows = active ? NativePetCardEdges.snapshot(size: size) : []
+    guard let data = try? JSONSerialization.data(withJSONObject: rows),
+      let json = String(data: data, encoding: .utf8)
+    else { return }
+    controller.webView.evaluateJavaScript("window.__mpPetSurfaces?.(\(json))", completionHandler: nil)
+  }
+
   @ViewBuilder
   /// 构建覆盖页面的插件舞台 Web 层。
   private func stageLayer(size: CGSize, safeArea: EdgeInsets) -> some View {
@@ -1305,6 +1316,14 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
       )
       .frame(width: size.width, height: size.height)
       .opacity(controller.isMounted ? 1 : 0)
+      .task(id: "\(stageActive)|\(size)") {
+        syncCardEdges(active: stageActive, size: size)
+      }
+      .onReceive(
+        NativePetCardEdges.changes.throttle(for: .milliseconds(16), scheduler: RunLoop.main, latest: true)
+      ) { _ in
+        if stageActive { syncCardEdges(active: true, size: size) }
+      }
 
       if stageActive, let bubble = controller.speechBubbleText, let anchor = controller.anchorRect {
         speechBubbleView(text: bubble)

@@ -21,6 +21,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
+  PetCardEdge,
   NativeAdaptiveBadge,
   NativeAdaptivePill,
   NativeBackHeader,
@@ -2271,6 +2272,7 @@ class HarmonySubscribePosterToneCache {
  */
 @Component
 struct HarmonySubscribeRowCard {
+  private petEdge: PetCardEdge = new PetCardEdge();
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop @Watch('onSubUpdated') sub: MpSubscribeItem = {
@@ -2562,6 +2564,7 @@ struct HarmonySubscribeRowCard {
       .padding(13)
       .alignItems(VerticalAlign.Center)
       .onAreaChange((_oldArea: Area, newArea: Area) => {
+        this.petEdge.measure(newArea);
         const measured = Number(newArea.height);
         if (measured > 0 && Math.abs(measured - this.cardHeightVp) > 0.5) {
           this.cardHeightVp = measured;
@@ -2569,6 +2572,8 @@ struct HarmonySubscribeRowCard {
       })
     }
     .width('100%')
+    .onVisibleAreaChange([0], (visible: boolean) => { this.petEdge.setVisible(visible); })
+    .onDisAppear(() => { this.petEdge.setVisible(false); })
     .borderRadius(18)
     .clip(true)
     .border({
