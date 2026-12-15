@@ -6283,6 +6283,31 @@ final class NativeV2EntryTests: XCTestCase {
     capture("native-client-update")
   }
 
+  /// 经播放偏好打开字体设置，核对内置字体和系统文件选择器。
+  func testNativeSubtitleFontsOpensSystemImporter() async throws {
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let playback = app.buttons["native-settings-playback"]
+    reveal(playback, app: app)
+    tap(playback, app: app)
+    let entry = app.buttons["native-playback-subtitle-fonts"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+    XCTAssertTrue(app.navigationBars["字幕字体"].waitForExistence(timeout: 10))
+    let picker = app.buttons["native-subtitle-fonts-import"]
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["内置字体"].exists)
+    XCTAssertFalse(app.switches["native-subtitle-fonts-enabled"].isEnabled)
+    capture("native-subtitle-fonts")
+    tap(picker, app: app)
+    let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["取消", "Cancel"]))
+      .firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+    cancel.tap()
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+  }
+
   /// 从设置菜单进入并重开，校验电影策略和缺省歌词质量升级选项。
   func testNativeScrapingPolicyReadback() async throws {
     continueAfterFailure = false

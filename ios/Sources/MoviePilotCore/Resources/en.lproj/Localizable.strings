@@ -29,7 +29,9 @@
 "上一页预览" = "Previous page preview";
 "上次播放到 %@。" = "Last played at %@.";
 "上次采样" = "Last updated";
+"上移" = "Move Up";
 "下一页" = "Next page";
+"下移" = "Move Down";
 "下载" = "Downloads";
 "下载任务" = "Downloads";
 "下载器" = "Downloaders";
@@ -57,6 +59,7 @@
 "使用实例配置" = "Use instance settings";
 "使用带 Push Notifications 能力的签名和已配置的 Server 后开启。" = "Enable after signing with Push Notifications capability and configuring the Server.";
 "使用此资料的小组件将停止显示内容。" = "Widgets using this profile will stop displaying content.";
+"使用自定义字体" = "Use Custom Fonts";
 "使用通行密钥登录" = "Sign in with a passkey";
 "使用默认服务中心" = "Use default notification server";
 "保存" = "Save";
@@ -83,6 +86,7 @@
 "内嵌 · %@" = "Embedded · %@";
 "内核：%@" = "Engine: %@";
 "内网 NAS 或私有证书环境可开启" = "For a local NAS or private certificates";
+"内置字体" = "Built-in Font";
 "冒险" = "Adventure";
 "凭据已失效" = "Token Expired";
 "分享者：%@" = "Shared by %@";
@@ -97,6 +101,7 @@
 "创建管理员" = "Create Administrator";
 "删除" = "Delete";
 "删除失败，请检查登录密码后重试。" = "Could not delete the passkey. Check your sign-in password.";
+"删除字幕字体？" = "Delete Subtitle Font?";
 "删除已保存服务" = "Remove saved server";
 "删除已保存的服务？" = "Delete saved server?";
 "删除服务" = "Delete server";
@@ -171,8 +176,11 @@
 "媒体服务器" = "Media Servers";
 "媒体服务器直连优先" = "Prefer Direct Media Server Streaming";
 "媒体服务器进度同步与账号绑定" = "Media Server Progress Sync & Account Binding";
+"字体文件或字库超过容量上限。" = "The font file or library exceeds its size limit.";
+"字体设置暂不可用，请重试。" = "Font settings are unavailable. Try again.";
 "字号大小" = "Font Size";
 "字幕" = "Subtitles";
+"字幕字体" = "Subtitle Fonts";
 "字幕字号" = "Subtitle Size";
 "字幕读取失败，请选择其他字幕或检查后台连接。" = "Unable to load subtitles. Select another track or check the server connection.";
 "字段" = "Fields";
@@ -194,6 +202,7 @@
 "密码仅在本机安全保存，验证码不会保存。" = "Passwords are stored securely on this device only. Verification codes are never saved.";
 "密码仅用于一次性换取访问令牌，不会保存明文密码。" = "Your password is only used once to obtain a token and is never stored.";
 "密钥名称" = "Passkey name";
+"导入字体" = "Import Font";
 "将「%@」的过滤规则添加到我的订阅列表吗？" = "Add the filters from “%@” to your subscriptions?";
 "将清空本机已缓存的海报图片与页面快照，不会影响服务器数据。" = "Clears cached posters and page snapshots on this device without affecting server data.";
 "将移除此服务的本机登录信息和缓存。" = "This removes saved sign-in information and cached data for this service on this device.";
@@ -222,6 +231,7 @@
 "已安装" = "Installed";
 "已安装插件" = "Installed Plugins";
 "已安装管理与插件商店" = "Installed Plugins & Store";
+"已导入字体" = "Imported Fonts";
 "已授" = "Authorized";
 "已提交 %d/%d 个设备，请检查系统通知。" = "Submitted to %d/%d devices. Check system notifications.";
 "已显示全部内容" = "All content displayed";
@@ -362,6 +372,7 @@
 "无法确认当前实例账号身份，请重新登录。" = "Could not verify this account. Sign in again.";
 "无法解析服务地址，请检查主机名及当前网络的 DNS 设置。" = "Unable to resolve the server address. Check the hostname and DNS settings.";
 "无法访问安全存储，请解锁设备后重试。" = "Secure storage is unavailable. Unlock your device and try again.";
+"无法读取所选字体。" = "Unable to read the selected font.";
 "无法读取播放信息，请确认影片仍在媒体库中并检查后台连接。" = "Unable to load playback information. Check the library item and server connection.";
 "无法读取本地歌词。" = "Unable to load local lyrics.";
 "无法连接服务，请检查地址、端口和服务状态后重试。" = "Unable to connect. Check the address, port and server status, then retry.";
@@ -681,6 +692,7 @@
 "追剧日历" = "Airing Calendar";
 "退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。" = "You will need to sign in again to access this MoviePilot server.";
 "退出登录" = "Sign Out";
+"适用于全能增强内核，下次播放生效。" = "Applies to enhanced playback and takes effect the next time you play a video.";
 "选中项过多" = "Too many items selected";
 "选取文件" = "Choose Files";
 "选择" = "Select";
@@ -747,4 +759,5 @@
 "默认使用本地预热运行时，原生背景融合、秒开且无需前端端口；若个别插件不兼容可开启此项回退完整网页前端。" = "Uses the pre-warmed local runtime by default for native visual fusion, instant opening, and API-only servers. Enable this to fall back to the legacy full web frontend.";
 "默认图标" = "Default icon";
 "默认头像" = "Default avatar";
+"默认字体" = "Default Font";
 "默认调用外部播放器" = "Open in External Player by Default";

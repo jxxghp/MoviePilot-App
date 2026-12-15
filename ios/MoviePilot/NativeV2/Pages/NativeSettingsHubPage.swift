@@ -4,6 +4,7 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// 原生设置主中心（底部「设置」标签）：围绕主链路与移动端高频需求精简重组，全部采用 ScrollView + iOS 原生分组列表卡片，彻底消除阴影裁切，右上角无任何多余按钮。
 @MainActor
@@ -3939,6 +3940,7 @@ struct NativePlaybackPreferencesPage: View {
   @AppStorage("nativeV2.playback.subtitleScale") private var subtitleScale = 1.0
   @AppStorage("nativeV2.playback.externalPlayerTemplate") private var externalPlayerTemplate = ""
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @State private var showsSubtitleFonts = false
 
   private var videoEngineLabel: String {
     switch videoEngine {
@@ -3983,6 +3985,7 @@ struct NativePlaybackPreferencesPage: View {
     }
   }
 
+  /// 原生播放偏好中的短选项和操作均在行尾显示。
   var body: some View {
     ZStack {
       CinematicBackground()
@@ -4136,6 +4139,20 @@ struct NativePlaybackPreferencesPage: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(minHeight: 54)
+                CinematicFormDivider()
+                Button {
+                  showsSubtitleFonts = true
+                } label: {
+                  HStack(spacing: 12) {
+                    Text(L10n.text("字幕字体")).foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                      .foregroundStyle(.secondary)
+                  }
+                  .padding(.horizontal, 16).frame(minHeight: 54).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("native-playback-subtitle-fonts")
                 CinematicFormDivider()
                 VStack(alignment: .leading, spacing: 6) {
                   Text("外部播放器 URL 模板").font(.body).foregroundStyle(.primary)
@@ -4317,6 +4334,193 @@ struct NativePlaybackPreferencesPage: View {
     .navigationTitle("播放偏好")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .sheet(isPresented: $showsSubtitleFonts) { NativeSubtitleFontsSheet() }
+  }
+}
+
+/// 管理设备本地字幕字体，播放偏好弹窗沿用全局渐变和原生表单材质。
+@MainActor
+private struct NativeSubtitleFontsSheet: View {
+  @Environment(\.dismiss) private var dismiss
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @State private var contents: SubtitleFontLibrary.State?
+  @State private var busy = false
+  @State private var showsImporter = false
+  @State private var errorMessage: String?
+  @State private var pendingRemoval: SubtitleFontLibrary.Font?
+
+  /// 设置、默认字体、导入入口和文件操作按存量表单的右侧布局排列。
+  var body: some View {
+    NavigationStack {
+      ZStack {
+        CinematicBackground()
+        Form {
+          if let contents {
+            preferences(contents)
+            if !contents.fonts.isEmpty { library(contents.fonts) }
+          } else {
+            CinematicFormSection {
+              CinematicFormRow {
+                if busy || errorMessage == nil {
+                  ProgressView()
+                } else {
+                  Text(L10n.text("暂时无法读取")).foregroundStyle(.secondary)
+                  Spacer()
+                  Button(L10n.text("重试")) { update { try SubtitleFontLibrary.shared.state() } }
+                }
+              }
+            }
+          }
+          if let errorMessage, contents != nil {
+            CinematicFormSection {
+              CinematicFormRow {
+                Text(errorMessage).foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+        .scrollContentBackground(.hidden)
+      }
+      .navigationTitle(L10n.text("字幕字体"))
+      .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(L10n.text("完成")) { dismiss() }.tint(.primary)
+        }
+      }
+      .onAppear {
+        if contents == nil && errorMessage == nil { update { try SubtitleFontLibrary.shared.state() } }
+      }
+      .fileImporter(
+        isPresented: $showsImporter,
+        allowedContentTypes: SubtitleFontLibrary.formats.sorted().compactMap {
+          UTType(filenameExtension: $0)
+        }
+      ) { result in
+        switch result {
+        case .success(let url):
+          update { try SubtitleFontLibrary.shared.importFont(from: url) }
+        case .failure:
+          errorMessage = L10n.text("无法读取所选字体。")
+        }
+      }
+      .confirmationDialog(
+        L10n.text("删除字幕字体？"),
+        isPresented: Binding(
+          get: { pendingRemoval != nil },
+          set: { if !$0 { pendingRemoval = nil } }
+        ),
+        titleVisibility: .visible,
+        presenting: pendingRemoval
+      ) { font in
+        Button(L10n.text("删除"), role: .destructive) {
+          update { try SubtitleFontLibrary.shared.remove(font.id) }
+        }
+      } message: { font in
+        Text(verbatim: font.name)
+      }
+    }
+    .nativeGlassSheet()
+    .nativeAdaptiveSheetSizing()
+  }
+
+  /// 仅已导入的字体可启用。设置在下次启动增强内核时生效。
+  private func preferences(_ state: SubtitleFontLibrary.State) -> some View {
+    CinematicFormSection(footer: L10n.text("适用于全能增强内核，下次播放生效。")) {
+      CinematicFormRow {
+        Toggle(
+          L10n.text("使用自定义字体"),
+          isOn: Binding(
+            get: { state.isEnabled },
+            set: { enabled in update { try SubtitleFontLibrary.shared.setEnabled(enabled) } }
+          )
+        )
+        .tint(appearance.accentColor)
+        .disabled(busy || state.fonts.isEmpty)
+        .accessibilityIdentifier("native-subtitle-fonts-enabled")
+      }
+      CinematicFormDivider()
+      CinematicFormRow {
+        Text(L10n.text("默认字体"))
+        Spacer(minLength: 8)
+        let family = state.isEnabled ? state.fonts.first?.family : nil
+        Text(verbatim: family ?? L10n.text("内置字体"))
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.trailing)
+          .accessibilityIdentifier("native-subtitle-fonts-default")
+      }
+      CinematicFormDivider()
+      CinematicFormRow {
+        Text(L10n.text("导入字体"))
+        Spacer()
+        if busy {
+          ProgressView()
+        } else {
+          Button { showsImporter = true } label: {
+            Image(systemName: "plus")
+          }
+          .accessibilityLabel(L10n.text("导入字体"))
+          .accessibilityIdentifier("native-subtitle-fonts-import")
+        }
+      }
+    }
+  }
+
+  /// 保留实际字体名称。在右侧菜单执行重排和移除。
+  private func library(_ fonts: [SubtitleFontLibrary.Font]) -> some View {
+    CinematicFormSection(L10n.text("已导入字体")) {
+      ForEach(Array(fonts.enumerated()), id: \.element.id) { index, font in
+        if index > 0 { CinematicFormDivider() }
+        CinematicFormRow {
+          Text(verbatim: font.name).lineLimit(2)
+          Spacer(minLength: 10)
+          Menu {
+            Button {
+              update { try SubtitleFontLibrary.shared.move(font.id, offset: -1) }
+            } label: {
+              Label(L10n.text("上移"), systemImage: "arrow.up")
+            }
+            .disabled(index == 0)
+            Button {
+              update { try SubtitleFontLibrary.shared.move(font.id, offset: 1) }
+            } label: {
+              Label(L10n.text("下移"), systemImage: "arrow.down")
+            }
+            .disabled(index == fonts.count - 1)
+            Button(role: .destructive) {
+              pendingRemoval = font
+            } label: {
+              Label(L10n.text("删除"), systemImage: "trash")
+            }
+          } label: {
+            Image(systemName: "ellipsis.circle")
+          }
+          .accessibilityLabel(Text(verbatim: font.name))
+          .accessibilityIdentifier("native-subtitle-font-options-\(index)")
+          .disabled(busy)
+        }
+      }
+    }
+  }
+
+  /// 字体协调读取、校验与落盘交给后台串行存储，主线程仅应用成功状态。
+  private func update(_ work: @escaping @Sendable () throws -> SubtitleFontLibrary.State) {
+    guard !busy else { return }
+    busy = true
+    errorMessage = nil
+    Task { @MainActor in
+      defer { busy = false }
+      do {
+        contents = try await Task.detached(priority: .userInitiated, operation: work).value
+      } catch SubtitleFontLibrary.ImportError.invalidFont {
+        errorMessage = L10n.text("无法读取所选字体。")
+      } catch SubtitleFontLibrary.ImportError.storageLimit {
+        errorMessage = L10n.text("字体文件或字库超过容量上限。")
+      } catch {
+        errorMessage = L10n.text("字体设置暂不可用，请重试。")
+      }
+    }
   }
 }
 
