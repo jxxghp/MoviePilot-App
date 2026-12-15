@@ -406,6 +406,7 @@
     <string name="mp_9ca32f98" formatted="false">Saving…</string>
     <string name="mp_9ca5898d" formatted="false">Site setup &amp; traffic stats</string>
     <string name="mp_9d745525" formatted="false">Unable to restore the page. Check the connection and reopen. Unconfirmed actions will not be retried automatically.</string>
+    <string name="mp_9e04f2f9" formatted="false">Text subtitles use the fonts in order, with system fonts as a fallback.</string>
     <string name="mp_9e857c75" formatted="false">Recognize &amp; Rules</string>
     <string name="mp_9f206633" formatted="false">Update to a compatible frontend, then view this message in the notification center.</string>
     <string name="mp_9ff1f078" formatted="false">Stay signed in</string>

@@ -8,7 +8,7 @@ import { image } from '@kit.ImageKit';
 import {
   PlaybackInfoOptions, PlaybackInformation, PlaybackInfoView,
   PlaybackScaleMode,
-  PlaybackPreferencesStore
+  PlaybackPreferencesStore, HarmonySubtitleFonts
 } from '@moviepilot/design_system';
 import {
   RustCoreBridge,
@@ -157,6 +157,8 @@ export struct NativeMediaPlayerView {
   @State private isSubtitleLoading: boolean = false;
   @State private failedSubId: string = '';
   @State private activeSubtitleText: string = '';
+  @State private subtitleFontFamilies: string = 'HarmonyOS Sans';
+  private subtitleFontLoadGeneration: number = 0;
 
   @State private audioTrackOptions: HarmonyAudioTrackOption[] = [];
   @State private selectedAudioTrackIndex: number = -1;
@@ -564,6 +566,7 @@ export struct NativeMediaPlayerView {
     this.resetControlsAutoHideTimer();
   }
 
+  /** 进入播放页时按设备字库准备文本字幕的字体，沿用独立的音频会话。 */
   aboutToAppear(): void {
     this.viewDisappeared = false;
     this.displayTitle = this.request.title;
@@ -580,6 +583,7 @@ export struct NativeMediaPlayerView {
         this.showLyricsStage = false;
       }
     } else {
+      this.loadSubtitleFontFamilies();
       this.entryWindowOrientation = this.effectiveLandscape()
         ? window.Orientation.LANDSCAPE
         : window.Orientation.PORTRAIT;
@@ -611,9 +615,21 @@ export struct NativeMediaPlayerView {
     }
   }
 
+  /** 仅当前仍可见的播放页接收字体准备结果。 */
+  private loadSubtitleFontFamilies(): void {
+    const generation = ++this.subtitleFontLoadGeneration;
+    this.subtitleFontFamilies = 'HarmonyOS Sans';
+    const context = this.getUIContext().getHostContext();
+    if (!context) { return; }
+    HarmonySubtitleFonts.playbackFamilies(context).then((families: string) => {
+      if (generation === this.subtitleFontLoadGeneration) { this.subtitleFontFamilies = families; }
+    }).catch(() => {});
+  }
+
   /** 页面退出后取消展示和采样，画中画仍可持有播放器。 */
   aboutToDisappear(): void {
     this.viewDisappeared = true;
+    this.subtitleFontLoadGeneration++;
     this.clearPlaybackInfo();
     this.clearControlsAutoHideTimer();
     this.clearResumeBannerTimer();
@@ -4231,6 +4247,7 @@ export struct NativeMediaPlayerView {
           Column() {
             Text(this.activeSubtitleText)
               .fontSize(Math.round((this.effectiveLandscape() ? 18 : 15) * this.subtitleScalePref))
+              .fontFamily(this.subtitleFontFamilies)
               .fontWeight(FontWeight.Medium)
               .fontColor(Color.White)
               .textAlign(TextAlign.Center)

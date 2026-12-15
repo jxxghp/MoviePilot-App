@@ -362,6 +362,7 @@
 "整理与目录" = "Transfer & Directories";
 "整理历史" = "Transfer History";
 "文件管理" = "File Manager";
+"文本字幕按列表顺序使用字体，缺字时回退到系统字体。" = "Text subtitles use the fonts in order, with system fonts as a fallback.";
 "新增与管理" = "Add & Manage";
 "新闻" = "News";
 "方式" = "Mode";

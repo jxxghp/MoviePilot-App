@@ -370,6 +370,7 @@ internal val moviePilotStringResources = mapOf(
     "整理与目录" to R.string.mp_58ce18ea,
     "整理历史" to R.string.mp_df16deba,
     "文件管理" to R.string.mp_3f2244c9,
+    "文本字幕按列表顺序使用字体，缺字时回退到系统字体。" to R.string.mp_9e04f2f9,
     "新增与管理" to R.string.mp_e4aeceaa,
     "新闻" to R.string.mp_76484b3b,
     "方式" to R.string.mp_af908096,

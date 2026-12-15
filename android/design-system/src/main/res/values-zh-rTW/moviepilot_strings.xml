@@ -406,6 +406,7 @@
     <string name="mp_9ca32f98" formatted="false">正在儲存…</string>
     <string name="mp_9ca5898d" formatted="false">站點設定與流量監控</string>
     <string name="mp_9d745525" formatted="false">頁面暫時無法恢復，請檢查連接後重新打開。未確認的操作不會自動重試。</string>
+    <string name="mp_9e04f2f9" formatted="false">文字字幕依清單順序使用字型，缺字時使用系統字型。</string>
     <string name="mp_9e857c75" formatted="false">識別與規則</string>
     <string name="mp_9f206633" formatted="false">請更新兼容前端後，在通知中心查看這條消息。</string>
     <string name="mp_9ff1f078" formatted="false">保持登錄</string>

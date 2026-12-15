@@ -1816,6 +1816,11 @@
       "zh-Hant": "檔案管理",
       "en": "File Manager"
     },
+    "文本字幕按列表顺序使用字体，缺字时回退到系统字体。": {
+      "zh-Hans": "文本字幕按列表顺序使用字体，缺字时回退到系统字体。",
+      "zh-Hant": "文字字幕依清單順序使用字型，缺字時使用系統字型。",
+      "en": "Text subtitles use the fonts in order, with system fonts as a fallback."
+    },
     "新增与管理": {
       "zh-Hans": "新增与管理",
       "zh-Hant": "新增與管理",

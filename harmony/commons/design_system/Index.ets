@@ -41,6 +41,12 @@ export {
 } from './src/main/ets/store/PlaybackPreferencesStore';
 
 export {
+  HarmonySubtitleFont,
+  HarmonySubtitleFontState,
+  HarmonySubtitleFonts
+} from './src/main/ets/store/HarmonySubtitleFonts';
+
+export {
   HarmonyBreakpoint,
   HarmonySheetDetents,
   HarmonyAdaptiveLayout
