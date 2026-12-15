@@ -15,6 +15,21 @@ struct NativeTransferHistoryPage: View {
     case failed = "失败"
 
     var id: String { rawValue }
+
+    /// 状态由服务端与关键词一起筛选。
+    var serverStatus: Bool? {
+      switch self {
+      case .all: nil
+      case .success: true
+      case .failed: false
+      }
+    }
+  }
+
+  /// 同一查询的缓存、首批和后续页使用完全一致的筛选。
+  private struct HistoryQuery: Hashable {
+    let keyword: String
+    let status: Bool?
   }
 
   let session: NativeSession
@@ -31,6 +46,9 @@ struct NativeTransferHistoryPage: View {
   @State private var isLoading = true
   @State private var isLoadingMore = false
   @State private var loadFailed = false
+  @State private var loadMoreFailed = false
+  @State private var displayedQuery: HistoryQuery?
+  @State private var historyGeneration = 0
   @State private var referenceDate = Date()
   @State private var attempt = 0
   @State private var pendingDelete: NativeTransferRecord?
@@ -56,25 +74,19 @@ struct NativeTransferHistoryPage: View {
           if let feedback {
             feedbackBanner(feedback)
           }
-          if isLoading && records.isEmpty {
+          if (isLoading || displayedQuery != historyQuery) && displayedRecords.isEmpty
+            && !loadFailed
+          {
             NativeCardListSkeletonView(count: 5, style: .historyCard)
               .transition(.opacity)
-          } else if loadFailed && records.isEmpty {
-            failureCard
           } else if displayedRecords.isEmpty {
-            emptyCard
+            if loadFailed { failureCard } else { emptyCard }
           } else {
             LazyVStack(spacing: 12) {
-              ForEach(Array(displayedRecords.enumerated()), id: \.element.id) { index, record in
+              ForEach(displayedRecords) { record in
                 recordCard(record)
-                  .onAppear { loadMoreIfNeeded(at: index) }
               }
-              if isLoadingMore {
-                ProgressView()
-                  .tint(.primary)
-                  .frame(maxWidth: .infinity)
-                  .padding(.vertical, 12)
-              }
+              paginationFooter
             }
           }
         }
@@ -88,7 +100,7 @@ struct NativeTransferHistoryPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-history-scroll")
     }
-    .navigationTitle(total > 0 ? "整理历史 (\(total))" : "整理历史")
+    .navigationTitle(displayedQuery == historyQuery && total > 0 ? "整理历史 (\(total))" : "整理历史")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -160,6 +172,7 @@ struct NativeTransferHistoryPage: View {
         defaultMediaID: record.mediaID
       ) { message, _ in
         feedback = NativeHistoryFeedback(isError: false, message: message)
+        NativePageDataCache.shared.remove("history|all|", session: session)
         Task { await reload(forceRefresh: true) }
       }
     }
@@ -174,7 +187,13 @@ struct NativeTransferHistoryPage: View {
       .presentationDragIndicator(.visible)
     }
     .task { await loadStorageNames() }
-    .task(id: attempt) { await reload(forceRefresh: attempt > 0) }
+    .task(id: "\(filter.rawValue)|\(attempt)|\(historyQuery.keyword)") {
+      if !historyQuery.keyword.isEmpty {
+        try? await Task.sleep(for: .milliseconds(250))
+      }
+      guard !Task.isCancelled else { return }
+      await reload(forceRefresh: attempt > 0)
+    }
   }
 
   /// 当前用户具备管理权限时允许重新整理与删除记录。
@@ -182,26 +201,20 @@ struct NativeTransferHistoryPage: View {
     session.user.isSuperuser || session.user.allows(.init(category: .manage))
   }
 
-  /// 经本地状态、关键词与时间排序后的可见列表。
+  /// 仅显示与输入条件匹配的服务端快照。
   private var displayedRecords: [NativeTransferRecord] {
-    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    let matched = records.filter { record in
-      let statusMatches: Bool =
-        switch filter {
-        case .all: true
-        case .success: record.status == true
-        case .failed: record.status == false
-        }
-      guard statusMatches else { return false }
-      guard !trimmed.isEmpty else { return true }
-      return record.displayTitle.lowercased().contains(trimmed)
-        || (record.src?.lowercased().contains(trimmed) ?? false)
-        || (record.dest?.lowercased().contains(trimmed) ?? false)
-    }
-    return sortAscending ? matched.reversed() : matched
+    guard displayedQuery == historyQuery else { return [] }
+    return sortAscending ? records.reversed() : records
   }
 
-  /// 顶部常驻玻璃搜索框：输入实时筛选，回车触发后端片名检索。
+  /// 剔除前后空白后，由后端处理中文、通配符和路径匹配。
+  private var historyQuery: HistoryQuery {
+    HistoryQuery(
+      keyword: searchText.trimmingCharacters(in: .whitespacesAndNewlines),
+      status: filter.serverStatus)
+  }
+
+  /// 顶部常驻玻璃搜索框，允许直接搜索服务端的历史记录。
   private var topSearchBar: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass")
@@ -654,74 +667,127 @@ struct NativeTransferHistoryPage: View {
     storageNames = names
   }
 
-  /// 从第一页重新拉取整理历史；命中页面缓存时静默复用，下拉刷新强制重拉。
+  /// 先前分页、刷新和筛选结果都不能覆盖本轮查询。
   private func reload(forceRefresh: Bool = false) async {
+    historyGeneration += 1
+    let generation = historyGeneration
+    let query = historyQuery
+    let cacheKey = "history|\(query.status.map { String($0) } ?? "all")|\(query.keyword)"
     referenceDate = Date()
-    let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    let cacheKey = "history|\(keyword)"
-    if !forceRefresh,
+    isLoading = true
+    loadFailed = false
+    isLoadingMore = false
+    loadMoreFailed = false
+    defer {
+      if historyGeneration == generation && historyQuery == query {
+        isLoading = false
+      }
+    }
+    let cacheable = query.status == nil && query.keyword.isEmpty
+    if !forceRefresh, cacheable,
       let cached: (records: [NativeTransferRecord], total: Int, nextPage: Int, hasMore: Bool) =
         NativePageDataCache.shared.get(cacheKey, session: session)
     {
       records = cached.records
+      displayedQuery = query
       total = cached.total
       nextPage = cached.nextPage
       hasMore = cached.hasMore
-      isLoading = false
-      loadFailed = false
       return
     }
-    if records.isEmpty { isLoading = true }
-    loadFailed = false
-    defer { isLoading = false }
     do {
-      let page = try await fetchPage(1)
+      let page = try await fetchPage(1, query: query)
       try Task.checkCancellation()
-      records = page.list ?? []
-      total = page.total ?? records.count
+      guard historyGeneration == generation, historyQuery == query else { return }
+      var seen = Set<Int>()
+      records = page.list.filter { seen.insert($0.id).inserted }
+      displayedQuery = query
+      total = page.total
       nextPage = 2
-      hasMore = records.count < total && !(page.list ?? []).isEmpty
-      NativePageDataCache.shared.set(
-        (records: records, total: total, nextPage: nextPage, hasMore: hasMore),
-        for: cacheKey, session: session)
+      hasMore = page.list.count > 0 && 30 < page.total
+      if cacheable {
+        NativePageDataCache.shared.set(
+          (records: records, total: total, nextPage: nextPage, hasMore: hasMore),
+          for: cacheKey, session: session)
+      }
     } catch is CancellationError {
       return
     } catch {
-      if records.isEmpty { loadFailed = true }
-    }
-  }
-
-  /// 接近列表底部时自动拉取下一页。
-  private func loadMoreIfNeeded(at index: Int) {
-    guard hasMore, !isLoadingMore, index >= max(displayedRecords.count - 3, 0) else { return }
-    Task {
-      isLoadingMore = true
-      defer { isLoadingMore = false }
-      do {
-        let page = try await fetchPage(nextPage)
-        try Task.checkCancellation()
-        let incoming = page.list ?? []
-        var existing = Set(records.map(\.id))
-        let unique = incoming.filter { existing.insert($0.id).inserted }
-        records.append(contentsOf: unique)
-        total = page.total ?? records.count
-        nextPage += 1
-        hasMore = records.count < total && !unique.isEmpty
-      } catch {
-        hasMore = false
+      if historyGeneration == generation && historyQuery == query {
+        loadFailed = true
       }
     }
   }
 
-  /// 请求指定页的整理历史接口。
-  private func fetchPage(_ page: Int) async throws -> NativeTransferHistoryPagePayload {
-    var query = [
+  /// 列表末尾可自动加载，失败后保留当前记录和同页重试入口。
+  @ViewBuilder private var paginationFooter: some View {
+    if loadFailed || hasMore {
+      VStack {
+        if isLoadingMore {
+          ProgressView().tint(.primary)
+        } else if !isLoading {
+          Button(loadFailed || loadMoreFailed ? "读取失败，重试" : "加载更多") {
+            Task {
+              if loadFailed { await reload(forceRefresh: true) } else { await loadMore() }
+            }
+          }
+          .accessibilityIdentifier("native-history-next-page")
+        }
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, 12)
+      .task(id: nextPage) {
+        if !loadFailed && !loadMoreFailed { await loadMore() }
+      }
+    }
+  }
+
+  /// 使用已显示的查询读取下一页，去重与是否还有更多分页分别计算。
+  private func loadMore() async {
+    let query = historyQuery
+    guard displayedQuery == query, hasMore, !isLoading, !isLoadingMore else { return }
+    let generation = historyGeneration
+    let pageIndex = nextPage
+    isLoadingMore = true
+    loadMoreFailed = false
+    defer {
+      if historyGeneration == generation && historyQuery == query {
+        isLoadingMore = false
+      }
+    }
+    do {
+      let page = try await fetchPage(pageIndex, query: query)
+      try Task.checkCancellation()
+      guard historyGeneration == generation, historyQuery == query else { return }
+      var existing = Set(records.map(\.id))
+      records.append(contentsOf: page.list.filter { existing.insert($0.id).inserted })
+      total = page.total
+      nextPage += 1
+      hasMore = !page.list.isEmpty && pageIndex * 30 < total
+    } catch is CancellationError {
+      return
+    } catch {
+      if historyGeneration == generation && historyQuery == query {
+        loadMoreFailed = true
+      }
+    }
+  }
+
+  /// 将查询快照的标题、状态和页码发给后端。
+  private func fetchPage(_ page: Int, query: HistoryQuery) async throws
+    -> NativeTransferHistoryPagePayload
+  {
+    var items = [
       URLQueryItem(name: "page", value: String(page)),
       URLQueryItem(name: "count", value: "30"),
     ]
-    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty { query.append(URLQueryItem(name: "title", value: trimmed)) }
-    let endpoint = try APIEndpoint(path: ["history", "transfer"], query: query)
+    if !query.keyword.isEmpty {
+      items.append(URLQueryItem(name: "title", value: query.keyword))
+    }
+    if let status = query.status {
+      items.append(URLQueryItem(name: "status", value: String(status)))
+    }
+    let endpoint = try APIEndpoint(path: ["history", "transfer"], query: items)
     return try await session.request(endpoint, as: NativeTransferHistoryPagePayload.self).value
   }
 
@@ -758,6 +824,8 @@ struct NativeTransferHistoryPage: View {
         case (true, true): "已删除整理记录、源文件及媒体库文件。"
         }
       feedback = NativeHistoryFeedback(isError: false, message: scopeDesc)
+      NativePageDataCache.shared.remove("history|all|", session: session)
+      await reload(forceRefresh: true)
     } catch is CancellationError {
       return
     } catch {
@@ -895,8 +963,8 @@ private struct NativeHistoryFeedback {
 
 /// `GET /api/v1/history/transfer` 分页结构。
 private struct NativeTransferHistoryPagePayload: Decodable, Sendable {
-  let list: [NativeTransferRecord]?
-  let total: Int?
+  let list: [NativeTransferRecord]
+  let total: Int
 }
 
 /// 单条整理历史记录投影。

@@ -455,7 +455,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "partial-discovery-failed", "subscribe-failed", "mediaserver", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
-                    "file-recognition", "file-recognition-empty", "file-recognition-rejected",
+                    "file-recognition", "file-recognition-empty", "file-recognition-rejected", "history-pages",
                     "dashboard-mixed", "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                     "music-disabled-refreshed", "music-subscription",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
@@ -1285,7 +1285,31 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint == "api/v1/history/transfer":
             with self.server.lock:
                 rows = list(self.server.profiles[name]["history"])
-            value = {"list": rows, "total": len(rows)}
+            if mode == "history-pages":
+                rows = [{"id": 1000 + index, "title": f"分页整理记录 {index:03d}", "type": "电影",
+                         "status": index <= 90, "src": "/downloads/unique-tail.mkv" if index == 121 else "/downloads/dummy.mkv",
+                         "dest": "/library/dummy.mkv", "date": "2026-12-14 10:00:00"}
+                        for index in range(1, 122)]
+            search = query.get("title", [""])[0].strip()
+            status = query.get("status", [""])[0]
+            if search:
+                rows = [row for row in rows
+                        if any(search.lower() in str(row.get(part, "")).lower() for part in ("title", "src", "dest"))]
+            if status in {"true", "false"}:
+                rows = [row for row in rows if bool(row.get("status")) == (status == "true")]
+            size = int(query.get("count", ["30"])[0])
+            index = (int(page) - 1) * size
+            if mode == "history-pages":
+                with self.server.lock:
+                    counter = f"history-page:{status or 'all'}:{page}"
+                    profile["counts"][counter] += 1
+                    first_failed_page = counter == "history-page:false:2" and profile["counts"][counter] == 1
+                    if search:
+                        profile["counts"]["history-page:search"] += 1
+                if first_failed_page:
+                    self.reply(503, {"success": False, "message": "合成的第二页读取失败"})
+                    return
+            value = {"list": rows[index:index + size], "total": len(rows)}
         elif endpoint == "api/v1/transfer/queue":
             value = [
                 {

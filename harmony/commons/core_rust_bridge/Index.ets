@@ -161,6 +161,7 @@ export {
   MpStorageNameRecommendation,
   MpExploreFilterOptions,
   MpTransferHistoryItem,
+  MpTransferHistoryPage,
   MpWorkflowItem,
   MpPluginItem,
   MpRecommendSource,

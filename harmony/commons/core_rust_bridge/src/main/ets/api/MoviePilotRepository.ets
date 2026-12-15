@@ -778,6 +778,12 @@ export interface MpTransferHistoryItem {
   rawJson?: string;
 }
 
+/** 正式整理历史接口的总数和指定页明细。 */
+export interface MpTransferHistoryPage {
+  total: number;
+  list: MpTransferHistoryItem[];
+}
+
 export interface MpWorkflowItem {
   id: number;
   name: string;
@@ -5903,20 +5909,47 @@ export class MoviePilotRepository {
     });
   }
 
-  /** 按分页拉取整理历史；严格卡片读取遇到服务或格式失败时拒绝发布新快照。 */
-  async fetchTransferHistory(page: number = 1, count: number = 30, statusOnly?: boolean, strictWidget: boolean = false): Promise<MpTransferHistoryItem[]> {
-    const q: Record<string, string> = {};
-    q['page'] = String(page);
-    q['count'] = String(count);
-    if (statusOnly === true) {
-      q['status'] = 'true';
-    }
+  /** 卡片保留最近快照的调用语义。 */
+  async fetchTransferHistory(page: number = 1, count: number = 30, statusOnly?: boolean,
+    strictWidget: boolean = false): Promise<MpTransferHistoryItem[]> {
+    const q = this.transferHistoryQuery(page, count, '', statusOnly === true ? true : undefined);
     const resp = await this.get(['history', 'transfer'], q);
+    const parsed = parseJsonSafe(resp.body);
     if (strictWidget) {
       requireWidgetResponse(resp, '整理历史');
-      if (!hasArrayPayload(parseJsonSafe(resp.body))) { throw new Error('整理历史响应格式无效'); }
+      if (!hasArrayPayload(parsed)) { throw new Error('整理历史响应格式无效'); }
     } else if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    return this.decodeTransferHistory(parsed);
+  }
+
+  /** 整理历史列表使用后端状态、关键词和总数，失败由页面负责提供重试。 */
+  async fetchTransferHistoryPage(page: number, count: number, title: string, status?: boolean):
+    Promise<MpTransferHistoryPage> {
+    const auth = this.settingsSessionGeneration();
+    const response = await this.get(['history', 'transfer'], this.transferHistoryQuery(page, count, title, status));
+    requireWidgetResponse(response, '整理历史');
+    const payload = parseJsonSafe(response.body);
+    const body = asRec(payload);
+    const data = unwrapObject(payload);
+    const total = data?.['total'];
+    if (auth !== this.settingsSessionGeneration() || body?.['success'] !== true ||
+      !Array.isArray(data?.['list']) || typeof total !== 'number' || !Number.isInteger(total) || total < 0) {
+      throw new Error('整理历史响应格式无效或会话已切换');
+    }
+    return { total: total, list: this.decodeTransferHistory(payload) };
+  }
+
+  /** 同一 API 的筛选参数只在调用方已选择时发送。 */
+  private transferHistoryQuery(page: number, count: number, title: string, status?: boolean): Record<string, string> {
+    const q: Record<string, string> = { 'page': String(page), 'count': String(count) };
+    if (title.trim().length > 0) { q['title'] = title.trim(); }
+    if (status !== undefined) { q['status'] = String(status); }
+    return q;
+  }
+
+  /** 保留历史源信息及完整删除快照，仪表板与列表消费相同投影。 */
+  private decodeTransferHistory(parsed: Object | null): MpTransferHistoryItem[] {
+    const arr = unwrapArray(parsed);
     const out: MpTransferHistoryItem[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);

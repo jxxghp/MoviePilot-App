@@ -6268,6 +6268,45 @@ class NativeApiRegressionTest {
         ready: () -> Boolean,
     ) = withTimeout(5_000) { withContext(dispatcher) { controller.state.first { ready() } } }
 
+    /** 后端 status 和 title 在分页前生效，且业务失败不会变成空历史。 */
+    @Test fun transferHistoryUsesServerPageTotalAndFilters() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.session.value as SessionState.Authenticated
+            var refuse = false
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/history/transfer"))
+                val query = exchange.requestURI.query.split('&').associate { it.substringBefore('=') to it.substringAfter('=') }
+                assertEquals("false", query["status"])
+                assertEquals("关键词", query["title"])
+                assertEquals("30", query["count"])
+                val page = requireNotNull(query["page"]).toInt()
+                if (refuse) {
+                    exchange.reply(200, """{"success":false,"message":"synthetic refused"}""")
+                } else {
+                    val first = (page - 1) * 30 + 1
+                    val rows = (first..minOf(first + 29, 61)).joinToString(",") {
+                        """{"id":$it,"title":"记录 $it","status":false}"""
+                    }
+                    exchange.reply(200, """{"success":true,"data":{"total":61,"list":[$rows]}}""")
+                }
+            }
+            val records = (1..3).flatMap { page ->
+                val (total, rows) = repo.fetchTransferHistory(" 关键词 ", page = page, count = 30,
+                    status = false, expectedSession = owner)
+                assertEquals(61, total)
+                rows
+            }
+            assertEquals((1..61).toList(), records.map { it.id })
+            assertTrue(records.none { it.status })
+            refuse = true
+            assertTrue(runCatching {
+                repo.fetchTransferHistory("关键词", page = 2, count = 30, status = false, expectedSession = owner)
+            }.isFailure)
+        }
+    }
+
     /** 同源附件保留资源 Cookie；即使同主机不同端口，跨源公开附件也不得携带实例凭据。 */
     @Test fun agentDownloadKeepsCanonicalBytesAndSameOriginCredentials() = runBlocking {
         ApiFixture().use { api ->
