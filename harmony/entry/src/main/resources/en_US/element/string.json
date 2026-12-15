@@ -57,6 +57,10 @@
       "value": "Business Notifications"
     },
     {
+      "name": "mp_04c2d3ae",
+      "value": "Widget background refresh is unavailable"
+    },
+    {
       "name": "mp_05c46fa3",
       "value": "Move Down"
     },
@@ -2189,6 +2193,10 @@
       "value": "Hide password"
     },
     {
+      "name": "mp_c9b5fa38",
+      "value": "Background refresh"
+    },
+    {
       "name": "mp_c9ca330f",
       "value": "Library"
     },
@@ -3027,6 +3035,10 @@
     {
       "name": "mp_moviepilot_apppush_a55d3fed",
       "value": "Update MoviePilot and enable its AppPush channel."
+    },
+    {
+      "name": "mp_moviepilot_c99aa416",
+      "value": "Let the main MoviePilot widget refresh this account’s data when the app is closed."
     },
     {
       "name": "mp_moviepilot_cd89aea8",

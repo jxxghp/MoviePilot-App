@@ -301,6 +301,10 @@ export {
 } from './src/main/ets/api/NativeWidgetSession';
 
 export {
+  NativeWidgetBackground, WidgetBackgroundRegistration, WidgetBackgroundStatus, WidgetBackgroundResult
+} from './src/main/ets/api/NativeWidgetBackground';
+
+export {
   HarmonyUsageReporter
 } from './src/main/ets/api/HarmonyUsageReporter';
 

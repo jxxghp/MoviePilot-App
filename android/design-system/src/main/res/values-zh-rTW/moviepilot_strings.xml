@@ -15,6 +15,7 @@
     <string name="mp_02e6ffb1" formatted="false">硬體解碼優先</string>
     <string name="mp_03c62efa" formatted="false">內嵌 · %1$s</string>
     <string name="mp_04758171" formatted="false">業務通知</string>
+    <string name="mp_04c2d3ae" formatted="false">小組件背景重新整理暫時無法使用</string>
     <string name="mp_05c46fa3" formatted="false">下移</string>
     <string name="mp_060bd69b" formatted="false">專輯封面</string>
     <string name="mp_061c171e" formatted="false">上一頁預覽</string>
@@ -548,6 +549,7 @@
     <string name="mp_c839a8ff" formatted="false">密碼</string>
     <string name="mp_c8bea479" formatted="false">正在檢查更新…</string>
     <string name="mp_c9704212" formatted="false">隱藏密碼</string>
+    <string name="mp_c9b5fa38" formatted="false">背景重新整理</string>
     <string name="mp_c9ca330f" formatted="false">媒體庫</string>
     <string name="mp_c9eebe84" formatted="false">通知令牌尚未綁定，請檢查後台渠道並重新開啓。</string>
     <string name="mp_ca00c78d" formatted="false">語言切換後會重新加載當前頁面，並與網頁共享設置。</string>
@@ -758,6 +760,7 @@
     <string name="mp_moviepilot_a77d197d" formatted="false">正在等待 MoviePilot</string>
     <string name="mp_moviepilot_apppush_71c49051" formatted="false">請在 MoviePilot「設定 → 通知」中添加、啓用並保存 AppPush 渠道；若已啓用，請更新後端後重試。</string>
     <string name="mp_moviepilot_apppush_a55d3fed" formatted="false">請更新 MoviePilot 服務並啟用 AppPush 頻道</string>
+    <string name="mp_moviepilot_c99aa416" formatted="false">允許 MoviePilot 主卡片在 App 關閉時重新整理目前帳號的資料。</string>
     <string name="mp_moviepilot_cd89aea8" formatted="false">MoviePilot 服務地址</string>
     <string name="mp_moviepilot_d6f2bdb1" formatted="false">登出後需要重新輸入帳號密碼或憑證登入目前 MoviePilot 服務。</string>
     <string name="mp_moviepilot_e7f15286" formatted="false">當前頁面暫不支持，請更新 MoviePilot 後重試。</string>

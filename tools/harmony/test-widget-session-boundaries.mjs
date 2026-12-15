@@ -203,11 +203,14 @@ function environment({ now = null, token = 'A-token', notificationEnabled = true
     async loadActiveSession() { this.loadActiveCalls++; return this.activeSession },
     async clearWidgetSnapshot() { this.clearSnapshotCalls++; await pref.delete('mp_widget_snapshot_v1'); await pref.flush() },
   }
+  const background = { hasGrant: () => false, async disable() {} }
   const core = { ...session, MoviePilotRepository: { shared: () => repo }, NativeHuksStore: { shared: () => huks },
+    NativeWidgetBackground: background,
     formatByteSize: String, formatSpeed: String }
   const loadForm = () => {
     const freshSession = load(sessionPath)
-    const ability = new (load(formPath, { '@moviepilot/core_rust_bridge': freshSession }).default)()
+    const bridge = { ...freshSession, NativeWidgetBackground: background }
+    const ability = new (load(formPath, { '@moviepilot/core_rust_bridge': bridge }).default)()
     ability.context = ctx
     return ability
   }

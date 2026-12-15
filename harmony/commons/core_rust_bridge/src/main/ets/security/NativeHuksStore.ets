@@ -168,7 +168,7 @@ export class NativeHuksStore {
   }
 
   /** 按既有 HUKS 记录格式封装秘密。 */
-  private async encryptSecret(plaintext: string): Promise<string> {
+  private async encryptSecret(plaintext: string, allowPlainFallback: boolean = true): Promise<string> {
     if (!plaintext) { return ''; }
     const plainBytes = utf8Encode(plaintext);
     if (this.huksAvailable) {
@@ -199,7 +199,7 @@ export class NativeHuksStore {
         // 模拟器无完整 HUKS 会话支持时平滑降级
       }
     }
-    return `plain1:${bytesToHex(plainBytes)}`;
+    return allowPlainFallback ? `plain1:${bytesToHex(plainBytes)}` : '';
   }
 
   /** 仅在存储读取完成后解密秘密记录。 */
@@ -623,6 +623,21 @@ export class NativeHuksStore {
   /** 清除指定规范化源的 Cloudflare Access OAuth 会话。 */
   async clearCloudflareSession(originKey: string): Promise<void> {
     await this.remove(`cf_oauth_${originKey}`);
+  }
+
+  /** 独立的桌面卡片进程只使用 HUKS，禁止为后台授权生成明文记录。 */
+  async sealWidgetGrant(value: string): Promise<string> {
+    await this.ensureHuksKey();
+    const sealed = await this.encryptSecret(value, false);
+    if (!sealed) { throw new Error('小组件安全存储不可用'); }
+    return sealed;
+  }
+
+  /** 后台卡片进程无需初始化或读取主应用会话。 */
+  async openWidgetGrant(value: string): Promise<string> {
+    if (!value.startsWith('huks1:')) { return ''; }
+    await this.ensureHuksKey();
+    return this.decryptSecret(value);
   }
 
   /** 保存历史连接服务列表。 */

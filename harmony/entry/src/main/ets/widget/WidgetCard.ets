@@ -105,8 +105,14 @@ struct WidgetCard {
   @LocalStorageProp('speed') speed: string = '0 B/s';
   @LocalStorageProp('updatedAt') updatedAt: string = '';
   @LocalStorageProp('statusText') statusText: string = '';
+  @LocalStorageProp('snapshotState') snapshotState: string = 'unavailable';
   @LocalStorageProp('metricsJson') metricsJson: string = '[]';
   @LocalStorageProp('itemsJson') itemsJson: string = '[]';
+
+  /** 只为已采样的快照渲染指标和空结果，未知或无权限不显示零值。 */
+  private hasSample(): boolean {
+    return this.snapshotState === 'ready' || this.snapshotState === 'stale';
+  }
 
   /** 将统计语义色映射为系统深浅色可用的颜色。 */
   private resolveToneColor(tone: string): ResourceColor {
@@ -214,7 +220,7 @@ struct WidgetCard {
       }
 
       // 主体指标与明细
-      if (this.dimension === '2*2') {
+      if (this.hasSample() && this.dimension === '2*2') {
         Column({ space: 5 }) {
           ForEach(
             parseMainMetrics(this.metricsJson, this.movies, this.tvs, this.speed).slice(0, 2),
@@ -238,7 +244,7 @@ struct WidgetCard {
           )
         }
         .width('100%')
-      } else {
+      } else if (this.hasSample()) {
         Column({ space: 6 }) {
           Row({ space: 6 }) {
             ForEach(

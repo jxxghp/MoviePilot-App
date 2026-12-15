@@ -706,6 +706,16 @@
       "zh-Hant": "啓用後可在系統小組件中選擇此服務。",
       "en": "Enable to select this server in system widgets."
     },
+    "后台刷新": {
+      "zh-Hans": "后台刷新",
+      "zh-Hant": "背景重新整理",
+      "en": "Background refresh"
+    },
+    "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。": {
+      "zh-Hans": "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。",
+      "zh-Hant": "允許 MoviePilot 主卡片在 App 關閉時重新整理目前帳號的資料。",
+      "en": "Let the main MoviePilot widget refresh this account’s data when the app is closed."
+    },
     "启用小组件": {
       "zh-Hans": "启用小组件",
       "zh-Hant": "啓用小組件",
@@ -1060,6 +1070,11 @@
       "zh-Hans": "小组件",
       "zh-Hant": "小組件",
       "en": "Widgets"
+    },
+    "小组件后台刷新暂不可用": {
+      "zh-Hans": "小组件后台刷新暂不可用",
+      "zh-Hant": "小組件背景重新整理暫時無法使用",
+      "en": "Widget background refresh is unavailable"
     },
     "小组件资料不可用": {
       "zh-Hans": "小组件资料不可用",

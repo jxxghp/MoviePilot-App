@@ -1620,6 +1620,9 @@ struct Index {
           onSwitchServer: () => {
             this.serverSwitchReturnStage = 'main';
           },
+          onWidgetBackgroundChange: (context: common.Context) => {
+            HarmonyWidgetSyncService.shared().refreshAllActiveForms(context).catch(() => {});
+          },
           onLogout: () => this.handleLogout(false)
         })
       }

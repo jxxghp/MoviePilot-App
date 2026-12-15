@@ -1,5 +1,6 @@
 import { PlaybackInfoSheet } from './PlaybackInfoSheet';
 import { SubtitleFontsSheet } from './SubtitleFontsSheet';
+import { WidgetBackgroundSheet } from './WidgetBackgroundSheet';
 import { ClassificationSheet } from './ClassificationSheet';
 import { LengthMetrics } from '@kit.ArkUI';
 import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
@@ -2505,6 +2506,7 @@ export struct HarmonySettingsHubPage {
   // 弹层开关
   @State private showAppearanceSheet: boolean = false;
   @State private showLanguageSheet: boolean = false;
+  @State private showWidgetBackgroundSheet: boolean = false;
   @State private showBusinessNotificationSheet: boolean = false;
   @State private businessNotificationStatus: HarmonyBusinessNotificationStatus = {
     available: false, authorized: false, enabled: false, registered: false
@@ -2762,6 +2764,7 @@ export struct HarmonySettingsHubPage {
   onOpenSites: () => void = () => {};
   onSwitchServer: () => void = () => {};
   onLogout: () => void = () => {};
+  onWidgetBackgroundChange: (context: common.Context) => void = () => {};
 
   /** 恢复设置页的现有摘要、助手入口与待打开弹窗。 */
   aboutToAppear(): void {
@@ -6558,6 +6561,15 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%')
   }
 
+  /** 打开当前账号的小组件后台授权面板。 */
+  @Builder
+  private widgetBackgroundSheetBuilder() {
+    WidgetBackgroundSheet({
+      onClose: () => { this.showWidgetBackgroundSheet = false; },
+      onChange: (context: common.Context) => { this.onWidgetBackgroundChange(context); }
+    })
+  }
+
   /** 打开服务器更新半模态面板并读取服务端状态。 */
   private openServerUpdateSheet(): void {
     this.serverUpdateError = '';
@@ -8982,6 +8994,11 @@ export struct HarmonySettingsHubPage {
                   onTap: () => { this.openBusinessNotificationSheet(); }
                 })
                 HarmonyFormDivider()
+                HarmonyFormValueRow({
+                  label: harmonyText(this.locale, this.getUIContext(), '小组件'),
+                  onTap: () => { this.showWidgetBackgroundSheet = true; }
+                })
+                HarmonyFormDivider()
                 if (this.isSuperuser || this.agentFloatingAvailable) {
                   HarmonySettingsRow({
                     title: '智能助手',
@@ -9109,6 +9126,14 @@ export struct HarmonySettingsHubPage {
 
       Blank().width(0).height(0).bindSheet($$this.showBusinessNotificationSheet, this.businessNotificationSheetBuilder(), {
         onDisappear: () => { this.businessNotificationGeneration++; },
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showWidgetBackgroundSheet, this.widgetBackgroundSheetBuilder(), {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

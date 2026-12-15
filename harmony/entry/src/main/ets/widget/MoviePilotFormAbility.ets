@@ -1,7 +1,7 @@
 import { FormExtensionAbility, formBindingData, formProvider } from '@kit.FormKit';
 import { preferences } from '@kit.ArkData';
 import { Want, common } from '@kit.AbilityKit';
-import { NativeWidgetReadGuard, nativeWidgetSampleTime } from '@moviepilot/core_rust_bridge';
+import { NativeWidgetBackground, NativeWidgetReadGuard, WidgetBackgroundResult, nativeWidgetSampleTime } from '@moviepilot/core_rust_bridge';
 
 /** 单张已放置鸿蒙桌面卡片的持久化绑定记录。 */
 interface ActiveFormBindingRecord {
@@ -22,6 +22,7 @@ const KEY_WIDGET_READ_BLOCK: string = 'mp_widget_read_block_v1';
 const KEY_MAIN_SNAPSHOT: string = 'mp_widget_snapshot_v1';
 const KEY_NOW_PLAYING: string = 'mp_now_playing_widget_v1';
 const KEY_PLUGIN_SNAPSHOTS: string = 'mp_plugin_widgets_snapshots_v1';
+const MAIN_FORM = 'MoviePilotWidget';
 const MAIN_CONTENT_ORDER: string[] = ['overview', 'downloads', 'imports', 'subscriptions'];
 
 /** 卡片读取结果，区分可投影快照与登录、过期或不可用状态。 */
@@ -99,6 +100,7 @@ function readWidgetSnapshot(context: common.Context, pref: preferences.Preferenc
 function widgetStatusText(state: string): string {
   if (state === 'stale') { return '刷新失败，显示上次有效数据'; }
   if (state === 'expired') { return '数据已过期，请打开应用刷新'; }
+  if (state === 'authorization_expired') { return '请在 App 中重新启用'; }
   if (state === 'logged_out') { return '登录后显示私有数据'; }
   if (state === 'unavailable') { return '暂时无法读取当前账号的小组件数据，请打开应用刷新'; }
   return '';
@@ -142,6 +144,10 @@ function deepLinkForMainContent(content: string): string {
  * 与 `MoviePilotPluginWidget`（插件预设与声明式自定义布局）的绑定登记、快照投影及卡片内事件交互。
  */
 export default class MoviePilotFormAbility extends FormExtensionAbility {
+  private refreshSequence: number = 0;
+  private pendingRefresh: Map<string, number> = new Map<string, number>();
+  private interactiveRefresh: Set<string> = new Set<string>();
+
   /** 打开卡片共享偏好，读取失败时交由投影层显示安全空态。 */
   private openStore(): preferences.Preferences | null {
     try {
@@ -195,7 +201,9 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
   /** 主体卡片仅投影当前账号未过期的数据，失败时返回无私有内容的状态。 */
   private buildMainCardPayload(
     pref: preferences.Preferences | null,
-    binding: ActiveFormBindingRecord
+    binding: ActiveFormBindingRecord,
+    background: WidgetBackgroundResult | null = null,
+    backgroundExpected: boolean = false
   ): Record<string, Object> {
     const content = MAIN_CONTENT_ORDER.includes(binding.content) ? binding.content : 'overview';
     const out: Record<string, Object> = {};
@@ -212,6 +220,17 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
     out['updatedAt'] = '';
     out['metricsJson'] = '[]';
     out['itemsJson'] = '[]';
+    if (backgroundExpected) {
+      const state = background?.state ?? 'unavailable';
+      out['snapshotState'] = state;
+      out['statusText'] = widgetStatusText(state === 'expired' ? 'authorization_expired' :
+        (state === 'stale_expired' ? 'expired' : state));
+      if (background && background.section) {
+        out['updatedAt'] = nativeWidgetSampleTime(background.generatedAt);
+        this.projectMainSection(out, binding, background.section);
+      }
+      return out;
+    }
     const read = readWidgetSnapshot(this.context, pref, KEY_MAIN_SNAPSHOT);
     out['snapshotState'] = read.state;
     out['statusText'] = widgetStatusText(read.state);
@@ -232,25 +251,8 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
 
           const sec = asRecord(snap[content]);
           if (sec) {
-            out['title'] = strField(sec, 'title', titleForMainContent(content));
             if (!sampledAt) { out['updatedAt'] = strField(sec, 'updatedAt', strField(snap, 'updatedAt', '')); }
-            const metricsArr = Array.isArray(sec['metrics']) ? (sec['metrics'] as Object[]) : [];
-            const rawItems = Array.isArray(sec['items']) ? (sec['items'] as Object[]) : [];
-            const projectedItems: Record<string, Object>[] = [];
-            for (let i = 0; i < rawItems.length; i++) {
-              const itemRec = asRecord(rawItems[i]);
-              if (!itemRec) { continue; }
-              const row: Record<string, Object> = {};
-              row['id'] = strField(itemRec, 'id', `item-${i}`);
-              row['title'] = binding.showMediaNames ? strField(itemRec, 'title', `项目 ${i + 1}`) : `项目 ${i + 1}`;
-              row['subtitle'] = binding.showMediaNames ? strField(itemRec, 'subtitle', '') : '';
-              if (itemRec['progress'] !== undefined && itemRec['progress'] !== null) {
-                row['progress'] = numField(itemRec, 'progress', 0);
-              }
-              projectedItems.push(row);
-            }
-            out['metricsJson'] = JSON.stringify(metricsArr);
-            out['itemsJson'] = JSON.stringify(projectedItems);
+            this.projectMainSection(out, binding, sec);
           } else {
             const fallbackMetrics: Record<string, Object>[] = [
               { 'id': 'movies', 'title': '电影', 'value': `${movies}`, 'tone': 'default' },
@@ -264,6 +266,29 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
       // keep safe fallback
     }
     return out;
+  }
+
+  /** 两个刷新入口使用同一隐私开关，逐行只传递卡片允许展示的字段。 */
+  private projectMainSection(out: Record<string, Object>, binding: ActiveFormBindingRecord,
+    section: Record<string, Object>): void {
+    out['title'] = strField(section, 'title', String(out['title']));
+    const metrics = Array.isArray(section['metrics']) ? section['metrics'] as Object[] : [];
+    const items = Array.isArray(section['items']) ? section['items'] as Object[] : [];
+    const projected: Record<string, Object>[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = asRecord(items[i]);
+      if (!item) { continue; }
+      const hidden = `项目 ${i + 1}`;
+      const row: Record<string, Object> = {
+        'id': binding.showMediaNames ? strField(item, 'id', `item-${i}`) : `item-${i}`,
+        'title': binding.showMediaNames ? strField(item, 'title', hidden) : hidden,
+        'subtitle': binding.showMediaNames ? strField(item, 'subtitle', '') : ''
+      };
+      if (item['progress'] !== undefined && item['progress'] !== null) { row['progress'] = numField(item, 'progress', 0); }
+      projected.push(row);
+    }
+    out['metricsJson'] = JSON.stringify(metrics);
+    out['itemsJson'] = JSON.stringify(projected);
   }
 
   /** 正在播放卡片同时验证作用域、认证代次和独立撤销标记。 */
@@ -446,13 +471,22 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
     const map = this.readBindingsMap(pref);
     const record: ActiveFormBindingRecord = map[formId] ?? {
       formId: formId,
-      formName: 'MoviePilotWidget',
+      formName: MAIN_FORM,
       dimension: '2*4',
       content: 'overview',
       showMediaNames: true,
       pluginIndex: 0,
       pluginKey: ''
     };
+    if (map[formId] && record.formName === MAIN_FORM && NativeWidgetBackground.hasGrant(this.context)) {
+      const revision = ++this.refreshSequence;
+      this.pendingRefresh.set(formId, revision);
+      // 切换分区或隐藏名称时立即收起之前的内容，等待新分区投影。
+      if (this.interactiveRefresh.delete(formId)) { this.publishAwaitingRefresh(pref, record); }
+      this.refreshMainForm(record, revision).catch(() => {});
+      return;
+    }
+    this.pendingRefresh.delete(formId);
     try {
       const payload = this.createBindingPayload(pref, record);
       formProvider.updateForm(formId, formBindingData.createFormBindingData(payload)).catch(() => {});
@@ -461,8 +495,38 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
     }
   }
 
+  /** 立即替换旧内容，网络返回后会再次通过授权与绑定检查。 */
+  private publishAwaitingRefresh(pref: preferences.Preferences | null, record: ActiveFormBindingRecord): void {
+    const payload = this.buildMainCardPayload(pref, record, null, true);
+    payload['statusText'] = '正在读取…';
+    payload['snapshotState'] = 'loading';
+    formProvider.updateForm(record.formId, formBindingData.createFormBindingData(payload)).catch(() => {});
+  }
+
+  /** 定时拉取使用受限授权。网络完成后重新读取卡片绑定和隐私开关。 */
+  private async refreshMainForm(binding: ActiveFormBindingRecord, revision: number): Promise<void> {
+    let result: WidgetBackgroundResult | null = null;
+    try {
+      result = await NativeWidgetBackground.refresh(this.context, binding.content);
+    } catch {}
+    if (this.pendingRefresh.get(binding.formId) !== revision) { return; }
+    this.pendingRefresh.delete(binding.formId);
+    const pref = this.openStore();
+    const current = this.readBindingsMap(pref)[binding.formId];
+    if (!current || current.formName !== MAIN_FORM || current.content !== binding.content) { return; }
+    const active = NativeWidgetBackground.hasGrant(this.context);
+    if (result && !NativeWidgetBackground.mayPublish(this.context, result)) { return; }
+    const payload = active
+      ? this.buildMainCardPayload(pref, current, result, true)
+      : this.createBindingPayload(pref, current);
+    if (result && !NativeWidgetBackground.mayPublish(this.context, result)) { return; }
+    await formProvider.updateForm(binding.formId, formBindingData.createFormBindingData(payload));
+  }
+
   /** 卡片从桌面移除时清理持久化活跃登记。 */
   onRemoveForm(formId: string): void {
+    this.pendingRefresh.delete(formId);
+    this.interactiveRefresh.delete(formId);
     const pref = this.openStore();
     const map = this.readBindingsMap(pref);
     if (map[formId] !== undefined) {
@@ -497,6 +561,11 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
       current.content = nextContent;
       map[formId] = current;
       this.saveBindingsMap(pref, map);
+      if (current.formName === MAIN_FORM && NativeWidgetBackground.hasGrant(this.context)) {
+        this.interactiveRefresh.add(formId);
+        this.onUpdateForm(formId);
+        return;
+      }
       const payload = this.createBindingPayload(pref, current);
       formProvider.updateForm(formId, formBindingData.createFormBindingData(payload)).catch(() => {});
       return;
@@ -506,6 +575,11 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
       current.showMediaNames = !current.showMediaNames;
       map[formId] = current;
       this.saveBindingsMap(pref, map);
+      if (current.formName === MAIN_FORM && NativeWidgetBackground.hasGrant(this.context)) {
+        this.interactiveRefresh.add(formId);
+        this.onUpdateForm(formId);
+        return;
+      }
       const payload = this.createBindingPayload(pref, current);
       formProvider.updateForm(formId, formBindingData.createFormBindingData(payload)).catch(() => {});
       return;
