@@ -354,8 +354,10 @@
 "播放偏好" = "Playback Preferences";
 "播放内核" = "Playback Engine";
 "播放内核与解码" = "Playback Engine & Decoding";
+"播放列表 %@" = "Playlist %@";
 "播放方式" = "Playback Mode";
 "播放暂不可用" = "Playback unavailable";
+"播放正片" = "Play Main Feature";
 "播放进度" = "Playback progress";
 "播放速度" = "Playback speed";
 "操作" = "Actions";
@@ -389,6 +391,7 @@
 "无法打开文件选择器，请重试" = "Unable to open the file picker. Please try again";
 "无法打开此小组件，请检查当前账号权限或重新启用资料。" = "Unable to open this widget. Check account permissions or enable the profile again.";
 "无法播放" = "Unable to play";
+"无法播放此蓝光列表，请重试或选择其他列表。" = "Could not play this Blu-ray playlist. Try again or choose another.";
 "无法生成安全密钥，请重试。" = "Unable to generate a secure key. Please try again.";
 "无法登录共享，请检查账号、密码及共享权限。" = "Could not sign in to the share. Check your account, password and share permissions.";
 "无法确认当前实例账号身份，请重新登录。" = "Could not verify this account. Sign in again.";
@@ -397,6 +400,7 @@
 "无法读取所选字体。" = "Unable to read the selected font.";
 "无法读取播放信息，请确认影片仍在媒体库中并检查后台连接。" = "Unable to load playback information. Check the library item and server connection.";
 "无法读取本地歌词。" = "Unable to load local lyrics.";
+"无法读取蓝光光盘，请检查文件或文件夹。" = "Could not read the Blu-ray disc. Check the file or folder.";
 "无法读取设备共享" = "Could not read device shares";
 "无法读取设备共享，请检查网络连接后重试。" = "Could not read the device share. Check your network connection and try again.";
 "无法连接服务，请检查地址、端口和服务状态后重试。" = "Unable to connect. Check the address, port and server status, then retry.";
@@ -497,6 +501,8 @@
 "正在连接你的实例…" = "Connecting to your instance…";
 "正常速度" = "Normal speed";
 "此 IPv6 地址包含网卡标识，网页无法使用。请改用 .local 主机名或其他可访问的地址。" = "This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address.";
+"此光盘受保护，无法播放。" = "This protected disc cannot be played.";
+"此光盘没有可播放的列表。" = "This disc has no playable playlists.";
 "此处只编辑一个字段；完整自定义值可在上一页输入。" = "Edit one field here. Enter a full custom value on the previous page.";
 "此实例尚未初始化，请先在浏览器中创建管理员，再返回 App 重新检查。" = "This instance is not initialized. Create an administrator in a browser, then return to the App and check again.";
 "此实例要求客户端证书，请使用网页登录。" = "This instance requires a client certificate. Sign in with a browser.";
@@ -637,6 +643,7 @@
 "自适应" = "Fit";
 "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权" = "Complete OAuth first if this server uses Cloudflare Access.";
 "范围" = "Range";
+"蓝光光盘" = "Blu-ray Disc";
 "表达式" = "Expression";
 "西部" = "Western";
 "视频画面" = "Video";
@@ -733,12 +740,14 @@
 "选取文件" = "Choose Files";
 "选填" = "Optional";
 "选择" = "Select";
+"选择 ISO 镜像" = "Choose ISO Image";
 "选择值" = "Select values";
 "选择字幕" = "Select subtitles";
 "选择已在 App 中启用的服务与只读内容。" = "Choose a server enabled in the App and its read-only content.";
 "选择或输入" = "Select or enter";
 "选择界面语言" = "Choose interface language";
 "选择站点" = "Select sites";
+"选择蓝光文件夹" = "Choose Blu-ray Folder";
 "选择音轨" = "Select audio track";
 "通知" = "Notifications";
 "通知与个性化" = "Notifications and Personalization";

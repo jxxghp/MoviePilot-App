@@ -1,4 +1,4 @@
-//! 向本机播放器提供只读 HTTP Range，经有界缓冲区连接 NAS 文件句柄。
+//! 向本机播放器提供只读 HTTP Range，经有界缓冲区读取本机来源。
 
 use super::{DeviceSmbError, Reply, Result};
 use bytes::Bytes;
@@ -103,7 +103,58 @@ struct Resource {
     path: String,
     authority: String,
     content_type: &'static str,
-    reader: FileReader,
+    reader: Reader,
+}
+
+/// 保存不同来源的只读句柄，按偏移执行有界读取。
+enum Reader {
+    Smb(Box<FileReader>),
+    #[cfg(feature = "bluray")]
+    Bluray(Arc<Mutex<super::bluray::DiscStream>>, u64),
+}
+
+impl Reader {
+    /// 返回播放器可访问的逻辑字节数。
+    fn size(&self) -> u64 {
+        match self {
+            Self::Smb(reader) => reader.size(),
+            #[cfg(feature = "bluray")]
+            Self::Bluray(_, size) => *size,
+        }
+    }
+
+    /// SMB 使用异步请求，原盘读取留在阻塞 I/O 线程。
+    async fn read_at(&self, offset: u64, length: u64) -> io::Result<Vec<u8>> {
+        match self {
+            Self::Smb(reader) => reader
+                .read_at(offset, length)
+                .await
+                .map_err(|_| io::Error::other("device SMB read interrupted")),
+            #[cfg(feature = "bluray")]
+            Self::Bluray(reader, _) => {
+                let reader = Arc::clone(reader);
+                tokio::task::spawn_blocking(move || {
+                    reader
+                        .lock()
+                        .map_err(|_| io::Error::other("disc handle is unavailable"))?
+                        .read_at(offset, length as usize)
+                })
+                .await
+                .map_err(io::Error::other)?
+            }
+        }
+    }
+
+    /// 在连接结束后关闭 SMB 句柄，光盘由独占描述符的生命周期回收。
+    async fn close(self) {
+        match self {
+            Self::Smb(reader) => {
+                let _ = reader.close().await;
+            }
+            #[cfg(feature = "bluray")]
+            Self::Bluray(_, _) => {}
+        }
+    }
 }
 
 type Body = UnsyncBoxBody<Bytes, io::Error>;
@@ -158,44 +209,85 @@ pub(super) async fn open(
     reader: FileReader,
     name: &str,
 ) -> Result<Reply> {
-    let (listener, authority) = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
-        Ok(listener) => {
-            let addr = listener
-                .local_addr()
-                .map_err(|_| DeviceSmbError::Unavailable)?;
-            (listener, addr.to_string())
-        }
-        Err(_) => {
+    let (listener, url) = match endpoint(&reservation, name).await {
+        Ok(value) => value,
+        Err(error) => {
             let _ = reader.close().await;
-            return Err(DeviceSmbError::Unavailable);
+            let _ = client.disconnect_share(&tree).await;
+            return Err(error);
         }
     };
-    let mut url =
-        url::Url::parse(&format!("http://{authority}")).map_err(|_| DeviceSmbError::Unavailable)?;
-    let token = reservation.token.to_string();
-    url.path_segments_mut()
-        .map_err(|_| DeviceSmbError::Unavailable)?
-        .extend(["stream", &token, name]);
-    let resource = Arc::new(Resource {
-        path: url.path().to_owned(),
-        authority,
-        content_type: mime_guess::from_path(name)
+    let resource = Arc::new(Resource::new(
+        &url,
+        mime_guess::from_path(name)
             .first_raw()
             .unwrap_or("application/octet-stream"),
-        reader,
-    });
+        Reader::Smb(Box::new(reader)),
+    ));
+    let reply = playing_reply(&reservation, url);
     tokio::spawn(async move {
-        listen(listener, resource.clone(), &reservation.cancel).await;
+        listen(listener, Arc::clone(&resource), &reservation.cancel).await;
         if let Some(resource) = Arc::into_inner(resource) {
-            let _ = resource.reader.close().await;
+            resource.reader.close().await;
         }
         let _ = client.disconnect_share(&tree).await;
         drop(reservation);
     });
-    Ok(Reply::Playing {
+    Ok(reply)
+}
+
+/// 按播放列表提供可寻址的 MPEG-TS 流，关闭后释放光盘及原始文件描述符。
+#[cfg(feature = "bluray")]
+pub(super) async fn open_bluray(reader: super::bluray::DiscStream, size: u64) -> Result<Reply> {
+    let reservation = reserve(Uuid::new_v4())?;
+    let (listener, url) = endpoint(&reservation, "disc.m2ts").await?;
+    let resource = Arc::new(Resource::new(
+        &url,
+        "video/mp2t",
+        Reader::Bluray(Arc::new(Mutex::new(reader)), size),
+    ));
+    let reply = playing_reply(&reservation, url);
+    tokio::spawn(async move {
+        listen(listener, resource, &reservation.cancel).await;
+        drop(reservation);
+    });
+    Ok(reply)
+}
+
+impl Resource {
+    /// 保存与实际回环监听器完全一致的 HTTP 地址和路径。
+    fn new(url: &url::Url, content_type: &'static str, reader: Reader) -> Self {
+        Self {
+            path: url.path().to_owned(),
+            authority: url.authority().to_owned(),
+            content_type,
+            reader,
+        }
+    }
+}
+
+/// 分配只绑定 IPv4 回环且含不可预测令牌的资源地址。
+async fn endpoint(reservation: &Reservation, name: &str) -> Result<(TcpListener, url::Url)> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(|_| DeviceSmbError::Unavailable)?;
+    let addr = listener
+        .local_addr()
+        .map_err(|_| DeviceSmbError::Unavailable)?;
+    let mut url =
+        url::Url::parse(&format!("http://{addr}")).map_err(|_| DeviceSmbError::Unavailable)?;
+    url.path_segments_mut()
+        .map_err(|_| DeviceSmbError::Unavailable)?
+        .extend(["stream", &reservation.token.to_string(), name]);
+    Ok((listener, url))
+}
+
+/// 交付地址与明确的关闭令牌，只在本进程内持有底层句柄。
+fn playing_reply(reservation: &Reservation, url: url::Url) -> Reply {
+    Reply::Playing {
         url: url.into(),
-        token,
-    })
+        token: reservation.token.to_string(),
+    }
 }
 
 /// 监听有界的本机连接，清理时先停止请求，再关闭 NAS 文件。
@@ -322,7 +414,7 @@ fn file_body(resource: Arc<Resource>, start: u64, length: u64) -> Body {
                     (resource, offset + len, remaining - len),
                 )),
                 _ => Some((
-                    Err(io::Error::other("device SMB stream interrupted")),
+                    Err(io::Error::other("local playback stream interrupted")),
                     (resource, offset, 0),
                 )),
             }

@@ -67,6 +67,7 @@ struct NativeFileManagerPage: View {
   @State private var selectedIDs: Set<String> = []
   @State private var showsLocalMediaImporter = false
   @State private var showsDeviceSmb = false
+  @State private var showsBluRaySheet = false
   @State private var batchTransferRequest: NativeFileBatchTransferRequest?
   @State private var batchDeleteItems: [NativeFileItem]?
   @State private var recognition: NativeFileRecognition?
@@ -242,6 +243,7 @@ struct NativeFileManagerPage: View {
       NativeFileRecognitionSheet(result: result)
     }
     .sheet(isPresented: $showsDeviceSmb) { NativeDeviceSmbPage() }
+    .sheet(isPresented: $showsBluRaySheet) { NativeBluRaySheet() }
     .fileImporter(
       isPresented: $showsLocalMediaImporter,
       allowedContentTypes: [.movie, .video, .audio],
@@ -725,6 +727,11 @@ struct NativeFileManagerPage: View {
                   showsDeviceSmb = true
                 } label: {
                   Label(L10n.text("设备 SMB"), systemImage: "externaldrive.connected.to.line.below")
+                }
+                Button {
+                  showsBluRaySheet = true
+                } label: {
+                  Label(L10n.text("蓝光光盘"), systemImage: "opticaldisc")
                 }
                 let otherStorages = storages.filter { $0.value != localStorage?.value }
                 if !otherStorages.isEmpty {

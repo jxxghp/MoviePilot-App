@@ -3824,11 +3824,20 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== 文件 / 整理历史 / 队列 ====================
 
-    /** 浏览指定实例目录；进入远端子目录时完整转发原始文件项，保留 fileid 等定位数据。 */
-    suspend fun fetchFiles(storage: String = "local", path: String = "/", directory: StorageFileDto? = null): List<StorageFileDto> {
+    /** 浏览指定实例目录，保留 fileid 等定位数据及调用方已固定的认证对象。 */
+    suspend fun fetchFiles(
+        storage: String = "local",
+        path: String = "/",
+        directory: StorageFileDto? = null,
+        expectedSession: SessionState.Authenticated? = null,
+    ): List<StorageFileDto> {
+        if (expectedSession != null && _session.value !== expectedSession) return emptyList()
         val body = directory?.requestPayload(storage)?.toString()
             ?: """{"storage":"${esc(storage)}","path":"${esc(path)}","type":"dir"}"""
-        val resp = authedRequest(listOf("storage", "list"), method = "POST", body = body).getOrNull()
+        val resp = authedRequest(
+            listOf("storage", "list"), method = "POST", body = body, expectedSession = expectedSession,
+        ).getOrNull()
+        if (expectedSession != null && _session.value !== expectedSession) return emptyList()
         return extractArray(resp?.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             StorageFileDto(

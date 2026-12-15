@@ -1776,6 +1776,11 @@
       "zh-Hant": "播放核心與解碼",
       "en": "Playback Engine & Decoding"
     },
+    "播放列表 %@": {
+      "zh-Hans": "播放列表 %@",
+      "zh-Hant": "播放清單 %@",
+      "en": "Playlist %@"
+    },
     "播放方式": {
       "zh-Hans": "播放方式",
       "zh-Hant": "播放方式",
@@ -1785,6 +1790,11 @@
       "zh-Hans": "播放暂不可用",
       "zh-Hant": "播放暫不可用",
       "en": "Playback unavailable"
+    },
+    "播放正片": {
+      "zh-Hans": "播放正片",
+      "zh-Hant": "播放正片",
+      "en": "Play Main Feature"
     },
     "播放进度": {
       "zh-Hans": "播放进度",
@@ -1951,6 +1961,11 @@
       "zh-Hant": "無法播放",
       "en": "Unable to play"
     },
+    "无法播放此蓝光列表，请重试或选择其他列表。": {
+      "zh-Hans": "无法播放此蓝光列表，请重试或选择其他列表。",
+      "zh-Hant": "無法播放此藍光清單，請重試或選擇其他清單。",
+      "en": "Could not play this Blu-ray playlist. Try again or choose another."
+    },
     "无法生成安全密钥，请重试。": {
       "zh-Hans": "无法生成安全密钥，请重试。",
       "zh-Hant": "無法產生安全金鑰，請重試。",
@@ -1990,6 +2005,11 @@
       "zh-Hans": "无法读取本地歌词。",
       "zh-Hant": "無法讀取本地歌詞。",
       "en": "Unable to load local lyrics."
+    },
+    "无法读取蓝光光盘，请检查文件或文件夹。": {
+      "zh-Hans": "无法读取蓝光光盘，请检查文件或文件夹。",
+      "zh-Hant": "無法讀取藍光光碟，請檢查檔案或資料夾。",
+      "en": "Could not read the Blu-ray disc. Check the file or folder."
     },
     "无法读取设备共享": {
       "zh-Hans": "无法读取设备共享",
@@ -2490,6 +2510,16 @@
       "zh-Hans": "此 IPv6 地址包含网卡标识，网页无法使用。请改用 .local 主机名或其他可访问的地址。",
       "zh-Hant": "此 IPv6 地址包含網卡標識，網頁無法使用。請改用 .local 主機名或其他可訪問的地址。",
       "en": "This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address."
+    },
+    "此光盘受保护，无法播放。": {
+      "zh-Hans": "此光盘受保护，无法播放。",
+      "zh-Hant": "此光碟受保護，無法播放。",
+      "en": "This protected disc cannot be played."
+    },
+    "此光盘没有可播放的列表。": {
+      "zh-Hans": "此光盘没有可播放的列表。",
+      "zh-Hant": "此光碟沒有可播放的清單。",
+      "en": "This disc has no playable playlists."
     },
     "此处只编辑一个字段；完整自定义值可在上一页输入。": {
       "zh-Hans": "此处只编辑一个字段；完整自定义值可在上一页输入。",
@@ -3191,6 +3221,11 @@
       "zh-Hant": "範圍",
       "en": "Range"
     },
+    "蓝光光盘": {
+      "zh-Hans": "蓝光光盘",
+      "zh-Hant": "藍光光碟",
+      "en": "Blu-ray Disc"
+    },
     "表达式": {
       "zh-Hans": "表达式",
       "zh-Hant": "運算式",
@@ -3671,6 +3706,11 @@
       "zh-Hant": "選擇",
       "en": "Select"
     },
+    "选择 ISO 镜像": {
+      "zh-Hans": "选择 ISO 镜像",
+      "zh-Hant": "選擇 ISO 映像",
+      "en": "Choose ISO Image"
+    },
     "选择值": {
       "zh-Hans": "选择值",
       "zh-Hant": "選擇值",
@@ -3700,6 +3740,11 @@
       "zh-Hans": "选择站点",
       "zh-Hant": "選擇站點",
       "en": "Select sites"
+    },
+    "选择蓝光文件夹": {
+      "zh-Hans": "选择蓝光文件夹",
+      "zh-Hant": "選擇藍光資料夾",
+      "en": "Choose Blu-ray Folder"
     },
     "选择音轨": {
       "zh-Hans": "选择音轨",

@@ -42,7 +42,7 @@ import {
   formatMediaDurationMs,
   formatSignedDeltaSec,
   buildPlaybackResumeKey,
-  closeDeviceSmbPlayback,
+  closeLocalPlaybackStream,
   isChineseLanguageTrack,
   mapExternalSubtitlesToOptions
 } from './MediaPlayerModels';
@@ -659,7 +659,7 @@ export struct NativeMediaPlayerView {
       this.stopEncoding();
       this.pipController.destroy().catch(() => {});
       this.releaseVideoPlayerResources();
-      closeDeviceSmbPlayback(this.request);
+      closeLocalPlaybackStream(this.request);
     }
   }
 
@@ -1062,6 +1062,7 @@ export struct NativeMediaPlayerView {
     if (engineOverride === 'native' || engineOverride === 'enhanced') {
       return engineOverride;
     }
+    if (req.bluRayDurationMs !== undefined) { return 'enhanced'; }
     const hasAssOrPgs = (req.subtitles ?? []).some((s: HarmonySubtitleOption) => {
       const probe = `${s.format ?? ''} ${s.url ?? ''}`.toLowerCase();
       return probe.includes('ass') || probe.includes('ssa') || probe.includes('pgs') || probe.includes('sup');
@@ -1128,7 +1129,7 @@ export struct NativeMediaPlayerView {
     const carriedStartMs = startPosOverrideMs !== undefined ? Math.max(0, startPosOverrideMs) : 0;
     this.positionMs = carriedStartMs;
     if (!isHotSwitch) {
-      this.durationMs = 0;
+      this.durationMs = req.bluRayDurationMs ?? 0;
       this.progress = 0;
       this.activeSubtitleText = '';
       this.externalSubCues = [];
@@ -1174,7 +1175,7 @@ export struct NativeMediaPlayerView {
           this.videoReadyForControls = true;
           this.isBuffering = false;
           this.isPlaying = autoPlay;
-          if (durMs > 0) {
+          if (durMs > 0 && req.bluRayDurationMs === undefined) {
             this.durationMs = durMs;
           }
           if (!isHotSwitch && effectiveStartMs > 30000) {
@@ -1311,7 +1312,7 @@ export struct NativeMediaPlayerView {
 
       player.on('durationUpdate', (dur: number) => {
         if (gen !== this.videoLoadGeneration) { return; }
-        this.durationMs = Math.max(0, dur);
+        this.durationMs = req.bluRayDurationMs ?? Math.max(0, dur);
       });
 
       player.on('bufferingUpdate', (infoType: media.BufferingInfoType, _val: number) => {
@@ -1574,7 +1575,7 @@ export struct NativeMediaPlayerView {
             this.stopEncoding();
             this.pipController.destroy().catch(() => {});
             this.releaseVideoPlayerResources();
-            closeDeviceSmbPlayback(this.request);
+            closeLocalPlaybackStream(this.request);
           }
         }
       }

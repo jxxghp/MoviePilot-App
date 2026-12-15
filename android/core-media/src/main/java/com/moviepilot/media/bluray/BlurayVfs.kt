@@ -45,6 +45,25 @@ interface BlurayVfs {
     fun rawTitleList(): List<BlurayPlaylist>? = null
 }
 
+/** 仅实际存在的 BD-J 对象或 Java 归档可作为结构兜底，空目录也会出现在 HDMV 光盘上。 */
+fun hasBdjFiles(vfs: BlurayVfs): Boolean {
+    return sequenceOf("BDMV/BDJO" to ".bdjo", "BDMV/JAR" to ".jar").any { (path, suffix) ->
+        val directory = vfs.openDir(path)
+        if (directory == 0L) return@any false
+        try {
+            generateSequence { vfs.readDir(directory) }.any match@{ name ->
+                if (!name.endsWith(suffix, ignoreCase = true)) return@match false
+                val file = vfs.openFile("$path/$name")
+                if (file == 0L) return@match false
+                vfs.closeFile(file)
+                true
+            }
+        } finally {
+            vfs.closeDir(directory)
+        }
+    }
+}
+
 /**
  * libbluray 打开光盘时会探测 AACS 加密信息。
  * 这些文件不存在也不需要读取，直接视为缺失，避免服务端对不存在的文件报 500。
@@ -136,6 +155,13 @@ object BlurayNative {
     fun playlistDurationMs(handle: Long, playlist: Int): Long =
         nativePlaylistDurationMs(handle, playlist)
 
+    /** 选择正片并返回列表编号、毫秒时长、总字节数和章节位置。 */
+    internal fun selectMainPlaylist(handle: Long): LongArray? = nativeSelectMainPlaylist(handle)
+
+    /** 从所选正片列表的连续字节位置读取，保留各片段的播放顺序。 */
+    internal fun readPlaylistAt(handle: Long, offset: Long, buffer: ByteArray, length: Int): Int =
+        nativeReadPlaylistAt(handle, offset, buffer, length)
+
     /** 读取指定片段在播放列表里的章节；返回 (片段内起始毫秒, 章节名)，无章节或失败返回空。 */
     fun playlistChapters(handle: Long, playlist: Int, clipName: String): List<Pair<Long, String>> {
         val raw = nativePlaylistChapters(handle, playlist) ?: return emptyList()
@@ -173,6 +199,8 @@ object BlurayNative {
     private external fun nativeTitlePlaylist(handle: Long, index: Int): Int
     private external fun nativePlaylistClip(handle: Long, playlist: Int): String?
     private external fun nativePlaylistDurationMs(handle: Long, playlist: Int): Long
+    private external fun nativeSelectMainPlaylist(handle: Long): LongArray?
+    private external fun nativeReadPlaylistAt(handle: Long, offset: Long, output: ByteArray, length: Int): Int
     private external fun nativePlaylistChapters(handle: Long, playlist: Int): Array<String>?
     private external fun nativeStartMenu(handle: Long): Int
     private external fun nativePump(handle: Long): Int

@@ -848,6 +848,88 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativePlaylistDurationMs(JNIEnv *e
     return duration;
 }
 
+/* 选择原盘正片，返回列表编号、总时长、可读取的字节数和相对列表起点的章节。 */
+JNIEXPORT jlongArray JNICALL
+Java_com_moviepilot_media_bluray_BlurayNative_nativeSelectMainPlaylist(
+        JNIEnv *env, jobject thiz, jlong handle) {
+    (void) thiz;
+    Engine *engine = (Engine *) (intptr_t) handle;
+    if (!engine || !engine->bd) return NULL;
+    BLURAY *disc = engine->bd;
+    const BLURAY_DISC_INFO *disc_info = bd_get_disc_info(disc);
+    if (!disc_info || !disc_info->bluray_detected || disc_info->aacs_detected || disc_info->bdplus_detected) {
+        return NULL;
+    }
+    if (!bd_get_titles(disc, TITLES_FILTER_DUP_TITLE, 0)) return NULL;
+    int main_title = bd_get_main_title(disc);
+    if (main_title < 0) return NULL;
+    BLURAY_TITLE_INFO *title = bd_get_title_info(disc, (uint32_t) main_title, 0);
+    if (!title) return NULL;
+    jlongArray result = NULL;
+    if (title->duration && title->clip_count && title->chapter_count <= 4096) {
+        bd_set_player_setting(disc, BLURAY_PLAYER_SETTING_DECODE_PG, 0);
+        if (bd_select_title(disc, (uint32_t) main_title)) {
+            uint64_t length = bd_get_title_size(disc);
+            if (length > 0 && length <= INT64_MAX) {
+                jsize count = (jsize) title->chapter_count + 3;
+                jlong *values = calloc((size_t) count, sizeof(*values));
+                if (values) {
+                    values[0] = (jlong) title->playlist;
+                    values[1] = (jlong) (title->duration / 90u);
+                    values[2] = (jlong) length;
+                    for (jsize i = 3; i < count; ++i) {
+                        values[i] = (jlong) (title->chapters[i - 3].start / 90u);
+                    }
+                    result = (*env)->NewLongArray(env, count);
+                    if (result) (*env)->SetLongArrayRegion(env, result, 0, count, values);
+                    free(values);
+                }
+            }
+        }
+    }
+    bd_free_title_info(title);
+    return result;
+}
+
+/* 读取完整列表的一段。libbluray seek 到访问点后，跳过此前的原始传输包。 */
+JNIEXPORT jint JNICALL
+Java_com_moviepilot_media_bluray_BlurayNative_nativeReadPlaylistAt(
+        JNIEnv *env, jobject thiz, jlong handle, jlong offset, jbyteArray output, jint length) {
+    (void) thiz;
+    Engine *engine = (Engine *) (intptr_t) handle;
+    if (!engine || !engine->bd || offset < 0 || !output || length <= 0
+        || length > (*env)->GetArrayLength(env, output)) return -1;
+    BLURAY *disc = engine->bd;
+    uint64_t wanted = (uint64_t) offset;
+    if (bd_tell(disc) != wanted && bd_seek(disc, wanted) < 0) return -1;
+
+    uint8_t *buffer = engine->read_buf;
+    if (!buffer) return -1;
+    jint copied = 0;
+    while (copied < length) {
+        uint64_t current = bd_tell(disc);
+        if (current > wanted) return -1;
+        uint64_t gap = wanted - current;
+        uint64_t remaining = gap + (uint64_t) (length - copied);
+        int count = bd_read(disc, buffer,
+                            remaining < (uint64_t) engine->read_buf_size ? (int) remaining : engine->read_buf_size);
+        if (count < 0) return -1;
+        if (!count) break;
+        uint64_t end = bd_tell(disc);
+        if (end < (uint64_t) count || end - (uint64_t) count > wanted
+            || (end <= current && current < wanted)) return -1;
+        if (end <= wanted) continue;
+        int trim = (int) (wanted - (end - (uint64_t) count));
+        int take = count - trim;
+        if (take > length - copied) take = length - copied;
+        (*env)->SetByteArrayRegion(env, output, copied, take, (const jbyte *) (buffer + trim));
+        if ((*env)->ExceptionCheck(env)) return -1;
+        copied += take;
+        wanted += (uint64_t) take;
+    }
+    return copied;
+}
+
 /*
  * 从 libbluray 已解析的 MPLS 章节标记生成「片段名|片段内起始毫秒|章节名」数组。
  * 章节时间由 libbluray 统一换算到播放列表时间轴（90kHz），再折算到对应 m2ts 片段内位置，

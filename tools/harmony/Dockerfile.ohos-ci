@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     CARGO_HOME=/opt/cargo
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl git jq openjdk-17-jdk-headless libgl1 python3 unzip xz-utils build-essential pkg-config \
+    ca-certificates curl git jq openjdk-17-jdk-headless libgl1 python3 unzip xz-utils build-essential pkg-config meson ninja-build \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 Rust 工具链与 OpenHarmony / HarmonyOS NEXT 原生编译 targets

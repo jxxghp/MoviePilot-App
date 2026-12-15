@@ -4,7 +4,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORKSPACE_DIR="$ROOT/shared/core-rust"
-RUST_DIR="$WORKSPACE_DIR/crates/mp-ffi-ohos"
 OUT_HAR="$ROOT/harmony/commons/core_rust_bridge"
 
 if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
@@ -35,19 +34,18 @@ fi
 
 OHOS_TARGETS="${OHOS_TARGETS:-aarch64-unknown-linux-ohos}"
 
-if command -v ohrs >/dev/null 2>&1; then
-  cd "$RUST_DIR"
-  ohrs build --release --dist "$OUT_HAR/libs"
-else
-  LLVM_BIN="$OHOS_NDK_HOME/llvm/bin"
-  AR="$LLVM_BIN/llvm-ar"
-  if [[ ! -x "$AR" ]]; then
-    echo "未找到 OHOS NDK llvm-ar：$AR" >&2
-    exit 1
-  fi
-  cd "$WORKSPACE_DIR"
-  for target in $OHOS_TARGETS; do
+LLVM_BIN="$OHOS_NDK_HOME/llvm/bin"
+AR="$LLVM_BIN/llvm-ar"
+if [[ ! -x "$AR" ]]; then
+  echo "未找到 OHOS NDK llvm-ar：$AR" >&2
+  exit 1
+fi
+export PATH="$OHOS_NDK_HOME/build-tools/cmake/bin:$PATH"
+cd "$WORKSPACE_DIR"
+for target in $OHOS_TARGETS; do
     rustup target add "$target" >/dev/null 2>&1 || true
+    MOVIEPILOT_BLURAY_LIB_DIR="$(bash "$ROOT/tools/rust/build-bluray-ohos.sh" "$target")"
+    export MOVIEPILOT_BLURAY_LIB_DIR
     case "$target" in
       aarch64-unknown-linux-ohos)
         CLANG="$LLVM_BIN/aarch64-unknown-linux-ohos-clang"
@@ -55,7 +53,7 @@ else
         CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER="$CLANG" \
         CC_aarch64_unknown_linux_ohos="$CLANG" \
         AR_aarch64_unknown_linux_ohos="$AR" \
-          cargo build -p mp-ffi-ohos --release --target "$target"
+          cargo build --locked -p mp-ffi-ohos --release --target "$target"
         ;;
       x86_64-unknown-linux-ohos)
         CLANG="$LLVM_BIN/x86_64-unknown-linux-ohos-clang"
@@ -63,7 +61,7 @@ else
         CARGO_TARGET_X86_64_UNKNOWN_LINUX_OHOS_LINKER="$CLANG" \
         CC_x86_64_unknown_linux_ohos="$CLANG" \
         AR_x86_64_unknown_linux_ohos="$AR" \
-          cargo build -p mp-ffi-ohos --release --target "$target"
+          cargo build --locked -p mp-ffi-ohos --release --target "$target"
         ;;
       *)
         echo "不支持的 OHOS Rust Target：$target" >&2
@@ -74,7 +72,6 @@ else
     cp "$CARGO_TARGET_DIR/$target/release/libmoviepilot_core_ohos.so" \
        "$OUT_HAR/libs/$ABI_DIR/libmoviepilot_core_ohos.so"
     ls -lh "$OUT_HAR/libs/$ABI_DIR/libmoviepilot_core_ohos.so"
-  done
-fi
+done
 
 echo "HarmonyOS NEXT Rust NAPI 动态库构建完成。"

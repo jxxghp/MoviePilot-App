@@ -585,20 +585,6 @@ object LocalSmbRuntime {
         main
     }
 
-    /** 目录级 BD-J 判断：BDMV 下存在 BDJO 或 JAR 即视为 BD-J 菜单盘。 */
-    internal suspend fun isBdjDisc(source: LocalSmbSource, folderPath: String): Boolean =
-        withContext(Dispatchers.IO) {
-            val root = folderPath.trimEnd('/')
-            runCatching {
-                list(source, "$root/BDMV").any { entry ->
-                    entry.type == "dir" && (
-                        entry.name.equals("BDJO", ignoreCase = true) ||
-                            entry.name.equals("JAR", ignoreCase = true)
-                        )
-                }
-            }.getOrDefault(false)
-        }
-
     /** 解析蓝光目录：优先最长播放列表，再映射最长片段对应的 m2ts。 */
     internal suspend fun findBlurayMainFeature(
         source: LocalSmbSource,
@@ -1155,23 +1141,6 @@ object LocalBlurayResolver {
         }
         val source = LocalSmbRuntime.sourceByReference(target.sourceReference) ?: return null
         return LocalSmbRuntime.blurayMainClip(source, target.discRoot)
-    }
-
-    /** 目录级 BD-J 判断：BDMV/BDJO 或 BDMV/JAR 存在即视为 BD-J 菜单盘。 */
-    suspend fun isBdjDisc(target: Target, vfs: BlurayVfs? = null): Boolean {
-        if (target.isoPath != null) {
-            val iso = vfs as? IsoBlurayVfs ?: return false
-            return withContext(Dispatchers.IO) {
-                iso.listDir("BDMV").any {
-                    it.equals("BDJO", ignoreCase = true) || it.equals("JAR", ignoreCase = true)
-                }
-            }
-        }
-        return withContext(Dispatchers.IO) {
-            val source = LocalSmbRuntime.sourceByReference(target.sourceReference)
-                ?: return@withContext false
-            LocalSmbRuntime.isBdjDisc(source, target.discRoot)
-        }
     }
 
     /**

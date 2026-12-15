@@ -151,6 +151,7 @@
     <string name="mp_31666400" formatted="false">Do not include a username or password in the address. Sign in securely after connecting.</string>
     <string name="mp_31961ac9" formatted="false">This installation is unpaired.</string>
     <string name="mp_32249c71" formatted="false">Account &amp; Bindings</string>
+    <string name="mp_324a6a96" formatted="false">Blu-ray Disc</string>
     <string name="mp_32bc332f" formatted="false">LAN Direct</string>
     <string name="mp_33246f6a" formatted="false">Done</string>
     <string name="mp_3371cf20" formatted="false">Native passkeys are not enabled for this instance.</string>
@@ -251,6 +252,7 @@
     <string name="mp_5319af76" formatted="false">Subscriptions</string>
     <string name="mp_53d248e4" formatted="false">Delete passkey</string>
     <string name="mp_55a8b99f" formatted="false">The service response could not be read. Check the backend version and address.</string>
+    <string name="mp_55da9fd1" formatted="false">Play Main Feature</string>
     <string name="mp_567cb450" formatted="false">No danmaku matched</string>
     <string name="mp_5692388b" formatted="false">Quick Tools &amp; Diagnostics</string>
     <string name="mp_56e68f31" formatted="false">Reused subscription “%1$s”</string>
@@ -304,6 +306,7 @@
     <string name="mp_6_acc819f9" formatted="false">Enter the six-digit code from your authenticator. If it is about to expire, wait for the next code.</string>
     <string name="mp_6_e478600e" formatted="false">Enter the 6-digit code from your authenticator.</string>
     <string name="mp_6_otp_46bcdf8e" formatted="false">6-digit verification code (OTP)</string>
+    <string name="mp_6a5829e8" formatted="false">This disc has no playable playlists.</string>
     <string name="mp_6ab2e222" formatted="false">Authentication Mode</string>
     <string name="mp_6b576e0f" formatted="false">Enter your username and password.</string>
     <string name="mp_6b7f2134" formatted="false">Incompatible format, automatically switched to %1$s</string>
@@ -363,6 +366,7 @@
     <string name="mp_83924414" formatted="false">Uses the pre-warmed local runtime by default for native visual fusion, instant opening, and API-only servers. Enable this to fall back to the legacy full web frontend.</string>
     <string name="mp_83dc943e" formatted="false">System overview</string>
     <string name="mp_83e48d7c" formatted="false">Current value (unlisted)</string>
+    <string name="mp_83f34ca2" formatted="false">This protected disc cannot be played.</string>
     <string name="mp_8483cd2b" formatted="false">Workspace</string>
     <string name="mp_848aaab0" formatted="false">Check this value</string>
     <string name="mp_84c5f125" formatted="false">Music subscriptions</string>
@@ -435,6 +439,7 @@
     <string name="mp_a3ccf702" formatted="false">Source</string>
     <string name="mp_a3ed811e" formatted="false">Authenticator code</string>
     <string name="mp_a4474dd6" formatted="false">Account &amp; Service</string>
+    <string name="mp_a4640958" formatted="false">Could not read the Blu-ray disc. Check the file or folder.</string>
     <string name="mp_a46f5f42" formatted="false">Search community shares</string>
     <string name="mp_a4eceb6a" formatted="false">Enter a host, a valid port and a share name.</string>
     <string name="mp_a54d1159" formatted="false">Connectivity &amp; speed test</string>
@@ -520,6 +525,7 @@
     <string name="mp_b8d0b7f3" formatted="false">Members</string>
     <string name="mp_b9004e6f" formatted="false">Off</string>
     <string name="mp_b9352fb1" formatted="false">The system did not provide a readable file</string>
+    <string name="mp_b942231c" formatted="false">Choose Blu-ray Folder</string>
     <string name="mp_b974f6bc" formatted="false">Photo Library</string>
     <string name="mp_b9d1a421" formatted="false">Use subscription</string>
     <string name="mp_b9efdd4c" formatted="false">No notification devices are paired with this account.</string>
@@ -546,6 +552,7 @@
     <string name="mp_c1ebb0d1" formatted="false">Unable to load community subscriptions</string>
     <string name="mp_c1f0f76d" formatted="false">Calendar</string>
     <string name="mp_c2e7e96e" formatted="false">Edit schedule</string>
+    <string name="mp_c2fceea3" formatted="false">Could not play this Blu-ray playlist. Try again or choose another.</string>
     <string name="mp_c303690c" formatted="false">Remove server %1$s</string>
     <string name="mp_c46b84fe" formatted="false">Progress Only</string>
     <string name="mp_c493338e" formatted="false">Custom</string>
@@ -685,6 +692,7 @@
     <string name="mp_ee561675" formatted="false">Subscriptions</string>
     <string name="mp_ee56a53b" formatted="false">Media Servers</string>
     <string name="mp_ee87f6ec" formatted="false">Server Channels</string>
+    <string name="mp_eecd16ee" formatted="false">Playlist %1$s</string>
     <string name="mp_ef84e765" formatted="false">Administrator</string>
     <string name="mp_efd4d978" formatted="false">Could not use this subscription. It may already exist, or the network may be unavailable.</string>
     <string name="mp_efd9aa2e" formatted="false">Download status</string>
@@ -761,6 +769,7 @@
     <string name="mp_https_tls_c53bebc2" formatted="false">Unable to establish a secure HTTPS connection. Check the server\'s TLS settings.</string>
     <string name="mp_ijk_dda147c6" formatted="false">IJK Enhanced</string>
     <string name="mp_ipv6_local_ec409aad" formatted="false">This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address.</string>
+    <string name="mp_iso_015079fb" formatted="false">Choose ISO Image</string>
     <string name="mp_lrc_d90270cd" formatted="false">No matching LRC lyrics</string>
     <string name="mp_media3_f7911ba3" formatted="false">Media3 Native</string>
     <string name="mp_mkv_d2679df8" formatted="false">Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles</string>

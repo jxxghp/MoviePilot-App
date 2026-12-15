@@ -245,6 +245,7 @@ import com.moviepilot.media.danmaku.DanmakuSettingsBottomSheet
 import com.moviepilot.media.engine.AndroidPlaybackEngineRouter
 import com.moviepilot.media.engine.AudioNightModeEffect
 import com.moviepilot.media.bluray.BlurayKey
+import com.moviepilot.media.bluray.BlurayMainPlayback
 import com.moviepilot.media.bluray.BlurayPlaybackSession
 import com.moviepilot.media.bluray.BlurayPlaybackSessions
 import com.moviepilot.media.engine.EngineTrackItem
@@ -341,6 +342,8 @@ data class MediaPlaybackRequest(
     val isBlurayDisc: Boolean = false,
     /** 蓝光主正片；特典只做纯本地播放，不记录续播、不回传播放进度。 */
     val blurayMainFeature: Boolean = false,
+    /** 由播放器独占并负责关闭的完整光盘列表。 */
+    val blurayMainPlayback: BlurayMainPlayback? = null,
     /** 原生蓝光菜单会话 id；非空时播放器把 libbluray 的 IG/PG 层叠在视频画面上。 */
     val blurayMenuSessionId: String = "",
     /** 当前播放的是菜单画面本身（背景视频 + IG 按钮），而不是正片。 */
@@ -975,7 +978,7 @@ private class PlayerSessionState(
     /** 播放器内字幕时间差（秒）；每次播放重置，仅 MPV 内核生效。 */
     var subtitleDelaySeconds by mutableFloatStateOf(0f)
     var positionMs by mutableLongStateOf(bestInitialResumeMs.coerceAtLeast(0L))
-    var durationMs by mutableLongStateOf(1L)
+    var durationMs by mutableLongStateOf(request.blurayMainPlayback?.durationMs ?: 1L)
     var activePreferredAudioLang by mutableStateOf(request.preferredAudioLang)
     var activePreferredSubtitleLang by mutableStateOf(request.preferredSubtitleLang)
     var activeDisableSubtitles by mutableStateOf(request.disableSubtitles)
@@ -1098,8 +1101,9 @@ private class PlayerRuntimeController(
             exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: session.positionMs
         }
 
+    /** 光盘章节、滑杆及续播使用盘内正片总时长。 */
     fun activeDurationMs(): Long =
-        if (isMpvActive) {
+        request.blurayMainPlayback?.durationMs ?: if (isMpvActive) {
             session.mpvEngineHolder?.durationMs ?: session.durationMs
         } else {
             exoPlayer?.duration?.coerceAtLeast(0L) ?: session.durationMs
@@ -2142,6 +2146,9 @@ fun NativeMediaPlayerOverlay(
     DisposableEffect(request.blurayMenuSessionId) {
         onDispose { BlurayPlaybackSessions.close(request.blurayMenuSessionId) }
     }
+    DisposableEffect(request.blurayMainPlayback) {
+        onDispose { request.blurayMainPlayback?.close() }
+    }
     val initialLocalSavedMs = remember(
         request.localResumeId,
         instanceUrl,
@@ -2549,7 +2556,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             onStateSnapshot = { playing, pos, dur ->
                 controller.isPlaying = playing
                 session.positionMs = pos.coerceAtLeast(0L)
-                if (dur > 0L) session.durationMs = dur
+                if (dur > 0L) session.durationMs = request.blurayMainPlayback?.durationMs ?: dur
                 if (playing && !controller.hasEmittedVideoStart && pos > 0L) {
                     controller.dispatchVideoSync("start", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = false)
                 }

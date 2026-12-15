@@ -151,6 +151,7 @@
     <string name="mp_31666400" formatted="false">地址中不要包含帳號或密碼。連接後再安全登錄。</string>
     <string name="mp_31961ac9" formatted="false">當前安裝已解除綁定。</string>
     <string name="mp_32249c71" formatted="false">賬號與綁定</string>
+    <string name="mp_324a6a96" formatted="false">藍光光碟</string>
     <string name="mp_32bc332f" formatted="false">區域網直連</string>
     <string name="mp_33246f6a" formatted="false">完成</string>
     <string name="mp_3371cf20" formatted="false">目前實例尚未啟用原生通行密鑰。</string>
@@ -251,6 +252,7 @@
     <string name="mp_5319af76" formatted="false">訂閱</string>
     <string name="mp_53d248e4" formatted="false">刪除通行密鑰</string>
     <string name="mp_55a8b99f" formatted="false">服務回應無法解析，請檢查後端版本及位址。</string>
+    <string name="mp_55da9fd1" formatted="false">播放正片</string>
     <string name="mp_567cb450" formatted="false">未比對到彈幕</string>
     <string name="mp_5692388b" formatted="false">快捷工具與系統診斷</string>
     <string name="mp_56e68f31" formatted="false">已重用訂閱「%1$s」</string>
@@ -304,6 +306,7 @@
     <string name="mp_6_acc819f9" formatted="false">請輸入驗證器目前顯示的 6 位數驗證碼，即將到期時請等待刷新。</string>
     <string name="mp_6_e478600e" formatted="false">請輸入身份驗證器中的 6 位驗證碼。</string>
     <string name="mp_6_otp_46bcdf8e" formatted="false">6 位數動態驗證碼 (OTP)</string>
+    <string name="mp_6a5829e8" formatted="false">此光碟沒有可播放的清單。</string>
     <string name="mp_6ab2e222" formatted="false">驗證方式</string>
     <string name="mp_6b576e0f" formatted="false">請輸入用戶名和密碼。</string>
     <string name="mp_6b7f2134" formatted="false">目前格式不相容，已自動切換至 %1$s</string>
@@ -363,6 +366,7 @@
     <string name="mp_83924414" formatted="false">預設使用本地預熱執行期，原生背景融合、秒開且無需前端連接埠；若個別外掛不相容可開啟此項回退完整網頁前端。</string>
     <string name="mp_83dc943e" formatted="false">系統概覽</string>
     <string name="mp_83e48d7c" formatted="false">目前值（不在選項中）</string>
+    <string name="mp_83f34ca2" formatted="false">此光碟受保護，無法播放。</string>
     <string name="mp_8483cd2b" formatted="false">工作台</string>
     <string name="mp_848aaab0" formatted="false">請檢查此項的值</string>
     <string name="mp_84c5f125" formatted="false">音樂訂閱</string>
@@ -435,6 +439,7 @@
     <string name="mp_a3ccf702" formatted="false">資料源</string>
     <string name="mp_a3ed811e" formatted="false">身份驗證器驗證碼</string>
     <string name="mp_a4474dd6" formatted="false">帳號與服務</string>
+    <string name="mp_a4640958" formatted="false">無法讀取藍光光碟，請檢查檔案或資料夾。</string>
     <string name="mp_a46f5f42" formatted="false">搜尋社群分享</string>
     <string name="mp_a4eceb6a" formatted="false">請輸入主機、有效連接埠和共享名稱。</string>
     <string name="mp_a54d1159" formatted="false">自動測速與連通檢測</string>
@@ -520,6 +525,7 @@
     <string name="mp_b8d0b7f3" formatted="false">位成員</string>
     <string name="mp_b9004e6f" formatted="false">未開啟</string>
     <string name="mp_b9352fb1" formatted="false">系統未提供可讀取的檔案表示</string>
+    <string name="mp_b942231c" formatted="false">選擇藍光資料夾</string>
     <string name="mp_b974f6bc" formatted="false">照片圖庫</string>
     <string name="mp_b9d1a421" formatted="false">沿用訂閱</string>
     <string name="mp_b9efdd4c" formatted="false">當前帳號還沒有綁定通知設備。</string>
@@ -546,6 +552,7 @@
     <string name="mp_c1ebb0d1" formatted="false">暫時無法載入訂閱廣場</string>
     <string name="mp_c1f0f76d" formatted="false">訂閱行事曆</string>
     <string name="mp_c2e7e96e" formatted="false">編輯排程</string>
+    <string name="mp_c2fceea3" formatted="false">無法播放此藍光清單，請重試或選擇其他清單。</string>
     <string name="mp_c303690c" formatted="false">刪除服務 %1$s</string>
     <string name="mp_c46b84fe" formatted="false">僅進度同步</string>
     <string name="mp_c493338e" formatted="false">自訂</string>
@@ -685,6 +692,7 @@
     <string name="mp_ee561675" formatted="false">我的訂閱</string>
     <string name="mp_ee56a53b" formatted="false">媒體伺服器</string>
     <string name="mp_ee87f6ec" formatted="false">伺服器通知管道</string>
+    <string name="mp_eecd16ee" formatted="false">播放清單 %1$s</string>
     <string name="mp_ef84e765" formatted="false">管理員</string>
     <string name="mp_efd4d978" formatted="false">無法沿用訂閱，可能已有相同的訂閱或網路發生錯誤。</string>
     <string name="mp_efd9aa2e" formatted="false">下載狀態</string>
@@ -761,6 +769,7 @@
     <string name="mp_https_tls_c53bebc2" formatted="false">無法建立安全的 HTTPS 連接，請檢查伺服器的 TLS 配置。</string>
     <string name="mp_ijk_dda147c6" formatted="false">IJK 增強</string>
     <string name="mp_ipv6_local_ec409aad" formatted="false">此 IPv6 地址包含網卡標識，網頁無法使用。請改用 .local 主機名或其他可訪問的地址。</string>
+    <string name="mp_iso_015079fb" formatted="false">選擇 ISO 映像</string>
     <string name="mp_lrc_d90270cd" formatted="false">暫無同名 LRC 歌詞</string>
     <string name="mp_media3_f7911ba3" formatted="false">Media3 原生</string>
     <string name="mp_mkv_d2679df8" formatted="false">一般影片與音樂走系統原生核心省電秒開；MKV、多聲道原盤或特效字幕自動切至全能核心</string>

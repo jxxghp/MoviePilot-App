@@ -195,6 +195,6 @@ jobs:
             ohpm-${{ runner.os }}-
       - name: Install Rust OHOS target & build HarmonyOS HAP gate
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 meson ninja-build
           rustup target add aarch64-unknown-linux-ohos
           bash tools/harmony/build-harmony.sh artifacts

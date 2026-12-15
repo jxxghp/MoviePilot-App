@@ -55,6 +55,8 @@
 		5B9056CCEFFB28FB154F87D5 /* NativeAnimatedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 282A1D15F145BF0B4861BFB2 /* NativeAnimatedImage.swift */; };
 		5D3E6E5DA1BB440CBDF5E6FA /* NativeSubscribeEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7566D9064F4C7139A064B5BD /* NativeSubscribeEditorSheet.swift */; };
 		6051CDC21EA5C85DA1DD6D3E /* NativeFileManagerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */; };
+		70D1EAEDB38D1A41A4F16C92 /* NativeBluRaySheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2C2642C0217DDDFB5D50B05 /* NativeBluRaySheet.swift */; };
+		CC192A717C3604F0C8BF9919 /* NativeBluRayDisc.swift in Sources */ = {isa = PBXBuildFile; fileRef = 625134881F6CC70434618F45 /* NativeBluRayDisc.swift */; };
 		E682254D813046C59A47E9E1 /* NativeDeviceSmbPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73D2CE81851B4C30A8150FE8 /* NativeDeviceSmbPage.swift */; };
 		60C934B3A627113848AA3617 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = 074E2F176D7B19065BD0557F /* ThirdPartyNotices.txt */; };
 		62A18E96D48B58BCD86BF56A /* AVPlayerPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 474B78994605A9AAE8AE2900 /* AVPlayerPlaybackEngine.swift */; };
@@ -116,6 +118,8 @@
 		D9DD60CF7154BD6A1589FE6C /* LanguageSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D109BBC337EDBA3CAD6FCC0E /* LanguageSettings.swift */; };
 		DB471BEA03F64E92F0182C28 /* NativeExplorePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77D6979872674A2654C34AE8 /* NativeExplorePage.swift */; };
 		DD0E2E99E6765F70226EBAF8 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 04E88BB7343F2CD8583FABF2 /* InfoPlist.strings */; };
+		2A5E94457B40E700075E68D0 /* NativeBluRayPlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9ECE9CE03D98A57A2AFB14 /* NativeBluRayPlaybackTests.swift */; };
+		FEFD14401E01B3EFCF25367D /* TwoClips.iso.gz in Resources */ = {isa = PBXBuildFile; fileRef = CD0E4354119A3692F79EC88C /* TwoClips.iso.gz */; };
 		DDCEE1C105B831849FC9B502 /* NativeDiscoverPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64E08B040825C4BB1B965C7E /* NativeDiscoverPage.swift */; };
 		E15865E566336959DDC120B0 /* PluginHostBridgeV2.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AC3FDF874F421F138E7F0B4 /* PluginHostBridgeV2.swift */; };
 		E21E24BFBE4855AC34A5D779 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 1AB88D3590D6F2C58202F3F7 /* Localizable.strings */; };
@@ -219,6 +223,8 @@
 		4365514BAF4C18C82A3BCB98 /* NativeSettingsHubPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsHubPage.swift; sourceTree = "<group>"; };
 		43A6F2A1F8489C21FBF44F14 /* PluginShellSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginShellSchemeHandler.swift; sourceTree = "<group>"; };
 		4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFileManagerPage.swift; sourceTree = "<group>"; };
+		A2C2642C0217DDDFB5D50B05 /* NativeBluRaySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBluRaySheet.swift; sourceTree = "<group>"; };
+		625134881F6CC70434618F45 /* NativeBluRayDisc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBluRayDisc.swift; sourceTree = "<group>"; };
 		73D2CE81851B4C30A8150FE8 /* NativeDeviceSmbPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDeviceSmbPage.swift; sourceTree = "<group>"; };
 		45EAB81992967CE5216573A7 /* PluginWebViewPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginWebViewPool.swift; sourceTree = "<group>"; };
 		45F7C55CF76C93C422A267E7 /* MoviePilotUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MoviePilotUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -284,6 +290,8 @@
 		C0583F9328402162806C7EB8 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		C0741479EF6479213B9E981B /* PlaybackProgressReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackProgressReporter.swift; sourceTree = "<group>"; };
 		C07BCE032048FE2B909D2269 /* PluginScanPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginScanPresentationTests.swift; sourceTree = "<group>"; };
+		1E9ECE9CE03D98A57A2AFB14 /* NativeBluRayPlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBluRayPlaybackTests.swift; sourceTree = "<group>"; };
+		CD0E4354119A3692F79EC88C /* TwoClips.iso.gz */ = {isa = PBXFileReference; lastKnownFileType = archive.gzip; path = TwoClips.iso.gz; sourceTree = "<group>"; };
 		C70F0E54BFC5895C7EBDD0AD /* NativePluginCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePluginCatalogView.swift; sourceTree = "<group>"; };
 		C8168717B1CF86A7F2FD9A8D /* PluginHTMLFileInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHTMLFileInputTests.swift; sourceTree = "<group>"; };
 		C90415B5DDCA525A940F84A9 /* NativeCommunityMedalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCommunityMedalsView.swift; sourceTree = "<group>"; };
@@ -408,11 +416,13 @@
 		24F2AC5DC904EEC55C4A63AF /* MoviePilotNativeCapabilityTests */ = {
 			isa = PBXGroup;
 			children = (
+				1E9ECE9CE03D98A57A2AFB14 /* NativeBluRayPlaybackTests.swift */,
 				59EEA778B3CEE77F5BDFAA86 /* PluginHTMLFileDriverTests.swift */,
 				C8168717B1CF86A7F2FD9A8D /* PluginHTMLFileInputTests.swift */,
 				F8EAD14F9FBBA01B880D3FA9 /* PluginHTMLFilePoolTests.swift */,
 				AE10406EB10E17D28F0D90EF /* PluginNativeScanTests.swift */,
 				C07BCE032048FE2B909D2269 /* PluginScanPresentationTests.swift */,
+				CD0E4354119A3692F79EC88C /* TwoClips.iso.gz */,
 			);
 			path = MoviePilotNativeCapabilityTests;
 			sourceTree = "<group>";
@@ -431,6 +441,7 @@
 				EF6849CE05D1EC77AFA67129 /* NativeDownloadsPage.swift */,
 				77D6979872674A2654C34AE8 /* NativeExplorePage.swift */,
 				4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */,
+				A2C2642C0217DDDFB5D50B05 /* NativeBluRaySheet.swift */,
 				73D2CE81851B4C30A8150FE8 /* NativeDeviceSmbPage.swift */,
 				E2CBAA3DC386BDCFF67D1137 /* NativeMediaDetailPage.swift */,
 				A8D947D97A101D7977471583 /* NativeMediaServerDetailPage.swift */,
@@ -587,6 +598,7 @@
 				EBE1EA601497A25CA8C37673 /* PlaybackEngine.swift */,
 				31B94ED31E6E4881AE7111F1 /* PlaybackInfoView.swift */,
 				C9227646C7A4D3E9ADF81E79 /* PlaybackEngineFactory.swift */,
+				625134881F6CC70434618F45 /* NativeBluRayDisc.swift */,
 				0D56B0C53CDCB66E4AE2F12B /* Danmaku */,
 				44F52A42DF82FAC66134906D /* Engines */,
 			);
@@ -714,6 +726,7 @@
 			buildConfigurationList = DF4D3864EB1F3DC258090516 /* Build configuration list for PBXNativeTarget "MoviePilotNativeCapabilityTests" */;
 			buildPhases = (
 				6A9DE1A71BEB328CDA7D0B39 /* Sources */,
+				44465D7C00D8B9B044182501 /* Resources */,
 			);
 			buildRules = (
 			);
@@ -811,6 +824,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		44465D7C00D8B9B044182501 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FEFD14401E01B3EFCF25367D /* TwoClips.iso.gz in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -843,6 +864,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2A5E94457B40E700075E68D0 /* NativeBluRayPlaybackTests.swift in Sources */,
 				10845852F67DCD9259297996 /* PluginHTMLFileDriverTests.swift in Sources */,
 				A6FE29172F41067506D0E6B3 /* PluginHTMLFileInputTests.swift in Sources */,
 				57A5FBE3A7A0B3E8EBC4F55E /* PluginHTMLFilePoolTests.swift in Sources */,
@@ -896,6 +918,7 @@
 				1B6DCC76020A6EE81DA87E69 /* NativeEntityIcons.swift in Sources */,
 				DB471BEA03F64E92F0182C28 /* NativeExplorePage.swift in Sources */,
 				6051CDC21EA5C85DA1DD6D3E /* NativeFileManagerPage.swift in Sources */,
+				70D1EAEDB38D1A41A4F16C92 /* NativeBluRaySheet.swift in Sources */,
 				E682254D813046C59A47E9E1 /* NativeDeviceSmbPage.swift in Sources */,
 				E6614181F752357720A889EB /* NativeMediaDetailPage.swift in Sources */,
 				823F9719D320A50E3E7ACBFF /* NativeMediaPlaybackLauncher.swift in Sources */,
@@ -940,6 +963,7 @@
 				E9C33B33D0CBC4956204F315 /* PlaybackEngine.swift in Sources */,
 				31B94ED31E6E4881AE7111F0 /* PlaybackInfoView.swift in Sources */,
 				9A697B5E5AFFE2064EF6A510 /* PlaybackEngineFactory.swift in Sources */,
+				CC192A717C3604F0C8BF9919 /* NativeBluRayDisc.swift in Sources */,
 				570ED0CADD7D194D0F7AE95E /* PlaybackProgressReporter.swift in Sources */,
 				C3500C0B9397F6B2A29004A1 /* PlaybackRouteResolver.swift in Sources */,
 				04B732DC224C91EB05BCBB94 /* PluginHTMLFileInputTracker.swift in Sources */,

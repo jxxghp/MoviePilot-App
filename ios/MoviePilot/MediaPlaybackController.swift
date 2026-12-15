@@ -28,6 +28,7 @@ private final class ChapterPositionSlider: UISlider {
       for button in chapterButtons { button.removeFromSuperview() }
       chapterButtons = chapters.enumerated().map { index, chapter in
         let button = UIButton(type: .custom)
+        button.isEnabled = isEnabled
         button.setImage(
           UIImage(
             systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 6)),
@@ -51,6 +52,13 @@ private final class ChapterPositionSlider: UISlider {
   override var value: Float {
     didSet {
       if chapterIndex(at: oldValue) != chapterIndex(at: value) { setNeedsLayout() }
+    }
+  }
+  /// 解码器就绪后立即启用章节按钮，即使进度和布局还未改变。
+  override var isEnabled: Bool {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      for button in chapterButtons { button.isEnabled = isEnabled }
     }
   }
   var onChapterSelected: ((PlaybackChapter) -> Void)?
@@ -81,7 +89,6 @@ private final class ChapterPositionSlider: UISlider {
       button.isHidden = durationMs <= 0 || chapter.startMs + timelineOffsetMs >= durationMs
       let fraction =
         durationMs > 0 ? CGFloat(chapter.startMs + timelineOffsetMs) / CGFloat(durationMs) : 0
-      if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
       let frame = convert(
         CGRect(
           x: first + (last - first) * fraction - 12, y: bounds.midY - 12, width: 24, height: 24),
@@ -128,6 +135,8 @@ struct MediaPlaybackManifest: Decodable, Sendable {
   var fallbackRoutes: [PlaybackRouteCandidate]
   /// 可选原始文件名提示（如 `track.flac`），用于在无后缀 `/mediaserver/stream?itemid=file.xxx` URL 下精准选核。
   var fileNameHint: String?
+  /// 只由本机蓝光选择入口赋值，服务端响应不能请求光盘设备。
+  var bluRayPlaylistID: UInt32?
 
   private enum CodingKeys: String, CodingKey {
     case itemId
@@ -189,7 +198,8 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     playbackRoutes: [PlaybackRouteCandidate] = [],
     resolvedTarget: PreparedPlaybackTarget? = nil,
     fallbackRoutes: [PlaybackRouteCandidate] = [],
-    fileNameHint: String? = nil
+    fileNameHint: String? = nil,
+    bluRayPlaylistID: UInt32? = nil
   ) {
     self.itemId = itemId
     self.server = server
@@ -221,6 +231,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     self.resolvedTarget = resolvedTarget
     self.fallbackRoutes = fallbackRoutes
     self.fileNameHint = fileNameHint
+    self.bluRayPlaylistID = bluRayPlaylistID
   }
 
   /// 解码兼容旧服务端的播放清单。
@@ -2447,7 +2458,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if directSession != nil {
       elements.insert(makeQualityMenu(), at: 0)
     }
-    elements.append(engineMenu)
+    if manifest.bluRayPlaylistID == nil { elements.append(engineMenu) }
     if let routeInfo = makePlaybackRouteMenuElement() {
       elements.append(routeInfo)
     }
@@ -3871,7 +3882,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           url: targetURL, customHeaders: manifest.customHeaders, manifest: manifest)
       }
       let plan = PlaybackEngineFactory.resolvePlan(
-        url: source.url, manifest: manifest, isAudio: isAudioPlayback)
+        url: source.url, manifest: manifest, isAudio: isAudioPlayback,
+        preferredOverride: source.bluRayPlaylistID == nil ? nil : .enhanced)
       enginePlan = plan
       do {
         try activateEngine(
@@ -4148,6 +4160,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     pendingSubtitleFile: URL? = nil
   ) {
     guard !closed, let source = currentLoadedSource else { return }
+    guard source.bluRayPlaylistID == nil || targetKind == .enhanced else { return }
     guard targetKind != activeEngineKind || pendingSubtitleFile != nil else { return }
     cancelQualityChange()
     if quality != .original {
@@ -4454,7 +4467,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       showControls()
     }
     if presentedViewController == nil {
-      showError(L10n.text("无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。"))
+      let message = manifest.bluRayPlaylistID == nil
+        ? "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。"
+        : "无法播放此蓝光列表，请重试或选择其他列表。"
+      showError(L10n.text(message))
     }
   }
 
@@ -4761,6 +4777,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         url: url, customHeaders: customHeaders, manifest: manifest)
     }
     if url.isFileURL {
+      if let playlist = manifest?.bluRayPlaylistID {
+        return EngineMediaSource(
+          url: url, bluRayPlaylistID: playlist, bluRayDurationMs: manifest?.durationMs)
+      }
       return EngineMediaSource(url: url, rawExternalSafeURL: url)
     }
     guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
@@ -6586,8 +6606,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
     var filesToClean = subtitleFiles
     if manifest.contentUrl.isFileURL,
-      manifest.contentUrl.lastPathComponent.hasPrefix("moviepilot-play-")
-        || deleteContentFileOnClose
+      deleteContentFileOnClose
+        || (manifest.bluRayPlaylistID == nil
+          && manifest.contentUrl.lastPathComponent.hasPrefix("moviepilot-play-"))
     {
       filesToClean.append(manifest.contentUrl)
     }

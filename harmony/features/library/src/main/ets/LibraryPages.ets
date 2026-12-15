@@ -283,6 +283,7 @@ export struct HarmonyLibraryPage {
   onBack: () => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
   onOpenDeviceSmb: () => void = () => {};
+  onOpenBluRay: () => void = () => {};
   /** 回传当前入口所属的目录与父目录标识，供切换主 Tab 时恢复。 */
   onFileLocationChanged: (request: string, storage: string, path: string, directories: MpStorageFile[]) => void = () => {};
 
@@ -1304,6 +1305,7 @@ export struct HarmonyLibraryPage {
     this.switchStorage(storageReference(st));
   }
 
+  /** 展示已配置存储与设备本机媒体入口。 */
   @Builder
   storageMenuBuilder() {
     Menu() {
@@ -1317,6 +1319,9 @@ export struct HarmonyLibraryPage {
       MenuItem({ content: harmonyText(
         AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? 'zh-CN', this.getUIContext(), '设备 SMB') })
         .onClick(() => { this.onOpenDeviceSmb(); })
+      MenuItem({ content: harmonyText(
+        AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? 'zh-CN', this.getUIContext(), '蓝光光盘') })
+        .onClick(() => { this.onOpenBluRay(); })
       ForEach(this.otherStorages(), (st: MpStorageConfig) => {
         MenuItem({
           content: this.activeStorage === storageReference(st) ? `✓ ${st.name}` : st.name

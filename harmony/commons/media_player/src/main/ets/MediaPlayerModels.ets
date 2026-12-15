@@ -49,8 +49,10 @@ export type HarmonyRepeatMode = 'sequence' | 'all' | 'one' | 'shuffle';
 /** 鸿蒙原生音视频统一播放请求模型（向后兼容旧版四字段调用，同时覆盖鉴权头、字幕、音轨、断点与队列）。 */
 export interface HarmonyPlaybackRequest {
   url: string;
-  /** 可释放的设备 SMB Range 流租约。 */
-  deviceSmbToken?: string;
+  /** 可释放的设备 SMB 或光盘本机 Range 流租约。 */
+  localStreamToken?: string;
+  /** 原盘列表时长，增强内核按此使用连续时间轴。 */
+  bluRayDurationMs?: number;
   fdPath?: string;
   cleanupTempOnClose?: boolean;
   headers?: Record<string, string>;
@@ -109,9 +111,9 @@ export interface StreamPlaybackBuildExtras {
   overrideArtworkUrl?: string;
 }
 
-/** 原生播放器释放设备 SMB 流；普通本地文件和服务器媒体没有此租约。 */
-export function closeDeviceSmbPlayback(request: HarmonyPlaybackRequest | null): void {
-  const token = request?.deviceSmbToken;
+/** 原生播放器释放带租约的本机播放流。 */
+export function closeLocalPlaybackStream(request: HarmonyPlaybackRequest | null): void {
+  const token = request?.localStreamToken;
   if (token) {
     RustCoreBridge.deviceSmbJson(JSON.stringify({ operation: 'close', token })).catch(() => {});
   }
