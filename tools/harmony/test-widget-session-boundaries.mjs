@@ -1156,15 +1156,15 @@ test('表单推送等待 Preferences 句柄期间注销，恢复后只推送登�
 test('guard 检查后的注销微任务不能插入异步 block 读取并让旧快照在注销后重推', async () => {
   const h = environment(); await h.activate(); await h.service.syncAll(h.ctx, true)
   h.add(h.loadForm(), 'MoviePilotWidget')
-  const allows = h.session.NativeWidgetReadGuard.allows.bind(h.session.NativeWidgetReadGuard)
+  const readStatus = h.session.NativeWidgetReadGuard.status.bind(h.session.NativeWidgetReadGuard)
   let queued = false; let revoked = false; let asynchronousBlockReads = 0
-  h.session.NativeWidgetReadGuard.allows = (...args) => {
-    const allowed = allows(...args)
-    if (allowed && !queued) {
+  h.session.NativeWidgetReadGuard.status = (...args) => {
+    const status = readStatus(...args)
+    if (status === 'allowed' && !queued) {
       queued = true
       queueMicrotask(() => { h.session.NativeWidgetReadGuard.revoke(h.ctx); revoked = true })
     }
-    return allowed
+    return status
   }
   const get = h.pref.get.bind(h.pref)
   h.pref.get = async (key, fallback) => {
@@ -1194,6 +1194,24 @@ test('每张卡片发送前复核耐久标记，跨进程撤销后不再发送�
   assert.equal(h.updates.slice(-2).some(update => update.value.movies > 0), false)
 })
 
+/** 过期恰好发生在投影后时，提交给系统的是过期空态。 */
+test('卡片在提交系统前过期时收起已捕获的私有投影', async () => {
+  const now = { value: Date.now() }
+  const h = environment({ now })
+  await h.activate()
+  await h.service.syncAll(h.ctx, true)
+  h.add(h.loadForm(), 'MoviePilotWidget', 'expiring')
+  const build = h.service.buildPayloadForBinding.bind(h.service)
+  h.service.buildPayloadForBinding = (...args) => {
+    const payload = build(...args)
+    if (payload.movies > 0) { now.value += 30 * 60 * 1000 }
+    return payload
+  }
+  await h.service.refreshAllActiveForms(h.ctx)
+  assert.equal(h.updates.at(-1).value.movies, 0)
+  assert.equal(h.updates.at(-1).value.snapshotState, 'expired')
+})
+
 test('主体、播放、插件与独立 guard 期限受 JWT exp 约束，冷 Form 进程在认证到期后拒绝私有数据', async () => {
   const now = { value: Math.floor(Date.now() / 1000) * 1000 }
   const deadline = now.value + 120000
@@ -1211,9 +1229,39 @@ test('主体、播放、插件与独立 guard 期限受 JWT exp 约束，冷 For
   assert.equal(h.add(h.loadForm(), 'MoviePilotWidget').movies, 1)
   now.value = deadline
   assert.equal(h.session.NativeWidgetReadGuard.allows(h.ctx, guard.scope, guard.generation), false)
-  assert.equal(h.add(h.loadForm(), 'MoviePilotWidget').movies, 0)
-  assert.equal(h.add(h.loadForm(), 'MoviePilotNowPlayingWidget').title, '')
-  assert.equal(h.add(h.loadForm(), 'MoviePilotPluginWidget').hasWidget, false)
+  for (const [formName, field, empty] of [
+    ['MoviePilotWidget', 'movies', 0],
+    ['MoviePilotNowPlayingWidget', 'title', ''],
+    ['MoviePilotPluginWidget', 'hasWidget', false],
+  ]) {
+    const coldForm = h.loadForm()
+    const payload = h.add(coldForm, formName)
+    assert.equal(payload[field], empty)
+    assert.equal(payload.snapshotState, 'expired')
+    coldForm.onUpdateForm(formName)
+    assert.equal(h.updates.at(-1).value.snapshotState, 'expired')
+  }
+  await h.service.refreshAllActiveForms(h.ctx)
+  assert.ok(h.updates.slice(-3).every(update => update.value.snapshotState === 'expired'))
+  h.session.NativeWidgetReadGuard.revoke(h.ctx)
+  await h.service.refreshAllActiveForms(h.ctx)
+  assert.ok(h.updates.slice(-3).every(update => update.value.snapshotState === 'logged_out'))
+})
+
+/** 卡片按采样时刻回显上一日数据，系统刷新回调不能把时间改为现在。 */
+test('主应用投影和冷卡片回调都显示同一个有效采样时刻', async () => {
+  const sampledAt = new Date(2026, 11, 15, 23, 55).getTime()
+  const now = { value: sampledAt }
+  const h = environment({ now })
+  await h.activate()
+  await h.service.syncAll(h.ctx, true)
+  const form = h.loadForm()
+  assert.equal(h.add(form, 'MoviePilotWidget', 'last-night').updatedAt, '23:55')
+  now.value += 10 * 60 * 1000
+  form.onUpdateForm('last-night')
+  assert.equal(h.updates.at(-1).value.updatedAt, '12/15 23:55')
+  await h.service.refreshAllActiveForms(h.ctx)
+  assert.equal(h.updates.at(-1).value.updatedAt, '12/15 23:55')
 })
 
 test('JWT 已过期不能重开读标记，未知令牌继续采用 30 分钟 TTL 且旧无期限 guard 拒绝', async () => {

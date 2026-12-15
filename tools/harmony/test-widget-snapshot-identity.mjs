@@ -13,7 +13,8 @@ const require = createRequire(import.meta.url)
 const sdk = process.env.DEVECO_SDK_HOME || '/Volumes/DevVMs/Harmony/SDK/command-line-tools/sdk'
 const ts = require(path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'))
 const widgetSession = {
-  NativeWidgetReadGuard: { allows: () => true, revoke() {}, activate() {} },
+  NativeWidgetReadGuard: { allows: () => true, status: () => 'allowed', revoke() {}, activate() {} },
+  nativeWidgetSampleTime: () => '',
   nativeWidgetSessionEnvelope: (scope, generation) => ({ scope, generation, state: 'ready', generatedAt: Date.now(), expiresAt: Date.now() + 1800000 }),
   nativeWidgetScopeForIdentity: async (url, user) => 'wscope-' + createHash('sha256').update(url.trim().replace(/\/+$/, '') + '|' + user.trim()).digest('hex'),
 }

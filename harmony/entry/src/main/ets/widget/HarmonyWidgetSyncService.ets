@@ -4,9 +4,11 @@ import { formBindingData, formProvider } from '@kit.FormKit';
 import {
   MoviePilotRepository,
   NativeWidgetReadGuard,
+  NativeWidgetReadStatus,
   MpTransferHistoryItem,
   formatByteSize,
   formatSpeed,
+  nativeWidgetSampleTime,
   nativeWidgetScopeForIdentity,
   nativeWidgetSessionEnvelope
 } from '@moviepilot/core_rust_bridge';
@@ -340,7 +342,7 @@ export class HarmonyWidgetSyncService {
       const pluginRaw = String(pref.getSync(KEY_PLUGIN_SNAPSHOTS, '') ?? '');
       const activeScope = String(pref.getSync(KEY_ACTIVE_WIDGET_SCOPE, '') ?? '');
       const activeGeneration = Number(pref.getSync(KEY_ACTIVE_WIDGET_GENERATION, -1));
-      const scopeForRead = this.isCurrentWidgetRead(context, pref, activeScope, activeGeneration) ? activeScope : '';
+      const readStatus = this.widgetReadStatus(context, pref, activeScope, activeGeneration);
 
       const formIds = Object.keys(mapObj);
       for (let i = 0; i < formIds.length; i++) {
@@ -356,10 +358,15 @@ export class HarmonyWidgetSyncService {
           pluginIndex: Math.max(0, Math.trunc(numVal(rec, 'pluginIndex', 0))),
           pluginKey: strVal(rec, 'pluginKey', '')
         };
-        let payload = this.buildPayloadForBinding(binding, mainRaw, npRaw, pluginRaw, scopeForRead, activeGeneration);
-        // 投影之后、调用系统 API 之前再次读取独立标记，防止跨进程注销让已捕获私有数据重新出现。
-        if (scopeForRead.length > 0 && !this.isCurrentWidgetRead(context, pref, activeScope, activeGeneration)) {
-          payload = this.buildPayloadForBinding(binding, '', '', '', '', -1);
+        let payload = this.buildPayloadForBinding(binding, mainRaw, npRaw, pluginRaw,
+          activeScope, activeGeneration, readStatus);
+        // 推送前复核撤销与期限，跳过已有更新版本的过期投影。
+        if (readStatus !== 'logged_out') {
+          const latestStatus = this.widgetReadStatus(context, pref, activeScope, activeGeneration);
+          if (readStatus === 'expired' && latestStatus === 'allowed') { continue; }
+          if (latestStatus !== readStatus) {
+            payload = this.buildPayloadForBinding(binding, '', '', '', '', -1, latestStatus);
+          }
         }
         formProvider.updateForm(fid, formBindingData.createFormBindingData(payload)).catch(() => {});
       }
@@ -369,21 +376,24 @@ export class HarmonyWidgetSyncService {
   }
 
   /** 同步复核卡片读取作用域与耐久撤销状态，调用方不得在检查与推送之间等待异步操作。 */
-  private isCurrentWidgetRead(
+  private widgetReadStatus(
     context: common.Context,
     pref: preferences.Preferences,
     scope: string,
     generation: number
-  ): boolean {
-    return scope.length > 0 &&
-      String(pref.getSync(KEY_ACTIVE_WIDGET_SCOPE, '') ?? '') === scope &&
-      Number(pref.getSync(KEY_ACTIVE_WIDGET_GENERATION, -1)) === generation &&
-      String(pref.getSync(KEY_WIDGET_READ_BLOCK, '') ?? '') !== 'logged_out' &&
-      NativeWidgetReadGuard.allows(context, scope, generation);
+  ): NativeWidgetReadStatus {
+    if (scope.length === 0 || String(pref.getSync(KEY_ACTIVE_WIDGET_SCOPE, '') ?? '') !== scope ||
+      Number(pref.getSync(KEY_ACTIVE_WIDGET_GENERATION, -1)) !== generation ||
+      String(pref.getSync(KEY_WIDGET_READ_BLOCK, '') ?? '') === 'logged_out') {
+      return 'logged_out';
+    }
+    return NativeWidgetReadGuard.status(context, scope, generation);
   }
 
   /** 验证卡片快照的账号作用域和有效期，区分登出、过期与刷新失败状态。 */
-  private readWidgetSnapshot(raw: string, activeScope: string, activeGeneration: number): WidgetSnapshotReadResult {
+  private readWidgetSnapshot(raw: string, activeScope: string, activeGeneration: number,
+    readStatus: NativeWidgetReadStatus = 'allowed'): WidgetSnapshotReadResult {
+    if (readStatus !== 'allowed') { return { snapshot: null, state: readStatus }; }
     const envelope = asRec(parseJson(raw));
     if (activeScope.length === 0) { return { snapshot: null, state: 'logged_out' }; }
     if (!envelope || strVal(envelope, 'scope', '') !== activeScope || numVal(envelope, 'generation', -1) !== activeGeneration) {
@@ -737,7 +747,8 @@ export class HarmonyWidgetSyncService {
     npRaw: string,
     pluginRaw: string,
     activeScope: string,
-    activeGeneration: number
+    activeGeneration: number,
+    readStatus: NativeWidgetReadStatus
   ): Record<string, Object> {
     if (binding.formName === 'MoviePilotNowPlayingWidget') {
       const out: Record<string, Object> = {
@@ -759,7 +770,7 @@ export class HarmonyWidgetSyncService {
         'durationMs': 0,
         'positionMs': 0
       };
-      const read = this.readWidgetSnapshot(npRaw, activeScope, activeGeneration);
+      const read = this.readWidgetSnapshot(npRaw, activeScope, activeGeneration, readStatus);
       out['snapshotState'] = read.state;
       out['statusText'] = this.widgetStatusText(read.state);
       const snap = read.snapshot;
@@ -801,7 +812,7 @@ export class HarmonyWidgetSyncService {
         'itemsJson': '[]',
         'layoutJson': ''
       };
-      const read = this.readWidgetSnapshot(pluginRaw, activeScope, activeGeneration);
+      const read = this.readWidgetSnapshot(pluginRaw, activeScope, activeGeneration, readStatus);
       out['snapshotState'] = read.state;
       out['statusText'] = this.widgetStatusText(read.state);
       const snapshotEntries = read.snapshot && Array.isArray(read.snapshot['entries'])
@@ -865,7 +876,7 @@ export class HarmonyWidgetSyncService {
       'metricsJson': '[]',
       'itemsJson': '[]'
     };
-    const read = this.readWidgetSnapshot(mainRaw, activeScope, activeGeneration);
+    const read = this.readWidgetSnapshot(mainRaw, activeScope, activeGeneration, readStatus);
     out['snapshotState'] = read.state;
     out['statusText'] = this.widgetStatusText(read.state);
     const snap = read.snapshot;
@@ -874,11 +885,12 @@ export class HarmonyWidgetSyncService {
       out['movies'] = Math.trunc(numVal(snap, 'movies', 0));
       out['tvs'] = Math.trunc(numVal(snap, 'tvs', 0));
       out['speed'] = strVal(snap, 'speed', '0 B/s');
-      out['updatedAt'] = strVal(snap, 'updatedAt', '');
+      const sampledAt = nativeWidgetSampleTime(numVal(snap, 'generatedAt', 0));
+      out['updatedAt'] = sampledAt || strVal(snap, 'updatedAt', '');
       const sec = asRec(snap[content]);
       if (sec) {
         out['title'] = strVal(sec, 'title', title);
-        out['updatedAt'] = strVal(sec, 'updatedAt', strVal(snap, 'updatedAt', ''));
+        if (!sampledAt) { out['updatedAt'] = strVal(sec, 'updatedAt', strVal(snap, 'updatedAt', '')); }
         out['metricsJson'] = Array.isArray(sec['metrics']) ? JSON.stringify(sec['metrics']) : '[]';
         const rawItems = Array.isArray(sec['items']) ? (sec['items'] as Object[]) : [];
         const items: Record<string, Object>[] = [];
