@@ -723,6 +723,44 @@ private final class MpvSession: @unchecked Sendable {
     return pb
   }
 
+  /// 通过内核专用队列按需采样，避免每帧观察高频码率和同步属性。
+  func samplePlaybackInfo() async -> PlaybackInformation {
+    await withCheckedContinuation { continuation in
+      serialQueue.async { [weak self] in
+        var info = PlaybackInformation()
+        defer { continuation.resume(returning: info) }
+        guard let self, !self.isStopped, self.hasLoadedFile, let handle = self.rawHandle else {
+          return
+        }
+        /// 在当前队列内复制并立即释放内核所有的属性字符串。
+        func read(_ key: String) -> String? {
+          guard let value = mpv_get_property_string(handle, key) else { return nil }
+          defer { mpv_free(value) }
+          return String(validatingCString: value)
+        }
+        /// 缺项保持为空，避免将不可用的属性显示为零。
+        func number(_ key: String) -> Double? { read(key).flatMap(Double.init) }
+        info.setResolution(width: number("width") ?? 0, height: number("height") ?? 0)
+        info[.videoCodec] = read("video-format")?.uppercased()
+        info[.decoder] = read("hwdec-current")
+        info[.color] = read("video-params/primaries")
+        info[.hdr] = read("video-params/gamma")?.uppercased()
+        info[.depth] = read("video-params/plane-depth")
+        info[.audioCodec] = read("audio-codec-name")?.uppercased()
+        info[.channels] = read("audio-params/channel-count")
+        info[.dropped] = read("frame-drop-count")
+        info.measure(.fps, number("container-fps"), unit: "fps", digits: 2)
+        info.measure(.videoRate, number("video-bitrate"), scale: 0.000001, unit: "Mbps")
+        info.measure(.audioRate, number("audio-bitrate"), scale: 0.001, unit: "kbps", digits: 0)
+        info.measure(.sampleRate, number("audio-params/samplerate"), scale: 0.001, unit: "kHz")
+        info.measure(.buffer, number("demuxer-cache-duration"), unit: "秒")
+        info.measure(.sync, number("avsync"), scale: 1000, unit: "ms", digits: 0, signed: true)
+        info.measure(.transfer, number("cache-speed"), scale: 0.000008, unit: "Mbps")
+      }
+    }
+  }
+
+  /// 通过专用队列异步设置开关属性。
   func setFlagAsync(name: String, value: Bool) {
     guard isActive else { return }
     serialQueue.async { [weak self] in
@@ -1066,6 +1104,14 @@ final class MpvPlaybackEngine: PlaybackEngine {
   var audioTracks: [EngineTrack] { cachedAudioTracks }
   var subtitleTracks: [EngineTrack] { cachedSubtitleTracks }
 
+  /// 会话已替换时丢弃上一个串行队列返回的属性。
+  func samplePlaybackInfo() async -> PlaybackInformation {
+    guard let session = activeSession else { return .init() }
+    let info = await session.samplePlaybackInfo()
+    return session === activeSession && !Task.isCancelled ? info : .init()
+  }
+
+  /// 将当前引擎画面绑定到播放器容器。
   func attachVideoContainer(_ container: UIView) {
     attachedContainer = container
     if let hostView = activeSession?.hostView {

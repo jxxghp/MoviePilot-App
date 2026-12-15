@@ -134,3 +134,6 @@ export {
   HarmonyFormValueRow,
   HarmonyFormSearchBar
 } from './src/main/ets/components/HarmonyFormComponents';
+
+export { PLAYBACK_INFO_CHOICES, PlaybackInfoChoice, PlaybackInfoOptions, PlaybackInformation, PlaybackInfoRow } from './src/main/ets/store/PlaybackInformation';
+export { PlaybackInfoView } from './src/main/ets/components/PlaybackInfoView';

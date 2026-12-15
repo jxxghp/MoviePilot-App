@@ -11,6 +11,7 @@ struct PreparedPlaybackTarget: Sendable {
 
 /// 拦截 3xx 重定向的轻量会话代理：遇到 302 立即停止自动跟随，交由调用方校验同源边界后再决定是否剥离直连凭据。
 private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+  /// 预检和转码清理均不跟随重定向。
   func urlSession(
     _ session: URLSession,
     task: URLSessionTask,
@@ -228,6 +229,19 @@ actor PlaybackRouteResolver {
     return PreparedPlaybackTarget(route: route, url: authedDirect, headers: safeCrossOriginHeaders)
   }
 
+  /// 仅清理当前设备的指定转码，缺少会话或地址时不发送请求。
+  func stopEncoding(_ session: EmbyDirectSession, deviceID: String) async -> Bool {
+    guard let url = session.stopURL(deviceID: deviceID) else { return false }
+    var request = URLRequest(url: url)
+    request.httpMethod = "DELETE"
+    request.allHTTPHeaderFields = session.headers
+    guard let (_, response) = try? await preflightSession.data(for: request),
+      let status = (response as? HTTPURLResponse)?.statusCode
+    else { return false }
+    return (200..<300).contains(status) || status == 404
+  }
+
+  /// 收集并发探测结果。
   private func probeConcurrently(_ urls: [String]) async -> [RouteProbeOutcome] {
     let session = probeSession
     return await withTaskGroup(of: RouteProbeOutcome.self) { group in
@@ -263,7 +277,8 @@ actor PlaybackRouteResolver {
         return RouteProbeOutcome(url: rawURL, reachable: false, latencyMs: nil)
       }
       let elapsed = startedAt.duration(to: .now)
-      let ms = Int(elapsed.components.seconds * 1_000)
+      let ms =
+        Int(elapsed.components.seconds * 1_000)
         + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
       return RouteProbeOutcome(url: rawURL, reachable: true, latencyMs: max(1, ms))
     } catch {

@@ -38,6 +38,7 @@ assert.equal(compiledPermissions.diagnostics?.length ?? 0, 0, 'HarmonyPermission
 const permissionContract = {}
 vm.runInNewContext(compiledPermissions.outputText, { exports: permissionContract, JSON, Object, Array, String })
 
+/** 在隔离的会话与存储中运行真实仓库。 */
 function createRepoHarness(getHandler) {
   const storage = new Map()
   const AppStorage = {
@@ -417,9 +418,10 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
 
   // 7. DashboardPages.ets 隐藏下载器统计卡、跳过下载器速率请求并在模块定制弹窗隐藏下载器条目同时保留持久化配置
   assert.match(dashboardSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(dashboardSrc, /repo\.fetchDashboardStats\(this\.resourceSearchEnable\)/)
-  assert.match(dashboardSrc, /private isDashboardModuleVisible\(modId:\s*string\):\s*boolean\s*\{\s*return this\.resourceSearchEnable \|\| modId !== 'downloader';\s*\}/)
-  assert.match(dashboardSrc, /\} else if \(modId === 'downloader' && this\.resourceSearchEnable\)\s*\{/)
+  assert.match(dashboardSrc, /repo\.fetchDashboardStats\(false\)/)
+  assert.match(dashboardSrc, /this\.rateMonitor\.update\(this\.dashboardVisible && this\.appForeground, this\.resourceSearchEnable && this\.isSuperuser && enabled/)
+  assert.match(dashboardSrc, /private isDashboardModuleVisible\(modId:\s*string\):\s*boolean\s*\{\s*return modId !== 'downloader' \|\| \(this\.resourceSearchEnable && this\.isSuperuser\);\s*\}/)
+  assert.match(dashboardSrc, /\} else if \(modId === 'downloader' && this\.resourceSearchEnable && this\.isSuperuser\)\s*\{/)
   assert.match(dashboardSrc, /modulesSheetBuilder\(\)[\s\S]*?ForEach\(this\.visibleDashboardModules\(\)/)
   assert.match(dashboardSrc, /private moveVisibleModule\(modId:\s*string,\s*delta:\s*number\):\s*void/)
   assert.match(dashboardSrc, /private toggleModuleById\(modId:\s*string,\s*enabled:\s*boolean\):\s*void/)
@@ -462,3 +464,90 @@ test('MUSIC_ENABLE 默认开启，显式关闭后隔离音乐请求并保持影�
   repo.clearSession();
   assert.equal(MoviePilotRepository.isMusicEnabled(), true);
 });
+
+test('实时速率仅允许开启策略的管理员，独立拒绝错型、失败和负数', async () => {
+  let count = 0
+  let reply = { status: 200, body: '{"success":true,"data":{"download_speed":0,"upload_speed":42,"download_size":12}}' }
+  const { repo, storage, MoviePilotRepository } = createRepoHarness(async path => {
+    assert.equal(path.join('/'), 'dashboard/downloader')
+    ++count
+    return reply
+  })
+  assert.equal(await repo.fetchDownloaderSample(), null)
+  repo.isSuperuser = true
+  storage.set(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, false)
+  assert.equal(await repo.fetchDownloaderSample(), null)
+  assert.equal(count, 0)
+  storage.set(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true)
+  assert.deepEqual({ ...await repo.fetchDownloaderSample() }, { down: 0, up: 42, downloaded: 12, uploaded: undefined })
+  for (const value of [-1, null, false, '', '23', {}, []]) {
+    reply.body = JSON.stringify({ download_speed: value, upload_speed: 8 })
+    const sample = await repo.fetchDownloaderSample()
+    assert.equal(sample.down, undefined)
+    assert.equal(sample.up, 8)
+  }
+  reply.body = '{"success":false,"data":{"download_speed":1}}'
+  assert.equal(await repo.fetchDownloaderSample(), null)
+  reply = { status: 503, body: '{"download_speed":1}' }
+  assert.equal(await repo.fetchDownloaderSample(), null)
+})
+
+test('速率轮询前后台与多窗口切换、失败恢复、迟到回写及权限撤销', async () => {
+  const first = {}, second = {}, timers = new Map(), pending = []
+  const { repo, storage, MoviePilotRepository } = createRepoHarness(() => new Promise(resolve => pending.push(resolve)))
+  repo.isSuperuser = true
+  repo.setAgentApplicationForeground(first, true)
+  repo.setAgentApplicationForeground(second, true)
+  repo.setAgentApplicationForeground(first, false)
+  assert.equal(storage.get(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND), true)
+  repo.setAgentApplicationForeground(second, false)
+  assert.equal(storage.get(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND), false)
+  const exports = {}
+  const monitor = ts.transpileModule(read('harmony/features/dashboard/src/main/ets/DownloaderMonitor.ets'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+  })
+  assert.equal(monitor.diagnostics?.length, 0)
+  vm.runInNewContext(monitor.outputText, {
+    exports, require: () => ({ MoviePilotRepository }),
+    setTimeout(callback, delay) { assert.equal(delay, 5000); timers.set(1, callback); return 1 },
+    clearTimeout(id) { timers.delete(id) },
+  })
+  const controller = new exports.DownloaderMonitor()
+  let current
+  const publish = reading => { current = reading }
+  /** 不用真实时间，手动推进一次到期的采样。 */
+  function tick() { const callback = timers.get(1); timers.delete(1); callback() }
+  /** 完成当前指定的服务器读数，等待异步回写。 */
+  async function reply(data) {
+    pending.shift()({ status: 200, body: JSON.stringify(data) })
+    await new Promise(complete => setImmediate(complete))
+  }
+  controller.update(true, true, publish)
+  controller.update(true, true, publish)
+  assert.equal(pending.length, 1)
+  assert.equal(timers.size, 0)
+  await reply({ download_speed: 33, upload_speed: 44 })
+  assert.equal(current.downStatus, '')
+  tick()
+  await reply({ upload_speed: 0 })
+  assert.equal(current.down, 33)
+  assert.equal(current.downStatus, '更新失败')
+  assert.equal(current.up, 0)
+  assert.equal(current.upStatus, '')
+  controller.update(false, true, publish)
+  assert.equal(current.downStatus, '数据待更新')
+  assert.equal(timers.size, 0)
+  controller.update(true, true, publish)
+  await reply({ download_speed: 50, upload_speed: 20 })
+  assert.equal(current.downStatus, '')
+  tick()
+  repo.setAuthToken('next-test')
+  controller.update(true, true, publish)
+  await reply({ download_speed: 99 })
+  assert.equal(current.down, undefined)
+  assert.equal(timers.size, 0)
+  controller.update(true, false, publish)
+  await reply({ download_speed: 100 })
+  assert.equal(current.down, undefined)
+  assert.equal(timers.size, 0)
+})

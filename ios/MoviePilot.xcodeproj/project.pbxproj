@@ -125,6 +125,7 @@
 		E6DD4E6737E14609357A2EF0 /* PluginScanPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C07BCE032048FE2B909D2269 /* PluginScanPresentationTests.swift */; };
 		E99FD98553961B4C37924301 /* GeneratedTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75AA6BAD2AB90671F8FF5FD1 /* GeneratedTokens.swift */; };
 		E9C33B33D0CBC4956204F315 /* PlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBE1EA601497A25CA8C37673 /* PlaybackEngine.swift */; };
+		31B94ED31E6E4881AE7111F0 /* PlaybackInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31B94ED31E6E4881AE7111F1 /* PlaybackInfoView.swift */; };
 		EBD4F63E868782325F577479 /* NativeDiagnosticsToolsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7D48CE7A268E8BCABB4E802 /* NativeDiagnosticsToolsPage.swift */; };
 		ED7AB3AFEFD8AAECD1B05FBF /* MoviePilotPluginForms in Frameworks */ = {isa = PBXBuildFile; productRef = 5E248C82425CCA43BA25F73B /* MoviePilotPluginForms */; };
 		F944EE34CDE90324D357B2C9 /* NativeCommunityMedalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90415B5DDCA525A940F84A9 /* NativeCommunityMedalsView.swift */; };
@@ -302,6 +303,7 @@
 		E2CBAA3DC386BDCFF67D1137 /* NativeMediaDetailPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMediaDetailPage.swift; sourceTree = "<group>"; };
 		E93AFCC3E95380CC87531EFD /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		EBE1EA601497A25CA8C37673 /* PlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackEngine.swift; sourceTree = "<group>"; };
+		31B94ED31E6E4881AE7111F1 /* PlaybackInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackInfoView.swift; sourceTree = "<group>"; };
 		EC2314A232BDC0B2A04F11FC /* PluginHTMLFilePanelDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHTMLFilePanelDriver.swift; sourceTree = "<group>"; };
 		EDC7F876AC1F304D50E70B03 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		EEA3031D7DC4E14A074F6218 /* LegacyWebsiteStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LegacyWebsiteStorage.swift; sourceTree = "<group>"; };
@@ -580,6 +582,7 @@
 			children = (
 				BB1834F0D7F89687DE06AF91 /* ExternalPlayerLauncher.swift */,
 				EBE1EA601497A25CA8C37673 /* PlaybackEngine.swift */,
+				31B94ED31E6E4881AE7111F1 /* PlaybackInfoView.swift */,
 				C9227646C7A4D3E9ADF81E79 /* PlaybackEngineFactory.swift */,
 				0D56B0C53CDCB66E4AE2F12B /* Danmaku */,
 				44F52A42DF82FAC66134906D /* Engines */,
@@ -916,6 +919,7 @@
 				AABED68CFA2524E767AD4CE1 /* NotificationService.swift in Sources */,
 				0F2E336EB862CF10739E6811 /* PasskeyAuthenticator.swift in Sources */,
 				E9C33B33D0CBC4956204F315 /* PlaybackEngine.swift in Sources */,
+				31B94ED31E6E4881AE7111F0 /* PlaybackInfoView.swift in Sources */,
 				9A697B5E5AFFE2064EF6A510 /* PlaybackEngineFactory.swift in Sources */,
 				570ED0CADD7D194D0F7AE95E /* PlaybackProgressReporter.swift in Sources */,
 				C3500C0B9397F6B2A29004A1 /* PlaybackRouteResolver.swift in Sources */,

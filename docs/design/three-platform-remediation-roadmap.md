@@ -12,6 +12,12 @@
 
 **最高优先级是 Web 与三端的功能对齐和各端内部的布局一致性。** 先按[功能、表单与布局对照表](three-platform-parity.md)逐页补齐，首批 F01 从音乐默认订阅规则与单条订阅开始。每个功能同时核对入口、可选值、读写、结果和端内同类页面。R 编号保持可追溯，执行顺序以此处为准。
 
+### 2026-12-15 播放信息、画质与下载器读数
+
+- F11 随 [#227](https://github.com/jxxghp/MoviePilot-App/pull/227) 合入，[08858000 的四个 CI 作业](https://github.com/jxxghp/MoviePilot-App/actions/runs/49419346578) 通过，完整 iOS 界面测试按配置跳过。
+- F12 对齐 Android 播放信息、直连转码和下载器读数。详见[播放和速率回归](three-platform-parity.md#f12-播放和速率回归)。
+- 本地 Swift Testing 692 项、XCTest 34 项、Android 媒体及设置 199 项与应用编译、鸿蒙主机 1154 项与未签名 HAP 校验、工具 191 项、共享合同及同步检查通过。iOS 模拟器分组通过六条路径。仪表盘布局尺寸警告与测试结束时的 simctl 诊断报错保留至 R22 追踪，设备和真实服务待验。
+
 ### 2026-12-15 通知渠道和模板
 
 - F10 分类策略已随 [#226](https://github.com/jxxghp/MoviePilot-App/pull/226) 合入，[820897d7 的四项 CI](https://github.com/jxxghp/MoviePilot-App/actions/runs/49399210730) 通过。真实服务和设备待核对。

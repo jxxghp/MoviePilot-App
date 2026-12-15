@@ -3861,6 +3861,7 @@ struct NativePlaybackPreferencesPage: View {
     String(format: "%.2gx", defaultRate) == "1x" ? "1.0x" : String(format: "%.2gx", defaultRate)
   }
 
+  /// 显示当前值和菜单展开提示。
   private func menuOptionLabel(_ value: String) -> some View {
     HStack(spacing: 5) {
       Text(value)
@@ -4127,6 +4128,19 @@ struct NativePlaybackPreferencesPage: View {
                   .frame(minHeight: 54)
               }
             }
+          }
+
+          CinematicPanel(padding: 0) {
+            NavigationLink {
+              PlaybackInfoPreferencesPage()
+            } label: {
+              HStack {
+                Label("播放信息面板", systemImage: "info.circle")
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                  .foregroundStyle(.secondary)
+              }.padding(.horizontal, 16).frame(minHeight: 54).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("native-playback-info")
           }
 
           if policyStore.isMusicEnabled {

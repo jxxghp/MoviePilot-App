@@ -134,6 +134,58 @@ final class AVPlayerPlaybackEngine: NSObject, PlaybackEngine {
   var audioTracks: [EngineTrack] { cachedAudioTracks }
   var subtitleTracks: [EngineTrack] { cachedSubtitleTracks }
 
+  /// 优先读取当前启用的轨道，切换音轨或片源后丢弃旧采样。
+  func samplePlaybackInfo() async -> PlaybackInformation {
+    guard let item = currentItem else { return .init() }
+    var info = PlaybackInformation()
+    let size = item.presentationSize
+    info.setResolution(width: size.width, height: size.height)
+    let now = item.currentTime().seconds
+    for range in item.loadedTimeRanges.map(\.timeRangeValue)
+    where range.start.seconds <= now && range.end.seconds >= now {
+      info.measure(.buffer, range.end.seconds - now, unit: "秒")
+    }
+    if let event = item.accessLog()?.events.last {
+      if event.numberOfDroppedVideoFrames >= 0 {
+        info[.dropped] = String(event.numberOfDroppedVideoFrames)
+      }
+      info.measure(.transfer, event.observedBitrate, scale: 0.000001, unit: "Mbps")
+    }
+    for entry in item.tracks where entry.isEnabled {
+      guard let track = entry.assetTrack, [.audio, .video].contains(track.mediaType),
+        let format = try? await track.load(.formatDescriptions).first
+      else { continue }
+      let rate = try? await track.load(.estimatedDataRate)
+      let codec = PlaybackInformation.codec(CMFormatDescriptionGetMediaSubType(format))
+      if track.mediaType == .audio {
+        info[.audioCodec] = codec
+        info.measure(.audioRate, rate.map(Double.init), scale: 0.001, unit: "kbps", digits: 0)
+        if let description = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee {
+          info.measure(.sampleRate, description.mSampleRate, scale: 0.001, unit: "kHz")
+          if description.mChannelsPerFrame > 0 {
+            info[.channels] = String(description.mChannelsPerFrame)
+          }
+        }
+      } else {
+        info[.videoCodec] = codec
+        info.measure(.videoRate, rate.map(Double.init), scale: 0.000001, unit: "Mbps")
+        let fps = try? await track.load(.nominalFrameRate)
+        info.measure(.fps, fps.map(Double.init), unit: "fps", digits: 2)
+        info[.color] =
+          CMFormatDescriptionGetExtension(
+            format, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String
+        let transfer =
+          CMFormatDescriptionGetExtension(
+            format, extensionKey: kCMFormatDescriptionExtension_TransferFunction) as? String
+        if transfer?.contains("2084") == true { info[.hdr] = "PQ" }
+        if transfer?.contains("HLG") == true { info[.hdr] = "HLG" }
+      }
+      guard currentItem === item, entry.isEnabled, !Task.isCancelled else { return .init() }
+    }
+    return info
+  }
+
+  /// 将当前引擎画面绑定到播放器容器。
   func attachVideoContainer(_ container: UIView) {
     if hostView.superview !== container {
       hostView.removeFromSuperview()

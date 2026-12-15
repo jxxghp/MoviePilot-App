@@ -109,7 +109,8 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
       close()
       throw LoopbackAuthProxyError.listenerUnavailable
     }
-    guard let url = URL(string: Self.localURLString(port: port, token: sessionToken, target: target))
+    guard
+      let url = URL(string: Self.localURLString(port: port, token: sessionToken, target: target))
     else {
       close()
       throw LoopbackAuthProxyError.listenerUnavailable
@@ -137,10 +138,15 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
 
   // MARK: - 监听
 
+  /// 在串行队列上启动或重建 IPv4 回环监听器。
   private func startListener(onReady: (@Sendable () -> Void)?) {
     let parameters = NWParameters.tcp
     parameters.allowLocalEndpointReuse = true
-    parameters.acceptLocalOnly = true
+    // 模拟器无法为监听套接字注册本机策略，会在回环连接交给应用前将其重置。
+    // 两种环境均绑定 IPv4 环回地址，并在接收请求前校验对端。
+    #if !targetEnvironment(simulator)
+      parameters.acceptLocalOnly = true
+    #endif
     let port = NWEndpoint.Port(rawValue: boundPort) ?? .any
     parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: port)
     guard let created = try? NWListener(using: parameters) else {
@@ -178,8 +184,9 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
     created.start(queue: queue)
   }
 
+  /// 仅接收回环对端的连接，防止其他接口访问单会话媒体代理。
   private func accept(_ connection: NWConnection) {
-    guard !closed else {
+    guard !closed, case .hostPort(.ipv4(let peer), _) = connection.endpoint, peer.isLoopback else {
       connection.cancel()
       return
     }
@@ -207,7 +214,8 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
       var buffer = buffered
       if let data { buffer.append(data) }
       if let end = buffer.range(of: Data("\r\n\r\n".utf8)) {
-        self.handleRequestHead(exchange, head: buffer.subdata(in: buffer.startIndex..<end.lowerBound))
+        self.handleRequestHead(
+          exchange, head: buffer.subdata(in: buffer.startIndex..<end.lowerBound))
         return
       }
       if buffer.count > Self.maxRequestHeadBytes {
@@ -531,7 +539,8 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
   ) -> String {
     let ext = target.pathExtension.lowercased()
     let isPlainExtension =
-      !ext.isEmpty && ext.count <= 8 && ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+      !ext.isEmpty && ext.count <= 8
+      && ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
     let suffix = isPlainExtension ? ".\(ext)" : ""
     return "http://127.0.0.1:\(port)/\(token)/\(name)\(suffix)"
   }

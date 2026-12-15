@@ -107,6 +107,7 @@ export {
   MpSeasonInfo,
   MpMediaDetailBundle,
   MpDashboardStats,
+  MpDownloaderSample,
   MpSystemUpdateStatus,
   MpSystemUpdateItem,
   MpCommunityMedal,
