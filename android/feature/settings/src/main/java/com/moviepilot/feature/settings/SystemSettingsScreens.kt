@@ -80,6 +80,7 @@ import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.ExpressiveHeaderActionButton
 import com.moviepilot.designsystem.ExpressiveTintedScaffold
+import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.LocalSnackbarHostState
@@ -94,6 +95,7 @@ import com.moviepilot.designsystem.NativeFormMultilineRow
 import com.moviepilot.designsystem.NativeFormToggleRow
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.feature.subscribe.SubscribeEditorSheet
+import com.moviepilot.pluginhost.runtime.AndroidAgentPetManager
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.PlaybackPreferencesStore
@@ -486,6 +488,9 @@ private fun UserGroupSection(
     }
 }
 
+/** 收口到「智能助手」设置页的服务端配置分组。 */
+private val ASSISTANT_SYSTEM_GROUPS = setOf("智能助手", "模型与音频")
+
 /** 高级设置中需要多行输入区的长文本参数键，其余单行参数统一右对齐放置在行尾。 */
 private val SYSTEM_MULTILINE_FIELD_KEYS = setOf(
     "DOH_RESOLVERS",
@@ -496,91 +501,181 @@ private val SYSTEM_MULTILINE_FIELD_KEYS = setOf(
     "PLUGIN_LOCAL_REPO_PATHS",
 )
 
-/** 高级配置按所属实例隔离，切换账号或离开页面立即丢弃含私密字段的草稿。 */
+/** 高级配置按所属实例隔离，切换账号或离开页面立即丢弃含私密字段的草稿；智能助手与模型音频配置统一收口于「智能助手」设置页。 */
 @Composable
 fun SystemSettingsScreen(repository: MoviePilotRepository, onBack: () -> Unit) {
+    SystemEnvSettingsScaffold(
+        repository = repository,
+        title = "高级系统设置",
+        isAdmin = true,
+        assistantOnly = false,
+        canShowFloatingAssistant = false,
+        onBack = onBack,
+    )
+}
+
+/** 原生智能助手设置页：整合客户端悬浮智能助手开关与服务端智能助手、模型及音频参数。 */
+@Composable
+fun AssistantSettingsScreen(
+    repository: MoviePilotRepository,
+    isAdmin: Boolean,
+    canShowFloatingAssistant: Boolean,
+    onBack: () -> Unit,
+) {
+    SystemEnvSettingsScaffold(
+        repository = repository,
+        title = "智能助手",
+        isAdmin = isAdmin,
+        assistantOnly = true,
+        canShowFloatingAssistant = canShowFloatingAssistant,
+        onBack = onBack,
+    )
+}
+
+/** 共享系统环境变量设置脚手架，按作用域分别承载高级系统设置与智能助手设置。 */
+@Composable
+private fun SystemEnvSettingsScaffold(
+    repository: MoviePilotRepository,
+    title: String,
+    isAdmin: Boolean,
+    assistantOnly: Boolean,
+    canShowFloatingAssistant: Boolean,
+    onBack: () -> Unit,
+) {
     val owner by repository.globalSearchSession.collectAsState()
     val search by repository.resourceSearchEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
+    val appearance = LocalAppearanceStore.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottom = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
-    var policy by remember(owner) { mutableStateOf<SystemPolicy?>(null) }
-    var draft by remember(owner) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var notice by remember(owner) { mutableStateOf("") }
-    var saving by remember(owner) { mutableStateOf(false) }
-    var loading by remember(owner) { mutableStateOf(true) }
-    var attempt by remember(owner) { mutableStateOf(0) }
-    LaunchedEffect(owner, attempt) {
+    var policy by remember(owner, assistantOnly) { mutableStateOf<SystemPolicy?>(null) }
+    var draft by remember(owner, assistantOnly) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var notice by remember(owner, assistantOnly) { mutableStateOf("") }
+    var saving by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var loading by remember(owner, assistantOnly) { mutableStateOf(isAdmin) }
+    var attempt by remember(owner, assistantOnly) { mutableStateOf(0) }
+    LaunchedEffect(owner, attempt, isAdmin, assistantOnly) {
+        if (!isAdmin) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         notice = ""
         repository.readSystemPolicy(owner).fold(
             onSuccess = { policy = it; draft = it.initial },
-            onFailure = { notice = "无法读取高级设置，请重试" },
+            onFailure = { notice = if (assistantOnly) "无法读取智能助手设置，请重试" else "无法读取高级设置，请重试" },
         )
         loading = false
     }
     val snapshot = policy
-    val visible = snapshot?.fields.orEmpty().filter { it.visible(draft, search) }
-    val changed = snapshot != null && visible.any { draft[it.key] != snapshot.initial[it.key] }
+    val visible = snapshot?.fields.orEmpty().filter { field ->
+        val matchesScope = if (assistantOnly) {
+            field.group in ASSISTANT_SYSTEM_GROUPS
+        } else {
+            field.group !in ASSISTANT_SYSTEM_GROUPS
+        }
+        matchesScope && field.visible(draft, search)
+    }
+    val changed = isAdmin && snapshot != null && visible.any { draft[it.key] != snapshot.initial[it.key] }
     ExpressiveTintedScaffold(
-        title = "高级系统设置",
-        subtitle = listOfNotNull(draft["VERSION"], draft["DB_TYPE"], draft["TZ"]).joinToString(" · "),
+        title = title,
         onBack = onBack,
         actions = {
-            Surface(onClick = {
-                if (snapshot != null && changed && !saving) {
-                    saving = true
-                    scope.launch {
-                        try {
-                            repository.saveSystemPolicy(snapshot, draft).fold(
-                                onSuccess = { policy = it; draft = it.initial; notice = "系统设置已保存" },
-                                onFailure = { notice = "未能保存全部设置，请检查输入和服务端变化后重试" },
-                            )
-                        } finally { saving = false }
+            if (isAdmin) {
+                Surface(onClick = {
+                    if (snapshot != null && changed && !saving) {
+                        saving = true
+                        scope.launch {
+                            try {
+                                repository.saveSystemPolicy(snapshot, draft).fold(
+                                    onSuccess = {
+                                        policy = it
+                                        draft = it.initial
+                                        notice = if (assistantOnly) "智能助手设置已保存" else "系统设置已保存"
+                                        if (assistantOnly) {
+                                            AndroidAgentPetManager.refresh(repository)
+                                        }
+                                    },
+                                    onFailure = { notice = "未能保存全部设置，请检查输入和服务端变化后重试" },
+                                )
+                            } finally { saving = false }
+                        }
                     }
+                }, enabled = changed && !saving, shape = CircleShape, color = colors.accent, contentColor = colors.primaryButtonFg) {
+                    Text(if (saving) "保存中" else "保存", modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
                 }
-            }, enabled = changed && !saving, shape = CircleShape, color = colors.accent, contentColor = colors.primaryButtonFg) {
-                Text(if (saving) "保存中" else "保存", modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
             }
         },
     ) {
         Column(Modifier.fillMaxSize()) {
             if (notice.isNotEmpty()) Text(notice, color = colors.textPrimary, modifier = Modifier.padding(horizontal = margin))
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            else if (snapshot == null) TextButton(onClick = { attempt++ }) { Text("重试") }
-            else LazyColumn(
+            if (isAdmin && loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            LazyColumn(
                 contentPadding = PaddingValues(start = margin, end = margin, top = 10.dp, bottom = bottom + 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                visible.groupBy { it.group }.forEach { (name, fields) ->
-                    item(key = name) {
-                        NativeFormSection(title = name) {
-                            fields.forEachIndexed { index, field ->
-                                androidx.compose.runtime.key(field.key) {
-                                    if (index > 0) NativeFormDivider()
-                                    val value = draft.getValue(field.key)
-                                    val edit: (String) -> Unit = { draft = draft + (field.key to it); notice = "" }
-                                    when {
-                                        field.kind == "toggle" -> NativeFormToggleRow(field.title, value == "true",
-                                            { edit(it.toString()) }, enabled = !saving)
-                                        field.options.isNotEmpty() -> SubscriptionChoice(field.title, value, field.options,
-                                            !saving, onChoose = edit)
-                                        field.kind == "list" || field.key in SYSTEM_MULTILINE_FIELD_KEYS ->
-                                            NativeFormMultilineRow(field.title, value, edit, placeholder = "未设置", enabled = !saving)
-                                        else -> NativeFormInputRow(
-                                            field.title,
-                                            value,
-                                            edit,
-                                            placeholder = "未设置",
-                                            enabled = !saving,
-                                            isPassword = field.kind == "secret",
-                                            keyboardOptions = when (field.kind) {
-                                                "integer" -> KeyboardOptions(keyboardType = KeyboardType.Number)
-                                                "decimal" -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                                                else -> KeyboardOptions.Default
-                                            },
-                                        )
+                if (assistantOnly && canShowFloatingAssistant) {
+                    item(key = "assistant-floating-entry") {
+                        NativeFormSection(title = "悬浮入口") {
+                            NativeFormToggleRow(
+                                label = "悬浮智能助手",
+                                checked = appearance.showAgentMascot,
+                                onCheckedChange = { enabled ->
+                                    if (AndroidAgentPetManager.canShowFloatingAssistant) {
+                                        appearance.updateShowAgentMascot(enabled)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                } else if (assistantOnly && !isAdmin) {
+                    item(key = "assistant-floating-unavailable") {
+                        NativeFormSection {
+                            Text(
+                                "服务端当前未开启悬浮智能助手入口。",
+                                color = colors.textSecondary,
+                                fontSize = 13.5.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            )
+                        }
+                    }
+                }
+                if (isAdmin && !loading && snapshot == null) {
+                    item(key = "system-settings-retry") {
+                        TextButton(onClick = { attempt++ }) { Text("重试") }
+                    }
+                }
+                if (isAdmin && snapshot != null) {
+                    visible.groupBy { it.group }.forEach { (name, fields) ->
+                        item(key = name) {
+                            NativeFormSection(title = name) {
+                                fields.forEachIndexed { index, field ->
+                                    androidx.compose.runtime.key(field.key) {
+                                        if (index > 0) NativeFormDivider()
+                                        val value = draft.getValue(field.key)
+                                        val edit: (String) -> Unit = { draft = draft + (field.key to it); notice = "" }
+                                        when {
+                                            field.kind == "toggle" -> NativeFormToggleRow(field.title, value == "true",
+                                                { edit(it.toString()) }, enabled = !saving)
+                                            field.options.isNotEmpty() -> SubscriptionChoice(field.title, value, field.options,
+                                                !saving, onChoose = edit)
+                                            field.kind == "list" || field.key in SYSTEM_MULTILINE_FIELD_KEYS ->
+                                                NativeFormMultilineRow(field.title, value, edit, placeholder = "未设置", enabled = !saving)
+                                            else -> NativeFormInputRow(
+                                                field.title,
+                                                value,
+                                                edit,
+                                                placeholder = "未设置",
+                                                enabled = !saving,
+                                                isPassword = field.kind == "secret",
+                                                keyboardOptions = when (field.kind) {
+                                                    "integer" -> KeyboardOptions(keyboardType = KeyboardType.Number)
+                                                    "decimal" -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                                                    else -> KeyboardOptions.Default
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }

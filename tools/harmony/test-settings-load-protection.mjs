@@ -82,14 +82,19 @@ const pageMethods = ['userEditorOriginal', 'userEditorOriginalSettings', 'userEd
   'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'openDirectoryOptions', 'closeDirectoryOptions', 'editOption', 'optionsChanged',
   'directoryTemplates', 'directorySources', 'saveDirectoryOptions', 'loadScrapingSettings', 'closeScrapingSheet', 'scrapingRows', 'scrapingGroups',
   'setScrapingValue', 'scrapingChanged', 'saveScrapingSettings',
-  'openSystemEnvSheet', 'setSystemValue', 'systemRows', 'systemGroups', 'systemChanged', 'closeSystemEnvSheet', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
+  'openSystemEnvSheet', 'openAssistantSettingsSheet', 'openScopedSystemEnvSheet', 'isSystemGroupInScope',
+  'setSystemValue', 'systemRows', 'systemGroups', 'systemChanged', 'closeSystemEnvSheet', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
   'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
 const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).join('\n')} }`)
 
 /** 初始化各分区状态；网络、表单和错误处理均执行生产方法。 */
 function page(repo) {
   const exports = {}
-  vm.runInNewContext(compiledPage, { exports, ...userOptions, ...systemTypes, MoviePilotRepository: { shared: () => repo, allowsMediaSource: () => true } })
+  vm.runInNewContext(compiledPage, {
+    exports, ...userOptions, ...systemTypes,
+    MoviePilotRepository: { shared: () => repo, allowsMediaSource: () => true },
+    HarmonyAgentPetManager: { shared: () => ({ refresh: async () => {} }) },
+  })
   return Object.assign(new exports.Page(), {
     userEditorRevision: 0, userName: "admin", musicEnabled: true, resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
     mediaSourcesLoadSeq: 0, savingMediaSources: false, loadingMediaSources: false, mediaSourcesLoaded: false,
@@ -475,6 +480,46 @@ test('高级设置未知不可写，成功快照仅保存修改字段，不把�
     repo.get = async () => response(data)
     await assert.rejects(() => repo.fetchSystemEnv())
   }
+})
+
+test('智能助手设置独立读写模型组，非管理员仅在允许悬浮入口时打开', async () => {
+  const { repo, writes, env } = repository()
+  Object.assign(env, { AI_AGENT_ENABLE: true, LLM_MODEL: 'synthetic' })
+  const send = repo.postJson
+  repo.postJson = async (segments, body) => {
+    Object.assign(env, JSON.parse(body))
+    return send(segments, body)
+  }
+  const view = page(repo)
+  await view.openSystemEnvSheet()
+  assert.equal(view.systemRows('智能助手').length, 0)
+  assert.equal(view.systemRows('模型与音频').length, 0)
+  view.setSystemValue('LLM_MODEL', 'outside-scope')
+  assert.equal(view.sysDraft.LLM_MODEL, 'synthetic')
+  view.closeSystemEnvSheet()
+
+  await view.openAssistantSettingsSheet()
+  assert.deepEqual(Array.from(view.systemGroups()), ['智能助手', '模型与音频'])
+  view.setSystemValue('LLM_MODEL', 'updated-model')
+  view.setSystemValue('DEBUG', 'true')
+  await view.saveSystemEnvSettings()
+  assert.deepEqual(writes, [{ key: 'env', value: { LLM_MODEL: 'updated-model' } }])
+
+  repo.isSuperuser = false
+  let reads = 0
+  const get = repo.get
+  repo.get = async segments => {
+    reads++
+    return get(segments)
+  }
+  await view.openAssistantSettingsSheet()
+  assert.equal(view.showSystemEnvSheet, false)
+  view.agentFloatingAvailable = true
+  await view.openAssistantSettingsSheet()
+  assert.equal(view.showSystemEnvSheet, true)
+  assert.equal(view.sysEnvLoaded, false)
+  assert.equal(view.sysPolicy, null)
+  assert.equal(reads, 0)
 })
 
 test('默认规则读取失败不创建编辑器；成功规则的未知字段保存时保留', async () => {

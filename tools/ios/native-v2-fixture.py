@@ -122,6 +122,8 @@ def system_environment():
         "TORRENT_TAG": "MOVIEPILOT",
         "MEDIASERVER_SYNC_INTERVAL": 6,
         "GLOBAL_IMAGE_CACHE": True,
+        "AI_AGENT_ENABLE": True,
+        "LLM_MODEL": "synthetic-assistant-model",
         "DEBUG": False,
         "LOG_LEVEL": "INFO",
         "TZ": "Asia/Shanghai",
