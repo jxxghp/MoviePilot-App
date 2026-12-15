@@ -146,6 +146,67 @@ test('订阅规则只接受明确成功封套，成功读取才允许保持已�
   }
 })
 
+/** 用共享序列驱动当前设置面板与仓库，记录服务端实际收到的字段。 */
+test('共享设置合同覆盖未知读取与部分保存后只重试失败字段', async () => {
+  const file = path.join(root, 'shared/fixtures/contracts/settings-outcomes.json')
+  const fixture = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(fixture.contractVersion, 1)
+  const explicitNull = fixture.cases.find(item => item.id === 'settings-explicit-null')
+  assert.equal(explicitNull.valid, true)
+  const unconfigured = repository().repo
+  unconfigured.get = async () => response(explicitNull.instance)
+  assert.equal(await unconfigured.fetchSystemSettingString('SubscribeSearchStrategy', 'smart'), 'smart')
+  for (const sequence of fixture.sequences) {
+    const { repo, values, env } = repository()
+    const view = page(repo)
+    const writes = []
+    let batch = {}
+    let outcomes = {}
+    const get = repo.get
+    values.SubscribeSearchStrategy = sequence.initial.baseline?.SubscribeSearchStrategy ?? explicitNull.instance.value
+    if (sequence.initial.baseline) env.SUBSCRIBE_MODE = sequence.initial.baseline.SUBSCRIBE_MODE
+    repo.postJson = async (segments, body) => {
+      const payload = JSON.parse(body)
+      const [key, value] = segments[1] === 'env' ? Object.entries(payload)[0] : [segments[2], payload]
+      assert.equal(typeof outcomes[key], 'boolean')
+      batch[key] = value
+      if (outcomes[key]) {
+        if (segments[1] === 'env') env[key] = value
+        else values[key] = value
+      }
+      return outcomes[key] ? response(null) : { status: 200, body: '{"success":false}' }
+    }
+    if (sequence.initial.loaded) await view.openSubscribeSearchSettings()
+    for (const action of sequence.actions) {
+      if (action.kind === 'readFailure') {
+        repo.get = async segments => {
+          if (segments.at(-1) === 'SubscribeSearchStrategy') throw new Error(action.value.message)
+          return get(segments)
+        }
+        await view.openSubscribeSearchSettings()
+        assert.equal(view.subRulesLoaded, false)
+      } else if (action.kind === 'edit') {
+        if (action.key === 'SubscribeSearchStrategy') view.searchStrategy = action.value
+        else {
+          assert.equal(action.key, 'SUBSCRIBE_MODE')
+          view.subscribeMode = action.value
+        }
+      } else {
+        assert.equal(action.kind, 'save')
+        batch = {}
+        outcomes = action.outcomes ?? {}
+        await view.saveSubscribeSearchSettings()
+        if (Object.keys(batch).length) writes.push(batch)
+      }
+    }
+    assert.deepEqual(writes, sequence.expected.writes, sequence.id)
+    if ('loaded' in sequence.expected) assert.equal(view.subRulesLoaded, sequence.expected.loaded)
+    for (const [key, value] of Object.entries(sequence.expected.baseline ?? {})) {
+      assert.equal(JSON.parse(view.subscribeBaseline[key]), value)
+    }
+  }
+})
+
 test('订阅搜索任一可写字段读取失败均零写入，规则成功不能掩盖站点/标量错误', async () => {
   for (const key of ['RssSites', 'IndexerSites', 'SEARCH_SOURCE', 'SubscribeSearchStrategy', 'env', 'SubscribeFilterRuleGroups']) {
     for (const failure of [...failures, 'timeout']) {

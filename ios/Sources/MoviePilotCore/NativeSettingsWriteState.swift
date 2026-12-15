@@ -47,4 +47,20 @@ public struct NativeSettingsWriteState: Equatable, Sendable {
     guard baseline?[key] != nil else { return }
     baseline?[key] = value
   }
+
+  /// 顺序提交已读且改动的字段，每项收到成功回执后立即确认。
+  @MainActor
+  public func save(
+    draft: [String: JSONValue], fields: [String],
+    submit: (String, JSONValue) async throws -> Void,
+    confirm: (String, JSONValue) -> Void
+  ) async throws {
+    let changes = pendingChanges(in: draft)
+    for field in fields {
+      guard let value = changes[field] else { continue }
+      try Task.checkCancellation()
+      try await submit(field, value)
+      confirm(field, value)
+    }
+  }
 }

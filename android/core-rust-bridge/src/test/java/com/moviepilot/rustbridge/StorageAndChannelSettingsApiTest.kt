@@ -5,6 +5,8 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -404,6 +406,93 @@ class StorageAndChannelSettingsApiTest {
         }
     }
 
+    /** 用共享序列驱动真实订阅设置读取、保存和回执消费。 */
+    @Test
+    fun subscriptionSettingsFollowSharedOutcomes() = runBlocking {
+        val fixtureText = checkNotNull(javaClass.classLoader?.getResourceAsStream("contracts/settings-outcomes.json"))
+            .bufferedReader().use { it.readText() }
+        val fixture = Json.parseToJsonElement(fixtureText).jsonObject
+        assertEquals(1, fixture.getValue("contractVersion").jsonPrimitive.int)
+        val explicitNull = fixture.getValue("cases").jsonArray.map { it.jsonObject }
+            .first { it.getValue("id").jsonPrimitive.content == "settings-explicit-null" }
+        val nullValue = explicitNull.getValue("instance").jsonObject.getValue("value")
+        val strategyKey = "SubscribeSearchStrategy"
+        val modeKey = "SUBSCRIBE_MODE"
+        for (entry in fixture.getValue("sequences").jsonArray) {
+            val sequence = entry.jsonObject
+            val initial = sequence.getValue("initial").jsonObject
+            val baseline = initial["baseline"]?.takeUnless { it == JsonNull }?.jsonObject.orEmpty()
+            val expected = sequence.getValue("expected").jsonObject
+            val writes = mutableListOf<JsonObject>()
+            val batch = ConcurrentHashMap<String, JsonElement>()
+            var failRead = false
+            var outcomes = emptyMap<String, JsonElement>()
+            LocalMockApi { request ->
+                val endpoint = request.requestUrl!!.encodedPath
+                val field = endpoint.substringAfterLast('/')
+                when (request.method) {
+                    "GET" -> when {
+                        field == strategyKey && failRead -> MockResponse().setResponseCode(503)
+                        field == strategyKey -> okJson("""{"success":true,"data":{"value":${baseline[field] ?: nullValue}}}""")
+                        field == "env" -> okJson("""{"success":true,"data":{"SUBSCRIBE_MODE":${baseline[modeKey] ?: JsonNull}}}""")
+                        endpoint.endsWith("/rule/groups") -> okJson("""{"rule_groups":[]}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                    "POST" -> {
+                        val body = Json.parseToJsonElement(request.body.readUtf8())
+                        val patch = if (field == "env") body.jsonObject else JsonObject(mapOf(field to body))
+                        batch.putAll(patch)
+                        val accepted = patch.keys.all { outcomes[it] == JsonPrimitive(true) }
+                        okJson("""{"success":$accepted,"data":null}""")
+                    }
+                    else -> MockResponse().setResponseCode(405)
+                }
+            }.use { api ->
+                val repo = api.loggedInRepo()
+                var draft = if (initial.getValue("loaded").jsonPrimitive.boolean) {
+                    repo.fetchSubscribeSearchSettings()
+                } else {
+                    assertEquals("smart", repo.fetchSubscribeSearchSettings().strategy)
+                    SubscribeSearchSettingsDto()
+                }
+                for (step in sequence.getValue("actions").jsonArray) {
+                    val action = step.jsonObject
+                    when (action.getValue("kind").jsonPrimitive.content) {
+                        "readFailure" -> {
+                            failRead = true
+                            draft = repo.fetchSubscribeSearchSettings()
+                            assertFalse(draft.loadedValues.containsKey(strategyKey))
+                        }
+                        "edit" -> {
+                            val key = action.getValue("key").jsonPrimitive.content
+                            val value = action.getValue("value").jsonPrimitive.content
+                            draft = when (key) {
+                                strategyKey -> draft.copy(strategy = value)
+                                modeKey -> draft.copy(policy = draft.policy.copy(mode = value))
+                                else -> error("Unknown setting ${key}")
+                            }
+                        }
+                        "save" -> {
+                            outcomes = action["outcomes"]?.jsonObject.orEmpty()
+                            batch.clear()
+                            val saved = repo.saveSubscribeSearchSettings(draft)
+                            draft = saved.settings
+                            assertEquals(outcomes.filterValues { it == JsonPrimitive(false) }.keys, saved.failedKeys)
+                            if (batch.isNotEmpty()) writes += JsonObject(batch.toMap())
+                        }
+                        else -> error("Unknown settings action")
+                    }
+                }
+                assertEquals(expected.getValue("writes").jsonArray, writes)
+                expected["loaded"]?.let { assertEquals(it.jsonPrimitive.boolean, strategyKey in draft.loadedValues) }
+                expected["baseline"]?.jsonObject?.forEach { (key, value) ->
+                    assertEquals(value, Json.parseToJsonElement(draft.loadedValues.getValue(key)))
+                }
+            }
+        }
+    }
+
+    /** 构造符合后端内容类型的成功 HTTP 响应。 */
     private fun okJson(body: String): MockResponse =
         MockResponse().setResponseCode(200).addHeader("Content-Type", "application/json").setBody(body)
 

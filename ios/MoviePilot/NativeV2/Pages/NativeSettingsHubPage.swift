@@ -2343,25 +2343,26 @@ struct NativeSubscribeSearchSettingsPage: View {
   private func saveAll() async {
     guard !isSaving, !isLoading, hasChanges else { return }
     let changes = pendingChanges
+    let environment = policy.values
+    let fields = [
+      "RssSites", "IndexerSites", "MusicIndexerSites", "MusicRssSites",
+      "SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups",
+      "SearchFilterRuleGroups", "SubscribeSearchStrategy",
+    ] + environment.keys.sorted()
+    let state = writeState
     isSaving = true
     defer { isSaving = false }
     var savedCount = 0
     do {
-      for key in [
-        "RssSites", "IndexerSites", "MusicIndexerSites", "MusicRssSites",
-        "SubscribeFilterRuleGroups",
-        "BestVersionFilterRuleGroups",
-        "SearchFilterRuleGroups", "SubscribeSearchStrategy",
-      ] + policy.values.keys.sorted() {
-        guard let value = changes[key] else { continue }
-        try Task.checkCancellation()
-        if policy.values[key] != nil {
+      try await state.save(draft: changes, fields: fields) { key, value in
+        if environment[key] != nil {
           let body = try JSONEncoder().encode([key: value])
           let endpoint = try APIEndpoint(path: ["system", "env"], method: .post, body: body)
           try await session.perform(endpoint, requiring: .init(category: .admin))
         } else {
           try await postSetting(key, value: value)
         }
+      } confirm: { key, value in
         writeState.confirmSaved(key: key, value: value)
         savedCount += 1
       }

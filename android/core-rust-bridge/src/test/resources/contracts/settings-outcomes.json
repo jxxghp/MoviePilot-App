@@ -159,8 +159,8 @@
         },
         {
           "kind": "edit",
-          "key": "SEARCH_SOURCE",
-          "value": "douban"
+          "key": "SubscribeSearchStrategy",
+          "value": "full"
         },
         {
           "kind": "save"
@@ -182,15 +182,15 @@
       "initial": {
         "loaded": true,
         "baseline": {
-          "SEARCH_SOURCE": "tmdb",
+          "SubscribeSearchStrategy": "smart",
           "SUBSCRIBE_MODE": "rss"
         }
       },
       "actions": [
         {
           "kind": "edit",
-          "key": "SEARCH_SOURCE",
-          "value": "douban"
+          "key": "SubscribeSearchStrategy",
+          "value": "full"
         },
         {
           "kind": "edit",
@@ -200,7 +200,7 @@
         {
           "kind": "save",
           "outcomes": {
-            "SEARCH_SOURCE": true,
+            "SubscribeSearchStrategy": true,
             "SUBSCRIBE_MODE": false
           }
         },
@@ -214,7 +214,7 @@
       "expected": {
         "writes": [
           {
-            "SEARCH_SOURCE": "douban",
+            "SubscribeSearchStrategy": "full",
             "SUBSCRIBE_MODE": "spider"
           },
           {
@@ -222,7 +222,7 @@
           }
         ],
         "baseline": {
-          "SEARCH_SOURCE": "douban",
+          "SubscribeSearchStrategy": "full",
           "SUBSCRIBE_MODE": "spider"
         }
       },
