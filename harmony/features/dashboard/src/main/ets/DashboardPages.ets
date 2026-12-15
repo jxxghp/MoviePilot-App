@@ -157,7 +157,7 @@ export struct HarmonyDashboardPage {
   @Prop userAvatar: string = '';
   @Prop @Watch('syncRates') isSuperuser: boolean = true;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND) @Watch('syncRates') appForeground: boolean = false;
-  @StorageProp(MoviePilotRepository.KEY_DASHBOARD_SESSION) @Watch('syncRates') loginGeneration: number = -1;
+  @StorageProp(MoviePilotRepository.KEY_DASHBOARD_SESSION) @Watch('onLoginGenerationChanged') loginGeneration: number = -1;
   @State private rates: DownloaderReadings = new DownloaderReadings();
   private rateMonitor: DownloaderMonitor = new DownloaderMonitor();
   private dashboardVisible: boolean = false;
@@ -179,6 +179,13 @@ export struct HarmonyDashboardPage {
   @State private loading: boolean = true;
   @State private hasLoadedOnce: boolean = false;
   @State private loadingMessages: boolean = false;
+  @State private loadingMoreMessages: boolean = false;
+  @State private messagesHaveMore: boolean = false;
+  @State private failedMessagePage: number = 0;
+  @State private messageTabIndex: number = 0;
+  private messageNextPage: number = 2;
+  private messageGeneration: number = 0;
+  private static readonly MESSAGE_PAGE_SIZE: number = 20;
   @State private showMessagesSheet: boolean = false;
   @State private showModulesSheet: boolean = false;
   @State private showMedalSheet: boolean = false;
@@ -208,6 +215,7 @@ export struct HarmonyDashboardPage {
   /** 页面销毁时停止轮询并撤销在途回写。 */
   aboutToDisappear(): void {
     this.dashboardVisible = false;
+    this.messageGeneration += 1;
     this.syncRates();
   }
 
@@ -228,6 +236,25 @@ export struct HarmonyDashboardPage {
 
   /** 策略改变时立即开始或停止独立请求。 */
   private onResourceSearchPolicyChanged(): void {
+    if (!this.resourceSearchEnable && this.messageTabIndex >= this.messageTabs().length) {
+      this.messageTabIndex = 0;
+    }
+    this.syncRates();
+  }
+
+  /** 换实例或重新登录时释放消息、草稿与在途请求的界面归属。 */
+  private onLoginGenerationChanged(): void {
+    this.messageGeneration += 1;
+    this.showMessagesSheet = false;
+    this.messages = [];
+    this.loadingMessages = false;
+    this.loadingMoreMessages = false;
+    this.messagesHaveMore = false;
+    this.failedMessagePage = 0;
+    this.messageTabIndex = 0;
+    this.replyText = '';
+    this.sendingReply = false;
+    this.msgFeedback = '';
     this.syncRates();
   }
 
@@ -245,10 +272,64 @@ export struct HarmonyDashboardPage {
   private presentMessagesFromSystemIntent(): void {
     this.showModulesSheet = false;
     this.showMedalSheet = false;
+    this.messageTabIndex = 0;
+    this.openMessagesSheet();
+  }
+
+  /** 打开原生消息中心并独立刷新时间线。 */
+  private openMessagesSheet(): void {
     this.showMessagesSheet = true;
-    MoviePilotRepository.shared().fetchMessages().then((list: MpMessageItem[]) => {
-      this.messages = list;
-    }).catch(() => {});
+    this.loadMessages(true);
+  }
+
+  /** 站点分类随全局资源搜索策略显隐。 */
+  private messageTabs(): string[] {
+    return this.resourceSearchEnable ? ['全部', '订阅', '整理', '下载', '站点'] : ['全部', '订阅', '整理', '下载'];
+  }
+
+  /** 分类切换在已读取的时间线上即时生效。 */
+  private filteredMessages(): MpMessageItem[] {
+    const category = this.messageTabs()[this.messageTabIndex];
+    return !category || category === '全部' ? this.messages :
+      this.messages.filter((message: MpMessageItem): boolean => message.category.includes(category));
+  }
+
+  /** 后端页长决定后续游标，分类和去重只影响展示。 */
+  private async loadMessages(first: boolean): Promise<void> {
+    if (!this.showMessagesSheet) { return; }
+    const page = first ? 1 : this.messageNextPage;
+    if (first) {
+      this.messageGeneration += 1;
+      this.loadingMessages = true;
+      this.loadingMoreMessages = false;
+    } else {
+      if (this.loadingMessages || this.loadingMoreMessages || !this.messagesHaveMore || this.failedMessagePage === 1) {
+        return;
+      }
+      this.loadingMoreMessages = true;
+    }
+    this.failedMessagePage = 0;
+    const generation = this.messageGeneration;
+    const owner = this.loginGeneration;
+    const received = await MoviePilotRepository.shared().fetchMessages(page, HarmonyDashboardPage.MESSAGE_PAGE_SIZE);
+    if (generation !== this.messageGeneration || owner !== this.loginGeneration || !this.showMessagesSheet) { return; }
+    this.loadingMessages = false;
+    this.loadingMoreMessages = false;
+    if (received === null) {
+      this.failedMessagePage = page;
+      return;
+    }
+    const rows: MpMessageItem[] = first ? [] : this.messages.slice();
+    const seen = new Set<string>(rows.map((row: MpMessageItem): string => row.id));
+    for (const message of received) {
+      if (!seen.has(message.id)) {
+        rows.push(message);
+        seen.add(message.id);
+      }
+    }
+    this.messages = rows;
+    this.messageNextPage = page + 1;
+    this.messagesHaveMore = received.length >= HarmonyDashboardPage.MESSAGE_PAGE_SIZE;
   }
 
   /** 当启动水合或外部同步更新「我的」模块配置时，及时刷新本地模块列表。 */
@@ -315,43 +396,39 @@ export struct HarmonyDashboardPage {
   /** 汇总统计跳过由可见页独立轮询的下载器，避免重复请求。 */
   private async refreshDashboard(): Promise<void> {
     this.loading = true;
-    if (!this.hasLoadedOnce) {
-      this.loadingMessages = true;
-    }
     const repo = MoviePilotRepository.shared();
     try {
       const res = await Promise.all([
         repo.fetchDashboardStats(false),
         repo.fetchCommunityMedals(),
-        repo.fetchMessages(),
         repo.fetchTransferHistory(1, 8, true),
         repo.fetchSchedulers()
       ]);
       this.stats = res[0];
       this.community = res[1];
-      this.messages = res[2];
-      this.recentImports = res[3].slice(0, 6);
-      this.schedulers = res[4];
+      this.recentImports = res[2].slice(0, 6);
+      this.schedulers = res[3];
     } catch {
       // keep existing state
     }
     this.hasLoadedOnce = true;
     this.loading = false;
-    this.loadingMessages = false;
   }
 
+  /** 发送指令后重新读取第一页，保留当前分类和同一登录下的回复状态。 */
   private async handleSendReply(): Promise<void> {
     const trimmed = this.replyText.trim();
     if (trimmed.length === 0 || this.sendingReply) { return; }
     this.sendingReply = true;
     this.msgFeedback = '';
-    const repo = MoviePilotRepository.shared();
-    const ok = await repo.sendWebMessage(trimmed);
+    const owner = this.loginGeneration;
+    const ok = await MoviePilotRepository.shared().sendWebMessage(trimmed).catch((): boolean => false);
+    if (owner !== this.loginGeneration) { return; }
     this.sendingReply = false;
     if (ok) {
       this.replyText = '';
       this.msgFeedback = '已发送交互消息';
-      this.messages = await repo.fetchMessages();
+      await this.loadMessages(true);
     } else {
       this.msgFeedback = '发送消息失败，请稍后重试';
     }
@@ -656,26 +733,24 @@ export struct HarmonyDashboardPage {
     .height('100%')
   }
 
+  /** 复用原生半屏与胶囊分类，让空分类也能查看更早的原始消息。 */
   @Builder
   messagesSheetBuilder() {
     Column({ space: 10 }) {
       HarmonySheetHeader({
-        title: ((this.loading || this.loadingMessages) && this.messages.length === 0)
-          ? '消息中心'
-          : `消息中心 (${this.messages.length})`,
+        title: '消息中心',
         cancelText: '关闭',
         actionText: this.loadingMessages ? '加载中' : '刷新',
         actionEnabled: !this.loadingMessages,
         onCancel: () => { this.showMessagesSheet = false; },
-        onAction: async () => {
-          this.loadingMessages = true;
-          try {
-            this.messages = await MoviePilotRepository.shared().fetchMessages();
-          } catch {
-            // keep existing messages
-          }
-          this.loadingMessages = false;
-        }
+        onAction: () => { this.loadMessages(true); }
+      })
+
+      HarmonyPillTabBar({
+        tabs: this.messageTabs(),
+        selectedIndex: this.messageTabIndex,
+        scrollable: true,
+        onSelect: (index: number) => { this.messageTabIndex = index; }
       })
 
       if (this.msgFeedback.length > 0) {
@@ -684,7 +759,7 @@ export struct HarmonyDashboardPage {
 
       Scroll() {
         Column({ space: 10 }) {
-          if (this.loadingMessages || (this.loading && !this.hasLoadedOnce && this.messages.length === 0)) {
+          if (this.loadingMessages && this.messages.length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'service',
               singleColumn: true,
@@ -692,10 +767,12 @@ export struct HarmonyDashboardPage {
               horizontalPadding: 0,
               bottomPadding: 8
             })
-          } else if (this.messages.length === 0) {
-            Text('暂无最新消息通知，可在底部发送命令交互').fontSize(13).fontColor(mpSecondaryText(this.isDark)).margin({ top: 24 })
+          } else if (this.filteredMessages().length === 0) {
+            Text(this.failedMessagePage === 1 ? '暂时无法载入消息中心' :
+              this.messagesHaveMore ? '已载入的消息中暂无匹配' : '暂无通知消息')
+              .fontSize(13).fontColor(mpSecondaryText(this.isDark)).margin({ top: 24 })
           } else {
-            ForEach(this.messages, (msg: MpMessageItem) => {
+            ForEach(this.filteredMessages(), (msg: MpMessageItem) => {
               CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
                 Row({ space: 12 }) {
                   if (msg.image.length > 0) {
@@ -721,6 +798,15 @@ export struct HarmonyDashboardPage {
                 }.width('100%')
               }
             }, (msg: MpMessageItem) => msg.id)
+          }
+          if (this.loadingMoreMessages) {
+            LoadingProgress().width(24).height(24).color(this.accentHex)
+          } else if (!this.loadingMessages && (this.messagesHaveMore || this.failedMessagePage > 0)) {
+            Button(this.failedMessagePage === 1 ? '刷新失败，重试' :
+              this.failedMessagePage > 1 ? '读取失败，重试' : '查看更早消息')
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              .fontColor(mpPrimaryText(this.isDark))
+              .onClick(() => { this.loadMessages(this.failedMessagePage === 1); })
           }
         }.padding({ bottom: 8 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
@@ -1377,7 +1463,7 @@ export struct HarmonyDashboardPage {
         title: '我的',
         primarySymbol: 'sys.symbol.bell',
         primaryAccessibility: '消息中心',
-        onPrimaryClick: () => { this.showMessagesSheet = true; }
+        onPrimaryClick: () => { this.openMessagesSheet(); }
       })
 
       Scroll() {

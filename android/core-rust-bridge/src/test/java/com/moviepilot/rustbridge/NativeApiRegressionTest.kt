@@ -31,6 +31,37 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 分页使用后端 count，区分带类型消息、已读完、网关失败与切换认证。 */
+    @Test fun messageCenterPageContract() = runBlocking {
+        ApiFixture().use { api ->
+            val queries = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                require(exchange.requestURI.path.endsWith("/api/v1/message/web"))
+                val query = exchange.requestURI.query
+                queries += query
+                when (query) {
+                    "page=1&count=20" -> exchange.reply(200, """[{"id":7,"title":"记录","mtype":"订阅","reg_time":"2026-12-15 08:00:00"}]""")
+                    "page=2&count=20" -> exchange.reply(503, "{}")
+                    "page=3&count=20" -> exchange.reply(200, """{"success":true,"data":[]}""")
+                    "page=4&count=20" -> exchange.reply(200, "{}")
+                    else -> error("意外的分页参数")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = requireNotNull(repo.notificationSyncSession.value)
+            val row = requireNotNull(repo.fetchMessages(1, 20, owner)).single()
+            assertEquals("7", row.id)
+            assertEquals("订阅", row.category)
+            assertNull(repo.fetchMessages(2, 20, owner))
+            assertEquals(emptyList<SystemMessageDto>(), repo.fetchMessages(3, 20, owner))
+            assertNull(repo.fetchMessages(4, 20, owner))
+            api.login(repo, "b")
+            assertNull(repo.fetchMessages(1, 20, owner))
+            assertEquals(4, queries.size)
+        }
+    }
+
     /** 渠道编辑前拒绝重复身份、错误引用和缺少版本的表单，写入后拒绝错位回执。 */
     @Test fun noticeChannelSnapshotOwnership() = runBlocking {
         ApiFixture().use { api ->

@@ -7648,14 +7648,22 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    /** 获取当前实例的消息记录。 */
-    suspend fun fetchMessages(page: Int = 1, size: Int = 30): List<SystemMessageDto> {
+    /** 获取消息中心时间线的一页。错误或认证切换返回 null，成功空页返回空列表。 */
+    suspend fun fetchMessages(
+        page: Int,
+        count: Int,
+        expectedSession: NotificationSyncSessionSnapshot,
+    ): List<SystemMessageDto>? {
         val resp = authedRequest(
             listOf("message", "web"),
-            query = listOf("page" to page.toString(), "size" to size.toString()),
-        ).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
+            query = listOf("page" to page.toString(), "count" to count.toString()),
+            cancellable = true,
+            expectedNotificationSession = expectedSession,
+        ).getOrNull() ?: return null
+        if (resp.status !in 200..299 || !isNotificationSyncSessionCurrent(expectedSession)) return null
+        val items = extractArrayOrNull(resp.body) ?: return null
+        return items.map { el ->
+            val obj = el.asObj() ?: return null
             val rawImg = obj.str("image")?.takeIf { it.isNotBlank() }
                 ?: obj.str("poster")?.takeIf { it.isNotBlank() }
             SystemMessageDto(
@@ -9472,20 +9480,23 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     // ==================== 100% JsonNull-Safe 解析工具 ====================
 
     /** 从直接数组或嵌套列表信封读取元素，兼容 list 与 items。 */
-    private fun extractArray(body: String?): List<JsonElement> {
-        if (body.isNullOrBlank()) return emptyList()
-        val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
+    private fun extractArray(body: String?): List<JsonElement> = extractArrayOrNull(body).orEmpty()
+
+    /** 需要区分合法空页与无效响应的调用方保留空值。 */
+    private fun extractArrayOrNull(body: String?): List<JsonElement>? {
+        if (body.isNullOrBlank()) return null
+        val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
         return when (root) {
             is JsonArray -> root
             is JsonObject -> {
                 val data = root["data"]
                 when (data) {
                     is JsonArray -> data
-                    is JsonObject -> data["list"].asArr() ?: data["items"].asArr() ?: emptyList()
-                    else -> root["list"].asArr() ?: root["items"].asArr() ?: emptyList()
+                    is JsonObject -> data["list"].asArr() ?: data["items"].asArr()
+                    else -> root["list"].asArr() ?: root["items"].asArr()
                 }
             }
-            else -> emptyList()
+            else -> null
         }
     }
 
