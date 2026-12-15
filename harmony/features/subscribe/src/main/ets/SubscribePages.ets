@@ -1591,10 +1591,9 @@ export struct HarmonySubscriptionsPage {
   popularFiltersBar() {
     Scroll() {
       Row({ space: 8 }) {
-        this.popularFilterPill('sort', POPULAR_SORTS, this.currentPopularFilters().sort)
-        this.popularFilterPill('genre', this.squareModeIndex === 0 ? POPULAR_MOVIE_GENRES : POPULAR_TV_GENRES,
-          String(this.currentPopularFilters().genreId))
-        this.popularFilterPill('rating', POPULAR_RATINGS, String(this.currentPopularFilters().minRating))
+        this.popularFilterPill('sort')
+        this.popularFilterPill('genre')
+        this.popularFilterPill('rating')
       }
       .padding({ left: 16, right: 16 })
     }
@@ -1605,11 +1604,12 @@ export struct HarmonySubscriptionsPage {
     .height(38)
   }
 
-  /** 显示当前选项名称，点击后使用与其他页面相同的系统菜单。 */
+  /** 从当前分区的响应式筛选值绘制胶囊，点击后使用原生菜单。 */
   @Builder
-  popularFilterPill(kind: string, options: PopularSubscriptionOption[], selection: string) {
+  popularFilterPill(kind: string) {
     Row({ space: 5 }) {
-      Text(this.popularOptionTitle(options, selection))
+      Text(this.popularFilterTitle(kind, this.squareModeIndex === 1,
+        this.squareModeIndex === 0 ? this.popularMovieFilters : this.popularTvFilters))
         .fontSize(13).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
         .maxLines(1)
       SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([mpSecondaryText(this.isDark)])
@@ -1618,20 +1618,39 @@ export struct HarmonySubscriptionsPage {
     .height(34)
     .borderRadius(17)
     .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-    .bindMenu(this.popularFilterMenu(kind, options, selection))
+    .bindMenu(this.popularFilterMenu(kind))
   }
 
-  /** 把服务端字段值还原为菜单所用的中文名称。 */
-  private popularOptionTitle(options: PopularSubscriptionOption[], selection: string): string {
-    return options.find((option: PopularSubscriptionOption): boolean => option.value === selection)?.label ?? '';
+  /** 按筛选字段选择排序、媒体类型或评分菜单。 */
+  private popularFilterOptions(kind: string, television: boolean): PopularSubscriptionOption[] {
+    if (kind === 'sort') { return POPULAR_SORTS; }
+    if (kind === 'genre') { return television ? POPULAR_TV_GENRES : POPULAR_MOVIE_GENRES; }
+    return POPULAR_RATINGS;
+  }
+
+  /** 每个筛选值使用与菜单一致的字符串标识。 */
+  private popularFilterValue(kind: string, filters: MpPopularSubscriptionFilters): string {
+    if (kind === 'sort') { return filters.sort; }
+    return String(kind === 'genre' ? filters.genreId : filters.minRating);
+  }
+
+  /** 根据当前分区和筛选取出与菜单一致的可读标题。 */
+  private popularFilterTitle(kind: string, television: boolean, filters: MpPopularSubscriptionFilters): string {
+    const selection = this.popularFilterValue(kind, filters);
+    return this.popularFilterOptions(kind, television)
+      .find((option: PopularSubscriptionOption): boolean => option.value === selection)?.label ?? '';
   }
 
   /** 原生系统菜单标记已选项目，选择后重新读取榜单。 */
   @Builder
-  popularFilterMenu(kind: string, options: PopularSubscriptionOption[], selection: string) {
+  popularFilterMenu(kind: string) {
     Menu() {
-      ForEach(options, (option: PopularSubscriptionOption) => {
-        MenuItem({ content: option.value === selection ? `✓ ${option.label}` : option.label })
+      ForEach(this.popularFilterOptions(kind, this.squareModeIndex === 1), (option: PopularSubscriptionOption) => {
+        MenuItem({
+          content: option.value === this.popularFilterValue(kind,
+            this.squareModeIndex === 0 ? this.popularMovieFilters : this.popularTvFilters)
+            ? `✓ ${option.label}` : option.label
+        })
           .onClick(() => { this.changePopularFilter(kind, option.value); })
       }, (option: PopularSubscriptionOption): string => option.value)
     }
