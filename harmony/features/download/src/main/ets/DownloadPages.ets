@@ -96,6 +96,8 @@ export struct HarmonyResourceSearchPage {
   @State private selectedSiteIds: number[] = [];
   @State private resources: MpResourceItem[] = [];
   @State private loading: boolean = true;
+  @State private searchError: string = '';
+  private searchRevision: number = 0;
   @State private notice: string = '';
 
   // 排序与 9 维 + 季集连续多选筛选（对齐 #67）
@@ -136,18 +138,20 @@ export struct HarmonyResourceSearchPage {
     this.initData();
   }
 
-  /** 下载目录与公开实例目录同时加载，提交预设保留账号身份。 */
+  /** 离页后，旧请求不能改写再次进入时的搜索结果。 */
+  aboutToDisappear(): void {
+    this.searchRevision += 1;
+  }
+
+  /** 下载目录和资源分别完成，慢搜索不影响下载目标初始化。 */
   private async initData(): Promise<void> {
-    this.loading = true;
     const repo = MoviePilotRepository.shared();
+    const search = this.runSearch(this.keyword.trim().length === 0);
     try {
       const res = await Promise.all([
         repo.fetchSites(),
         repo.fetchDownloaders(),
         repo.fetchDirectories(),
-        this.keyword.trim().length > 0
-          ? repo.searchSiteResources(this.keyword, [])
-          : repo.fetchCachedResources(),
         repo.fetchStorages()
       ]);
       this.sites = res[0].filter((s: MpSiteItem) => s.isActive);
@@ -155,17 +159,16 @@ export struct HarmonyResourceSearchPage {
       this.directories = res[2].filter((dir: MpDirectoryConfig) =>
         dir.downloadPath.trim().length > 0 || dir.libraryPath.trim().length > 0
       );
-      this.storages = res[4];
+      this.storages = res[3];
       if (this.storages.length === 0) { this.directories = []; }
       if (this.downloaders.length > 0) {
         const def = this.downloaders.find((d: MpServiceConfig) => d.isDefault);
         this.selectedDownloader = def ? def.name : this.downloaders[0].name;
       }
-      this.resources = res[3];
     } catch {
-      this.resources = [];
+      // 目标信息读取失败时保留已有状态，搜索请求自行反馈。
     }
-    this.loading = false;
+    await search;
   }
 
   private resolvedSearchSiteIds(): number[] {
@@ -178,18 +181,25 @@ export struct HarmonyResourceSearchPage {
     return [];
   }
 
-  private async runSearch(): Promise<void> {
+  /** 请求失败保留已有资源，仅提交最新请求的结果和错误状态。 */
+  private async runSearch(useCache: boolean = false): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.authLifecycleGeneration();
+    const revision = ++this.searchRevision;
     this.loading = true;
+    this.searchError = '';
     this.notice = '';
     try {
-      this.resources = await MoviePilotRepository.shared().searchSiteResources(
-        this.keyword,
-        this.resolvedSearchSiteIds()
-      );
+      const result = useCache ? await repo.fetchCachedResources() :
+        await repo.searchSiteResources(this.keyword, this.resolvedSearchSiteIds());
+      if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) { this.resources = result; }
     } catch {
-      this.resources = [];
+      if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) {
+        this.searchError = '资源搜索未完成，请重试';
+      }
+    } finally {
+      if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) { this.loading = false; }
     }
-    this.loading = false;
   }
 
   private sortLabel(): string {
@@ -1238,6 +1248,12 @@ export struct HarmonyResourceSearchPage {
       if (this.notice.length > 0) {
         Text(this.notice).fontSize(12).fontColor('#34C759').padding({ left: 16, right: 16 }).width('100%')
       }
+      if (this.searchError.length > 0) {
+        Row({ space: 8 }) {
+          Text(this.searchError).fontSize(13).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+          NativeAdaptivePill({ title: '重试', onTap: () => { this.runSearch(); } })
+        }.padding({ left: 16, right: 16 }).width('100%')
+      }
 
       if (this.loading) {
         HarmonyCardGridSkeleton({
@@ -1248,7 +1264,9 @@ export struct HarmonyResourceSearchPage {
       } else if (this.filteredResources().length === 0) {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
-          Text('暂无符合筛选条件的站点资源').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+          if (this.searchError.length === 0) {
+            Text('暂无符合筛选条件的站点资源').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+          }
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         Grid() {

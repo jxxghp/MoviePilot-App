@@ -2911,11 +2911,12 @@ export class MoviePilotRepository {
     segments: string[],
     query: Record<string, string> = {},
     trailingSlash: boolean = false,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    readTimeoutMs?: number
   ): Promise<NativeHttpResponse> {
     if (this.musicRequestDisabled(segments, query)) { return { status: 403, body: '{"message":"音乐功能已关闭"}' }; }
     const url = this.buildEndpointUrlSafe(segments, query, trailingSlash);
-    return this.transport.execute(url, 'GET', this.token, '', 'application/json', extraHeaders);
+    return this.transport.execute(url, 'GET', this.token, '', 'application/json', extraHeaders, readTimeoutMs);
   }
 
   /** 支持同名重复查询参数（如多个 `media_source` 或 `type`）的带鉴权 GET 请求。 */
@@ -9204,18 +9205,28 @@ export class MoviePilotRepository {
   /** 多站点资源搜索（支持关键词 + 多选站点 ID；留空返回最近搜索结果或站点浏览）。 */
   async searchSiteResources(keyword: string, siteIds: number[] = []): Promise<MpResourceItem[]> {
     const q: Record<string, string> = {};
-    if (keyword.trim().length > 0) { q['keyword'] = keyword.trim(); }
+    const searching = keyword.trim().length > 0;
+    if (searching) { q['keyword'] = keyword.trim(); }
     if (siteIds.length > 0) { q['sites'] = siteIds.join(','); }
     let resp: NativeHttpResponse;
-    if (keyword.trim().length > 0) {
-      resp = await this.get(['search', 'title'], q);
+    if (searching) {
+      // 多名称搜索可能先在服务端完成多轮查询，再返回整批结果。
+      resp = await this.get(['search', 'title'], q, false, undefined, 90000);
     } else if (siteIds.length === 1) {
       resp = await this.get(['site', 'resource', String(siteIds[0])]);
     } else {
       resp = await this.get(['search', 'last']);
     }
+    const parsed = parseJsonSafe(resp.body);
+    const envelope = asRec(parsed);
+    // 模糊搜索的旧版空结果回执仍表示有效的空列表。
+    if (searching && resp.status === 200 && envelope?.['success'] === false &&
+      strVal(envelope, 'message') === '未搜索到任何资源') { return []; }
+    if (searching && (resp.status !== 200 || !hasArrayPayload(parsed) || envelope?.['success'] === false)) {
+      throw new Error('资源搜索失败');
+    }
     if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const arr = unwrapArray(parsed);
     const out: MpResourceItem[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);

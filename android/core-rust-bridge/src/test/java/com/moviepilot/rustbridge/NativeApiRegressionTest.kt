@@ -31,6 +31,29 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 真实 HTTP 等待超过常规读取超时，资源未命中与服务器错误仍有不同语义。 */
+    @Test fun resourceSearchWaitsForMultipleNameResults() = runBlocking {
+        ApiFixture().use { api ->
+            api.route = { exchange ->
+                require(exchange.requestURI.path.endsWith("/api/v1/search/title"))
+                when (exchange.requestURI.query) {
+                    "keyword=slow&sites=3" -> {
+                        Thread.sleep(31_000)
+                        exchange.reply(200, """{"success":true,"data":[{"torrent_info":{"id":"one","title":"Result"}}]}""")
+                    }
+                    "keyword=empty" -> exchange.reply(200, """{"success":false,"message":"未搜索到任何资源"}""")
+                    "keyword=failed" -> exchange.reply(503, "{}")
+                    else -> error("意外的资源搜索请求")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            assertEquals("one", repo.searchResources("slow", listOf(3)).single().id)
+            assertTrue(repo.searchResources("empty").isEmpty())
+            assertTrue(runCatching { repo.searchResources("failed") }.isFailure)
+        }
+    }
+
     /** 分页使用后端 count，区分带类型消息、已读完、网关失败与切换认证。 */
     @Test fun messageCenterPageContract() = runBlocking {
         ApiFixture().use { api ->

@@ -327,6 +327,19 @@ test('切换到音乐订阅时按音乐范围读取站点，返回常规列表�
   assert.deepEqual(requests, [['site/rss', 'music', false], ['site', undefined, true]])
 })
 
+test('关键词资源搜索采用独立读超时，区分有效空回执和失败', async () => {
+  const calls = []
+  let payload = { status: 200, body: '{"success":false,"message":"未搜索到任何资源"}' }
+  const { repo } = createRepoHarness(async (parts, query, _slash, _headers, timeout) => {
+    calls.push([parts.join('/'), query.keyword, query.sites, timeout])
+    return payload
+  })
+  assert.equal((await repo.searchSiteResources('长搜索', [3])).length, 0)
+  assert.deepEqual(calls, [['search/title', '长搜索', '3', 90000]])
+  payload = { status: 503, body: '{}' }
+  await assert.rejects(repo.searchSiteResources('长搜索', [3]), /资源搜索失败/)
+})
+
 test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体详情、订阅管理、系统设置与智能助手均受 resourceSearchEnable 门控', () => {
   const indexSrc = read('harmony/entry/src/main/ets/pages/Index.ets')
   const navSrc = read('harmony/commons/design_system/src/main/ets/components/CinematicSurfaces.ets')

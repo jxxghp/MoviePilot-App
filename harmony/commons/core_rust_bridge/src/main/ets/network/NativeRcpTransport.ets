@@ -290,14 +290,15 @@ export class NativeRcpTransport {
     }
   }
 
-  /** 执行 REST JSON / Form 请求（仅对同源实例附加 Authorization 与 Cookie）。 */
+  /** 执行 REST JSON / Form 请求，慢业务可单独指定读超时。 */
   async execute(
     url: string,
     method: string = 'GET',
     token: string = '',
     body: string = '',
     contentType: string = 'application/json',
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    readTimeoutMs: number = 35000
   ): Promise<NativeHttpResponse> {
     const session = this.captureSession(token);
     const header: Record<string, string> = {};
@@ -344,7 +345,7 @@ export class NativeRcpTransport {
       extraData: body.length > 0 ? body : undefined,
       expectDataType: http.HttpDataType.STRING,
       connectTimeout: 15000,
-      readTimeout: 35000,
+      readTimeout: readTimeoutMs,
       usingCache: false
     };
     if (this.allowSelfSigned) {

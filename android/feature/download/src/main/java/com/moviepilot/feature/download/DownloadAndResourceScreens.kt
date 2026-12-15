@@ -116,9 +116,13 @@ import com.moviepilot.rustbridge.ServiceConfigDto
 import com.moviepilot.rustbridge.SiteItemDto
 import com.moviepilot.rustbridge.StorageConfigDto
 import com.moviepilot.rustbridge.StorageIdentity
+import java.io.InterruptedIOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -152,6 +156,8 @@ fun ResourceSearchScreen(
 
     var rawItems by remember { mutableStateOf<List<ResourceItemDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     var sortMode by rememberSaveable { mutableStateOf("seeders") } // seeders | size_desc | size_asc | group_count
     var showSortMenu by remember { mutableStateOf(false) }
     var showAllFiltersSheet by remember { mutableStateOf(false) }
@@ -205,21 +211,35 @@ fun ResourceSearchScreen(
         selectedSeasons = emptySet()
     }
 
+    /** 只接受最后一次搜索的结果，超时或请求失败时保留此前结果。 */
     fun triggerSearch(
         mode: String = siteScopeMode,
         customIds: Set<Int> = selectedBrowseSiteIds,
     ) {
-        scope.launch {
-            isLoading = true
-            val idsList = resolvedSearchSiteIds(mode, customIds)
-            val fetched = repository.searchResources(keyword, idsList)
-            rawItems = if (fetched.isNotEmpty() || keyword.isNotBlank() || idsList.isNotEmpty()) {
-                fetched
-            } else {
-                val firstActive = sites.firstOrNull { it.isActive }
-                if (firstActive != null) repository.searchResources("", listOf(firstActive.id)) else emptyList()
+        val term = keyword
+        val idsList = resolvedSearchSiteIds(mode, customIds)
+        searchJob?.cancel()
+        isLoading = true
+        searchError = null
+        searchJob = scope.launch {
+            try {
+                val fetched = repository.searchResources(term, idsList)
+                val first = sites.firstOrNull { it.isActive }
+                val results = if (fetched.isEmpty() && term.isBlank() && idsList.isEmpty() && first != null) {
+                    repository.searchResources("", listOf(first.id))
+                } else {
+                    fetched
+                }
+                if (isActive) rawItems = results
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: InterruptedIOException) {
+                if (isActive) searchError = "资源搜索超时，请重试"
+            } catch (_: Exception) {
+                if (isActive) searchError = "资源搜索失败，请重试"
+            } finally {
+                if (isActive) isLoading = false
             }
-            isLoading = false
         }
     }
 
@@ -239,14 +259,7 @@ fun ResourceSearchScreen(
                 }
             }
         }
-        val fetched = repository.searchResources(keyword, resolvedSearchSiteIds())
-        rawItems = if (fetched.isNotEmpty()) {
-            fetched
-        } else {
-            val firstActive = loadedSites.firstOrNull { it.isActive }
-            if (firstActive != null) repository.searchResources("", listOf(firstActive.id)) else emptyList()
-        }
-        isLoading = false
+        if (searchJob == null) triggerSearch()
     }
 
     val seasonOptions = remember(rawItems) {
@@ -713,6 +726,10 @@ fun ResourceSearchScreen(
 
             Spacer(Modifier.height(10.dp))
 
+            val error = searchError
+            if (error != null && displayedGroups.isNotEmpty()) {
+                Text(error, color = colors.warning, modifier = Modifier.padding(horizontal = margin))
+            }
             if (isLoading) {
                 NativeCardListSkeleton(
                     style = SkeletonCardStyle.ResourceCard,
@@ -725,8 +742,12 @@ fun ResourceSearchScreen(
                     CinematicPanel(padding = 28.dp, showsShadow = false) {
                         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(38.dp))
-                            Text("暂无匹配的站点资源", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Text("可输入关键词搜索，或选择具体站点后点击「浏览」查看最新种子。", color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                            Text(error ?: "暂无匹配的站点资源", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            if (error != null) {
+                                TextButton(onClick = { triggerSearch() }) { Text("重试") }
+                            } else {
+                                Text("可输入关键词搜索，或选择具体站点后点击「浏览」查看最新种子。", color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
+                            }
                         }
                     }
                 }

@@ -3552,10 +3552,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== 站点资源（Rust 9 维筛选分组） & 下载 ====================
 
-    /** 按关键词和站点范围搜索资源。 */
+    /** 按关键词和站点范围搜索资源，关键词搜索失败时由页面提示并保留原结果。 */
     suspend fun searchResources(keyword: String, siteIds: List<Int> = emptyList()): List<ResourceItemDto> {
         /** 展开嵌套资源字段并为后续操作保留原始记录。 */
-        fun parseItems(body: String?): List<ResourceItemDto> = extractArray(body).mapNotNull { el ->
+        fun parseItems(values: List<JsonElement>): List<ResourceItemDto> = values.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
             val torrent = obj["torrent_info"].asObj() ?: obj
             val meta = obj["meta_info"].asObj()
@@ -3589,20 +3589,41 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             )
         }
 
-        if (keyword.isBlank()) {
-            return when {
-                siteIds.isEmpty() -> parseItems(authedRequest(listOf("search", "last")).getOrNull()?.body)
-                siteIds.size == 1 -> parseItems(authedRequest(listOf("site", "resource", siteIds.first().toString())).getOrNull()?.body)
-                else -> coroutineScope {
-                    siteIds.take(10).map { sid ->
-                        async { parseItems(authedRequest(listOf("site", "resource", sid.toString())).getOrNull()?.body) }
-                    }.flatMap { it.await() }
+        if (keyword.isNotBlank()) {
+            val owner = _globalSearchSession.value
+            val query = mutableListOf("keyword" to keyword)
+            if (siteIds.isNotEmpty()) query += "sites" to siteIds.joinToString(",")
+            // 后端跨多个已识别名称搜索时才返回完整结果，沿用 iOS 的资源搜索读超时。
+            val response = authedRequest(
+                listOf("search", "title"),
+                query = query,
+                readTimeoutSeconds = 90L,
+                cancellable = true,
+                expectedSettingsOwner = owner,
+            ).getOrThrow()
+            synchronized(sessionLock) {
+                if (_globalSearchSession.value !== owner) throw CancellationException("资源搜索所属会话已变更")
+                check(response.status in 200..299) { "资源搜索失败（HTTP ${response.status}）" }
+                val payload = json.parseToJsonElement(response.body)
+                val envelope = payload.asObj()
+                // 后端用这一业务回执表示搜索已正常结束，只是没有匹配资源。
+                if (envelope?.bool("success") == false) {
+                    if (envelope.str("message") == "未搜索到任何资源") return emptyList()
+                    error("资源搜索失败")
                 }
+                return parseItems(extractArrayPayload(payload) ?: error("资源搜索响应格式错误"))
             }
-        } else {
-            val q = mutableListOf("keyword" to keyword)
-            if (siteIds.isNotEmpty()) q += "sites" to siteIds.joinToString(",")
-            return parseItems(authedRequest(listOf("search", "title"), query = q).getOrNull()?.body)
+        }
+        return when {
+            siteIds.isEmpty() -> parseItems(extractArray(authedRequest(listOf("search", "last")).getOrNull()?.body))
+            siteIds.size == 1 -> parseItems(extractArray(authedRequest(listOf("site", "resource", siteIds.first().toString())).getOrNull()?.body))
+            else -> coroutineScope {
+                siteIds.take(10).map { sid ->
+                    async {
+                        parseItems(extractArray(authedRequest(listOf("site", "resource", sid.toString())).getOrNull()?.body))
+                    }
+                }.flatMap { it.await() }
+            }
         }
     }
 
@@ -9486,6 +9507,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     private fun extractArrayOrNull(body: String?): List<JsonElement>? {
         if (body.isNullOrBlank()) return null
         val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
+        return extractArrayPayload(root)
+    }
+
+    /** 从已解码的响应读取裸数组或列表信封。 */
+    private fun extractArrayPayload(root: JsonElement): List<JsonElement>? {
         return when (root) {
             is JsonArray -> root
             is JsonObject -> {
