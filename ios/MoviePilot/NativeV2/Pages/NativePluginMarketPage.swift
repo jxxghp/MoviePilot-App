@@ -45,6 +45,8 @@ struct NativePluginMarketPage: View {
   @State private var reloadToken = 0
   @State private var mutatingID: String?
   @State private var completedUpdateIDs: Set<String> = []
+  @State private var manualOrder: [String] = []
+  @State private var orderEditor: InstalledOrderEditorTarget?
   @State private var marketSyncTask: Task<Void, Never>?
 
   @State private var activeDestination: MarketDestination?
@@ -70,6 +72,13 @@ struct NativePluginMarketPage: View {
     case store
     case form(NativeInstalledPlugin)
     case dataPage(NativeMarketPluginRecord)
+  }
+
+  /// 打开排序时冻结可见插件和账号代次，等待确认时校验列表仍可合并。
+  private struct InstalledOrderEditorTarget: Identifiable {
+    let id = UUID()
+    let items: [NativeMarketPluginRecord]
+    let scope: NativeSessionScope
   }
 
   private struct VueSheetTarget: Identifiable {
@@ -184,8 +193,17 @@ struct NativePluginMarketPage: View {
           pluginHasPage: target.plugin.hasPage
         )
       }
+      .sheet(item: $orderEditor) { editor in
+        NativeInstalledPluginOrderSheet(items: editor.items) { editedIDs in
+          savePluginOrder(editedIDs, editor: editor)
+        }
+      }
       .task(id: reloadToken) {
+        manualOrder = UserDefaults.standard.stringArray(forKey: installedOrderKey) ?? []
         await loadInstalled(forceRefresh: reloadToken > 0)
+      }
+      .onChange(of: installedPlugins.map(\.id)) { ids in
+        persistPluginOrder(InstalledPluginOrder.merge(saved: manualOrder, installed: ids))
       }
       .onDisappear {
         marketSyncTask?.cancel()
@@ -322,6 +340,13 @@ struct NativePluginMarketPage: View {
           }
         }
       }
+      Button {
+        orderEditor = InstalledOrderEditorTarget(items: filteredItems, scope: session.scope)
+      } label: {
+        Label("调整插件顺序", systemImage: "arrow.up.arrow.down")
+      }
+      .disabled(sortMode != .defaultOrder || filteredItems.count < 2)
+      .accessibilityIdentifier("native-plugin-order-menu")
       Divider()
       Button {
         reloadToken += 1
@@ -355,7 +380,9 @@ struct NativePluginMarketPage: View {
     }
     switch sortMode {
     case .defaultOrder:
-      return matched
+      let indexed = Dictionary(matched.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      return InstalledPluginOrder.merge(saved: manualOrder, installed: matched.map(\.id))
+        .compactMap { indexed[$0] }
     case .latestPublished:
       return matched.sorted { Self.compareLatestPublished($0, $1) }
     case .nameAsc:
@@ -370,6 +397,28 @@ struct NativePluginMarketPage: View {
           > (resolvedRating(for: $1)?.averageRating ?? $1.averageRating)
       }
     }
+  }
+
+  /// 顺序绑定实例地址及实际账号，换账号或重建服务时不继承其他列表。
+  private var installedOrderKey: String {
+    "installed-plugin-order|\(session.scope.userID)|\(session.instance.address.url.absoluteString)"
+  }
+
+  /// 只在原认证仍有效时写入当前实例的本机偏好。
+  private func persistPluginOrder(_ ids: [String]) {
+    guard (try? session.checkActive()) != nil, ids != manualOrder else { return }
+    manualOrder = ids
+    UserDefaults.standard.set(ids, forKey: installedOrderKey)
+  }
+
+  /// 隐藏、换页或更新中暂时缺席的插件继续占用原槽位。
+  private func savePluginOrder(_ ids: [String], editor: InstalledOrderEditorTarget) {
+    guard editor.scope == session.scope else { return }
+    let order = InstalledPluginOrder.merge(
+      saved: manualOrder, installed: installedPlugins.map(\.id))
+    let visible = editor.items.map(\.id)
+    persistPluginOrder(
+      InstalledPluginOrder.replacingVisible(in: order, visible: visible, edited: ids))
   }
 
   /// 后端 `add_time` 表示在线目录逆序编号（正数且值越小代表越新发布；0 或未设置排在正数之后）。
@@ -1037,6 +1086,62 @@ struct NativePluginMarketPage: View {
 }
 
 /// 独立插件市场二级页（由插件页右上角「插件市场」图标进入）：
+/// 插件排序使用与仪表盘编辑一致的系统拖动手柄和确认工具栏。
+@MainActor
+private struct NativeInstalledPluginOrderSheet: View {
+  @State private var items: [NativeMarketPluginRecord]
+  @State private var editMode: EditMode = .active
+  @Environment(\.dismiss) private var dismiss
+  private let onSave: ([String]) -> Void
+
+  /// 保存前保持独立草稿，取消时丢弃本次拖动。
+  init(items: [NativeMarketPluginRecord], onSave: @escaping ([String]) -> Void) {
+    _items = State(initialValue: items)
+    self.onSave = onSave
+  }
+
+  /// 所有行使用身份稳定的系统拖动组件，便于触控和辅助功能操作。
+  var body: some View {
+    NavigationStack {
+      ZStack {
+        CinematicBackground()
+        List {
+          ForEach(items) { item in
+            Text(item.displayName)
+              .listRowBackground(Color.clear)
+              .deleteDisabled(true)
+              .accessibilityIdentifier("native-plugin-order-\(item.id)")
+          }
+          .onMove { source, destination in
+            items.move(fromOffsets: source, toOffset: destination)
+          }
+        }
+        .scrollContentBackground(.hidden)
+        .environment(\.editMode, $editMode)
+        .accessibilityIdentifier("native-plugin-order-list")
+      }
+      .navigationTitle("调整插件顺序")
+      .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
+      .toolbar {
+        ToolbarItem(placement: .topBarLeading) {
+          Button("取消") { dismiss() }.tint(.primary)
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+          Button("保存") {
+            onSave(items.map(\.id))
+            dismiss()
+          }
+          .fontWeight(.semibold)
+          .tint(.primary)
+          .accessibilityIdentifier("native-plugin-order-save")
+        }
+      }
+    }
+    .nativeGlassSheet()
+  }
+}
+
 /// 点按任意插件卡片进入详情弹窗（含源绑定、版本列表安装、评分、文档），右上角提供过滤与同步菜单。
 @MainActor
 private struct NativePluginStorePage: View {
