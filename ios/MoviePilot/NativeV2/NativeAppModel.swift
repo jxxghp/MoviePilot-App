@@ -140,11 +140,13 @@ final class NativeAppModel: ObservableObject {
     _ instance: SavedInstance, preserveSystemLaunchIntent: Bool = false,
     submitsSavedLogin: Bool = false
   ) {
+    let preferences = LanguagePreferences(defaults: .standard)
     if isSwitchingServer,
       let active = manager.currentSession,
       active.instance.id == instance.id,
       active.instance.address == instance.address
     {
+      preferences.activate(instance.id)
       cancelSwitchServer()
       return
     }
@@ -157,7 +159,7 @@ final class NativeAppModel: ObservableObject {
     do {
       selected = try instances.select(instance.address)
       saved = instances.instances
-      LanguagePreferences(defaults: .standard).activate(instance.id)
+      preferences.activate(instance.id, consumeNext: !preserveSystemLaunchIntent)
       language = .current
       LanguageSettings.refreshShortcuts()
       address = instance.address.url.absoluteString
@@ -238,12 +240,16 @@ final class NativeAppModel: ObservableObject {
     let previous = previousAuthenticatedInstance
     previousAuthenticatedInstance = nil
     isSwitchingServer = false
-    if manager.currentSession != nil {
+    let preferences = LanguagePreferences(defaults: .standard)
+    preferences.cancelNext()
+    if let active = manager.currentSession {
       if let previous {
         selected = (try? instances.select(previous.address)) ?? previous
         saved = instances.instances
         address = previous.address.url.absoluteString
       }
+      preferences.activate(active.instance.id, consumeNext: false)
+      applyLanguage(.current)
       return
     }
     if let previous {
@@ -659,9 +665,21 @@ final class NativeAppModel: ObservableObject {
 
   /// 语言更新立即作用于本机文案、活跃会话 `X-MoviePilot-Locale` 请求头并清空陈旧语言快照缓存。
   func selectLanguage(_ value: AppLanguage) {
-    LanguagePreferences(defaults: .standard).select(value, instanceID: selected?.id)
+    let instanceID = form == .connection ? nil : selected?.id
+    LanguagePreferences(defaults: .standard).select(value, instanceID: instanceID)
+    guard instanceID != nil else {
+      language = value
+      return
+    }
+    applyLanguage(value)
+  }
+
+  /// 只在当前实例的有效语言变化时更新会话、缓存和系统快捷指令。
+  private func applyLanguage(_ value: AppLanguage) {
+    let previous = language
     language = value
     manager.currentSession?.updateLanguage(value)
+    guard previous != value || manager.currentSession != nil else { return }
     NativePageDataCache.shared.clearAll()
     NativeMediaLibraryStatusStore.shared.clearAll()
     LanguageSettings.refreshShortcuts()

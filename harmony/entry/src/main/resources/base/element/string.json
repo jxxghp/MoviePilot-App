@@ -57,6 +57,10 @@
       "value": "上一页预览"
     },
     {
+      "name": "mp_062f3683",
+      "value": "脱口秀"
+    },
+    {
       "name": "mp_06507d6e",
       "value": "暂无已安装插件"
     },
@@ -101,8 +105,36 @@
       "value": "工作日 09:00"
     },
     {
+      "name": "mp_09f11a24",
+      "value": "已认证"
+    },
+    {
       "name": "mp_09fe2f71",
       "value": "无法连接此实例，请检查地址、网络和服务状态。"
+    },
+    {
+      "name": "mp_0a302015",
+      "value": "已选中"
+    },
+    {
+      "name": "mp_0abe26f8",
+      "value": "战争政治"
+    },
+    {
+      "name": "mp_0ad4aaac",
+      "value": "战争"
+    },
+    {
+      "name": "mp_0b6fcf9d",
+      "value": "暂无匹配的订阅分享"
+    },
+    {
+      "name": "mp_0c6fa1b4",
+      "value": "暂时无法载入热门推荐"
+    },
+    {
+      "name": "mp_0d1553d0",
+      "value": "近期剧集播出排期"
     },
     {
       "name": "mp_0d1d4913",
@@ -149,6 +181,14 @@
       "value": "全能增强内核"
     },
     {
+      "name": "mp_11a5bd46",
+      "value": "外观与主题"
+    },
+    {
+      "name": "mp_11ca741f",
+      "value": "多存储浏览与整理播放"
+    },
+    {
       "name": "mp_11d02415",
       "value": "返回"
     },
@@ -169,6 +209,18 @@
       "value": "暂停"
     },
     {
+      "name": "mp_135f634f",
+      "value": "动画"
+    },
+    {
+      "name": "mp_13a1e043",
+      "value": "纪录"
+    },
+    {
+      "name": "mp_14fa7995",
+      "value": "切换服务地址"
+    },
+    {
       "name": "mp_15_3e0c2a0a",
       "value": "每 15 分钟"
     },
@@ -183,6 +235,10 @@
     {
       "name": "mp_16899524",
       "value": "字段表达式"
+    },
+    {
+      "name": "mp_16b5bb58",
+      "value": "插件运行、配置与数据页"
     },
     {
       "name": "mp_178375d9",
@@ -203,6 +259,10 @@
     {
       "name": "mp_18b1353a",
       "value": "请输入服务根地址，不要包含查询参数或 # 后的页面路径。"
+    },
+    {
+      "name": "mp_18df1a67",
+      "value": "下载管理"
     },
     {
       "name": "mp_1911c530",
@@ -243,6 +303,14 @@
     {
       "name": "mp_1a317b13",
       "value": "登录密码"
+    },
+    {
+      "name": "mp_1ac7a893",
+      "value": "爱情"
+    },
+    {
+      "name": "mp_1ad8497c",
+      "value": "名称识别与规则验证"
     },
     {
       "name": "mp_1ba3846c",
@@ -321,6 +389,10 @@
       "value": "插件面板"
     },
     {
+      "name": "mp_2418e8f9",
+      "value": "真人秀"
+    },
+    {
       "name": "mp_245a6285",
       "value": "生成绑定码"
     },
@@ -341,6 +413,10 @@
       "value": "播放偏好"
     },
     {
+      "name": "mp_25e74dce",
+      "value": "当前"
+    },
+    {
       "name": "mp_2734d825",
       "value": "拍照或录像"
     },
@@ -355,6 +431,10 @@
     {
       "name": "mp_27e4fe4c",
       "value": "好"
+    },
+    {
+      "name": "mp_28578098",
+      "value": "热门推荐"
     },
     {
       "name": "mp_28846eb2",
@@ -377,8 +457,16 @@
       "value": "已清理"
     },
     {
+      "name": "mp_296adf95",
+      "value": "热度"
+    },
+    {
       "name": "mp_2b1a13e1",
       "value": "登录状态已变化，请重新打开设置。"
+    },
+    {
+      "name": "mp_2b628569",
+      "value": "队列监控与限速控制"
     },
     {
       "name": "mp_2b6db11b",
@@ -417,12 +505,24 @@
       "value": "字幕字号"
     },
     {
+      "name": "mp_2f116b7d",
+      "value": "切换"
+    },
+    {
       "name": "mp_2f3a6a3e",
       "value": "读取通行密钥失败，请稍后重试。"
     },
     {
       "name": "mp_2f752c00",
       "value": "移除"
+    },
+    {
+      "name": "mp_2ff7d8aa",
+      "value": "浏览与安装社区扩展"
+    },
+    {
+      "name": "mp_30196140",
+      "value": "确认复用"
     },
     {
       "name": "mp_307161a0",
@@ -477,6 +577,10 @@
       "value": "剩余 %s"
     },
     {
+      "name": "mp_3505ff21",
+      "value": "悬疑"
+    },
+    {
       "name": "mp_35456c55",
       "value": "请求过于频繁，请稍后再试。"
     },
@@ -487,6 +591,10 @@
     {
       "name": "mp_363fa37e",
       "value": "添加小组件"
+    },
+    {
+      "name": "mp_368edb50",
+      "value": "动作冒险"
     },
     {
       "name": "mp_36bd217f",
@@ -533,6 +641,14 @@
       "value": "请输入身份验证器验证码。"
     },
     {
+      "name": "mp_39ac7fcd",
+      "value": "已复用"
+    },
+    {
+      "name": "mp_3a0fab49",
+      "value": "加载更多"
+    },
+    {
       "name": "mp_3a105015",
       "value": "已授"
     },
@@ -549,6 +665,10 @@
       "value": "本地缓存清理"
     },
     {
+      "name": "mp_3c810b77",
+      "value": "电视电影"
+    },
+    {
       "name": "mp_3d20ab8c",
       "value": "查看服务概览、下载、近期入库与订阅。"
     },
@@ -559,6 +679,10 @@
     {
       "name": "mp_3f00601d",
       "value": "填写便于区分服务的名称。"
+    },
+    {
+      "name": "mp_3f03d07f",
+      "value": "分享者：%s"
     },
     {
       "name": "mp_3f2244c9",
@@ -601,6 +725,10 @@
       "value": "执行时间以服务器和插件的时区为准。"
     },
     {
+      "name": "mp_4390fcc0",
+      "value": "自动化流程与节点画布"
+    },
+    {
       "name": "mp_43f6c2de",
       "value": "启用后可在系统小组件中选择此服务。"
     },
@@ -613,12 +741,20 @@
       "value": "应用"
     },
     {
+      "name": "mp_45718afa",
+      "value": "热门剧集"
+    },
+    {
       "name": "mp_45b9874b",
       "value": "总入库"
     },
     {
       "name": "mp_465d0b49",
       "value": "未获得相机或麦克风权限"
+    },
+    {
+      "name": "mp_46e63764",
+      "value": "连接 →"
     },
     {
       "name": "mp_46fb4a2a",
@@ -651,6 +787,10 @@
     {
       "name": "mp_4ba33872",
       "value": "弹幕已关闭"
+    },
+    {
+      "name": "mp_4bbc4e5f",
+      "value": "清除筛选"
     },
     {
       "name": "mp_4bd32a60",
@@ -693,6 +833,10 @@
       "value": "使用此资料的小组件将停止显示内容。"
     },
     {
+      "name": "mp_4d87e771",
+      "value": "切换界面语言"
+    },
+    {
       "name": "mp_4f4e3344",
       "value": "返回上一级菜单"
     },
@@ -711,6 +855,10 @@
     {
       "name": "mp_4k_strm_7f4048a7",
       "value": "大缓冲（4K / STRM）"
+    },
+    {
+      "name": "mp_509d44e1",
+      "value": "未命名分享"
     },
     {
       "name": "mp_50d42057",
@@ -733,8 +881,16 @@
       "value": "月份"
     },
     {
+      "name": "mp_51ecaee2",
+      "value": "词表管理"
+    },
+    {
       "name": "mp_523e40a0",
       "value": "发现"
+    },
+    {
+      "name": "mp_52f05c66",
+      "value": "喜剧"
     },
     {
       "name": "mp_5319af76",
@@ -755,6 +911,10 @@
     {
       "name": "mp_5692388b",
       "value": "快捷工具与系统诊断"
+    },
+    {
+      "name": "mp_56e68f31",
+      "value": "已复用订阅「%s」"
     },
     {
       "name": "mp_57fce0c4",
@@ -789,6 +949,10 @@
       "value": "生成 5 分钟渠道关联绑定码"
     },
     {
+      "name": "mp_5a60ab93",
+      "value": "暂无热门推荐"
+    },
+    {
       "name": "mp_5a781bec",
       "value": "继续收听？"
     },
@@ -807,6 +971,10 @@
     {
       "name": "mp_5e5103e0",
       "value": "无法打开文件选择器，请重试"
+    },
+    {
+      "name": "mp_5e5a4470",
+      "value": "奇幻"
     },
     {
       "name": "mp_5e8c6fba",
@@ -831,6 +999,10 @@
     {
       "name": "mp_613305fc",
       "value": "字号大小"
+    },
+    {
+      "name": "mp_62fb7fbb",
+      "value": "读取失败，重试"
     },
     {
       "name": "mp_637471eb",
@@ -865,6 +1037,10 @@
       "value": "上次采样"
     },
     {
+      "name": "mp_66b4e346",
+      "value": "惊悚"
+    },
+    {
       "name": "mp_66c5aa72",
       "value": "剧集订阅"
     },
@@ -881,6 +1057,10 @@
       "value": "下一页"
     },
     {
+      "name": "mp_687d3b0a",
+      "value": "选择界面语言"
+    },
+    {
       "name": "mp_68a38ff4",
       "value": "这条通知属于其他实例或账号，请切换后查看通知中心。"
     },
@@ -893,6 +1073,10 @@
       "value": "通行密钥验证结果无效，请重新尝试。"
     },
     {
+      "name": "mp_69aa66cc",
+      "value": "社区分享"
+    },
+    {
       "name": "mp_69aaa78b",
       "value": "清除地址"
     },
@@ -901,8 +1085,16 @@
       "value": "密码为 6–50 位，至少包含字母、数字、符号中的两类。API Key 仅提交到此服务。"
     },
     {
+      "name": "mp_6_acc819f9",
+      "value": "请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。"
+    },
+    {
       "name": "mp_6_e478600e",
       "value": "请输入身份验证器中的 6 位验证码。"
+    },
+    {
+      "name": "mp_6_otp_46bcdf8e",
+      "value": "6 位动态验证码 (OTP)"
     },
     {
       "name": "mp_6ab2e222",
@@ -933,12 +1125,20 @@
       "value": "插件中心"
     },
     {
+      "name": "mp_6e278b2e",
+      "value": "不限评分"
+    },
+    {
       "name": "mp_6ed2d0f9",
       "value": "解绑账号"
     },
     {
       "name": "mp_6f22a707",
       "value": "超级管理员"
+    },
+    {
+      "name": "mp_6fec0191",
+      "value": "热门榜单与社区分享"
     },
     {
       "name": "mp_70322e1a",
@@ -981,8 +1181,16 @@
       "value": "主题与外观"
     },
     {
+      "name": "mp_759ac735",
+      "value": "稍后下拉刷新或切换其他分区查看。"
+    },
+    {
       "name": "mp_75ae6a8a",
       "value": "显示名称"
+    },
+    {
+      "name": "mp_76484b3b",
+      "value": "新闻"
     },
     {
       "name": "mp_76b98808",
@@ -1005,6 +1213,10 @@
       "value": "范围"
     },
     {
+      "name": "mp_7957835e",
+      "value": "连接已保存的服务"
+    },
+    {
       "name": "mp_79b4a5df",
       "value": "海报暂不可用"
     },
@@ -1025,8 +1237,24 @@
       "value": "滚动速度"
     },
     {
+      "name": "mp_7c088669",
+      "value": "复用中…"
+    },
+    {
+      "name": "mp_7c11c1b2",
+      "value": "智能助手"
+    },
+    {
+      "name": "mp_7cc8d6a5",
+      "value": "家庭"
+    },
+    {
       "name": "mp_7d126146",
       "value": "删除服务？"
+    },
+    {
+      "name": "mp_7d1f7897",
+      "value": "识别词、屏蔽词与规则"
     },
     {
       "name": "mp_7d34369f",
@@ -1043,6 +1271,10 @@
     {
       "name": "mp_7e60ffb1",
       "value": "通行密钥已添加。"
+    },
+    {
+      "name": "mp_7e73bc48",
+      "value": "入库记录与手动重整理"
     },
     {
       "name": "mp_7ea6ff3e",
@@ -1089,6 +1321,10 @@
       "value": "当前值（不在选项中）"
     },
     {
+      "name": "mp_8483cd2b",
+      "value": "工作台"
+    },
+    {
       "name": "mp_848aaab0",
       "value": "请检查此项的值"
     },
@@ -1109,20 +1345,52 @@
       "value": "连接与显示"
     },
     {
+      "name": "mp_869d24d2",
+      "value": "多站搜索与精细筛选"
+    },
+    {
+      "name": "mp_86c6c2eb",
+      "value": "热门电影"
+    },
+    {
       "name": "mp_86e11829",
       "value": "服务地址"
+    },
+    {
+      "name": "mp_873fc984",
+      "value": "儿童"
     },
     {
       "name": "mp_878af01d",
       "value": "底部弹幕"
     },
     {
+      "name": "mp_886237e7",
+      "value": "西部"
+    },
+    {
+      "name": "mp_89121f40",
+      "value": "删除已保存服务"
+    },
+    {
       "name": "mp_8921db5c",
       "value": "无法连接通知服务，请检查网络与登录状态。"
     },
     {
+      "name": "mp_89752c1f",
+      "value": "网络测试"
+    },
+    {
+      "name": "mp_89a13d65",
+      "value": "已复用「%s」到我的订阅。"
+    },
+    {
       "name": "mp_89e77dae",
       "value": "当前播放"
+    },
+    {
+      "name": "mp_8a895958",
+      "value": "尝试修改搜索关键词或下拉刷新。"
     },
     {
       "name": "mp_8b826b8b",
@@ -1137,12 +1405,20 @@
       "value": "暂无内容"
     },
     {
+      "name": "mp_8d8943ae",
+      "value": "科幻"
+    },
+    {
       "name": "mp_8de89067",
       "value": "通知与智能"
     },
     {
       "name": "mp_8f085bab",
       "value": "已保存的服务"
+    },
+    {
+      "name": "mp_8feb9308",
+      "value": "科幻奇幻"
     },
     {
       "name": "mp_901ea0e2",
@@ -1153,8 +1429,16 @@
       "value": "清理"
     },
     {
+      "name": "mp_90c6b995",
+      "value": "榜单探索与曲目播放"
+    },
+    {
       "name": "mp_90f9250e",
       "value": "后台中转"
+    },
+    {
+      "name": "mp_91da0396",
+      "value": "快捷前缀"
     },
     {
       "name": "mp_9203b76d",
@@ -1197,12 +1481,24 @@
       "value": "弹幕服务配置"
     },
     {
+      "name": "mp_98939191",
+      "value": "结构化查看与级别过滤"
+    },
+    {
+      "name": "mp_999d7122",
+      "value": "快捷工具"
+    },
+    {
       "name": "mp_99f6904f",
       "value": "小时"
     },
     {
       "name": "mp_9a051ee2",
       "value": "正在检测服务连接…"
+    },
+    {
+      "name": "mp_9b0519a1",
+      "value": "助手"
     },
     {
       "name": "mp_9b0c6c78",
@@ -1221,12 +1517,24 @@
       "value": "实例与刷新"
     },
     {
+      "name": "mp_9c679efb",
+      "value": "定时服务"
+    },
+    {
       "name": "mp_9ca32f98",
       "value": "正在保存…"
     },
     {
+      "name": "mp_9ca5898d",
+      "value": "站点配置与流量监控"
+    },
+    {
       "name": "mp_9d745525",
       "value": "页面暂时无法恢复，请检查连接后重新打开。未确认的操作不会自动重试。"
+    },
+    {
+      "name": "mp_9e857c75",
+      "value": "识别与规则"
     },
     {
       "name": "mp_9f206633",
@@ -1253,6 +1561,10 @@
       "value": "用户名"
     },
     {
+      "name": "mp_a26790d4",
+      "value": "后台任务查看与触发"
+    },
+    {
       "name": "mp_a3148a4e",
       "value": "登录你的服务，继续管理订阅与媒体。"
     },
@@ -1265,6 +1577,10 @@
       "value": "用兼容网页容器打开"
     },
     {
+      "name": "mp_a38e3cbf",
+      "value": "全局搜索"
+    },
+    {
       "name": "mp_a3ccf702",
       "value": "数据源"
     },
@@ -1275,6 +1591,14 @@
     {
       "name": "mp_a4474dd6",
       "value": "账号与服务"
+    },
+    {
+      "name": "mp_a46f5f42",
+      "value": "搜索社区分享"
+    },
+    {
+      "name": "mp_a54d1159",
+      "value": "自动测速与连通检测"
     },
     {
       "name": "mp_a5d9fdec",
@@ -1349,12 +1673,20 @@
       "value": "尚未启用"
     },
     {
+      "name": "mp_aee1d4e2",
+      "value": "系统检查"
+    },
+    {
       "name": "mp_af908096",
       "value": "方式"
     },
     {
       "name": "mp_afb3c40c",
       "value": "音乐"
+    },
+    {
+      "name": "mp_ai_741c6d7e",
+      "value": "AI 对话与自动化操控"
     },
     {
       "name": "mp_api_key_10faa9d8",
@@ -1477,6 +1809,14 @@
       "value": "AVPlayer 原生"
     },
     {
+      "name": "mp_b14f0fab",
+      "value": "返回上一页"
+    },
+    {
+      "name": "mp_b1c8b488",
+      "value": "复用订阅失败，请稍后重试"
+    },
+    {
       "name": "mp_b2d4bcee",
       "value": "播放暂不可用"
     },
@@ -1487,6 +1827,10 @@
     {
       "name": "mp_b30a6fdf",
       "value": "添加服务"
+    },
+    {
+      "name": "mp_b36a738e",
+      "value": "暂时无法载入订阅分享"
     },
     {
       "name": "mp_b4573f61",
@@ -1515,6 +1859,14 @@
     {
       "name": "mp_b50b0b30",
       "value": "账号信息仅发送到当前服务。记住的账号密码仅保存在本机，验证码不会保存。"
+    },
+    {
+      "name": "mp_b64804ba",
+      "value": "正在登录..."
+    },
+    {
+      "name": "mp_b68b59e8",
+      "value": "插件市场"
     },
     {
       "name": "mp_b6dd4c32",
@@ -1553,6 +1905,10 @@
       "value": "照片图库"
     },
     {
+      "name": "mp_b9d1a421",
+      "value": "复用订阅"
+    },
+    {
       "name": "mp_b9efdd4c",
       "value": "当前账号还没有绑定通知设备。"
     },
@@ -1581,6 +1937,10 @@
       "value": "系统没有提供有效本地文件"
     },
     {
+      "name": "mp_bc7e9790",
+      "value": "已安装插件"
+    },
+    {
       "name": "mp_bcc3a869",
       "value": "影视资源"
     },
@@ -1589,12 +1949,20 @@
       "value": "已启用，只读显示当前账号允许的内容。"
     },
     {
+      "name": "mp_bd7866eb",
+      "value": "复用 %s 次"
+    },
+    {
       "name": "mp_bde0b46a",
       "value": "密码仅在本机安全保存，验证码不会保存。"
     },
     {
       "name": "mp_be577c3b",
       "value": "自动选择（推荐）"
+    },
+    {
+      "name": "mp_be78b205",
+      "value": "历史"
     },
     {
       "name": "mp_be7f8395",
@@ -1621,12 +1989,20 @@
       "value": "选择字幕"
     },
     {
+      "name": "mp_c1ebb0d1",
+      "value": "暂时无法载入订阅广场"
+    },
+    {
       "name": "mp_c1f0f76d",
       "value": "订阅日历"
     },
     {
       "name": "mp_c2e7e96e",
       "value": "编辑计划"
+    },
+    {
+      "name": "mp_c303690c",
+      "value": "删除服务 %s"
     },
     {
       "name": "mp_c46b84fe",
@@ -1713,12 +2089,20 @@
       "value": "关闭播放器"
     },
     {
+      "name": "mp_cbeffbe8",
+      "value": "剧情"
+    },
+    {
       "name": "mp_cc19798b",
       "value": "工作流"
     },
     {
       "name": "mp_cc35d36b",
       "value": "连接超时，请检查网络及服务状态后重试。"
+    },
+    {
+      "name": "mp_cc9aa20a",
+      "value": "实时日志"
     },
     {
       "name": "mp_cc9bbd8c",
@@ -1751,6 +2135,34 @@
     {
       "name": "mp_cloudflare_a5b966cd",
       "value": "Cloudflare"
+    },
+    {
+      "name": "mp_cloudflare_access_03110be9",
+      "value": "通过 Cloudflare Access 认证"
+    },
+    {
+      "name": "mp_cloudflare_access_177daf12",
+      "value": "Cloudflare Access 已授权"
+    },
+    {
+      "name": "mp_cloudflare_access_968d4266",
+      "value": "正在进行 Cloudflare Access 认证…"
+    },
+    {
+      "name": "mp_cloudflare_access_a264c4e5",
+      "value": "重新进行 Cloudflare Access 认证"
+    },
+    {
+      "name": "mp_cloudflare_access_e90242be",
+      "value": "检测到 Cloudflare Access 验证要求"
+    },
+    {
+      "name": "mp_cloudflare_access_feea4208",
+      "value": "清除 Cloudflare Access 授权"
+    },
+    {
+      "name": "mp_cloudflare_access_oauth_e04d0fbf",
+      "value": "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权"
     },
     {
       "name": "mp_d013d4bd",
@@ -1805,6 +2217,10 @@
       "value": "部分配置暂不支持原生编辑，保存已停用。"
     },
     {
+      "name": "mp_d39a51b8",
+      "value": "犯罪"
+    },
+    {
       "name": "mp_d3d59c09",
       "value": "通知中心"
     },
@@ -1841,12 +2257,20 @@
       "value": "完整表达式"
     },
     {
+      "name": "mp_d59f45e8",
+      "value": "组件健康与运行状态"
+    },
+    {
       "name": "mp_d5bb6069",
       "value": "页面仍在加载，正在等待连接和页面资源就绪。"
     },
     {
       "name": "mp_d5d8edd1",
       "value": "界面语言"
+    },
+    {
+      "name": "mp_d7872642",
+      "value": "冒险"
     },
     {
       "name": "mp_d806ebc1",
@@ -1871,6 +2295,18 @@
     {
       "name": "mp_d949ea44",
       "value": "弹窗操作"
+    },
+    {
+      "name": "mp_d996d7ab",
+      "value": "密码仅在本机加密安全保存，验证码不会保存。"
+    },
+    {
+      "name": "mp_d9d98278",
+      "value": "动作"
+    },
+    {
+      "name": "mp_d_07d3b2f7",
+      "value": "评分 ≥ %d"
     },
     {
       "name": "mp_d_1a05ef15",
@@ -1933,6 +2369,10 @@
       "value": "直流播放"
     },
     {
+      "name": "mp_e2d53a6d",
+      "value": "重试"
+    },
+    {
       "name": "mp_e3526937",
       "value": "星期"
     },
@@ -1965,12 +2405,24 @@
       "value": "服务与账号"
     },
     {
+      "name": "mp_e712045a",
+      "value": "肥皂剧"
+    },
+    {
       "name": "mp_e77643fa",
       "value": "重试连接"
     },
     {
       "name": "mp_e7964b23",
       "value": "选取文件"
+    },
+    {
+      "name": "mp_e7cb4599",
+      "value": "未认证"
+    },
+    {
+      "name": "mp_e8e8a869",
+      "value": "恐怖"
     },
     {
       "name": "mp_e91365cf",
@@ -2061,6 +2513,10 @@
       "value": "管理员"
     },
     {
+      "name": "mp_efd4d978",
+      "value": "复用订阅失败，可能已存在相同订阅或网络异常。"
+    },
+    {
       "name": "mp_efd9aa2e",
       "value": "下载状态"
     },
@@ -2101,6 +2557,10 @@
       "value": "无法连接服务，请检查地址、端口和服务状态后重试。"
     },
     {
+      "name": "mp_f3940ada",
+      "value": "切换实例"
+    },
+    {
       "name": "mp_f3ea6d34",
       "value": "操作"
     },
@@ -2129,6 +2589,10 @@
       "value": "显示密码"
     },
     {
+      "name": "mp_f67c9a79",
+      "value": "%s，已选中"
+    },
+    {
       "name": "mp_f74efb4f",
       "value": "小组件"
     },
@@ -2143,6 +2607,10 @@
     {
       "name": "mp_f84589c8",
       "value": "此设备未能安全保存部分登录信息，下次可能需要重新输入。"
+    },
+    {
+      "name": "mp_f85e0eca",
+      "value": "复用次数"
     },
     {
       "name": "mp_f8d2d907",
@@ -2163,6 +2631,14 @@
     {
       "name": "mp_f9e6afb1",
       "value": "通知服务中心"
+    },
+    {
+      "name": "mp_fa6968d9",
+      "value": "全部类型"
+    },
+    {
+      "name": "mp_fabc141f",
+      "value": "搜索社区分享…"
     },
     {
       "name": "mp_fadf24db",
@@ -2209,6 +2685,10 @@
       "value": "简繁转换"
     },
     {
+      "name": "mp_fd9a620f",
+      "value": "将「%s」的过滤规则添加到我的订阅列表吗？"
+    },
+    {
       "name": "mp_fd9ce928",
       "value": "管理当前账号的登录密钥"
     },
@@ -2219,6 +2699,10 @@
     {
       "name": "mp_fdc1bfa5",
       "value": "播放方式"
+    },
+    {
+      "name": "mp_fe20133d",
+      "value": "暂无热门订阅数据"
     },
     {
       "name": "mp_fe33307a",
@@ -2265,6 +2749,10 @@
       "value": "请输入包含 http:// 或 https:// 的完整服务地址。"
     },
     {
+      "name": "mp_https_20eb3ae5",
+      "value": "允许自签名 HTTPS 证书"
+    },
+    {
       "name": "mp_https_27dd23e2",
       "value": "当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。"
     },
@@ -2275,6 +2763,10 @@
     {
       "name": "mp_https_apppush_ddee8bb6",
       "value": "请输入 HTTPS 服务地址，并与实例的 AppPush 消息中心保持一致。"
+    },
+    {
+      "name": "mp_https_bb7fe2d6",
+      "value": "信任自签名 HTTPS 证书"
     },
     {
       "name": "mp_https_f56d307b",
@@ -2319,6 +2811,10 @@
     {
       "name": "mp_moviepilot_1313e380",
       "value": "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。"
+    },
+    {
+      "name": "mp_moviepilot_17f86e16",
+      "value": "已获取同源网关凭据，不影响 MoviePilot 账号令牌"
     },
     {
       "name": "mp_moviepilot_19ecc094",
@@ -2379,6 +2875,18 @@
     {
       "name": "mp_mpv_0f7c51b4",
       "value": "MPV 全能"
+    },
+    {
+      "name": "mp_nas_bbfa7971",
+      "value": "局域网 NAS 自签证书无法通过系统校验时开启"
+    },
+    {
+      "name": "mp_nas_c49746d8",
+      "value": "局域网 NAS 自签证书的兼容选项"
+    },
+    {
+      "name": "mp_nas_d63b91a1",
+      "value": "内网 NAS 或私有证书环境可开启"
     },
     {
       "name": "mp_play_api_972d0fcb",

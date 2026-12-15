@@ -41,6 +41,7 @@ import {
   HarmonyPosterGridSkeleton,
   HarmonyPosterRowCardGridSkeleton,
   HarmonySubscribeFilesSheetSkeleton,
+  harmonyText,
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText
@@ -107,6 +108,7 @@ function defaultPopularFilters(): MpPopularSubscriptionFilters {
  */
 @Component
 export struct HarmonySubscriptionsPage {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -803,7 +805,9 @@ export struct HarmonySubscriptionsPage {
     this.forkingShareId = sh.id;
     const ok = await MoviePilotRepository.shared().forkSubscribeShare(sh);
     this.forkingShareId = -1;
-    this.feedbackMsg = ok ? `已复用订阅「${sh.shareTitle || sh.name}」` : '复用订阅失败，请稍后重试';
+    this.feedbackMsg = ok
+      ? harmonyText(this.locale, this.getUIContext(), '已复用订阅「%@」', sh.shareTitle || sh.name)
+      : harmonyText(this.locale, this.getUIContext(), '复用订阅失败，请稍后重试');
     if (ok) {
       const nextRev = (AppStorage.get<number>('mp_subscriptions_refresh_rev') ?? 0) + 1;
       AppStorage.setOrCreate('mp_subscriptions_refresh_rev', nextRev);
@@ -1549,22 +1553,22 @@ export struct HarmonySubscriptionsPage {
   forkConfirmSheetBuilder() {
     Scroll() {
       Column({ space: 16 }) {
-        Text('复用订阅')
+        Text(harmonyText(this.locale, this.getUIContext(), '复用订阅'))
           .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
           .width('100%')
-        Text(`将「${this.pendingForkShare ? (this.pendingForkShare.shareTitle || this.pendingForkShare.name) : ''}」的过滤规则添加到我的订阅列表吗？`)
+        Text(harmonyText(this.locale, this.getUIContext(), '将「%@」的过滤规则添加到我的订阅列表吗？', this.pendingForkShare ? (this.pendingForkShare.shareTitle || this.pendingForkShare.name) : ''))
           .fontSize(14)
           .fontColor(mpSecondaryText(this.isDark))
           .width('100%')
         Row({ space: 12 }) {
-          Button('取消')
+          Button(harmonyText(this.locale, this.getUIContext(), '取消'))
             .layoutWeight(1).height(46).borderRadius(23)
             .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
             .fontColor(mpPrimaryText(this.isDark))
             .onClick(() => { this.showForkConfirm = false; })
-          Button('确认复用')
+          Button(harmonyText(this.locale, this.getUIContext(), '确认复用'))
             .layoutWeight(1).height(46).borderRadius(23)
             .backgroundColor(this.accentHex)
             .fontColor(Color.White)
@@ -1609,7 +1613,7 @@ export struct HarmonySubscriptionsPage {
   popularFilterPill(kind: string) {
     Row({ space: 5 }) {
       Text(this.popularFilterTitle(kind, this.squareModeIndex === 1,
-        this.squareModeIndex === 0 ? this.popularMovieFilters : this.popularTvFilters))
+        this.squareModeIndex === 0 ? this.popularMovieFilters : this.popularTvFilters, this.locale))
         .fontSize(13).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
         .maxLines(1)
       SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(12).fontColor([mpSecondaryText(this.isDark)])
@@ -1635,10 +1639,20 @@ export struct HarmonySubscriptionsPage {
   }
 
   /** 根据当前分区和筛选取出与菜单一致的可读标题。 */
-  private popularFilterTitle(kind: string, television: boolean, filters: MpPopularSubscriptionFilters): string {
+  private popularFilterTitle(kind: string, television: boolean, filters: MpPopularSubscriptionFilters,
+    locale: string): string {
     const selection = this.popularFilterValue(kind, filters);
-    return this.popularFilterOptions(kind, television)
-      .find((option: PopularSubscriptionOption): boolean => option.value === selection)?.label ?? '';
+    const option = this.popularFilterOptions(kind, television)
+      .find((candidate: PopularSubscriptionOption): boolean => candidate.value === selection);
+    return option ? this.popularOptionTitle(kind, option, locale) : '';
+  }
+
+  /** 评分按数字格式化，其余选项保持协议值与固定文案分离。 */
+  private popularOptionTitle(kind: string, option: PopularSubscriptionOption, locale: string): string {
+    if (kind === 'rating' && option.value !== '0') {
+      return harmonyText(locale, this.getUIContext(), '评分 ≥ %d', Number(option.value));
+    }
+    return harmonyText(locale, this.getUIContext(), option.label);
   }
 
   /** 原生系统菜单标记已选项目，选择后重新读取榜单。 */
@@ -1649,7 +1663,7 @@ export struct HarmonySubscriptionsPage {
         MenuItem({
           content: option.value === this.popularFilterValue(kind,
             this.squareModeIndex === 0 ? this.popularMovieFilters : this.popularTvFilters)
-            ? `✓ ${option.label}` : option.label
+            ? '✓ ' + this.popularOptionTitle(kind, option, this.locale) : this.popularOptionTitle(kind, option, this.locale)
         })
           .onClick(() => { this.changePopularFilter(kind, option.value); })
       }, (option: PopularSubscriptionOption): string => option.value)
@@ -1672,7 +1686,7 @@ export struct HarmonySubscriptionsPage {
       } else {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.flame')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          Text(this.failedPopularPage === 1 ? '暂时无法载入热门推荐' : '暂无热门推荐')
+          Text(harmonyText(this.locale, this.getUIContext(), this.failedPopularPage === 1 ? '暂时无法载入热门推荐' : '暂无热门推荐'))
             .fontSize(14).fontColor(mpSecondaryText(this.isDark))
         }
         .width('100%')
@@ -1685,8 +1699,8 @@ export struct HarmonySubscriptionsPage {
             LoadingProgress().width(24).height(24).color(this.accentHex)
           } else {
             NativeAdaptivePill({
-              title: this.failedPopularPage === 0 ? '加载更多' :
-                (this.failedPopularPage === 1 ? '重试' : '读取失败，重试'),
+              title: harmonyText(this.locale, this.getUIContext(), this.failedPopularPage === 0 ? '加载更多' :
+                (this.failedPopularPage === 1 ? '重试' : '读取失败，重试')),
               onTap: () => { this.loadPopularPage(this.failedPopularPage === 1); }
             })
           }
@@ -2029,7 +2043,7 @@ export struct HarmonySubscriptionsPage {
         })
       } else {
         HarmonyPageHeader({
-          title: '订阅',
+          title: harmonyText(this.locale, this.getUIContext(), '订阅'),
           centerTitle: true,
           leadingPrimarySymbol: 'sys.symbol.calendar',
           leadingPrimaryAccessibility: '追剧日历',
@@ -2127,7 +2141,11 @@ export struct HarmonySubscriptionsPage {
         } else if (this.mainTabIndex === 1) {
           Column() {
             HarmonySegmentedSwitch({
-              options: ['热门电影', '热门剧集', '社区分享'],
+              options: [
+                harmonyText(this.locale, this.getUIContext(), '热门电影'),
+                harmonyText(this.locale, this.getUIContext(), '热门剧集'),
+                harmonyText(this.locale, this.getUIContext(), '社区分享')
+              ],
               selectedIndex: this.squareModeIndex,
               onSelect: (idx: number) => {
                 if (idx !== this.squareModeIndex) {
@@ -2143,7 +2161,7 @@ export struct HarmonySubscriptionsPage {
             Row({ space: 8 }) {
               HarmonyFormSearchBar({
                 value: this.shareDraft,
-                placeholder: '搜索社区分享',
+                placeholder: harmonyText(this.locale, this.getUIContext(), '搜索社区分享'),
                 onChange: (value: string) => {
                   this.shareDraft = value;
                   if (value.length === 0 && this.shareLookup.length > 0) { this.loadSharePage(true); }
@@ -2151,7 +2169,7 @@ export struct HarmonySubscriptionsPage {
                 onSubmit: () => { this.loadSharePage(true); }
               }).layoutWeight(1)
               NativeAdaptivePill({
-                title: this.shareDraft.trim().length > 0 ? '搜索' : '刷新',
+                title: harmonyText(this.locale, this.getUIContext(), this.shareDraft.trim().length > 0 ? '搜索' : '刷新'),
                 onTap: () => { this.loadSharePage(true); }
               })
             }.padding({ left: 16, right: 16, top: 6 }).width('100%')
@@ -2168,10 +2186,11 @@ export struct HarmonySubscriptionsPage {
           } else if (this.shares.length === 0) {
             Column({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.flame')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-              Text(this.failedSharePage === 1 ? '暂时无法载入订阅分享' : '暂无匹配的订阅分享')
+              Text(harmonyText(this.locale, this.getUIContext(),
+                this.failedSharePage === 1 ? '暂时无法载入订阅分享' : '暂无匹配的订阅分享'))
                 .fontSize(14).fontColor(mpSecondaryText(this.isDark))
               if (this.failedSharePage === 1) {
-                NativeAdaptivePill({ title: '重试', onTap: () => { this.loadSharePage(true); } })
+                NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '重试'), onTap: () => { this.loadSharePage(true); } })
               }
             }
             .width('100%')
@@ -2224,7 +2243,7 @@ export struct HarmonySubscriptionsPage {
                               .padding({ left: 7, right: 7, top: 3, bottom: 3 })
                               .borderRadius(10)
                               .backgroundColor(HarmonyAppearanceStore.withAlpha('#F29B38', this.isDark ? '26' : '16'))
-                              .accessibilityText(`复用 ${sh.count} 次`)
+                              .accessibilityText(harmonyText(this.locale, this.getUIContext(), '复用 %@ 次', String(sh.count)))
                             }
                           }.width('100%')
 
@@ -2237,7 +2256,8 @@ export struct HarmonySubscriptionsPage {
                           }
 
                           Row({ space: 8 }) {
-                            Text(`分享者：${sh.shareUser} · ${sh.type}${sh.year ? ' · ' + sh.year : ''}`)
+                            Text(harmonyText(this.locale, this.getUIContext(), '分享者：%@', sh.shareUser) +
+                              ' · ' + harmonyText(this.locale, this.getUIContext(), sh.type) + (sh.year ? ' · ' + sh.year : ''))
                               .fontSize(11)
                               .fontColor(mpSecondaryText(this.isDark))
                               .maxLines(1)
@@ -2248,7 +2268,7 @@ export struct HarmonySubscriptionsPage {
                               SymbolGlyph($r('sys.symbol.plus'))
                                 .fontSize(12)
                                 .fontColor([Color.White])
-                              Text(this.forkingShareId === sh.id ? '复用中…' : '复用订阅')
+                              Text(harmonyText(this.locale, this.getUIContext(), this.forkingShareId === sh.id ? '复用中…' : '复用订阅'))
                                 .fontSize(12)
                                 .fontWeight(FontWeight.Bold)
                                 .fontColor(Color.White)
@@ -2294,7 +2314,7 @@ export struct HarmonySubscriptionsPage {
                   LoadingProgress().width(24).height(24).color(this.accentHex)
                 } else {
                   NativeAdaptivePill({
-                    title: this.failedSharePage > 0 ? '读取失败，重试' : '加载更多',
+                    title: harmonyText(this.locale, this.getUIContext(), this.failedSharePage > 0 ? '读取失败，重试' : '加载更多'),
                     onTap: () => { this.loadSharePage(this.failedSharePage === 1); }
                   })
                 }

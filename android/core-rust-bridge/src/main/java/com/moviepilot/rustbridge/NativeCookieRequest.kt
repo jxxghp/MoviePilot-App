@@ -10,6 +10,7 @@ class NativeCookieRequest internal constructor(
     val serverUrl: String?,
     val token: String?,
     internal val cloudflareToken: String?,
+    internal val language: String? = null,
 ) {
     /** 在实际网络跳转时复核原代次与完整实例路径，不能以同名账号或相同 Token 重新绑定。 */
     fun permits(url: String): Boolean = serverUrl != null && RustCoreBridge.containsUrl(serverUrl, url) &&
@@ -19,16 +20,16 @@ class NativeCookieRequest internal constructor(
     internal fun restrictedTo(serverUrl: String?): NativeCookieRequest {
         val normalized = serverUrl?.let { RustCoreBridge.normalizeAddress(it).getOrNull() } ?: return this
         if (!permits(normalized)) return NONE
-        return NativeCookieRequest(session, normalized, token, cloudflareToken)
+        return NativeCookieRequest(session, normalized, token, cloudflareToken, language)
     }
 
     /** 资源端点沿用原 Cookie 归属，仅去掉网络层自动补回的主令牌。 */
     internal fun withoutBearer(): NativeCookieRequest =
-        NativeCookieRequest(session, serverUrl, null, cloudflareToken)
+        NativeCookieRequest(session, serverUrl, null, cloudflareToken, language)
 
-    /** 续签网关令牌只补充原快照，Provider 等待期间发生重登也不得重新捕获 Cookie 代次。 */
-    internal fun withCloudflareToken(value: String?): NativeCookieRequest =
-        NativeCookieRequest(session, serverUrl, token, value?.trim()?.takeIf(String::isNotEmpty))
+    /** 仅补充原请求的网关令牌与界面语言，保留原 Cookie 代次。 */
+    internal fun withRequestMetadata(cloudflareToken: String?, language: String): NativeCookieRequest =
+        NativeCookieRequest(session, serverUrl, token, cloudflareToken?.trim()?.takeIf(String::isNotEmpty), language)
 
     /** 读取仍属于本次代次且匹配目标 URL 的资源 Cookie。 */
     internal fun cookies(url: HttpUrl): List<Cookie> =

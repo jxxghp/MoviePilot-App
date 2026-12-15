@@ -73,13 +73,13 @@ struct NativeSubscribeCommunityPage: View {
         Group {
           if selectedTab == .shares {
             standaloneContent
-              .searchable(text: $searchText, prompt: "搜索社区分享")
+              .searchable(text: $searchText, prompt: L10n.text("搜索社区分享"))
               .onSubmit(of: .search) { reloadToken += 1 }
           } else {
             standaloneContent
           }
         }
-        .navigationTitle("订阅广场")
+        .navigationTitle(L10n.text("订阅广场"))
         .navigationBarTitleDisplayMode(.inline)
         .nativeTopNavigationBar()
       }
@@ -94,19 +94,19 @@ struct NativeSubscribeCommunityPage: View {
     }
     .onDisappear { loadGeneration += 1 }
     .alert(
-      "复用订阅",
+      L10n.text("复用订阅"),
       isPresented: Binding(
         get: { pendingFork != nil },
         set: { if !$0 { pendingFork = nil } }
       ),
       presenting: pendingFork
     ) { item in
-      Button("确认复用") {
+      Button(L10n.text("确认复用")) {
         Task { await forkShare(item) }
       }
-      Button("取消", role: .cancel) {}
+      Button(L10n.text("取消"), role: .cancel) {}
     } message: { item in
-      Text("将「\(item.displayTitle)」的过滤规则添加到我的订阅列表吗？")
+      Text(L10n.format("将「%@」的过滤规则添加到我的订阅列表吗？", item.displayTitle))
     }
   }
 
@@ -185,7 +185,7 @@ struct NativeSubscribeCommunityPage: View {
       Image(systemName: "magnifyingglass")
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
-      TextField("搜索社区分享…", text: $searchText)
+      TextField(L10n.text("搜索社区分享…"), text: $searchText)
         .font(.subheadline)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
@@ -201,7 +201,7 @@ struct NativeSubscribeCommunityPage: View {
             .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("清除筛选")
+        .accessibilityLabel(L10n.text("清除筛选"))
       }
     }
     .padding(.horizontal, 12)
@@ -274,7 +274,8 @@ struct NativeSubscribeCommunityPage: View {
   ) -> some View {
     Menu {
       ForEach(options, id: \.0) { option in
-        let (value, label) = option
+        let (value, key) = option
+        let label = popularOptionTitle(key, value: value)
         Button {
           select(value)
         } label: {
@@ -283,7 +284,8 @@ struct NativeSubscribeCommunityPage: View {
       }
     } label: {
       HStack(spacing: 4) {
-        Text(options.first(where: { $0.0 == selection })?.1 ?? "").font(.subheadline)
+        Text(popularOptionTitle(options.first(where: { $0.0 == selection })?.1 ?? "", value: selection))
+          .font(.subheadline)
         Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
       }
       .lineLimit(1)
@@ -297,6 +299,12 @@ struct NativeSubscribeCommunityPage: View {
       }
     }
     .accessibilityIdentifier(identifier)
+  }
+
+  /// 评分保留数值并使用共享格式，其他菜单选项使用固定词条。
+  private func popularOptionTitle(_ key: String, value: String) -> String {
+    if key == "评分 ≥ %d", let rating = Int(value) { return L10n.format(key, rating) }
+    return L10n.text(key)
   }
 
   /// 各媒体分区保留自己的筛选，修改后从第一页开始。
@@ -548,11 +556,11 @@ struct NativeSubscribeCommunityPage: View {
                     Capsule().strokeBorder(.primary.opacity(0.16), lineWidth: 0.6)
                   }
               }
-              .accessibilityLabel("复用 \(count) 次")
+              .accessibilityLabel(L10n.format("复用 %@ 次", String(count)))
             }
           }
           if let user = item.shareUser, !user.isEmpty {
-            Text("分享者：\(user)")
+            Text(L10n.format("分享者：%@", user))
               .font(.caption)
               .foregroundStyle(.primary.opacity(0.64))
           }
@@ -587,7 +595,7 @@ struct NativeSubscribeCommunityPage: View {
                 } else {
                   Image(systemName: "arrow.triangle.branch").font(.caption2.weight(.semibold))
                 }
-                Text("复用订阅").font(.caption.weight(.semibold))
+                Text(L10n.text("复用订阅")).font(.caption.weight(.semibold))
               }
               .foregroundStyle(.primary)
               .padding(.horizontal, 12)
@@ -644,8 +652,8 @@ struct NativeSubscribeCommunityPage: View {
         Image(systemName: "rectangle.stack")
           .font(.largeTitle)
           .foregroundStyle(.primary.opacity(0.55))
-        Text(title).font(.headline)
-        Text(subtitle).font(.footnote).foregroundStyle(.primary.opacity(0.65))
+        Text(L10n.text(title)).font(.headline)
+        Text(L10n.text(subtitle)).font(.footnote).foregroundStyle(.primary.opacity(0.65))
       }
       .frame(maxWidth: .infinity, minHeight: 150)
     }
@@ -655,7 +663,7 @@ struct NativeSubscribeCommunityPage: View {
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
-        Label("暂时无法载入订阅广场", systemImage: "exclamationmark.triangle").font(.headline)
+        Label(L10n.text("暂时无法载入订阅广场"), systemImage: "exclamationmark.triangle").font(.headline)
         Button("重试") { reloadToken += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-community-retry")
@@ -863,7 +871,7 @@ private struct NativePopularSubscribeFilters: Equatable {
   static let ratings: [(String, String)] =
     [("0", "不限评分")]
     + (1...10).map {
-      (String($0), "评分 ≥ \($0)")
+      (String($0), "评分 ≥ %d")
     }
 
   /// 电影和剧集使用后端认可的不同类型编号。

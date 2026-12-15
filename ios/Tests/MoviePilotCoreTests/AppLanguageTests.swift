@@ -16,6 +16,28 @@ struct AppLanguageTests {
     #expect(AppLanguage.preferred(in: ["de-DE"]) == .simplifiedChinese)
   }
 
+  /// 恢复实例不会带入旧实例或取消过的连接草稿，首次显式选择只绑定下一次手动连接。
+  @Test func restoresSystemLanguageForUnconfiguredInstances() throws {
+    let suite = "moviepilot-language-tests-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = LanguagePreferences(defaults: defaults)
+    let first = UUID()
+    let second = UUID()
+    store.select(.english, instanceID: first)
+    store.select(.simplifiedChinese)
+    store.activate(first, consumeNext: false, systemLanguage: .traditionalChinese)
+    #expect(defaults.string(forKey: AppLanguage.preferenceKey) == "en-US")
+    store.cancelNext()
+    store.activate(second, systemLanguage: .traditionalChinese)
+    #expect(defaults.string(forKey: AppLanguage.preferenceKey) == "zh-TW")
+    #expect(store.pending(for: second) == nil)
+    store.select(.simplifiedChinese)
+    store.activate(second, systemLanguage: .traditionalChinese)
+    #expect(store.pending(for: second) == .simplifiedChinese)
+    #expect(store.pending(for: first) == .english)
+  }
+
   /// 连接页选择只绑定下一实例，旧缓存和迟到网页不能覆盖尚未确认的新选择。
   @Test func sharesPreferencesWithoutCrossingInstances() throws {
     let suite = "moviepilot-language-tests-\(UUID())"

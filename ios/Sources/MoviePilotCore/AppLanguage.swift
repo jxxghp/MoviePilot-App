@@ -92,18 +92,32 @@ public struct LanguagePreferences {
 
   /// 连接页选择只应用于下一次连接，已连接时只覆盖当前实例。
   public func select(_ language: AppLanguage, instanceID: UUID? = nil) {
-    saveGlobal(language)
+    if instanceID != nil {
+      saveGlobal(language)
+    } else {
+      defaults.set(language.rawValue, forKey: AppLanguage.preferenceKey)
+    }
     defaults.set(language.rawValue, forKey: instanceID.map(pendingKey) ?? nextKey)
   }
 
-  /// 进入实例时先绑定明确选择；否则恢复该实例最近由网页确认的语言。
-  public func activate(_ instanceID: UUID) {
-    if let next = defaults.string(forKey: nextKey), let language = AppLanguage(rawValue: next) {
+  /// 手动连接时绑定地址页语言；恢复实例时读取该实例偏好或当前系统语言。
+  public func activate(
+    _ instanceID: UUID, consumeNext: Bool = true,
+    systemLanguage: AppLanguage = .preferred(in: Locale.preferredLanguages)
+  ) {
+    if consumeNext, let next = defaults.string(forKey: nextKey),
+      let language = AppLanguage(rawValue: next)
+    {
       select(language, instanceID: instanceID)
-      defaults.removeObject(forKey: nextKey)
-    } else if let language = pending(for: instanceID) ?? cached(for: instanceID) {
-      saveGlobal(language)
+      cancelNext()
+    } else {
+      saveGlobal(pending(for: instanceID) ?? cached(for: instanceID) ?? systemLanguage)
     }
+  }
+
+  /// 离开地址选择时销毁预览值，避免覆盖下一次无关连接。
+  public func cancelNext() {
+    defaults.removeObject(forKey: nextKey)
   }
 
   /// 仅显式未同步选择允许覆盖网页存储；普通缓存绝不覆盖既有 MP_LOCALE。

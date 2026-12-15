@@ -1096,7 +1096,9 @@ test('启动与无认证前台回调等待根页面恢复，不提前清除有�
     AppStorage: { get() {} }, MoviePilotRepository: h.core.MoviePilotRepository,
     NativeHuksStore: h.core.NativeHuksStore,
     HarmonyWidgetSyncService: { shared: () => h.service },
-    HarmonyAppearanceStore: { initDefaults() {}, ensureAppStorageDefaults() {}, normalizeMode: () => 'dark' },
+    HarmonyAppearanceStore: { initDefaults() {}, ensureAppStorageDefaults() {}, syncSystemLanguage() {},
+      normalizeMode: () => 'dark' },
+    harmonySystemLanguages: () => ['zh-CN'],
     PlaybackPreferencesStore: { ensureAppStorageDefaults() {}, async init() {} },
     PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() {} }) },
   })

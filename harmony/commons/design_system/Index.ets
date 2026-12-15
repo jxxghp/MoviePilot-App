@@ -16,6 +16,14 @@ export {
 } from './src/main/ets/store/AppearanceStore';
 
 export {
+  HarmonyLocaleOption,
+  HARMONY_LOCALE_OPTIONS,
+  harmonyLocaleOption,
+  harmonySystemLanguages,
+  harmonyText
+} from './src/main/ets/store/HarmonyAppLanguage';
+
+export {
   PlaybackScaleMode,
   PLAYBACK_SPEED_VALUES,
   PLAYBACK_SPEED_LABELS,
@@ -64,6 +72,7 @@ export {
   HarmonyUnderlineTabBar,
   HarmonySegmentedSwitch,
   HarmonySheetHeader,
+  HarmonyLanguageSelection,
   HarmonyBottomNavBar,
   HarmonySideNavRail,
   FloatingAiMascotButton,

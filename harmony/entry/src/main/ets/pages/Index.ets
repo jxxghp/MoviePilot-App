@@ -108,6 +108,7 @@ interface HarmonyTabRouteState {
 @Component
 struct Index {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) @Watch('onDarkChanged') isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) @Watch('onLanguageChanged') locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) @Watch('onAppearanceModeChanged') appearanceMode: string = 'dark';
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -174,6 +175,13 @@ struct Index {
     }
   };
 
+  /** 应用资源语言变化后，用同一标识请求后端的固定提示。 */
+  private onLanguageChanged(): void {
+    const language = AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? this.locale;
+    MoviePilotRepository.shared().transport.setRequestLanguage(language);
+  }
+
+  /** 深浅切换后同步窗口外观。 */
   private onDarkChanged(): void {
     EntryAbility.syncWindowAppearance(this.isDark);
   }
@@ -314,6 +322,11 @@ struct Index {
         this.userLevel = activeSess.userLevel ?? MoviePilotRepository.parseJwtLevel(activeSess.token) ?? 1;
         this.allowSelfSigned = activeSess.allowSelfSigned;
         const repo = MoviePilotRepository.shared();
+        const beforeLanguageRestore = HarmonyAppearanceStore.exportSnapshot();
+        HarmonyAppearanceStore.activateLanguage(RustCoreBridge.normalizeServerAddress(activeSess.serverUrl), false);
+        this.onLanguageChanged();
+        const languageSnapshot = HarmonyAppearanceStore.exportSnapshot();
+        if (languageSnapshot !== beforeLanguageRestore) { store.saveAppearanceJson(languageSnapshot).catch(() => {}); }
         repo.configureServer(activeSess.serverUrl, activeSess.allowSelfSigned);
         repo.setAuthToken(activeSess.token);
         repo.userLevel = this.userLevel;
@@ -1056,6 +1069,8 @@ struct Index {
 
   /** 从地址选择返回时保留既有页面阶段。 */
   private restoreFromServerSwitch(): void {
+    HarmonyAppearanceStore.cancelPendingLanguage();
+    NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
     const prev = this.serverSwitchReturnStage;
     this.serverSwitchReturnStage = '';
     if (prev === 'login') {
@@ -1068,6 +1083,9 @@ struct Index {
   /** 地址连接先撤销旧认证，确保迟到结果不能重新切回旧地址。 */
   private commitConnectedServer(url: string, selfSigned: boolean): void {
     HarmonyPluginScanManager.shared().interrupt('实例连接已变更');
+    HarmonyAppearanceStore.activateLanguage(RustCoreBridge.normalizeServerAddress(url), true);
+    this.onLanguageChanged();
+    NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
     const returningFromMain = this.serverSwitchReturnStage === 'main';
     const sameAuthenticatedServer = returningFromMain &&
       url === this.serverUrl &&
@@ -1651,7 +1669,10 @@ struct Index {
           },
           onDeleteSaved: (entry: SavedServerEntry) => {
             this.savedServers = this.savedServers.filter((s: SavedServerEntry) => s.url !== entry.url);
-            NativeHuksStore.shared().removeSavedServer(entry.url).catch(() => {});
+            NativeHuksStore.shared().removeSavedServer(entry.url).then(() => {
+              HarmonyAppearanceStore.forgetLanguage(RustCoreBridge.normalizeServerAddress(entry.url));
+              return NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot());
+            }).catch(() => {});
           }
         })
       } else if (this.authStage === 'login') {

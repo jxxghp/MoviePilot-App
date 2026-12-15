@@ -134,6 +134,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.moviepilot.designsystem.NativeLanguageSettingsRow
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.ExpressiveCornerStyle
@@ -345,7 +347,7 @@ fun SettingsHubScreen(
     val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
 
     ExpressiveTintedScaffold(
-        title = "设置",
+        title = moviePilotText("设置"),
         subtitle = host.ifBlank { "MoviePilot 实例配置" },
         onBack = onBack,
     ) {
@@ -606,7 +608,9 @@ fun SettingsHubScreen(
                                     SettingsRow(Icons.Outlined.Notifications, "服务端通知渠道", "$notificationsCount 个已启用", onOpenNotifications, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
                                 }
-                                SettingsRow(Icons.Outlined.Palette, "外观与主题", appearance.summaryText, onOpenAppearance)
+                                NativeLanguageSettingsRow()
+                                NativeSettingsDivider()
+                                SettingsRow(Icons.Outlined.Palette, moviePilotText("外观与主题"), appearance.summaryText, onOpenAppearance)
                                 NativeSettingsDivider()
                                 SettingsRow(
                                     icon = Icons.Outlined.CleaningServices,

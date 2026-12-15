@@ -83,6 +83,9 @@ import {
   HarmonyAdaptiveLayout,
   HarmonyAppearanceMode,
   HarmonyAppearanceStore,
+  HarmonyLanguageSelection,
+  harmonyLocaleOption,
+  harmonyText,
   HarmonyDynamicLight,
   HarmonyThemeColors,
   HarmonyPillTabBar,
@@ -2422,6 +2425,7 @@ export struct HarmonySettingsHubPage {
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) appearanceMode: string = 'dark';
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
@@ -2494,6 +2498,7 @@ export struct HarmonySettingsHubPage {
 
   // 弹层开关
   @State private showAppearanceSheet: boolean = false;
+  @State private showLanguageSheet: boolean = false;
   @State private showUsersSheet: boolean = false;
   @State private showUserEditorSheet: boolean = false;
   @State private userSearchText: string = '';
@@ -4871,6 +4876,20 @@ export struct HarmonySettingsHubPage {
         }
       })
     }
+  }
+
+  /** 将设置页语言选择保存到当前实例，沿用连接页的选择弹窗。 */
+  @Builder
+  languageSheetBuilder() {
+    HarmonyLanguageSelection({
+      locale: this.locale,
+      onCancel: () => { this.showLanguageSheet = false; },
+      onSelect: (code: string) => {
+        HarmonyAppearanceStore.selectLanguage(code, RustCoreBridge.normalizeServerAddress(this.serverUrl));
+        this.persistAppearanceToDisk();
+        this.showLanguageSheet = false;
+      }
+    })
   }
 
   @Builder
@@ -8452,7 +8471,7 @@ export struct HarmonySettingsHubPage {
   build() {
     Column() {
       NativeBackHeader({
-        title: '设置',
+        title: harmonyText(this.locale, this.getUIContext(), '设置'),
         subtitle: this.serverUrl.replace(/^https?:\/\//, ''),
         onBack: () => this.onBack()
       })
@@ -8682,6 +8701,12 @@ export struct HarmonySettingsHubPage {
                   symbolTint: this.accentHex,
                   onTap: () => { this.showAppearanceSheet = true; }
                 })
+                HarmonyFormValueRow({
+                  label: harmonyText(this.locale, this.getUIContext(), '语言'),
+                  value: harmonyLocaleOption(this.locale).label,
+                  isPicker: true,
+                  onTap: () => { this.showLanguageSheet = true; }
+                })
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 HarmonySettingsRow({
                   title: '社区勋章',
@@ -8785,6 +8810,14 @@ export struct HarmonySettingsHubPage {
       .layoutWeight(1)
       .width('100%')
 
+      Blank().width(0).height(0).bindSheet($$this.showLanguageSheet, this.languageSheetBuilder(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
       Blank().width(0).height(0).bindSheet($$this.showAppearanceSheet, this.appearanceSheetBuilder(), {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),

@@ -17,32 +17,12 @@ import {
   HarmonySurfaceModifier,
   HarmonyThemeColors,
   GeneratedDesignTokens,
+  HarmonyLanguageSelection,
+  harmonyLocaleOption,
+  harmonyText,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
-
-/** 登录及连接页使用的语言选项。 */
-interface LocaleOptionItem {
-  code: string;
-  label: string;
-  shortLabel: string;
-}
-
-const LOCALE_OPTIONS: LocaleOptionItem[] = [
-  { code: 'zh-CN', label: '简体中文', shortLabel: '简体' },
-  { code: 'zh-TW', label: '繁體中文', shortLabel: '繁體' },
-  { code: 'en-US', label: 'English', shortLabel: 'EN' }
-];
-
-/** 为语言按钮返回紧凑标签。 */
-function shortLocaleBadge(code: string): string {
-  for (let i = 0; i < LOCALE_OPTIONS.length; i++) {
-    if (LOCALE_OPTIONS[i].code === code) {
-      return LOCALE_OPTIONS[i].shortLabel;
-    }
-  }
-  return '中文';
-}
 
 /**
  * 鸿蒙连接服务页面（固定顶栏对齐 iOS 黄金截图 + 语言选择菜单 + 自签名 HTTPS 开关 + 历史服务删除）。
@@ -52,6 +32,7 @@ export struct HarmonyServerConnectionPage {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_PENDING_LOCALE) pendingLocale: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED) allowSelfSigned: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -78,57 +59,18 @@ export struct HarmonyServerConnectionPage {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
 
-  private sloganText(): string {
-    if (this.locale === 'en-US') {
-      return 'Your media universe, connected anywhere.';
-    }
-    return this.locale === 'zh-TW' ? '你的媒體世界，隨時連接。' : '你的媒体世界，随时连接。';
-  }
-
+  /** 沿用原生弹窗，选择后更新地址页的语言。 */
   @Builder
-  languageSheetBuilder() {
-    Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: '选择界面语言',
-        cancelText: '关闭',
-        onCancel: () => { this.showLangSheet = false; }
-      })
-      Scroll() {
-        Column({ space: 10 }) {
-          ForEach(LOCALE_OPTIONS, (opt: LocaleOptionItem) => {
-            Column() {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16, interactive: true }) {
-                Row() {
-                  Text(opt.label)
-                    .fontSize(15)
-                    .fontWeight(this.locale === opt.code ? FontWeight.Bold : FontWeight.Medium)
-                    .fontColor(this.locale === opt.code ? this.accentHex : mpPrimaryText(this.isDark))
-                    .layoutWeight(1)
-                  if (this.locale === opt.code) {
-                    SymbolGlyph($r('sys.symbol.checkmark'))
-                      .fontSize(18)
-                      .fontColor([this.accentHex])
-                  }
-                }
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .onClick(() => {
-              this.locale = opt.code;
-              NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
-              this.showLangSheet = false;
-            })
-          }, (opt: LocaleOptionItem) => opt.code)
-        }
-        .width('100%')
+  connectionLanguageSheetBuilder() {
+    HarmonyLanguageSelection({
+      locale: this.pendingLocale || this.locale,
+      onCancel: () => { this.showLangSheet = false; },
+      onSelect: (code: string) => {
+        HarmonyAppearanceStore.selectLanguage(code);
+        NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
+        this.showLangSheet = false;
       }
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
-      .width('100%')
-    }
-    .padding(20)
-    .width('100%')
+    })
   }
 
   @Builder
@@ -136,7 +78,7 @@ export struct HarmonyServerConnectionPage {
     Column({ space: this.isShortLandscape() ? 12 : 16 }) {
       CinematicPanel({ panelPadding: this.isShortLandscape() ? 14 : 16 }) {
         Column({ space: 12 }) {
-          TextInput({ placeholder: 'MoviePilot 服务地址', text: this.address })
+          TextInput({ placeholder: harmonyText(this.pendingLocale || this.locale, this.getUIContext(), 'MoviePilot 服务地址'), text: this.address })
             .fontColor(mpPrimaryText(this.isDark))
             .placeholderColor(mpSecondaryText(this.isDark))
             .backgroundColor(Color.Transparent)
@@ -149,7 +91,7 @@ export struct HarmonyServerConnectionPage {
           Divider().color(HarmonyThemeColors.divider(this.isDark))
 
           Row({ space: 8 }) {
-            Text('快捷前缀').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+            Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '快捷前缀')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
             NativeAdaptivePill({
               title: 'https://',
               selected: this.address.startsWith('https://'),
@@ -167,11 +109,11 @@ export struct HarmonyServerConnectionPage {
 
           Row() {
             Column({ space: 2 }) {
-              Text('信任自签名 HTTPS 证书')
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '信任自签名 HTTPS 证书'))
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(mpPrimaryText(this.isDark))
-              Text('局域网 NAS 自签证书无法通过系统校验时开启')
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '局域网 NAS 自签证书无法通过系统校验时开启'))
                 .fontSize(11)
                 .fontColor(mpSecondaryText(this.isDark))
             }
@@ -189,12 +131,12 @@ export struct HarmonyServerConnectionPage {
         }
       }
 
-      Text(this.errorText || '支持 HTTPS、局域网地址和部署子路径。')
+      Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), this.errorText || '支持 HTTPS、局域网地址和部署子路径。'))
         .fontSize(12)
         .fontColor(this.errorText ? GeneratedDesignTokens.semanticColor('danger', this.isDark) : mpSecondaryText(this.isDark))
         .width('100%')
 
-      Button(this.locale === 'en-US' ? 'Connect →' : '连接 →')
+      Button(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接 →'))
         .width('100%')
         .height(this.isShortLandscape() ? 46 : 52)
         .borderRadius(this.isShortLandscape() ? 23 : 26)
@@ -249,7 +191,7 @@ export struct HarmonyServerConnectionPage {
 
             if (this.cfAuthorized && !this.cfBusy) {
               Divider().color(HarmonyThemeColors.divider(this.isDark))
-              Text('清除 Cloudflare Access 授权')
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '清除 Cloudflare Access 授权'))
                 .fontSize(13)
                 .fontColor(GeneratedDesignTokens.semanticColor('danger', this.isDark))
                 .width('100%')
@@ -261,7 +203,7 @@ export struct HarmonyServerConnectionPage {
       }
 
       if (this.savedServers.length > 0) {
-        Text('已保存的服务')
+        Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '已保存的服务'))
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(mpSecondaryText(this.isDark))
@@ -299,7 +241,7 @@ export struct HarmonyServerConnectionPage {
               .width(34)
               .height(34)
               .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-              .accessibilityText(`删除服务 ${entry.name}`)
+              .accessibilityText(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '删除服务 %@', entry.name))
               .onClick(() => this.onDeleteSaved(entry))
 
               SymbolGlyph($r('sys.symbol.chevron_forward'))
@@ -330,7 +272,7 @@ export struct HarmonyServerConnectionPage {
             SymbolGlyph($r('sys.symbol.chevron_backward'))
               .fontSize(14)
               .fontColor([mpPrimaryText(this.isDark)])
-            Text(this.locale === 'en-US' ? 'Back' : (this.locale === 'zh-TW' ? '返回' : '返回'))
+            Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '返回'))
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(mpPrimaryText(this.isDark))
@@ -341,13 +283,13 @@ export struct HarmonyServerConnectionPage {
           .borderRadius(17)
           .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 17, this.accentHex, true, this.dynamicLight))
           .hoverEffect(HoverEffect.Highlight)
-          .accessibilityText('返回上一页')
+          .accessibilityText(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '返回上一页'))
           .onClick(() => this.onBack())
         } else {
           Blank().width(64)
         }
 
-        Text(this.locale === 'en-US' ? 'Connect' : (this.locale === 'zh-TW' ? '連接服務' : '连接服务'))
+        Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接服务'))
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
@@ -358,7 +300,7 @@ export struct HarmonyServerConnectionPage {
           SymbolGlyph($r('sys.symbol.worldclock'))
             .fontSize(13)
             .fontColor([mpPrimaryText(this.isDark)])
-          Text(shortLocaleBadge(this.locale))
+          Text(harmonyLocaleOption(this.pendingLocale || this.locale).shortLabel)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
@@ -390,7 +332,7 @@ export struct HarmonyServerConnectionPage {
               .fontSize(22)
               .fontWeight(FontWeight.Bold)
               .fontColor(mpPrimaryText(this.isDark))
-            Text(this.sloganText())
+            Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '你的媒体世界，随时连接。'))
               .fontSize(12.5)
               .fontColor(mpSecondaryText(this.isDark))
               .textAlign(TextAlign.Center)
@@ -428,7 +370,7 @@ export struct HarmonyServerConnectionPage {
                 .fontSize(28)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(mpPrimaryText(this.isDark))
-              Text(this.sloganText())
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '你的媒体世界，随时连接。'))
                 .fontSize(14)
                 .fontColor(mpSecondaryText(this.isDark))
             }
@@ -449,7 +391,7 @@ export struct HarmonyServerConnectionPage {
         .width('100%')
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.languageSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.connectionLanguageSheetBuilder(), {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -679,50 +621,18 @@ export struct HarmonyLoginPage {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
 
+  /** 沿用原生弹窗，选择后更新当前服务的语言。 */
   @Builder
   languageSheetBuilder() {
-    Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: '选择界面语言',
-        cancelText: '关闭',
-        onCancel: () => { this.showLangSheet = false; }
-      })
-      Scroll() {
-        Column({ space: 10 }) {
-          ForEach(LOCALE_OPTIONS, (opt: LocaleOptionItem) => {
-            Column() {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16, interactive: true }) {
-                Row() {
-                  Text(opt.label)
-                    .fontSize(15)
-                    .fontWeight(this.locale === opt.code ? FontWeight.Bold : FontWeight.Medium)
-                    .fontColor(this.locale === opt.code ? this.accentHex : mpPrimaryText(this.isDark))
-                    .layoutWeight(1)
-                  if (this.locale === opt.code) {
-                    SymbolGlyph($r('sys.symbol.checkmark'))
-                      .fontSize(18)
-                      .fontColor([this.accentHex])
-                  }
-                }
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .onClick(() => {
-              this.locale = opt.code;
-              NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
-              this.showLangSheet = false;
-            })
-          }, (opt: LocaleOptionItem) => opt.code)
-        }
-        .width('100%')
+    HarmonyLanguageSelection({
+      locale: this.locale,
+      onCancel: () => { this.showLangSheet = false; },
+      onSelect: (code: string) => {
+        HarmonyAppearanceStore.selectLanguage(code, RustCoreBridge.normalizeServerAddress(this.serverUrl));
+        NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
+        this.showLangSheet = false;
       }
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
-      .width('100%')
-    }
-    .padding(20)
-    .width('100%')
+    })
   }
 
   @Builder
@@ -745,7 +655,7 @@ export struct HarmonyLoginPage {
     Column({ space: this.isShortLandscape() ? 12 : 16 }) {
       CinematicPanel({ panelPadding: 14 }) {
         Column({ space: 10 }) {
-          TextInput({ placeholder: this.locale === 'en-US' ? 'Username' : '用户名', text: this.username })
+          TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '用户名'), text: this.username })
             .fontColor(mpPrimaryText(this.isDark))
             .placeholderColor(mpSecondaryText(this.isDark))
             .backgroundColor(Color.Transparent)
@@ -754,7 +664,7 @@ export struct HarmonyLoginPage {
           Divider().color(HarmonyThemeColors.divider(this.isDark))
 
           Row({ space: 6 }) {
-            TextInput({ placeholder: this.locale === 'en-US' ? 'Password' : '密码', text: this.password })
+            TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '密码'), text: this.password })
               .type(this.showPassword ? InputType.Normal : InputType.Password)
               .showPasswordIcon(false)
               .fontColor(mpPrimaryText(this.isDark))
@@ -772,14 +682,14 @@ export struct HarmonyLoginPage {
             .width(36)
             .height(36)
             .backgroundColor(Color.Transparent)
-            .accessibilityText(this.showPassword ? '隐藏密码' : '显示密码')
+            .accessibilityText(harmonyText(this.locale, this.getUIContext(), this.showPassword ? '隐藏密码' : '显示密码'))
             .onClick(() => { this.showPassword = !this.showPassword; })
           }
           .width('100%')
 
           if (this.showOtp) {
             Divider().color(HarmonyThemeColors.divider(this.isDark))
-            TextInput({ placeholder: '6 位动态验证码 (OTP)', text: this.otpCode })
+            TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '6 位动态验证码 (OTP)'), text: this.otpCode })
               .type(InputType.Number)
               .fontColor(mpPrimaryText(this.isDark))
               .placeholderColor(mpSecondaryText(this.isDark))
@@ -793,7 +703,7 @@ export struct HarmonyLoginPage {
       CinematicPanel({ panelPadding: 14 }) {
         Column({ space: 8 }) {
           Row() {
-            Text('保持登录').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            Text(harmonyText(this.locale, this.getUIContext(), '保持登录')).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.keepLogin })
               .selectedColor(this.accentHex)
               .onChange((v: boolean) => { this.cancelPasskeyAuthentication(); this.keepLogin = v; })
@@ -802,7 +712,7 @@ export struct HarmonyLoginPage {
           Divider().color(HarmonyThemeColors.divider(this.isDark))
 
           Row() {
-            Text('记住账号密码').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            Text(harmonyText(this.locale, this.getUIContext(), '记住账号密码')).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
             Toggle({ type: ToggleType.Switch, isOn: this.rememberCreds })
               .selectedColor(this.accentHex)
               .onChange((v: boolean) => { this.updateRememberCredentials(v); })
@@ -810,7 +720,7 @@ export struct HarmonyLoginPage {
         }
       }
 
-      Text(this.notice)
+      Text(harmonyText(this.locale, this.getUIContext(), this.notice))
         .fontSize(12)
         .fontColor(this.isError ? GeneratedDesignTokens.semanticColor('danger', this.isDark) : mpSecondaryText(this.isDark))
         .width('100%')
@@ -857,7 +767,7 @@ export struct HarmonyLoginPage {
 
             if (this.cfAuthorized) {
               Divider().color(HarmonyThemeColors.divider(this.isDark))
-              Text('清除 Cloudflare Access 授权')
+              Text(harmonyText(this.locale, this.getUIContext(), '清除 Cloudflare Access 授权'))
                 .fontSize(13)
                 .fontColor(GeneratedDesignTokens.semanticColor('danger', this.isDark))
                 .width('100%')
@@ -880,7 +790,7 @@ export struct HarmonyLoginPage {
         if (this.loading) {
           LoadingProgress().width(18).height(18).color(Color.White)
         }
-        Text(this.loading ? '正在登录...' : (this.locale === 'en-US' ? 'Sign In' : '登录'))
+        Text(harmonyText(this.locale, this.getUIContext(), this.loading ? '正在登录...' : '登录'))
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor(
@@ -915,7 +825,7 @@ export struct HarmonyLoginPage {
             .fontSize(15)
             .fontColor([(!this.loading && !this.cfBusy) ? this.accentHex : mpSecondaryText(this.isDark)])
         }
-        Text(this.locale === 'en-US' ? 'Passkey' : '通行密钥')
+        Text(harmonyText(this.locale, this.getUIContext(), '通行密钥'))
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor((!this.loading && !this.cfBusy) ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
@@ -1025,7 +935,7 @@ export struct HarmonyLoginPage {
           SymbolGlyph($r('sys.symbol.chevron_backward'))
             .fontSize(14)
             .fontColor([mpPrimaryText(this.isDark)])
-          Text(this.locale === 'en-US' ? 'Switch' : '切换')
+          Text(harmonyText(this.locale, this.getUIContext(), '切换'))
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
@@ -1035,10 +945,10 @@ export struct HarmonyLoginPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(18)
         .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
-        .accessibilityText('切换服务地址')
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换服务地址'))
         .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
 
-        Text(this.locale === 'en-US' ? 'Sign In' : (this.locale === 'zh-TW' ? '登錄' : '登录'))
+        Text(harmonyText(this.locale, this.getUIContext(), '登录'))
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
@@ -1049,7 +959,7 @@ export struct HarmonyLoginPage {
           SymbolGlyph($r('sys.symbol.worldclock'))
             .fontSize(13)
             .fontColor([mpPrimaryText(this.isDark)])
-          Text(shortLocaleBadge(this.locale))
+          Text(harmonyLocaleOption(this.locale).shortLabel)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
@@ -1059,7 +969,7 @@ export struct HarmonyLoginPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(18)
         .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
-        .accessibilityText('切换界面语言')
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换界面语言'))
         .onClick(() => { this.showLangSheet = true; })
       }
       .width('100%')

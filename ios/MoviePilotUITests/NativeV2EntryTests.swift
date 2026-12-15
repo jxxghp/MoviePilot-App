@@ -8625,10 +8625,10 @@ final class NativeV2EntryTests: XCTestCase {
     let app = try cleanPicker()
     tap(app.buttons["native-v2-language"], app: app)
     app.buttons["English"].tap()
-    XCTAssertTrue(app.navigationBars["Connect to server"].exists)
+    XCTAssertTrue(app.staticTexts["Connect to server"].waitForExistence(timeout: 5))
     tap(app.buttons["native-v2-language"], app: app)
     app.buttons["繁體中文"].tap()
-    XCTAssertTrue(app.navigationBars["連接服務"].exists)
+    XCTAssertTrue(app.staticTexts["連接服務"].waitForExistence(timeout: 5))
     tap(app.buttons["native-v2-language"], app: app)
     app.buttons["简体中文"].tap()
     app.terminate()
@@ -8636,6 +8636,7 @@ final class NativeV2EntryTests: XCTestCase {
     app.launchArguments = ["-moviepilot.instance.selected.v1", "", "-AppleLanguages", "(zh-Hans)"]
     app.launch()
     XCTAssertTrue(app.textFields["native-v2-address"].waitForExistence(timeout: 15))
+    XCTAssertTrue(app.staticTexts["连接服务"].exists)
     XCTAssertEqual(app.webViews.count, 0)
     app.terminate()
   }

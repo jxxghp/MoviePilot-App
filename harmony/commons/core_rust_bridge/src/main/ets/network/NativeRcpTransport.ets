@@ -50,6 +50,7 @@ interface TransportSessionSnapshot {
  */
 export class NativeRcpTransport {
   private baseUrl: string = '';
+  private requestLanguage: string = 'zh-CN';
   private sessionGeneration: number = 0;
   private sessionToken: string = '';
   private allowSelfSigned: boolean = false;
@@ -58,6 +59,11 @@ export class NativeRcpTransport {
   private cookieJar: Map<string, string> = new Map<string, string>();
   onAuthExpired: (() => void) | null = null;
   cfAccessTokenProvider: ((requestUrl: string) => string) | null = null;
+
+  /** 为当前 MoviePilot 实例的后续原生请求选取固定提示语言。 */
+  setRequestLanguage(tag: string): void {
+    this.requestLanguage = tag === 'zh-TW' || tag === 'en-US' ? tag : 'zh-CN';
+  }
 
   /** 绑定当前受信任的 MoviePilot 实例根地址（用于同源凭据守卫）。 */
   setBaseUrl(url: string): void {
@@ -312,6 +318,7 @@ export class NativeRcpTransport {
       header['Authorization'] = `Bearer ${token}`;
     }
     if (sameOrigin) {
+      header['X-MoviePilot-Locale'] = this.requestLanguage;
       const cookieStr = this.getCookieHeader();
       if (cookieStr.length > 0) {
         header['Cookie'] = cookieStr;
@@ -405,6 +412,7 @@ export class NativeRcpTransport {
       header['Authorization'] = `Bearer ${token}`;
     }
     if (sameOrigin) {
+      header['X-MoviePilot-Locale'] = this.requestLanguage;
       const cookieStr = this.getCookieHeader();
       if (cookieStr.length > 0) {
         header['Cookie'] = cookieStr;
@@ -834,6 +842,7 @@ export class NativeRcpTransport {
       header['Authorization'] = `Bearer ${token}`;
     }
     if (sameOrigin) {
+      header['X-MoviePilot-Locale'] = this.requestLanguage;
       const cookieStr = this.getCookieHeader();
       if (cookieStr.length > 0) {
         header['Cookie'] = cookieStr;
@@ -899,6 +908,7 @@ export class NativeRcpTransport {
       header['Authorization'] = `Bearer ${token}`;
     }
     if (sameOrigin) {
+      header['X-MoviePilot-Locale'] = this.requestLanguage;
       const cookieStr = this.getCookieHeader();
       if (cookieStr.length > 0) { header['Cookie'] = cookieStr; }
       this.applyCloudflareHeaders(header, url);
@@ -1057,6 +1067,7 @@ export class NativeRcpTransport {
       header['Authorization'] = `Bearer ${token}`;
     }
     if (sameOrigin) {
+      header['X-MoviePilot-Locale'] = this.requestLanguage;
       const cookieStr = this.getCookieHeader();
       if (cookieStr.length > 0) {
         header['Cookie'] = cookieStr;
