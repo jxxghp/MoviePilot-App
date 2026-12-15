@@ -36,7 +36,11 @@ export function agentRepositoryRuntime({ actualController = false, applicationFo
   const base = 'https://synthetic.invalid/instance', token = 'synthetic-session'
   const rust = {
     normalizeServerAddress: value => value.replace(/\/+$/, ''),
-    buildV3EndpointUrl: (origin, parts) => `${origin}/api/v1/${parts.map(encodeURIComponent).join('/')}`,
+    buildV3EndpointUrl(origin, parts, query = {}, trailingSlash = false) {
+      const search = new URLSearchParams(query).toString()
+      const route = origin + '/api/v1/' + parts.map(encodeURIComponent).join('/')
+      return route + (trailingSlash ? '/' : '') + (search ? '?' + search : '')
+    },
     serverAddressContains: (origin, url) => url === origin || url.startsWith(`${origin}/`),
     classifyAuthStatus: status => status === 401 ? 'logout' : 'forbidden',
   }

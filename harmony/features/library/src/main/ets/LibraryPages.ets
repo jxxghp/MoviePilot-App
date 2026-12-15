@@ -170,6 +170,14 @@ export struct HarmonyLibraryPage {
   @State private fileQuery: string = '';
   @State private history: MpTransferHistoryItem[] = [];
   @State private historyQuery: string = '';
+  @State private historyTotal: number = 0;
+  @State private historyHasMore: boolean = false;
+  @State private historyLoadingMore: boolean = false;
+  @State private historyReadError: boolean = false;
+  @State private historyNextError: boolean = false;
+  private historyNextPage: number = 1;
+  private historyReadSequence: number = 0;
+  private historySearchTimer: number = -1;
   @State private loading: boolean = true;
   @State private notice: string = '';
   @State private playingStoragePath: string = '';
@@ -391,6 +399,8 @@ export struct HarmonyLibraryPage {
   /** 离开后使列表、元数据和整理弹窗的全部在途回执失效。 */
   aboutToDisappear(): void {
     this.pageActive = false;
+    this.historyReadSequence++;
+    if (this.historySearchTimer >= 0) { clearTimeout(this.historySearchTimer); this.historySearchTimer = -1; }
     this.loadGeneration += 1;
     this.metadataGeneration += 1;
     this.transferGeneration += 1;
@@ -452,6 +462,7 @@ export struct HarmonyLibraryPage {
     if (!this.pageActive) { return; }
     this.activeTabIdx = this.initialMode === 'history' ? 1 : 0;
     this.loadData();
+    this.loadData();
   }
 
   /** 公开选项加载成功后固定旧类型首项，失败不发送含糊的文件请求。 */
@@ -483,26 +494,24 @@ export struct HarmonyLibraryPage {
     const tab = this.activeTabIdx;
     this.loading = true;
     this.syncBackInterceptFlag();
+    if (tab === 1) {
+      await this.loadHistoryPage(true);
+      return;
+    }
     const repo = MoviePilotRepository.shared();
     try {
-      if (tab === 0) {
-        if (!this.storageOptionsReady) {
-          this.loading = false;
-          await this.initAndLoad();
-          return;
-        }
-        this.files = [];
-        const key = JSON.stringify([storage, path.replace(/[\\/]+$/, '')]);
-        const files = await repo.fetchStorageFiles(storage, path, this.directoryItems.get(key));
-        if (!this.acceptsFileResponse(generation, storage, path, tab)) { return; }
-        this.files = files;
-      } else {
-        const history = await repo.fetchTransferHistory(1, 50);
-        if (!this.acceptsFileResponse(generation, storage, path, tab)) { return; }
-        this.history = history;
+      if (!this.storageOptionsReady) {
+        this.loading = false;
+        await this.initAndLoad();
+        return;
       }
+      this.files = [];
+      const key = JSON.stringify([storage, path.replace(/[\\/]+$/, '')]);
+      const files = await repo.fetchStorageFiles(storage, path, this.directoryItems.get(key));
+      if (!this.acceptsFileResponse(generation, storage, path, tab)) { return; }
+      this.files = files;
     } catch {
-      if (this.acceptsFileResponse(generation, storage, path, tab)) { this.notice = '加载目录或整理历史失败'; }
+      if (this.acceptsFileResponse(generation, storage, path, tab)) { this.notice = '加载目录失败'; }
     } finally {
       if (this.acceptsFileResponse(generation, storage, path, tab)) { this.loading = false; }
     }
@@ -547,14 +556,64 @@ export struct HarmonyLibraryPage {
     return findStorage(this.storages, reference)?.type || reference;
   }
 
-  private filteredHistory(): MpTransferHistoryItem[] {
-    const q = this.historyQuery.trim().toLowerCase();
-    return this.history.filter((h: MpTransferHistoryItem) => {
-      if (this.historyFilterIdx === 1 && !h.status) { return false; }
-      if (this.historyFilterIdx === 2 && h.status) { return false; }
-      if (q.length > 0 && !(`${h.title} ${h.src} ${h.dest}`.toLowerCase().includes(q))) { return false; }
-      return true;
-    });
+  /** 切换服务端查询立刻撤销旧页。键入时等待一次短暂防抖。 */
+  private changeHistoryQuery(wait: boolean): void {
+    if (this.historySearchTimer >= 0) { clearTimeout(this.historySearchTimer); this.historySearchTimer = -1; }
+    this.historyReadSequence++;
+    this.history = [];
+    this.historyTotal = 0;
+    this.historyHasMore = false;
+    this.historyReadError = false;
+    this.historyNextError = false;
+    this.loading = true;
+    if (wait) {
+      this.historySearchTimer = setTimeout(() => this.loadHistoryPage(true), 250);
+    } else {
+      this.loadHistoryPage(true);
+    }
+  }
+
+  /** 首批失败与更多页失败分别显示，重试保留已取得的同查询记录。 */
+  private async loadHistoryPage(reset: boolean): Promise<void> {
+    if (!this.pageActive || this.activeTabIdx !== 1 ||
+      (!reset && (this.loading || this.historyLoadingMore || !this.historyHasMore))) { return; }
+    if (reset) {
+      if (this.historySearchTimer >= 0) { clearTimeout(this.historySearchTimer); this.historySearchTimer = -1; }
+      this.historyReadSequence++;
+      this.historyReadError = false;
+      this.loading = true;
+    }
+    this.historyLoadingMore = !reset;
+    this.historyNextError = false;
+    const sequence = this.historyReadSequence;
+    const page = reset ? 1 : this.historyNextPage;
+    const query = this.historyQuery.trim();
+    const filter = this.historyFilterIdx;
+    const repo = MoviePilotRepository.shared();
+    const auth = repo.settingsSessionGeneration();
+    const current = (): boolean => this.pageActive && this.activeTabIdx === 1 && sequence === this.historyReadSequence &&
+      this.historyQuery.trim() === query && this.historyFilterIdx === filter && auth === repo.settingsSessionGeneration();
+    try {
+      const result = await repo.fetchTransferHistoryPage(page, 30, query, filter === 0 ? undefined : filter === 1);
+      if (!current()) { return; }
+      const rows: MpTransferHistoryItem[] = reset ? [] : this.history.slice();
+      const existing = new Set(rows.map((row: MpTransferHistoryItem) => row.id));
+      result.list.forEach((row: MpTransferHistoryItem) => {
+        if (!existing.has(row.id)) { existing.add(row.id); rows.push(row); }
+      });
+      this.history = rows;
+      this.historyNextPage = page + 1;
+      this.historyTotal = result.total;
+      this.historyHasMore = result.list.length > 0 && page * 30 < result.total;
+    } catch {
+      if (current() && reset) { this.historyReadError = true; }
+      if (current() && !reset) { this.historyNextError = true; }
+    } finally {
+      if (current()) {
+        this.loading = false;
+        this.historyLoadingMore = false;
+      }
+    }
   }
 
   private resolveExtLower(f: MpStorageFile): string {
@@ -2606,7 +2665,7 @@ export struct HarmonyLibraryPage {
         title: this.activeTabIdx === 0
           ? (this.selectMode ? `已选 ${this.selectedFiles().length} 项`
             : (this.loading ? '文件管理' : `文件管理 (${this.files.length})`))
-          : (this.loading ? '整理历史' : `整理历史 (${this.history.length})`),
+          : (this.loading ? '整理历史' : '整理历史 (' + this.historyTotal.toString() + ')'),
         subtitle: this.activeTabIdx === 0
           ? (this.selectMode ? '点击项目切换选中' : this.storageTitle(this.activeStorage)) : '',
         secondarySymbol: this.activeTabIdx === 0
@@ -2725,7 +2784,7 @@ export struct HarmonyLibraryPage {
           HarmonyFormSearchBar({
             value: this.historyQuery,
             placeholder: '搜索片名或路径…',
-            onChange: (v: string) => { this.historyQuery = v; }
+            onChange: (v: string) => { this.historyQuery = v; this.changeHistoryQuery(true); }
           })
         }.padding({ left: 16, right: 16 })
 
@@ -2733,7 +2792,11 @@ export struct HarmonyLibraryPage {
           HarmonySegmentedSwitch({
             options: ['全部', '成功', '失败'],
             selectedIndex: this.historyFilterIdx,
-            onSelect: (idx: number) => { this.historyFilterIdx = idx; }
+            onSelect: (idx: number) => {
+              if (this.historyFilterIdx === idx) { return; }
+              this.historyFilterIdx = idx;
+              this.changeHistoryQuery(false);
+            }
           })
         }.padding({ left: 16, right: 16 })
       }
@@ -2760,10 +2823,14 @@ export struct HarmonyLibraryPage {
         .width('100%')
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)
-      } else if (this.activeTabIdx === 1 && this.filteredHistory().length === 0) {
+      } else if (this.activeTabIdx === 1 && this.history.length === 0) {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          Text('暂无匹配的整理历史记录').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+          if (this.historyReadError) {
+            NativeAdaptivePill({ title: '读取失败，重试', onTap: () => this.loadHistoryPage(true) })
+          } else {
+            Text('暂无匹配的整理历史记录').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+          }
         }
         .width('100%')
         .layoutWeight(1)
@@ -2879,7 +2946,7 @@ export struct HarmonyLibraryPage {
               }
             }, (f: MpStorageFile) => JSON.stringify([f.storage, f.path, f.fileId || '', f.name]))
           } else {
-            ForEach(this.filteredHistory(), (h: MpTransferHistoryItem) => {
+            ForEach(this.history, (h: MpTransferHistoryItem) => {
               GridItem() {
                 CinematicPanel({ panelPadding: 13, cornerRadius: 18 }) {
                   Row({ space: 12 }) {
@@ -2982,8 +3049,24 @@ export struct HarmonyLibraryPage {
                 }
               }
             }, (h: MpTransferHistoryItem) => String(h.id))
+            if (this.historyHasMore || this.historyReadError) {
+              GridItem() {
+                Column() {
+                  if (this.historyLoadingMore) { LoadingProgress().width(26).height(26) }
+                  else if (!this.loading) {
+                    NativeAdaptivePill({
+                      title: this.historyReadError || this.historyNextError ? '读取失败，重试' : '加载更多',
+                      onTap: () => this.loadHistoryPage(this.historyReadError)
+                    })
+                  }
+                }.width('100%').padding(4)
+              }
+            }
           }
         }
+        .onReachEnd(() => {
+          if (!this.historyReadError && !this.historyNextError) { this.loadHistoryPage(false); }
+        })
         .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
         .columnsGap(10)
         .rowsGap(10)

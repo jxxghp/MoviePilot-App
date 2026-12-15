@@ -161,6 +161,7 @@ import com.moviepilot.rustbridge.TransferHistoryDto
 import com.moviepilot.rustbridge.TransferQueueItemDto
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -4185,8 +4186,17 @@ fun TransferHistoryScreen(
     val listState = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf(initialSearch) }
     var statusFilter by rememberSaveable { mutableStateOf("全部") }
-    var totalCount by remember { mutableStateOf(0) }
-    var records by remember { mutableStateOf<List<TransferHistoryDto>>(emptyList()) }
+    val auth = repository.session.collectAsState().value as? SessionState.Authenticated
+    val query = search.trim() to statusFilter
+    var displayedQuery by remember(auth) { mutableStateOf<Pair<String, String>?>(null) }
+    var totalCount by remember(auth) { mutableStateOf(0) }
+    var records by remember(auth) { mutableStateOf<List<TransferHistoryDto>>(emptyList()) }
+    var nextPage by remember(auth) { mutableStateOf(1) }
+    var hasMore by remember(auth) { mutableStateOf(false) }
+    var historyGeneration by remember(auth) { mutableStateOf(0L) }
+    var firstPageError by remember(auth) { mutableStateOf(false) }
+    var laterPageError by remember(auth) { mutableStateOf(false) }
+    var loadingPage by remember(auth) { mutableStateOf(false) }
     var storages by remember { mutableStateOf<List<StorageConfigDto>>(emptyList()) }
     var queueItems by remember { mutableStateOf<List<TransferQueueItemDto>>(emptyList()) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -4255,17 +4265,68 @@ fun TransferHistoryScreen(
         }
     }
 
-    /** 刷新历史展示，不重写旧记录中的类型引用与完整文件项。 */
-    suspend fun reloadHistory() {
-        val (total, fetched) = repository.fetchTransferHistory(search)
-        totalCount = total
-        records = fetched
-        isLoading = false
-        isRefreshing = false
+    /** 查询、刷新、删除和换账号均校验归属，迟到的旧页不能写回。 */
+    suspend fun loadHistory(reset: Boolean) {
+        val owner = auth ?: return
+        if (!reset && (loadingPage || isLoading || !hasMore)) return
+        val requested = search.trim() to statusFilter
+        val page = if (reset) 1 else nextPage
+        if (reset) historyGeneration++
+        val generation = historyGeneration
+        val status = when (requested.second) {
+            "成功" -> true
+            "失败" -> false
+            else -> null
+        }
+        val current = {
+            generation == historyGeneration && repository.session.value === owner &&
+                requested == (search.trim() to statusFilter)
+        }
+        if (reset) {
+            isLoading = true
+            firstPageError = false
+        }
+        loadingPage = !reset
+        laterPageError = false
+        try {
+            val (total, fetched) = repository.fetchTransferHistory(
+                search = requested.first, page = page, count = 30, status = status, expectedSession = owner,
+            )
+            currentCoroutineContext().ensureActive()
+            if (!current()) return
+            records = if (reset) fetched.distinctBy { it.id } else (records + fetched).distinctBy { it.id }
+            displayedQuery = requested
+            totalCount = total
+            nextPage = page + 1
+            hasMore = fetched.isNotEmpty() && page * 30 < total
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (current() && reset) firstPageError = true
+            if (current() && !reset) laterPageError = true
+        } finally {
+            if (current()) {
+                loadingPage = false
+                isLoading = false
+                isRefreshing = false
+            }
+        }
     }
 
-    LaunchedEffect(search) {
-        if (records.isEmpty()) isLoading = true
+    /** 与整理完成和下拉刷新共用第一页读取。 */
+    suspend fun reloadHistory() = loadHistory(reset = true)
+
+    LaunchedEffect(auth, query) {
+        if (auth == null) {
+            isLoading = false
+            return@LaunchedEffect
+        }
+        if (displayedQuery != query) {
+            isLoading = true
+            firstPageError = false
+            laterPageError = false
+        }
+        if (query.first.isNotEmpty()) delay(250)
         reloadHistory()
     }
 
@@ -4280,16 +4341,11 @@ fun TransferHistoryScreen(
     }
 
     val statusTabs = listOf("全部", "成功", "失败")
-    val filtered = remember(records, statusFilter) {
-        when (statusFilter) {
-            "成功" -> records.filter { it.status }
-            "失败" -> records.filter { !it.status }
-            else -> records
-        }
-    }
+    val visible = if (displayedQuery == query) records else emptyList()
+    val canLoadMore = displayedQuery == query && hasMore && !firstPageError
 
     ExpressiveTintedScaffold(
-        title = if (totalCount > 0) "整理历史 (%,d)".format(totalCount) else "整理历史",
+        title = if (displayedQuery == query && totalCount > 0) "整理历史 (%,d)".format(totalCount) else "整理历史",
         onBack = onBack,
         actions = {
             ExpressiveHeaderActionButton(
@@ -4340,7 +4396,7 @@ fun TransferHistoryScreen(
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) {
-                if (isLoading && records.isEmpty()) {
+                if (isLoading && visible.isEmpty()) {
                     NativeCardListSkeleton(
                         style = SkeletonCardStyle.PosterRow,
                         count = 5,
@@ -4353,7 +4409,7 @@ fun TransferHistoryScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        if (filtered.isEmpty()) {
+                        if (visible.isEmpty() && !firstPageError) {
                             item {
                                 CinematicPanel(padding = 28.dp, showsShadow = false) {
                                     Column(
@@ -4368,7 +4424,7 @@ fun TransferHistoryScreen(
                                 }
                             }
                         }
-                        items(filtered, key = { it.id }) { rec ->
+                        items(visible, key = { it.id }) { rec ->
                         var rowMenuOpen by remember { mutableStateOf(false) }
                         val destPlayableKind = remember(rec.status, rec.dest) {
                             if (rec.status && rec.dest.isNotBlank()) RustCoreBridge.detectMediaKind(rec.dest, false) else null
@@ -4500,6 +4556,25 @@ fun TransferHistoryScreen(
                             }
                         }
                     }
+                        if (canLoadMore || firstPageError) {
+                            item(key = "history-page-footer") {
+                                if (canLoadMore && !laterPageError && !isLoading) {
+                                    LaunchedEffect(nextPage) { loadHistory(reset = false) }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                                    if (loadingPage) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp,
+                                            color = colors.accent,
+                                        )
+                                    } else if (!isLoading) {
+                                        TextButton(onClick = {
+                                            scope.launch { loadHistory(reset = firstPageError) }
+                                        }) { Text(if (firstPageError || laterPageError) "读取失败，重试" else "加载更多") }
+                                    }
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -4605,6 +4680,7 @@ fun TransferHistoryScreen(
                                     records = records.filterNot { it.id == rec.id }
                                     totalCount = (totalCount - 1).coerceAtLeast(0)
                                     deleteTarget = null
+                                    reloadHistory()
                                 }
                                 snackbar?.showSnackbar(msg)
                             }

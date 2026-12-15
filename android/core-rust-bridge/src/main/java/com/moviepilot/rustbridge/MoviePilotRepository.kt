@@ -3947,13 +3947,35 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return transport.streamSse(url = url, token = auth.token, cookieRequest = captureRequestCookies(auth))
     }
 
-    /** 拉取整理历史；小组件严格模式区分服务失败与真实空历史。 */
-    suspend fun fetchTransferHistory(search: String = "", strictWidget: Boolean = false): Pair<Int, List<TransferHistoryDto>> {
-        val query = if (search.isBlank()) listOf("page" to "1", "count" to "50") else listOf("title" to search, "page" to "1", "count" to "50")
-        val resp = if (strictWidget) widgetResponseOrThrow(listOf("history", "transfer"), query = query)
-        else authedRequest(listOf("history", "transfer"), query = query).getOrNull() ?: return 0 to emptyList()
+    /** 小组件仍查询最近 50 条。历史列表传入自己的服务端页码、状态和所属会话。 */
+    suspend fun fetchTransferHistory(
+        search: String = "",
+        strictWidget: Boolean = false,
+        page: Int = 1,
+        count: Int = 50,
+        status: Boolean? = null,
+        expectedSession: SessionState.Authenticated? = null,
+    ): Pair<Int, List<TransferHistoryDto>> {
+        val query = buildList {
+            add("page" to page.toString())
+            add("count" to count.toString())
+            if (search.isNotBlank()) add("title" to search.trim())
+            if (status != null) add("status" to status.toString())
+        }
+        val path = listOf("history", "transfer")
+        val resp = if (strictWidget) widgetResponseOrThrow(path, query = query)
+        else {
+            val result = authedRequest(path, query = query, expectedSession = expectedSession, cancellable = expectedSession != null)
+            if (expectedSession != null) result.getOrThrow() else result.getOrNull() ?: return 0 to emptyList()
+        }
         val dataObj = extractObject(resp.body)
-        if (strictWidget) require(dataObj != null && hasArrayPayload(resp.body)) { "整理历史响应格式无效" }
+        if (expectedSession != null) {
+            check(_session.value === expectedSession) { "请求所属会话已切换" }
+            check(resp.status in 200..299 && json.parseToJsonElement(resp.body).asObj()?.bool("success") == true &&
+                dataObj != null && dataObj.int("total")?.let { it >= 0 } == true && dataObj["list"] is JsonArray) { "整理历史读取失败" }
+        } else if (strictWidget) {
+            require(dataObj != null && hasArrayPayload(resp.body)) { "整理历史响应格式无效" }
+        }
         val total = dataObj?.int("total") ?: 0
         val list = extractArray(resp.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null

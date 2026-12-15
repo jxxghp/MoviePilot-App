@@ -2681,6 +2681,54 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 超过三页的合成历史中，服务端可直接找到旧失败记录和独有路径。
+  func testNativeTransferHistoryServerPaging() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "history-pages")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-history", viaTab: "发现", app: app)
+    let scroll = app.scrollViews["native-history-scroll"]
+    XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["分页整理记录 001"].waitForExistence(timeout: 8))
+
+    let failed = app.buttons["native-history-filter-失败"]
+    XCTAssertTrue(failed.waitForExistence(timeout: 6))
+    failed.tap()
+    XCTAssertTrue(app.staticTexts["分页整理记录 091"].waitForExistence(timeout: 8))
+    XCTAssertFalse(app.staticTexts["分页整理记录 001"].exists)
+    capture("history-failed-filter")
+
+    let retry = app.buttons["native-history-next-page"]
+    for _ in 0..<14 {
+      if retry.isHittable, retry.label.contains("重试") { break }
+      scroll.swipeUp(velocity: .fast)
+    }
+    XCTAssertTrue(retry.isHittable)
+    XCTAssertTrue(retry.label.contains("重试"))
+    retry.tap()
+    XCTAssertTrue(app.staticTexts["分页整理记录 121"].waitForExistence(timeout: 10))
+    scroll.swipeDown(velocity: .fast)
+    for _ in 0..<14 {
+      if app.textFields["native-history-search-field"].isHittable { break }
+      scroll.swipeDown(velocity: .fast)
+    }
+
+    let field = app.textFields["native-history-search-field"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.tap()
+    field.typeText("unique-tail")
+    dismissKeyboard(app)
+    XCTAssertTrue(app.staticTexts["分页整理记录 121"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["分页整理记录 091"].exists)
+
+    let counts = try await stats()
+    XCTAssertGreaterThan(counts["a"]?["history-page:all:1"] ?? 0, 0)
+    XCTAssertGreaterThan(counts["a"]?["history-page:false:1"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["history-page:false:2"], 2)
+    XCTAssertGreaterThan(counts["a"]?["history-page:search"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 原生排序用拖动手柄，保存后强制刷新并重开时仍保持新顺序。
   func testNativeInstalledPluginManualOrder() async throws {
     continueAfterFailure = false
