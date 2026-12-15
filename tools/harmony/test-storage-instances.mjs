@@ -100,6 +100,7 @@ function pageHarness(source, className, names, globals, withFields = false) {
 
 const libraryMethods = ['matchesDirectoryName', 'sortedFiles', 'resolveExtLower', 'selectedFiles', 'fileSelectionKey',
   'onMusicPolicyChanged', 'playStorageFileItem', 'aboutToAppear', 'aboutToDisappear', 'syncBackInterceptFlag',
+  'activeDirectoryChain',
   'onExternalNavUpReq', 'navigateUpDirectory', 'applyInitialFileRequest', 'onInitialFileRequestChanged',
   'onInitialModeChanged', 'initAndLoad', 'loadData', 'acceptsFileResponse', 'switchStorage', 'enterDirectory',
   'storageTitle', 'storageProvider', 'buildManualPayload', 'openManualTransfer', 'openManualTransferSession', 'ownsTransfer',
@@ -449,6 +450,39 @@ test('Windows 目录保留分隔符与父目录身份，不改写成 POSIX 根�
   await tick()
   assert.equal(page.currentPath, 'C:\\media\\')
   assert.equal(calls.at(-1)[2].fileId, 'windows-parent')
+})
+
+/** 返回 Tab 时新建的文件页仍能按原 fileid 浏览当前目录和父目录。 */
+test('回到文件目录时恢复同实例父链，隔离存储账号及兄弟目录', async () => {
+  const calls = []
+  const repo = { fetchStorages: async () => catalog, fetchStorageFiles: async (...args) => {
+    calls.push(args)
+    return []
+  } }
+  const original = library(repo)
+  Object.assign(original, { storages: catalog, storageOptionsReady: true, activeStorage: home })
+  let directorySnapshot = []
+  original.onFileLocationChanged = (_request, _storage, _path, directories) => {
+    directorySnapshot = Array.from(directories)
+  }
+  original.enterDirectory(file(home, 'dir', '/media-other'))
+  original.enterDirectory(file())
+  original.enterDirectory({ ...file(), path: '/media/child', fileId: 'child-1' })
+  assert.deepEqual(directorySnapshot.map(item => item.path), ['/media', '/media/child'])
+
+  const restored = library(repo)
+  restored.initialFileRequest = JSON.stringify({
+    storage: home, path: original.currentPath, revision: 1,
+    directories: [...directorySnapshot, { ...file(work), fileId: 'other-account' }],
+  })
+  restored.applyInitialFileRequest()
+  await restored.initAndLoad()
+  assert.equal(calls.at(-1)[0], home)
+  assert.equal(calls.at(-1)[1], '/media/child/')
+  assert.equal(calls.at(-1)[2].fileId, 'child-1')
+  restored.navigateUpDirectory()
+  await tick()
+  assert.equal(calls.at(-1)[2].fileId, 'remote-1')
 })
 
 test('手动整理固定完整源项、两端 ID，兄弟账号过滤链接和同路径目录', async () => {

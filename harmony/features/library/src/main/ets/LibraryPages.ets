@@ -281,6 +281,8 @@ export struct HarmonyLibraryPage {
 
   onBack: () => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
+  /** 回传当前入口所属的目录与父目录标识，供切换主 Tab 时恢复。 */
+  onFileLocationChanged: (request: string, storage: string, path: string, directories: MpStorageFile[]) => void = () => {};
 
   /** 在播放入口固定实例，票据与 STRM 回退始终使用同一账号。 */
   private async playStorageFileItem(
@@ -407,10 +409,22 @@ export struct HarmonyLibraryPage {
     AppStorage.setOrCreate('mp_file_can_navigate_up', false);
   }
 
-  /** 将本页返回上级目录能力同步给原生容器。 */
+  /** 将当前文件目录和目录内返回能力同步给原生容器。 */
   private syncBackInterceptFlag(): void {
     const canUp = this.activeTabIdx === 0 && this.currentPath !== '/';
     AppStorage.setOrCreate('mp_file_can_navigate_up', canUp);
+    if (this.pageActive && this.activeTabIdx === 0) {
+      this.onFileLocationChanged(this.initialFileRequest, this.activeStorage, this.currentPath, this.activeDirectoryChain());
+    }
+  }
+
+  /** 只携带同实例的当前目录及父链，保留云盘后端使用的 fileid。 */
+  private activeDirectoryChain(): MpStorageFile[] {
+    const current = this.currentPath.replace(/\\/g, '/').replace(/\/+$/, '');
+    return Array.from(this.directoryItems.values()).filter((directory: MpStorageFile): boolean => {
+      const path = directory.path.replace(/\\/g, '/').replace(/\/+$/, '');
+      return directory.storage === this.activeStorage && (current === path || current.startsWith(path + '/'));
+    });
   }
 
   /** 容器侧滑返回只在当前文件目录内生效。 */
@@ -444,6 +458,14 @@ export struct HarmonyLibraryPage {
       this.playingStoragePath = '';
       this.storageOptionsReady = false;
       this.directoryItems.clear();
+      const directories = item['directories'] as MpStorageFile[] | undefined;
+      if (Array.isArray(directories)) {
+        for (const directory of directories) {
+          if (directory.storage !== this.activeStorage) { continue; }
+          const key = JSON.stringify([directory.storage, directory.path.replace(/[\\/]+$/, '')]);
+          this.directoryItems.set(key, directory);
+        }
+      }
       this.loadGeneration += 1;
     } catch {
       this.notice = '文件入口参数无效';
