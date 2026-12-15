@@ -70,6 +70,7 @@
 "信任自签名 HTTPS 证书" = "Trust self-signed HTTPS certificates";
 "修改显示名称" = "Rename";
 "儿童" = "Kids";
+"允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。" = "Let the main MoviePilot widget refresh this account’s data when the app is closed.";
 "允许自签名 HTTPS 证书" = "Allow self-signed HTTPS certificates";
 "免费 Apple 个人签名没有 APNs 能力。主屏幕通知使用相同的私有 Server，无需开发者账号。" = "Free Apple personal signing does not support APNs. Home Screen notifications use the same private Server and need no developer account.";
 "免费自签也可接收通知" = "Notifications with free signing";
@@ -136,6 +137,7 @@
 "名称识别与规则验证" = "Test title parsing & rules";
 "后台中转" = "Proxy";
 "后台任务查看与触发" = "Inspect & run background jobs";
+"后台刷新" = "Background refresh";
 "后退 10 秒" = "Back 10 seconds";
 "含海报" = "Poster available";
 "启用" = "Active";
@@ -211,6 +213,7 @@
 "小时" = "Hour";
 "小窗播放" = "Picture in Picture";
 "小组件" = "Widgets";
+"小组件后台刷新暂不可用" = "Widget background refresh is unavailable";
 "小组件资料不可用" = "Widget profile unavailable";
 "尚无数据" = "No data yet";
 "尚未启用" = "Not enabled";

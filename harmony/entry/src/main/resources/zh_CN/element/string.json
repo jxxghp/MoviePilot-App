@@ -57,6 +57,10 @@
       "value": "业务通知"
     },
     {
+      "name": "mp_04c2d3ae",
+      "value": "小组件后台刷新暂不可用"
+    },
+    {
       "name": "mp_05c46fa3",
       "value": "下移"
     },
@@ -2189,6 +2193,10 @@
       "value": "隐藏密码"
     },
     {
+      "name": "mp_c9b5fa38",
+      "value": "后台刷新"
+    },
+    {
       "name": "mp_c9ca330f",
       "value": "媒体库"
     },
@@ -3027,6 +3035,10 @@
     {
       "name": "mp_moviepilot_apppush_a55d3fed",
       "value": "请更新 MoviePilot 服务并启用 AppPush 渠道"
+    },
+    {
+      "name": "mp_moviepilot_c99aa416",
+      "value": "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。"
     },
     {
       "name": "mp_moviepilot_cd89aea8",

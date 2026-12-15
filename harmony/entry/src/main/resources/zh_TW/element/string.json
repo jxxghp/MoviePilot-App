@@ -57,6 +57,10 @@
       "value": "業務通知"
     },
     {
+      "name": "mp_04c2d3ae",
+      "value": "小組件背景重新整理暫時無法使用"
+    },
+    {
       "name": "mp_05c46fa3",
       "value": "下移"
     },
@@ -2189,6 +2193,10 @@
       "value": "隱藏密碼"
     },
     {
+      "name": "mp_c9b5fa38",
+      "value": "背景重新整理"
+    },
+    {
       "name": "mp_c9ca330f",
       "value": "媒體庫"
     },
@@ -3027,6 +3035,10 @@
     {
       "name": "mp_moviepilot_apppush_a55d3fed",
       "value": "請更新 MoviePilot 服務並啟用 AppPush 頻道"
+    },
+    {
+      "name": "mp_moviepilot_c99aa416",
+      "value": "允許 MoviePilot 主卡片在 App 關閉時重新整理目前帳號的資料。"
     },
     {
       "name": "mp_moviepilot_cd89aea8",

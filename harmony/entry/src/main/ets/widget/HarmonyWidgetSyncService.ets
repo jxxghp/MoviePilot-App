@@ -3,6 +3,7 @@ import { preferences } from '@kit.ArkData';
 import { formBindingData, formProvider } from '@kit.FormKit';
 import {
   MoviePilotRepository,
+  NativeWidgetBackground,
   NativeWidgetReadGuard,
   NativeWidgetReadStatus,
   MpTransferHistoryItem,
@@ -174,6 +175,7 @@ export class HarmonyWidgetSyncService {
     // 独立标记先同步撤销；Preferences 删除或 flush 失败不能恢复旧会话读取。
     let revokeFailed = false;
     try { NativeWidgetReadGuard.revoke(context); } catch { revokeFailed = true; }
+    const background = NativeWidgetBackground.disable(context).catch(() => { revokeFailed = true; });
     try {
       const pref = preferences.getPreferencesSync(context, { name: SECURE_PREF_NAME });
       pref.putSync(KEY_WIDGET_READ_BLOCK, 'logged_out');
@@ -187,6 +189,7 @@ export class HarmonyWidgetSyncService {
     } catch { /* 独立耐久撤销标记仍拒绝私有读取，下次启动继续尽力清理。 */ }
     await this.cleanupFlush;
     await this.refreshAllActiveForms(context);
+    await background;
     if (revokeFailed) { throw new Error('卡片隐私状态未能持久化，请重试退出或清除应用数据'); }
   }
 
