@@ -2680,6 +2680,50 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 原生排序用拖动手柄，保存后强制刷新并重开时仍保持新顺序。
+  func testNativeInstalledPluginManualOrder() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openOverflowItem("native-overflow-plugin-market", app: app)
+    XCTAssertTrue(app.scrollViews["native-plugin-market-scroll"].waitForExistence(timeout: 10))
+    let menu = app.buttons["native-plugin-market-filter-menu"].firstMatch
+    XCTAssertTrue(menu.waitForExistence(timeout: 8))
+    let editor = app.buttons["native-plugin-order-menu"].firstMatch
+    menu.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    editor.tap()
+
+    let demo = app.staticTexts["native-plugin-order-DemoPlugin"].firstMatch
+    let vue = app.staticTexts["native-plugin-order-VueCompatDemo"].firstMatch
+    XCTAssertTrue(demo.waitForExistence(timeout: 8))
+    XCTAssertTrue(vue.waitForExistence(timeout: 8))
+    let demoFirst = demo.frame.midY < vue.frame.midY
+    let first = demoFirst ? demo : vue
+    let second = demoFirst ? vue : demo
+    let x = app.frame.width - 38
+    let windowOrigin = app.coordinate(withNormalizedOffset: .zero)
+    let grip = windowOrigin.withOffset(CGVector(dx: x, dy: first.frame.midY))
+    let target = windowOrigin.withOffset(CGVector(dx: x, dy: second.frame.maxY + 8))
+    grip.press(forDuration: 0.65, thenDragTo: target)
+    XCTAssertLessThan(second.frame.midY, first.frame.midY)
+    capture("plugin-installed-order")
+    app.buttons["native-plugin-order-save"].firstMatch.tap()
+    XCTAssertTrue(menu.waitForExistence(timeout: 6))
+
+    menu.tap()
+    let refresh = app.buttons["刷新列表"].firstMatch
+    XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+    refresh.tap()
+    XCTAssertTrue(menu.waitForExistence(timeout: 6))
+    menu.tap()
+    XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    editor.tap()
+    XCTAssertTrue(demo.waitForExistence(timeout: 8))
+    XCTAssertTrue(vue.waitForExistence(timeout: 8))
+    XCTAssertEqual(demo.frame.midY < vue.frame.midY, !demoFirst)
+  }
+
   /// P7.1：验证管理员插件市场安装确认、已安装管理重置与卸载确认单次提交，零 WebView。
   func testNativePluginMarketInstallResetAndUninstall() async throws {
     let app = try await signInToNativeBusiness()

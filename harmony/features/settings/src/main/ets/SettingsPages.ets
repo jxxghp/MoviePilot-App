@@ -23,6 +23,10 @@ import {
   prunePluginMarketFacetSelection
 } from './PluginMarketFacets';
 import { bundleManager } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { util } from '@kit.ArkTS';
+import { mergeInstalledPluginOrder, replaceInstalledPluginSlots } from './InstalledPluginOrder';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import {
@@ -814,6 +818,16 @@ export struct HarmonyPluginsPage {
   @State private showMarketFacetSheet: boolean = false;
   @State private marketFacetKind: string = 'author';
   @State private installedPlugins: MpPluginItem[] = [];
+  @State private installedOrder: string[] = [];
+  @State private showInstalledOrderSheet: boolean = false;
+  @State private orderDraft: MpPluginItem[] = [];
+  @State private orderError: string = '';
+  @State private savingOrder: boolean = false;
+  private orderWrite: Promise<boolean> = Promise.resolve(true);
+  private originalVisibleOrder: string[] = [];
+  private draftAuth: number = -1;
+  private installedReadSequence: number = 0;
+  private pluginPageVisible: boolean = false;
   @State private marketPlugins: MpPluginItem[] = [];
   @State private marketLoadedOnce: boolean = false;
   @State private loading: boolean = true;
@@ -845,10 +859,19 @@ export struct HarmonyPluginsPage {
   /** 服务或账号切换时清除上一会话的市场筛选，避免跨实例复用旧值。 */
   onPluginMarketSessionChanged(): void {
     this.marketSessionGeneration++;
+    this.installedReadSequence++;
+    this.showInstalledOrderSheet = false;
+    this.installedPlugins = [];
+    this.installedOrder = [];
     this.clearAllMarketFacets();
     this.showMarketFacetSheet = false;
     this.marketPlugins = [];
     this.marketLoadedOnce = false;
+    if (this.pluginPageVisible) {
+      this.restoreInstalledOrder();
+      this.loadInstalled();
+      this.loadMarketForUpdatesSilently();
+    }
   }
 
   /** 返回当前完整市场快照生成的三维选项。 */
@@ -961,13 +984,21 @@ export struct HarmonyPluginsPage {
     this.selectedMarketRepositories = pruned.repositories;
   }
 
+  /** 加载当前账号保存的排序，再读取插件列表。 */
   aboutToAppear(): void {
+    this.pluginPageVisible = true;
+    this.restoreInstalledOrder();
     this.syncDetailBackFlag(false);
     this.loadInstalled();
     this.loadMarketForUpdatesSilently();
   }
 
+  /** 离页后撤销待提交草稿和插件列表请求。 */
   aboutToDisappear(): void {
+    this.pluginPageVisible = false;
+    this.marketSessionGeneration++;
+    this.installedReadSequence++;
+    this.showInstalledOrderSheet = false;
     this.syncDetailBackFlag(false);
   }
 
@@ -1089,25 +1120,92 @@ export struct HarmonyPluginsPage {
     }
   }
 
-  private async loadInstalled(): Promise<void> {
-    this.loading = true;
-    try {
-      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('installed');
-      if (loaded !== null) {
-        this.installedPlugins = this.marketPlugins.length > 0
-          ? this.mergeMarketUpdatesOntoInstalled(loaded, this.marketPlugins)
-          : loaded;
-      }
-    } catch {
-      if (this.installedPlugins.length === 0) {
-        this.installedPlugins = [];
-      }
-    }
-    this.loading = false;
-    this.consumePendingOpenPluginIfNeeded();
+  /** 根据实例地址及账号生成固定长度的偏好键。 */
+  private installedOrderKey(): string {
+    const md = cryptoFramework.createMd('SHA256');
+    md.updateSync({ data: new util.TextEncoder().encodeInto(JSON.stringify([this.serverUrl, this.userName])) });
+    return Array.from(md.digestSync().data).map((byte: number) => byte.toString(16).padStart(2, '0')).join('');
   }
 
+  /** 失败或旧格式不会阻止使用后端顺序。 */
+  private restoreInstalledOrder(): void {
+    const host = this.getUIContext().getHostContext();
+    if (!host || !this.serverUrl) { return; }
+    try {
+      const pref = preferences.getPreferencesSync(host, { name: 'moviepilot_installed_plugins' });
+      const stored = pref.getSync(this.installedOrderKey(), '[]');
+      if (typeof stored !== 'string') { return; }
+      const parsed = JSON.parse(stored) as Object;
+      if (!Array.isArray(parsed)) { return; }
+      const values = parsed as Object[];
+      this.installedOrder = mergeInstalledPluginOrder([], values.filter((id: Object) => typeof id === 'string')
+        .map((id: Object) => id as string));
+    } catch { /* 本机偏好不可读时仍可进入插件列表。 */ }
+  }
+
+  /** 串行刷盘并核对账号代次，兼容 API 12 的异步 Preferences。 */
+  private persistInstalledOrder(ids: string[]): Promise<boolean> {
+    const host = this.getUIContext().getHostContext();
+    if (!host) { return Promise.resolve(false); }
+    const repo = MoviePilotRepository.shared();
+    const auth = repo.settingsSessionGeneration();
+    const generation = this.marketSessionGeneration;
+    const current = (): boolean => this.pluginPageVisible && repo.token.length > 0 && generation === this.marketSessionGeneration && auth === repo.settingsSessionGeneration() &&
+      repo.baseUrl === this.serverUrl && repo.userName === this.userName;
+    const write = this.orderWrite.then(async (): Promise<boolean> => {
+      if (!current()) { return false; }
+      try {
+        const pref = preferences.getPreferencesSync(host, { name: 'moviepilot_installed_plugins' });
+        pref.putSync(this.installedOrderKey(), JSON.stringify(ids));
+        await pref.flush();
+        return current();
+      } catch { return false; }
+    });
+    this.orderWrite = write;
+    return write;
+  }
+
+  /** 合并新出现的插件 ID，更新窗口遗漏旧记录时仍保留其槽位。 */
+  private setInstalledPlugins(items: MpPluginItem[]): void {
+    this.installedPlugins = items;
+    const next = mergeInstalledPluginOrder(this.installedOrder, items.map((item: MpPluginItem) => item.id));
+    if (next.length === this.installedOrder.length) { return; }
+    this.installedOrder = next;
+    if (!this.savingOrder) { this.persistInstalledOrder(next); }
+  }
+
+  /** 列表响应只属于读取时的页面和登录，较旧响应不能覆盖新刷新。 */
+  private async loadInstalled(): Promise<void> {
+    const generation = this.marketSessionGeneration;
+    const sequence = ++this.installedReadSequence;
+    const repo = MoviePilotRepository.shared();
+    const auth = repo.settingsSessionGeneration();
+    this.loading = true;
+    const current = (): boolean => this.pluginPageVisible && generation === this.marketSessionGeneration &&
+      sequence === this.installedReadSequence && auth === repo.settingsSessionGeneration();
+    try {
+      const loaded = await repo.fetchPluginsOrNull('installed');
+      if (current() && loaded !== null) {
+        this.setInstalledPlugins(this.marketPlugins.length > 0
+          ? this.mergeMarketUpdatesOntoInstalled(loaded, this.marketPlugins) : loaded);
+      }
+    } catch {
+      // 暂时读取失败时保留当前展示和排序草稿。
+    } finally {
+      if (current()) {
+        this.loading = false;
+        this.consumePendingOpenPluginIfNeeded();
+      }
+    }
+  }
+
+  /** 插件变更后的回读使用当前页和原认证，期间保留排序槽位。 */
   private async reloadAfterPluginMutation(mutatedPluginId: string, mutatedSourcePluginId?: string): Promise<void> {
+    const generation = this.marketSessionGeneration;
+    const sequence = ++this.installedReadSequence;
+    const repo = MoviePilotRepository.shared();
+    const auth = repo.settingsSessionGeneration();
+    this.loading = false;
     const fallbackInstalled = HarmonyPluginsPage.markPluginUpdatedInList(
       this.installedPlugins, mutatedPluginId, mutatedSourcePluginId
     );
@@ -1118,11 +1216,12 @@ export struct HarmonyPluginsPage {
     this.marketPlugins = fallbackMarket;
 
     try {
-      const repo = MoviePilotRepository.shared();
       const results = await Promise.all([
         repo.fetchPluginsOrNull('installed'),
         repo.fetchPluginsOrNull('market')
       ]);
+      if (!this.pluginPageVisible || generation !== this.marketSessionGeneration ||
+        sequence !== this.installedReadSequence || auth !== repo.settingsSessionGeneration()) { return; }
       const freshInstalled = results[0];
       const freshMarket = results[1];
       const effectiveMarket = freshMarket !== null ? freshMarket : fallbackMarket;
@@ -1132,11 +1231,8 @@ export struct HarmonyPluginsPage {
         this.marketLoadedOnce = true;
       }
       const baseInstalled = freshInstalled !== null ? freshInstalled : fallbackInstalled;
-      if (effectiveMarket.length > 0) {
-        this.installedPlugins = this.mergeMarketUpdatesOntoInstalled(baseInstalled, effectiveMarket);
-      } else {
-        this.installedPlugins = this.mergeMarketUpdatesOntoInstalled(baseInstalled, fallbackInstalled);
-      }
+      this.setInstalledPlugins(this.mergeMarketUpdatesOntoInstalled(baseInstalled,
+        effectiveMarket.length > 0 ? effectiveMarket : fallbackInstalled));
     } catch {
       // 保留已在本地消标的兜底快照，不覆盖其余插件的更新状态
     }
@@ -1197,6 +1293,7 @@ export struct HarmonyPluginsPage {
     return a.pluginName.localeCompare(b.pluginName);
   }
 
+  /** 搜索只投影可见插件，默认列表使用本机保存顺序。 */
   private filteredPlugins(): MpPluginItem[] {
     const src = this.activeTabIdx === 0 ? this.installedPlugins : this.marketPlugins;
     const q = this.searchQuery.trim().toLowerCase();
@@ -1205,12 +1302,18 @@ export struct HarmonyPluginsPage {
       : src.filter((p: MpPluginItem) =>
         `${p.pluginName} ${p.pluginDesc} ${p.pluginAuthor} ${p.pluginLabel ?? ''} ${p.id}`.toLowerCase().includes(q)
       );
-    const matched: MpPluginItem[] = this.activeTabIdx === 1
-      ? filterPluginMarketItems(searched, this.currentMarketFacetSelection())
-      : searched;
-    if (this.activeTabIdx !== 1 || this.marketSortMode === 'default') {
-      return matched;
+    if (this.activeTabIdx === 0) {
+      const matching = new Map<string, MpPluginItem>();
+      searched.forEach((item: MpPluginItem) => {
+        if (!matching.has(item.id)) { matching.set(item.id, item); }
+      });
+      const ordered: MpPluginItem[] = [];
+      mergeInstalledPluginOrder(this.installedOrder, searched.map((item: MpPluginItem) => item.id))
+        .forEach((id: string) => { const item = matching.get(id); if (item) { ordered.push(item); } });
+      return ordered;
     }
+    const matched = filterPluginMarketItems(searched, this.currentMarketFacetSelection());
+    if (this.marketSortMode === 'default') { return matched; }
     if (this.marketSortMode === 'latest') {
       return matched.sort((a: MpPluginItem, b: MpPluginItem) => HarmonyPluginsPage.compareLatestPublished(a, b));
     }
@@ -1225,6 +1328,79 @@ export struct HarmonyPluginsPage {
     }
     return matched;
   }
+
+  /** 冻结搜索可见项和认证代次，其他插件的槽位不会进入拖动列表。 */
+  private openInstalledOrder(): void {
+    const items = this.filteredPlugins();
+    if (this.activeTabIdx !== 0 || items.length < 2) { return; }
+    this.orderDraft = items;
+    this.orderError = '';
+    this.originalVisibleOrder = items.map((item: MpPluginItem) => item.id);
+    this.draftAuth = MoviePilotRepository.shared().settingsSessionGeneration();
+    this.showInstalledOrderSheet = true;
+  }
+
+  /** 处理系统报告的最终索引，保持每行稳定插件 ID。 */
+  private moveInstalledOrder(from: number, to: number): void {
+    if (from < 0 || to < 0 || from >= this.orderDraft.length || to >= this.orderDraft.length || from === to) { return; }
+    const moved = this.orderDraft.slice();
+    moved.splice(to, 0, moved.splice(from, 1)[0]);
+    this.orderDraft = moved;
+  }
+
+  /** 确认只更改当前筛选的槽位，写入失败时保留拖动草稿。 */
+  private async saveInstalledOrder(): Promise<void> {
+    if (this.savingOrder) { return; }
+    const repo = MoviePilotRepository.shared();
+    if (this.draftAuth !== repo.settingsSessionGeneration()) {
+      this.showInstalledOrderSheet = false;
+      return;
+    }
+    this.savingOrder = true;
+    this.orderError = '';
+    const generation = this.marketSessionGeneration;
+    const auth = this.draftAuth;
+    const order = mergeInstalledPluginOrder(this.installedOrder, this.installedPlugins.map((item: MpPluginItem) => item.id));
+    const ids = replaceInstalledPluginSlots(order, this.originalVisibleOrder, this.orderDraft.map((item: MpPluginItem) => item.id));
+    const saved = await this.persistInstalledOrder(ids);
+    this.savingOrder = false;
+    if (generation !== this.marketSessionGeneration || auth !== repo.settingsSessionGeneration()) { return; }
+    if (!saved) { this.orderError = '保存插件顺序失败，请重试。'; return; }
+    this.installedOrder = mergeInstalledPluginOrder(ids, this.installedOrder);
+    if (this.installedOrder.length > ids.length) { this.persistInstalledOrder(this.installedOrder); }
+    this.showInstalledOrderSheet = false;
+  }
+
+  /** 在系统半模态中使用原生 List 行拖动，避免与卡片长按菜单冲突。 */
+  @Builder
+  private installedOrderSheet() {
+    Column({ space: 10 }) {
+      HarmonySheetHeader({
+        title: '调整插件顺序',
+        cancelText: '取消',
+        actionText: this.savingOrder ? '正在保存…' : '保存',
+        onCancel: () => { if (!this.savingOrder) { this.showInstalledOrderSheet = false; } },
+        onAction: () => this.saveInstalledOrder()
+      })
+      if (this.orderError.length > 0) {
+        Text(this.orderError).fontSize(13).fontColor('#E84855').width('100%')
+      }
+      List({ space: 4 }) {
+        ForEach(this.orderDraft, (item: MpPluginItem) => {
+          ListItem() {
+            Row({ space: 8 }) {
+              Text(item.pluginName || item.id).fontSize(16).layoutWeight(1).maxLines(2)
+                .fontColor(mpPrimaryText(this.isDark))
+              SymbolGlyph($r('sys.symbol.line_3_horizontal')).fontSize(18)
+                .fontColor([mpSecondaryText(this.isDark)])
+            }.width('100%').padding(12)
+          }
+        }, (item: MpPluginItem) => item.id)
+          .onMove((from: number, to: number) => this.moveInstalledOrder(from, to))
+      }.layoutWeight(1).width('100%')
+    }.width('100%').height('100%').padding(16)
+  }
+
 
   private async handleInstallPlugin(pl: MpPluginItem, force: boolean = false): Promise<void> {
     if (this.installingId.length > 0) { return; }
@@ -2079,7 +2255,10 @@ export struct HarmonyPluginsPage {
             value: this.searchQuery,
             placeholder: '搜索插件名称、作者或标签…',
             onChange: (v: string) => { this.searchQuery = v; }
-          })
+          }).layoutWeight(1)
+          if (this.activeTabIdx === 0 && this.filteredPlugins().length >= 2) {
+            NativeAdaptivePill({ title: '排序', onTap: () => this.openInstalledOrder() })
+          }
         }.padding({ left: 16, right: 16 })
 
         if (this.activeTabIdx === 1) {
@@ -2118,6 +2297,15 @@ export struct HarmonyPluginsPage {
         } else {
           this.pluginListBodyBuilder(this.filteredPlugins())
         }
+
+        Blank().width(0).height(0).bindSheet($$this.showInstalledOrderSheet, this.installedOrderSheet(), {
+          detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_THIN,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        })
 
         Blank().width(0).height(0).bindSheet($$this.showMarketFacetSheet, this.marketFacetSheetBuilder(), {
           detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
