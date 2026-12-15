@@ -451,7 +451,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                 if name not in self.server.profiles or mode not in {
                     "task-settings", "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed", "downloader-partial",
-                    "schedule-updated", "schedule-failed",
+                    "schedule-updated", "schedule-failed", "message-pages",
                     "partial-discovery-failed", "subscribe-failed", "mediaserver", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
@@ -1353,6 +1353,28 @@ class NativeHandler(BaseHTTPRequestHandler):
             with self.server.lock:
                 value = list(self.server.profiles[name]["users"])
         elif endpoint == "api/v1/message/web":
+            if mode == "message-pages":
+                if query.get("count") != ["20"] or page not in {"1", "2", "3"}:
+                    self.reply(422, {"success": False})
+                    return
+                with self.server.lock:
+                    counts = self.server.profiles[name]["counts"]
+                    key = f"messages:page:{page}"
+                    counts[key] += 1
+                    unavailable = page == "2" and counts[key] == 1
+                if unavailable:
+                    self.reply(503, {"success": False})
+                    return
+                if page == "3":
+                    value = [
+                        {"id": 980, "mtype": "订阅", "title": "第三页的合成订阅", "text": "此前两页均无订阅通知"},
+                        {"id": 981, "mtype": "整理", "title": "第三页的合成整理"},
+                    ]
+                else:
+                    # 第二页模拟新近记录变动造成的整页重叠。
+                    value = [{"id": 1000 - i, "mtype": "整理", "title": f"合成整理 {i:02d}"} for i in range(20)]
+                self.reply(200, {"success": True, "message": "", "data": value})
+                return
             value = [
                 {
                     "id": 901, "mtype": "订阅", "title": "合成追剧 S01 已开始下载",

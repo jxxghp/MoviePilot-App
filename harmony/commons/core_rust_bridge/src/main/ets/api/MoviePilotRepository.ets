@@ -860,6 +860,7 @@ export interface MpUserSavePayload {
   featurePermissions?: Record<string, boolean>;
 }
 
+/** 消息中心时间线条目，分类来自后端通知类型。 */
 export interface MpMessageItem {
   id: string;
   title: string;
@@ -867,6 +868,7 @@ export interface MpMessageItem {
   date: string;
   action: number;
   image: string;
+  category: string;
 }
 
 /** 媒体库入口保留服务器、内容类型与可选计数，用于限定浏览范围。 */
@@ -7098,28 +7100,39 @@ export class MoviePilotRepository {
     } catch { return { ok: false, message: '删除用户失败，请稍后重试' }; }
   }
 
-  /** 拉取消息中心通知列表（严格使用 V3 `count=25` 参数）。 */
-  async fetchMessages(page: number = 1, count: number = 25): Promise<MpMessageItem[]> {
+  /** 拉取消息时间线的一页。错误或切换会话返回 null，成功空页返回空列表。 */
+  async fetchMessages(page: number, count: number): Promise<MpMessageItem[] | null> {
+    const generation = this.nativePasskeySessionGeneration;
+    if (!this.token) { return null; }
     const q: Record<string, string> = {};
     q['page'] = String(page);
     q['count'] = String(count);
-    const resp = await this.get(['message', 'web'], q);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
-    const out: MpMessageItem[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const r = asRec(arr[i]);
-      if (!r) { continue; }
-      out.push({
-        id: strVal(r, 'id', String(i)),
-        title: strVal(r, 'title', strVal(r, 'role') === 'user' ? '我的消息' : '系统通知'),
-        text: strVal(r, 'text') || strVal(r, 'content'),
-        date: strVal(r, 'reg_time') || strVal(r, 'date'),
-        action: numVal(r, 'action', 0),
-        image: this.resolveImageUrl(strVal(r, 'image') || strVal(r, 'poster'))
-      });
+    try {
+      const resp = await this.get(['message', 'web'], q);
+      if (resp.status !== 200 || generation !== this.nativePasskeySessionGeneration) { return null; }
+      const parsed = parseJsonSafe(resp.body);
+      if (!hasArrayPayload(parsed) || asRec(parsed)?.['success'] === false) { return null; }
+      const out: MpMessageItem[] = [];
+      for (const row of unwrapArray(parsed)) {
+        const r = asRec(row);
+        if (!r) { return null; }
+        const title = strVal(r, 'title', strVal(r, 'role') === 'user' ? '我的消息' : '系统通知');
+        const text = strVal(r, 'text') || strVal(r, 'content');
+        const date = strVal(r, 'reg_time') || strVal(r, 'date');
+        out.push({
+          id: strVal(r, 'id') || JSON.stringify([date, title, text]),
+          title: title,
+          text: text,
+          date: date,
+          action: numVal(r, 'action', 0),
+          image: this.resolveImageUrl(strVal(r, 'image') || strVal(r, 'poster')),
+          category: strVal(r, 'mtype') || '系统'
+        });
+      }
+      return out;
+    } catch {
+      return null;
     }
-    return out;
   }
 
   /** 在消息中心发送交互回复（`POST /api/v1/message/web`）。 */

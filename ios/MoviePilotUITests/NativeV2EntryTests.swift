@@ -1977,6 +1977,43 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 首批没有订阅时能继续查找，失败按原页重试，重复批次仍可进入第三页。
+  func testNativeMessageCategoryCanReadOlderPages() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "message-pages")
+    defer { app.terminate() }
+    tap(tabButton("我的", app: app), app: app)
+    tap(app.buttons["native-dashboard-messages-btn"], app: app)
+    tap(app.buttons["native-messages-filter-订阅"], app: app)
+    let more = app.buttons["native-messages-next-page"]
+    let partialEmpty = app.staticTexts["已载入的消息中暂无匹配"]
+    XCTAssertTrue(partialEmpty.waitForExistence(timeout: 10))
+    XCTAssertTrue(more.exists)
+    capture("messages-filter-load-older")
+    tap(more, app: app)
+    let retry = app.buttons.matching(identifier: "native-messages-next-page")
+      .matching(NSPredicate(format: "label == %@", "读取失败，重试")).firstMatch
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    tap(retry, app: app)
+    let older = app.buttons.matching(identifier: "native-messages-next-page")
+      .matching(NSPredicate(format: "label == %@", "查看更早消息")).firstMatch
+    XCTAssertTrue(older.waitForExistence(timeout: 10))
+    XCTAssertTrue(partialEmpty.exists)
+    tap(older, app: app)
+    let result = app.staticTexts["第三页的合成订阅"]
+    XCTAssertTrue(result.waitForExistence(timeout: 10))
+    XCTAssertFalse(more.exists)
+    capture("messages-filter-third-page")
+    tap(app.buttons["native-messages-filter-下载"], app: app)
+    XCTAssertTrue(app.staticTexts["暂无通知消息"].waitForExistence(timeout: 5))
+    XCTAssertFalse(more.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["messages:page:1"], 1)
+    XCTAssertEqual(counts["a"]?["messages:page:2"], 2)
+    XCTAssertEqual(counts["a"]?["messages:page:3"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 同类型双实例通过真实控件切换，旧深链取首项且保留路径，删除不跨大小写不同的账号 ID。
   func testNativeStorageInstancesAndLegacyDeepLink() async throws {
     guard #available(iOS 16.4, *) else {

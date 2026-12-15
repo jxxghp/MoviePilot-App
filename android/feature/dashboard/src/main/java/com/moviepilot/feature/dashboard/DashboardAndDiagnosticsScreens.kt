@@ -1421,24 +1421,58 @@ fun MessagesCenterScreen(
         }
     }
 
-    var messages by remember { mutableStateOf<List<SystemMessageDto>>(emptyList()) }
-    var page by remember { mutableIntStateOf(1) }
-    var hasMore by remember { mutableStateOf(true) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isRefreshing by remember { mutableStateOf(false) }
-    var isLoadingMore by remember { mutableStateOf(false) }
+    val messageSession = repository.notificationSyncSession.collectAsState().value
+    val pageSize = 20
+    var messages by remember(messageSession) { mutableStateOf<List<SystemMessageDto>>(emptyList()) }
+    var nextPage by remember(messageSession) { mutableIntStateOf(2) }
+    var hasMore by remember(messageSession) { mutableStateOf(false) }
+    var isLoading by remember(messageSession) { mutableStateOf(true) }
+    var isLoadingMore by remember(messageSession) { mutableStateOf(false) }
+    var failedPage by remember(messageSession) { mutableStateOf<Int?>(null) }
+    var generation by remember(messageSession) { mutableIntStateOf(0) }
 
-    suspend fun reload(showSpinner: Boolean = true) {
-        if (showSpinner) isLoading = true
-        val loaded = repository.fetchMessages(page = 1, size = 30)
-        messages = loaded
-        page = 2
-        hasMore = loaded.size >= 20
-        isLoading = false
-        isRefreshing = false
+    /** 刷新可以替换在途的旧分页，续页失败保留时间线和游标。 */
+    suspend fun loadPage(first: Boolean) {
+        val owner = messageSession ?: return
+        val page = if (first) 1 else nextPage
+        if (first) {
+            generation += 1
+            isLoading = true
+            isLoadingMore = false
+        } else {
+            if (!hasMore || isLoading || isLoadingMore || failedPage == 1) return
+            isLoadingMore = true
+        }
+        val requestGeneration = generation
+        failedPage = null
+        try {
+            val received = repository.fetchMessages(page, pageSize, owner)
+            if (generation != requestGeneration || !repository.isNotificationSyncSessionCurrent(owner)) return
+            if (received == null) {
+                failedPage = page
+                return
+            }
+            if (first) {
+                messages = received.distinctBy { it.id to it.date }
+            } else {
+                val seen = messages.mapTo(mutableSetOf()) { it.id to it.date }
+                messages = messages + received.filter { seen.add(it.id to it.date) }
+            }
+            nextPage = page + 1
+            hasMore = received.size >= pageSize
+        } finally {
+            if (generation == requestGeneration) {
+                if (first) isLoading = false else isLoadingMore = false
+            }
+        }
     }
 
-    LaunchedEffect(Unit) { reload(showSpinner = true) }
+    LaunchedEffect(messageSession) { loadPage(first = true) }
+    val paginationAction = when (failedPage) {
+        1 -> "刷新失败，重试"
+        null -> "查看更早消息"
+        else -> "读取失败，重试"
+    }
 
     ExpressiveTintedScaffold(
         title = "消息中心",
@@ -1464,11 +1498,8 @@ fun MessagesCenterScreen(
                     if (cat == "全部") messages else messages.filter { it.category.contains(cat) }
                 }
                 PullToRefreshBox(
-                    isRefreshing = isRefreshing,
-                    onRefresh = {
-                        isRefreshing = true
-                        scope.launch { reload(showSpinner = false) }
-                    },
+                    isRefreshing = isLoading && messages.isNotEmpty(),
+                    onRefresh = { scope.launch { loadPage(first = true) } },
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     if (isLoading && messages.isEmpty()) {
@@ -1483,7 +1514,19 @@ fun MessagesCenterScreen(
                             CinematicPanel(padding = 24.dp) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                     Icon(Icons.Outlined.Notifications, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(34.dp))
-                                    Text("暂无「$cat」通知消息", color = colors.textSecondary, fontSize = 14.sp)
+                                    val emptyTitle = when {
+                                        failedPage == 1 -> "暂时无法载入消息中心"
+                                        hasMore -> "已载入的消息中暂无匹配"
+                                        else -> "暂无「$cat」通知消息"
+                                    }
+                                    Text(emptyTitle, color = colors.textSecondary, fontSize = 14.sp)
+                                    if (isLoadingMore) {
+                                        CircularProgressIndicator(Modifier.size(24.dp))
+                                    } else if (!isLoading && (hasMore || failedPage != null)) {
+                                        TextButton(onClick = { scope.launch { loadPage(first = failedPage == 1) } }) {
+                                            Text(paginationAction)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1495,19 +1538,7 @@ fun MessagesCenterScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            gridItemsIndexed(filtered, key = { idx, item -> "${item.id}_$idx" }) { idx, msg ->
-                                if (idx >= filtered.size - 3 && hasMore && !isLoadingMore) {
-                                    LaunchedEffect(page) {
-                                        isLoadingMore = true
-                                        val next = repository.fetchMessages(page = page, size = 30)
-                                        val seen = messages.map { it.id + it.date }.toHashSet()
-                                        val fresh = next.filter { seen.add(it.id + it.date) }
-                                        messages = messages + fresh
-                                        page += 1
-                                        hasMore = fresh.isNotEmpty() && next.size >= 20
-                                        isLoadingMore = false
-                                    }
-                                }
+                            gridItemsIndexed(filtered, key = { idx, item -> "${item.id}_$idx" }) { _, msg ->
                                 CinematicPanel(padding = 13.dp, cornerRadius = 20.dp) {
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         // 1:1 复刻 iOS `NativeMessagesPage`: 媒体配图置顶呈现，宽屏双列网格避免细条裁切
@@ -1558,15 +1589,27 @@ fun MessagesCenterScreen(
                                     }
                                 }
                             }
-                            if (isLoadingMore) {
+                            if (hasMore || failedPage != null) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
-                                    NativeCardListSkeleton(
-                                        style = SkeletonCardStyle.MessageCard,
-                                        count = cardCols,
-                                        columns = cardCols,
-                                        contentPadding = PaddingValues(0.dp),
-                                        scrollable = false,
-                                    )
+                                    val isSelected = pageIdx == pagerState.settledPage
+                                    LaunchedEffect(nextPage, isSelected, isLoading) {
+                                        if (isSelected && failedPage == null) loadPage(first = false)
+                                    }
+                                    if (isLoadingMore) {
+                                        NativeCardListSkeleton(
+                                            style = SkeletonCardStyle.MessageCard,
+                                            count = cardCols,
+                                            columns = cardCols,
+                                            contentPadding = PaddingValues(0.dp),
+                                            scrollable = false,
+                                        )
+                                    } else if (!isLoading) {
+                                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            TextButton(onClick = { scope.launch { loadPage(first = failedPage == 1) } }) {
+                                                Text(paginationAction)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

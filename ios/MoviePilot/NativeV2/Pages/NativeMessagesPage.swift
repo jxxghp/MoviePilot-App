@@ -19,6 +19,8 @@ struct NativeMessagesPage: View {
     var id: String { rawValue }
   }
 
+  private static let pageSize = 20
+  private static let cacheKey = "messages|list"
   let session: NativeSession
 
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
@@ -30,6 +32,8 @@ struct NativeMessagesPage: View {
   @State private var isLoading = true
   @State private var isLoadingMore = false
   @State private var loadFailed = false
+  @State private var loadMoreFailed = false
+  @State private var generation = 0
   @State private var attempt = 0
 
   /// 统一深色紫玫瑰渐变背景、分类筛选胶囊与带配图的透色通知卡片。
@@ -42,23 +46,19 @@ struct NativeMessagesPage: View {
           if isLoading && messages.isEmpty {
             NativeCardListSkeletonView(count: 4, style: .messageCard)
               .transition(.opacity)
-          } else if loadFailed && messages.isEmpty {
-            failureCard
-          } else if filteredMessages.isEmpty {
-            emptyCard
           } else {
-            LazyVStack(spacing: 12) {
-              ForEach(Array(filteredMessages.enumerated()), id: \.element.id) { index, item in
-                messageCard(item)
-                  .onAppear { loadMoreIfNeeded(at: index) }
-              }
-              if isLoadingMore {
-                ProgressView()
-                  .tint(.primary)
-                  .frame(maxWidth: .infinity)
-                  .padding(.vertical, 12)
+            if loadFailed { failureCard }
+            if filteredMessages.isEmpty {
+              if !loadFailed { emptyCard }
+            } else {
+              LazyVStack(spacing: 12) {
+                ForEach(Array(filteredMessages.enumerated()), id: \.element.id) { index, item in
+                  messageCard(item)
+                    .onAppear { loadMoreIfNeeded(at: index) }
+                }
               }
             }
+            if !isLoading && !loadFailed { paginationFooter }
           }
         }
         .frame(maxWidth: 840)
@@ -99,6 +99,10 @@ struct NativeMessagesPage: View {
       }
     }
     .task(id: attempt) { await reload(forceRefresh: attempt > 0) }
+    .onDisappear {
+      generation += 1
+      isLoadingMore = false
+    }
     .onAppear {
       if !policyStore.isResourceSearchEnabled && category == .site {
         category = .all
@@ -209,20 +213,39 @@ struct NativeMessagesPage: View {
     }
   }
 
-  /// 空态卡片。
+  /// 原始时间线还有后续页时，只声明当前范围没有匹配。
   private var emptyCard: some View {
     CinematicPanel {
       VStack(spacing: 10) {
         Image(systemName: "bell")
           .font(.largeTitle)
           .foregroundStyle(.primary.opacity(0.55))
-        Text("暂无通知消息").font(.headline)
+        Text(hasMore ? "已载入的消息中暂无匹配" : "暂无通知消息").font(.headline)
       }
       .frame(maxWidth: .infinity, minHeight: 150)
     }
   }
 
-  /// 失败回退卡片。
+  /// 空分类可主动翻页，下一页失败可按原页重试。
+  @ViewBuilder private var paginationFooter: some View {
+    if hasMore {
+      Group {
+        if isLoadingMore {
+          ProgressView().tint(.primary)
+        } else {
+          Button(loadMoreFailed ? "读取失败，重试" : "查看更早消息") {
+            Task { await loadMore() }
+          }
+          .frame(minHeight: 44)
+          .accessibilityIdentifier("native-messages-next-page")
+        }
+      }
+      .frame(maxWidth: .infinity)
+      .padding(.vertical, 12)
+    }
+  }
+
+  /// 刷新失败时保留已载入的时间线。
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
@@ -237,54 +260,76 @@ struct NativeMessagesPage: View {
 
   /// 重新加载第一页消息；命中页面缓存时静默复用，下拉刷新强制重拉。
   private func reload(forceRefresh: Bool = false) async {
-    let cacheKey = "messages|list"
+    generation += 1
+    let requestGeneration = generation
+    isLoading = true
+    isLoadingMore = false
+    loadFailed = false
+    loadMoreFailed = false
+    defer {
+      if generation == requestGeneration { isLoading = false }
+    }
     if !forceRefresh,
       let cached: (messages: [NativeMessageItem], page: Int, hasMore: Bool) =
-        NativePageDataCache.shared.get(cacheKey, session: session)
+        NativePageDataCache.shared.get(Self.cacheKey, session: session)
     {
       messages = cached.messages
       page = cached.page
       hasMore = cached.hasMore
-      isLoading = false
-      loadFailed = false
       return
     }
-    if messages.isEmpty { isLoading = true }
-    loadFailed = false
-    defer { isLoading = false }
     do {
       let loaded = try await fetchPage(1)
       try Task.checkCancellation()
-      messages = loaded
+      guard generation == requestGeneration else { return }
+      var existing = Set<Int>()
+      messages = loaded.filter { existing.insert($0.id).inserted }
       page = 2
-      hasMore = loaded.count >= 20
-      NativePageDataCache.shared.set(
-        (messages: loaded, page: page, hasMore: hasMore), for: cacheKey, session: session)
+      hasMore = loaded.count >= Self.pageSize
+      cacheTimeline()
     } catch is CancellationError {
       return
     } catch {
-      if messages.isEmpty { loadFailed = true }
+      if generation == requestGeneration { loadFailed = true }
     }
   }
 
-  /// 触底加载下一页消息。
+  /// 可见消息靠近底部时保持现有自动加载行为，失败后转为手动重试。
   private func loadMoreIfNeeded(at index: Int) {
-    guard hasMore, !isLoadingMore, index >= max(filteredMessages.count - 3, 0) else { return }
-    Task {
-      isLoadingMore = true
-      defer { isLoadingMore = false }
-      do {
-        let loaded = try await fetchPage(page)
-        try Task.checkCancellation()
-        var existing = Set(messages.map(\.id))
-        let unique = loaded.filter { existing.insert($0.id).inserted }
-        messages.append(contentsOf: unique)
-        page += 1
-        hasMore = loaded.count >= 20 && !unique.isEmpty
-      } catch {
-        hasMore = false
-      }
+    guard !loadMoreFailed, index >= max(filteredMessages.count - 3, 0) else { return }
+    Task { await loadMore() }
+  }
+
+  /// 类别只作用于显示，服务端返回的原始条数决定是否继续翻页。
+  private func loadMore() async {
+    guard hasMore && !isLoading && !isLoadingMore && !loadFailed else { return }
+    let requestGeneration = generation
+    let nextPage = page
+    isLoadingMore = true
+    loadMoreFailed = false
+    defer {
+      if generation == requestGeneration { isLoadingMore = false }
     }
+    do {
+      let loaded = try await fetchPage(nextPage)
+      try Task.checkCancellation()
+      guard generation == requestGeneration else { return }
+      var existing = Set(messages.map(\.id))
+      messages.append(contentsOf: loaded.filter { existing.insert($0.id).inserted })
+      page = nextPage + 1
+      hasMore = loaded.count >= Self.pageSize
+      cacheTimeline()
+    } catch is CancellationError {
+      return
+    } catch {
+      if generation == requestGeneration { loadMoreFailed = true }
+    }
+  }
+
+  /// 缓存完整原始分页游标，返回消息中心时可以继续浏览。
+  private func cacheTimeline() {
+    NativePageDataCache.shared.set(
+      (messages: messages, page: page, hasMore: hasMore), for: Self.cacheKey, session: session)
   }
 
   /// 请求指定页的 Web 消息接口。
@@ -293,7 +338,7 @@ struct NativeMessagesPage: View {
       path: ["message", "web"],
       query: [
         URLQueryItem(name: "page", value: String(pageNumber)),
-        URLQueryItem(name: "size", value: "20"),
+        URLQueryItem(name: "count", value: String(Self.pageSize)),
       ])
     return try await session.request(endpoint, as: [NativeMessageItem].self).value
   }
