@@ -19,6 +19,7 @@ struct NativeV2RootView: View {
   @State private var showsAPIKey = false
   @State private var showsPassword = false
   @State private var showsPlugins = false
+  @State private var showsDeviceSmb = false
   @State private var hasCompletedInitialBoot = false
   @FocusState private var focused: Field?
   @Environment(\.scenePhase) private var scenePhase
@@ -119,6 +120,22 @@ struct NativeV2RootView: View {
                   } else {
                     authentication
                   }
+                  CinematicFormSection {
+                    Button {
+                      showsDeviceSmb = true
+                    } label: {
+                      CinematicFormRow(symbol: "externaldrive.connected.to.line.below") {
+                        Text(L10n.text("设备 SMB"))
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.right")
+                          .font(.caption.weight(.semibold))
+                          .foregroundStyle(.secondary)
+                      }
+                      .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                    .accessibilityIdentifier("native-v2-device-smb")
+                  }
                 }
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
@@ -178,6 +195,7 @@ struct NativeV2RootView: View {
     }
     .environment(\.locale, Locale(identifier: model.language.rawValue))
     .nativeAppearanceRoot()
+    .sheet(isPresented: $showsDeviceSmb) { NativeDeviceSmbPage() }
     .onChange(of: manager.state) { state in
       if case .authenticated(let snapshot) = state, snapshot.user.isSuperuser {
         return

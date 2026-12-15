@@ -48,6 +48,7 @@
 "个" = "configured";
 "主导航" = "Main navigation";
 "主屏幕通知" = "Home Screen notifications";
+"主机" = "Host";
 "主题与外观" = "Theme & Appearance";
 "五段顺序：分、时、日、月、周。" = "Five fields: minute, hour, day, month, weekday.";
 "人物" = "People";
@@ -79,6 +80,9 @@
 "全能增强内核" = "Enhanced Engine";
 "全部" = "All";
 "全部类型" = "All genres";
+"共享" = "Shares";
+"共享名称" = "Share Name";
+"共享名称或目录不存在。" = "Share or folder not found.";
 "关键词屏蔽" = "Blocked Keywords";
 "关闭" = "Close";
 "关闭字幕" = "Subtitles off";
@@ -102,6 +106,7 @@
 "切换界面语言" = "Change interface language";
 "创建管理员" = "Create Administrator";
 "删除" = "Delete";
+"删除共享？" = "Delete Share?";
 "删除失败，请检查登录密码后重试。" = "Could not delete the passkey. Check your sign-in password.";
 "删除字幕字体？" = "Delete Subtitle Font?";
 "删除已保存服务" = "Remove saved server";
@@ -134,6 +139,7 @@
 "合并重复弹幕" = "Merge Duplicates";
 "合集" = "Collections";
 "同屏上限" = "Max On Screen";
+"名称" = "Name";
 "名称识别与规则验证" = "Test title parsing & rules";
 "后台中转" = "Proxy";
 "后台任务查看与触发" = "Inspect & run background jobs";
@@ -152,6 +158,7 @@
 "在 Safari 打开通知网页，添加到主屏幕，再从主屏幕打开并输入绑定码。通知由主屏幕网页接收，点击后可返回 App。" = "Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App.";
 "在锁屏查看下载、上传速度及只读状态。" = "View download and upload speeds and status on the Lock Screen.";
 "地址中不要包含账号或密码。连接后再安全登录。" = "Do not include a username or password in the address. Sign in securely after connecting.";
+"域" = "Domain";
 "基础" = "Basic";
 "填写便于区分服务的名称。" = "Enter a name to identify this server.";
 "复制 API Key" = "Copy API Key";
@@ -217,6 +224,7 @@
 "小组件资料不可用" = "Widget profile unavailable";
 "尚无数据" = "No data yet";
 "尚未启用" = "Not enabled";
+"尚未添加设备 SMB" = "No device SMB shares added";
 "尚未添加通行密钥" = "No passkeys yet";
 "尚未连接" = "Disconnected";
 "尝试修改搜索关键词或下拉刷新。" = "Try another search or pull to refresh.";
@@ -369,6 +377,7 @@
 "新增与管理" = "Add & Manage";
 "新闻" = "News";
 "方式" = "Mode";
+"无法保存设备共享" = "Could not save device shares";
 "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。" = "Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu.";
 "无法加载插件，请重试。" = "Couldn’t load plugins. Try again.";
 "无法启动系统音频会话，请检查设备声音设置。" = "Unable to start audio. Check your device's sound settings.";
@@ -381,12 +390,15 @@
 "无法打开此小组件，请检查当前账号权限或重新启用资料。" = "Unable to open this widget. Check account permissions or enable the profile again.";
 "无法播放" = "Unable to play";
 "无法生成安全密钥，请重试。" = "Unable to generate a secure key. Please try again.";
+"无法登录共享，请检查账号、密码及共享权限。" = "Could not sign in to the share. Check your account, password and share permissions.";
 "无法确认当前实例账号身份，请重新登录。" = "Could not verify this account. Sign in again.";
 "无法解析服务地址，请检查主机名及当前网络的 DNS 设置。" = "Unable to resolve the server address. Check the hostname and DNS settings.";
 "无法访问安全存储，请解锁设备后重试。" = "Secure storage is unavailable. Unlock your device and try again.";
 "无法读取所选字体。" = "Unable to read the selected font.";
 "无法读取播放信息，请确认影片仍在媒体库中并检查后台连接。" = "Unable to load playback information. Check the library item and server connection.";
 "无法读取本地歌词。" = "Unable to load local lyrics.";
+"无法读取设备共享" = "Could not read device shares";
+"无法读取设备共享，请检查网络连接后重试。" = "Could not read the device share. Check your network connection and try again.";
 "无法连接服务，请检查地址、端口和服务状态后重试。" = "Unable to connect. Check the address, port and server status, then retry.";
 "无法连接服务，请重试或更改地址。" = "Unable to connect. Retry or change the service address.";
 "无法连接此实例，请检查地址、网络和服务状态。" = "Unable to connect to this instance. Check the address, network and server status.";
@@ -507,6 +519,7 @@
 "海报加载中" = "Loading poster";
 "海报暂不可用" = "Poster unavailable";
 "消息推送配置" = "Notification Channels";
+"添加共享" = "Add Share";
 "添加失败，请检查实例配置和 App 的域名关联后重试。" = "Could not add the passkey. Check instance settings and the app domain association.";
 "添加小组件" = "Add widgets";
 "添加服务" = "Add server";
@@ -552,6 +565,7 @@
 "登录已过期，请重新登录。" = "Your session has expired. Please sign in again.";
 "登录状态已变化，请重新打开设置。" = "Your sign-in status changed. Reopen settings.";
 "登录状态已改变，请重新打开通知设置。" = "Your sign-in status changed. Reopen notification settings.";
+"目录为空" = "Folder is empty";
 "目录映射与刮削" = "Directories & Scraping";
 "直流播放" = "Direct Stream";
 "真人秀" = "Reality";
@@ -573,6 +587,7 @@
 "站点范围 · 规则组" = "Sites & Rules";
 "站点资源" = "Site Resources";
 "站点配置与流量监控" = "Site setup & traffic stats";
+"端口" = "Port";
 "简繁转换" = "Chinese Script Conversion";
 "管理员" = "Administrator";
 "管理员已创建，请登录。" = "Administrator created. Please sign in.";
@@ -601,6 +616,7 @@
 "继续收听？" = "Resume listening?";
 "继续观看？" = "Resume watching?";
 "续期" = "Renew";
+"编辑" = "Edit";
 "编辑计划" = "Edit schedule";
 "网络测试" = "Network Test";
 "网络缓冲" = "Network Buffer";
@@ -635,6 +651,7 @@
 "订阅日历" = "Calendar";
 "认证接口返回了不支持的数据，请更新实例或检查服务后重试。" = "The authentication response is unsupported. Update the instance or check the server, then retry.";
 "记住账号密码" = "Remember credentials";
+"设备 SMB" = "Device SMB";
 "设置" = "Settings";
 "评分 ≥ %d" = "Rating ≥ %d";
 "识别与规则" = "Recognize & Rules";
@@ -653,6 +670,7 @@
 "请更新 MoviePilot 服务并启用 AppPush 渠道" = "Update MoviePilot and enable its AppPush channel.";
 "请更新兼容前端后，在通知中心查看这条消息。" = "Update to a compatible frontend, then view this message in the notification center.";
 "请更新实例的前端资源后，再使用 App 通行密钥登录。" = "Update the instance's frontend before signing in with a passkey in the App.";
+"请检查主机、端口、共享名和目录。" = "Check the host, port, share name and folder.";
 "请检查标记的配置项。" = "Check the highlighted settings.";
 "请检查此项的值" = "Check this value";
 "请检查用户名、密码和 API Key。" = "Please check the username, password, and API key.";
@@ -661,6 +679,7 @@
 "请确认影片仍在媒体库中，并检查 MoviePilot 与网盘连接。" = "Check that the item is still in the library and that MoviePilot and cloud storage are connected.";
 "请等待页面登录并完成加载。" = "Wait for the page to sign in and finish loading.";
 "请输入 HTTPS 服务地址，并与实例的 AppPush 消息中心保持一致。" = "Enter an HTTPS address matching the instance's AppPush notification server.";
+"请输入主机、有效端口和共享名称。" = "Enter a host, a valid port and a share name.";
 "请输入包含 http:// 或 https:// 的完整服务地址。" = "Enter the full server address, including http:// or https://.";
 "请输入服务根地址，不要包含查询参数或 # 后的页面路径。" = "Enter the server root address without query parameters or a page path after #.";
 "请输入用户名和密码。" = "Enter your username and password.";
@@ -678,6 +697,7 @@
 "账号未启用，请联系管理员。" = "This account is inactive. Please contact an administrator.";
 "资源" = "Torrents";
 "资源与媒体流转" = "Resources & Media";
+"起始目录" = "Starting Folder";
 "起点" = "Starting value";
 "超级管理员" = "Administrator";
 "身份验证器验证码" = "Authenticator code";
@@ -690,6 +710,7 @@
 "返回" = "Back";
 "返回上一级菜单" = "Back to parent menu";
 "返回上一页" = "Go back";
+"返回上级目录" = "Parent folder";
 "返回中的当前页面" = "Current page while going back";
 "返回全屏" = "Return to full screen";
 "这条通知属于其他实例或账号，请切换后查看通知中心。" = "This notification belongs to another instance or account. Switch to it to view the notification center.";
@@ -710,6 +731,7 @@
 "适用于全能增强内核，下次播放生效。" = "Applies to enhanced playback and takes effect the next time you play a video.";
 "选中项过多" = "Too many items selected";
 "选取文件" = "Choose Files";
+"选填" = "Optional";
 "选择" = "Select";
 "选择值" = "Select values";
 "选择字幕" = "Select subtitles";

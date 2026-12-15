@@ -42,6 +42,7 @@ import {
   formatMediaDurationMs,
   formatSignedDeltaSec,
   buildPlaybackResumeKey,
+  closeDeviceSmbPlayback,
   isChineseLanguageTrack,
   mapExternalSubtitlesToOptions
 } from './MediaPlayerModels';
@@ -658,6 +659,7 @@ export struct NativeMediaPlayerView {
       this.stopEncoding();
       this.pipController.destroy().catch(() => {});
       this.releaseVideoPlayerResources();
+      closeDeviceSmbPlayback(this.request);
     }
   }
 
@@ -1572,6 +1574,7 @@ export struct NativeMediaPlayerView {
             this.stopEncoding();
             this.pipController.destroy().catch(() => {});
             this.releaseVideoPlayerResources();
+            closeDeviceSmbPlayback(this.request);
           }
         }
       }

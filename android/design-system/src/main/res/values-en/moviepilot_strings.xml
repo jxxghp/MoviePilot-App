@@ -88,6 +88,7 @@
     <string name="mp_1ad8497c" formatted="false">Test title parsing &amp; rules</string>
     <string name="mp_1ba3846c" formatted="false">Home Screen, Lock Screen and Today View</string>
     <string name="mp_1bddd5aa" formatted="false">Sign in to the corresponding server, then enable the widget profile again.</string>
+    <string name="mp_1be7ae4f" formatted="false">Name</string>
     <string name="mp_1cead06d" formatted="false">Discard changes</string>
     <string name="mp_1cf36235" formatted="false">Clears cached posters and page snapshots on this device without affecting server data.</string>
     <string name="mp_1d0167f6" formatted="false">Confirm Password</string>
@@ -117,6 +118,7 @@
     <string name="mp_273926ce" formatted="false">Show media names</string>
     <string name="mp_27bdd826" formatted="false">Enable widgets</string>
     <string name="mp_27e4fe4c" formatted="false">OK</string>
+    <string name="mp_284e67d9" formatted="false">Could not read device shares</string>
     <string name="mp_28578098" formatted="false">Popular recommendations</string>
     <string name="mp_28846eb2" formatted="false">Shared storage is unavailable. Check the installation or renew its signature, then retry.</string>
     <string name="mp_28b8d417" formatted="false">Max On Screen</string>
@@ -124,6 +126,7 @@
     <string name="mp_2918633a" formatted="false">Explore</string>
     <string name="mp_295d363d" formatted="false">Cleared</string>
     <string name="mp_296adf95" formatted="false">Popularity</string>
+    <string name="mp_2b0dc614" formatted="false">Parent folder</string>
     <string name="mp_2b1a13e1" formatted="false">Your sign-in status changed. Reopen settings.</string>
     <string name="mp_2b628569" formatted="false">Queue &amp; speed controls</string>
     <string name="mp_2b6db11b" formatted="false">Channel Auth</string>
@@ -136,6 +139,7 @@
     <string name="mp_2d935ae8" formatted="false">The font file or library exceeds its size limit.</string>
     <string name="mp_2e151582" formatted="false">Loading poster</string>
     <string name="mp_2e728a38" formatted="false">Subtitle Size</string>
+    <string name="mp_2e8a0cf7" formatted="false">Host</string>
     <string name="mp_2f116b7d" formatted="false">Switch</string>
     <string name="mp_2f3a6a3e" formatted="false">Could not load passkeys. Try again later.</string>
     <string name="mp_2f752c00" formatted="false">Remove</string>
@@ -192,6 +196,7 @@
     <string name="mp_410e8b9d" formatted="false">Numeric weekdays follow the plugin’s rules. Choose weekday names to change them.</string>
     <string name="mp_414099c3" formatted="false">Clear Danmaku Cache</string>
     <string name="mp_422cc01a" formatted="false">Enter a shorter display name without control characters.</string>
+    <string name="mp_42402e59" formatted="false">Could not read the device share. Check your network connection and try again.</string>
     <string name="mp_42c3af09" formatted="false">Enable Danmaku Proxy</string>
     <string name="mp_4304c8d4" formatted="false">Execution uses the server and plugin time zones.</string>
     <string name="mp_4390fcc0" formatted="false">Visual automation workflows</string>
@@ -229,6 +234,7 @@
     <string name="mp_4f4e3344" formatted="false">Back to parent menu</string>
     <string name="mp_4f92dd99" formatted="false">Default icon</string>
     <string name="mp_4fab9865" formatted="false">Check again</string>
+    <string name="mp_4fd03710" formatted="false">Folder is empty</string>
     <string name="mp_4fe5a423" formatted="false">Appearance &amp; Device</string>
     <string name="mp_4k_strm_7f4048a7" formatted="false">Large (4K / STRM)</string>
     <string name="mp_509d44e1" formatted="false">Untitled share</string>
@@ -236,6 +242,7 @@
     <string name="mp_513189d7" formatted="false">Airing Schedule</string>
     <string name="mp_513c1c63" formatted="false">Expression</string>
     <string name="mp_5156d0c2" formatted="false">Unable to apply. Your changes are kept.</string>
+    <string name="mp_515c55e3" formatted="false">Delete Share?</string>
     <string name="mp_51d3cb57" formatted="false">Could not complete the action. Try again.</string>
     <string name="mp_51d80639" formatted="false">Month</string>
     <string name="mp_51ecaee2" formatted="false">Custom Words</string>
@@ -266,9 +273,11 @@
     <string name="mp_5e8c6fba" formatted="false">%1$s\nSaved credentials, sign-in status and web data for this server will be removed.</string>
     <string name="mp_5ea60e8a" formatted="false">Live Session Sync</string>
     <string name="mp_5f83e7f6" formatted="false">Basic</string>
+    <string name="mp_5f951d94" formatted="false">Starting Folder</string>
     <string name="mp_5fc0ca7e" formatted="false">Completed subscription history will be displayed here</string>
     <string name="mp_6113c5ff" formatted="false">Resubscribe</string>
     <string name="mp_613305fc" formatted="false">Font Size</string>
+    <string name="mp_6229debc" formatted="false">Add Share</string>
     <string name="mp_622e51a5" formatted="false">Default Font</string>
     <string name="mp_62fb7fbb" formatted="false">Loading failed, retry</string>
     <string name="mp_637471eb" formatted="false">Administrator created. Please sign in.</string>
@@ -302,6 +311,7 @@
     <string name="mp_6bba0929" formatted="false">Could not check for app updates</string>
     <string name="mp_6c14bd7f" formatted="false">Close</string>
     <string name="mp_6c85e1de" formatted="false">Decode Mode</string>
+    <string name="mp_6cbb7335" formatted="false">Port</string>
     <string name="mp_6d09dc34" formatted="false">Plugin Center</string>
     <string name="mp_6e278b2e" formatted="false">Any rating</string>
     <string name="mp_6ed2d0f9" formatted="false">Unbind Account</string>
@@ -387,6 +397,7 @@
     <string name="mp_9203b76d" formatted="false">Movie subscriptions</string>
     <string name="mp_922c1189" formatted="false">Channel Authorization</string>
     <string name="mp_922c94aa" formatted="false">Current Account</string>
+    <string name="mp_924b8c1d" formatted="false">Optional</string>
     <string name="mp_92de9b27" formatted="false">WAN Direct</string>
     <string name="mp_936694b4" formatted="false">More playback options</string>
     <string name="mp_93bbc0cb" formatted="false">This account requires a verification method that is not yet available here.</string>
@@ -398,6 +409,7 @@
     <string name="mp_999d7122" formatted="false">Quick Tools</string>
     <string name="mp_99f6904f" formatted="false">Hour</string>
     <string name="mp_9a051ee2" formatted="false">Checking server connection…</string>
+    <string name="mp_9a236964" formatted="false">Shares</string>
     <string name="mp_9b0519a1" formatted="false">Assistant</string>
     <string name="mp_9b0c6c78" formatted="false">More</string>
     <string name="mp_9b5d7644" formatted="false">Your media world, always connected.</string>
@@ -424,6 +436,7 @@
     <string name="mp_a3ed811e" formatted="false">Authenticator code</string>
     <string name="mp_a4474dd6" formatted="false">Account &amp; Service</string>
     <string name="mp_a46f5f42" formatted="false">Search community shares</string>
+    <string name="mp_a4eceb6a" formatted="false">Enter a host, a valid port and a share name.</string>
     <string name="mp_a54d1159" formatted="false">Connectivity &amp; speed test</string>
     <string name="mp_a5d9fdec" formatted="false">Welcome back</string>
     <string name="mp_a61b00ed" formatted="false">Update pending</string>
@@ -432,6 +445,7 @@
     <string name="mp_a6df3858" formatted="false">Check for updates</string>
     <string name="mp_a721506c" formatted="false">Token Expired</string>
     <string name="mp_a7786512" formatted="false">Specific values</string>
+    <string name="mp_a7f814c0" formatted="false">Edit</string>
     <string name="mp_a827abed" formatted="false">The HarmonyOS notification binding record is damaged.</string>
     <string name="mp_a82c993d" formatted="false">Mine</string>
     <string name="mp_a858e8aa" formatted="false">Discard unsaved changes?</string>
@@ -541,6 +555,7 @@
     <string name="mp_c55d54fe" formatted="false">Scrolling</string>
     <string name="mp_c5ca3950" formatted="false">Torrents</string>
     <string name="mp_c6215495" formatted="false">Unbind &amp; Restore Auto-Match</string>
+    <string name="mp_c6947e05" formatted="false">Check the host, port, share name and folder.</string>
     <string name="mp_c753c38b" formatted="false">Reopen</string>
     <string name="mp_c75c40a9" formatted="false">Unsupported settings component</string>
     <string name="mp_c773293d" formatted="false">System notifications are disabled. Allow them in Settings.</string>
@@ -548,6 +563,7 @@
     <string name="mp_c834c49b" formatted="false">No completed subscriptions</string>
     <string name="mp_c839a8ff" formatted="false">Password</string>
     <string name="mp_c8bea479" formatted="false">Checking for updates…</string>
+    <string name="mp_c9104150" formatted="false">Share or folder not found.</string>
     <string name="mp_c9704212" formatted="false">Hide password</string>
     <string name="mp_c9b5fa38" formatted="false">Background refresh</string>
     <string name="mp_c9ca330f" formatted="false">Library</string>
@@ -624,6 +640,7 @@
     <string name="mp_df16deba" formatted="false">Transfer History</string>
     <string name="mp_dns_daec2d0d" formatted="false">Unable to resolve the server address. Check the hostname and DNS settings.</string>
     <string name="mp_e0508b9a" formatted="false">The installed version is up to date</string>
+    <string name="mp_e07d0a41" formatted="false">Could not save device shares</string>
     <string name="mp_e10994d9" formatted="false">Unable to verify the passkey. Try again.</string>
     <string name="mp_e1119ef7" formatted="false">Resources &amp; Media</string>
     <string name="mp_e16e03cb" formatted="false">Passkey name</string>
@@ -640,6 +657,7 @@
     <string name="mp_e5b6023b" formatted="false">View official releases</string>
     <string name="mp_e5d49dd2" formatted="false">The authentication response is unsupported. Update the instance or check the server, then retry.</string>
     <string name="mp_e700d5fe" formatted="false">Server &amp; Account</string>
+    <string name="mp_e7083aff" formatted="false">Domain</string>
     <string name="mp_e712045a" formatted="false">Soap</string>
     <string name="mp_e77643fa" formatted="false">Retry Connection</string>
     <string name="mp_e7964b23" formatted="false">Choose Files</string>
@@ -679,6 +697,7 @@
     <string name="mp_f152f119" formatted="false">Empty value</string>
     <string name="mp_f1aff11d" formatted="false">Community Hub</string>
     <string name="mp_f1fb214b" formatted="false">Notification Permission</string>
+    <string name="mp_f24bc68f" formatted="false">Share Name</string>
     <string name="mp_f28c38e5" formatted="false">Unable to connect. Check the address, port and server status, then retry.</string>
     <string name="mp_f3940ada" formatted="false">Switch server</string>
     <string name="mp_f3ea6d34" formatted="false">Actions</string>
@@ -709,6 +728,7 @@
     <string name="mp_fc77675a" formatted="false">Close the active camera or file picker first</string>
     <string name="mp_fcabadb2" formatted="false">Loading…</string>
     <string name="mp_fd099e4d" formatted="false">This plugin has no settings</string>
+    <string name="mp_fd0c8f42" formatted="false">Could not sign in to the share. Check your account, password and share permissions.</string>
     <string name="mp_fd17e559" formatted="false">Music Scrobble</string>
     <string name="mp_fd3b1706" formatted="false">Unable to generate a secure key. Please try again.</string>
     <string name="mp_fd60ff58" formatted="false">Notification Channels</string>
@@ -774,6 +794,8 @@
     <string name="mp_plex_x_plex_token_4678f466" formatted="false">Plex Access Token (X-Plex-Token)</string>
     <string name="mp_push_notifications_serve_8bf6a5ef" formatted="false">Enable after signing with Push Notifications capability and configuring the Server.</string>
     <string name="mp_safari_app_24c9c662" formatted="false">Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App.</string>
+    <string name="mp_smb_996673d7" formatted="false">Device SMB</string>
+    <string name="mp_smb_e7c19a38" formatted="false">No device SMB shares added</string>
     <string name="mp_strm_895f2616" formatted="false">STRM Direct</string>
     <string name="mp_url_d8340907" formatted="false">External Player URL Template</string>
     <string name="mp_v_08c23ac0" formatted="false">Version %1$s is available</string>

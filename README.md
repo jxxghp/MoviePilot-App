@@ -74,6 +74,8 @@ cargo test --workspace
 
 ### 2. iOS（SwiftUI + Xcode）
 
+构建客户端需要 Rust 1.90 或以上。Xcode 构建脚本随当前 iOS 架构编译设备 SMB 库，使用 rustup 时会补装对应的交叉编译目标。
+
 ```zsh
 # 运行 Swift 核心单元测试
 zsh tools/ios/test-core.sh

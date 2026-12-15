@@ -69,8 +69,8 @@ function utf8Decode(bytes: Uint8Array): string {
   return dec.decodeToString(bytes);
 }
 
-/** 为 HUKS 会话准备十二字节随机向量。 */
-function randomIv12(): Uint8Array {
+/** 为 HUKS 会话准备十二字节随机向量，严格模式要求系统加密随机源。 */
+function randomIv12(allowFallback: boolean): Uint8Array {
   try {
     const rand = cryptoFramework.createRandom();
     const blob = rand.generateRandomSync(12);
@@ -80,6 +80,7 @@ function randomIv12(): Uint8Array {
   } catch {
     // fallback if crypto random unavailable
   }
+  if (!allowFallback) { throw new Error('系统加密随机源不可用'); }
   const fallback = new Uint8Array(12);
   let seed = Date.now() & 0x7fffffff;
   for (let i = 0; i < 12; i++) {
@@ -103,6 +104,7 @@ export class NativeHuksStore {
   private static readonly KEY_ACTIVE_SESSION: string = 'mp_active_session_v2';
   private static readonly KEY_SAVED_SERVERS: string = 'mp_saved_servers_v2';
   private static readonly KEY_APPEARANCE_JSON: string = 'mp_appearance_snapshot_v2';
+  private static readonly KEY_DEVICE_SMB: string = 'mp_device_smb_v1';
   private static readonly AAD_BYTES: Uint8Array = utf8Encode('MoviePilotHarmonyV3');
 
   private static instance: NativeHuksStore | null = null;
@@ -115,6 +117,7 @@ export class NativeHuksStore {
   private authSaveChain: Promise<void> = Promise.resolve();
   private authStorageFailed: boolean = false;
   private appearanceSaveChain: Promise<void> = Promise.resolve();
+  private deviceSmbSaveChain: Promise<void> = Promise.resolve();
 
   /** 获取全局共享安全存储单例。 */
   static shared(): NativeHuksStore {
@@ -174,7 +177,7 @@ export class NativeHuksStore {
     if (this.huksAvailable) {
       let handle: number = -1;
       try {
-        const iv = randomIv12();
+        const iv = randomIv12(allowPlainFallback);
         const props: huks.HuksParam[] = [
           ...this.baseAesGcmParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT),
           { tag: huks.HuksTag.HUKS_TAG_NONCE, value: iv },
@@ -638,6 +641,40 @@ export class NativeHuksStore {
     if (!value.startsWith('huks1:')) { return ''; }
     await this.ensureHuksKey();
     return this.decryptSecret(value);
+  }
+
+  /** 在同一队列内读取 HUKS 记录及提交修改，避免半模态切换时覆盖其他来源。 */
+  updateDeviceSmbSources(update?: (current: string) => string): Promise<string> {
+    const result = this.deviceSmbSaveChain.then(async (): Promise<string> => {
+      const pref = this.pref;
+      if (!pref) { throw new Error('设备共享安全存储不可用'); }
+      const key = NativeHuksStore.KEY_DEVICE_SMB;
+      const saved = await pref.get(key, '');
+      if (typeof saved !== 'string' || (saved.length > 0 && !saved.startsWith('huks1:'))) {
+        throw new Error('设备共享记录无效');
+      }
+      const current = saved ? await this.decryptSecret(saved) : '[]';
+      if (!current) { throw new Error('无法读取设备共享'); }
+      if (!update) { return current; }
+      const next = update(current);
+      if (next === current) { return current; }
+      await this.ensureHuksKey();
+      const sealed = await this.encryptSecret(next, false);
+      if (!sealed) { throw new Error('设备共享安全存储不可用'); }
+      try {
+        await pref.put(key, sealed);
+        await pref.flush();
+      } catch {
+        try {
+          await pref.put(key, saved);
+          await pref.flush();
+        } catch { /* 下一次读取仍需通过 HUKS 解密。 */ }
+        throw new Error('无法保存设备共享');
+      }
+      return next;
+    });
+    this.deviceSmbSaveChain = result.then((): void => {}, (): void => {});
+    return result;
   }
 
   /** 保存历史连接服务列表。 */

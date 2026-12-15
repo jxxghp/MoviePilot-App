@@ -6328,6 +6328,81 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(picker.waitForExistence(timeout: 10))
   }
 
+  /// 用隔离 Samba 夹具验证登录前管理来源、持久化、目录、起播及原生进度拖动。
+  func testNativeDeviceSmbWithoutMoviePilotLogin() throws {
+    guard let port = ProcessInfo.processInfo.environment["MOVIEPILOT_SMB_FIXTURE_PORT"],
+      UInt16(port) != nil
+    else {
+      throw XCTSkip("仅在有隔离 Samba 夹具的模拟器上运行。")
+    }
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = arguments
+    app.launch()
+    defer { app.terminate() }
+    let entry = app.buttons["native-v2-device-smb"]
+    XCTAssertTrue(entry.waitForExistence(timeout: 15))
+    tap(entry, app: app)
+    let add = app.buttons["device-smb-add"]
+    XCTAssertTrue(add.waitForExistence(timeout: 8))
+    add.tap()
+
+    let name = "SMB fixture \(UUID().uuidString.prefix(8))"
+    let fields = [
+      ("名称", name), ("主机", "127.0.0.1"), ("端口", port),
+      ("共享名称", "Media"), ("起始目录", "subdir"), ("用户名", "moviepilotfixture"),
+    ]
+    for (label, value) in fields {
+      let field = app.textFields["device-smb-field-\(label)"]
+      tap(field, app: app)
+      field.typeText(value)
+    }
+    let password = app.secureTextFields["device-smb-password"]
+    tap(password, app: app)
+    password.typeText("fixture-password")
+    app.buttons["device-smb-save"].tap()
+
+    let share = app.buttons[name]
+    XCTAssertTrue(share.waitForExistence(timeout: 10))
+    app.navigationBars.buttons["完成"].tap()
+    XCTAssertTrue(entry.waitForExistence(timeout: 10))
+    tap(entry, app: app)
+    XCTAssertTrue(share.waitForExistence(timeout: 8))
+    share.tap()
+    let media = app.buttons["device-smb-entry-playback.mp4"]
+    XCTAssertTrue(media.waitForExistence(timeout: 15))
+    media.tap()
+    let close = app.buttons["video-playback-close"]
+    XCTAssertTrue(close.waitForExistence(timeout: 15))
+    let pause = app.buttons["暂停"].firstMatch
+    XCTAssertTrue(pause.waitForExistence(timeout: 8))
+    pause.tap()
+    let duration = app.buttons["playback-duration"].firstMatch
+    let ready = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == true AND label == %@", "00:40"), object: duration)
+    XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+    let slider = app.sliders["playback-progress"].firstMatch
+    XCTAssertTrue(slider.exists)
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    let startingPosition = Double(elapsed.label.split(separator: ":").last ?? "") ?? 0
+    let thumb = slider.coordinate(
+      withNormalizedOffset: CGVector(dx: max(0.02, startingPosition / 40), dy: 0.5))
+    thumb.press(
+      forDuration: 0.15,
+      thenDragTo: slider.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.5)))
+    let seek = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == true AND label MATCHES %@", "00:(2[4-9]|3[0-2])"),
+      object: elapsed)
+    XCTAssertEqual(XCTWaiter.wait(for: [seek], timeout: 8), .completed, elapsed.label)
+    let soughtTime = elapsed.label
+    app.buttons["播放"].firstMatch.tap()
+    let resumed = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == true AND label != %@", soughtTime), object: elapsed)
+    XCTAssertEqual(XCTWaiter.wait(for: [resumed], timeout: 5), .completed)
+    capture("device-smb-playback")
+    close.tap()
+  }
+
   /// 从设置菜单进入并重开，校验电影策略和缺省歌词质量升级选项。
   func testNativeScrapingPolicyReadback() async throws {
     continueAfterFailure = false
