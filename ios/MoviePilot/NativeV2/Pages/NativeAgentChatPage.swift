@@ -2717,15 +2717,17 @@ private struct NativeAgentImagePreviewSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var saved = false
 
+  /// 图片保留完整适配范围，背景和关闭、保存按钮沿用全局原生弹窗样式。
   var body: some View {
     NavigationStack {
       ZStack {
-        Color.black.ignoresSafeArea()
+        CinematicBackground()
         NativeImageView(asset: item.image, contentMode: .fit)
           .padding()
       }
       .navigationTitle(item.title)
       .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
           Button("关闭") { dismiss() }
@@ -2742,6 +2744,7 @@ private struct NativeAgentImagePreviewSheet: View {
         }
       }
     }
+    .nativeGlassSheet()
   }
 }
 

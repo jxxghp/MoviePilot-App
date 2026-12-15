@@ -9,20 +9,25 @@ struct NativeNoticeTemplates: View {
   let session: NativeSession
   @Environment(\.dismiss) private var dismiss
 
+  /// 以全局流光弹窗承载场景列表及其原生导航。
   var body: some View {
     NavigationStack {
       List(NoticeScene.allCases, id: \.self) { scene in
         NavigationLink(scene.title) { NoticeEditor(session: session, scene: scene) }
           .accessibilityIdentifier("notice-scene-" + scene.rawValue)
       }
+      .scrollContentBackground(.hidden)
+      .background { CinematicBackground() }
       .navigationTitle("通知模板")
       .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("关闭") { dismiss() }
         }
       }
     }
+    .nativeGlassSheet()
   }
 }
 
@@ -79,6 +84,7 @@ private struct NoticeEditor: View {
       scene: scene, draft: draft, record: record?.id, rich: rich, overrides: overrides)
   }
 
+  /// 保留同一弹窗背景和原生表单焦点，长模板正文仍可多行编辑。
   var body: some View {
     Form {
       if operation != nil { ProgressView() }
@@ -96,10 +102,13 @@ private struct NoticeEditor: View {
         Button("重试") { operation = .load }
       }
     }
+    .scrollContentBackground(.hidden)
+    .background { CinematicBackground() }
     .scrollDismissesKeyboard(.interactively)
     .disabled(operation != nil)
     .navigationTitle(scene.title)
     .navigationBarTitleDisplayMode(.inline)
+    .nativeTopNavigationBar()
     .navigationBarBackButtonHidden(changed || operation != nil)
     .interactiveDismissDisabled(changed || operation != nil)
     .toolbar {
@@ -153,11 +162,24 @@ private struct NoticeEditor: View {
           })
       ).accessibilityIdentifier("notice-toggle-" + key)
       if draft.custom.contains(key) {
-        TextEditor(text: Binding(get: { draft.values[key] ?? "" }, set: { draft.values[key] = $0 }))
-          .font(.system(.body, design: .monospaced)).autocorrectionDisabled()
-          .textInputAutocapitalization(.never)
-          .frame(minHeight: field == .title ? 48 : 128).accessibilityIdentifier(
-            "notice-editor-" + key)
+        let input = TextEditor(
+          text: Binding(get: { draft.values[key] ?? "" }, set: { draft.values[key] = $0 })
+        )
+        .font(.system(.body, design: .monospaced))
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .scrollContentBackground(.hidden)
+        .accessibilityIdentifier("notice-editor-" + key)
+        if field == .title {
+          HStack(spacing: 12) {
+            Text("内容").layoutPriority(1)
+              .accessibilityIdentifier("notice-editor-title-label")
+            input.multilineTextAlignment(.trailing).frame(minHeight: 44)
+              .accessibilityLabel("标题内容")
+          }
+        } else {
+          input.frame(minHeight: 128)
+        }
         if (draft.values[key] ?? "").isEmpty { Text("保存后清空此项").font(.caption) }
         if (draft.values[key] ?? "").unicodeScalars.count > 32768 {
           Text("最多 32768 个字符").foregroundStyle(.red)
@@ -173,7 +195,10 @@ private struct NoticeEditor: View {
       Text(record?.label ?? "未选择记录").accessibilityIdentifier("notice-record")
       if record != nil { Button("清除选择") { record = nil } }
       DisclosureGroup("选择记录") {
-        TextField("搜索标题或种子名", text: $query)
+        LabeledContent("关键词") {
+          TextField("标题或种子名", text: $query)
+            .multilineTextAlignment(.trailing)
+        }
         Picker("媒体类型", selection: $media) {
           Text("全部").tag("")
           Text("电影").tag("电影")
@@ -198,7 +223,8 @@ private struct NoticeEditor: View {
       }
       DisclosureGroup("临时变量（JSON）") {
         TextEditor(text: $overrides).font(.system(.body, design: .monospaced)).frame(minHeight: 84)
-          .autocorrectionDisabled().textInputAutocapitalization(.never)
+          .autocorrectionDisabled().textInputAutocapitalization(.never).scrollContentBackground(
+            .hidden)
         if input == nil && !overrides.isEmpty { Text("请检查变量格式及字段长度").font(.caption) }
       }
     }

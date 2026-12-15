@@ -2036,6 +2036,11 @@ final class NativeV2EntryTests: XCTestCase {
     tap(app.buttons["policy-add-category"], app: app)
     let name = app.textFields["policy-category-name"]
     XCTAssertTrue(name.waitForExistence(timeout: 6))
+    let nameLabel = app.staticTexts["policy-category-name-label"]
+    XCTAssertTrue(nameLabel.exists)
+    XCTAssertGreaterThan(name.frame.midX, nameLabel.frame.maxX)
+    XCTAssertEqual(name.frame.midY, nameLabel.frame.midY, accuracy: 5)
+    capture("classification-category-editor")
     replacePlainText(name, with: "Festival", app: app)
     app.navigationBars["新增分类"].buttons["policy-category-save"].tap()
     let check = app.navigationBars["分类策略"].buttons["policy-check"]
@@ -5893,6 +5898,11 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertFalse(save.isEnabled)
     toggle("notice-toggle-title", to: true, app: app)
     XCTAssertEqual(title.value as? String, "合成标题")
+    let titleLabel = app.staticTexts["notice-editor-title-label"]
+    XCTAssertTrue(titleLabel.exists)
+    XCTAssertGreaterThan(title.frame.midX, titleLabel.frame.maxX)
+    XCTAssertEqual(title.frame.midY, titleLabel.frame.midY, accuracy: 5)
+    capture("notice-template-editor")
     tap(save, app: app)
     let reload = app.buttons["读取最新版本"]
     XCTAssertTrue(reload.waitForExistence(timeout: 10))
