@@ -191,6 +191,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.roundToInt
 
 /**
@@ -1190,6 +1193,19 @@ fun PluginsCenterScreen(
     val facetScope = (facetSession as? SessionState.Authenticated)?.let {
         Triple(it.serverUrl, it.identity.id, it.identity.name)
     }
+    val orderPrefs = remember(context) { context.getSharedPreferences("installed_plugin_order", Context.MODE_PRIVATE) }
+    val orderKey = remember(facetScope) { facetScope?.let { JSONArray(it.toList()).toString() } }
+    var savedOrder by remember(orderKey, pluginSession) {
+        mutableStateOf(runCatching {
+            val ids = JSONArray(orderKey?.let { orderPrefs.getString(it, null) } ?: "[]")
+            List(ids.length()) { ids.getString(it) }
+        }.getOrDefault(emptyList()))
+    }
+    fun saveOrder(ids: List<String>) {
+        if (orderKey == null || pluginSession?.let(repository::isPluginFormSessionCurrent) != true) return
+        savedOrder = ids
+        orderPrefs.edit().putString(orderKey, JSONArray(ids).toString()).apply()
+    }
     val facetSelectionSaver = remember {
         listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
     }
@@ -1197,7 +1213,9 @@ fun PluginsCenterScreen(
     var selectedMarketLabels by rememberSaveable(facetScope, stateSaver = facetSelectionSaver) { mutableStateOf<Set<String>>(emptySet()) }
     var selectedMarketRepositories by rememberSaveable(facetScope, stateSaver = facetSelectionSaver) { mutableStateOf<Set<String>>(emptySet()) }
     var openMarketFacetMenu by remember(facetScope) { mutableStateOf<String?>(null) }
-    var sortMode by remember { mutableStateOf("default") } // default, latest, installs, rating, name
+    var installedSort by remember(facetScope) { mutableStateOf("default") }
+    var marketSort by remember { mutableStateOf("default") }
+    val sortMode = if (pagerState.currentPage == 0) installedSort else marketSort
     var showSortMenu by remember { mutableStateOf(false) }
     val installingIds = remember { mutableStateMapOf<String, Boolean>() }
     var actionSheetPlugin by remember(facetSession) { mutableStateOf<PluginItemDto?>(null) }
@@ -1212,13 +1230,19 @@ fun PluginsCenterScreen(
     // 因而即使 reloadBoth 的市场请求较慢、列表失败或被新读取取代，也无法回放旧 state。
     val authoritativeInstalled = installedListSync?.takeIf { it.session == pluginSession }?.snapshot
         ?: initialInstalledCache.orEmpty()
-    val installedPlugins = remember(authoritativeInstalled, marketPlugins, marketSnapshotIsFresh, completedUpdateIds) {
+    val installedOrder = remember(savedOrder, authoritativeInstalled) {
+        mergeInstalledPluginOrder(savedOrder, authoritativeInstalled.map { it.id })
+    }
+    LaunchedEffect(orderKey, pluginSession, installedOrder) {
+        if (installedOrder != savedOrder) saveOrder(installedOrder)
+    }
+    val installedPlugins = remember(authoritativeInstalled, marketPlugins, marketSnapshotIsFresh, completedUpdateIds, installedOrder) {
         com.moviepilot.rustbridge.PluginUpdateReconciler.reconcileInstalledUpdates(
             installed = authoritativeInstalled,
             freshMarket = marketPlugins.takeIf { marketSnapshotIsFresh },
             fallbackMarket = marketPlugins,
             completedUpdateIds = completedUpdateIds,
-        )
+        ).associateBy { it.id }.let { byId -> installedOrder.mapNotNull(byId::get) }
     }
 
     suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean) {
@@ -1395,14 +1419,17 @@ fun PluginsCenterScreen(
                 ) {
                     sortOptions.forEach { (key, label) ->
                         DropdownMenuItem(
-                            text = { Text(label, fontWeight = if (sortMode == key) FontWeight.Bold else FontWeight.Normal) },
+                            text = {
+                                val title = if (pagerState.currentPage == 0 && key == "default") "自定义顺序（长按拖动）" else label
+                                Text(title, fontWeight = if (sortMode == key) FontWeight.Bold else FontWeight.Normal)
+                            },
                             trailingIcon = if (sortMode == key) {
                                 { Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent) }
                             } else {
                                 null
                             },
                             onClick = {
-                                sortMode = key
+                                if (pagerState.currentPage == 0) installedSort = key else marketSort = key
                                 showSortMenu = false
                             },
                         )
@@ -1473,7 +1500,8 @@ fun PluginsCenterScreen(
 
             HorizontalPager(state = pagerState, modifier = Modifier.weight(1f)) { pageIdx ->
                 val raw = if (pageIdx == 0) installedPlugins else marketPlugins
-                val filtered = remember(raw, searchQuery, sortMode, selectedMarketAuthors, selectedMarketLabels, selectedMarketRepositories) {
+                val pageSort = if (pageIdx == 0) installedSort else marketSort
+                val filtered = remember(raw, searchQuery, pageSort, selectedMarketAuthors, selectedMarketLabels, selectedMarketRepositories) {
                     val q = searchQuery.trim().lowercase()
                     val searched = if (q.isEmpty()) raw else raw.filter { p ->
                         p.name.lowercase().contains(q) ||
@@ -1489,7 +1517,7 @@ fun PluginsCenterScreen(
                             repositories = selectedMarketRepositories,
                         )
                     } else searched
-                    when (sortMode) {
+                    when (pageSort) {
                         "latest" -> faceted.sortedWith { a, b ->
                             when {
                                 a.addTime > 0 && b.addTime > 0 && a.addTime != b.addTime -> a.addTime.compareTo(b.addTime)
@@ -1524,7 +1552,21 @@ fun PluginsCenterScreen(
                             contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 28.dp),
                         )
                     } else {
+                        val listState = rememberLazyListState()
+                        val reorderState = rememberReorderableLazyListState(
+                            listState,
+                            scrollThresholdPadding = PaddingValues(bottom = bottomOverlayInset),
+                        ) { from, to ->
+                            val visible = filtered.map { it.id }
+                            val source = from.key as String
+                            val target = to.key as String
+                            if (source != target && source in visible && target in visible) {
+                                saveOrder(moveInstalledPlugin(installedOrder, visible, source, target))
+                                installedSort = "default"
+                            }
+                        }
                         LazyColumn(
+                            state = listState,
                             contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 28.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize(),
@@ -1553,9 +1595,11 @@ fun PluginsCenterScreen(
                                     }
                                 }
                             }
-                            items(filtered, key = { "${pageIdx}_${it.id}" }) { plugin ->
+                            items(filtered, key = { it.id }) { plugin ->
                                 val isInstalling = installingIds[plugin.id] == true
-                                PluginCardItem(
+                                @Composable
+                                fun Card(cardModifier: Modifier) = PluginCardItem(
+                                    modifier = cardModifier,
                                     plugin = plugin,
                                     authorAvatarUrl = repository.resolveImageUrl(
                                         resolvePluginAuthorAvatarUrl(plugin.authorUrl, plugin.author),
@@ -1574,12 +1618,10 @@ fun PluginsCenterScreen(
                                             onOpenPluginDetail(plugin, false)
                                         }
                                     },
-                                    onCardLongClick = {
-                                        if (plugin.installed) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            actionSheetPlugin = plugin
-                                        }
-                                    },
+                                    onCardLongClick = if (pageIdx == 1 && plugin.installed) ({
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        actionSheetPlugin = plugin
+                                    }) else null,
                                     onInstallOrUpdate = {
                                         scope.launch {
                                             installingIds[plugin.id] = true
@@ -1601,6 +1643,14 @@ fun PluginsCenterScreen(
                                     },
                                     onMoreClick = { actionSheetPlugin = plugin },
                                 )
+                                if (pageIdx == 0) {
+                                    ReorderableItem(reorderState, key = plugin.id) { dragging ->
+                                        val handle = Modifier.longPressDraggableHandle(
+                                            onDragStarted = { haptic.performHapticFeedback(HapticFeedbackType.LongPress) },
+                                        )
+                                        Card(if (dragging) handle.border(2.dp, colors.accent, RoundedCornerShape(colors.cardRadiusDp.dp)) else handle)
+                                    }
+                                } else Card(Modifier)
                             }
                         }
                     }
@@ -2054,12 +2104,13 @@ private fun formatPluginAuthorDisplay(raw: String): String {
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PluginCardItem(
+    modifier: Modifier,
     plugin: PluginItemDto,
     authorAvatarUrl: String?,
     isInstalledContext: Boolean,
     isInstalling: Boolean,
     onCardClick: () -> Unit,
-    onCardLongClick: () -> Unit,
+    onCardLongClick: (() -> Unit)?,
     onInstallOrUpdate: () -> Unit,
     onMoreClick: () -> Unit,
 ) {
@@ -2095,7 +2146,7 @@ private fun PluginCardItem(
         modifier = Modifier.combinedClickable(
             onClick = onCardClick,
             onLongClick = onCardLongClick,
-        ),
+        ).then(modifier),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // 上半区：图标主色渐变 Banner
