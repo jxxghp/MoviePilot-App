@@ -31,6 +31,7 @@ struct NativeSettingsHubPage: View {
   @State private var showsWidgetSettings = false
   @State private var showsPasskeySettings = false
   @State private var showsServerUpdate = false
+  @State private var showsClientUpdate = false
   @State private var serverUpdateStatus: NativeSystemUpdateStatus?
   @State private var showsClearCacheConfirm = false
   @State private var showsLogoutConfirm = false
@@ -142,6 +143,9 @@ struct NativeSettingsHubPage: View {
     .sheet(isPresented: $showsWidgetSettings) {
       NativeWidgetSettingsSheet(session: session)
         .nativeAdaptiveSheetSizing()
+    }
+    .sheet(isPresented: $showsClientUpdate) {
+      NativeClientUpdateSheet(currentLanguage: currentLanguage)
     }
     .sheet(
       isPresented: $showsServerUpdate,
@@ -553,6 +557,11 @@ struct NativeSettingsHubPage: View {
         ) { showsServerUpdate = true }
         settingsRowDivider
       }
+      navRow(
+        title: t("客户端更新"), subtitle: NativeClientUpdateSheet.installedVersion,
+        symbol: "arrow.down.app", id: "native-settings-client-update"
+      ) { showsClientUpdate = true }
+      settingsRowDivider
       if NativePasskeyAuthenticator.isAvailable {
         navRow(
           title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",
@@ -781,6 +790,106 @@ struct NativeSettingsHubPage: View {
     formatter.countStyle = .binary
     formatter.allowedUnits = [.useGB, .useTB, .useMB, .useKB]
     return formatter.string(fromByteCount: Int64(max(0, bytes)))
+  }
+}
+
+/// 原生客户端更新弹窗，检查公开 iOS 发行版并打开浏览器中的发行页。
+@MainActor
+private struct NativeClientUpdateSheet: View {
+  let currentLanguage: AppLanguage
+  @Environment(\.dismiss) private var dismiss
+  @State private var release: ClientRelease?
+  @State private var isChecking = true
+  @State private var failed = false
+  @State private var checkRevision = 0
+
+  /// 从当前安装包读取版本，无需连接所登录的服务器。
+  static var installedVersion: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+  }
+
+  /// 沿用设置中心的 Cinematic 全局渐变、分组和右侧行值。
+  var body: some View {
+    NavigationStack {
+      ZStack {
+        CinematicBackground()
+        Form {
+          CinematicFormSection {
+            CinematicFormRow {
+              Text(t("当前版本"))
+              Spacer()
+              Text(Self.installedVersion.isEmpty ? "—" : "v\(Self.installedVersion)")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            }
+            CinematicFormDivider()
+            CinematicFormRow {
+              Text(t("检查更新"))
+              Spacer()
+              if isChecking {
+                ProgressView().accessibilityLabel(t("正在检查更新…"))
+              } else {
+                Button(t("重新检查")) { checkRevision += 1 }
+              }
+            }
+            if let status {
+              CinematicFormDivider()
+              CinematicFormRow { Text(status).foregroundStyle(.secondary) }
+            }
+          }
+          CinematicFormSection(footer: t("GitHub 提供未签名 IPA，安装前需使用适用的证书与描述文件签名。")) {
+            CinematicFormRow(symbol: "arrow.up.right.square") {
+              Link(t("查看官方发布"), destination: release?.page ?? ClientRelease.releasesPage)
+                .accessibilityIdentifier("native-client-update-release-link")
+            }
+          }
+        }
+        .scrollContentBackground(.hidden)
+      }
+      .navigationTitle(t("客户端更新"))
+      .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button(t("完成")) { dismiss() }.tint(.primary)
+        }
+      }
+      .task(id: checkRevision) { await check() }
+    }
+    .nativeGlassSheet()
+    .nativeAdaptiveSheetSizing()
+  }
+
+  /// 在当前语种展示检查结果，获取失败时保留固定的官方发布入口。
+  private var status: String? {
+    if failed || Self.installedVersion.isEmpty {
+      return t("暂时无法检查客户端更新")
+    }
+    guard let release else { return nil }
+    if release.isNewer(than: Self.installedVersion) {
+      return String(format: t("发现新版 v%@"), release.version)
+    }
+    return t("当前版本已是最新")
+  }
+
+  /// 每次主动重试都重新读取发布信息，关闭弹窗后丢弃取消的响应。
+  private func check() async {
+    isChecking = true
+    failed = false
+    release = nil
+    defer { isChecking = false }
+    do {
+      let latest = try await ClientRelease.latest()
+      try Task.checkCancellation()
+      release = latest
+    } catch {
+      if !Task.isCancelled { failed = true }
+    }
+  }
+
+  /// 使用入口传入的当前实例语言翻译本机固定文案。
+  private func t(_ key: String) -> String {
+    L10n.text(key, language: currentLanguage)
   }
 }
 

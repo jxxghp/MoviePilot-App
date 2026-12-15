@@ -677,6 +677,10 @@
       "value": "Index & Traffic"
     },
     {
+      "name": "mp_3e14ba36",
+      "value": "Open AppGallery"
+    },
+    {
       "name": "mp_3f00601d",
       "value": "Enter a name to identify this server."
     },
@@ -757,6 +761,10 @@
       "value": "Connect →"
     },
     {
+      "name": "mp_46e66f63",
+      "value": "Installed version"
+    },
+    {
       "name": "mp_46fb4a2a",
       "value": "Site Resources"
     },
@@ -767,6 +775,10 @@
     {
       "name": "mp_483f2e6e",
       "value": "Presets"
+    },
+    {
+      "name": "mp_48afa072",
+      "value": "Could not open the installation source. Try again later."
     },
     {
       "name": "mp_48fcdf28",
@@ -1111,6 +1123,10 @@
     {
       "name": "mp_6ba4b7be",
       "value": "Resume watching?"
+    },
+    {
+      "name": "mp_6bba0929",
+      "value": "Could not check for app updates"
     },
     {
       "name": "mp_6c14bd7f",
@@ -1613,6 +1629,10 @@
       "value": "This signature uses Home Screen notifications"
     },
     {
+      "name": "mp_a6df3858",
+      "value": "Check for updates"
+    },
+    {
       "name": "mp_a721506c",
       "value": "Token Expired"
     },
@@ -2057,6 +2077,10 @@
       "value": "Password"
     },
     {
+      "name": "mp_c8bea479",
+      "value": "Checking for updates…"
+    },
+    {
       "name": "mp_c9704212",
       "value": "Hide password"
     },
@@ -2349,6 +2373,10 @@
       "value": "Unable to resolve the server address. Check the hostname and DNS settings."
     },
     {
+      "name": "mp_e0508b9a",
+      "value": "The installed version is up to date"
+    },
+    {
       "name": "mp_e10994d9",
       "value": "Unable to verify the passkey. Try again."
     },
@@ -2395,6 +2423,14 @@
     {
       "name": "mp_e4aeceaa",
       "value": "Add & Manage"
+    },
+    {
+      "name": "mp_e56477bb",
+      "value": "An update is available in AppGallery"
+    },
+    {
+      "name": "mp_e5b6023b",
+      "value": "View official releases"
     },
     {
       "name": "mp_e5d49dd2",
@@ -2451,6 +2487,10 @@
     {
       "name": "mp_ea8443d8",
       "value": "Unpair this installation and paired web pages"
+    },
+    {
+      "name": "mp_eb1924df",
+      "value": "App update"
     },
     {
       "name": "mp_eb4289d8",
@@ -2737,6 +2777,14 @@
       "value": "Night Mode / Vocal Boost"
     },
     {
+      "name": "mp_github_hap_5c9903e8",
+      "value": "The GitHub HAP requires signing with a valid certificate before installation."
+    },
+    {
+      "name": "mp_github_ipa_9a9f50c4",
+      "value": "The GitHub IPA requires a valid certificate and provisioning profile before installation."
+    },
+    {
       "name": "mp_harmonyos_6_0_d857c546",
       "value": "This device OS does not support native passkeys (requires HarmonyOS 6.0 or later)."
     },
@@ -2915,6 +2963,10 @@
     {
       "name": "mp_url_d8340907",
       "value": "External Player URL Template"
+    },
+    {
+      "name": "mp_v_08c23ac0",
+      "value": "Version %s is available"
     },
     {
       "name": "mp_vlckit_42693cc8",

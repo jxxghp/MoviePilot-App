@@ -66,6 +66,16 @@
       "zh-Hant": "Emby · Jellyfin · Plex 個人同步",
       "en": "Emby · Jellyfin · Plex Personal Sync"
     },
+    "GitHub 提供未签名 HAP，安装前需使用适用的证书签名。": {
+      "zh-Hans": "GitHub 提供未签名 HAP，安装前需使用适用的证书签名。",
+      "zh-Hant": "GitHub 提供未簽名 HAP，安裝前須透過適用的憑證簽名。",
+      "en": "The GitHub HAP requires signing with a valid certificate before installation."
+    },
+    "GitHub 提供未签名 IPA，安装前需使用适用的证书与描述文件签名。": {
+      "zh-Hans": "GitHub 提供未签名 IPA，安装前需使用适用的证书与描述文件签名。",
+      "zh-Hant": "GitHub 提供未簽名 IPA，安裝前須透過適用的憑證與描述檔簽名。",
+      "en": "The GitHub IPA requires a valid certificate and provisioning profile before installation."
+    },
     "IJK 增强": {
       "zh-Hans": "IJK 增强",
       "zh-Hant": "IJK 增強",
@@ -591,6 +601,11 @@
       "zh-Hant": "發現",
       "en": "Discover"
     },
+    "发现新版 v%@": {
+      "zh-Hans": "发现新版 v%@",
+      "zh-Hant": "發現新版 v%@",
+      "en": "Version %@ is available"
+    },
     "发送测试通知": {
       "zh-Hans": "发送测试通知",
       "zh-Hant": "發送測試通知",
@@ -921,6 +936,11 @@
       "zh-Hant": "即時日誌",
       "en": "Live Logs"
     },
+    "客户端更新": {
+      "zh-Hans": "客户端更新",
+      "zh-Hant": "用戶端更新",
+      "en": "App update"
+    },
     "家庭": {
       "zh-Hans": "家庭",
       "zh-Hant": "家庭",
@@ -1176,6 +1196,11 @@
       "zh-Hant": "應用",
       "en": "Apps"
     },
+    "应用市场有可用更新": {
+      "zh-Hans": "应用市场有可用更新",
+      "zh-Hant": "應用程式商店有可用更新",
+      "en": "An update is available in AppGallery"
+    },
     "底层代理、并发与高级系统参数请在 Web 管理台配置。": {
       "zh-Hans": "底层代理、并发与高级系统参数请在 Web 管理台配置。",
       "zh-Hant": "底層代理、並行與進階系統參數請在 Web 管理台設定。",
@@ -1310,6 +1335,16 @@
       "zh-Hans": "当前格式不兼容，已自动切换至 %@",
       "zh-Hant": "目前格式不相容，已自動切換至 %@",
       "en": "Incompatible format, automatically switched to %@"
+    },
+    "当前版本": {
+      "zh-Hans": "当前版本",
+      "zh-Hant": "目前版本",
+      "en": "Installed version"
+    },
+    "当前版本已是最新": {
+      "zh-Hans": "当前版本已是最新",
+      "zh-Hant": "目前已是最新版本",
+      "en": "The installed version is up to date"
     },
     "当前签名使用主屏幕通知": {
       "zh-Hans": "当前签名使用主屏幕通知",
@@ -1475,6 +1510,11 @@
       "zh-Hans": "打开 MoviePilot",
       "zh-Hant": "打開 MoviePilot",
       "en": "Open MoviePilot"
+    },
+    "打开应用市场": {
+      "zh-Hans": "打开应用市场",
+      "zh-Hant": "開啟應用程式商店",
+      "en": "Open AppGallery"
     },
     "打开通知网页": {
       "zh-Hans": "打开通知网页",
@@ -1736,6 +1776,11 @@
       "zh-Hant": "無法恢復系統音頻會話，請手動繼續播放。",
       "en": "Unable to resume audio. Resume playback manually."
     },
+    "无法打开安装来源，请稍后重试": {
+      "zh-Hans": "无法打开安装来源，请稍后重试",
+      "zh-Hant": "無法開啟安裝來源，請稍後再試",
+      "en": "Could not open the installation source. Try again later."
+    },
     "无法打开文件选择器，请重试": {
       "zh-Hans": "无法打开文件选择器，请重试",
       "zh-Hant": "無法開啟檔案選擇器，請重試",
@@ -1925,6 +1970,11 @@
       "zh-Hans": "暂时无法打开 MoviePilot",
       "zh-Hant": "暫時無法打開 MoviePilot",
       "en": "Unable to open MoviePilot"
+    },
+    "暂时无法检查客户端更新": {
+      "zh-Hans": "暂时无法检查客户端更新",
+      "zh-Hant": "暫時無法檢查用戶端更新",
+      "en": "Could not check for app updates"
     },
     "暂时无法读取": {
       "zh-Hans": "暂时无法读取",
@@ -2131,6 +2181,11 @@
       "zh-Hant": "權限角色",
       "en": "Roles"
     },
+    "查看官方发布": {
+      "zh-Hans": "查看官方发布",
+      "zh-Hant": "檢視官方發佈",
+      "en": "View official releases"
+    },
     "查看服务概览、下载、近期入库与订阅。": {
       "zh-Hans": "查看服务概览、下载、近期入库与订阅。",
       "zh-Hant": "查看服務概覽、下載、近期入庫與訂閱。",
@@ -2150,6 +2205,11 @@
       "zh-Hans": "桌面小组件",
       "zh-Hant": "桌面小工具",
       "en": "Home Screen Widgets"
+    },
+    "检查更新": {
+      "zh-Hans": "检查更新",
+      "zh-Hant": "檢查更新",
+      "en": "Check for updates"
     },
     "检测到 Cloudflare Access 验证要求": {
       "zh-Hans": "检测到 Cloudflare Access 验证要求",
@@ -2195,6 +2255,11 @@
       "zh-Hans": "正在打开 MoviePilot",
       "zh-Hant": "正在打開 MoviePilot",
       "en": "Opening MoviePilot"
+    },
+    "正在检查更新…": {
+      "zh-Hans": "正在检查更新…",
+      "zh-Hant": "正在檢查更新…",
+      "en": "Checking for updates…"
     },
     "正在检测服务连接…": {
       "zh-Hans": "正在检测服务连接…",

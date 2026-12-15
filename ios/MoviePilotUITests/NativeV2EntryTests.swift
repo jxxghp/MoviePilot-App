@@ -6264,6 +6264,25 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 从设置中心进入客户端更新，核对本机版本和独立发行入口。
+  func testNativeClientUpdateShowsInstalledVersionAndReleaseLink() async throws {
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let entry = app.buttons["native-settings-client-update"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+    XCTAssertTrue(app.navigationBars["客户端更新"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["当前版本"].exists)
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "v[0-9]+[.][0-9]+[.][0-9]+"))
+        .firstMatch.exists)
+    let release = app.descendants(matching: .any)["native-client-update-release-link"].firstMatch
+    XCTAssertTrue(release.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["GitHub 提供未签名 IPA，安装前需使用适用的证书与描述文件签名。"].exists)
+    capture("native-client-update")
+  }
+
   /// 从设置菜单进入并重开，校验电影策略和缺省歌词质量升级选项。
   func testNativeScrapingPolicyReadback() async throws {
     continueAfterFailure = false

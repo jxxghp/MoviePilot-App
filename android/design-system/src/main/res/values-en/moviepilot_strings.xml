@@ -170,6 +170,7 @@
     <string name="mp_3c810b77" formatted="false">TV Movie</string>
     <string name="mp_3d20ab8c" formatted="false">View server overview, downloads, recent imports and subscriptions.</string>
     <string name="mp_3d313870" formatted="false">Index &amp; Traffic</string>
+    <string name="mp_3e14ba36" formatted="false">Open AppGallery</string>
     <string name="mp_3f00601d" formatted="false">Enter a name to identify this server.</string>
     <string name="mp_3f03d07f" formatted="false">Shared by %1$s</string>
     <string name="mp_3f2244c9" formatted="false">File Manager</string>
@@ -190,9 +191,11 @@
     <string name="mp_45b9874b" formatted="false">Total imports</string>
     <string name="mp_465d0b49" formatted="false">Camera or microphone access was not granted</string>
     <string name="mp_46e63764" formatted="false">Connect →</string>
+    <string name="mp_46e66f63" formatted="false">Installed version</string>
     <string name="mp_46fb4a2a" formatted="false">Site Resources</string>
     <string name="mp_47379809" formatted="false">Avatar loaded</string>
     <string name="mp_483f2e6e" formatted="false">Presets</string>
+    <string name="mp_48afa072" formatted="false">Could not open the installation source. Try again later.</string>
     <string name="mp_48fcdf28" formatted="false">Search &amp; Metadata Sources</string>
     <string name="mp_4ad838e2" formatted="false">None / Path Token</string>
     <string name="mp_4ae7f129" formatted="false">Your session has expired. Please sign in again.</string>
@@ -279,6 +282,7 @@
     <string name="mp_6b576e0f" formatted="false">Enter your username and password.</string>
     <string name="mp_6b7f2134" formatted="false">Incompatible format, automatically switched to %1$s</string>
     <string name="mp_6ba4b7be" formatted="false">Resume watching?</string>
+    <string name="mp_6bba0929" formatted="false">Could not check for app updates</string>
     <string name="mp_6c14bd7f" formatted="false">Close</string>
     <string name="mp_6c85e1de" formatted="false">Decode Mode</string>
     <string name="mp_6d09dc34" formatted="false">Plugin Center</string>
@@ -404,6 +408,7 @@
     <string name="mp_a5d9fdec" formatted="false">Welcome back</string>
     <string name="mp_a61b00ed" formatted="false">Update pending</string>
     <string name="mp_a690898d" formatted="false">This signature uses Home Screen notifications</string>
+    <string name="mp_a6df3858" formatted="false">Check for updates</string>
     <string name="mp_a721506c" formatted="false">Token Expired</string>
     <string name="mp_a7786512" formatted="false">Specific values</string>
     <string name="mp_a82c993d" formatted="false">Mine</string>
@@ -515,6 +520,7 @@
     <string name="mp_c773293d" formatted="false">System notifications are disabled. Allow them in Settings.</string>
     <string name="mp_c834c49b" formatted="false">No completed subscriptions</string>
     <string name="mp_c839a8ff" formatted="false">Password</string>
+    <string name="mp_c8bea479" formatted="false">Checking for updates…</string>
     <string name="mp_c9704212" formatted="false">Hide password</string>
     <string name="mp_c9ca330f" formatted="false">Library</string>
     <string name="mp_c9eebe84" formatted="false">The notification token is not paired yet. Check the server channel and enable again.</string>
@@ -588,6 +594,7 @@
     <string name="mp_dd8303f2" formatted="false">Actions menu</string>
     <string name="mp_df16deba" formatted="false">Transfer History</string>
     <string name="mp_dns_daec2d0d" formatted="false">Unable to resolve the server address. Check the hostname and DNS settings.</string>
+    <string name="mp_e0508b9a" formatted="false">The installed version is up to date</string>
     <string name="mp_e10994d9" formatted="false">Unable to verify the passkey. Try again.</string>
     <string name="mp_e1119ef7" formatted="false">Resources &amp; Media</string>
     <string name="mp_e16e03cb" formatted="false">Passkey name</string>
@@ -600,6 +607,8 @@
     <string name="mp_e41d3674" formatted="false">Fill</string>
     <string name="mp_e487d5ce" formatted="false">Clear Local Cache</string>
     <string name="mp_e4aeceaa" formatted="false">Add &amp; Manage</string>
+    <string name="mp_e56477bb" formatted="false">An update is available in AppGallery</string>
+    <string name="mp_e5b6023b" formatted="false">View official releases</string>
     <string name="mp_e5d49dd2" formatted="false">The authentication response is unsupported. Update the instance or check the server, then retry.</string>
     <string name="mp_e700d5fe" formatted="false">Server &amp; Account</string>
     <string name="mp_e712045a" formatted="false">Soap</string>
@@ -614,6 +623,7 @@
     <string name="mp_ea09a58c" formatted="false">Remove local profile</string>
     <string name="mp_ea3281a4" formatted="false">The page has not finished restoring. Reopen it. Unconfirmed actions will not be retried automatically.</string>
     <string name="mp_ea8443d8" formatted="false">Unpair this installation and paired web pages</string>
+    <string name="mp_eb1924df" formatted="false">App update</string>
     <string name="mp_eb4289d8" formatted="false">Prefer Direct Media Server Streaming</string>
     <string name="mp_eb88ff57" formatted="false">Installed</string>
     <string name="mp_ebf0f69d" formatted="false">Video Surface</string>
@@ -685,6 +695,8 @@
     <string name="mp_ff8cad73" formatted="false">Incorrect username, password or verification code.</string>
     <string name="mp_ffbc3e9f" formatted="false">Create Administrator</string>
     <string name="mp_ffd10865" formatted="false">Night Mode / Vocal Boost</string>
+    <string name="mp_github_hap_5c9903e8" formatted="false">The GitHub HAP requires signing with a valid certificate before installation.</string>
+    <string name="mp_github_ipa_9a9f50c4" formatted="false">The GitHub IPA requires a valid certificate and provisioning profile before installation.</string>
     <string name="mp_harmonyos_6_0_d857c546" formatted="false">This device OS does not support native passkeys (requires HarmonyOS 6.0 or later).</string>
     <string name="mp_http_https_5ce090ea" formatted="false">HTTP and HTTPS are supported. Sign-in information is saved separately for each server.</string>
     <string name="mp_http_https_774a69d0" formatted="false">Enter the full server address, including http:// or https://.</string>
@@ -730,6 +742,7 @@
     <string name="mp_safari_app_24c9c662" formatted="false">Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App.</string>
     <string name="mp_strm_895f2616" formatted="false">STRM Direct</string>
     <string name="mp_url_d8340907" formatted="false">External Player URL Template</string>
+    <string name="mp_v_08c23ac0" formatted="false">Version %1$s is available</string>
     <string name="mp_vlckit_42693cc8" formatted="false">VLCKit Legacy</string>
     <string name="mp_vlckit_b044dd97" formatted="false">Legacy (VLCKit)</string>
     <string name="mp_vue_2b8527e0" formatted="false">Legacy WebView Mode for Vue Plugins</string>

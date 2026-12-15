@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +54,7 @@ import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeSettingsDivider
 import com.moviepilot.designsystem.NativeSettingsItemRow
 import com.moviepilot.designsystem.NativeSettingsToggleRow
+import com.moviepilot.designsystem.moviePilotText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -64,6 +67,8 @@ fun AppUpdateSettingsPanel(
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val openReleaseError = moviePilotText("无法打开安装来源，请稍后重试")
     val scope = rememberCoroutineScope()
     var automaticChecksEnabled by remember(updateRepository) { mutableStateOf(updateRepository.automaticChecksEnabled) }
     var isChecking by remember { mutableStateOf(false) }
@@ -110,8 +115,8 @@ fun AppUpdateSettingsPanel(
         Column(modifier = Modifier.fillMaxWidth()) {
             NativeSettingsItemRow(
                 icon = Icons.Outlined.Info,
-                title = "当前版本",
-                subtitle = if (isChecking) "正在检查最新版本…" else "v$currentVersion",
+                title = moviePilotText("当前版本"),
+                subtitle = if (isChecking) moviePilotText("正在检查更新…") else "v$currentVersion",
                 onClick = if (!isChecking && !isInstalling) {
                     { scope.launch { checkForUpdates(showUpToDate = true) } }
                 } else {
@@ -138,7 +143,7 @@ fun AppUpdateSettingsPanel(
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
-                            text = if (isChecking) "检查中" else "检查更新",
+                            text = moviePilotText(if (isChecking) "正在检查更新…" else "检查更新"),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -200,6 +205,15 @@ fun AppUpdateSettingsPanel(
                     }
                 } else {
                     null
+                },
+            )
+            NativeSettingsDivider()
+            NativeSettingsItemRow(
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                title = moviePilotText("查看官方发布"),
+                onClick = {
+                    runCatching { uriHandler.openUri(AppUpdateRepository.RELEASES_PAGE) }
+                        .onFailure { AppUpdatePromptCoordinator.reportMessage(openReleaseError) }
                 },
             )
         }

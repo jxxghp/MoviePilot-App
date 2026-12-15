@@ -12,6 +12,8 @@
 "Cloudflare" = "Cloudflare";
 "Cloudflare Access 已授权" = "Cloudflare Access authorized";
 "Emby · Jellyfin · Plex 个人同步" = "Emby · Jellyfin · Plex Personal Sync";
+"GitHub 提供未签名 HAP，安装前需使用适用的证书签名。" = "The GitHub HAP requires signing with a valid certificate before installation.";
+"GitHub 提供未签名 IPA，安装前需使用适用的证书与描述文件签名。" = "The GitHub IPA requires a valid certificate and provisioning profile before installation.";
 "IJK 增强" = "IJK Enhanced";
 "MPV 全能" = "MPV Enhanced";
 "Media3 原生" = "Media3 Native";
@@ -117,6 +119,7 @@
 "历史" = "History";
 "原生通知需要系统授权" = "Native notifications require permission";
 "发现" = "Discover";
+"发现新版 v%@" = "Version %@ is available";
 "发送测试通知" = "Send test notification";
 "取消" = "Cancel";
 "可用" = "Free";
@@ -183,6 +186,7 @@
 "实例认证选项无效，请检查实例入口配置。" = "Invalid authentication options. Check the configured instance address.";
 "实时会话同步" = "Live Session Sync";
 "实时日志" = "Live Logs";
+"客户端更新" = "App update";
 "家庭" = "Family";
 "密码" = "Password";
 "密码为 6–50 位，至少包含字母、数字、符号中的两类。API Key 仅提交到此服务。" = "Use 6–50 characters with at least two of letters, numbers, or symbols. The API key is sent only to this service.";
@@ -234,6 +238,7 @@
 "常用计划" = "Presets";
 "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核" = "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles";
 "应用" = "Apps";
+"应用市场有可用更新" = "An update is available in AppGallery";
 "底层代理、并发与高级系统参数请在 Web 管理台配置。" = "Configure proxy, concurrency and advanced system settings in Web UI.";
 "底部弹幕" = "Bottom Fixed";
 "开启系统通知" = "Enable system notifications";
@@ -261,6 +266,8 @@
 "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。" = "This server version does not support native passkeys. Upgrade MoviePilot to the latest version.";
 "当前格式不兼容，已自动切换全能内核" = "Format unsupported by native engine; switched to enhanced engine";
 "当前格式不兼容，已自动切换至 %@" = "Incompatible format, automatically switched to %@";
+"当前版本" = "Installed version";
+"当前版本已是最新" = "The installed version is up to date";
 "当前签名使用主屏幕通知" = "This signature uses Home Screen notifications";
 "当前系统无法完成注册，请检查系统版本、签名和域名关联。" = "Registration is unavailable. Check the OS version, app signing and domain association.";
 "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。" = "The network is unavailable. For local servers, check MoviePilot's Local Network permission in Settings.";
@@ -294,6 +301,7 @@
 "战争政治" = "War & Politics";
 "打开 App" = "Open App";
 "打开 MoviePilot" = "Open MoviePilot";
+"打开应用市场" = "Open AppGallery";
 "打开通知网页" = "Open notification page";
 "执行时间以服务器和插件的时区为准。" = "Execution uses the server and plugin time zones.";
 "拍照或录像" = "Take Photo or Video";
@@ -346,6 +354,7 @@
 "无法建立安全的 HTTPS 连接，请检查服务器的 TLS 配置。" = "Unable to establish a secure HTTPS connection. Check the server's TLS settings.";
 "无法开启系统通知，请检查通知服务与系统设置。" = "Unable to enable system notifications. Check the notification server and system settings.";
 "无法恢复系统音频会话，请手动继续播放。" = "Unable to resume audio. Resume playback manually.";
+"无法打开安装来源，请稍后重试" = "Could not open the installation source. Try again later.";
 "无法打开文件选择器，请重试" = "Unable to open the file picker. Please try again";
 "无法打开此小组件，请检查当前账号权限或重新启用资料。" = "Unable to open this widget. Check account permissions or enable the profile again.";
 "无法播放" = "Unable to play";
@@ -384,6 +393,7 @@
 "暂无热门订阅数据" = "No popular subscriptions";
 "暂时无法开启画中画，请等待视频开始播放后重试。" = "Picture in Picture is not ready. Wait for the video to start, then try again.";
 "暂时无法打开 MoviePilot" = "Unable to open MoviePilot";
+"暂时无法检查客户端更新" = "Could not check for app updates";
 "暂时无法读取" = "Unable to load";
 "暂时无法读取小组件资料，请在 App 中检查" = "Unable to load the widget profile. Check it in the App";
 "暂时无法读取，请解锁设备、检查连接后重试。" = "Unable to load. Unlock your device, check the connection and retry.";
@@ -425,10 +435,12 @@
 "本机推送通知" = "Push Notifications";
 "本机资料" = "Local profile";
 "权限角色" = "Roles";
+"查看官方发布" = "View official releases";
 "查看服务概览、下载、近期入库与订阅。" = "View server overview, downloads, recent imports and subscriptions.";
 "标准缓冲" = "Standard";
 "桌面、锁屏与今天视图" = "Home Screen, Lock Screen and Today View";
 "桌面小组件" = "Home Screen Widgets";
+"检查更新" = "Check for updates";
 "检测到 Cloudflare Access 验证要求" = "Cloudflare Access verification required";
 "榜单探索与曲目播放" = "Charts, albums & playback";
 "欢迎回来" = "Welcome back";
@@ -438,6 +450,7 @@
 "正在启动本地插件运行时…" = "Starting local plugin runtime…";
 "正在恢复页面" = "Restoring page";
 "正在打开 MoviePilot" = "Opening MoviePilot";
+"正在检查更新…" = "Checking for updates…";
 "正在检测服务连接…" = "Checking server connection…";
 "正在登录..." = "Signing in…";
 "正在等待 MoviePilot" = "Waiting for MoviePilot";
