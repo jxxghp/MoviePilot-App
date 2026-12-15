@@ -160,6 +160,7 @@ def main():
         ]
         supported.append("testNativeMediaSearchOnlySubmitsOnActionAndRetries")
         supported.append("testNativeTransferHistoryServerPaging")
+        supported.append("testNativeInstalledPluginManualOrder")
         if set(args.only_test) - set(supported):
             raise ValueError("只能选择已声明的 smoke 用例")
         tests = list(dict.fromkeys(args.only_test))
