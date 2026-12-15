@@ -2888,9 +2888,38 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return SubscribeFilesInfoDto(subscribe = sub, episodes = groups)
     }
 
-    /** 读取热门订阅列表。 */
-    suspend fun fetchSubscribePopular(stype: String = "电影", page: Int = 1): List<MediaCardItem> =
-        fetchMediaList(listOf("subscribe", "popular"), listOf("stype" to stype, "page" to page.toString()))
+    /** 按同一登录会话与筛选读取热门推荐；服务端过滤后的短页仍可继续。 */
+    suspend fun fetchSubscribePopular(
+        type: String,
+        page: Int,
+        filters: PopularSubscriptionFilters,
+        owner: SessionState.Authenticated,
+    ): Result<PopularSubscriptionPage> {
+        val query = buildList {
+            add("stype" to type)
+            add("page" to page.toString())
+            add("count" to "30")
+            add("sort_type" to filters.sort.value)
+            filters.genreId?.let { add("genre_id" to it.toString()) }
+            if (filters.minRating > 0) add("min_rating" to filters.minRating.toString())
+        }
+        val response = authedRequest(
+            listOf("subscribe", "popular"), query = query, expectedSession = owner, cancellable = true,
+        ).getOrElse { return Result.failure(it) }
+        return runCatching {
+            check(response.status in 200..299) { "热门订阅读取失败（HTTP ${response.status}）" }
+            val root = json.parseToJsonElement(response.body)
+            val success = root.asObj()?.get("success")
+            check(success == null || success == JsonPrimitive(true)) { "热门订阅读取失败" }
+            val rows = extractArrayPayload(root) ?: error("热门订阅响应格式错误")
+            val items = rows.mapNotNull { row ->
+                val card = parseMediaCard(row) ?: return@mapNotNull null
+                val popularity = row.asObj()?.dbl("popularity")?.toInt() ?: card.popularityCount
+                card.copy(popularityCount = popularity)
+            }
+            PopularSubscriptionPage(items, hasMore = rows.isNotEmpty())
+        }
+    }
 
     /** 按服务端关键词分页读取社区分享，成功空列表与失败分别返回。 */
     suspend fun fetchSubscribeShares(
@@ -9906,6 +9935,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             10759 to "动作冒险", 10762 to "儿童", 10763 to "新闻", 10764 to "真人秀",
             10765 to "科幻奇幻", 10766 to "肥皂剧", 10767 to "脱口秀", 10768 to "战争政治",
         )
+
+        /** 各分区只提供 TMDB 对应该媒体类别的类型，并沿用已有中文名称。 */
+        fun popularSubscriptionGenres(television: Boolean): List<Pair<Int, String>> {
+            val ids = if (television) {
+                listOf(10759, 16, 35, 80, 99, 18, 10751, 10762, 9648, 10763, 10764, 10765, 10766, 10767, 10768, 37)
+            } else {
+                listOf(28, 12, 16, 35, 80, 99, 18, 10751, 14, 36, 27, 10402, 9648, 10749, 878, 10770, 53, 10752, 37)
+            }
+            return ids.map { it to TMDB_GENRE_ID_TO_ZH.getValue(it) }
+        }
 
         private val TMDB_GENRE_LABEL_TO_ID = mapOf(
             "动作" to "28", "科幻" to "878", "动画" to "16",

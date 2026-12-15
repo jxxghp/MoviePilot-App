@@ -115,6 +115,49 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 热门推荐提交真实筛选，保留季和热度，区分短页、末页及失败并拒绝使用旧会话。 */
+    @Test fun popularSubscriptionQueryContract() = runBlocking {
+        ApiFixture().use { api ->
+            val calls = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                require(exchange.requestURI.path.endsWith("/api/v1/subscribe/popular"))
+                val query = exchange.requestURI.query
+                calls += query
+                when (query) {
+                    "stype=电视剧&page=1&count=30&sort_type=rating&genre_id=10765&min_rating=8" -> exchange.reply(
+                        200,
+                        """[{"title":"剧集第一季","type":"电视剧","media_source":"themoviedb","media_id":"71","season":1,"popularity":120.0},{"title":"剧集第二季","type":"电视剧","media_source":"themoviedb","media_id":"71","season":2,"popularity":121.0}]""",
+                    )
+                    "stype=电视剧&page=2&count=30&sort_type=rating&genre_id=10765&min_rating=8" ->
+                        exchange.reply(503, "{}")
+                    "stype=电视剧&page=3&count=30&sort_type=rating&genre_id=10765&min_rating=8" ->
+                        exchange.reply(200, """{"success":false,"data":[]}""")
+                    "stype=电影&page=1&count=30&sort_type=count" -> exchange.reply(200, "[]")
+                    else -> error("意外的热门推荐查询")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = requireNotNull(repo.session.value as? SessionState.Authenticated)
+            val filters = PopularSubscriptionFilters(PopularSubscriptionSort.RATING, genreId = 10765, minRating = 8)
+            val short = repo.fetchSubscribePopular("电视剧", 1, filters, owner).getOrThrow()
+            assertTrue(short.hasMore)
+            assertEquals(listOf(1, 2), short.items.map { it.season })
+            assertEquals(listOf(120, 121), short.items.map { it.popularityCount })
+            assertTrue(repo.fetchSubscribePopular("电视剧", 2, filters, owner).isFailure)
+            assertTrue(repo.fetchSubscribePopular("电视剧", 3, filters, owner).isFailure)
+            val defaults = PopularSubscriptionFilters()
+            val last = repo.fetchSubscribePopular("电影", 1, defaults, owner).getOrThrow()
+            assertFalse(last.hasMore)
+            assertTrue(last.items.isEmpty())
+            api.login(repo, "b")
+            assertTrue(repo.fetchSubscribePopular("电影", 1, defaults, owner).isFailure)
+            assertEquals(4, calls.size)
+            assertEquals(19, MoviePilotRepository.popularSubscriptionGenres(false).size)
+            assertEquals(16, MoviePilotRepository.popularSubscriptionGenres(true).size)
+        }
+    }
+
     /** 分页使用后端 count，区分带类型消息、已读完、网关失败与切换认证。 */
     @Test fun messageCenterPageContract() = runBlocking {
         ApiFixture().use { api ->
