@@ -1,3 +1,4 @@
+import { PlaybackInfoOptions } from './PlaybackInformation';
 import { preferences } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 
@@ -46,6 +47,7 @@ interface ResumeRecordEntry {
  */
 export class PlaybackPreferencesStore {
   static readonly KEY_SCALE_MODE: string = 'mp_playback_scale_mode';
+  static readonly KEY_INFO: string = 'mp_playback_info';
   static readonly KEY_DEFAULT_SPEED: string = 'mp_playback_default_speed';
   static readonly KEY_PREFER_ZH_SUB: string = 'mp_playback_prefer_zh_sub';
   static readonly KEY_AUTO_PIP: string = 'mp_playback_auto_pip';
@@ -76,6 +78,7 @@ export class PlaybackPreferencesStore {
       }
     };
     ensure<string>(PlaybackPreferencesStore.KEY_SCALE_MODE, 'fit');
+    ensure<string>(PlaybackPreferencesStore.KEY_INFO, '');
     ensure<number>(PlaybackPreferencesStore.KEY_DEFAULT_SPEED, 1.0);
     ensure<boolean>(PlaybackPreferencesStore.KEY_PREFER_ZH_SUB, true);
     ensure<boolean>(PlaybackPreferencesStore.KEY_AUTO_PIP, true);
@@ -106,6 +109,9 @@ export class PlaybackPreferencesStore {
       if (!p) {
         return;
       }
+      const rawInfo = await p.get(PlaybackPreferencesStore.KEY_INFO, '');
+      const info = new PlaybackInfoOptions(typeof rawInfo === 'string' ? rawInfo : '');
+      AppStorage.setOrCreate(PlaybackPreferencesStore.KEY_INFO, info.encoded());
       const rawScale = await p.get(PlaybackPreferencesStore.KEY_SCALE_MODE, 'fit');
       const scaleStr = typeof rawScale === 'string' ? rawScale : 'fit';
       const normalizedScale = PlaybackPreferencesStore.normalizeScaleMode(scaleStr);
@@ -321,6 +327,14 @@ export class PlaybackPreferencesStore {
     return 1;
   }
 
+  /** 设置与运行中的播放器使用同一个偏好快照。 */
+  static setPlaybackInfo(options: PlaybackInfoOptions): void {
+    const value = options.encoded();
+    AppStorage.setOrCreate(PlaybackPreferencesStore.KEY_INFO, value);
+    PlaybackPreferencesStore.putPrefString(PlaybackPreferencesStore.KEY_INFO, value);
+  }
+
+  /** 持久化已校验的播放内核。 */
   static setVideoEngine(engine: string): void {
     const norm = PlaybackPreferencesStore.normalizeVideoEngine(engine);
     AppStorage.setOrCreate(PlaybackPreferencesStore.KEY_VIDEO_ENGINE, norm);
@@ -514,6 +528,7 @@ export class PlaybackPreferencesStore {
     PlaybackPreferencesStore.putPrefString(PlaybackPreferencesStore.KEY_RESUME_RECORDS, JSON.stringify(list));
   }
 
+  /** 将字符串偏好写入沙盒。 */
   private static putPrefString(key: string, val: string): void {
     const p = PlaybackPreferencesStore.pref;
     if (!p) { return; }

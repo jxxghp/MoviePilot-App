@@ -132,6 +132,9 @@ protocol PlaybackEngine: AnyObject {
   var onStateChanged: ((PlaybackEngineState) -> Void)? { get set }
   var onTracksChanged: (() -> Void)? { get set }
 
+  /// 仅在面板或徽章可见时读取当前轨道数据，禁止携带播放地址。
+  func samplePlaybackInfo() async -> PlaybackInformation
+
   func attachVideoContainer(_ container: UIView)
   func detachVideoContainer()
 
@@ -156,6 +159,7 @@ protocol PlaybackEngine: AnyObject {
 }
 
 extension PlaybackEngine {
+  /// 无画中画输出切换需求的内核维持原渲染模式。
   func setPictureInPictureActive(_ active: Bool) {}
 }
 
@@ -200,5 +204,20 @@ enum PlaybackEnginePreferences {
   static var externalPlayerTemplate: String {
     (UserDefaults.standard.string(forKey: externalPlayerTemplateKey) ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+}
+
+/// 跨内核统一单位，只显示有意义的有限数值。
+extension PlaybackInformation {
+  /// 读取容器可打印的四字符码，未知或二进制类型不猜测。
+  static func codec(_ value: UInt32) -> String? {
+    let bytes = (0..<4).map { UInt8(truncatingIfNeeded: value >> ((3 - $0) * 8)) }
+    guard bytes.allSatisfy({ (32...126).contains($0) }) else { return nil }
+    let name = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+      .lowercased()
+    return [
+      "avc1": "H.264", "hvc1": "HEVC", "hev1": "HEVC", "av01": "AV1", "mp4a": "AAC", "ac-3": "AC-3",
+      "ec-3": "E-AC-3",
+    ][name] ?? name.uppercased()
   }
 }

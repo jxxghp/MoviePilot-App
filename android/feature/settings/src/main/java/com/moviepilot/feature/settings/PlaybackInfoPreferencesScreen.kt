@@ -76,6 +76,8 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
         "off" -> PlaybackBadgeStyle.OFF
         else -> PlaybackBadgeStyle.IMAGE
     }
+    val splashVisible = store.infoSplashEnabled && badgeStyle != PlaybackBadgeStyle.OFF &&
+        ("video" in enabledSections || "audio" in enabledSections)
     val previewSnapshot = remember(enabledSections) {
         demoPlaybackInfoSnapshot().applyingSections(enabledSections)
     }
@@ -192,7 +194,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                                             .align(Alignment.TopStart)
                                             .padding(6.dp),
                                     )
-                                    if (store.infoSplashEnabled) {
+                                    if (splashVisible) {
                                         PlaybackCodecSplash(
                                             visible = true,
                                             snapshot = previewSnapshot,
@@ -209,7 +211,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                     }
                     Text(
                         "当前：${store.infoSummaryText} · 背景 ${store.infoBackgroundOpacity}% · " +
-                            if (store.infoSplashEnabled) "开播徽章开" else "开播徽章关",
+                            if (splashVisible) "开播徽章开" else "开播徽章关",
                         color = colors.textMuted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(horizontal = 4.dp),
@@ -356,12 +358,12 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             SectionToggle(
                                 title = "启用开播徽章",
-                                subtitle = "进片 1 秒后在指定位置浮出编解码/HDR 徽章，数秒后淡出",
+                                subtitle = "起播 1 秒后在指定位置浮出编解码/HDR 徽章，数秒后淡出",
                                 checked = store.infoSplashEnabled,
                                 colors = colors,
                                 onCheckedChange = { store.updateInfoSplashEnabled(it) },
                             )
-                            if (store.infoSplashEnabled) {
+                            if (splashVisible) {
                                 HorizontalDivider(color = colors.divider)
                                 OptionRow(
                                     title = "位置",

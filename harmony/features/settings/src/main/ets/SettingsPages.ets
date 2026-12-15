@@ -1,3 +1,4 @@
+import { PlaybackInfoSheet } from './PlaybackInfoSheet';
 import { ClassificationSheet } from './ClassificationSheet';
 import { LengthMetrics } from '@kit.ArkUI';
 import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
@@ -2336,6 +2337,7 @@ export struct HarmonySettingsHubPage {
   @State private noticeChanged: boolean = false;
   @State private showNotificationsSheet: boolean = false;
   @State private showNotifEditorSheet: boolean = false;
+  @State private showPlaybackInfoSheet: boolean = false;
   @State private showPlaybackSheet: boolean = false;
   @State private showServerUpdateSheet: boolean = false;
   @State private serverUpdateStatus: MpSystemUpdateStatus | null = null;
@@ -6819,6 +6821,13 @@ export struct HarmonySettingsHubPage {
     .width('100%')
   }
 
+  /** 播放信息使用二级系统面板，关闭后保留播放偏好页的位置。 */
+  @Builder
+  playbackInfoSheetBuilder() {
+    PlaybackInfoSheet({ onClose: () => { this.showPlaybackInfoSheet = false; } })
+  }
+
+  /** 播放偏好主面板。 */
   @Builder
   playbackSheetBuilder() {
     Column({ space: 12 }) {
@@ -6829,6 +6838,18 @@ export struct HarmonySettingsHubPage {
       })
       Scroll() {
         Column({ space: 14 }) {
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            Row() {
+              Text('播放信息面板').fontSize(14.5).fontWeight(FontWeight.Medium)
+                .fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+            }.padding(16).width('100%').onClick(() => { this.showPlaybackInfoSheet = true; })
+              .bindSheet($$this.showPlaybackInfoSheet, this.playbackInfoSheetBuilder(), {
+                detents: [SheetSize.LARGE], showClose: false, dragBar: true,
+                preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+                blurStyle: BlurStyle.COMPONENT_REGULAR, backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+              })
+          }
           Text('播放内核与解码').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 12 }) {

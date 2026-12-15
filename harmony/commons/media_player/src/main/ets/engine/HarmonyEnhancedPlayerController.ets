@@ -1,3 +1,4 @@
+import { PlaybackInformation } from '@moviepilot/design_system';
 import {
   IjkMediaPlayer,
   OnPreparedListener,
@@ -24,6 +25,7 @@ export interface EnhancedLoadConfig {
   url: string;
   headers: Record<string, string>;
   startPositionMs: number;
+  autoPlay: boolean;
   speed: number;
   forceSoftwareDecode: boolean;
   largeBuffer: boolean;
@@ -99,7 +101,7 @@ export class HarmonyEnhancedPlayerController {
         'max-buffer-size',
         config.largeBuffer ? String(50 * 1024 * 1024) : String(15 * 1024 * 1024)
       );
-      player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'start-on-prepared', '1');
+      player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'start-on-prepared', config.autoPlay ? '1' : '0');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'reconnect', '1');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'dns_cache_clear', '1');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'analyzeduration', '2000000');
@@ -272,6 +274,7 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
+  /** 已完成准备时读取增强内核的实时播放状态。 */
   isPlaying(): boolean {
     if (this.released || !this.ijk || !this.prepared) { return false; }
     try {
@@ -281,6 +284,28 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
+  /** 只在显示面板或徽章时采集，缺失的解码器与无效计数不参与展示。 */
+  samplePlaybackInfo(info: PlaybackInformation): void {
+    const player = this.ijk;
+    if (this.released || !player || !this.prepared) { return; }
+    try {
+      const codecs = player.getMediaInfo() as Record<string, Object>;
+      const video = String(codecs['videoDecoder'] ?? '').split(',').pop() ?? '';
+      const audio = String(codecs['audioDecoder'] ?? '').split(',').pop() ?? '';
+      info.add('video', '视频编码', video.toUpperCase(), true);
+      info.add('audio', '音频编码', audio.toUpperCase(), true);
+    } catch { /* 部分流没有编码信息。 */ }
+    try {
+      info.measure('realtime', '输出帧率', player.getVideoOutputFramesPerSecond(), 'fps', 2);
+      info.measure('realtime', '解码帧率', player.getVideoDecodeFramesPerSecond(), 'fps', 2);
+      info.measure('realtime', '缓冲', player.getVideoCachedDuration() / 1000, '秒');
+      info.measure('realtime', '码率', player.getBitRate() / 1000000, 'Mbps');
+      info.measure('realtime', '实时码率', player.getTcpSpeed() * 8 / 1000000, 'Mbps');
+      info.measure('realtime', '丢帧率', player.getDropFrameRate() * 100, '%', 2);
+    } catch { /* 内核正在释放，不复用旧数值。 */ }
+  }
+
+  /** 停止并释放当前增强内核实例。 */
   private teardownIjkInstance(): void {
     const inst = this.ijk;
     const wasPrepared = this.prepared;

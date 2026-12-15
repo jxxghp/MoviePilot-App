@@ -1,3 +1,4 @@
+import { DownloaderMonitor, DownloaderReadings } from './DownloaderMonitor';
 import {
   MoviePilotRepository,
   NativeHuksStore,
@@ -154,7 +155,12 @@ export struct HarmonyDashboardPage {
   private static lastConsumedMessagesRevision: number = 0;
   @Prop userName: string = 'admin';
   @Prop userAvatar: string = '';
-  @Prop isSuperuser: boolean = true;
+  @Prop @Watch('syncRates') isSuperuser: boolean = true;
+  @StorageProp(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND) @Watch('syncRates') appForeground: boolean = false;
+  @StorageProp(MoviePilotRepository.KEY_DASHBOARD_SESSION) @Watch('syncRates') loginGeneration: number = -1;
+  @State private rates: DownloaderReadings = new DownloaderReadings();
+  private rateMonitor: DownloaderMonitor = new DownloaderMonitor();
+  private dashboardVisible: boolean = false;
   @Prop userLevel: number = 1;
   @Prop serverUrl: string = '';
   @State private stats: MpDashboardStats = {
@@ -186,8 +192,10 @@ export struct HarmonyDashboardPage {
   onOpenShortcutRoute: (routeId: string) => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
 
+  /** 恢复模块及首次汇总，实时速率等待页面可见。 */
   aboutToAppear(): void {
     this.modules = HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DASHBOARD_MODULES);
+    this.syncRates();
     this.refreshDashboard();
     if (this.openMessagesRevision > HarmonyDashboardPage.lastConsumedMessagesRevision) {
       HarmonyDashboardPage.lastConsumedMessagesRevision = this.openMessagesRevision;
@@ -197,6 +205,20 @@ export struct HarmonyDashboardPage {
     }
   }
 
+  /** 页面销毁时停止轮询并撤销在途回写。 */
+  aboutToDisappear(): void {
+    this.dashboardVisible = false;
+    this.syncRates();
+  }
+
+  /** 组件隐藏或权限关闭时不拉取速率，后台和非当前标签只标记旧值。 */
+  private syncRates(): void {
+    const enabled = this.modules.some((m: CustomModulePref): boolean => m.id === 'downloader' && m.enabled);
+    this.rateMonitor.update(this.dashboardVisible && this.appForeground, this.resourceSearchEnable && this.isSuperuser && enabled,
+      (value: DownloaderReadings): void => { this.rates = value; });
+  }
+
+  /** 仅处理新产生的系统消息入口。 */
   onOpenMessagesRevisionChanged(): void {
     if (this.openMessagesRevision > HarmonyDashboardPage.lastConsumedMessagesRevision) {
       HarmonyDashboardPage.lastConsumedMessagesRevision = this.openMessagesRevision;
@@ -204,15 +226,14 @@ export struct HarmonyDashboardPage {
     }
   }
 
+  /** 策略改变时立即开始或停止独立请求。 */
   private onResourceSearchPolicyChanged(): void {
-    if (this.resourceSearchEnable && this.hasLoadedOnce) {
-      this.refreshDashboard();
-    }
+    this.syncRates();
   }
 
   /** 判断指定仪表盘模块在当前策略下是否可见（隐藏下载器模块时保留持久化配置）。 */
   private isDashboardModuleVisible(modId: string): boolean {
-    return this.resourceSearchEnable || modId !== 'downloader';
+    return modId !== 'downloader' || (this.resourceSearchEnable && this.isSuperuser);
   }
 
   /** 返回当前策略下可见的仪表盘模块列表，完整保持原有排序。 */
@@ -220,6 +241,7 @@ export struct HarmonyDashboardPage {
     return this.modules.filter((m: CustomModulePref): boolean => this.isDashboardModuleVisible(m.id));
   }
 
+  /** 收起其他面板并打开系统请求的消息页。 */
   private presentMessagesFromSystemIntent(): void {
     this.showModulesSheet = false;
     this.showMedalSheet = false;
@@ -235,6 +257,7 @@ export struct HarmonyDashboardPage {
       return;
     }
     this.modules = HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DASHBOARD_MODULES);
+    this.syncRates();
   }
 
   /** 将当前「我的」模块显隐与排序写入 AppStorage 并异步落盘，防止重启恢复默认。 */
@@ -243,9 +266,11 @@ export struct HarmonyDashboardPage {
     NativeHuksStore.shared().saveAppearanceJson(snapshot).catch(() => {});
   }
 
+  /** 保存顺序和显隐配置，同时更新速率订阅。 */
   private persistModules(next: CustomModulePref[]): void {
     const serialized = JSON.stringify(next);
     this.modules = next;
+    this.syncRates();
     if (this.modulesRaw !== serialized) {
       this.modulesRaw = serialized;
     }
@@ -287,6 +312,7 @@ export struct HarmonyDashboardPage {
     this.persistModules(copy);
   }
 
+  /** 汇总统计跳过由可见页独立轮询的下载器，避免重复请求。 */
   private async refreshDashboard(): Promise<void> {
     this.loading = true;
     if (!this.hasLoadedOnce) {
@@ -295,7 +321,7 @@ export struct HarmonyDashboardPage {
     const repo = MoviePilotRepository.shared();
     try {
       const res = await Promise.all([
-        repo.fetchDashboardStats(this.resourceSearchEnable),
+        repo.fetchDashboardStats(false),
         repo.fetchCommunityMedals(),
         repo.fetchMessages(),
         repo.fetchTransferHistory(1, 8, true),
@@ -944,6 +970,19 @@ export struct HarmonyDashboardPage {
     .alignItems(HorizontalAlign.Center)
   }
 
+  /** 单方向保留最近有效值，只有失败或陈旧时才显示说明。 */
+  @Builder
+  rateTile(label: string, arrow: string, value: number | undefined, status: string, color: string) {
+    Column({ space: 4 }) {
+      Text(arrow + (value === undefined ? '—' : formatSpeed(value)))
+        .fontSize(15).fontWeight(FontWeight.Bold).fontColor(color).maxLines(1).minFontSize(11).maxFontSize(15)
+      Text(label).fontSize(11).fontColor(mpSecondaryText(this.isDark))
+      if (status.length > 0) { Text(status).fontSize(10).fontColor('#F29B38') }
+    }
+    .layoutWeight(1).padding(12).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).alignItems(HorizontalAlign.Start)
+  }
+
+  /** 在当前策略和权限范围内绘制已启用模块。 */
   @Builder
   renderDashboardModule(modId: string) {
     if (modId === 'media_stats') {
@@ -1047,26 +1086,20 @@ export struct HarmonyDashboardPage {
           }.width('100%')
         }
       }
-    } else if (modId === 'downloader' && this.resourceSearchEnable) {
+    } else if (modId === 'downloader' && this.resourceSearchEnable && this.isSuperuser) {
       Column({ space: 10 }) {
         Text('下载器').fontSize(18).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         CinematicPanel({ panelPadding: 16, cornerRadius: 18 }) {
           Column({ space: 10 }) {
             Row({ space: 12 }) {
-              Column({ space: 4 }) {
-                Text(`↓ ${formatSpeed(this.stats.downloadSpeed)}`).fontSize(15).fontWeight(FontWeight.Bold).fontColor('#34C759')
-                Text('实时下载').fontSize(11).fontColor(mpSecondaryText(this.isDark))
-              }
-              .layoutWeight(1).padding(12).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).alignItems(HorizontalAlign.Start)
-
-              Column({ space: 4 }) {
-                Text(`↑ ${formatSpeed(this.stats.uploadSpeed)}`).fontSize(15).fontWeight(FontWeight.Bold).fontColor(this.accentHex)
-                Text('实时上传').fontSize(11).fontColor(mpSecondaryText(this.isDark))
-              }
-              .layoutWeight(1).padding(12).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).alignItems(HorizontalAlign.Start)
+              this.rateTile('实时下载', '↓ ', this.rates.down, this.rates.downStatus, '#34C759')
+              this.rateTile('实时上传', '↑ ', this.rates.up, this.rates.upStatus, this.accentHex)
             }
-            Text(`累计下载 ${formatByteSize(this.stats.downloadSize)} · 累计上传 ${formatByteSize(this.stats.uploadSize)}`)
-              .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            if (this.rates.downloaded !== undefined || this.rates.uploaded !== undefined) {
+              Text('累计下载 ' + (this.rates.downloaded === undefined ? '—' : formatByteSize(this.rates.downloaded)) +
+                ' · 累计上传 ' + (this.rates.uploaded === undefined ? '—' : formatByteSize(this.rates.uploaded)))
+                .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            }
           }
         }
       }
@@ -1410,6 +1443,10 @@ export struct HarmonyDashboardPage {
     }
     .width('100%')
     .height('100%')
+    .onVisibleAreaChange([0], (visible: boolean) => {
+      this.dashboardVisible = visible;
+      this.syncRates();
+    })
   }
 }
 

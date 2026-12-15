@@ -36,14 +36,16 @@ class NativePlaybackMetrics {
     var decoderName by mutableStateOf("")
 
     val listener: AnalyticsListener = object : AnalyticsListener {
+        /** 累计当前片源各采样周期的丢帧。 */
         override fun onDroppedVideoFrames(
             eventTime: AnalyticsListener.EventTime,
             droppedFrames: Int,
             elapsedMs: Long,
         ) {
-            this@NativePlaybackMetrics.droppedFrames = droppedFrames
+            this@NativePlaybackMetrics.droppedFrames += droppedFrames
         }
 
+        /** 只记录本次内核实际使用的解码器。 */
         override fun onVideoDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
             decoderName: String,
@@ -68,28 +70,29 @@ fun rememberPlaybackInfoSnapshot(
     isMpvActive: Boolean,
     visible: Boolean,
     refreshKey: Int = 0,
+    sourceGeneration: Int = 0,
 ): PlaybackInfoSnapshot {
     val context = LocalContext.current
-    val metrics = remember(exoPlayer) { NativePlaybackMetrics() }
+    val metrics = remember(exoPlayer, request, sourceGeneration) { NativePlaybackMetrics() }
 
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, metrics) {
         val listener = metrics.listener
         exoPlayer?.addAnalyticsListener(listener)
         onDispose { runCatching { exoPlayer?.removeAnalyticsListener(listener) } }
     }
 
-    var snapshot by remember { mutableStateOf(PlaybackInfoSnapshot()) }
-    var embyInfo by remember(request.itemId, request.mediaSourceId) { mutableStateOf<EmbyStreamInfo?>(null) }
+    var snapshot by remember(metrics, mpvEngine, visible, refreshKey) { mutableStateOf(PlaybackInfoSnapshot()) }
+    var embyInfo by remember(request, sourceGeneration) { mutableStateOf<EmbyStreamInfo?>(null) }
     var lastLoggedBitDepth by remember(request.url) { mutableStateOf<String?>(null) }
     // 探测是异步完成的：轮询每帧读取最新值，避免长驻协程捕获首次的 null。
     val latestEmbyInfo = rememberUpdatedState(embyInfo)
-    LaunchedEffect(visible, request.itemId, request.mediaSourceId) {
-        if (!visible || embyInfo != null) return@LaunchedEffect
+    LaunchedEffect(visible, request, sourceGeneration) {
+        if (!visible || request.activeRouteKind == "emby_hls" || embyInfo != null) return@LaunchedEffect
         embyInfo = runCatching { fetchEmbyStreamInfo(request) }.getOrNull()
     }
     // refreshKey 用于切轨/切内核后立即刷新，不必等下一次 500ms 轮询。
     // embyInfo 进键：探测返回后重启采样，DV / HDR10+ / 容器 / 位深立即补进快照。
-    LaunchedEffect(visible, isMpvActive, exoPlayer, mpvEngine, request.url, refreshKey, embyInfo) {
+    LaunchedEffect(visible, isMpvActive, exoPlayer, mpvEngine, metrics, refreshKey, embyInfo) {
         if (!visible) return@LaunchedEffect
         var sampledMpvFormat: String? = null
         while (true) {
@@ -151,8 +154,8 @@ fun collectPlaybackInfo(
     mpvEngine: MpvPlaybackEngine? = null,
     embyInfo: EmbyStreamInfo? = null,
 ): PlaybackInfoSnapshot {
-    val videoFormat = selectedFormat(exoPlayer, C.TRACK_TYPE_VIDEO)
-    val audioFormat = selectedFormat(exoPlayer, C.TRACK_TYPE_AUDIO)
+    val videoFormat = if (isMpvActive) null else selectedFormat(exoPlayer, C.TRACK_TYPE_VIDEO)
+    val audioFormat = if (isMpvActive) null else selectedFormat(exoPlayer, C.TRACK_TYPE_AUDIO)
     val mpv = mpvValues
 
     val hdrType = resolveHdrType(isMpvActive, mpv, videoFormat, embyInfo)
@@ -160,7 +163,8 @@ fun collectPlaybackInfo(
         request.fileName.orEmpty().contains("IMAX", ignoreCase = true)
 
     val videoRows = buildVideoRows(request, videoFormat, mpv, isMpvActive, embyInfo, deviceDisplayModeLabel(context))
-    val audioRows = buildAudioRows(audioFormat, mpv, isMpvActive, embyInfo)
+    val audio = selectedEmbyAudio(audioFormat, mpv, isMpvActive, embyInfo)
+    val audioRows = buildAudioRows(audioFormat, mpv, isMpvActive, embyInfo, audio)
     val realtimeRows = buildRealtimeRows(exoPlayer, mpv, isMpvActive, metrics)
     val blurayRows = buildBlurayRows(request)
     val systemRows = buildSystemRows(context)
@@ -170,20 +174,19 @@ fun collectPlaybackInfo(
     } else {
         audioFormat?.let { codecLabel(it.sampleMimeType) }
     }
-    val channelCount = if (isMpvActive) {
-        mpv["audio-params/channel-count"]?.toIntOrNull() ?: audioFormat?.channelCount
-    } else {
-        audioFormat?.channelCount
-    }
-    val channelLayout = if (isMpvActive) mpv["audio-params/channel-layout"] else embyInfo?.channelLayout
+    val channelCount = (if (isMpvActive) mpv["audio-params/channel-count"]?.toIntOrNull() else audioFormat?.channelCount)
+        ?.takeIf { it > 0 } ?: audio?.channels
+    val channelLayout = (if (isMpvActive) mpv["audio-params/channel-layout"] else null) ?: audio?.channelLayout
     val audioTitle = if (isMpvActive) mpv["current-tracks/audio/title"] else audioFormat?.label
     val spatial = spatialAudioLabel(codecName, audioTitle, channelLayout)
-        ?: embyInfo?.audioSpatialFormat?.let(::spatialFromEmby)
+        ?: audio?.spatialFormat?.let(::spatialFromEmby)
     val atmos = spatial?.contains("Atmos", ignoreCase = true) == true
     val dtsx = spatial?.contains("DTS:X", ignoreCase = true) == true
     val auro3d = spatial?.contains("Auro", ignoreCase = true) == true
     val audioBadges = listOfNotNull(audioBadgeRes(codecName, atmos, dtsx, auro3d, imax))
-    val hdrBadges = listOfNotNull(hdrBadgeRes(hdrType, imax))
+    val hasRange = hdrType != PlaybackHdrType.SDR || videoFormat?.colorInfo != null ||
+        !mpv["video-params/gamma"].isNullOrBlank() || embyInfo?.videoRangeType.equals("SDR", true)
+    val hdrBadges = if (hasRange) listOfNotNull(hdrBadgeRes(hdrType, imax)) else emptyList()
 
     return PlaybackInfoSnapshot(
         headerSubtitle = buildHeaderSubtitle(context, request, isMpvActive),
@@ -297,8 +300,8 @@ internal fun buildVideoRows(
     embyInfo: EmbyStreamInfo?,
     displayMode: String?,
 ): List<InfoRow> {
-    val mpvWidth = mpv["video-params/w"]?.toIntOrNull()
-    val mpvHeight = mpv["video-params/h"]?.toIntOrNull()
+    val mpvWidth = mpv["video-params/w"]?.toIntOrNull()?.takeIf { it > 0 }
+    val mpvHeight = mpv["video-params/h"]?.toIntOrNull()?.takeIf { it > 0 }
     val width = mpvWidth ?: format?.width?.takeIf { it > 0 }
     val height = mpvHeight ?: format?.height?.takeIf { it > 0 }
     val pixelFormat = if (isMpvActive) mpv["video-params/pixelformat"] else null
@@ -386,18 +389,19 @@ internal fun buildAudioRows(
     mpv: Map<String, String?>,
     isMpvActive: Boolean,
     embyInfo: EmbyStreamInfo?,
+    audio: EmbyAudioStream? = selectedEmbyAudio(format, mpv, isMpvActive, embyInfo),
 ): List<InfoRow> {
     val codec = if (isMpvActive) {
         audioCodecLabel(mpv["current-tracks/audio/codec"] ?: mpv["audio-params/format"])
     } else {
         codecLabel(format?.sampleMimeType) ?: format?.codecs
     }
-    val layout = if (isMpvActive) mpv["audio-params/channel-layout"] else embyInfo?.channelLayout
+    val layout = (if (isMpvActive) mpv["audio-params/channel-layout"] else null) ?: audio?.channelLayout
     val channels = if (isMpvActive) {
         mpv["audio-params/channel-count"]?.toIntOrNull()
     } else {
         format?.channelCount
-    } ?: channelCountFromLayout(layout)
+    }?.takeIf { it > 0 } ?: audio?.channels ?: channelCountFromLayout(layout)
     val sampleRate = if (isMpvActive) {
         mpv["audio-params/samplerate"]?.toIntOrNull()
     } else {
@@ -416,10 +420,8 @@ internal fun buildAudioRows(
     val titleRaw = if (isMpvActive) mpv["current-tracks/audio/title"] else format?.label
     val language = langRaw?.let(::languageLabel)
     val title = titleRaw
-    // 多音轨时按当前播放轨的语言/标题从 Emby 静态信息里挑对应流，避免取第一条的位深。
-    val embyAudio = embyInfo?.let { pickEmbyAudioStream(it, langRaw, titleRaw) }
     // 优先 Emby 的源位深；mpv 的采样格式是解码后位深，标注「解码」避免误导。
-    val bitDepth = (embyAudio?.bitDepth ?: embyInfo?.audioBitDepth)?.let { "$it bit" }
+    val bitDepth = audio?.bitDepth?.let { "$it bit" }
         ?: if (isMpvActive) {
             mpv["audio-params/format"]?.let(::audioSampleFormatLabel)?.let { "$it (解码)" }
         } else {
@@ -429,7 +431,7 @@ internal fun buildAudioRows(
     return listOf(
         InfoRow("编码", codec),
         InfoRow("声道", channels?.let { count -> listOfNotNull(layout ?: channelLayoutLabel(count), "($count ch)").joinToString(" ") }),
-        InfoRow("采样率", sampleRate?.takeIf { it > 0 }?.let { "${it / 1000} kHz" }),
+        InfoRow("采样率", sampleRate?.takeIf { it > 0 }?.let { "${(it / 1000.0).toString().removeSuffix(".0")} kHz" }),
         InfoRow("位深", bitDepth),
         InfoRow("码率", formatBitrate(bitrate)),
         InfoRow("语言", language),
@@ -453,24 +455,32 @@ private fun channelCountFromLayout(layout: String?): Int? {
     return parts.sum()
 }
 
-/** 按当前播放轨的语言、标题匹配 Emby 音轨；都匹配不上时取第一条带位深的音轨。 */
-private fun pickEmbyAudioStream(
-    info: EmbyStreamInfo,
-    language: String?,
-    title: String?,
+/** 位深、布局和空间音频须来自同一轨道。多轨匹配不唯一时仅展示内核实测值。 */
+internal fun selectedEmbyAudio(
+    format: Format?,
+    mpv: Map<String, String?>,
+    isMpvActive: Boolean,
+    info: EmbyStreamInfo?,
 ): EmbyAudioStream? {
-    val streams = info.audioStreams
-    if (streams.isEmpty()) return null
-    val lang = language?.lowercase(Locale.US)?.takeIf { it.isNotBlank() && it != "und" }
-    val titleKey = title?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
-    return streams.firstOrNull { stream ->
-        lang != null && stream.language?.lowercase(Locale.US) == lang &&
-            (titleKey == null || stream.title?.lowercase(Locale.US)?.contains(titleKey) == true)
-    } ?: streams.firstOrNull { stream ->
-        titleKey != null && stream.title?.lowercase(Locale.US)?.contains(titleKey) == true
-    } ?: streams.firstOrNull { stream ->
-        lang != null && stream.language?.lowercase(Locale.US) == lang
-    } ?: streams.firstOrNull { it.bitDepth != null }
+    if (info == null) return null
+    if (info.audioStreams.isEmpty()) {
+        return EmbyAudioStream(channelLayout = info.channelLayout, bitDepth = info.audioBitDepth, spatialFormat = info.audioSpatialFormat)
+    }
+    val lang = (if (isMpvActive) mpv["current-tracks/audio/lang"] else format?.language)?.trim()?.let(::languageLabel)
+    val title = (if (isMpvActive) mpv["current-tracks/audio/title"] else format?.label)?.trim()?.takeIf { it.isNotEmpty() }
+    val channels = (if (isMpvActive) mpv["audio-params/channel-count"]?.toIntOrNull() else format?.channelCount)?.takeIf { it > 0 }
+    val candidates = info.audioStreams.filter { track ->
+        val language = track.language?.let(::languageLabel)
+        (lang == null || language == null || lang == language) &&
+            (channels == null || track.channels == null || track.channels == channels)
+    }
+    if (title != null) {
+        val exact = candidates.filter { it.title.equals(title, ignoreCase = true) }
+        if (exact.isNotEmpty()) return exact.singleOrNull()
+        return candidates.singleOrNull { it.title?.contains(title, ignoreCase = true) == true }
+            ?: candidates.singleOrNull()?.takeIf { it.title.isNullOrBlank() }
+    }
+    return candidates.singleOrNull()
 }
 
 /** Media3 播放 PCM 时的真实位深；压缩格式拿不到，由 Emby 静态信息补。 */
@@ -567,8 +577,12 @@ private fun formatBitrate(bps: Long?): String? {
     if (bps == null || bps <= 0L) return null
     return if (bps >= 1_000_000L) {
         "%.2f Mbps".format(Locale.US, bps / 1_000_000.0)
-    } else {
+    } else if (bps >= 10_000L) {
         "%.0f kbps".format(Locale.US, bps / 1000.0)
+    } else if (bps >= 1000L) {
+        "%.2f kbps".format(Locale.US, bps / 1000.0)
+    } else {
+        "$bps bps"
     }
 }
 

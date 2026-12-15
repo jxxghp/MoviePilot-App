@@ -165,6 +165,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -253,6 +254,8 @@ import com.moviepilot.media.playinfo.PlaybackBadgeStyle
 import com.moviepilot.media.playinfo.PlaybackCodecSplash
 import com.moviepilot.media.playinfo.PlaybackInfoOverlay
 import com.moviepilot.media.playinfo.applyingSections
+import com.moviepilot.media.playinfo.forPlaybackInfo
+import com.moviepilot.media.playinfo.playbackSplashAllowed
 import com.moviepilot.media.playinfo.rememberPlaybackInfoSnapshot
 import com.moviepilot.media.playinfo.splashAccent
 import com.moviepilot.media.playinfo.splashAlignment
@@ -929,6 +932,16 @@ private class PlayerSessionState(
     var embeddedAudioMeta by mutableStateOf<ResolvedEmbeddedAudioMetadata?>(null)
     val activeStreamRouteRef: AtomicReference<Pair<String, Map<String, String>>> =
         AtomicReference(request.url to request.streamHeaders)
+    /** 同一媒体切换画质和线路时也要失效上一条流的统计与计时。 */
+    var playbackInfoGeneration by mutableIntStateOf(0)
+
+    /** 等待新片源就绪后再采集真实的分辨率和解码信息。 */
+    fun invalidatePlaybackInfo() {
+        playbackInfoGeneration++
+        videoReadyForControls = false
+        decodedSize = ""
+    }
+
     var currentRouteKind by mutableStateOf(request.activeRouteKind)
     var embyQuality by mutableStateOf(EmbyQuality.ORIGINAL)
     var decodedSize by mutableStateOf("")
@@ -1237,9 +1250,10 @@ private class PlayerRuntimeController(
         applyEmbyQuality(quality, url, activeCurrentPositionMs().coerceAtLeast(0L))
     }
 
+    /** 切换画质并使旧流的数据失效。 */
     private fun applyEmbyQuality(quality: EmbyQuality, url: String, position: Long) {
         session.embyQuality = quality
-        session.decodedSize = ""
+        session.invalidatePlaybackInfo()
         if (quality != EmbyQuality.ORIGINAL) {
             session.qualityError = ""
             session.encodingUsed = true
@@ -1272,7 +1286,7 @@ private class PlayerRuntimeController(
         session.engineCarryPositionMs = activeCurrentPositionMs().coerceAtLeast(0L)
         session.suppressStopForEngineSwitchRef.set(true)
         session.playbackLoadFailed = false
-        session.videoReadyForControls = false
+        session.invalidatePlaybackInfo()
         // 中途切换时重新构建回退队列，避免沿用开局已消费的路由快照。
         session.mpvFallbackRoutes = buildFallbackRoutesDeque(request)
         session.engineJustSwitched = true
@@ -2578,6 +2592,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                     while (session.mpvFallbackRoutes.isNotEmpty()) {
                         val nextRoute = session.mpvFallbackRoutes.removeFirst()
                         if (nextRoute.url.isBlank() || nextRoute.url == failedUrl) continue
+                        session.invalidatePlaybackInfo()
                         session.currentRouteKind = nextRoute.kind
                         session.mpvEngineHolder?.reloadWithRoute(nextRoute.url, nextRoute.headers)
                         return@MpvPlaybackEngine
@@ -2753,6 +2768,7 @@ private fun createExoOverlayListener(
             while (fallbackQueue.isNotEmpty()) {
                 val nextRoute = fallbackQueue.removeFirst()
                 if (nextRoute.url.isBlank() || nextRoute.url == failedUrl) continue
+                session.invalidatePlaybackInfo()
                 session.activeStreamRouteRef.set(nextRoute.url to nextRoute.headers)
                 session.currentRouteKind = nextRoute.kind
                 val curMeta = ep.currentMediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
@@ -5221,34 +5237,37 @@ private fun NativeVideoPlayerStage(
                 .padding(end = 16.dp),
         )
         val playbackPrefs = controller.playbackPrefs
-        var codecSplashVisible by remember(request.url) { mutableStateOf(false) }
-        LaunchedEffect(
-            request.url,
-            request.isAudio,
-            request.blurayMenuMode,
-            playbackPrefs.infoSplashEnabled,
-            playbackPrefs.infoSplashSeconds,
-        ) {
+        val enabledInfoSections = remember(playbackPrefs.infoSections) {
+            playbackPrefs.infoSections.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
+        }
+        val sourceGeneration = session.playbackInfoGeneration
+        val splashAllowed = playbackSplashAllowed(
+            request, playbackPrefs.infoSplashEnabled, playbackPrefs.infoBadgeStyle, enabledInfoSections,
+        )
+        var codecSplashVisible by remember(session, sourceGeneration) { mutableStateOf(false) }
+        LaunchedEffect(session, sourceGeneration, splashAllowed, playbackPrefs.infoSplashSeconds) {
             codecSplashVisible = false
-            if (request.isAudio || request.blurayMenuMode || !playbackPrefs.infoSplashEnabled) {
-                return@LaunchedEffect
-            }
+            if (!splashAllowed) return@LaunchedEffect
+            snapshotFlow { session.videoReadyForControls && controller.isPlaying && !session.playbackLoadFailed }
+                .first { it }
             delay(1_000L)
+            if (session.playbackLoadFailed || !session.videoReadyForControls) return@LaunchedEffect
             codecSplashVisible = true
             delay(playbackPrefs.infoSplashSeconds * 1_000L)
             codecSplashVisible = false
         }
+        val infoRequest = remember(request, session.currentRouteKind, sourceGeneration) {
+            request.forPlaybackInfo(session.currentRouteKind)
+        }
         val playbackInfoSnapshot = rememberPlaybackInfoSnapshot(
-            request = request,
+            request = infoRequest,
             exoPlayer = controller.exoPlayer,
             mpvEngine = session.mpvEngineHolder,
             isMpvActive = controller.isMpvActive,
-            visible = ui.showPlaybackInfo || codecSplashVisible,
+            visible = session.videoReadyForControls && !session.playbackLoadFailed && (ui.showPlaybackInfo || codecSplashVisible),
             refreshKey = ui.tracksVersion,
+            sourceGeneration = sourceGeneration,
         )
-        val enabledInfoSections = remember(playbackPrefs.infoSections) {
-            playbackPrefs.infoSections.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet()
-        }
         val visibleInfoSnapshot = remember(playbackInfoSnapshot, enabledInfoSections) {
             playbackInfoSnapshot.applyingSections(enabledInfoSections)
         }

@@ -56,6 +56,10 @@ async function harness({ resumeMs = 120000, seekFails = false } = {}) {
   const host = Object.assign(new exports.PlayerHarness(), {
     videoLoadGeneration: 0, suppressStopForEngineSwitch: false,
     videoSyncTracker: { reset() {} }, externalSubCueCache: new Map(), subtitleLoadSeq: 0,
+    /** 本组只测试起播顺序，面板回归单独执行实际采样。 */
+    clearPlaybackInfo() {},
+    /** 普通起播没有待取消的转码请求。 */
+    invalidateQuality() {}, stopEncoding() {}, recoverQuality() { return false },
     releaseVideoPlayerResources() {}, resolveVideoEngineForRequest: () => 'native',
     /** 测试中不操作真实窗口系统栏。 */
     syncImmersiveSystemBars() {},

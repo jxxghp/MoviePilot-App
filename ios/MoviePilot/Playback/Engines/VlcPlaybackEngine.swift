@@ -125,6 +125,34 @@ final class VlcPlaybackEngine: NSObject, PlaybackEngine, VLCMediaPlayerDelegate 
     }
   }
 
+  /// 仅在兼容内核画面就绪后读取选中轨道，避开释放阶段的视频输出。
+  func samplePlaybackInfo() async -> PlaybackInformation {
+    guard !isStopping, hasEnteredPlayingState, let player else { return .init() }
+    var info = PlaybackInformation()
+    let size = player.videoSize
+    info.setResolution(width: size.width, height: size.height)
+    if let video = player.videoTracks.first(where: \.isSelected) {
+      info[.videoCodec] = PlaybackInformation.codec(video.codec.byteSwapped)
+      info.measure(.videoRate, Double(video.bitrate), scale: 0.000001, unit: "Mbps")
+      if let track = video.video, track.frameRateDenominator > 0 {
+        info.measure(
+          .fps, Double(track.frameRate) / Double(track.frameRateDenominator), unit: "fps", digits: 2
+        )
+      }
+    }
+    if let audio = player.audioTracks.first(where: \.isSelected) {
+      info[.audioCodec] = PlaybackInformation.codec(audio.codec.byteSwapped)
+      info.measure(.audioRate, Double(audio.bitrate), scale: 0.001, unit: "kbps", digits: 0)
+      if let track = audio.audio {
+        info.measure(.sampleRate, Double(track.rate), scale: 0.001, unit: "kHz")
+        if track.channelsNumber > 0 { info[.channels] = String(track.channelsNumber) }
+      }
+    }
+    if let stats = player.media?.statistics { info[.dropped] = String(stats.lostPictures) }
+    return info
+  }
+
+  /// 将当前引擎画面绑定到播放器容器。
   func attachVideoContainer(_ container: UIView) {
     guard !isStopping else { return }
     attachedContainer = container

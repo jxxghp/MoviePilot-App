@@ -6100,6 +6100,30 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 下载速率缺失时保留旧读数，真实零上传独立更新，恢复后清除失败提示。
+  func testNativeDashboardDownloaderReadings() async throws {
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    tap(tabButton("我的", app: app), app: app)
+    let down = app.staticTexts["1.0 KB/s"].firstMatch
+    reveal(down, app: app)
+    XCTAssertTrue(down.waitForExistence(timeout: 10))
+    let up = app.staticTexts["512 B/s"].firstMatch
+    XCTAssertTrue(up.waitForExistence(timeout: 5))
+    try await configure("a", mode: "downloader-partial")
+    let failed = app.staticTexts["更新失败"]
+    XCTAssertTrue(failed.waitForExistence(timeout: 12))
+    XCTAssertTrue(down.exists)
+    XCTAssertTrue(app.staticTexts["0 B/s"].firstMatch.exists)
+    XCTAssertFalse(up.exists)
+    capture("dashboard-downloader-partial")
+    try await configure("a", mode: "ready")
+    XCTAssertTrue(up.waitForExistence(timeout: 12))
+    XCTAssertFalse(failed.exists)
+    XCTAssertTrue(down.exists)
+    capture("dashboard-downloader-recovered")
+  }
+
   /// 「我的」页持续更新后台服务与遥测，离页及后台停止请求，返回后刷新并可恢复失败列表。
   func testNativeDashboardRefreshesBackgroundServicesOnReturn() async throws {
     let app = try await signInToNativeBusiness()
@@ -6482,6 +6506,166 @@ final class NativeV2EntryTests: XCTestCase {
     capture(playing ? name + "-playing" : name)
   }
 
+  /// 用本地合成 HLS 实播，验证菜单、实际解码、换流清理与失败回退。
+  func testNativeEmbyQuality() async throws {
+    let app = try await signInToNativeBusiness("a", mode: "emby-quality")
+    defer { app.terminate() }
+    tap(tabButton("发现", app: app), app: app)
+    let resume = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'native-discover-continue-'")
+    ).firstMatch
+    reveal(resume, app: app)
+    XCTAssertTrue(resume.waitForExistence(timeout: 10))
+    tap(resume, app: app)
+    let more = app.buttons["video-playback-more"].firstMatch
+    XCTAssertTrue(more.waitForExistence(timeout: 15))
+    // 控件先注册再随播放器转至横屏，在旋转结束后检查命中区域。
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      let window = app.windows.firstMatch
+      for _ in 0..<40 {
+        let frame = window.frame
+        if frame.width > frame.height { break }
+        try await Task.sleep(for: .milliseconds(200))
+      }
+      XCTAssertGreaterThan(window.frame.width, window.frame.height)
+    }
+    try await Task.sleep(for: .milliseconds(700))
+    /// 通过真实播放器菜单读取当前档位，控制层自动收起后先唤醒。
+    func openQuality(_ current: String) async throws {
+      // 换流后顶栏会重新布局，点击非播放按钮区域唤起控制层。只等待可点击性，不重试换流动作。
+      for _ in 0..<3 {
+        if more.exists && !more.frame.isEmpty && more.isHittable { break }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.32)).tap()
+        try await Task.sleep(for: .milliseconds(500))
+      }
+      guard more.exists && more.isHittable else {
+        XCTFail("播放器未显示更多菜单")
+        return
+      }
+      more.tap()
+      let option = app.buttons.matching(
+        NSPredicate(format: "label BEGINSWITH %@", "Emby 画质 · " + current)
+      ).firstMatch
+      XCTAssertTrue(option.waitForExistence(timeout: 6))
+      option.tap()
+    }
+    try await openQuality("原画")
+    tap(app.buttons["720p · 4 Mbps"].firstMatch, app: app)
+    for _ in 0..<40 {
+      if (try await stats()["a"]?["quality-segment"] ?? 0) > 0 { break }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    try await Task.sleep(for: .seconds(2))
+    try await openQuality("720p")
+    XCTAssertTrue(app.buttons["实际解码 · 256 × 144"].firstMatch.waitForExistence(timeout: 5))
+    capture("quality-720-live")
+    tap(app.buttons["480p · 2 Mbps"].firstMatch, app: app)
+    for _ in 0..<60 {
+      if (try await stats()["a"]?["quality-stop"] ?? 0) >= 2 { break }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    // 上游清理可早于原画第一帧，等待回退后的控制层稳定。
+    try await Task.sleep(for: .seconds(2))
+    try await openQuality("原画")
+    XCTAssertTrue(app.buttons["实际解码 · 320 × 180"].firstMatch.waitForExistence(timeout: 5))
+    capture("quality-original-recovered")
+    let counts = try await stats()["a"] ?? [:]
+    XCTAssertGreaterThan(counts["quality-segment"] ?? 0, 0)
+    XCTAssertGreaterThan(counts["quality-transcode"] ?? 0, 0)
+    XCTAssertGreaterThan(counts["quality-480"] ?? 0, 0)
+    XCTAssertEqual(counts["quality-stop"], 2)
+    XCTAssertNil(counts["quality-unexpected-headers"])
+  }
+
+  /// 在设置页切换预览并修改分区，再从真实播放菜单核对当前轨道与隐藏项。
+  func testNativePlaybackInformation() async throws {
+    try await configure("a", mode: "mediaserver", reset: true)
+    let app = try cleanPicker()
+    defer { app.terminate() }
+    connect("a", app: app)
+    enterCredentials("a", app: app)
+    tap(app.buttons["native-v2-login"], app: app)
+    XCTAssertTrue(tabButton("我的", app: app).waitForExistence(timeout: 15))
+
+    openSettingsHub(app: app)
+    let preferences = app.buttons["native-settings-playback"]
+    reveal(preferences, app: app)
+    tap(preferences, app: app)
+    let info = app.buttons["native-playback-info"]
+    reveal(info, app: app)
+    tap(info, app: app)
+    let splash = app.segmentedControls.buttons["开播徽章"].firstMatch
+    XCTAssertTrue(splash.waitForExistence(timeout: 10))
+    capture("playback-info-preferences")
+    splash.tap()
+    capture("playback-info-splash-preview")
+    let autoHide = app.buttons["info-autoHide"].firstMatch
+    reveal(autoHide, app: app)
+    tap(autoHide, app: app)
+    tap(app.buttons["10 秒"].firstMatch, app: app)
+    toggle("info-system", to: false, app: app)
+    let back = app.navigationBars.buttons.element(boundBy: 0)
+    back.tap()
+    tap(info, app: app)
+    let system = app.switches["info-system"]
+    XCTAssertTrue(system.waitForExistence(timeout: 6))
+    XCTAssertEqual(system.value as? String, "0")
+    back.tap()
+    let discoverTab = tabButton("发现", app: app)
+    XCTAssertTrue(discoverTab.waitForExistence(timeout: 10))
+    tap(discoverTab, app: app)
+
+    let providerCard = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"]
+      .firstMatch
+    reveal(providerCard, app: app)
+    XCTAssertTrue(providerCard.waitForExistence(timeout: 15))
+    tap(providerCard, app: app)
+
+    let seriesCard = app.descendants(matching: .any)["native-mediaserver-item-series-100"]
+      .firstMatch
+    XCTAssertTrue(seriesCard.waitForExistence(timeout: 15))
+    tap(seriesCard, app: app)
+
+    let seasonCard = app.descendants(matching: .any)["native-mediaserver-season-season-1"]
+      .firstMatch
+    reveal(seasonCard, app: app)
+    XCTAssertTrue(seasonCard.waitForExistence(timeout: 10))
+    tap(seasonCard, app: app)
+
+    let ep1Row = app.descendants(matching: .any)["native-mediaserver-episode-row-ep-101"].firstMatch
+    reveal(ep1Row, app: app)
+    XCTAssertTrue(ep1Row.waitForExistence(timeout: 15))
+    tap(ep1Row, app: app)
+
+    let playBtn = app.buttons["native-mediaserver-detail-play"].firstMatch
+    XCTAssertTrue(playBtn.waitForExistence(timeout: 15))
+    tap(playBtn, app: app)
+
+    let moreBtn = app.buttons["video-playback-more"].firstMatch
+    XCTAssertTrue(moreBtn.waitForExistence(timeout: 15))
+    let pause = app.buttons["暂停"].firstMatch
+    if pause.waitForExistence(timeout: 5), pause.isHittable { pause.tap() }
+    tap(moreBtn, app: app)
+    let entry = app.buttons["播放信息"].firstMatch
+    XCTAssertTrue(entry.waitForExistence(timeout: 8))
+    entry.tap()
+    let close = app.buttons["playback-info-close"]
+    XCTAssertTrue(close.waitForExistence(timeout: 8))
+    let resolution = app.staticTexts["playback-info-video-分辨率"]
+    XCTAssertTrue(resolution.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["playback-info-system-热状态"].exists)
+    XCTAssertFalse(app.staticTexts["示例影片.mkv"].exists)
+    XCTAssertFalse(app.staticTexts["und"].exists)
+    XCTAssertTrue(resolution.label.contains("320") && resolution.label.contains("180"))
+    capture("playback-info-live")
+    XCTAssertTrue(close.waitForNonExistence(timeout: 14))
+    tap(moreBtn, app: app)
+    tap(entry, app: app)
+    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    close.tap()
+    XCTAssertTrue(moreBtn.waitForExistence(timeout: 5))
+  }
+
   /// 端到端验收多内核播放设置持久化、真实视频起播与三内核（AVPlayer / MPV / VLCKit）热切换。
   func testNativePlaybackEngineSettingsAndMultiEngineSwitch() async throws {
     try await configure("a", mode: "mediaserver", reset: true)
@@ -6609,9 +6793,22 @@ final class NativeV2EntryTests: XCTestCase {
     )
     let lock = app.buttons["video-playback-lock"].firstMatch
     let slider = app.sliders["playback-progress"].firstMatch
+    let orientation = app.buttons["video-playback-orientation"].firstMatch
+    // 手机默认横屏，先确认横屏布局，再通过真实方向按钮进入竖屏。
+    if UIDevice.current.userInterfaceIdiom == .phone {
+      XCTAssertGreaterThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+    }
+    if app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height {
+      XCTAssertLessThan(abs(lock.frame.midY - slider.frame.midY), 20)
+      orientation.tap()
+      let initialPortrait = XCTNSPredicateExpectation(
+        predicate: NSPredicate { _, _ in
+          app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
+        }, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [initialPortrait], timeout: 8), .completed)
+    }
     XCTAssertGreaterThan(lock.frame.midY, slider.frame.midY + 20)
     capture("player-portrait-chapters")
-    let orientation = app.buttons["video-playback-orientation"].firstMatch
     orientation.tap()
     let landscape = XCTNSPredicateExpectation(
       predicate: NSPredicate { _, _ in
@@ -6714,11 +6911,13 @@ final class NativeV2EntryTests: XCTestCase {
 
     // 4. 关闭播放器并校验流清单、流切片请求均由回环夹具正常响应，无意外请求
     let closeBtn = app.buttons["video-playback-close"].firstMatch
-    if !closeBtn.exists || !closeBtn.isHittable {
-      centerCoord.tap()
-      try await Task.sleep(nanoseconds: 400_000_000)
+    // 切核后控制栏会自行淡出，等待真实按钮可操作后再点击。
+    for _ in 0..<3 {
+      if closeBtn.exists && closeBtn.isHittable { break }
+      app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+      try await Task.sleep(for: .milliseconds(450))
     }
-    XCTAssertTrue(closeBtn.waitForExistence(timeout: 8))
+    XCTAssertTrue(closeBtn.exists && closeBtn.isHittable)
     closeBtn.tap()
     XCTAssertTrue(playBtn.waitForExistence(timeout: 10))
 

@@ -5,7 +5,6 @@ import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.PlaybackHttpDataSource
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -46,15 +45,12 @@ data class EmbyStreamInfo(
     val audioStreams: List<EmbyAudioStream> = emptyList(),
 )
 
-private val embyInfoCache = ConcurrentHashMap<String, EmbyStreamInfo>()
-
 /** 取当前条目的 Emby 静态流信息；非 Emby/Jellyfin、缺条目 id 或请求失败时返回 null。 */
 suspend fun fetchEmbyStreamInfo(request: MediaPlaybackRequest): EmbyStreamInfo? {
     if (request.server.isBlank() || request.itemId.isBlank()) return null
     val serverType = request.serverType.lowercase()
     if (serverType.isNotBlank() && serverType !in setOf("emby", "jellyfin")) return null
-    val cacheKey = "${request.server}|${request.itemId}|${request.mediaSourceId}"
-    embyInfoCache[cacheKey]?.let { return it }
+    // 由当前播放会话持有探测结果，避免同名实例和重新加载的媒体版本共用旧轨道。
     return withContext(Dispatchers.IO) {
         val info = runCatching { probe(request) }.getOrNull()
         Log.i(
@@ -62,7 +58,6 @@ suspend fun fetchEmbyStreamInfo(request: MediaPlaybackRequest): EmbyStreamInfo? 
             "probe item=${request.itemId} serverType=${request.serverType} ok=${info != null} " +
                 "audioBitDepth=${info?.audioBitDepth} audioStreams=${info?.audioStreams?.size}",
         )
-        if (info != null) embyInfoCache[cacheKey] = info
         info
     }
 }
@@ -113,12 +108,12 @@ internal fun probeHeadersFor(request: MediaPlaybackRequest, targetUrl: String): 
     return safeRouteHeaders + safeStreamHeaders
 }
 
-/** 按 mediaSourceId 选中媒体源；缺失时退回第一条。 */
+/** 仅使用唯一匹配的媒体版本，缺少版本标识时要求只有一个候选。 */
 private fun pickSource(json: JSONObject, mediaSourceId: String): JSONObject? {
     val sources = json.optJSONArray("MediaSources") ?: return null
     val items = (0 until sources.length()).mapNotNull { sources.optJSONObject(it) }
     if (items.isEmpty()) return null
-    return items.firstOrNull { it.optString("Id") == mediaSourceId } ?: items.first()
+    return if (mediaSourceId.isBlank()) items.singleOrNull() else items.singleOrNull { it.optString("Id") == mediaSourceId }
 }
 
 /** 解析媒体源：视频取第一条，音频保留全部供按当前播放轨匹配。 */
@@ -127,7 +122,7 @@ private fun parseSource(source: JSONObject): EmbyStreamInfo {
     val objects = (0 until streams.length()).mapNotNull { streams.optJSONObject(it) }
     val video = objects.firstOrNull { it.optString("Type").equals("Video", ignoreCase = true) }
     val audios = objects.filter { it.optString("Type").equals("Audio", ignoreCase = true) }
-    val audio = audios.firstOrNull()
+    val audio = audios.singleOrNull()
     val audioStreams = audios.map { stream ->
         EmbyAudioStream(
             language = stream.optString("Language").takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) },

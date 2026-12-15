@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import subprocess
 import threading
 import time
 import zlib
@@ -378,6 +379,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(413, {"success": False})
             return
         body = self.rfile.read(length)
+        if path.startswith("/synthetic-emby/"):
+            self.emby_quality_endpoint(path.removeprefix("/synthetic-emby/"))
+            return
         if path == "/a/synthetic-avatar" and self.command == "GET":
             self.reply_image(path)
             return
@@ -429,9 +433,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 name, mode = config["profile"], config["mode"]
                 if name not in self.server.profiles or mode not in {
                     "task-settings", "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
-                    "discovery-only", "resource-search-only", "search-failed", "storage-failed",
+                    "discovery-only", "resource-search-only", "search-failed", "storage-failed", "downloader-partial",
                     "schedule-updated", "schedule-failed",
-                    "partial-discovery-failed", "subscribe-failed", "mediaserver", "multipart",
+                    "partial-discovery-failed", "subscribe-failed", "mediaserver", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected",
@@ -819,6 +823,10 @@ class NativeHandler(BaseHTTPRequestHandler):
             if endpoint == "api/v1/mediaserver/progress":
                 with self.server.lock:
                     self.server.profiles[name]["counts"]["POST api/v1/mediaserver/progress"] += 1
+                    if self.server.profiles[name]["mode"] == "emby-quality":
+                        payload = json.loads(body)
+                        if payload.get("play_method") == "Transcode":
+                            self.server.profiles[name]["counts"]["quality-transcode"] += 1
                 self.reply(200, {"success": True, "message": "", "data": {"reported": True}})
                 return
             if endpoint == "api/v1/mediaserver/account-bindings":
@@ -1360,6 +1368,8 @@ class NativeHandler(BaseHTTPRequestHandler):
             value = {"total": 8_589_934_592, "used": 4_294_967_296, "cached": 0, "available": 4_294_967_296}
         elif endpoint == "api/v1/dashboard/downloader":
             value = {"download_speed": 1024, "upload_speed": 512, "download_size": 4096, "upload_size": 8192, "free_space": 1_073_741_824}
+            if mode == "downloader-partial":
+                value = {"download_speed": False, "upload_speed": 0}
         elif endpoint == "api/v1/dashboard/system":
             value = {"hostname": "synthetic", "operating_system": "Fixture", "runtime": 600, "version": "v3-synthetic"}
         elif endpoint == "api/v1/dashboard/transfer":
@@ -4121,7 +4131,7 @@ export async function get(moduleName) {
                 kind = endpoint.rsplit("/", 1)[-1]
                 return [{"id": kind, "title": "飞牛鉴权封面", "type": "Movie", "percent": 42,
                          "image": image_base + kind + ".png", "use_cookies": True}]
-        if mode not in {"mediaserver", "watch-state", "watch-state-refreshed"}:
+        if mode not in {"mediaserver", "emby-quality", "watch-state", "watch-state-refreshed"}:
             if endpoint == "api/v1/mediaserver/browse":
                 return {"items": [], "total_count": 0, "start_index": 0, "limit": 30, "has_more": False}
             if endpoint == "api/v1/mediaserver/filters":
@@ -4444,6 +4454,16 @@ export async function get(moduleName) {
             f"http://127.0.0.1:{self.server.server_port}/{name}/api/v1/mediaserver/stream?"
             + urlencode(params)
         )
+        session_id = f"sess-{item_id}"
+        routes = []
+        if mode == "emby-quality":
+            with self.server.lock:
+                count = profile["counts"]["GET api/v1/mediaserver/stream-info"]
+            session_id = f"quality-{count}"
+            root = f"http://127.0.0.1:{self.server.server_port}/synthetic-emby"
+            routes = [{"kind": "server_lan", "priority": 20, "probe_url": f"{root}/probe",
+                       "url": f"{root}/Videos/fixture/stream?MediaSourceId={media_source_id or 'src-1080p'}&PlaySessionId={session_id}",
+                       "headers": {"X-Emby-Token": "synthetic-emby"}}]
         self.reply(
             200,
             {
@@ -4457,7 +4477,7 @@ export async function get(moduleName) {
                     "content_url": content_url,
                     "media_type": "video",
                     "media_source_id": media_source_id or "src-1080p",
-                    "play_session_id": f"sess-{item_id}",
+                    "play_session_id": session_id, "playback_routes": routes,
                     "progress_sync_mode": "proxy",
                     "duration_ms": 40000,
                     "resume_position_ms": 0,
@@ -4474,6 +4494,67 @@ export async function get(moduleName) {
             },
         )
 
+    def emby_quality_endpoint(self, path):
+        """合成直连和 HLS，验证同源媒体头、分片、重申请会话与精确结束。"""
+        with self.server.lock:
+            profile = self.server.profiles["a"]
+            if profile["mode"] != "emby-quality":
+                self.reply(404, {})
+                return
+        with self.server.lock:
+            if path in {"probe", "Videos/fixture/stream", "Videos/fixture/master.m3u8", "Videos/fixture/sample.ts", "Videos/ActiveEncodings"}:
+                profile["counts"]["quality-request-" + path.split("/")[-1]] += 1
+        if path == "probe":
+            self.reply(200, {})
+            return
+        query = parse_qs(urlsplit(self.path).query)
+        if self.headers.get("X-Emby-Token") != "synthetic-emby" and query.get("api_key") != ["synthetic-emby"]:
+            self.reply(403, {})
+            return
+        if path == "Videos/fixture/stream":
+            self.serve_sample_video()
+            return
+        if self.headers.get("Authorization") or self.headers.get("Cookie"):
+            with self.server.lock:
+                profile["counts"]["quality-unexpected-headers"] += 1
+            self.reply(403, {})
+            return
+        if path == "Videos/ActiveEncodings" and self.command == "DELETE":
+            with self.server.lock:
+                if set(query) == {"DeviceId", "PlaySessionId"} and query["PlaySessionId"][0] in profile.get("quality_sessions", set()):
+                    profile["counts"]["quality-stop"] += 1
+                    profile["quality_sessions"].remove(query["PlaySessionId"][0])
+                    self.reply(200, {})
+                    return
+            self.reply(400, {})
+            return
+        if path == "Videos/fixture/master.m3u8":
+            height = query.get("MaxHeight", [""])[0]
+            with self.server.lock:
+                profile.setdefault("quality_sessions", set()).add(query["PlaySessionId"][0])
+                profile["counts"]["quality-" + height] += 1
+            if height == "480":
+                self.reply(400, {})
+                return
+            data = b"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:40\n#EXTINF:40,\nsample.ts\n#EXT-X-ENDLIST\n"
+            mime = "application/vnd.apple.mpegurl"
+        elif path == "Videos/fixture/sample.ts":
+            with self.server.lock:
+                profile["counts"]["quality-segment"] += 1
+            data = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "pipe:0", "-vf", "scale=256:144",
+                                   "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", "-f", "mpegts", "pipe:1"],
+                                  input=self._sample_mp4_bytes(), capture_output=True, check=True, timeout=10).stdout
+            mime = "video/mp2t"
+        else:
+            self.reply(404, {})
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if self.command == "GET":
+            self.wfile.write(data)
+
     def mediaserver_stream_endpoint(self, name):
         """按同源令牌或签发 Cookie 提供支持 HTTP Range 的合成 MP4 测试视频流。"""
         with self.server.lock:
@@ -4487,6 +4568,10 @@ export async function get(moduleName) {
         if mode == "expired" or not (auth_ok or cookie_ok):
             self.reply(401, {"success": False})
             return
+        self.serve_sample_video()
+
+    def serve_sample_video(self):
+        """向已校验的合成直连或中转请求返回相同的测试视频。"""
         payload = self._sample_mp4_bytes()
         total = len(payload)
         range_header = self.headers.get("Range")

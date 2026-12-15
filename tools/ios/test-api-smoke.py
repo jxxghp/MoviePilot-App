@@ -72,7 +72,7 @@ def main():
              "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
     if args.only_test:
         supported = tests + ["testNativeChannelDraftOwnership", "testNativeGlobalNoticeRecovery", "testNativeNoticeTemplateRoundTrip", "testNativeMusicDiscoveryAlbumArtistAndSubscribe", "testNativeMusicDisabledHidesDiscoverySearchAndSettings",
-                             "testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker",
+                             "testNativeEmbyQuality", "testNativePlaybackInformation", "testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker",
                              "testNativeMultipartSelectionAndAutomaticPlayback",
                              "testNativeLibraryWatchBadgesRefresh", "testNativeStorageInstancesAndLegacyDeepLink",
                              "testNativeFileManagerAndWorkflowFlows", "testNativeClassificationReviewAndPublish", "testNativeClassificationPreviewModes",
@@ -91,7 +91,7 @@ def main():
                              "testMediaServerBrowseAndThreeLevelDetail",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
-                             "testNativeDashboardRefreshesBackgroundServicesOnReturn",
+                             "testNativeDashboardDownloaderReadings", "testNativeDashboardRefreshesBackgroundServicesOnReturn",
                              "testNativeDashboardHidesUnsupportedVueWidgets", "testNativeSystemSettingsAndUsersFlows",
                              "testNativeMediaSourceFailurePreservesSelection",
                              "testNativeSubscriptionsPullDownSearchAndFilterBar",

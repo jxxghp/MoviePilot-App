@@ -169,6 +169,15 @@ export interface MpSystemUpdateStatus {
   updates: MpSystemUpdateItem[];
 }
 
+/** 实时下载器采样。缺失、失败或无效的字段不与真实零值混用。 */
+export interface MpDownloaderSample {
+  down?: number;
+  up?: number;
+  downloaded?: number;
+  uploaded?: number;
+}
+
+/** 仪表盘的汇总快照，实时卡片独立轮询。 */
 export interface MpDashboardStats {
   movieCount: number;
   tvCount: number;
@@ -2311,6 +2320,10 @@ export function formatSpeed(bytesPerSec: number): string {
 export class MoviePilotRepository {
   /** AppStorage 键：后端全局资源搜索开关（默认 `true`，兼容未下发该字段的旧后端）。 */
   static readonly KEY_APP_RESOURCE_SEARCH_ENABLE: string = 'mp_app_resource_search_enable';
+  /** 多窗口共享的前台标记，最后一个窗口离开时停止采样。 */
+  static readonly KEY_DASHBOARD_FOREGROUND: string = 'mp_dashboard_foreground';
+  /** 仅共享登录代次，切换身份时清空速率。 */
+  static readonly KEY_DASHBOARD_SESSION: string = 'mp_dashboard_session';
   /** 当前实例音乐策略的响应式存储键，默认开启。 */
   static readonly KEY_MUSIC_ENABLE: string = 'mp_music_enable';
   private static instance: MoviePilotRepository | null = null;
@@ -2344,7 +2357,9 @@ export class MoviePilotRepository {
   setAgentApplicationForeground(owner: Object, active: boolean): void {
     if (active) { this.agentForegroundOwners.add(owner); }
     else { this.agentForegroundOwners.delete(owner); }
-    this.cachedAgentConversation?.setApplicationForeground(this.agentForegroundOwners.size > 0);
+    const visible = this.agentForegroundOwners.size > 0;
+    this.cachedAgentConversation?.setApplicationForeground(visible);
+    try { AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND, visible); } catch { }
   }
 
   /** 同一认证代次复用唯一对话控制器，页面重入不创建第二套可写消息状态。 */
@@ -2367,6 +2382,7 @@ export class MoviePilotRepository {
     const previous = this.cachedAgentConversation;
     this.cachedAgentConversation = null;
     this.nativePasskeySessionGeneration++;
+    try { AppStorage.setOrCreate<number>(MoviePilotRepository.KEY_DASHBOARD_SESSION, this.nativePasskeySessionGeneration); } catch { }
     if (previous) { previous.dispose(); }
   }
 
@@ -4701,6 +4717,31 @@ export class MoviePilotRepository {
       this.invalidateSubscriptionsCache();
     }
     return ok;
+  }
+
+  /** 仅接受接口中的非负有限数字，避免空串、布尔值或缺项被转换成零。 */
+  private downloaderMetric(row: Record<string, Object>, field: string): number | undefined {
+    const value = row[field];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+  }
+
+  /** 仅请求管理员可见的速率及累计量，拒绝过期会话、业务失败与非成功响应。 */
+  async fetchDownloaderSample(): Promise<MpDownloaderSample | null> {
+    if (!this.isSuperuser || !this.token || !MoviePilotRepository.isResourceSearchEnabled()) { return null; }
+    const generation = this.nativePasskeySessionGeneration;
+    try {
+      const response = await this.get(['dashboard', 'downloader']);
+      if (generation !== this.nativePasskeySessionGeneration || response.status !== 200 ||
+        !this.isSuperuser || !MoviePilotRepository.isResourceSearchEnabled()) { return null; }
+      const raw = asRec(parseJsonSafe(response.body));
+      if (!raw || (raw['success'] !== undefined && raw['success'] !== true)) { return null; }
+      const row = raw['success'] === true ? asRec(raw['data']) : raw;
+      if (!row) { return null; }
+      return {
+        down: this.downloaderMetric(row, 'download_speed'), up: this.downloaderMetric(row, 'upload_speed'),
+        downloaded: this.downloaderMetric(row, 'download_size'), uploaded: this.downloaderMetric(row, 'upload_size')
+      };
+    } catch { return null; }
   }
 
   /** 拉取仪表盘汇总统计；当资源搜索策略关闭或显式禁用时跳过 `dashboard/downloader` 请求。 */

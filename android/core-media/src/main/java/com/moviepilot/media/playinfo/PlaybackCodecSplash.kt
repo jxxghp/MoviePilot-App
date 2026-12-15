@@ -71,7 +71,11 @@ fun PlaybackCodecSplash(
     modifier: Modifier = Modifier,
     badgeStyle: PlaybackBadgeStyle = PlaybackBadgeStyle.IMAGE,
 ) {
-    if (snapshot.hdrBadges.isEmpty() && snapshot.audioBadges.isEmpty()) return
+    if (badgeStyle == PlaybackBadgeStyle.OFF) return
+    val video = splashTitle(snapshot)
+    val audio = splashSubtitle(snapshot)
+    val hasBadges = snapshot.hdrBadges.isNotEmpty() || snapshot.audioBadges.isNotEmpty()
+    if (!hasBadges && video.isEmpty() && audio.isEmpty()) return
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
@@ -88,7 +92,7 @@ fun PlaybackCodecSplash(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (hasBadges) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (snapshot.hdrBadges.isNotEmpty()) {
                         BadgeStrip(snapshot.hdrBadges, badgeStyle, accent, height = 12)
                     }
@@ -96,17 +100,17 @@ fun PlaybackCodecSplash(
                         BadgeStrip(snapshot.audioBadges, badgeStyle, accent, height = 11)
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = splashTitle(snapshot),
+                if (video.isNotEmpty() || audio.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (video.isNotEmpty()) Text(
+                        text = video,
                         color = Color.White,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = splashSubtitle(snapshot),
+                    if (audio.isNotEmpty()) Text(
+                        text = audio,
                         color = Color.White.copy(alpha = 0.62f),
                         fontSize = 9.5.sp,
                         maxLines = 1,
@@ -155,7 +159,7 @@ private fun BadgeStrip(
 }
 
 /** 第一行：4K · 23.976 fps。 */
-private fun splashTitle(snapshot: PlaybackInfoSnapshot): String {
+internal fun splashTitle(snapshot: PlaybackInfoSnapshot): String {
     val resolution = snapshot.videoRows.firstOrNull { it.label == "分辨率" }?.value
     val fps = snapshot.videoRows.firstOrNull { it.label == "帧率" }?.value
     val shortResolution = when {
@@ -165,13 +169,13 @@ private fun splashTitle(snapshot: PlaybackInfoSnapshot): String {
         resolution.startsWith("1280") -> "720p"
         else -> resolution
     }
-    return listOfNotNull(shortResolution, fps?.substringBefore(" fps")).joinToString(" · ").ifBlank { "播放中" }
+    return listOfNotNull(shortResolution, fps?.substringBefore(" fps")).joinToString(" · ")
 }
 
 /** 第二行：编码 · 声道布局。 */
-private fun splashSubtitle(snapshot: PlaybackInfoSnapshot): String {
+internal fun splashSubtitle(snapshot: PlaybackInfoSnapshot): String {
     val codec = snapshot.audioRows.firstOrNull { it.label == "编码" }?.value
     val channels = snapshot.audioRows.firstOrNull { it.label == "声道" }?.value
     val spatial = snapshot.audioRows.firstOrNull { it.label == "对象" }?.value
-    return listOfNotNull(codec, spatial, channels).joinToString(" · ").ifBlank { "—" }
+    return listOfNotNull(codec, spatial, channels).joinToString(" · ")
 }
