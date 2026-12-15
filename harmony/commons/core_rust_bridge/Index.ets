@@ -286,7 +286,9 @@ export { SubscribeAirSchedule, SubscribeAirSnapshot, SubscribeAirProjection } fr
 
 export {
   NativeWidgetSessionEnvelope,
+  NativeWidgetReadStatus,
   NativeWidgetReadGuard,
+  nativeWidgetSampleTime,
   NATIVE_WIDGET_SNAPSHOT_TTL_MS,
   nativeWidgetScopeForIdentity,
   nativeWidgetSessionEnvelope
