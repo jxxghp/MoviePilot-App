@@ -1621,6 +1621,10 @@
       "value": "Unable to restore the page. Check the connection and reopen. Unconfirmed actions will not be retried automatically."
     },
     {
+      "name": "mp_9e04f2f9",
+      "value": "Text subtitles use the fonts in order, with system fonts as a fallback."
+    },
+    {
       "name": "mp_9e857c75",
       "value": "Recognize & Rules"
     },

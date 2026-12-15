@@ -62,7 +62,7 @@ export function controlledTimers() {
 }
 
 /** 对实际源码做 SDK 转译，不提取或重写生产方法体。 */
-function compile(file) {
+export function compileArkts(file) {
   if (!compiled.has(file)) {
     const result = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
       compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
@@ -108,7 +108,7 @@ export function conversationRuntime({ digestAvailable = true, digestApi = crypto
     if (modules.has(file)) return modules.get(file)
     const exports = {}
     modules.set(file, exports)
-    vm.runInNewContext(compile(file), { exports, Uint8Array, ArrayBuffer, console,
+    vm.runInNewContext(compileArkts(file), { exports, Uint8Array, ArrayBuffer, console,
       canIUse: name => name === 'SystemCapability.Security.CryptoFramework.MessageDigest' && digestAvailable,
       setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
       require(name) {
