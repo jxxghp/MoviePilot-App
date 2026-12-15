@@ -36,6 +36,8 @@ import {
   MpSeasonInfo,
   MpStorageFile,
   MoviePilotRepository,
+  HarmonyBusinessNotifications,
+  HarmonyBusinessNotificationIntent,
   HarmonyPermissionState,
   harmonyPermissionsUnknown,
   harmonyRouteDeniedReason,
@@ -125,6 +127,7 @@ struct Index {
   @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) @Watch('onAgentPolicyChanged') agentFloatingAvailable: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
   @StorageProp('mp_pending_deeplink') @Watch('onPendingDeepLinkChanged') pendingDeepLink: string = '';
+  @StorageProp(HarmonyBusinessNotifications.PENDING_INTENT) @Watch('consumeBusinessNotification') pendingBusinessNotification: string = '';
   @StorageProp('mp_pending_media_uri') @Watch('onPendingMediaUriChanged') pendingMediaUri: string = '';
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageProp('mp_audio_is_playing') audioIsPlaying: boolean = false;
@@ -208,6 +211,19 @@ struct Index {
   private refreshWidgetSnapshotsForCurrentSession(): void {
     const hostCtx = this.getUIContext().getHostContext();
     if (hostCtx) { HarmonyWidgetSyncService.shared().syncAll(hostCtx as common.Context, true).catch(() => {}); }
+  }
+
+  /** 通知服务在根页面提交已恢复或新登录的会话后切换归属。 */
+  private updateBusinessNotificationSession(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (context) { HarmonyBusinessNotifications.shared().sessionDidChange(context); }
+  }
+
+  /** 清除主会话前立即撤销现有业务通知与尚未消费的点击。 */
+  private endBusinessNotificationSession(): void {
+    AppStorage.setOrCreate(HarmonyBusinessNotifications.PENDING_INTENT, '');
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (context) { HarmonyBusinessNotifications.shared().sessionWillEnd(context); }
   }
 
   aboutToAppear(): void {
@@ -338,11 +354,13 @@ struct Index {
         this.userLevel = repo.userLevel;
         this.normalizeNavigationForPermissions();
         this.authStage = 'main';
+        this.updateBusinessNotificationSession();
         this.refreshWidgetSnapshotsForCurrentSession();
         HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
         this.triggerUsageReportIfAdmin();
         this.consumePendingIntents();
       } else {
+        this.updateBusinessNotificationSession();
         this.clearWidgetSnapshotsForCurrentSession();
         if (this.savedServers.length > 0) {
           this.serverUrl = this.savedServers[0].url;
@@ -351,6 +369,7 @@ struct Index {
       }
     } catch (error) {
       if (generation === repoAtStart.authLifecycleGeneration()) {
+        this.updateBusinessNotificationSession();
         this.clearWidgetSnapshotsForCurrentSession();
       }
       if (((error as Error).message || '').includes('存储')) { this.showAuthCleanupFailure(); }
@@ -394,6 +413,7 @@ struct Index {
   }
 
   private consumePendingIntents(): void {
+    this.consumeBusinessNotification();
     // 1. 外部文件关联（want.uri）无需登录会话即可直接本地播放
     const rawMedia = AppStorage.get<string>('mp_pending_media_uri') ?? '';
     if (rawMedia.length > 0) {
@@ -453,6 +473,24 @@ struct Index {
       this.serverSwitchReturnStage = '';
     }
     MoviePilotRepository.shared().fetchGlobalAgentPolicy().finally(() => { this.applyDeepLinkJson(rawDl); });
+  }
+
+  /** 冷启动先等认证恢复，再校验通知所属账号，用现有权限规则打开消息落点。 */
+  private consumeBusinessNotification(): void {
+    if (this.hydratingSession || this.authStage !== 'main') { return; }
+    const raw = AppStorage.get<string>(HarmonyBusinessNotifications.PENDING_INTENT) ?? '';
+    if (raw.length === 0) { return; }
+    AppStorage.setOrCreate(HarmonyBusinessNotifications.PENDING_INTENT, '');
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+      if (!context) { return; }
+      const intent = JSON.parse(raw) as HarmonyBusinessNotificationIntent;
+      const service = HarmonyBusinessNotifications.shared();
+      const route = service.routeForCurrentAccount(context, intent);
+      if (route.length > 0) { this.applyDeepLinkJson(route); }
+    } catch {
+      // Ignore stale or malformed system entries.
+    }
   }
 
   /** 原生深链保留文件实例与路径，并通过代次支持相同入口重复打开。 */
@@ -1055,6 +1093,7 @@ struct Index {
     NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
     this.serverSwitchReturnStage = '';
     this.authStage = 'main';
+    this.updateBusinessNotificationSession();
     this.refreshWidgetSnapshotsForCurrentSession();
     this.normalizeNavigationForPermissions();
     HarmonyAgentPetManager.shared().ensureLoaded(`${serverUrl}|${this.userName}`).catch(() => {});
@@ -1062,6 +1101,7 @@ struct Index {
     this.consumePendingIntents();
     repo.hydrateSession().then(() => {
       this.syncRootSessionFromRepository(result);
+      this.consumeBusinessNotification();
     }).catch(() => {
       this.syncRootSessionFromRepository(result);
     });
@@ -1094,6 +1134,7 @@ struct Index {
     if (sameAuthenticatedServer) {
       this.allowSelfSigned = selfSigned;
       MoviePilotRepository.shared().configureServer(url, selfSigned);
+      this.updateBusinessNotificationSession();
       this.serverSwitchReturnStage = '';
       this.authStage = 'main';
       return;
@@ -1108,6 +1149,7 @@ struct Index {
       if (this.activePlayer && this.activePlayer.isSessionBound !== false) {
         this.activePlayer = null;
       }
+      this.endBusinessNotificationSession();
       MoviePilotRepository.shared().clearSession();
       this.clearWidgetSnapshotsForCurrentSession();
       this.clearPersistedLogin();
@@ -1177,6 +1219,7 @@ struct Index {
       this.activePlayer = null;
     }
     AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true);
+    this.endBusinessNotificationSession();
     MoviePilotRepository.shared().clearSession();
     this.clearWidgetSnapshotsForCurrentSession();
     this.clearPersistedLogin();

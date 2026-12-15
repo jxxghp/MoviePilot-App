@@ -41,6 +41,7 @@
 "不透明度" = "Opacity";
 "不限评分" = "Any rating";
 "专辑封面" = "Album artwork";
+"业务通知" = "Business Notifications";
 "两次输入的密码不一致。" = "The passwords do not match.";
 "个" = "configured";
 "主导航" = "Main navigation";
@@ -118,6 +119,7 @@
 "匹配此字段的全部值" = "Match every value in this field";
 "历史" = "History";
 "原生通知需要系统授权" = "Native notifications require permission";
+"去授权" = "Allow";
 "发现" = "Discover";
 "发现新版 v%@" = "Version %@ is available";
 "发送测试通知" = "Send test notification";
@@ -204,6 +206,7 @@
 "尚无数据" = "No data yet";
 "尚未启用" = "Not enabled";
 "尚未添加通行密钥" = "No passkeys yet";
+"尚未连接" = "Disconnected";
 "尝试修改搜索关键词或下拉刷新。" = "Try another search or pull to refresh.";
 "局域网 NAS 自签证书无法通过系统校验时开启" = "Enable if your local NAS uses a self-signed certificate";
 "局域网 NAS 自签证书的兼容选项" = "Compatibility option for a local NAS with a self-signed certificate";
@@ -213,6 +216,7 @@
 "工作流" = "Workflows";
 "已保存的服务" = "Saved servers";
 "已保留不在选项中的当前值。" = "Unlisted current values are kept.";
+"已允许" = "Allowed";
 "已切换至 %@" = "Switched to %@";
 "已向系统申请推送令牌，稍后刷新查看绑定状态。" = "Push registration requested. Refresh shortly to check pairing status.";
 "已启用，只读显示当前账号允许的内容。" = "Enabled. Only content allowed for the current account is displayed.";
@@ -224,6 +228,7 @@
 "已安装管理与插件商店" = "Installed Plugins & Store";
 "已授" = "Authorized";
 "已提交 %d/%d 个设备，请检查系统通知。" = "Submitted to %d/%d devices. Check system notifications.";
+"已提交测试通知，请查看系统通知栏" = "Test notification submitted. Check the notification center.";
 "已显示全部内容" = "All content displayed";
 "已清理" = "Cleared";
 "已清理 Vue 插件本地缓存" = "Cleared local Vue plugin cache";
@@ -232,6 +237,7 @@
 "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转" = "Stream directly from bound Emby / Jellyfin / Plex servers when reachable, falling back to MoviePilot proxy automatically";
 "已获取同源网关凭据，不影响 MoviePilot 账号令牌" = "Gateway access granted. Your MoviePilot session token is unchanged.";
 "已认证" = "Verified";
+"已连接" = "Connected";
 "已选中" = "Selected";
 "已选择" = "Selected";
 "常用入口" = "Quick access";
@@ -271,6 +277,7 @@
 "当前签名使用主屏幕通知" = "This signature uses Home Screen notifications";
 "当前系统无法完成注册，请检查系统版本、签名和域名关联。" = "Registration is unavailable. Check the OS version, app signing and domain association.";
 "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。" = "The network is unavailable. For local servers, check MoviePilot's Local Network permission in Settings.";
+"当前设备不支持业务推送" = "Business push is unavailable on this device";
 "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。" = "This device OS does not support native passkeys (requires HarmonyOS 6.0 or later).";
 "当前账号" = "Current Account";
 "当前账号已绑定 %d 个通知设备。" = "%d notification devices are paired with this account.";
@@ -331,6 +338,7 @@
 "播放进度" = "Playback progress";
 "播放速度" = "Playback speed";
 "操作" = "Actions";
+"操作失败，请重试" = "Could not complete the action. Try again.";
 "操作失败，请重试。" = "The action failed. Try again.";
 "操作菜单" = "Actions menu";
 "支持 HTTP 和 HTTPS。登录信息按服务分别保存。" = "HTTP and HTTPS are supported. Sign-in information is saved separately for each server.";
@@ -424,6 +432,7 @@
 "服务返回了重定向，请检查完整服务地址。" = "The service returned a redirect. Check the full service address.";
 "未匹配到弹幕" = "No danmaku matched";
 "未命名分享" = "Untitled share";
+"未开启" = "Off";
 "未知艺人" = "Unknown artist";
 "未能完成通行密钥验证，请重新尝试。" = "Unable to verify the passkey. Try again.";
 "未能更新已保存的服务，请重试。" = "Unable to update saved servers. Try again.";
@@ -624,7 +633,9 @@
 "请在 App 中重新启用" = "Enable again in the App";
 "请在 MoviePilot「设定 → 通知」中添加、启用并保存 AppPush 渠道；若已启用，请更新后端后重试。" = "Add, enable and save an AppPush channel in MoviePilot Settings → Notifications. If already enabled, update the backend and retry.";
 "请在对应服务登录后，重新启用小组件资料。" = "Sign in to the corresponding server, then enable the widget profile again.";
+"请在系统设置中允许 MoviePilot 发送通知" = "Allow notifications for MoviePilot in system settings.";
 "请更新 MoviePilot 并刷新小组件" = "Update MoviePilot and refresh the widget";
+"请更新 MoviePilot 服务并启用 AppPush 渠道" = "Update MoviePilot and enable its AppPush channel.";
 "请更新兼容前端后，在通知中心查看这条消息。" = "Update to a compatible frontend, then view this message in the notification center.";
 "请更新实例的前端资源后，再使用 App 通行密钥登录。" = "Update the instance's frontend before signing in with a passkey in the App.";
 "请检查标记的配置项。" = "Check the highlighted settings.";
@@ -692,6 +703,7 @@
 "选择站点" = "Select sites";
 "选择音轨" = "Select audio track";
 "通知" = "Notifications";
+"通知与个性化" = "Notifications and Personalization";
 "通知与智能" = "Notifications & AI";
 "通知中心" = "Notification center";
 "通知令牌尚未绑定，请检查后台渠道并重新开启。" = "The notification token is not paired yet. Check the server channel and enable again.";
@@ -700,6 +712,7 @@
 "通知服务中心已更新，请重新生成绑定码。" = "Notification server updated. Generate a new pairing code.";
 "通知服务响应无效。" = "Invalid notification server response.";
 "通知服务未返回账号身份，请更新 MoviePilot 后端后重试。" = "The notification server returned no account identity. Update the MoviePilot backend and retry.";
+"通知权限" = "Notification Permission";
 "通行密钥" = "Passkeys";
 "通行密钥已添加。" = "Passkey added.";
 "通行密钥验证已过期，请重新尝试。" = "Passkey verification expired. Try again.";
@@ -714,6 +727,7 @@
 "重新绑定" = "Rebind";
 "重新订阅" = "Resubscribe";
 "重新进行 Cloudflare Access 认证" = "Reauthenticate with Cloudflare Access";
+"重新连接" = "Reconnect";
 "重试" = "Retry";
 "重试连接" = "Retry Connection";
 "鉴权方式" = "Authentication Mode";
@@ -724,6 +738,7 @@
 "队列监控与限速控制" = "Queue & speed controls";
 "隐藏 API Key" = "Hide API Key";
 "隐藏密码" = "Hide password";
+"需在服务端启用 AppPush 渠道。" = "Enable the AppPush channel on your server.";
 "非直流播放" = "Proxied Stream";
 "音乐" = "Music";
 "音乐中心" = "Music";
@@ -743,6 +758,8 @@
 "预设选项" = "Presets";
 "首次设置" = "First-time Setup";
 "验证并绑定" = "Verify & Bind";
+"鸿蒙通知服务暂不可用" = "HarmonyOS push is currently unavailable.";
+"鸿蒙通知绑定记录损坏" = "The HarmonyOS notification binding record is damaged.";
 "默认使用 https://movie-pilot.org。更换服务中心时，实例的 AppPush 渠道也须使用相同地址。" = "The default is https://movie-pilot.org. When changing servers, use the same address in the instance's AppPush channel.";
 "默认使用本地预热运行时，原生背景融合、秒开且无需前端端口；若个别插件不兼容可开启此项回退完整网页前端。" = "Uses the pre-warmed local runtime by default for native visual fusion, instant opening, and API-only servers. Enable this to fall back to the legacy full web frontend.";
 "默认图标" = "Default icon";

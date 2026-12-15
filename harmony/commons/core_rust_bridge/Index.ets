@@ -42,6 +42,12 @@ export {
 } from './src/main/ets/api/HarmonyPlaybackRouteResolver';
 
 export {
+  HarmonyBusinessNotifications,
+  HarmonyBusinessNotificationIntent,
+  HarmonyBusinessNotificationStatus
+} from './src/main/ets/api/HarmonyBusinessNotifications';
+
+export {
   NativeRcpTransport,
   NativeHttpResponse,
   SseEventChunk,

@@ -211,6 +211,11 @@
       "zh-Hant": "專輯封面",
       "en": "Album artwork"
     },
+    "业务通知": {
+      "zh-Hans": "业务通知",
+      "zh-Hant": "業務通知",
+      "en": "Business Notifications"
+    },
     "两次输入的密码不一致。": {
       "zh-Hans": "两次输入的密码不一致。",
       "zh-Hant": "兩次輸入的密碼不一致。",
@@ -595,6 +600,11 @@
       "zh-Hans": "原生通知需要系统授权",
       "zh-Hant": "原生通知需要系統授權",
       "en": "Native notifications require permission"
+    },
+    "去授权": {
+      "zh-Hans": "去授权",
+      "zh-Hant": "前往授權",
+      "en": "Allow"
     },
     "发现": {
       "zh-Hans": "发现",
@@ -1026,6 +1036,11 @@
       "zh-Hant": "尚未加入通行密鑰",
       "en": "No passkeys yet"
     },
+    "尚未连接": {
+      "zh-Hans": "尚未连接",
+      "zh-Hant": "尚未連線",
+      "en": "Disconnected"
+    },
     "尝试修改搜索关键词或下拉刷新。": {
       "zh-Hans": "尝试修改搜索关键词或下拉刷新。",
       "zh-Hant": "請更改搜尋關鍵字或下拉重新整理。",
@@ -1070,6 +1085,11 @@
       "zh-Hans": "已保留不在选项中的当前值。",
       "zh-Hant": "已保留不在選項中的目前值。",
       "en": "Unlisted current values are kept."
+    },
+    "已允许": {
+      "zh-Hans": "已允许",
+      "zh-Hant": "已允許",
+      "en": "Allowed"
     },
     "已切换至 %@": {
       "zh-Hans": "已切换至 %@",
@@ -1126,6 +1146,11 @@
       "zh-Hant": "已提交 %d/%d 個設備，請檢查系統通知。",
       "en": "Submitted to %d/%d devices. Check system notifications."
     },
+    "已提交测试通知，请查看系统通知栏": {
+      "zh-Hans": "已提交测试通知，请查看系统通知栏",
+      "zh-Hant": "已提交測試通知，請查看系統通知欄",
+      "en": "Test notification submitted. Check the notification center."
+    },
     "已显示全部内容": {
       "zh-Hans": "已显示全部内容",
       "zh-Hant": "已顯示全部內容",
@@ -1165,6 +1190,11 @@
       "zh-Hans": "已认证",
       "zh-Hant": "已認證",
       "en": "Verified"
+    },
+    "已连接": {
+      "zh-Hans": "已连接",
+      "zh-Hant": "已連線",
+      "en": "Connected"
     },
     "已选中": {
       "zh-Hans": "已选中",
@@ -1360,6 +1390,11 @@
       "zh-Hans": "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。",
       "zh-Hant": "當前網路不可用。若連接局域網服務，請檢查系統設置中 MoviePilot 的本地網路權限。",
       "en": "The network is unavailable. For local servers, check MoviePilot's Local Network permission in Settings."
+    },
+    "当前设备不支持业务推送": {
+      "zh-Hans": "当前设备不支持业务推送",
+      "zh-Hant": "目前的裝置不支援業務推播",
+      "en": "Business push is unavailable on this device"
     },
     "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。": {
       "zh-Hans": "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。",
@@ -1660,6 +1695,11 @@
       "zh-Hans": "操作",
       "zh-Hant": "操作",
       "en": "Actions"
+    },
+    "操作失败，请重试": {
+      "zh-Hans": "操作失败，请重试",
+      "zh-Hant": "操作失敗，請重試",
+      "en": "Could not complete the action. Try again."
     },
     "操作失败，请重试。": {
       "zh-Hans": "操作失败，请重试。",
@@ -2125,6 +2165,11 @@
       "zh-Hans": "未命名分享",
       "zh-Hant": "未命名分享",
       "en": "Untitled share"
+    },
+    "未开启": {
+      "zh-Hans": "未开启",
+      "zh-Hant": "未開啟",
+      "en": "Off"
     },
     "未知艺人": {
       "zh-Hans": "未知艺人",
@@ -3126,10 +3171,20 @@
       "zh-Hant": "請在對應服務登錄後，重新啓用小組件資料。",
       "en": "Sign in to the corresponding server, then enable the widget profile again."
     },
+    "请在系统设置中允许 MoviePilot 发送通知": {
+      "zh-Hans": "请在系统设置中允许 MoviePilot 发送通知",
+      "zh-Hant": "請在系統設定中允許 MoviePilot 發送通知",
+      "en": "Allow notifications for MoviePilot in system settings."
+    },
     "请更新 MoviePilot 并刷新小组件": {
       "zh-Hans": "请更新 MoviePilot 并刷新小组件",
       "zh-Hant": "請更新 MoviePilot 並刷新小組件",
       "en": "Update MoviePilot and refresh the widget"
+    },
+    "请更新 MoviePilot 服务并启用 AppPush 渠道": {
+      "zh-Hans": "请更新 MoviePilot 服务并启用 AppPush 渠道",
+      "zh-Hant": "請更新 MoviePilot 服務並啟用 AppPush 頻道",
+      "en": "Update MoviePilot and enable its AppPush channel."
     },
     "请更新兼容前端后，在通知中心查看这条消息。": {
       "zh-Hans": "请更新兼容前端后，在通知中心查看这条消息。",
@@ -3466,6 +3521,11 @@
       "zh-Hant": "通知",
       "en": "Notifications"
     },
+    "通知与个性化": {
+      "zh-Hans": "通知与个性化",
+      "zh-Hant": "通知與個人化",
+      "en": "Notifications and Personalization"
+    },
     "通知与智能": {
       "zh-Hans": "通知与智能",
       "zh-Hant": "通知與智慧",
@@ -3505,6 +3565,11 @@
       "zh-Hans": "通知服务未返回账号身份，请更新 MoviePilot 后端后重试。",
       "zh-Hant": "通知服務未返回帳號身份，請更新 MoviePilot 後端後重試。",
       "en": "The notification server returned no account identity. Update the MoviePilot backend and retry."
+    },
+    "通知权限": {
+      "zh-Hans": "通知权限",
+      "zh-Hant": "通知權限",
+      "en": "Notification Permission"
     },
     "通行密钥": {
       "zh-Hans": "通行密钥",
@@ -3576,6 +3641,11 @@
       "zh-Hant": "重新進行 Cloudflare Access 驗證",
       "en": "Reauthenticate with Cloudflare Access"
     },
+    "重新连接": {
+      "zh-Hans": "重新连接",
+      "zh-Hant": "重新連線",
+      "en": "Reconnect"
+    },
     "重试": {
       "zh-Hans": "重试",
       "zh-Hant": "重試",
@@ -3625,6 +3695,11 @@
       "zh-Hans": "隐藏密码",
       "zh-Hant": "隱藏密碼",
       "en": "Hide password"
+    },
+    "需在服务端启用 AppPush 渠道。": {
+      "zh-Hans": "需在服务端启用 AppPush 渠道。",
+      "zh-Hant": "需在伺服器端啟用 AppPush 頻道。",
+      "en": "Enable the AppPush channel on your server."
     },
     "非直流播放": {
       "zh-Hans": "非直流播放",
@@ -3720,6 +3795,16 @@
       "zh-Hans": "验证并绑定",
       "zh-Hant": "驗證並綁定",
       "en": "Verify & Bind"
+    },
+    "鸿蒙通知服务暂不可用": {
+      "zh-Hans": "鸿蒙通知服务暂不可用",
+      "zh-Hant": "鴻蒙通知服務暫時無法使用",
+      "en": "HarmonyOS push is currently unavailable."
+    },
+    "鸿蒙通知绑定记录损坏": {
+      "zh-Hans": "鸿蒙通知绑定记录损坏",
+      "zh-Hant": "鴻蒙通知綁定記錄已損毀",
+      "en": "The HarmonyOS notification binding record is damaged."
     },
     "默认使用 https://movie-pilot.org。更换服务中心时，实例的 AppPush 渠道也须使用相同地址。": {
       "zh-Hans": "默认使用 https://movie-pilot.org。更换服务中心时，实例的 AppPush 渠道也须使用相同地址。",
