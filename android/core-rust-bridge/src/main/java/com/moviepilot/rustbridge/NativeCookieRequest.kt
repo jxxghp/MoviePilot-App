@@ -22,6 +22,10 @@ class NativeCookieRequest internal constructor(
         return NativeCookieRequest(session, normalized, token, cloudflareToken)
     }
 
+    /** 资源端点沿用原 Cookie 归属，仅去掉网络层自动补回的主令牌。 */
+    internal fun withoutBearer(): NativeCookieRequest =
+        NativeCookieRequest(session, serverUrl, null, cloudflareToken)
+
     /** 续签网关令牌只补充原快照，Provider 等待期间发生重登也不得重新捕获 Cookie 代次。 */
     internal fun withCloudflareToken(value: String?): NativeCookieRequest =
         NativeCookieRequest(session, serverUrl, token, value?.trim()?.takeIf(String::isNotEmpty))

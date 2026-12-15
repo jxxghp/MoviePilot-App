@@ -31,7 +31,10 @@ export const cryptoFramework = {
   createMd(algorithm) {
     assert.equal(algorithm, 'SHA256')
     const hash = createHash('sha256')
-    return { updateSync: ({ data }) => hash.update(data), digestSync: () => ({ data: hash.digest() }) }
+    const update = ({ data }) => hash.update(data)
+    const digest = () => ({ data: hash.digest() })
+    return { updateSync: update, digestSync: digest,
+      update: async input => { update(input) }, digest: async () => digest() }
   },
 }
 

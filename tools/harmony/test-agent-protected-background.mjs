@@ -25,7 +25,7 @@ const methods = pageSource.indexOf('  private currentQuickSkills()', begin)
 const end = pageSource.indexOf('  @Builder\n  historySheetBuilder()', methods)
 assert.ok(begin >= 0 && methods > begin && end > methods)
 const fields = pageSource.slice(begin, methods).replace('export struct HarmonyAgentChatPage', 'export class Page')
-  .replace(/@Storage(?:Link|Prop)\([^\n]*?\)\s*/g, '').replace(/@(?:State|Prop)\s*/g, '')
+  .replace(/@Storage(?:Link|Prop)\([^\n]*?\)\s*/g, '').replace(/@Watch\([^)]*\)\s*/g, '').replace(/@(?:State|Prop)\s*/g, '')
 
 /** 只转译完整生产方法；页面仅去除 ArkUI 装饰器及声明式 Builder。 */
 function compile(source, filename) {
@@ -88,7 +88,7 @@ function pageRuntime(controller) {
     fetchAgentSessions: async () => [], fetchAgentCommands: async () => [],
     uploadAgentAttachment: async (...args) => { state.uploads.push(args); return { ...uploaded } } }
   const exports = {}
-  vm.runInNewContext(pageCode, { exports, Uint8Array, ArrayBuffer, Scroller: class {},
+  vm.runInNewContext(pageCode, { exports, Uint8Array, ArrayBuffer, AgentReplyAudio: class { stop() {} }, Scroller: class {},
     MoviePilotRepository: { shared: () => repository }, AGENT_ATTACHMENT_MAX_BYTES: 32 * 1024 * 1024,
     fileIo: { OpenMode: { READ_ONLY: 1 }, openSync: () => ({ fd: 10 }), statSync: () => ({ size: 3 }),
       readSync(_fd, buffer, options) { new Uint8Array(buffer).set([1, 2, 3]); return options.length },

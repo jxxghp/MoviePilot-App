@@ -1,5 +1,6 @@
 /** 执行真实 Repository 与 Transport 方法，只替换系统 HTTP、认证持久层及 Controller 构造边界。 */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
@@ -37,6 +38,45 @@ async function legacyCapability(h) {
   await flush()
   assert.equal(probe.destroys, 1)
 }
+
+test('附件使用本实例资源 Cookie，过期时续签并核对实际大小与摘要', async () => {
+  const h = runtime()
+  const bytes = new Uint8Array([1, 2, 3])
+  const attachment = { url: 'message/agent/file/attachment', sha256: createHash('sha256').update(bytes).digest('hex'),
+    ref: '', downloadUrl: '', sizeBytes: bytes.byteLength }
+  const pending = h.repo.fetchAgentAttachmentBytes(attachment)
+  const first = h.clients.at(-1)
+  assert.equal(first.url, h.base + '/api/v1/message/agent/file/attachment')
+  assert.equal(first.options.header.Authorization, undefined)
+  first.resolve(401)
+  await flush()
+  const renewal = h.clients.at(-1)
+  assert.equal(renewal.url, h.base + '/api/v1/media/source')
+  assert.equal(renewal.options.header.Authorization, 'Bearer ' + h.token)
+  respond(h, [], { headers: { 'Set-Cookie': 'MoviePilot=synthetic-resource; Path=/; HttpOnly' } })
+  await flush()
+  const retry = h.clients.at(-1)
+  assert.notEqual(retry, renewal)
+  assert.equal(retry.options.header.Cookie, 'MoviePilot=synthetic-resource')
+  assert.equal(retry.options.header.Authorization, undefined)
+  retry.emit('dataReceive', bytes.buffer)
+  retry.resolve(200)
+  assert.deepEqual([...new Uint8Array(await pending)], [1, 2, 3])
+
+  const wrongHash = h.repo.fetchAgentAttachmentBytes({ ...attachment, sha256: '0'.repeat(64) }, null)
+  const corrupted = h.clients.at(-1)
+  corrupted.emit('dataReceive', bytes.buffer)
+  corrupted.resolve(200)
+  assert.equal(await wrongHash, null)
+  const wrongSize = h.repo.fetchAgentAttachmentBytes(attachment, 4)
+  const truncated = h.clients.at(-1)
+  truncated.emit('dataReceive', bytes.buffer)
+  truncated.resolve(200)
+  assert.equal(await wrongSize, null)
+  const requestCount = h.clients.length
+  assert.equal(await h.repo.fetchAgentAttachmentBytes({ ...attachment, url: 'https://other.invalid/file' }), null)
+  assert.equal(h.clients.length, requestCount)
+})
 
 /** 通过正式历史 HTTP 和两条实际 POST 流建立历史、当前与并行三种消息归属。 */
 async function activeConversation() {

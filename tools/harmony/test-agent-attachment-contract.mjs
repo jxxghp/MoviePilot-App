@@ -26,5 +26,5 @@ test('Harmony AI attachment references resolve through the protected API path', 
   assert.match(repository, /clean\.startsWith\('message\/agent\/file\/'\)/);
   assert.match(repository, /\$\{this\.baseUrl\}\/api\/v1\/\$\{clean\}/);
   assert.match(repository, /fetchAgentAttachmentBytes/);
-  assert.match(repository, /data\.byteLength !== attachment\.sizeBytes/);
+  assert.match(repository, /data\.byteLength !== declaredSize/);
 });

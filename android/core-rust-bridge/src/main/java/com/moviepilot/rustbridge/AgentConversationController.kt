@@ -46,6 +46,7 @@ data class AgentConversationPresentation(
     val backgroundStatusPending: Boolean = false,
     val unconfirmedStart: String? = null, val pendingSessions: List<String> = emptyList(),
     val pendingReceipts: Boolean = false,
+    val historyRetryAvailable: Boolean = false,
 )
 
 /** 请求只记录归属与网络任务，不保存第二份可写消息投影。 */
@@ -104,6 +105,7 @@ class AgentConversationController(
     private val preparation = Mutex()
     private var newConversation = !restoringSavedSession
     private var receiptRetries = 0
+    private var historyRetryAvailable = false
     private var historyJob: Job? = null
     private var processingJob: Job? = null
     private var processingQueryInFlight = false
@@ -111,6 +113,7 @@ class AgentConversationController(
     private var processingCheckEpoch = 0L
     private var processingRecoveryNeeded = false
     private var backgroundStatusPending = false
+    private val processingRetryNotice = "后台状态暂未确认，稍后将重试。"
     private var notice = ""
     private var noticeIsError = false
     private var originalChatId: JsonElement? = null
@@ -212,6 +215,7 @@ class AgentConversationController(
             cancelProcessingCheck()
             processingRecoveryNeeded = false
             backgroundStatusPending = false
+            historyRetryAvailable = false
             cancelLocal(keepChoices = false)
             historyJob?.cancel(); historyJob = null; loading = false
             adapter.resumePending(emptyList())
@@ -255,6 +259,7 @@ class AgentConversationController(
             catch (failure: Exception) {
                 if (accepts(expectedConversation) && read.sequence == latestHistorySequence) {
                     unconfirmedStart = adapter.pendingRows().firstOrNull()?.uiId
+                    historyRetryAvailable = true
                     setNotice(historyError(failure), true)
                 }
             } finally {
@@ -656,6 +661,7 @@ class AgentConversationController(
         draft = ""
         historyBehind = false
         processingRecoveryNeeded = false; backgroundStatusPending = false
+        historyRetryAvailable = false
         receiptRetries = 0
         conversation++
         sessionEstablished = false
@@ -737,7 +743,7 @@ class AgentConversationController(
             loading, notice, noticeIsError, choices.keys.toSet(), presentationEpoch, attached, disposed,
             conversation, sessionEstablished, backgroundStatusPending, unconfirmedStart,
             (parked.keys + adapter.otherPendingSessions() + interrupted.keys.map { it.first }.filter { it != sessionId }).toList(),
-            adapter.hasPendingTurns)
+            adapter.hasPendingTurns, historyRetryAvailable)
         scheduleProcessingRecovery()
     }
 
@@ -767,6 +773,10 @@ class AgentConversationController(
                 else -> setNotice("会话记录身份不匹配，请重新选择会话。", true)
             }
         } else if (result.kind != "ignored") {
+            // 已提交的运行中快照打断连续失败。空闲但未提交的回执仍沿用原来的次数上限。
+            if (history.isProcessing || !adapter.hasPendingTurns) receiptRetries = 0
+            historyRetryAvailable = false
+            if (notice == processingRetryNotice) clearNotice()
             val committed = history.historyMetadata?.turnReceipts.orEmpty().filterIsInstance<AgentHistoryTurnReceipt.Committed>()
             interrupted.entries.removeAll { (key, delivery) ->
                 key.first == sessionId && (serverOnly || committed.any { it.clientTurnId == delivery.turnId })
@@ -802,6 +812,7 @@ class AgentConversationController(
 
     /** 无法继续证明保存状态时结束自动读取，保留用户手动重读和明确放弃入口。 */
     private fun stopReceiptChecks(message: String) {
+        historyRetryAvailable = true
         processingRecoveryNeeded = false
         backgroundStatusPending = false
         adapter.isProcessing = false
@@ -850,12 +861,16 @@ class AgentConversationController(
                         restoreHistory(history, read, automatic = true)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (failure: Exception) {
-                        if (epoch != processingCheckEpoch || !accepts(expectedConversation)) return@launch
-                        if (historyVersion2 == true && (failure is AgentConversationHttpFailure || ++receiptRetries >= 4)) {
+                        if (epoch != processingCheckEpoch || !accepts(expectedConversation) ||
+                            expectedSession != sessionId || read.sequence != latestHistorySequence ||
+                            expectedContent != contentRevision || !canCheckProcessing()) return@launch
+                        val status = (failure as? AgentConversationHttpFailure)?.status
+                        val permanent = status != null && status in 400..499 && status != 408 && status != 429
+                        if (permanent || ++receiptRetries >= 4) {
                             stopReceiptChecks(historyError(failure))
                         } else {
                             backgroundStatusPending = true
-                            if (notice.isEmpty()) setNotice("后台状态暂未确认，稍后将重试。", true)
+                            if (notice.isEmpty()) setNotice(processingRetryNotice, true)
                         }
                     }
                     if (epoch != processingCheckEpoch || !accepts(expectedConversation)) return@launch

@@ -1,3 +1,13 @@
+/** 会话读取只向控制器传递不可重试的状态，不传递响应正文。 */
+export class AgentHistoryRejected extends Error {
+  /** 网络超时和限流使用有界轮询，其他客户端错误等待用户明确重读。 */
+  static check(status: number): void {
+    if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      throw new AgentHistoryRejected('会话已发生变化或不可访问');
+    }
+  }
+}
+
 /** 单条输入的公开回执，只有 committed 可以确认本地展示已落库。 */
 export interface AgentHistoryReceipt {
   clientID: string;

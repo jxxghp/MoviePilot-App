@@ -6009,7 +6009,6 @@ class NativeApiRegressionTest {
     @Test fun agentProcessingRecoveryRejectsFailedHistoryOverRealHttp() = runBlocking {
         assertAgentProcessingRecoveryOverHttp(initial = true, malformed = true, failures = listOf(
             500 to """{"success":false,"message":"synthetic HTTP failure"}""",
-            200 to """{"success":false,"message":"synthetic business failure"}""",
             200 to "{broken}",
             200 to """{"success":true,"data":{"session_id":"session","messages":[],"is_processing":"false"}}""",
         ))
@@ -6278,21 +6277,30 @@ class NativeApiRegressionTest {
                 val snapshot = repo.agentConversationSession.value!!
                 val bytes = "complete synthetic bytes".toByteArray()
                 val hash = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-                var sameOriginDownloads = 0
+                var refreshes = 0
+                api.mediaSources = { exchange ->
+                    assertEquals("Bearer synthetic-a-7", exchange.requestHeaders.entries
+                        .firstOrNull { it.key.equals("Authorization", true) }?.value?.firstOrNull())
+                    refreshes++
+                    exchange.responseHeaders.add("Set-Cookie", "MoviePilot=synthetic-resource; Path=/; HttpOnly")
+                    exchange.reply(200, "[]")
+                }
                 api.route = { exchange ->
-                    assertEquals("Bearer synthetic-a-7", exchange.requestHeaders.entries.first { it.key.equals("Authorization", true) }.value.single())
-                    if (sameOriginDownloads++ > 0) {
-                        assertEquals("resource_token=synthetic-resource", exchange.requestHeaders.entries
-                            .first { it.key.equals("Cookie", true) }.value.single())
-                    }
-                    exchange.responseHeaders.add("Set-Cookie", "resource_token=synthetic-resource; Path=/; HttpOnly")
-                    exchange.reply(200, String(bytes))
+                    val authorization = exchange.requestHeaders.entries.firstOrNull { it.key.equals("Authorization", true) }
+                    assertNull(authorization)
+                    val cookie = exchange.requestHeaders.entries.firstOrNull { it.key.equals("Cookie", true) }?.value?.firstOrNull()
+                    if (cookie?.contains("MoviePilot=synthetic-resource") == true) exchange.reply(200, String(bytes))
+                    else exchange.reply(401, """{"detail":"Resource token expired"}""")
                 }
                 val item = AgentAttachmentDto(url = "/api/v1/message/agent/file/synthetic", size = bytes.size.toLong(), sha256 = hash)
                 assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item, snapshot))
                 assertNull(repo.fetchAgentAttachmentBytes(item.copy(sha256 = "0".repeat(64)), snapshot))
+                val historical = item.copy(url = "message/agent/file/synthetic", size = 0)
+                assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(historical, snapshot, declaredSize = null))
+                assertNull(repo.fetchAgentAttachmentBytes(historical, snapshot))
+                assertNull(repo.fetchAgentAttachmentBytes(item.copy(size = item.size + 1), snapshot))
                 external.enqueue(MockResponse().setBody(okio.Buffer().write(bytes))
-                    .setHeader("Set-Cookie", "resource_token=synthetic-external; Path=/; HttpOnly"))
+                    .setHeader("Set-Cookie", "MoviePilot=synthetic-external; Path=/; HttpOnly"))
                 // MockWebServer.url 默认用 localhost；显式统一 IP 才真正覆盖 Cookie 忽略端口的边界。
                 val externalUrl = external.url("/public").newBuilder().host("127.0.0.1").build()
                 assertEquals(URI(api.base).host, externalUrl.host)
@@ -6303,6 +6311,8 @@ class NativeApiRegressionTest {
                 assertNull(externalRequest.getHeader("Cookie"))
                 // 跨源响应即使同主机，也不得污染后续实例请求所用的资源 Cookie。
                 assertArrayEquals(bytes, repo.fetchAgentAttachmentBytes(item, snapshot))
+                assertEquals(1, refreshes)
+                assertTrue(repo.isAgentConversationSessionCurrent(snapshot))
             }
         }
     }

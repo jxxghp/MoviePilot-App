@@ -87,6 +87,63 @@ class AgentConversationControllerTest {
         assertEquals("已完成", controller.messages.single().content)
     }
 
+    /** 重新打开慢任务，间歇失败被有效快照分隔，最后应只显示更新后的正文并恢复发送。 */
+    @Test fun reopenedTaskRecoversAcrossTransientFailures() = scenario {
+        service.modern = true
+        controller.newSession("away")
+        controller.openSession("s")
+        val running = detail("s", "1", rows = listOf(AgentConversationMessage("r", content = "部分")))
+            .copy(isProcessing = true)
+        history(0).reply.complete(running)
+        repeat(4) { index ->
+            history(2 * index + 1).reply.completeExceptionally(AgentConversationHttpFailure(503))
+            until { controller.state.value.noticeIsError }
+            assertTrue(controller.state.value.busy)
+            assertEquals("部分", controller.messages.single().content)
+            nextProcessingCheck()
+            history(2 * index + 2).reply.complete(running)
+            nextProcessingCheck()
+            assertTrue(controller.state.value.notice.isEmpty())
+            assertTrue(controller.state.value.busy)
+        }
+        history(9).reply.complete(detail("s", "2", rows = listOf(AgentConversationMessage("r", content = "完整回复"))))
+        until { !controller.state.value.busy }
+        assertEquals("完整回复", controller.messages.single().content)
+        assertFalse(controller.state.value.backgroundStatusPending)
+        assertTrue(service.streams.isEmpty())
+        assertTrue(controller.send(payload("下一轮")))
+        assertEquals(JsonPrimitive("s"), stream(0).payload["session_id"])
+    }
+
+    /** 持续故障有界停止，确认会话不存在立即结束。两种情况均保留上次可见的记录。 */
+    @Test fun reopenedTaskStopsAfterConsecutiveErrorsOrDeletion() {
+        for ((status, attempts) in listOf(503 to 4, 408 to 4, 429 to 4, 404 to 1, 409 to 1)) scenario {
+            service.modern = true
+            controller.openSession("s")
+            history(0).reply.complete(detail("s", "1", rows = listOf(AgentConversationMessage("r", content = "部分")))
+                .copy(isProcessing = true))
+            repeat(attempts) { index ->
+                history(index + 1).reply.completeExceptionally(AgentConversationHttpFailure(status))
+                if (index + 1 < attempts) nextProcessingCheck()
+            }
+            until { !controller.state.value.busy }
+            assertEquals("部分", controller.messages.single().content)
+            assertTrue(controller.state.value.noticeIsError)
+            assertFalse(controller.state.value.backgroundStatusPending)
+            assertEquals(attempts + 1, service.histories.size)
+            assertTrue(controller.state.value.historyRetryAvailable)
+            controller.showServerHistory()
+            assertEquals(attempts + 1, service.histories.size)
+            controller.openSession("s")
+            history(attempts + 1).reply.complete(detail("s", "2", rows = listOf(AgentConversationMessage("r", content = "已恢复"))))
+            until { !controller.state.value.loading }
+            assertEquals("已恢复", controller.messages.single().content)
+            assertFalse(controller.state.value.historyRetryAvailable)
+            assertFalse(controller.state.value.noticeIsError)
+            assertTrue(service.streams.isEmpty())
+        }
+    }
+
     /** 旧停止不能成为新 A 代次的权威；其完成挡住旧 GET，只有新 GET false 才解除未知。 */
     @Test fun processingRecoveryStopReceiptGuardsHistoryStartedAfterReturn() {
         for (outcome in listOf("true", "false", "failure")) for (oldProcessing in listOf(true, false)) scenario {

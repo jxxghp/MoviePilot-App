@@ -27,7 +27,7 @@ const methods = source.indexOf('  private currentQuickSkills()', begin)
 const end = source.indexOf('  @Builder\n  historySheetBuilder()', methods)
 assert.ok(begin >= 0 && methods > begin && end > methods)
 const fields = source.slice(begin, methods).replace('export struct HarmonyAgentChatPage', 'export class Page')
-  .replace(/@Storage(?:Link|Prop)\([^\n]*?\)\s*/g, '').replace(/@(?:State|Prop)\s*/g, '')
+  .replace(/@Storage(?:Link|Prop)\([^\n]*?\)\s*/g, '').replace(/@Watch\([^)]*\)\s*/g, '').replace(/@(?:State|Prop)\s*/g, '')
 const output = ts.transpileModule(`${selection}\n${row}\n${fields}${source.slice(methods, end)}\n}\nexports.Row = ObservableAgentMessage;\nexports.isAgentButtonSelected = isAgentButtonSelected;\nexports.agentRenderKey = agentRenderKey;\nexports.agentSegmentRenderKey = agentSegmentRenderKey;`, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
 })
@@ -95,7 +95,7 @@ function harness(t, catalogs = {}) {
     deleteAgentSession: async id => { state.deleted.push(id); return true },
   }
   const fileIo = {
-    OpenMode: { READ_ONLY: 1, READ_WRITE: 2, CREATE: 4 },
+    OpenMode: { READ_ONLY: 1, READ_WRITE: 2, CREATE: 4, TRUNC: 8 },
     openSync: () => ({ fd: state.nextFD++ }),
     statSync: () => ({ size: state.fileSize ?? state.bytes.length }),
     readSync(_fd, buffer, options) {
@@ -103,26 +103,36 @@ function harness(t, catalogs = {}) {
       new Uint8Array(buffer).set(state.bytes.subarray(options.offset, options.offset + count), options.offset)
       return count
     },
+    async write(_fd, buffer) { (state.writes ??= []).push(buffer.byteLength); return buffer.byteLength },
     closeSync: fd => state.closed.push(fd),
     unlinkSync: file => state.removed.push(file),
   }
-  const exports = {}
+  const mediaSource = fs.readFileSync(path.join(root, 'harmony/features/agent/src/main/ets/AgentReplyMedia.ets'), 'utf8')
+  const mediaModule = ts.transpileModule(mediaSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  }).outputText
+  const mediaExports = {}, exports = {}
+  vm.runInNewContext(mediaModule, { exports: mediaExports, require: () => ({ fileIo }) })
   vm.runInNewContext(output.outputText, {
-    exports, Uint8Array, ArrayBuffer, console,
+    exports, Uint8Array, ArrayBuffer, ...mediaExports, console,
     Scroller: class {},
     MoviePilotRepository: { shared: () => repository }, AGENT_ATTACHMENT_MAX_BYTES: 32 * 1024 * 1024,
     fileIo,
     photoAccessHelper: { PhotoViewMIMETypes: { IMAGE_TYPE: 'image' }, PhotoViewPicker: class {
       async select() { return state.photo ? await state.photo : { photoUris: [] } }
     } },
-    picker: { DocumentViewPicker: class { async select() { return state.document ? await state.document : [] } } },
+    picker: { DocumentSaveOptions: class {}, DocumentViewPicker: class {
+      async select() { return state.document ? await state.document : [] }
+      async save(options) { state.saveOptions = options; return state.save ? await state.save : [] }
+    } },
     media: { createAVRecorder: async () => await state.recorder, AudioSourceType: { AUDIO_SOURCE_TYPE_MIC: 1 },
       CodecMimeType: { AUDIO_AAC: 'aac' }, ContainerFormatType: { CFT_MPEG_4A: 1 } },
     setInterval(callback) { const id = state.timers.size + 1; state.timers.set(id, callback); return id },
     clearInterval: id => state.timers.delete(id),
   })
   const page = new exports.Page()
-  page.getUIContext = () => ({ getHostContext: () => ({ cacheDir: '/synthetic-cache' }) })
+  page.appForeground = true
+  page.getUIContext = () => ({ getHostContext: () => ({ cacheDir: '/synthetic-cache' }), showAlertDialog: options => { state.dialog = options } })
   page.aboutToAppear()
   t.after(() => { page.aboutToDisappear(); controller.dispose() })
   const headers = (index = runtime.clients.length - 1, control = '') => runtime.clients[index].emit('headersReceive',
@@ -641,13 +651,38 @@ test('下载调用既有安全 Repository 且不改附件，迟到回执不能�
   const message = h.controller.messages.at(-1), attachment = message.attachments[0]
   const original = plain(attachment)
   h.state.download = () => gate.promise
-  const pending = h.page.downloadAttachment(attachment, message.uiId)
+  const pending = h.page.downloadAttachment(attachment, message.uiId, 'file-action')
   assert.equal(h.state.downloads[0].ref, 'original-ref')
   assert.equal(h.state.downloads[0].sizeBytes, 3)
   h.page.createNewSession()
   gate.resolve(new ArrayBuffer(3))
   await pending
   assert.deepEqual(plain(attachment), original)
+  assert.equal(h.page.notice, '')
+})
+
+test('会话切换撤销系统保存回调，同会话取消和成功分别结束且仅成功写入一次', async t => {
+  const h = harness(t)
+  h.page.prompt = '附件'
+  await h.page.send()
+  h.headers()
+  h.event({ type: 'attachment', attachment: { kind: 'file', url: '/file', size: 3, name: 'file.txt' } })
+  const original = h.controller.messages.at(-1)
+  await h.page.downloadAttachment(original.attachments[0], original.uiId, 'document')
+  assert.equal(h.state.saveOptions.newFileNames[0], 'file.txt')
+  assert.equal(h.state.writes, undefined)
+  h.state.save = Promise.resolve(['file://synthetic-output'])
+  await h.page.downloadAttachment(original.attachments[0], original.uiId, 'document')
+  assert.deepEqual(h.state.writes, [3])
+  assert.equal(h.page.notice, '附件已保存')
+  const selection = deferred()
+  h.state.save = selection.promise
+  const pending = h.page.downloadAttachment(original.attachments[0], original.uiId, 'document')
+  await flush()
+  h.page.createNewSession()
+  selection.resolve(['file://synthetic-late'])
+  await pending
+  assert.deepEqual(h.state.writes, [3])
   assert.equal(h.page.notice, '')
 })
 
@@ -686,7 +721,12 @@ test('历史删除只执行删除方法，选择绑定在兄弟内容区且没�
   const original = h.controller.sessionID
   const other = { sessionId: 'other', title: '其他会话' }
   h.page.sessions = [{ sessionId: original, title: '当前' }, other]
-  await h.page.deleteSession(other)
+  h.page.confirmDeleteSession(other)
+  h.state.dialog.primaryButton.action()
+  assert.deepEqual(h.state.deleted, [])
+  h.page.confirmDeleteSession(other)
+  h.state.dialog.secondaryButton.action()
+  await flush()
   assert.deepEqual(h.state.deleted, ['other'])
   assert.deepEqual(h.state.historyReads, [])
   assert.equal(h.controller.sessionID, original)
@@ -694,9 +734,9 @@ test('历史删除只执行删除方法，选择绑定在兄弟内容区且没�
   const history = source.slice(source.indexOf('  historySheetBuilder()'), source.indexOf('  attachSheetBuilder()'))
   const choose = history.indexOf('.onClick(() => this.switchSession(s))')
   const button = history.indexOf('Button({ type: ButtonType.Circle })')
-  const remove = history.indexOf('.onClick(() => this.deleteSession(s))')
+  const remove = history.indexOf('.onClick(() => this.confirmDeleteSession(s))')
   assert.ok(choose >= 0 && choose < button && button < remove)
-  assert.doesNotMatch(history.slice(remove + '.onClick(() => this.deleteSession(s))'.length), /\.onClick\(/)
+  assert.doesNotMatch(history.slice(remove + '.onClick(() => this.confirmDeleteSession(s))'.length), /\.onClick\(/)
   assert.doesNotMatch(source, /stopPropagation/)
 })
 
