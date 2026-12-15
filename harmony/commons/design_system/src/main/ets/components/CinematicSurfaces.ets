@@ -431,10 +431,12 @@ export struct HarmonyPageHeader {
   onSecondaryClick: () => void = () => {};
   onTertiaryClick: () => void = () => {};
 
+  /** 窗口高度较小时使用紧凑标题和操作按钮。 */
   private isCompact(): boolean {
     return this.windowHeightVp > 0 && this.windowHeightVp < 480;
   }
 
+  /** 构建统一尺寸的圆形标题栏操作按钮。 */
   @Builder
   private circleActionBtn(symbolName: string, a11yText: string, onTap: () => void) {
     Button({ type: ButtonType.Circle }) {
@@ -458,6 +460,7 @@ export struct HarmonyPageHeader {
     .onClick(() => onTap())
   }
 
+  /** 将标题放在操作行中央或随操作行排列。 */
   build() {
     if (this.centerTitle) {
       Stack({ alignContent: Alignment.Center }) {
@@ -498,6 +501,8 @@ export struct HarmonyPageHeader {
         }
         .padding({ left: 96, right: 96 })
         .alignItems(HorizontalAlign.Center)
+        // 居中标题的留白会覆盖次要按钮，让点击继续交给下方的操作行。
+        .hitTestBehavior(HitTestMode.None)
       }
       .width('100%')
       .padding({
