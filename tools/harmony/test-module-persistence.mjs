@@ -180,6 +180,7 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
         return {
           HarmonyAdaptiveLayout: { resolveBreakpoint: () => 'sm' },
           HarmonyAppearanceStore,
+          harmonySystemLanguages: language => [language ?? 'zh-CN'],
           PlaybackPreferencesStore: { ensureAppStorageDefaults() {}, init: () => Promise.resolve() },
         }
       }

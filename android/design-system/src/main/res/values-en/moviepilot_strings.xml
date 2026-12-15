@@ -15,6 +15,7 @@
     <string name="mp_03c62efa" formatted="false">Embedded · %1$s</string>
     <string name="mp_060bd69b" formatted="false">Album artwork</string>
     <string name="mp_061c171e" formatted="false">Previous page preview</string>
+    <string name="mp_062f3683" formatted="false">Talk</string>
     <string name="mp_06507d6e" formatted="false">No installed plugins</string>
     <string name="mp_06caf5dc" formatted="false">Web</string>
     <string name="mp_07c1bdfb" formatted="false">Refresh Account</string>
@@ -26,32 +27,46 @@
     <string name="mp_094774b4" formatted="false">Sign Out</string>
     <string name="mp_09_00_47206933" formatted="false">Daily at 09:00</string>
     <string name="mp_09_00_89cf167e" formatted="false">Weekdays at 09:00</string>
+    <string name="mp_09f11a24" formatted="false">Verified</string>
     <string name="mp_09fe2f71" formatted="false">Unable to connect to this instance. Check the address, network and server status.</string>
+    <string name="mp_0a302015" formatted="false">Selected</string>
+    <string name="mp_0abe26f8" formatted="false">War &amp; Politics</string>
+    <string name="mp_0ad4aaac" formatted="false">War</string>
+    <string name="mp_0b6fcf9d" formatted="false">No matching community subscriptions</string>
+    <string name="mp_0c6fa1b4" formatted="false">Unable to load popular recommendations</string>
+    <string name="mp_0d1553d0" formatted="false">Weekly episode schedule</string>
     <string name="mp_0d1d4913" formatted="false">No data yet</string>
     <string name="mp_0d776c4b" formatted="false">Copy pairing code</string>
     <string name="mp_0d7e9ade" formatted="false">Could not verify this account. Sign in again.</string>
     <string name="mp_0df05ba1" formatted="false">Unable to resume audio. Resume playback manually.</string>
     <string name="mp_0fecb1ba" formatted="false">Resume listening</string>
-    <string name="mp_0fee3e35" formatted="false">Calendar &amp; Community</string>
+    <string name="mp_0fee3e35" formatted="false">Tracking &amp; Community</string>
     <string name="mp_10_e4d73412" formatted="false">Back 10 seconds</string>
     <string name="mp_10_f9e98b75" formatted="false">Forward 10 seconds</string>
     <string name="mp_10b7d8ec" formatted="false">Test Connection</string>
     <string name="mp_10e20c82" formatted="false">This service is already set up. Please sign in.</string>
     <string name="mp_112c8584" formatted="false">Enhanced Engine</string>
+    <string name="mp_11a5bd46" formatted="false">Appearance &amp; Theme</string>
+    <string name="mp_11ca741f" formatted="false">Browse storage &amp; transfer</string>
     <string name="mp_11d02415" formatted="false">Back</string>
-    <string name="mp_1204486f" formatted="false">Music Center</string>
+    <string name="mp_1204486f" formatted="false">Music</string>
     <string name="mp_1209bc96" formatted="false">Current server</string>
     <string name="mp_122c3f28" formatted="false">Save Offset to Server</string>
     <string name="mp_130448bc" formatted="false">Pause</string>
+    <string name="mp_135f634f" formatted="false">Animation</string>
+    <string name="mp_13a1e043" formatted="false">Documentary</string>
+    <string name="mp_14fa7995" formatted="false">Switch server</string>
     <string name="mp_15_3e0c2a0a" formatted="false">Every 15 minutes</string>
     <string name="mp_15cdd697" formatted="false">System Native</string>
     <string name="mp_163aec91" formatted="false">Content</string>
     <string name="mp_16899524" formatted="false">Field expression</string>
+    <string name="mp_16b5bb58" formatted="false">Configure &amp; view plugin data</string>
     <string name="mp_178375d9" formatted="false">No widget content is available for this account.</string>
     <string name="mp_178fcbda" formatted="false">Danmaku Settings</string>
     <string name="mp_17f73df7" formatted="false">Edit one field here. Enter a full custom value on the previous page.</string>
     <string name="mp_1883b092" formatted="false">%1$s, page categories</string>
     <string name="mp_18b1353a" formatted="false">Enter the server root address without query parameters or a page path after #.</string>
+    <string name="mp_18df1a67" formatted="false">Downloads</string>
     <string name="mp_1911c530" formatted="false">Media Data Sources</string>
     <string name="mp_1928ecc1" formatted="false">Proxied Stream</string>
     <string name="mp_195212d5" formatted="false">Delete server</string>
@@ -62,6 +77,8 @@
     <string name="mp_1_1_d1d3a4ce" formatted="false">January 1 each year</string>
     <string name="mp_1_eea4bd1a" formatted="false">First day of each month</string>
     <string name="mp_1a317b13" formatted="false">Sign-in password</string>
+    <string name="mp_1ac7a893" formatted="false">Romance</string>
+    <string name="mp_1ad8497c" formatted="false">Test title parsing &amp; rules</string>
     <string name="mp_1ba3846c" formatted="false">Home Screen, Lock Screen and Today View</string>
     <string name="mp_1bddd5aa" formatted="false">Sign in to the corresponding server, then enable the widget profile again.</string>
     <string name="mp_1cead06d" formatted="false">Discard changes</string>
@@ -81,21 +98,26 @@
     <string name="mp_21f1e882" formatted="false">Sign in</string>
     <string name="mp_223d8470" formatted="false">None</string>
     <string name="mp_22ef5dde" formatted="false">Plugin panel</string>
+    <string name="mp_2418e8f9" formatted="false">Reality</string>
     <string name="mp_245a6285" formatted="false">Generate pairing code</string>
     <string name="mp_2478069f" formatted="false">Plugins &amp; Workflows</string>
     <string name="mp_2484f5fd" formatted="false">Fit</string>
     <string name="mp_24e1b9a7" formatted="false">Five fields: minute, hour, day, month, weekday.</string>
     <string name="mp_24ebb954" formatted="false">Playback Preferences</string>
+    <string name="mp_25e74dce" formatted="false">Current</string>
     <string name="mp_2734d825" formatted="false">Take Photo or Video</string>
     <string name="mp_273926ce" formatted="false">Show media names</string>
     <string name="mp_27bdd826" formatted="false">Enable widgets</string>
     <string name="mp_27e4fe4c" formatted="false">OK</string>
+    <string name="mp_28578098" formatted="false">Popular recommendations</string>
     <string name="mp_28846eb2" formatted="false">Shared storage is unavailable. Check the installation or renew its signature, then retry.</string>
     <string name="mp_28b8d417" formatted="false">Max On Screen</string>
     <string name="mp_28bf227b" formatted="false">Minute</string>
     <string name="mp_2918633a" formatted="false">Explore</string>
     <string name="mp_295d363d" formatted="false">Cleared</string>
+    <string name="mp_296adf95" formatted="false">Popularity</string>
     <string name="mp_2b1a13e1" formatted="false">Your sign-in status changed. Reopen settings.</string>
+    <string name="mp_2b628569" formatted="false">Queue &amp; speed controls</string>
     <string name="mp_2b6db11b" formatted="false">Channel Auth</string>
     <string name="mp_2b78f76f" formatted="false">User avatar</string>
     <string name="mp_2b8d85e4" formatted="false">The service state has changed. Retry to check its current state.</string>
@@ -105,8 +127,11 @@
     <string name="mp_2d526151" formatted="false">Download incomplete</string>
     <string name="mp_2e151582" formatted="false">Loading poster</string>
     <string name="mp_2e728a38" formatted="false">Subtitle Size</string>
+    <string name="mp_2f116b7d" formatted="false">Switch</string>
     <string name="mp_2f3a6a3e" formatted="false">Could not load passkeys. Try again later.</string>
     <string name="mp_2f752c00" formatted="false">Remove</string>
+    <string name="mp_2ff7d8aa" formatted="false">Discover community extensions</string>
+    <string name="mp_30196140" formatted="false">Confirm</string>
     <string name="mp_307161a0" formatted="false">Show actions menu</string>
     <string name="mp_30_app_ios_21c19d2f" formatted="false">Each server uses a read-only profile for the current account. Profiles expire after 30 days and must be renewed in the App. Signing out removes them. iOS controls update frequency.</string>
     <string name="mp_30a71d31" formatted="false">View download and upload speeds and status on the Lock Screen.</string>
@@ -120,9 +145,11 @@
     <string name="mp_33b6a458" formatted="false">Server unavailable. Retrying automatically…</string>
     <string name="mp_344d0525" formatted="false">Unable to connect. Retry or change the service address.</string>
     <string name="mp_348e7686" formatted="false">%1$s free</string>
+    <string name="mp_3505ff21" formatted="false">Mystery</string>
     <string name="mp_35456c55" formatted="false">Too many requests. Please try again later.</string>
     <string name="mp_35888510" formatted="false">Unable to open this widget. Check account permissions or enable the profile again.</string>
     <string name="mp_363fa37e" formatted="false">Add widgets</string>
+    <string name="mp_368edb50" formatted="false">Action &amp; Adventure</string>
     <string name="mp_36bd217f" formatted="false">This will continue when the server is ready. A timeout returns to the server list.</string>
     <string name="mp_36ce3ec0" formatted="false">Pairing code generated. Pair the Home Screen page, then send a test notification.</string>
     <string name="mp_36ec2fad" formatted="false">Quick access</string>
@@ -134,13 +161,17 @@
     <string name="mp_38175011" formatted="false">%1$s\nValid for ten minutes and one use. Paste only into your own notification page.</string>
     <string name="mp_381cf593" formatted="false">Connection timed out. Choose a reachable server address or try again later.</string>
     <string name="mp_394d4c33" formatted="false">Enter your authenticator verification code.</string>
+    <string name="mp_39ac7fcd" formatted="false">Added</string>
+    <string name="mp_3a0fab49" formatted="false">Load more</string>
     <string name="mp_3a105015" formatted="false">Authorized</string>
     <string name="mp_3aa6248d" formatted="false">Check the network, then select the download again on the original page.</string>
     <string name="mp_3c606c95" formatted="false">External</string>
     <string name="mp_3c7eb36e" formatted="false">Clear Local Cache</string>
+    <string name="mp_3c810b77" formatted="false">TV Movie</string>
     <string name="mp_3d20ab8c" formatted="false">View server overview, downloads, recent imports and subscriptions.</string>
     <string name="mp_3d313870" formatted="false">Index &amp; Traffic</string>
     <string name="mp_3f00601d" formatted="false">Enter a name to identify this server.</string>
+    <string name="mp_3f03d07f" formatted="false">Shared by %1$s</string>
     <string name="mp_3f2244c9" formatted="false">File Manager</string>
     <string name="mp_3f8d8bf6" formatted="false">Member</string>
     <string name="mp_3fc467df" formatted="false">Leave blank to use the plugin’s rules.</string>
@@ -151,11 +182,14 @@
     <string name="mp_422cc01a" formatted="false">Enter a shorter display name without control characters.</string>
     <string name="mp_42c3af09" formatted="false">Enable Danmaku Proxy</string>
     <string name="mp_4304c8d4" formatted="false">Execution uses the server and plugin time zones.</string>
+    <string name="mp_4390fcc0" formatted="false">Visual automation workflows</string>
     <string name="mp_43f6c2de" formatted="false">Enable to select this server in system widgets.</string>
     <string name="mp_44da0872" formatted="false">Native passkeys are not yet enabled on this server for this platform.</string>
     <string name="mp_4562024d" formatted="false">Apps</string>
+    <string name="mp_45718afa" formatted="false">Popular series</string>
     <string name="mp_45b9874b" formatted="false">Total imports</string>
     <string name="mp_465d0b49" formatted="false">Camera or microphone access was not granted</string>
+    <string name="mp_46e63764" formatted="false">Connect →</string>
     <string name="mp_46fb4a2a" formatted="false">Site Resources</string>
     <string name="mp_47379809" formatted="false">Avatar loaded</string>
     <string name="mp_483f2e6e" formatted="false">Presets</string>
@@ -164,6 +198,7 @@
     <string name="mp_4ae7f129" formatted="false">Your session has expired. Please sign in again.</string>
     <string name="mp_4b81846f" formatted="false">Server</string>
     <string name="mp_4ba33872" formatted="false">Danmaku disabled</string>
+    <string name="mp_4bbc4e5f" formatted="false">Clear filters</string>
     <string name="mp_4bd32a60" formatted="false">Downloaders</string>
     <string name="mp_4bd4cb49" formatted="false">Use instance settings</string>
     <string name="mp_4c0521ff" formatted="false">Unable to load</string>
@@ -174,22 +209,27 @@
     <string name="mp_4cb5971f" formatted="false">Picture in Picture</string>
     <string name="mp_4d0b4688" formatted="false">Cancel</string>
     <string name="mp_4d5c89f2" formatted="false">Widgets using this profile will stop displaying content.</string>
+    <string name="mp_4d87e771" formatted="false">Change interface language</string>
     <string name="mp_4f4e3344" formatted="false">Back to parent menu</string>
     <string name="mp_4f92dd99" formatted="false">Default icon</string>
     <string name="mp_4fab9865" formatted="false">Check again</string>
     <string name="mp_4fe5a423" formatted="false">Appearance &amp; Device</string>
     <string name="mp_4k_strm_7f4048a7" formatted="false">Large (4K / STRM)</string>
+    <string name="mp_509d44e1" formatted="false">Untitled share</string>
     <string name="mp_50d42057" formatted="false">Pairing code copied. Paste it in the Home Screen notification page.</string>
     <string name="mp_513189d7" formatted="false">Airing Schedule</string>
     <string name="mp_513c1c63" formatted="false">Expression</string>
     <string name="mp_5156d0c2" formatted="false">Unable to apply. Your changes are kept.</string>
     <string name="mp_51d80639" formatted="false">Month</string>
+    <string name="mp_51ecaee2" formatted="false">Custom Words</string>
     <string name="mp_523e40a0" formatted="false">Discover</string>
+    <string name="mp_52f05c66" formatted="false">Comedy</string>
     <string name="mp_5319af76" formatted="false">Subscriptions</string>
     <string name="mp_53d248e4" formatted="false">Delete passkey</string>
     <string name="mp_55a8b99f" formatted="false">The service response could not be read. Check the backend version and address.</string>
     <string name="mp_567cb450" formatted="false">No danmaku matched</string>
-    <string name="mp_5692388b" formatted="false">Shortcuts &amp; Diagnostics</string>
+    <string name="mp_5692388b" formatted="false">Quick Tools &amp; Diagnostics</string>
+    <string name="mp_56e68f31" formatted="false">Reused subscription “%1$s”</string>
     <string name="mp_57fce0c4" formatted="false">Pending</string>
     <string name="mp_58421bd3" formatted="false">Picture in Picture is not ready. Wait for the video to start, then try again.</string>
     <string name="mp_58ce18ea" formatted="false">Transfer &amp; Directories</string>
@@ -198,17 +238,20 @@
     <string name="mp_5984ebc4" formatted="false">Select or enter</string>
     <string name="mp_59d109c7" formatted="false">Matching danmaku…</string>
     <string name="mp_5_31dad6cc" formatted="false">Generate a 5-minute channel bind code</string>
+    <string name="mp_5a60ab93" formatted="false">No popular recommendations</string>
     <string name="mp_5a781bec" formatted="false">Resume listening?</string>
     <string name="mp_5b6bd8b2" formatted="false">Secure storage is unavailable. Unlock your device and try again.</string>
     <string name="mp_5c23b974" formatted="false">Add passkey</string>
     <string name="mp_5c8a9476" formatted="false">This installation</string>
     <string name="mp_5e5103e0" formatted="false">Unable to open the file picker. Please try again</string>
+    <string name="mp_5e5a4470" formatted="false">Fantasy</string>
     <string name="mp_5e8c6fba" formatted="false">%1$s\nSaved credentials, sign-in status and web data for this server will be removed.</string>
     <string name="mp_5ea60e8a" formatted="false">Live Session Sync</string>
     <string name="mp_5f83e7f6" formatted="false">Basic</string>
     <string name="mp_5fc0ca7e" formatted="false">Completed subscription history will be displayed here</string>
     <string name="mp_6113c5ff" formatted="false">Resubscribe</string>
     <string name="mp_613305fc" formatted="false">Font Size</string>
+    <string name="mp_62fb7fbb" formatted="false">Loading failed, retry</string>
     <string name="mp_637471eb" formatted="false">Administrator created. Please sign in.</string>
     <string name="mp_63f6267b" formatted="false">Subscribe &amp; Search</string>
     <string name="mp_6403cfdd" formatted="false">Sign in with a passkey</string>
@@ -217,16 +260,21 @@
     <string name="mp_64f2b4a7" formatted="false">Unable to load subtitles. Select another track or check the server connection.</string>
     <string name="mp_65a876f5" formatted="false">Invalid notification server response.</string>
     <string name="mp_65ae053f" formatted="false">Last updated</string>
+    <string name="mp_66b4e346" formatted="false">Thriller</string>
     <string name="mp_66c5aa72" formatted="false">TV subscriptions</string>
     <string name="mp_66efa37e" formatted="false">Wait for the page to sign in and finish loading.</string>
     <string name="mp_67842d71" formatted="false">Subtitles off</string>
     <string name="mp_67a246a3" formatted="false">Next page</string>
+    <string name="mp_687d3b0a" formatted="false">Choose interface language</string>
     <string name="mp_68a38ff4" formatted="false">This notification belongs to another instance or account. Switch to it to view the notification center.</string>
     <string name="mp_68e23f90" formatted="false">Select values</string>
     <string name="mp_690dc083" formatted="false">Invalid passkey verification result. Try again.</string>
+    <string name="mp_69aa66cc" formatted="false">Community shares</string>
     <string name="mp_69aaa78b" formatted="false">Clear Address</string>
     <string name="mp_6_50_api_key_f3631cf2" formatted="false">Use 6–50 characters with at least two of letters, numbers, or symbols. The API key is sent only to this service.</string>
+    <string name="mp_6_acc819f9" formatted="false">Enter the six-digit code from your authenticator. If it is about to expire, wait for the next code.</string>
     <string name="mp_6_e478600e" formatted="false">Enter the 6-digit code from your authenticator.</string>
+    <string name="mp_6_otp_46bcdf8e" formatted="false">6-digit verification code (OTP)</string>
     <string name="mp_6ab2e222" formatted="false">Authentication Mode</string>
     <string name="mp_6b576e0f" formatted="false">Enter your username and password.</string>
     <string name="mp_6b7f2134" formatted="false">Incompatible format, automatically switched to %1$s</string>
@@ -234,8 +282,10 @@
     <string name="mp_6c14bd7f" formatted="false">Close</string>
     <string name="mp_6c85e1de" formatted="false">Decode Mode</string>
     <string name="mp_6d09dc34" formatted="false">Plugin Center</string>
+    <string name="mp_6e278b2e" formatted="false">Any rating</string>
     <string name="mp_6ed2d0f9" formatted="false">Unbind Account</string>
     <string name="mp_6f22a707" formatted="false">Administrator</string>
+    <string name="mp_6fec0191" formatted="false">Popular charts &amp; rule shares</string>
     <string name="mp_70322e1a" formatted="false">Plugin icon loaded</string>
     <string name="mp_70b20820" formatted="false">Select</string>
     <string name="mp_7185bdf9" formatted="false">Push registration requested. Refresh shortly to check pairing status.</string>
@@ -246,50 +296,71 @@
     <string name="mp_740edb82" formatted="false">No enabled media servers</string>
     <string name="mp_743aaf95" formatted="false">Selected</string>
     <string name="mp_75930b7d" formatted="false">Theme &amp; Appearance</string>
+    <string name="mp_759ac735" formatted="false">Pull to refresh later or try another tab.</string>
     <string name="mp_75ae6a8a" formatted="false">Display name</string>
+    <string name="mp_76484b3b" formatted="false">News</string>
     <string name="mp_76b98808" formatted="false">End</string>
     <string name="mp_76fcd732" formatted="false">Plugins</string>
     <string name="mp_778fc8f9" formatted="false">All</string>
     <string name="mp_77a49f2c" formatted="false">Fields</string>
     <string name="mp_785b52eb" formatted="false">Range</string>
+    <string name="mp_7957835e" formatted="false">Connect to a saved server</string>
     <string name="mp_79b4a5df" formatted="false">Poster unavailable</string>
     <string name="mp_79cc871c" formatted="false">Start</string>
     <string name="mp_7a5c0fd3" formatted="false">Playback progress</string>
     <string name="mp_7a66c0d0" formatted="false">Notifications</string>
     <string name="mp_7b36766b" formatted="false">Scroll Speed</string>
+    <string name="mp_7c088669" formatted="false">Adding…</string>
+    <string name="mp_7c11c1b2" formatted="false">AI Assistant</string>
+    <string name="mp_7cc8d6a5" formatted="false">Family</string>
     <string name="mp_7d126146" formatted="false">Delete Service?</string>
+    <string name="mp_7d1f7897" formatted="false">Identifiers, blocks &amp; rules</string>
     <string name="mp_7d34369f" formatted="false">Media Server Progress Sync &amp; Account Binding</string>
     <string name="mp_7debf9cb" formatted="false">Settings</string>
     <string name="mp_7e45236f" formatted="false">Explore Categories</string>
     <string name="mp_7e60ffb1" formatted="false">Passkey added.</string>
+    <string name="mp_7e73bc48" formatted="false">Import logs &amp; re-transfer</string>
     <string name="mp_7ea6ff3e" formatted="false">Unable to load playback information. Check the library item and server connection.</string>
     <string name="mp_7f045b4b" formatted="false">Invalid authentication options. Check the configured instance address.</string>
     <string name="mp_8150b51b" formatted="false">Format unsupported by native engine; switched to enhanced engine</string>
     <string name="mp_81c80048" formatted="false">Playback Engine &amp; Decoding</string>
     <string name="mp_81d56e3e" formatted="false">Network Buffer</string>
-    <string name="mp_823f4d1e" formatted="false">Release Calendar</string>
+    <string name="mp_823f4d1e" formatted="false">Airing Calendar</string>
     <string name="mp_83689796" formatted="false">Select at least one value within the range.</string>
     <string name="mp_838c3aed" formatted="false">Loading lyrics…</string>
     <string name="mp_83924414" formatted="false">Uses the pre-warmed local runtime by default for native visual fusion, instant opening, and API-only servers. Enable this to fall back to the legacy full web frontend.</string>
     <string name="mp_83dc943e" formatted="false">System overview</string>
     <string name="mp_83e48d7c" formatted="false">Current value (unlisted)</string>
+    <string name="mp_8483cd2b" formatted="false">Workspace</string>
     <string name="mp_848aaab0" formatted="false">Check this value</string>
     <string name="mp_84c5f125" formatted="false">Music subscriptions</string>
     <string name="mp_850ce2d8" formatted="false">Time Offset</string>
     <string name="mp_854a9a88" formatted="false">Colored Danmaku</string>
     <string name="mp_8616e254" formatted="false">Connection &amp; Display</string>
+    <string name="mp_869d24d2" formatted="false">Multi-site torrent search</string>
+    <string name="mp_86c6c2eb" formatted="false">Popular movies</string>
     <string name="mp_86e11829" formatted="false">Server address</string>
+    <string name="mp_873fc984" formatted="false">Kids</string>
     <string name="mp_878af01d" formatted="false">Bottom Fixed</string>
+    <string name="mp_886237e7" formatted="false">Western</string>
+    <string name="mp_89121f40" formatted="false">Remove saved server</string>
     <string name="mp_8921db5c" formatted="false">Unable to connect to the notification server. Check your network and sign-in status.</string>
+    <string name="mp_89752c1f" formatted="false">Network Test</string>
+    <string name="mp_89a13d65" formatted="false">Added “%1$s” to your subscriptions.</string>
     <string name="mp_89e77dae" formatted="false">Now playing</string>
+    <string name="mp_8a895958" formatted="false">Try another search or pull to refresh.</string>
     <string name="mp_8b826b8b" formatted="false">First-time Setup</string>
     <string name="mp_8bfbb87b" formatted="false">Current page while going back</string>
     <string name="mp_8c4d505e" formatted="false">No content</string>
+    <string name="mp_8d8943ae" formatted="false">Science Fiction</string>
     <string name="mp_8de89067" formatted="false">Notifications &amp; AI</string>
     <string name="mp_8f085bab" formatted="false">Saved servers</string>
+    <string name="mp_8feb9308" formatted="false">Sci-Fi &amp; Fantasy</string>
     <string name="mp_901ea0e2" formatted="false">Use default notification server</string>
     <string name="mp_907c3945" formatted="false">Clear</string>
+    <string name="mp_90c6b995" formatted="false">Charts, albums &amp; playback</string>
     <string name="mp_90f9250e" formatted="false">Proxy</string>
+    <string name="mp_91da0396" formatted="false">Quick prefix</string>
     <string name="mp_9203b76d" formatted="false">Movie subscriptions</string>
     <string name="mp_922c1189" formatted="false">Channel Authorization</string>
     <string name="mp_922c94aa" formatted="false">Current Account</string>
@@ -300,26 +371,36 @@
     <string name="mp_940c8865" formatted="false">Interval</string>
     <string name="mp_94d1041d" formatted="false">Select sites</string>
     <string name="mp_96e646e3" formatted="false">Danmaku Service</string>
+    <string name="mp_98939191" formatted="false">Structured log stream</string>
+    <string name="mp_999d7122" formatted="false">Quick Tools</string>
     <string name="mp_99f6904f" formatted="false">Hour</string>
     <string name="mp_9a051ee2" formatted="false">Checking server connection…</string>
+    <string name="mp_9b0519a1" formatted="false">Assistant</string>
     <string name="mp_9b0c6c78" formatted="false">More</string>
     <string name="mp_9b5d7644" formatted="false">Your media world, always connected.</string>
     <string name="mp_9b64b185" formatted="false">Danmaku enabled</string>
     <string name="mp_9c619be3" formatted="false">Instance &amp; Refresh</string>
+    <string name="mp_9c679efb" formatted="false">Scheduler</string>
     <string name="mp_9ca32f98" formatted="false">Saving…</string>
+    <string name="mp_9ca5898d" formatted="false">Site setup &amp; traffic stats</string>
     <string name="mp_9d745525" formatted="false">Unable to restore the page. Check the connection and reopen. Unconfirmed actions will not be retried automatically.</string>
+    <string name="mp_9e857c75" formatted="false">Recognize &amp; Rules</string>
     <string name="mp_9f206633" formatted="false">Update to a compatible frontend, then view this message in the notification center.</string>
     <string name="mp_9ff1f078" formatted="false">Stay signed in</string>
     <string name="mp_a05cd5bf" formatted="false">Default avatar</string>
     <string name="mp_a0e50002" formatted="false">Total subscriptions</string>
     <string name="mp_a0fb96d8" formatted="false">Delete saved server?</string>
     <string name="mp_a1aaf352" formatted="false">Username</string>
+    <string name="mp_a26790d4" formatted="false">Inspect &amp; run background jobs</string>
     <string name="mp_a3148a4e" formatted="false">Sign in to manage your subscriptions and media.</string>
     <string name="mp_a336277e" formatted="false">Bind Media Server Account</string>
     <string name="mp_a368e87b" formatted="false">Open in Legacy Web Container</string>
+    <string name="mp_a38e3cbf" formatted="false">Global search</string>
     <string name="mp_a3ccf702" formatted="false">Source</string>
     <string name="mp_a3ed811e" formatted="false">Authenticator code</string>
     <string name="mp_a4474dd6" formatted="false">Account &amp; Service</string>
+    <string name="mp_a46f5f42" formatted="false">Search community shares</string>
+    <string name="mp_a54d1159" formatted="false">Connectivity &amp; speed test</string>
     <string name="mp_a5d9fdec" formatted="false">Welcome back</string>
     <string name="mp_a61b00ed" formatted="false">Update pending</string>
     <string name="mp_a690898d" formatted="false">This signature uses Home Screen notifications</string>
@@ -338,8 +419,10 @@
     <string name="mp_acc35bb4" formatted="false">Page resources failed to load. Check the connection and retry.</string>
     <string name="mp_acf014bf" formatted="false">Progress</string>
     <string name="mp_adf03240" formatted="false">Not enabled</string>
+    <string name="mp_aee1d4e2" formatted="false">Health Check</string>
     <string name="mp_af908096" formatted="false">Mode</string>
     <string name="mp_afb3c40c" formatted="false">Music</string>
+    <string name="mp_ai_741c6d7e" formatted="false">Conversational control</string>
     <string name="mp_api_key_10faa9d8" formatted="false">Regenerate API Key</string>
     <string name="mp_api_key_3355d57f" formatted="false">Please check the username, password, and API key.</string>
     <string name="mp_api_key_caddc83f" formatted="false">Show API Key</string>
@@ -370,9 +453,12 @@
     <string name="mp_apppush_e1861f52" formatted="false">The instance AppPush channel uses %1$s. Use the same address or select Use instance settings before pairing.</string>
     <string name="mp_ass_43d9c16b" formatted="false">Ignore ASS Subtitle Styles</string>
     <string name="mp_avplayer_acd36c1d" formatted="false">AVPlayer Native</string>
+    <string name="mp_b14f0fab" formatted="false">Go back</string>
+    <string name="mp_b1c8b488" formatted="false">Could not reuse the subscription. Try again later.</string>
     <string name="mp_b2d4bcee" formatted="false">Playback unavailable</string>
     <string name="mp_b2e23403" formatted="false">Current page</string>
     <string name="mp_b30a6fdf" formatted="false">Add server</string>
+    <string name="mp_b36a738e" formatted="false">Unable to load shared subscriptions</string>
     <string name="mp_b4573f61" formatted="false">Last day</string>
     <string name="mp_b4672d23" formatted="false">Page status</string>
     <string name="mp_b4a74a0e" formatted="false">Switch Playback Engine</string>
@@ -380,6 +466,8 @@
     <string name="mp_b4efb6cd" formatted="false">Opacity</string>
     <string name="mp_b5025e10" formatted="false">Home Screen notifications</string>
     <string name="mp_b50b0b30" formatted="false">Credentials are sent only to this server. Saved credentials stay on this device. Verification codes are never saved.</string>
+    <string name="mp_b64804ba" formatted="false">Signing in…</string>
+    <string name="mp_b68b59e8" formatted="false">Plugin Market</string>
     <string name="mp_b6dd4c32" formatted="false">All content displayed</string>
     <string name="mp_b6fed9af" formatted="false">Day</string>
     <string name="mp_b74b22e5" formatted="false">Presets</string>
@@ -389,6 +477,7 @@
     <string name="mp_b8d0b7f3" formatted="false">Members</string>
     <string name="mp_b9352fb1" formatted="false">The system did not provide a readable file</string>
     <string name="mp_b974f6bc" formatted="false">Photo Library</string>
+    <string name="mp_b9d1a421" formatted="false">Use subscription</string>
     <string name="mp_b9efdd4c" formatted="false">No notification devices are paired with this account.</string>
     <string name="mp_ba3e98d2" formatted="false">Unable to load. Unlock your device, check the connection and retry.</string>
     <string name="mp_baf84751" formatted="false">Users</string>
@@ -396,18 +485,23 @@
     <string name="mp_bbc7d362" formatted="false">Connect to server</string>
     <string name="mp_bc2b8f51" formatted="false">Starting local plugin runtime…</string>
     <string name="mp_bc5b3c25" formatted="false">The system did not provide a valid local file</string>
+    <string name="mp_bc7e9790" formatted="false">Installed Plugins</string>
     <string name="mp_bcc3a869" formatted="false">Video torrents</string>
     <string name="mp_bd03b5c1" formatted="false">Enabled. Only content allowed for the current account is displayed.</string>
+    <string name="mp_bd7866eb" formatted="false">Used %1$s times</string>
     <string name="mp_bde0b46a" formatted="false">Passwords are stored securely on this device only. Verification codes are never saved.</string>
     <string name="mp_be577c3b" formatted="false">Auto (Recommended)</string>
+    <string name="mp_be78b205" formatted="false">History</string>
     <string name="mp_be7f8395" formatted="false">Remember credentials</string>
     <string name="mp_bea9e8d4" formatted="false">Delete Subscription History</string>
     <string name="mp_bfc04721" formatted="false">Your password is only used once to obtain a token and is never stored.</string>
     <string name="mp_c023e8d2" formatted="false">To Simplified</string>
     <string name="mp_c02c99e7" formatted="false">To Traditional</string>
     <string name="mp_c15ac3ec" formatted="false">Select subtitles</string>
+    <string name="mp_c1ebb0d1" formatted="false">Unable to load community subscriptions</string>
     <string name="mp_c1f0f76d" formatted="false">Calendar</string>
     <string name="mp_c2e7e96e" formatted="false">Edit schedule</string>
+    <string name="mp_c303690c" formatted="false">Remove server %1$s</string>
     <string name="mp_c46b84fe" formatted="false">Progress Only</string>
     <string name="mp_c493338e" formatted="false">Custom</string>
     <string name="mp_c4ad2079" formatted="false">Return to full screen</string>
@@ -429,8 +523,10 @@
     <string name="mp_cb20077e" formatted="false">Retry now</string>
     <string name="mp_cb6be3e5" formatted="false">Passkeys</string>
     <string name="mp_cbd05864" formatted="false">Close player</string>
+    <string name="mp_cbeffbe8" formatted="false">Drama</string>
     <string name="mp_cc19798b" formatted="false">Workflows</string>
     <string name="mp_cc35d36b" formatted="false">Connection timed out. Check the network and server status, then retry.</string>
+    <string name="mp_cc9aa20a" formatted="false">Live Logs</string>
     <string name="mp_cc9bbd8c" formatted="false">Show Danmaku</string>
     <string name="mp_cd99b225" formatted="false">Language</string>
     <string name="mp_ce16e223" formatted="false">Music torrents</string>
@@ -439,6 +535,13 @@
     <string name="mp_cf4f090b" formatted="false">Rename</string>
     <string name="mp_cf79845d" formatted="false">Could not delete the passkey. Check your sign-in password.</string>
     <string name="mp_cloudflare_a5b966cd" formatted="false">Cloudflare</string>
+    <string name="mp_cloudflare_access_03110be9" formatted="false">Authenticate with Cloudflare Access</string>
+    <string name="mp_cloudflare_access_177daf12" formatted="false">Cloudflare Access authorized</string>
+    <string name="mp_cloudflare_access_968d4266" formatted="false">Authenticating with Cloudflare Access…</string>
+    <string name="mp_cloudflare_access_a264c4e5" formatted="false">Reauthenticate with Cloudflare Access</string>
+    <string name="mp_cloudflare_access_e90242be" formatted="false">Cloudflare Access verification required</string>
+    <string name="mp_cloudflare_access_feea4208" formatted="false">Clear Cloudflare Access</string>
+    <string name="mp_cloudflare_access_oauth_e04d0fbf" formatted="false">Complete OAuth first if this server uses Cloudflare Access.</string>
     <string name="mp_d013d4bd" formatted="false">Registration is unavailable. Check the OS version, app signing and domain association.</string>
     <string name="mp_d04f51a0" formatted="false">No matches. You can add the entered value.</string>
     <string name="mp_d0d89915" formatted="false">Force Software</string>
@@ -452,6 +555,7 @@
     <string name="mp_d2ee63ce" formatted="false">The passwords do not match.</string>
     <string name="mp_d30fc804" formatted="false">Touch and hold for actions</string>
     <string name="mp_d3307f2c" formatted="false">Some settings aren’t supported yet. Saving is disabled.</string>
+    <string name="mp_d39a51b8" formatted="false">Crime</string>
     <string name="mp_d3d59c09" formatted="false">Notification center</string>
     <string name="mp_d3fe9d44" formatted="false">The selected content is unavailable for this account</string>
     <string name="mp_d42da9e2" formatted="false">Server status</string>
@@ -461,18 +565,23 @@
     <string name="mp_d4cb2e28" formatted="false">Change address</string>
     <string name="mp_d4e9ca3d" formatted="false">Active</string>
     <string name="mp_d53f301f" formatted="false">Full expression</string>
+    <string name="mp_d59f45e8" formatted="false">Module health &amp; status</string>
     <string name="mp_d5bb6069" formatted="false">Waiting for the connection and page resources to finish loading.</string>
     <string name="mp_d5d8edd1" formatted="false">Language</string>
+    <string name="mp_d7872642" formatted="false">Adventure</string>
     <string name="mp_d806ebc1" formatted="false">Verify &amp; Bind</string>
     <string name="mp_d84b7c84" formatted="false">Last day of each month</string>
     <string name="mp_d85fae56" formatted="false">Danmaku</string>
     <string name="mp_d8c140ed" formatted="false">Refresh Danmaku</string>
     <string name="mp_d91f9f56" formatted="false">Too many items selected</string>
     <string name="mp_d949ea44" formatted="false">Dialog actions</string>
-    <string name="mp_d_1a05ef15" formatted="false">%d notification devices are paired with this account.</string>
-    <string name="mp_d_2c79c8ba" formatted="false">Too many sign-in attempts. Try again in %d seconds.</string>
-    <string name="mp_d_3038d0a3" formatted="false">Item %d</string>
-    <string name="mp_d_d_88b091f2" formatted="false">Submitted to %d/%d devices. Check system notifications.</string>
+    <string name="mp_d996d7ab" formatted="false">Passwords are encrypted on this device. Verification codes are never saved.</string>
+    <string name="mp_d9d98278" formatted="false">Action</string>
+    <string name="mp_d_07d3b2f7" formatted="false">Rating ≥ %1$d</string>
+    <string name="mp_d_1a05ef15" formatted="false">%1$d notification devices are paired with this account.</string>
+    <string name="mp_d_2c79c8ba" formatted="false">Too many sign-in attempts. Try again in %1$d seconds.</string>
+    <string name="mp_d_3038d0a3" formatted="false">Item %1$d</string>
+    <string name="mp_d_d_88b091f2" formatted="false">Submitted to %1$d/%2$d devices. Check system notifications.</string>
     <string name="mp_da065648" formatted="false">Start over</string>
     <string name="mp_dcc20da0" formatted="false">Notifications with free signing</string>
     <string name="mp_dd65cce4" formatted="false">Unable to update saved servers. Try again.</string>
@@ -480,10 +589,11 @@
     <string name="mp_df16deba" formatted="false">Transfer History</string>
     <string name="mp_dns_daec2d0d" formatted="false">Unable to resolve the server address. Check the hostname and DNS settings.</string>
     <string name="mp_e10994d9" formatted="false">Unable to verify the passkey. Try again.</string>
-    <string name="mp_e1119ef7" formatted="false">Resources &amp; Media Flow</string>
+    <string name="mp_e1119ef7" formatted="false">Resources &amp; Media</string>
     <string name="mp_e16e03cb" formatted="false">Passkey name</string>
     <string name="mp_e188ebca" formatted="false">Starting value</string>
     <string name="mp_e2a97512" formatted="false">Direct Stream</string>
+    <string name="mp_e2d53a6d" formatted="false">Retry</string>
     <string name="mp_e3526937" formatted="false">Weekday</string>
     <string name="mp_e39b02ad" formatted="false">Directories &amp; Scraping</string>
     <string name="mp_e3a58614" formatted="false">Blocked Keywords</string>
@@ -492,8 +602,11 @@
     <string name="mp_e4aeceaa" formatted="false">Add &amp; Manage</string>
     <string name="mp_e5d49dd2" formatted="false">The authentication response is unsupported. Update the instance or check the server, then retry.</string>
     <string name="mp_e700d5fe" formatted="false">Server &amp; Account</string>
+    <string name="mp_e712045a" formatted="false">Soap</string>
     <string name="mp_e77643fa" formatted="false">Retry Connection</string>
     <string name="mp_e7964b23" formatted="false">Choose Files</string>
+    <string name="mp_e7cb4599" formatted="false">Unverified</string>
+    <string name="mp_e8e8a869" formatted="false">Horror</string>
     <string name="mp_e91365cf" formatted="false">Free</string>
     <string name="mp_e923a968" formatted="false">Include Related Sources</string>
     <string name="mp_e9429323" formatted="false">Unable to remove saved credentials. Try again.</string>
@@ -516,6 +629,7 @@
     <string name="mp_ee56a53b" formatted="false">Media Servers</string>
     <string name="mp_ee87f6ec" formatted="false">Server Channels</string>
     <string name="mp_ef84e765" formatted="false">Administrator</string>
+    <string name="mp_efd4d978" formatted="false">Could not use this subscription. It may already exist, or the network may be unavailable.</string>
     <string name="mp_efd9aa2e" formatted="false">Download status</string>
     <string name="mp_emby_jellyfin_plex_377a4835" formatted="false">Bind your media server account to sync live Now Playing status and accurate progress to Emby, Jellyfin, and Plex.</string>
     <string name="mp_emby_jellyfin_plex_e2951fb0" formatted="false">Stream directly from bound Emby / Jellyfin / Plex servers when reachable, falling back to MoviePilot proxy automatically</string>
@@ -524,8 +638,9 @@
     <string name="mp_f0739f4f" formatted="false">This instance requires a client certificate. Sign in with a browser.</string>
     <string name="mp_f12849f1" formatted="false">Switch Server</string>
     <string name="mp_f152f119" formatted="false">Empty value</string>
-    <string name="mp_f1aff11d" formatted="false">Community Subscriptions</string>
+    <string name="mp_f1aff11d" formatted="false">Community Hub</string>
     <string name="mp_f28c38e5" formatted="false">Unable to connect. Check the address, port and server status, then retry.</string>
+    <string name="mp_f3940ada" formatted="false">Switch server</string>
     <string name="mp_f3ea6d34" formatted="false">Actions</string>
     <string name="mp_f40b79d7" formatted="false">Sites</string>
     <string name="mp_f4cd7ee5" formatted="false">Standard</string>
@@ -533,15 +648,19 @@
     <string name="mp_f567539b" formatted="false">Unknown artist</string>
     <string name="mp_f5f4160a" formatted="false">Home Screen Widgets</string>
     <string name="mp_f60cb7b6" formatted="false">Show password</string>
+    <string name="mp_f67c9a79" formatted="false">%1$s, selected</string>
     <string name="mp_f74efb4f" formatted="false">Widgets</string>
     <string name="mp_f79b3cea" formatted="false">Sites &amp; Rules</string>
     <string name="mp_f7b2a6ee" formatted="false">configured</string>
     <string name="mp_f84589c8" formatted="false">Some sign-in information could not be saved securely. You may need to enter it again next time.</string>
+    <string name="mp_f85e0eca" formatted="false">Reuse count</string>
     <string name="mp_f8d2d907" formatted="false">Danmaku Types</string>
     <string name="mp_f8dede89" formatted="false">The service returned a redirect. Check the full service address.</string>
     <string name="mp_f8ef7f2a" formatted="false">Playback speed</string>
     <string name="mp_f9578f6e" formatted="false">Top Fixed</string>
     <string name="mp_f9e6afb1" formatted="false">Notification server</string>
+    <string name="mp_fa6968d9" formatted="false">All genres</string>
+    <string name="mp_fabc141f" formatted="false">Search community shares…</string>
     <string name="mp_fadf24db" formatted="false">Save</string>
     <string name="mp_fb1c7dc7" formatted="false">Main navigation</string>
     <string name="mp_fc2d686b" formatted="false">Installed Plugins &amp; Store</string>
@@ -553,9 +672,11 @@
     <string name="mp_fd3b1706" formatted="false">Unable to generate a secure key. Please try again.</string>
     <string name="mp_fd60ff58" formatted="false">Notification Channels</string>
     <string name="mp_fd900500" formatted="false">Chinese Script Conversion</string>
+    <string name="mp_fd9a620f" formatted="false">Add the filters from “%1$s” to your subscriptions?</string>
     <string name="mp_fd9ce928" formatted="false">Manage sign-in keys for this account</string>
     <string name="mp_fdad07e6" formatted="false">Download %1$s, upload %2$s</string>
     <string name="mp_fdc1bfa5" formatted="false">Playback Mode</string>
+    <string name="mp_fe20133d" formatted="false">No popular subscriptions</string>
     <string name="mp_fe33307a" formatted="false">Media</string>
     <string name="mp_fe84e2eb" formatted="false">Video</string>
     <string name="mp_fea82dd2" formatted="false">Clear expression</string>
@@ -567,9 +688,11 @@
     <string name="mp_harmonyos_6_0_d857c546" formatted="false">This device OS does not support native passkeys (requires HarmonyOS 6.0 or later).</string>
     <string name="mp_http_https_5ce090ea" formatted="false">HTTP and HTTPS are supported. Sign-in information is saved separately for each server.</string>
     <string name="mp_http_https_774a69d0" formatted="false">Enter the full server address, including http:// or https://.</string>
+    <string name="mp_https_20eb3ae5" formatted="false">Allow self-signed HTTPS certificates</string>
     <string name="mp_https_27dd23e2" formatted="false">Passkeys are unavailable on this connection or system. Use HTTPS and a supported system.</string>
     <string name="mp_https_8346b93a" formatted="false">The server\'s HTTPS certificate is untrusted or expired. Fix the certificate and retry.</string>
     <string name="mp_https_apppush_ddee8bb6" formatted="false">Enter an HTTPS address matching the instance\'s AppPush notification server.</string>
+    <string name="mp_https_bb7fe2d6" formatted="false">Trust self-signed HTTPS certificates</string>
     <string name="mp_https_f56d307b" formatted="false">Supports HTTPS, local networks, and deployment subpaths.</string>
     <string name="mp_https_movie_pilot_org_ap_1cc7b749" formatted="false">The default is https://movie-pilot.org. When changing servers, use the same address in the instance\'s AppPush channel.</string>
     <string name="mp_https_tls_c53bebc2" formatted="false">Unable to establish a secure HTTPS connection. Check the server\'s TLS settings.</string>
@@ -581,6 +704,7 @@
     <string name="mp_moviepilot_00c24418" formatted="false">MoviePilot widgets</string>
     <string name="mp_moviepilot_0d734971" formatted="false">The notification server returned no account identity. Update the MoviePilot backend and retry.</string>
     <string name="mp_moviepilot_1313e380" formatted="false">The network is unavailable. For local servers, check MoviePilot\'s Local Network permission in Settings.</string>
+    <string name="mp_moviepilot_17f86e16" formatted="false">Gateway access granted. Your MoviePilot session token is unchanged.</string>
     <string name="mp_moviepilot_19ecc094" formatted="false">This server version does not support native passkeys. Upgrade MoviePilot to the latest version.</string>
     <string name="mp_moviepilot_44bc8971" formatted="false">Open MoviePilot</string>
     <string name="mp_moviepilot_4d98d7a3" formatted="false">Opening MoviePilot</string>
@@ -596,6 +720,9 @@
     <string name="mp_moviepilot_e7f15286" formatted="false">This page is not supported yet. Update MoviePilot and retry.</string>
     <string name="mp_moviepilot_f5a7ce49" formatted="false">Touch and hold the Home Screen, choose Edit → Add Widget and search for MoviePilot. You can also add widgets from Lock Screen customization or Today View. Edit a widget to select its server and content.</string>
     <string name="mp_mpv_0f7c51b4" formatted="false">MPV Enhanced</string>
+    <string name="mp_nas_bbfa7971" formatted="false">Enable if your local NAS uses a self-signed certificate</string>
+    <string name="mp_nas_c49746d8" formatted="false">Compatibility option for a local NAS with a self-signed certificate</string>
+    <string name="mp_nas_d63b91a1" formatted="false">For a local NAS or private certificates</string>
     <string name="mp_play_api_972d0fcb" formatted="false">Custom DandanPlay-Compatible API URL</string>
     <string name="mp_play_v2_62532af2" formatted="false">DandanPlay v2 Signature</string>
     <string name="mp_plex_x_plex_token_4678f466" formatted="false">Plex Access Token (X-Plex-Token)</string>

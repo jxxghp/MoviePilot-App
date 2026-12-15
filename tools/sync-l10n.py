@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从 shared/l10n/*.strings.json 生成 Android strings.xml 与鸿蒙 string.json，并校验 iOS 词条一致性。"""
+"""从 shared/l10n 生成三端语言资源和原生运行时的文案索引。"""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
+LANGUAGES = ("zh-Hans", "zh-Hant", "en")
+FORMAT_TOKEN = re.compile(r"%%|%[@d]")
 
 
 def stable_key_id(raw_key: str, prefix: str = "mp_") -> str:
@@ -22,24 +24,67 @@ def stable_key_id(raw_key: str, prefix: str = "mp_") -> str:
 
 
 def to_android_format(text: str) -> str:
-    """将 Apple %@ 格式占位符转换为 Android %1$s / %2$s 并转义 XML 特殊字符。"""
+    """为格式参数生成 Android 位置编号，保留已转义的百分号。"""
     count = 0
-    def repl(_m: re.Match[str]) -> str:
+
+    def replace_placeholder(match: re.Match[str]) -> str:
+        """保留百分号，并依据共享定义选择字符串或整数。"""
         nonlocal count
+        token = match.group()
+        if token == "%%":
+            return token
         count += 1
-        return f"%{count}$s"
-    converted = re.sub(r"%@", repl, text)
+        conversion = "s" if token == "%@" else "d"
+        return f"%{count}${conversion}"
+
+    converted = FORMAT_TOKEN.sub(replace_placeholder, text)
     escaped = escape(converted, {"'": r"\'", '"': r'\"'})
-    escaped = escaped.replace("\n", r"\n")
-    return escaped
+    return escaped.replace("\n", r"\n")
 
 
 def to_harmony_format(text: str) -> str:
     """将 Apple %@ 占位符转换为鸿蒙 %s 格式。"""
-    return text.replace("%@", "%s")
+    return FORMAT_TOKEN.sub(lambda match: "%s" if match.group() == "%@" else match.group(), text)
+
+
+def format_arguments(value: str) -> list[str]:
+    """按调用顺序读取入参类型，已转义的百分号不占用参数。"""
+    return [token for token in FORMAT_TOKEN.findall(value) if token != "%%"]
+
+
+def read_catalog(path: Path) -> dict[str, dict[str, str]]:
+    """每条固定文案都必须有三语译文，格式参数须与文案键一致。"""
+    entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
+    for key, translations in entries.items():
+        if set(translations) != set(LANGUAGES):
+            raise ValueError(f"{path.name} 语种不全：{key}")
+        expected = format_arguments(key)
+        for language, value in translations.items():
+            if not value.strip() or format_arguments(value) != expected:
+                raise ValueError(f"{path.name} 的 {language} 译文或格式参数无效：{key}")
+    return entries
+
+
+def quoted(value: str) -> str:
+    """保留 Unicode，并转义字符串里的引号、反斜线与换行。"""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def quote_kotlin(value: str) -> str:
+    """防止词条中的美元符号触发 Kotlin 字符串插值。"""
+    return quoted(value).replace("$", r"\$")
+
+
+def keyed_resources(entries: dict[str, dict[str, str]], prefix: str) -> dict[str, str]:
+    """由文案键确定资源名，检测稳定键碰撞。"""
+    keys = {key: stable_key_id(key, prefix) for key in entries}
+    if len(set(keys.values())) != len(keys):
+        raise ValueError(f"{prefix} 文案资源标识冲突")
+    return keys
 
 
 def write_or_check(path: Path, content: str, check: bool, drifted: list[str], root: Path) -> None:
+    """按模式写入生成物，或记录内容和路径的漂移。"""
     old = path.read_text(encoding="utf-8") if path.exists() else None
     if old == content:
         return
@@ -51,18 +96,16 @@ def write_or_check(path: Path, content: str, check: bool, drifted: list[str], ro
 
 
 def sync_l10n(root: Path = ROOT, check: bool = False) -> list[str]:
-    """生成 Android 与鸿蒙三语种资源文件（iOS 保留原有原始文案键以零回归）。"""
+    """生成三端同源译文，iOS 继续按原始中文键读取资源。"""
     drifted: list[str] = []
-    app_data = json.loads((root / "shared/l10n/app.strings.json").read_text(encoding="utf-8"))["entries"]
-    widget_data = json.loads((root / "shared/l10n/widgets.strings.json").read_text(encoding="utf-8"))["entries"]
+    app_data = read_catalog(root / "shared/l10n/app.strings.json")
+    widget_data = read_catalog(root / "shared/l10n/widgets.strings.json")
+    app_keys = keyed_resources(app_data, "mp_")
+    widget_keys = keyed_resources(widget_data, "mp_widget_")
+    merged = {resource: app_data[key] for key, resource in app_keys.items()}
+    merged.update({resource: widget_data[key] for key, resource in widget_keys.items()})
 
-    merged = {}
-    for k, v in app_data.items():
-        merged[stable_key_id(k, "mp_")] = v
-    for k, v in widget_data.items():
-        merged[stable_key_id(k, "mp_widget_")] = v
-
-    # Android values (zh-Hans -> default + zh-rCN, zh-Hant -> zh-rTW, en -> en)
+    # 模块内的 Compose 页面和小组件共用可直接引用的 Android 资源。
     android_langs = [
         ("values", "zh-Hans"),
         ("values-zh-rCN", "zh-Hans"),
@@ -82,7 +125,7 @@ def sync_l10n(root: Path = ROOT, check: bool = False) -> list[str]:
         lines.append("</resources>")
         lines.append("")
         write_or_check(
-            root / f"android/app/src/main/res/{folder}/strings.xml",
+            root / f"android/design-system/src/main/res/{folder}/moviepilot_strings.xml",
             "\n".join(lines),
             check,
             drifted,
@@ -109,10 +152,56 @@ def sync_l10n(root: Path = ROOT, check: bool = False) -> list[str]:
             root,
         )
 
+    # 应用与 WidgetKit 保持各自资源包，扩展可独立解析现有词条。
+    for folder, catalog in (
+        ("ios/Sources/MoviePilotCore/Resources", app_data),
+        ("ios/MoviePilotWidgets/Resources", widget_data),
+    ):
+        for language in LANGUAGES:
+            rows = ["/* 自动生成自 shared/l10n，请勿手工修改。 */"]
+            rows.extend(f"{quoted(key)} = {quoted(values[language])};" for key, values in sorted(catalog.items()))
+            write_or_check(
+                root / f"{folder}/{language}.lproj/Localizable.strings",
+                "\n".join(rows) + "\n",
+                check,
+                drifted,
+                root,
+            )
+
+    # 普通文案和小组件各有键空间，合并时优先使用应用文案供 App 页面复用。
+    runtime_keys = {**widget_keys, **app_keys}
+    kotlin_keys = [
+        "package com.moviepilot.designsystem",
+        "",
+        "/** 共享词条到 Android 资源的映射，由 tools/sync-l10n.py 生成。 */",
+        "internal val moviePilotStringResources = mapOf(",
+        *(
+            f"    {quote_kotlin(key)} to R.string.{resource},"
+            for key, resource in sorted(runtime_keys.items())
+        ),
+        ")",
+        "",
+    ]
+    write_or_check(
+        root / "android/design-system/src/main/java/com/moviepilot/designsystem/GeneratedStringResources.kt",
+        "\n".join(kotlin_keys), check, drifted, root,
+    )
+    harmony_keys = [
+        "/** 共享词条到鸿蒙资源的映射，由 tools/sync-l10n.py 生成。 */",
+        "export const moviePilotStringResources: Map<string, string> = new Map<string, string>([",
+        *(f"  [{quoted(key)}, '{resource}']," for key, resource in sorted(runtime_keys.items())),
+        "]);",
+        "",
+    ]
+    write_or_check(
+        root / "harmony/commons/design_system/src/main/ets/store/GeneratedStringResources.ets",
+        "\n".join(harmony_keys), check, drifted, root,
+    )
     return drifted
 
 
 def main(argv: list[str] | None = None) -> int:
+    """同步共享词条或为 CI 报告漂移。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="仅检查词条生成物是否同步")
     args = parser.parse_args(argv)

@@ -122,6 +122,15 @@ class NativeHttpTransport(
     private val cookieSessions = NativeCookieSessions()
     private val defaultClient: OkHttpClient = buildClient(trustAll = false)
     private val selfSignedClient: OkHttpClient by lazy { buildClient(trustAll = true) }
+    @Volatile private var requestLanguage = "zh-CN"
+
+    /** 当前界面语言用于后续同实例 REST 与 SSE 请求的固定提示翻译。 */
+    fun setRequestLanguage(tag: String) {
+        requestLanguage = when (tag) {
+            "zh-CN", "zh-TW", "en-US" -> tag
+            else -> "zh-CN"
+        }
+    }
 
     /** 复用与用户证书选项对应的客户端，避免每次请求重新建立连接池。 */
     private fun client(): OkHttpClient =
@@ -132,9 +141,10 @@ class NativeHttpTransport(
 
     /** 请求入口同步捕获原代次和 CF Token，不能在 IO 线程按同名新登录重新取资格。 */
     fun captureCookieRequest(url: String, token: String?): NativeCookieRequest {
+        val language = requestLanguage
         val original = cookieSessions.capture(url, token)
         if (!original.permits(url)) return original
-        return original.withCloudflareToken(cfAccessTokenProvider?.invoke(url))
+        return original.withRequestMetadata(cfAccessTokenProvider?.invoke(url), language)
     }
 
     /** 登录尝试独占空 Cookie 容器；认证前只可补充本实例 CF 资格，不继承旧账号 Cookie。 */
@@ -145,9 +155,10 @@ class NativeHttpTransport(
 
     /** 刷新同一候选快照的 CF 资格，不因等待 Provider 而改绑活动认证代次或其它实例。 */
     internal fun refreshLoginCookieRequest(original: NativeCookieRequest, url: String): NativeCookieRequest {
+        val language = requestLanguage
         val base = original.serverUrl ?: return NativeCookieRequest.NONE
         if (!original.isLoginCandidateFor(base) || !original.permits(url)) return NativeCookieRequest.NONE
-        return original.withCloudflareToken(cfAccessTokenProvider?.invoke(url))
+        return original.withRequestMetadata(cfAccessTokenProvider?.invoke(url), language)
     }
 
     /** 存储提交和新会话激活后移交本认证事务 Cookie；不从任何原活动 Jar 复制资源资格。 */
@@ -161,6 +172,9 @@ class NativeHttpTransport(
         val url = original.url
         val builder = original.newBuilder()
         if (requestScope.permits(url.toString())) {
+            if (original.header("X-MoviePilot-Locale") == null) {
+                requestScope.language?.let { builder.header("X-MoviePilot-Locale", it) }
+            }
             requestScope.token?.let { builder.header("Authorization", "Bearer $it") }
             val explicitPairs = original.header("Cookie").orEmpty().split(';').map(String::trim)
                 .filter { it.substringBefore('=').isNotEmpty() && it.contains('=') }
@@ -177,6 +191,7 @@ class NativeHttpTransport(
         } else {
             builder.removeHeader("Authorization").removeHeader("Cookie").removeHeader("cf-access-token")
                 .removeHeader("CF-Access-Client-Id").removeHeader("CF-Access-Client-Secret")
+                .removeHeader("X-MoviePilot-Locale")
         }
         val response = chain.proceed(builder.build())
         requestScope.save(url, Cookie.parseAll(url, response.headers))

@@ -90,7 +90,11 @@ import com.moviepilot.designsystem.LocalHazeState
 import com.moviepilot.designsystem.LocalMediaZoomController
 import com.moviepilot.designsystem.LocalPetPageKey
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.LocalNativeAppLanguage
+import com.moviepilot.designsystem.LocalNativeAppLanguageSelection
 import com.moviepilot.designsystem.LocalSnackbarHostState
+import com.moviepilot.designsystem.NativeLanguagePreferences
+import com.moviepilot.designsystem.nativeSystemLanguage
 import com.moviepilot.designsystem.MainTab
 import com.moviepilot.designsystem.MediaZoomDismissContainer
 import com.moviepilot.designsystem.MediaZoomTransitionController
@@ -181,6 +185,7 @@ import com.moviepilot.rustbridge.MediaPersonDto
 import com.moviepilot.rustbridge.MediaSeasonDto
 import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.NativeSecretStore
 import com.moviepilot.rustbridge.MusicAlbumDto
 import com.moviepilot.rustbridge.PlaybackChapterDto
 import com.moviepilot.rustbridge.PlaybackSyncSessionTracker
@@ -409,6 +414,20 @@ fun MoviePilotRootShell(
 
     var allowSelfSignedTls by remember { mutableStateOf(repository.secretStore.allowSelfSignedTls) }
     var isSwitchingServer by rememberSaveable { mutableStateOf(false) }
+    val languages = remember(context.applicationContext) { NativeLanguagePreferences(context) }
+    val systemLanguage = nativeSystemLanguage()
+    val connectedUrl = when (val current = session) {
+        is SessionState.Authenticated -> current.serverUrl
+        is SessionState.NeedsLogin -> current.serverUrl
+        SessionState.Unconnected -> null
+    }
+    val localeInstanceId = remember(connectedUrl) { connectedUrl?.let { NativeSecretStore.instanceId(it) } }
+    val isChoosingServer = session is SessionState.Unconnected || isSwitchingServer
+    val activeLanguage = localeInstanceId?.let(languages::stored) ?: systemLanguage
+    val currentLanguage = if (isChoosingServer) languages.pending() ?: activeLanguage else activeLanguage
+    LaunchedEffect(localeInstanceId, activeLanguage) {
+        repository.transport.setRequestLanguage(activeLanguage.tag)
+    }
     var selectedTabId by rememberSaveable { mutableStateOf(MainTab.Discover.id) }
     val selectedTab = MainTab.entries.firstOrNull { it.id == selectedTabId } ?: MainTab.Discover
     val visitedTabs = remember { mutableStateListOf(MainTab.Discover) }
@@ -1168,7 +1187,10 @@ fun MoviePilotRootShell(
                 }
             }
             activeMedalShowcase != null -> activeMedalShowcase = null
-            isSwitchingServer -> isSwitchingServer = false
+            isSwitchingServer -> {
+                languages.cancelPending()
+                isSwitchingServer = false
+            }
             activeStack.isNotEmpty() -> popRoute()
             selectedTab != MainTab.Discover -> selectedTabId = MainTab.Discover.id
         }
@@ -1336,7 +1358,10 @@ fun MoviePilotRootShell(
                 return@LaunchedEffect
             }
 
-            isSwitchingServer = false
+            if (isSwitchingServer) {
+                languages.cancelPending()
+                isSwitchingServer = false
+            }
             activeMedalShowcase = null
             if (obj != null) {
                 when (kind) {
@@ -1625,6 +1650,12 @@ fun MoviePilotRootShell(
         LocalBottomOverlayInset provides bottomOverlayInset,
         LocalMediaZoomController provides mediaZoomController,
         LocalPetPageKey provides currentStateKey,
+        LocalNativeAppLanguage provides currentLanguage,
+        LocalNativeAppLanguageSelection provides { language ->
+            val instanceId = localeInstanceId.takeUnless { isChoosingServer }
+            languages.select(language, instanceId)
+            if (instanceId != null) repository.transport.setRequestLanguage(language.tag)
+        },
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -1657,27 +1688,32 @@ fun MoviePilotRootShell(
                         CinematicAmbientGradient()
 
                         CompositionLocalProvider(LocalHazeState provides null) {
-                            val currentConnectedUrl = when (val cur = session) {
-                                is SessionState.Authenticated -> cur.serverUrl
-                                is SessionState.NeedsLogin -> cur.serverUrl
-                                SessionState.Unconnected -> null
-                            }
-                            if (session is SessionState.Unconnected || isSwitchingServer) {
+                            if (isChoosingServer) {
                                 ServerConnectionScreen(
                                     savedServers = savedServers,
-                                    currentServerUrl = currentConnectedUrl,
-                                    onBack = if (isSwitchingServer) ({ isSwitchingServer = false }) else null,
+                                    currentServerUrl = connectedUrl,
+                                    onBack = if (isSwitchingServer) ({
+                                        languages.cancelPending()
+                                        isSwitchingServer = false
+                                    }) else null,
                                     onConnect = { rawUrl ->
                                         val normalizedRes = RustCoreBridge.normalizeAddress(rawUrl)
                                         normalizedRes.fold(
                                             onSuccess = { normalized ->
-                                                if (isSwitchingServer && !currentConnectedUrl.isNullOrBlank() &&
-                                                    normalized.trimEnd('/').equals(currentConnectedUrl.trimEnd('/'), ignoreCase = true)
-                                                ) {
+                                                val selectedID = NativeSecretStore.instanceId(normalized)
+                                                if (isSwitchingServer && selectedID == localeInstanceId) {
+                                                    languages.activate(selectedID)
+                                                    repository.transport.setRequestLanguage(
+                                                        (languages.stored(selectedID) ?: systemLanguage).tag,
+                                                    )
                                                     isSwitchingServer = false
                                                     Result.success(normalized)
                                                 } else {
                                                     repository.connectServer(rawUrl) {
+                                                        languages.activate(selectedID)
+                                                        repository.transport.setRequestLanguage(
+                                                            (languages.stored(selectedID) ?: systemLanguage).tag,
+                                                        )
                                                         stopSessionBoundPlayback()
                                                         clearAllNavigationAndWebSession()
                                                         isSwitchingServer = false
@@ -1688,11 +1724,18 @@ fun MoviePilotRootShell(
                                         )
                                     },
                                     onSelectSaved = { entry ->
-                                        if (isSwitchingServer && !currentConnectedUrl.isNullOrBlank() &&
-                                            entry.url.trimEnd('/').equals(currentConnectedUrl.trimEnd('/'), ignoreCase = true)
-                                        ) {
+                                        val selectedID = NativeSecretStore.instanceId(entry.url)
+                                        if (isSwitchingServer && selectedID == localeInstanceId) {
+                                            languages.activate(selectedID)
+                                            repository.transport.setRequestLanguage(
+                                                (languages.stored(selectedID) ?: systemLanguage).tag,
+                                            )
                                             isSwitchingServer = false
                                         } else if (repository.selectSavedServer(entry) {
+                                            languages.activate(selectedID)
+                                            repository.transport.setRequestLanguage(
+                                                (languages.stored(selectedID) ?: systemLanguage).tag,
+                                            )
                                             stopSessionBoundPlayback()
                                             clearAllNavigationAndWebSession()
                                         }) {
@@ -1703,6 +1746,7 @@ fun MoviePilotRootShell(
                                     },
                                     onDeleteSaved = { url ->
                                         if (repository.forgetServer(url)) {
+                                            languages.forget(NativeSecretStore.instanceId(url))
                                             if (repository.session.value is SessionState.Unconnected) isSwitchingServer = false
                                         } else {
                                             scope.launch { snackbarHostState.showSnackbar("无法忘记服务，本机登录状态未能安全保存，请重试") }

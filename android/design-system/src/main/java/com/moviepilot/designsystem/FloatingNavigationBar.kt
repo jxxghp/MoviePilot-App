@@ -148,7 +148,7 @@ private fun MainTabIcon(
         MainTab.Subscribe -> {
             Icon(
                 imageVector = if (active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                contentDescription = tab.label,
+                contentDescription = moviePilotText(tab.label),
                 tint = tint,
                 modifier = Modifier.size(baseSize),
             )
@@ -179,7 +179,7 @@ private fun MainTabIcon(
         MainTab.Workspace -> {
             Icon(
                 imageVector = if (active) Icons.Rounded.GridView else Icons.Outlined.GridView,
-                contentDescription = tab.label,
+                contentDescription = moviePilotText(tab.label),
                 tint = tint,
                 modifier = Modifier.size(baseSize),
             )
@@ -362,7 +362,7 @@ fun MoviePilotBottomNavigationBar(
                                 userInitial = userInitial,
                             )
                             Text(
-                                text = tab.label,
+                                text = moviePilotText(tab.label),
                                 color = contentColor,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.sp,
@@ -401,7 +401,7 @@ fun MoviePilotBottomNavigationBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
-                    contentDescription = "全局搜索",
+                    contentDescription = moviePilotText("全局搜索"),
                     tint = if (colors.isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF141821),
                     modifier = Modifier.size(24.dp),
                 )
@@ -467,7 +467,7 @@ fun FloatingNavigationRail(
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
                             Icons.Rounded.Search,
-                            contentDescription = "全局搜索",
+                            contentDescription = moviePilotText("全局搜索"),
                             modifier = Modifier.size(if (compactHeight) 20.dp else 24.dp),
                         )
                     }
@@ -526,7 +526,7 @@ fun FloatingNavigationRail(
                             )
                         }
                         Text(
-                            text = tab.label,
+                            text = moviePilotText(tab.label),
                             color = contentColor,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = if (compactHeight) 10.sp else 11.sp,

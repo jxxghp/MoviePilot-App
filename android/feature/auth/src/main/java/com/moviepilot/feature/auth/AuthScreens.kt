@@ -64,7 +64,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,14 +77,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviepilot.designsystem.NativeLanguageMenu
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.CinematicCircleButton
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeBrandDrawable
-import com.moviepilot.designsystem.rememberIsTelevision
 import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.designsystem.remoteInputFocusHighlight
 import com.moviepilot.designsystem.remoteInputFocusTracker
@@ -101,6 +102,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+
+/** 在已有连接与登录顶栏按钮中打开语言菜单，并保留遥控器焦点反馈。 */
+@Composable
+private fun AuthLanguageButton(size: Dp = 44.dp) {
+    NativeLanguageMenu { open ->
+        CinematicCircleButton(
+            icon = Icons.Outlined.Language,
+            contentDescription = moviePilotText("语言"),
+            onClick = open,
+            modifier = Modifier.remoteFocusHighlight(CircleShape),
+            size = size,
+        )
+    }
+}
 
 /**
  * 连接服务页面（1:1 对标 iOS 黄金截图 `native-v2-01-connection.jpg`）：
@@ -120,7 +135,6 @@ fun ServerConnectionScreen(
 ) {
     val colors = LocalMoviePilotColors.current
     val cfg = LocalConfiguration.current
-    val isTelevision = rememberIsTelevision()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
@@ -147,7 +161,7 @@ fun ServerConnectionScreen(
                         val addressFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
                             if (address.isEmpty()) {
-                                Text("MoviePilot 服务地址", color = colors.textMuted, fontSize = 16.sp)
+                                Text(moviePilotText("MoviePilot 服务地址"), color = colors.textMuted, fontSize = 16.sp)
                             }
                             BasicTextField(
                                 value = address,
@@ -164,7 +178,7 @@ fun ServerConnectionScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("快捷前缀", color = colors.textMuted, fontSize = 12.sp)
+                        Text(moviePilotText("快捷前缀"), color = colors.textMuted, fontSize = 12.sp)
                         NativeAdaptivePill(
                             title = "https://",
                             selected = address.startsWith("https://"),
@@ -187,8 +201,8 @@ fun ServerConnectionScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("允许自签名 HTTPS 证书", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text("内网 NAS 或私有证书环境可开启", color = colors.textMuted, fontSize = 11.5.sp)
+                            Text(moviePilotText("允许自签名 HTTPS 证书"), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(moviePilotText("内网 NAS 或私有证书环境可开启"), color = colors.textMuted, fontSize = 11.5.sp)
                         }
                         Switch(
                             checked = allowSelfSignedTls,
@@ -202,7 +216,7 @@ fun ServerConnectionScreen(
 
             Spacer(Modifier.height(10.dp))
             Text(
-                text = errorMessage ?: "支持 HTTPS、局域网地址和部署子路径。",
+                text = errorMessage ?: moviePilotText("支持 HTTPS、局域网地址和部署子路径。"),
                 color = if (errorMessage != null) colors.danger else colors.textMuted,
                 fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
@@ -211,7 +225,7 @@ fun ServerConnectionScreen(
             Spacer(Modifier.height(if (isShortWideLandscape) 14.dp else 20.dp))
             val canConnect = address.trim().isNotEmpty()
             GlassPrimaryPillButton(
-                title = "连接",
+                title = moviePilotText("连接"),
                 enabled = canConnect,
                 onClick = {
                     onConnect(address).onFailure { errorMessage = it.message ?: "服务地址无效" }
@@ -259,7 +273,7 @@ fun ServerConnectionScreen(
             if (savedServers.isNotEmpty()) {
                 Spacer(Modifier.height(if (isShortWideLandscape) 20.dp else 32.dp))
                 Text(
-                    text = "已保存的服务",
+                    text = moviePilotText("已保存的服务"),
                     color = colors.textSecondary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -298,7 +312,7 @@ fun ServerConnectionScreen(
                                                     .background(colors.success.copy(alpha = 0.18f))
                                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                                             ) {
-                                                Text("当前", color = colors.success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                                Text(moviePilotText("当前"), color = colors.success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -310,7 +324,7 @@ fun ServerConnectionScreen(
                                 ) {
                                     Icon(
                                         Icons.Outlined.DeleteOutline,
-                                        contentDescription = "删除已保存服务",
+                                        contentDescription = moviePilotText("删除已保存服务"),
                                         tint = colors.textMuted,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -343,7 +357,7 @@ fun ServerConnectionScreen(
                 if (onBack != null) {
                     CinematicCircleButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = moviePilotText("返回"),
                         onClick = onBack,
                         modifier = Modifier.remoteFocusHighlight(CircleShape),
                         size = 38.dp,
@@ -352,16 +366,9 @@ fun ServerConnectionScreen(
                     Spacer(Modifier.size(38.dp))
                 }
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text("连接服务", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(moviePilotText("连接服务"), color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
-                CinematicCircleButton(
-                    icon = Icons.Outlined.Language,
-                    contentDescription = "语言",
-                    onClick = {},
-                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
-                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
-                    size = 38.dp,
-                )
+                AuthLanguageButton(size = 38.dp)
             }
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -405,7 +412,7 @@ fun ServerConnectionScreen(
                 if (onBack != null) {
                     CinematicCircleButton(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回",
+                        contentDescription = moviePilotText("返回"),
                         onClick = onBack,
                         modifier = Modifier.remoteFocusHighlight(CircleShape),
                     )
@@ -413,15 +420,9 @@ fun ServerConnectionScreen(
                     Spacer(Modifier.size(44.dp))
                 }
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text("连接服务", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(moviePilotText("连接服务"), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
-                CinematicCircleButton(
-                    icon = Icons.Outlined.Language,
-                    contentDescription = "语言",
-                    onClick = {},
-                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
-                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
-                )
+                AuthLanguageButton()
             }
 
             Spacer(Modifier.height(28.dp))
@@ -447,7 +448,6 @@ fun LoginScreen(
 ) {
     val colors = LocalMoviePilotColors.current
     val cfg = LocalConfiguration.current
-    val isTelevision = rememberIsTelevision()
     val context = LocalContext.current
     val isShortWideLandscape = cfg.screenWidthDp >= 640 && cfg.screenHeightDp < 520
     val scope = rememberCoroutineScope()
@@ -524,7 +524,7 @@ fun LoginScreen(
         ) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(colors.success))
             Text(serverUrl, color = colors.textSecondary, fontSize = 13.sp, maxLines = 1)
-            Icon(Icons.Outlined.Refresh, contentDescription = "切换实例", tint = colors.textMuted, modifier = Modifier.size(14.dp))
+            Icon(Icons.Outlined.Refresh, contentDescription = moviePilotText("切换实例"), tint = colors.textMuted, modifier = Modifier.size(14.dp))
         }
     }
 
@@ -545,7 +545,7 @@ fun LoginScreen(
                         Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                         val usernameFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
-                            if (username.isEmpty()) Text("用户名", color = colors.textMuted, fontSize = 16.sp)
+                            if (username.isEmpty()) Text(moviePilotText("用户名"), color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
                                 value = username,
                                 onValueChange = { cancelAuthentication(); username = it; notice = null },
@@ -565,7 +565,7 @@ fun LoginScreen(
                         Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                         val passwordFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
-                            if (password.isEmpty()) Text("密码", color = colors.textMuted, fontSize = 16.sp)
+                            if (password.isEmpty()) Text(moviePilotText("密码"), color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
                                 value = password,
                                 onValueChange = { cancelAuthentication(); password = it; notice = null },
@@ -579,7 +579,7 @@ fun LoginScreen(
                         IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape)) {
                             Icon(
                                 if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = "显示密码",
+                                contentDescription = moviePilotText(if (showPassword) "隐藏密码" else "显示密码"),
                                 tint = colors.textSecondary,
                             )
                         }
@@ -595,7 +595,7 @@ fun LoginScreen(
                             Icon(Icons.Outlined.Key, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
                             val otpFocused = rememberRemoteInputFocusState()
                             Box(modifier = Modifier.weight(1f)) {
-                                if (otpCode.isEmpty()) Text("6 位动态验证码 (OTP)", color = colors.textMuted, fontSize = 15.sp)
+                                if (otpCode.isEmpty()) Text(moviePilotText("6 位动态验证码 (OTP)"), color = colors.textMuted, fontSize = 15.sp)
                                 BasicTextField(
                                     value = otpCode,
                                     onValueChange = { cancelAuthentication(); otpCode = it },
@@ -620,7 +620,7 @@ fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("保持登录", color = colors.textPrimary, fontSize = 15.sp)
+                        Text(moviePilotText("保持登录"), color = colors.textPrimary, fontSize = 15.sp)
                         Switch(
                             checked = keepLogin,
                             onCheckedChange = { cancelAuthentication(); keepLogin = it; repository.secretStore.keepLogin = it },
@@ -634,7 +634,7 @@ fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("记住账号密码", color = colors.textPrimary, fontSize = 15.sp)
+                        Text(moviePilotText("记住账号密码"), color = colors.textPrimary, fontSize = 15.sp)
                         Switch(
                             checked = rememberCreds,
                             onCheckedChange = { enabled ->
@@ -655,9 +655,9 @@ fun LoginScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = notice ?: if (showOtpField) {
-                    "请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。"
+                    moviePilotText("请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。")
                 } else {
-                    "密码仅在本机安全保存，验证码不会保存。"
+                    moviePilotText("密码仅在本机安全保存，验证码不会保存。")
                 },
                 color = if (notice != null) colors.warning else colors.textMuted,
                 fontSize = 12.sp,
@@ -744,7 +744,7 @@ fun LoginScreen(
             val hasCf = remember(serverUrl, cfRevision) { repository.cloudflareOAuth.hasSession(serverUrl) }
             val anyBusy = loading || passkeyLoading || cfAuthBusy
             GlassPrimaryPillButton(
-                title = if (loading) "正在登录..." else "登录",
+                title = if (loading) moviePilotText("正在登录...") else moviePilotText("登录"),
                 enabled = !anyBusy && username.isNotBlank() && password.isNotBlank(),
                 loading = loading,
                 onClick = submitPasswordLogin,
@@ -759,7 +759,7 @@ fun LoginScreen(
                 ) {
                     if (passkeySupported) {
                         SecondaryAuthPillButton(
-                            title = "通行密钥",
+                            title = moviePilotText("通行密钥"),
                             icon = Icons.Outlined.Key,
                             enabled = !anyBusy,
                             loading = passkeyLoading,
@@ -815,22 +815,15 @@ fun LoginScreen(
             ) {
                 CinematicCircleButton(
                     icon = Icons.Outlined.Dns,
-                    contentDescription = "切换服务",
+                    contentDescription = moviePilotText("切换服务"),
                     onClick = switchServer,
                     modifier = Modifier.remoteFocusHighlight(CircleShape),
                     size = 38.dp,
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text("登录", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(moviePilotText("登录"), color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
-                CinematicCircleButton(
-                    icon = Icons.Outlined.Language,
-                    contentDescription = "语言",
-                    onClick = {},
-                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
-                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
-                    size = 38.dp,
-                )
+                AuthLanguageButton(size = 38.dp)
             }
             Row(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -873,20 +866,14 @@ fun LoginScreen(
             ) {
                 CinematicCircleButton(
                     icon = Icons.Outlined.Dns,
-                    contentDescription = "切换服务",
+                    contentDescription = moviePilotText("切换服务"),
                     onClick = switchServer,
                     modifier = Modifier.remoteFocusHighlight(CircleShape),
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text("登录", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(moviePilotText("登录"), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 }
-                CinematicCircleButton(
-                    icon = Icons.Outlined.Language,
-                    contentDescription = "语言",
-                    onClick = {},
-                    // 语言入口尚未实现；电视保留外观，但不让遥控焦点落到空操作。
-                    modifier = Modifier.focusProperties { canFocus = !isTelevision }.remoteFocusHighlight(CircleShape),
-                )
+                AuthLanguageButton()
             }
 
             Spacer(Modifier.height(18.dp))
@@ -929,11 +916,11 @@ private fun CloudflareAccessCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (!showAuthenticate) {
-                            if (hasSession) "Cloudflare Access 已授权" else "检测到 Cloudflare Access 验证要求"
+                            if (hasSession) moviePilotText("Cloudflare Access 已授权") else moviePilotText("检测到 Cloudflare Access 验证要求")
                         } else when {
-                            busy -> "正在进行 Cloudflare Access 认证..."
-                            hasSession -> "重新进行 Cloudflare Access 认证"
-                            else -> "通过 Cloudflare Access 认证"
+                            busy -> moviePilotText("正在进行 Cloudflare Access 认证…")
+                            hasSession -> moviePilotText("重新进行 Cloudflare Access 认证")
+                            else -> moviePilotText("通过 Cloudflare Access 认证")
                         },
                         color = colors.textPrimary,
                         fontSize = 14.sp,
@@ -941,9 +928,9 @@ private fun CloudflareAccessCard(
                     )
                     Text(
                         text = notice ?: if (hasSession) {
-                            "已获取同源网关凭据，不影响 MoviePilot 账号令牌"
+                            moviePilotText("已获取同源网关凭据，不影响 MoviePilot 账号令牌")
                         } else {
-                            "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权"
+                            moviePilotText("若服务部署在 Cloudflare Access 后可先完成 OAuth 授权")
                         },
                         color = if (hasSession) colors.success else colors.textMuted,
                         fontSize = 11.5.sp,
@@ -981,7 +968,7 @@ private fun CloudflareAccessCard(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "清除 Cloudflare Access 授权",
+                        text = moviePilotText("清除 Cloudflare Access 授权"),
                         color = colors.danger,
                         fontSize = 13.sp,
                     )
@@ -1013,7 +1000,7 @@ private fun BrandHeaderBlock(compact: Boolean = false) {
     )
     Spacer(Modifier.height(4.dp))
     Text(
-        text = "你的媒体世界，随时连接。",
+        text = moviePilotText("你的媒体世界，随时连接。"),
         color = colors.textSecondary,
         fontSize = if (compact) 13.sp else 14.sp,
     )

@@ -8,7 +8,9 @@ import {
   common
 } from '@kit.AbilityKit';
 import { display, window, KeyboardAvoidMode } from '@kit.ArkUI';
-import { HarmonyAdaptiveLayout, HarmonyAppearanceStore, PlaybackPreferencesStore } from '@moviepilot/design_system';
+import {
+  HarmonyAdaptiveLayout, HarmonyAppearanceStore, PlaybackPreferencesStore, harmonySystemLanguages
+} from '@moviepilot/design_system';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -147,6 +149,7 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
     HarmonyAppearanceStore.initDefaults();
     HarmonyAppearanceStore.ensureAppStorageDefaults();
+    HarmonyAppearanceStore.syncSystemLanguage(harmonySystemLanguages(this.context.config.language));
     PlaybackPreferencesStore.ensureAppStorageDefaults();
     EntryAbility.appCtx = this.context;
     EntryAbility.windowLoaded = false;
@@ -223,9 +226,10 @@ export default class EntryAbility extends UIAbility {
     this.handleIncomingWant(want);
   }
 
-  /** 系统配置变化时同步明确的深浅色状态。 */
+  /** 系统配置变化时同步深浅色和未设置偏好的界面语言。 */
   onConfigurationUpdate(newConfig: Configuration): void {
     this.syncSystemColorMode(newConfig.colorMode);
+    HarmonyAppearanceStore.syncSystemLanguage(harmonySystemLanguages(newConfig.language));
   }
 
   /** 注册应用级环境监听，与 UIAbility.onConfigurationUpdate 双保险响应系统深浅色切换。 */

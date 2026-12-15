@@ -18,6 +18,36 @@ import org.junit.Test
 
 /** 通过真实回环 HTTP 验证各生产入口同时发送资源 Cookie 与 CF Cookie，并消费同源响应续签。 */
 class NativeCookieBoundaryTest {
+    /** 本实例使用捕获时的语言，外部请求即使显式传入也会剥除实例语言头。 */
+    @Test fun requestLanguageFollowsItsOriginalInstance() = runBlocking {
+        MockWebServer().use { server ->
+            MockWebServer().use { outside ->
+                val root = server.url("/moviepilot/").toString()
+                val url = server.url("/moviepilot/api/v1/").toString()
+                val transport = NativeHttpTransport()
+                transport.replaceCookieSession(root, SYNTHETIC_BEARER)
+                transport.setRequestLanguage("zh-TW")
+                val request = transport.captureCookieRequest(url, SYNTHETIC_BEARER)
+                transport.setRequestLanguage("en-US")
+                server.enqueue(MockResponse().setBody("ok"))
+                outside.enqueue(MockResponse().setBody("ok"))
+                assertEquals(200, withTimeout(3_000) {
+                    transport.execute(url, token = SYNTHETIC_BEARER, cookieRequest = request)
+                }.status)
+                assertEquals("zh-TW", server.takeRequest(3, TimeUnit.SECONDS)?.getHeader("X-MoviePilot-Locale"))
+                assertEquals(200, withTimeout(3_000) {
+                    transport.execute(
+                        outside.url("/outside").toString(),
+                        extraHeaders = mapOf("X-MoviePilot-Locale" to "zh-TW"),
+                        cookieRequest = request,
+                    )
+                }.status)
+                val externalRequest = requireNotNull(outside.takeRequest(3, TimeUnit.SECONDS))
+                assertEquals(null, externalRequest.getHeader("X-MoviePilot-Locale"))
+            }
+        }
+    }
+
     /** 普通 REST 在已有资源 Cookie 时仍须保留 CF Cookie，下一次请求使用服务端续签值。 */
     @Test fun synchronousRestPreservesResourceAndCloudflareCookiesAcrossRenewal() = runBlocking {
         assertRestCookieRenewal(cancellable = false)

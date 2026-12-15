@@ -119,6 +119,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.CinematicGlassCapsule
 import com.moviepilot.designsystem.CinematicGlassSurface
@@ -1993,7 +1994,7 @@ fun SubscribeCommunityScreen(
     onOpenMedia: (MediaCardItem) -> Unit = {},
 ) {
     val bottomOverlayInset = LocalBottomOverlayInset.current
-    val tabLabels = remember { listOf("热门电影", "热门剧集", "社区分享") }
+    val tabLabels = listOf(moviePilotText("热门电影"), moviePilotText("热门剧集"), moviePilotText("社区分享"))
     var selectedIdx by rememberSaveable { mutableIntStateOf(0) }
 
     ExpressiveTintedScaffold(
@@ -2040,7 +2041,7 @@ private fun SubscribeCommunityContent(
     val authScope = repository.globalSearchSession.collectAsState().value
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val tabKeys = remember { listOf("popular_movie", "popular_tv", "shares") }
-    val tabLabels = remember { listOf("热门电影", "热门剧集", "社区分享") }
+    val tabLabels = listOf(moviePilotText("热门电影"), moviePilotText("热门剧集"), moviePilotText("社区分享"))
     var internalIdx by rememberSaveable { mutableIntStateOf(0) }
     val selectedIdx = externalTabIndex ?: internalIdx
     val tab = tabKeys[selectedIdx.coerceIn(0, tabKeys.lastIndex)]
@@ -2165,12 +2166,12 @@ private fun SubscribeCommunityContent(
                 draftName = value
                 if (value.isEmpty() && shareLookup.isNotEmpty()) submitShareSearch()
             },
-            placeholder = "搜索社区分享",
+            placeholder = moviePilotText("搜索社区分享"),
             modifier = Modifier.padding(horizontal = margin, vertical = 6.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submitShareSearch() }),
             trailing = {
-                TextButton(onClick = { submitShareSearch() }) { Text("搜索") }
+                TextButton(onClick = { submitShareSearch() }) { Text(moviePilotText("搜索")) }
             },
         )
 
@@ -2197,13 +2198,13 @@ private fun SubscribeCommunityContent(
                     if (failedSharePage == 1) {
                         item {
                             Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("暂时无法载入订阅分享", color = colors.textSecondary)
+                                Text(moviePilotText("暂时无法载入订阅分享"), color = colors.textSecondary)
                                 TextButton(onClick = { scope.launch { loadShares(first = true) } }) { Text("重试") }
                             }
                         }
                     } else if (shares.isEmpty()) {
                         item {
-                            Text("暂无匹配的订阅分享", modifier = Modifier.padding(vertical = 24.dp), color = colors.textSecondary)
+                            Text(moviePilotText("暂无匹配的订阅分享"), modifier = Modifier.padding(vertical = 24.dp), color = colors.textSecondary)
                         }
                     }
                     items(shares, key = { it.id }) { entry ->
@@ -2277,7 +2278,7 @@ private fun SubscribeCommunityContent(
                                     ) {
                                         if (!share.shareUser.isNullOrBlank()) {
                                             Text(
-                                                text = "分享者：${share.shareUser}",
+                                                text = moviePilotText("分享者：%@", share.shareUser.orEmpty()),
                                                 color = colors.textMuted,
                                                 fontSize = 11.sp,
                                                 maxLines = 1,
@@ -2290,9 +2291,9 @@ private fun SubscribeCommunityContent(
                                         Spacer(Modifier.width(8.dp))
                                         NativeAdaptivePill(
                                             title = when {
-                                                isForked -> "已复用"
-                                                isForking -> "复用中…"
-                                                else -> "复用订阅"
+                                                isForked -> moviePilotText("已复用")
+                                                isForking -> moviePilotText("复用中…")
+                                                else -> moviePilotText("复用订阅")
                                             },
                                             selected = !isForked,
                                             onClick = {
@@ -2313,7 +2314,7 @@ private fun SubscribeCommunityContent(
                                     CircularProgressIndicator(Modifier.size(24.dp))
                                 } else {
                                     TextButton(onClick = { scope.launch { loadShares(first = false) } }) {
-                                        Text(if (failedSharePage != null) "读取失败，重试" else "加载更多")
+                                        Text(moviePilotText(if (failedSharePage != null) "读取失败，重试" else "加载更多"))
                                     }
                                 }
                             }
@@ -2329,11 +2330,11 @@ private fun SubscribeCommunityContent(
         val shareKey = entry.id
         AlertDialog(
             onDismissRequest = { pendingForkShare = null },
-            title = { Text("复用订阅") },
-            text = { Text("将「${share.title}」的过滤规则添加到我的订阅列表吗？") },
+            title = { Text(moviePilotText("复用订阅")) },
+            text = { Text(moviePilotText("将「%@」的过滤规则添加到我的订阅列表吗？", share.title)) },
             dismissButton = {
                 TextButton(onClick = { pendingForkShare = null }) {
-                    Text("取消")
+                    Text(moviePilotText("取消"))
                 }
             },
             confirmButton = {
@@ -2355,7 +2356,7 @@ private fun SubscribeCommunityContent(
                         }
                     },
                 ) {
-                    Text("确认复用")
+                    Text(moviePilotText(moviePilotText("确认复用")))
                 }
             },
         )
@@ -2381,7 +2382,9 @@ private fun PopularSubscriptionsContent(
     val colors = LocalMoviePilotColors.current
     val contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding)
     val genres = remember(television) { MoviePilotRepository.popularSubscriptionGenres(television) }
-    val ratingOptions = remember { (0..10).map { it to if (it == 0) "不限评分" else "评分 ≥ $it" } }
+    val ratingOptions = (0..10).map { rating ->
+        rating to if (rating == 0) moviePilotText("不限评分") else moviePilotText("评分 ≥ %d", rating)
+    }
 
     key(authScope, television, filters) {
         val scope = rememberCoroutineScope()
@@ -2439,17 +2442,17 @@ private fun PopularSubscriptionsContent(
             ) {
                 item {
                     PopularSubscriptionMenu(
-                        title = filters.sort.label,
+                        title = moviePilotText(filters.sort.label),
                         active = filters.sort != PopularSubscriptionSort.COUNT,
-                        options = PopularSubscriptionSort.entries.map { it to it.label },
+                        options = PopularSubscriptionSort.entries.map { it to moviePilotText(it.label) },
                         onSelect = { onFilter(filters.copy(sort = it)) },
                     )
                 }
                 item {
                     PopularSubscriptionMenu(
-                        title = genres.firstOrNull { it.first == filters.genreId }?.second ?: "全部类型",
+                        title = moviePilotText(genres.firstOrNull { it.first == filters.genreId }?.second ?: "全部类型"),
                         active = filters.genreId != null,
-                        options = listOf(null to "全部类型") + genres,
+                        options = (listOf(null to "全部类型") + genres).map { (id, label) -> id to moviePilotText(label) },
                         onSelect = { onFilter(filters.copy(genreId = it)) },
                     )
                 }
@@ -2487,7 +2490,7 @@ private fun PopularSubscriptionsContent(
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
-                                        if (failedPage == 1) "暂时无法载入热门推荐" else "暂无热门推荐",
+                                        moviePilotText(if (failedPage == 1) "暂时无法载入热门推荐" else "暂无热门推荐"),
                                         color = colors.textSecondary,
                                     )
                                     if (failedPage == 1) {
@@ -2519,7 +2522,7 @@ private fun PopularSubscriptionsContent(
                                         CircularProgressIndicator(Modifier.size(24.dp))
                                     } else {
                                         TextButton(onClick = { scope.launch { load(first = false) } }) {
-                                            Text(if (failedPage == null) "加载更多" else "读取失败，重试")
+                                            Text(moviePilotText(if (failedPage == null) "加载更多" else "读取失败，重试"))
                                         }
                                     }
                                 }

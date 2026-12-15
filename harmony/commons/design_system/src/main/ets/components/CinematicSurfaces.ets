@@ -1,5 +1,6 @@
 import { GeneratedDesignTokens } from '../tokens/GeneratedTokens';
 import { HarmonyAppearanceStore } from '../store/AppearanceStore';
+import { harmonyText, HARMONY_LOCALE_OPTIONS, HarmonyLocaleOption } from '../store/HarmonyAppLanguage';
 import {
   HarmonyMotionTokens,
   HarmonySurfaceModifier,
@@ -12,6 +13,21 @@ import {
  * 发现 · 订阅 · 我的 · 更多（手机底部采用 4+1 分离式圆角悬浮动态光感胶囊栏，折叠屏/平板自动切换为左侧竖向侧栏）。
  */
 export type HarmonyMainTab = 'discover' | 'subscribe' | 'dashboard' | 'more';
+
+/** 手机和宽屏共用导航词条，保持面向辅助功能和可见标签的一致性。 */
+function harmonyMainTabLabel(tab: HarmonyMainTab, locale: string, context: UIContext): string {
+  if (tab === 'discover') { return harmonyText(locale, context, '发现'); }
+  if (tab === 'subscribe') { return harmonyText(locale, context, '订阅'); }
+  if (tab === 'dashboard') { return harmonyText(locale, context, '我的'); }
+  return harmonyText(locale, context, '更多');
+}
+
+/** 使用同一语种读出名称和选中状态。 */
+function harmonyMainTabAccessibility(tab: HarmonyMainTab, selected: HarmonyMainTab, locale: string,
+  context: UIContext): string {
+  const title = harmonyMainTabLabel(tab, locale, context);
+  return selected === tab ? harmonyText(locale, context, '%@，已选中', title) : title;
+}
 
 /** 「更多」中心业务入口定义（按三大清晰业务域归类，站点管理归属设置页，追剧日历与订阅广场归属订阅页）。 */
 export interface MoreToolItem {
@@ -774,6 +790,7 @@ export struct HarmonySheetHeader {
  */
 @Component
 export struct HarmonyBottomNavBar {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
@@ -795,13 +812,6 @@ export struct HarmonyBottomNavBar {
     if (this.canSubscribe) { tabs.push('subscribe'); }
     tabs.push('dashboard', 'more');
     return tabs;
-  }
-
-  private tabLabel(tab: HarmonyMainTab): string {
-    if (tab === 'discover') { return '发现'; }
-    if (tab === 'subscribe') { return '订阅'; }
-    if (tab === 'dashboard') { return '我的'; }
-    return '更多';
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
@@ -852,7 +862,7 @@ export struct HarmonyBottomNavBar {
                   .fontSize(20)
                   .fontColor([this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827')])
               }
-              Text(this.tabLabel(tab))
+              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                 .fontSize(10.5)
                 .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
                 .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
@@ -874,7 +884,7 @@ export struct HarmonyBottomNavBar {
             .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
             .hoverEffect(HoverEffect.Highlight)
             .focusable(true)
-            .accessibilityText(`${this.tabLabel(tab)}${this.selectedTab === tab ? '，已选中' : ''}`)
+            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
         }
@@ -912,7 +922,7 @@ export struct HarmonyBottomNavBar {
           ))
           .hoverEffect(HoverEffect.Highlight)
           .focusable(true)
-          .accessibilityText('搜索')
+          .accessibilityText(harmonyText(this.locale, this.getUIContext(), '全局搜索'))
           .onClick(() => this.onSearchClick())
         }
       }
@@ -930,6 +940,7 @@ export struct HarmonyBottomNavBar {
  */
 @Component
 export struct HarmonySideNavRail {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
@@ -953,13 +964,6 @@ export struct HarmonySideNavRail {
     if (this.canSubscribe) { tabs.push('subscribe'); }
     tabs.push('dashboard', 'more');
     return tabs;
-  }
-
-  private tabLabel(tab: HarmonyMainTab): string {
-    if (tab === 'discover') { return '发现'; }
-    if (tab === 'subscribe') { return '订阅'; }
-    if (tab === 'dashboard') { return '我的'; }
-    return '更多';
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
@@ -987,7 +991,7 @@ export struct HarmonySideNavRail {
           top: this.isCompact() ? Math.max(10, this.safeTopVp) : Math.max(20, this.safeTopVp + 10),
           bottom: this.isCompact() ? 4 : 12
         })
-        .accessibilityText('搜索')
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '全局搜索'))
         .hoverEffect(HoverEffect.Highlight)
         .onClick(() => this.onSearchClick())
       }
@@ -1024,7 +1028,7 @@ export struct HarmonySideNavRail {
                   .fontSize(this.isCompact() ? 19 : 22)
                   .fontColor([this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark)])
               }
-              Text(this.tabLabel(tab))
+              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                 .fontSize(this.isCompact() ? 10 : 11)
                 .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Regular)
                 .fontColor(this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark))
@@ -1038,7 +1042,7 @@ export struct HarmonySideNavRail {
               : Color.Transparent)
             .hoverEffect(HoverEffect.Highlight)
             .focusable(true)
-            .accessibilityText(`${this.tabLabel(tab)}${this.selectedTab === tab ? '，已选中' : ''}`)
+            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
         }
@@ -1836,5 +1840,49 @@ export struct NativeAdaptivePill {
       .focusable(true)
       .accessibilityText(`${this.title}${this.selected ? '，已选中' : ''}`)
       .onClick(() => this.onTap())
+  }
+}
+
+
+/** 固定在现有 Sheet 内显示语言自称，连接、登录和设置页共享选项与选中样式。 */
+@Component
+export struct HarmonyLanguageSelection {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @Prop locale: string = 'zh-CN';
+  onCancel: () => void = () => {};
+  onSelect: (code: string) => void = () => {};
+
+  /** 使用既有弹窗标题和选项面板，允许矮屏滚动。 */
+  build() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: harmonyText(this.locale, this.getUIContext(), '选择界面语言'),
+        cancelText: harmonyText(this.locale, this.getUIContext(), '关闭'),
+        onCancel: this.onCancel
+      })
+      Scroll() {
+        Column({ space: 10 }) {
+          ForEach(HARMONY_LOCALE_OPTIONS, (option: HarmonyLocaleOption) => {
+            Column() {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16, interactive: true }) {
+                Row() {
+                  Text(option.label)
+                    .fontSize(15)
+                    .fontWeight(this.locale === option.code ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.locale === option.code ? this.accentHex : mpPrimaryText(this.isDark))
+                    .layoutWeight(1)
+                  if (this.locale === option.code) {
+                    SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.accentHex])
+                  }
+                }.width('100%')
+              }
+            }
+            .width('100%')
+            .onClick(() => { this.onSelect(option.code); })
+          }, (option: HarmonyLocaleOption) => option.code)
+        }.width('100%')
+      }.align(Alignment.Top).scrollBar(BarState.Off).width('100%')
+    }.padding(20).width('100%')
   }
 }

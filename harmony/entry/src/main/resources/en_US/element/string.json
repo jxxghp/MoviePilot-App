@@ -57,6 +57,10 @@
       "value": "Previous page preview"
     },
     {
+      "name": "mp_062f3683",
+      "value": "Talk"
+    },
+    {
       "name": "mp_06507d6e",
       "value": "No installed plugins"
     },
@@ -101,8 +105,36 @@
       "value": "Weekdays at 09:00"
     },
     {
+      "name": "mp_09f11a24",
+      "value": "Verified"
+    },
+    {
       "name": "mp_09fe2f71",
       "value": "Unable to connect to this instance. Check the address, network and server status."
+    },
+    {
+      "name": "mp_0a302015",
+      "value": "Selected"
+    },
+    {
+      "name": "mp_0abe26f8",
+      "value": "War & Politics"
+    },
+    {
+      "name": "mp_0ad4aaac",
+      "value": "War"
+    },
+    {
+      "name": "mp_0b6fcf9d",
+      "value": "No matching community subscriptions"
+    },
+    {
+      "name": "mp_0c6fa1b4",
+      "value": "Unable to load popular recommendations"
+    },
+    {
+      "name": "mp_0d1553d0",
+      "value": "Weekly episode schedule"
     },
     {
       "name": "mp_0d1d4913",
@@ -126,7 +158,7 @@
     },
     {
       "name": "mp_0fee3e35",
-      "value": "Calendar & Community"
+      "value": "Tracking & Community"
     },
     {
       "name": "mp_10_e4d73412",
@@ -149,12 +181,20 @@
       "value": "Enhanced Engine"
     },
     {
+      "name": "mp_11a5bd46",
+      "value": "Appearance & Theme"
+    },
+    {
+      "name": "mp_11ca741f",
+      "value": "Browse storage & transfer"
+    },
+    {
       "name": "mp_11d02415",
       "value": "Back"
     },
     {
       "name": "mp_1204486f",
-      "value": "Music Center"
+      "value": "Music"
     },
     {
       "name": "mp_1209bc96",
@@ -167,6 +207,18 @@
     {
       "name": "mp_130448bc",
       "value": "Pause"
+    },
+    {
+      "name": "mp_135f634f",
+      "value": "Animation"
+    },
+    {
+      "name": "mp_13a1e043",
+      "value": "Documentary"
+    },
+    {
+      "name": "mp_14fa7995",
+      "value": "Switch server"
     },
     {
       "name": "mp_15_3e0c2a0a",
@@ -183,6 +235,10 @@
     {
       "name": "mp_16899524",
       "value": "Field expression"
+    },
+    {
+      "name": "mp_16b5bb58",
+      "value": "Configure & view plugin data"
     },
     {
       "name": "mp_178375d9",
@@ -203,6 +259,10 @@
     {
       "name": "mp_18b1353a",
       "value": "Enter the server root address without query parameters or a page path after #."
+    },
+    {
+      "name": "mp_18df1a67",
+      "value": "Downloads"
     },
     {
       "name": "mp_1911c530",
@@ -243,6 +303,14 @@
     {
       "name": "mp_1a317b13",
       "value": "Sign-in password"
+    },
+    {
+      "name": "mp_1ac7a893",
+      "value": "Romance"
+    },
+    {
+      "name": "mp_1ad8497c",
+      "value": "Test title parsing & rules"
     },
     {
       "name": "mp_1ba3846c",
@@ -321,6 +389,10 @@
       "value": "Plugin panel"
     },
     {
+      "name": "mp_2418e8f9",
+      "value": "Reality"
+    },
+    {
       "name": "mp_245a6285",
       "value": "Generate pairing code"
     },
@@ -341,6 +413,10 @@
       "value": "Playback Preferences"
     },
     {
+      "name": "mp_25e74dce",
+      "value": "Current"
+    },
+    {
       "name": "mp_2734d825",
       "value": "Take Photo or Video"
     },
@@ -355,6 +431,10 @@
     {
       "name": "mp_27e4fe4c",
       "value": "OK"
+    },
+    {
+      "name": "mp_28578098",
+      "value": "Popular recommendations"
     },
     {
       "name": "mp_28846eb2",
@@ -377,8 +457,16 @@
       "value": "Cleared"
     },
     {
+      "name": "mp_296adf95",
+      "value": "Popularity"
+    },
+    {
       "name": "mp_2b1a13e1",
       "value": "Your sign-in status changed. Reopen settings."
+    },
+    {
+      "name": "mp_2b628569",
+      "value": "Queue & speed controls"
     },
     {
       "name": "mp_2b6db11b",
@@ -417,12 +505,24 @@
       "value": "Subtitle Size"
     },
     {
+      "name": "mp_2f116b7d",
+      "value": "Switch"
+    },
+    {
       "name": "mp_2f3a6a3e",
       "value": "Could not load passkeys. Try again later."
     },
     {
       "name": "mp_2f752c00",
       "value": "Remove"
+    },
+    {
+      "name": "mp_2ff7d8aa",
+      "value": "Discover community extensions"
+    },
+    {
+      "name": "mp_30196140",
+      "value": "Confirm"
     },
     {
       "name": "mp_307161a0",
@@ -477,6 +577,10 @@
       "value": "%s free"
     },
     {
+      "name": "mp_3505ff21",
+      "value": "Mystery"
+    },
+    {
       "name": "mp_35456c55",
       "value": "Too many requests. Please try again later."
     },
@@ -487,6 +591,10 @@
     {
       "name": "mp_363fa37e",
       "value": "Add widgets"
+    },
+    {
+      "name": "mp_368edb50",
+      "value": "Action & Adventure"
     },
     {
       "name": "mp_36bd217f",
@@ -533,6 +641,14 @@
       "value": "Enter your authenticator verification code."
     },
     {
+      "name": "mp_39ac7fcd",
+      "value": "Added"
+    },
+    {
+      "name": "mp_3a0fab49",
+      "value": "Load more"
+    },
+    {
       "name": "mp_3a105015",
       "value": "Authorized"
     },
@@ -549,6 +665,10 @@
       "value": "Clear Local Cache"
     },
     {
+      "name": "mp_3c810b77",
+      "value": "TV Movie"
+    },
+    {
       "name": "mp_3d20ab8c",
       "value": "View server overview, downloads, recent imports and subscriptions."
     },
@@ -559,6 +679,10 @@
     {
       "name": "mp_3f00601d",
       "value": "Enter a name to identify this server."
+    },
+    {
+      "name": "mp_3f03d07f",
+      "value": "Shared by %s"
     },
     {
       "name": "mp_3f2244c9",
@@ -601,6 +725,10 @@
       "value": "Execution uses the server and plugin time zones."
     },
     {
+      "name": "mp_4390fcc0",
+      "value": "Visual automation workflows"
+    },
+    {
       "name": "mp_43f6c2de",
       "value": "Enable to select this server in system widgets."
     },
@@ -613,12 +741,20 @@
       "value": "Apps"
     },
     {
+      "name": "mp_45718afa",
+      "value": "Popular series"
+    },
+    {
       "name": "mp_45b9874b",
       "value": "Total imports"
     },
     {
       "name": "mp_465d0b49",
       "value": "Camera or microphone access was not granted"
+    },
+    {
+      "name": "mp_46e63764",
+      "value": "Connect →"
     },
     {
       "name": "mp_46fb4a2a",
@@ -651,6 +787,10 @@
     {
       "name": "mp_4ba33872",
       "value": "Danmaku disabled"
+    },
+    {
+      "name": "mp_4bbc4e5f",
+      "value": "Clear filters"
     },
     {
       "name": "mp_4bd32a60",
@@ -693,6 +833,10 @@
       "value": "Widgets using this profile will stop displaying content."
     },
     {
+      "name": "mp_4d87e771",
+      "value": "Change interface language"
+    },
+    {
       "name": "mp_4f4e3344",
       "value": "Back to parent menu"
     },
@@ -711,6 +855,10 @@
     {
       "name": "mp_4k_strm_7f4048a7",
       "value": "Large (4K / STRM)"
+    },
+    {
+      "name": "mp_509d44e1",
+      "value": "Untitled share"
     },
     {
       "name": "mp_50d42057",
@@ -733,8 +881,16 @@
       "value": "Month"
     },
     {
+      "name": "mp_51ecaee2",
+      "value": "Custom Words"
+    },
+    {
       "name": "mp_523e40a0",
       "value": "Discover"
+    },
+    {
+      "name": "mp_52f05c66",
+      "value": "Comedy"
     },
     {
       "name": "mp_5319af76",
@@ -754,7 +910,11 @@
     },
     {
       "name": "mp_5692388b",
-      "value": "Shortcuts & Diagnostics"
+      "value": "Quick Tools & Diagnostics"
+    },
+    {
+      "name": "mp_56e68f31",
+      "value": "Reused subscription “%s”"
     },
     {
       "name": "mp_57fce0c4",
@@ -789,6 +949,10 @@
       "value": "Generate a 5-minute channel bind code"
     },
     {
+      "name": "mp_5a60ab93",
+      "value": "No popular recommendations"
+    },
+    {
       "name": "mp_5a781bec",
       "value": "Resume listening?"
     },
@@ -807,6 +971,10 @@
     {
       "name": "mp_5e5103e0",
       "value": "Unable to open the file picker. Please try again"
+    },
+    {
+      "name": "mp_5e5a4470",
+      "value": "Fantasy"
     },
     {
       "name": "mp_5e8c6fba",
@@ -831,6 +999,10 @@
     {
       "name": "mp_613305fc",
       "value": "Font Size"
+    },
+    {
+      "name": "mp_62fb7fbb",
+      "value": "Loading failed, retry"
     },
     {
       "name": "mp_637471eb",
@@ -865,6 +1037,10 @@
       "value": "Last updated"
     },
     {
+      "name": "mp_66b4e346",
+      "value": "Thriller"
+    },
+    {
       "name": "mp_66c5aa72",
       "value": "TV subscriptions"
     },
@@ -881,6 +1057,10 @@
       "value": "Next page"
     },
     {
+      "name": "mp_687d3b0a",
+      "value": "Choose interface language"
+    },
+    {
       "name": "mp_68a38ff4",
       "value": "This notification belongs to another instance or account. Switch to it to view the notification center."
     },
@@ -893,6 +1073,10 @@
       "value": "Invalid passkey verification result. Try again."
     },
     {
+      "name": "mp_69aa66cc",
+      "value": "Community shares"
+    },
+    {
       "name": "mp_69aaa78b",
       "value": "Clear Address"
     },
@@ -901,8 +1085,16 @@
       "value": "Use 6–50 characters with at least two of letters, numbers, or symbols. The API key is sent only to this service."
     },
     {
+      "name": "mp_6_acc819f9",
+      "value": "Enter the six-digit code from your authenticator. If it is about to expire, wait for the next code."
+    },
+    {
       "name": "mp_6_e478600e",
       "value": "Enter the 6-digit code from your authenticator."
+    },
+    {
+      "name": "mp_6_otp_46bcdf8e",
+      "value": "6-digit verification code (OTP)"
     },
     {
       "name": "mp_6ab2e222",
@@ -933,12 +1125,20 @@
       "value": "Plugin Center"
     },
     {
+      "name": "mp_6e278b2e",
+      "value": "Any rating"
+    },
+    {
       "name": "mp_6ed2d0f9",
       "value": "Unbind Account"
     },
     {
       "name": "mp_6f22a707",
       "value": "Administrator"
+    },
+    {
+      "name": "mp_6fec0191",
+      "value": "Popular charts & rule shares"
     },
     {
       "name": "mp_70322e1a",
@@ -981,8 +1181,16 @@
       "value": "Theme & Appearance"
     },
     {
+      "name": "mp_759ac735",
+      "value": "Pull to refresh later or try another tab."
+    },
+    {
       "name": "mp_75ae6a8a",
       "value": "Display name"
+    },
+    {
+      "name": "mp_76484b3b",
+      "value": "News"
     },
     {
       "name": "mp_76b98808",
@@ -1005,6 +1213,10 @@
       "value": "Range"
     },
     {
+      "name": "mp_7957835e",
+      "value": "Connect to a saved server"
+    },
+    {
       "name": "mp_79b4a5df",
       "value": "Poster unavailable"
     },
@@ -1025,8 +1237,24 @@
       "value": "Scroll Speed"
     },
     {
+      "name": "mp_7c088669",
+      "value": "Adding…"
+    },
+    {
+      "name": "mp_7c11c1b2",
+      "value": "AI Assistant"
+    },
+    {
+      "name": "mp_7cc8d6a5",
+      "value": "Family"
+    },
+    {
       "name": "mp_7d126146",
       "value": "Delete Service?"
+    },
+    {
+      "name": "mp_7d1f7897",
+      "value": "Identifiers, blocks & rules"
     },
     {
       "name": "mp_7d34369f",
@@ -1043,6 +1271,10 @@
     {
       "name": "mp_7e60ffb1",
       "value": "Passkey added."
+    },
+    {
+      "name": "mp_7e73bc48",
+      "value": "Import logs & re-transfer"
     },
     {
       "name": "mp_7ea6ff3e",
@@ -1066,7 +1298,7 @@
     },
     {
       "name": "mp_823f4d1e",
-      "value": "Release Calendar"
+      "value": "Airing Calendar"
     },
     {
       "name": "mp_83689796",
@@ -1089,6 +1321,10 @@
       "value": "Current value (unlisted)"
     },
     {
+      "name": "mp_8483cd2b",
+      "value": "Workspace"
+    },
+    {
       "name": "mp_848aaab0",
       "value": "Check this value"
     },
@@ -1109,20 +1345,52 @@
       "value": "Connection & Display"
     },
     {
+      "name": "mp_869d24d2",
+      "value": "Multi-site torrent search"
+    },
+    {
+      "name": "mp_86c6c2eb",
+      "value": "Popular movies"
+    },
+    {
       "name": "mp_86e11829",
       "value": "Server address"
+    },
+    {
+      "name": "mp_873fc984",
+      "value": "Kids"
     },
     {
       "name": "mp_878af01d",
       "value": "Bottom Fixed"
     },
     {
+      "name": "mp_886237e7",
+      "value": "Western"
+    },
+    {
+      "name": "mp_89121f40",
+      "value": "Remove saved server"
+    },
+    {
       "name": "mp_8921db5c",
       "value": "Unable to connect to the notification server. Check your network and sign-in status."
     },
     {
+      "name": "mp_89752c1f",
+      "value": "Network Test"
+    },
+    {
+      "name": "mp_89a13d65",
+      "value": "Added “%s” to your subscriptions."
+    },
+    {
       "name": "mp_89e77dae",
       "value": "Now playing"
+    },
+    {
+      "name": "mp_8a895958",
+      "value": "Try another search or pull to refresh."
     },
     {
       "name": "mp_8b826b8b",
@@ -1137,12 +1405,20 @@
       "value": "No content"
     },
     {
+      "name": "mp_8d8943ae",
+      "value": "Science Fiction"
+    },
+    {
       "name": "mp_8de89067",
       "value": "Notifications & AI"
     },
     {
       "name": "mp_8f085bab",
       "value": "Saved servers"
+    },
+    {
+      "name": "mp_8feb9308",
+      "value": "Sci-Fi & Fantasy"
     },
     {
       "name": "mp_901ea0e2",
@@ -1153,8 +1429,16 @@
       "value": "Clear"
     },
     {
+      "name": "mp_90c6b995",
+      "value": "Charts, albums & playback"
+    },
+    {
       "name": "mp_90f9250e",
       "value": "Proxy"
+    },
+    {
+      "name": "mp_91da0396",
+      "value": "Quick prefix"
     },
     {
       "name": "mp_9203b76d",
@@ -1197,12 +1481,24 @@
       "value": "Danmaku Service"
     },
     {
+      "name": "mp_98939191",
+      "value": "Structured log stream"
+    },
+    {
+      "name": "mp_999d7122",
+      "value": "Quick Tools"
+    },
+    {
       "name": "mp_99f6904f",
       "value": "Hour"
     },
     {
       "name": "mp_9a051ee2",
       "value": "Checking server connection…"
+    },
+    {
+      "name": "mp_9b0519a1",
+      "value": "Assistant"
     },
     {
       "name": "mp_9b0c6c78",
@@ -1221,12 +1517,24 @@
       "value": "Instance & Refresh"
     },
     {
+      "name": "mp_9c679efb",
+      "value": "Scheduler"
+    },
+    {
       "name": "mp_9ca32f98",
       "value": "Saving…"
     },
     {
+      "name": "mp_9ca5898d",
+      "value": "Site setup & traffic stats"
+    },
+    {
       "name": "mp_9d745525",
       "value": "Unable to restore the page. Check the connection and reopen. Unconfirmed actions will not be retried automatically."
+    },
+    {
+      "name": "mp_9e857c75",
+      "value": "Recognize & Rules"
     },
     {
       "name": "mp_9f206633",
@@ -1253,6 +1561,10 @@
       "value": "Username"
     },
     {
+      "name": "mp_a26790d4",
+      "value": "Inspect & run background jobs"
+    },
+    {
       "name": "mp_a3148a4e",
       "value": "Sign in to manage your subscriptions and media."
     },
@@ -1265,6 +1577,10 @@
       "value": "Open in Legacy Web Container"
     },
     {
+      "name": "mp_a38e3cbf",
+      "value": "Global search"
+    },
+    {
       "name": "mp_a3ccf702",
       "value": "Source"
     },
@@ -1275,6 +1591,14 @@
     {
       "name": "mp_a4474dd6",
       "value": "Account & Service"
+    },
+    {
+      "name": "mp_a46f5f42",
+      "value": "Search community shares"
+    },
+    {
+      "name": "mp_a54d1159",
+      "value": "Connectivity & speed test"
     },
     {
       "name": "mp_a5d9fdec",
@@ -1349,12 +1673,20 @@
       "value": "Not enabled"
     },
     {
+      "name": "mp_aee1d4e2",
+      "value": "Health Check"
+    },
+    {
       "name": "mp_af908096",
       "value": "Mode"
     },
     {
       "name": "mp_afb3c40c",
       "value": "Music"
+    },
+    {
+      "name": "mp_ai_741c6d7e",
+      "value": "Conversational control"
     },
     {
       "name": "mp_api_key_10faa9d8",
@@ -1477,6 +1809,14 @@
       "value": "AVPlayer Native"
     },
     {
+      "name": "mp_b14f0fab",
+      "value": "Go back"
+    },
+    {
+      "name": "mp_b1c8b488",
+      "value": "Could not reuse the subscription. Try again later."
+    },
+    {
       "name": "mp_b2d4bcee",
       "value": "Playback unavailable"
     },
@@ -1487,6 +1827,10 @@
     {
       "name": "mp_b30a6fdf",
       "value": "Add server"
+    },
+    {
+      "name": "mp_b36a738e",
+      "value": "Unable to load shared subscriptions"
     },
     {
       "name": "mp_b4573f61",
@@ -1515,6 +1859,14 @@
     {
       "name": "mp_b50b0b30",
       "value": "Credentials are sent only to this server. Saved credentials stay on this device. Verification codes are never saved."
+    },
+    {
+      "name": "mp_b64804ba",
+      "value": "Signing in…"
+    },
+    {
+      "name": "mp_b68b59e8",
+      "value": "Plugin Market"
     },
     {
       "name": "mp_b6dd4c32",
@@ -1553,6 +1905,10 @@
       "value": "Photo Library"
     },
     {
+      "name": "mp_b9d1a421",
+      "value": "Use subscription"
+    },
+    {
       "name": "mp_b9efdd4c",
       "value": "No notification devices are paired with this account."
     },
@@ -1581,6 +1937,10 @@
       "value": "The system did not provide a valid local file"
     },
     {
+      "name": "mp_bc7e9790",
+      "value": "Installed Plugins"
+    },
+    {
       "name": "mp_bcc3a869",
       "value": "Video torrents"
     },
@@ -1589,12 +1949,20 @@
       "value": "Enabled. Only content allowed for the current account is displayed."
     },
     {
+      "name": "mp_bd7866eb",
+      "value": "Used %s times"
+    },
+    {
       "name": "mp_bde0b46a",
       "value": "Passwords are stored securely on this device only. Verification codes are never saved."
     },
     {
       "name": "mp_be577c3b",
       "value": "Auto (Recommended)"
+    },
+    {
+      "name": "mp_be78b205",
+      "value": "History"
     },
     {
       "name": "mp_be7f8395",
@@ -1621,12 +1989,20 @@
       "value": "Select subtitles"
     },
     {
+      "name": "mp_c1ebb0d1",
+      "value": "Unable to load community subscriptions"
+    },
+    {
       "name": "mp_c1f0f76d",
       "value": "Calendar"
     },
     {
       "name": "mp_c2e7e96e",
       "value": "Edit schedule"
+    },
+    {
+      "name": "mp_c303690c",
+      "value": "Remove server %s"
     },
     {
       "name": "mp_c46b84fe",
@@ -1713,12 +2089,20 @@
       "value": "Close player"
     },
     {
+      "name": "mp_cbeffbe8",
+      "value": "Drama"
+    },
+    {
       "name": "mp_cc19798b",
       "value": "Workflows"
     },
     {
       "name": "mp_cc35d36b",
       "value": "Connection timed out. Check the network and server status, then retry."
+    },
+    {
+      "name": "mp_cc9aa20a",
+      "value": "Live Logs"
     },
     {
       "name": "mp_cc9bbd8c",
@@ -1751,6 +2135,34 @@
     {
       "name": "mp_cloudflare_a5b966cd",
       "value": "Cloudflare"
+    },
+    {
+      "name": "mp_cloudflare_access_03110be9",
+      "value": "Authenticate with Cloudflare Access"
+    },
+    {
+      "name": "mp_cloudflare_access_177daf12",
+      "value": "Cloudflare Access authorized"
+    },
+    {
+      "name": "mp_cloudflare_access_968d4266",
+      "value": "Authenticating with Cloudflare Access…"
+    },
+    {
+      "name": "mp_cloudflare_access_a264c4e5",
+      "value": "Reauthenticate with Cloudflare Access"
+    },
+    {
+      "name": "mp_cloudflare_access_e90242be",
+      "value": "Cloudflare Access verification required"
+    },
+    {
+      "name": "mp_cloudflare_access_feea4208",
+      "value": "Clear Cloudflare Access"
+    },
+    {
+      "name": "mp_cloudflare_access_oauth_e04d0fbf",
+      "value": "Complete OAuth first if this server uses Cloudflare Access."
     },
     {
       "name": "mp_d013d4bd",
@@ -1805,6 +2217,10 @@
       "value": "Some settings aren’t supported yet. Saving is disabled."
     },
     {
+      "name": "mp_d39a51b8",
+      "value": "Crime"
+    },
+    {
       "name": "mp_d3d59c09",
       "value": "Notification center"
     },
@@ -1841,12 +2257,20 @@
       "value": "Full expression"
     },
     {
+      "name": "mp_d59f45e8",
+      "value": "Module health & status"
+    },
+    {
       "name": "mp_d5bb6069",
       "value": "Waiting for the connection and page resources to finish loading."
     },
     {
       "name": "mp_d5d8edd1",
       "value": "Language"
+    },
+    {
+      "name": "mp_d7872642",
+      "value": "Adventure"
     },
     {
       "name": "mp_d806ebc1",
@@ -1871,6 +2295,18 @@
     {
       "name": "mp_d949ea44",
       "value": "Dialog actions"
+    },
+    {
+      "name": "mp_d996d7ab",
+      "value": "Passwords are encrypted on this device. Verification codes are never saved."
+    },
+    {
+      "name": "mp_d9d98278",
+      "value": "Action"
+    },
+    {
+      "name": "mp_d_07d3b2f7",
+      "value": "Rating ≥ %d"
     },
     {
       "name": "mp_d_1a05ef15",
@@ -1918,7 +2354,7 @@
     },
     {
       "name": "mp_e1119ef7",
-      "value": "Resources & Media Flow"
+      "value": "Resources & Media"
     },
     {
       "name": "mp_e16e03cb",
@@ -1931,6 +2367,10 @@
     {
       "name": "mp_e2a97512",
       "value": "Direct Stream"
+    },
+    {
+      "name": "mp_e2d53a6d",
+      "value": "Retry"
     },
     {
       "name": "mp_e3526937",
@@ -1965,12 +2405,24 @@
       "value": "Server & Account"
     },
     {
+      "name": "mp_e712045a",
+      "value": "Soap"
+    },
+    {
       "name": "mp_e77643fa",
       "value": "Retry Connection"
     },
     {
       "name": "mp_e7964b23",
       "value": "Choose Files"
+    },
+    {
+      "name": "mp_e7cb4599",
+      "value": "Unverified"
+    },
+    {
+      "name": "mp_e8e8a869",
+      "value": "Horror"
     },
     {
       "name": "mp_e91365cf",
@@ -2061,6 +2513,10 @@
       "value": "Administrator"
     },
     {
+      "name": "mp_efd4d978",
+      "value": "Could not use this subscription. It may already exist, or the network may be unavailable."
+    },
+    {
       "name": "mp_efd9aa2e",
       "value": "Download status"
     },
@@ -2094,11 +2550,15 @@
     },
     {
       "name": "mp_f1aff11d",
-      "value": "Community Subscriptions"
+      "value": "Community Hub"
     },
     {
       "name": "mp_f28c38e5",
       "value": "Unable to connect. Check the address, port and server status, then retry."
+    },
+    {
+      "name": "mp_f3940ada",
+      "value": "Switch server"
     },
     {
       "name": "mp_f3ea6d34",
@@ -2129,6 +2589,10 @@
       "value": "Show password"
     },
     {
+      "name": "mp_f67c9a79",
+      "value": "%s, selected"
+    },
+    {
       "name": "mp_f74efb4f",
       "value": "Widgets"
     },
@@ -2143,6 +2607,10 @@
     {
       "name": "mp_f84589c8",
       "value": "Some sign-in information could not be saved securely. You may need to enter it again next time."
+    },
+    {
+      "name": "mp_f85e0eca",
+      "value": "Reuse count"
     },
     {
       "name": "mp_f8d2d907",
@@ -2163,6 +2631,14 @@
     {
       "name": "mp_f9e6afb1",
       "value": "Notification server"
+    },
+    {
+      "name": "mp_fa6968d9",
+      "value": "All genres"
+    },
+    {
+      "name": "mp_fabc141f",
+      "value": "Search community shares…"
     },
     {
       "name": "mp_fadf24db",
@@ -2209,6 +2685,10 @@
       "value": "Chinese Script Conversion"
     },
     {
+      "name": "mp_fd9a620f",
+      "value": "Add the filters from “%s” to your subscriptions?"
+    },
+    {
       "name": "mp_fd9ce928",
       "value": "Manage sign-in keys for this account"
     },
@@ -2219,6 +2699,10 @@
     {
       "name": "mp_fdc1bfa5",
       "value": "Playback Mode"
+    },
+    {
+      "name": "mp_fe20133d",
+      "value": "No popular subscriptions"
     },
     {
       "name": "mp_fe33307a",
@@ -2265,6 +2749,10 @@
       "value": "Enter the full server address, including http:// or https://."
     },
     {
+      "name": "mp_https_20eb3ae5",
+      "value": "Allow self-signed HTTPS certificates"
+    },
+    {
       "name": "mp_https_27dd23e2",
       "value": "Passkeys are unavailable on this connection or system. Use HTTPS and a supported system."
     },
@@ -2275,6 +2763,10 @@
     {
       "name": "mp_https_apppush_ddee8bb6",
       "value": "Enter an HTTPS address matching the instance's AppPush notification server."
+    },
+    {
+      "name": "mp_https_bb7fe2d6",
+      "value": "Trust self-signed HTTPS certificates"
     },
     {
       "name": "mp_https_f56d307b",
@@ -2319,6 +2811,10 @@
     {
       "name": "mp_moviepilot_1313e380",
       "value": "The network is unavailable. For local servers, check MoviePilot's Local Network permission in Settings."
+    },
+    {
+      "name": "mp_moviepilot_17f86e16",
+      "value": "Gateway access granted. Your MoviePilot session token is unchanged."
     },
     {
       "name": "mp_moviepilot_19ecc094",
@@ -2379,6 +2875,18 @@
     {
       "name": "mp_mpv_0f7c51b4",
       "value": "MPV Enhanced"
+    },
+    {
+      "name": "mp_nas_bbfa7971",
+      "value": "Enable if your local NAS uses a self-signed certificate"
+    },
+    {
+      "name": "mp_nas_c49746d8",
+      "value": "Compatibility option for a local NAS with a self-signed certificate"
+    },
+    {
+      "name": "mp_nas_d63b91a1",
+      "value": "For a local NAS or private certificates"
     },
     {
       "name": "mp_play_api_972d0fcb",

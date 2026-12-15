@@ -16,20 +16,70 @@
       "zh-Hant": "%@ 倍",
       "en": "%@ times"
     },
+    "%@，已选中": {
+      "zh-Hans": "%@，已选中",
+      "zh-Hant": "%@，已選取",
+      "en": "%@, selected"
+    },
     "%@，页内分类": {
       "zh-Hans": "%@，页内分类",
       "zh-Hant": "%@，頁內分類",
       "en": "%@, page categories"
+    },
+    "6 位动态验证码 (OTP)": {
+      "zh-Hans": "6 位动态验证码 (OTP)",
+      "zh-Hant": "6 位數動態驗證碼 (OTP)",
+      "en": "6-digit verification code (OTP)"
+    },
+    "AI 对话与自动化操控": {
+      "zh-Hans": "AI 对话与自动化操控",
+      "zh-Hant": "AI 對話與自動化操控",
+      "en": "Conversational control"
     },
     "APNs 提醒": {
       "zh-Hans": "APNs 提醒",
       "zh-Hant": "APNs 提醒",
       "en": "APNs Alerts"
     },
+    "AVPlayer 原生": {
+      "zh-Hans": "AVPlayer 原生",
+      "zh-Hant": "AVPlayer 原生",
+      "en": "AVPlayer Native"
+    },
     "App 导航连接已中断。请确认实例前端已更新，再重新打开。": {
       "zh-Hans": "App 导航连接已中断。请确认实例前端已更新，再重新打开。",
       "zh-Hant": "App 導航連接已中斷。請確認實例前端已更新，再重新打開。",
       "en": "The App navigation connection was interrupted. Update the instance frontend, then reopen."
+    },
+    "Cloudflare": {
+      "zh-Hans": "Cloudflare",
+      "zh-Hant": "Cloudflare",
+      "en": "Cloudflare"
+    },
+    "Cloudflare Access 已授权": {
+      "zh-Hans": "Cloudflare Access 已授权",
+      "zh-Hant": "Cloudflare Access 已授權",
+      "en": "Cloudflare Access authorized"
+    },
+    "Emby · Jellyfin · Plex 个人同步": {
+      "zh-Hans": "Emby · Jellyfin · Plex 个人同步",
+      "zh-Hant": "Emby · Jellyfin · Plex 個人同步",
+      "en": "Emby · Jellyfin · Plex Personal Sync"
+    },
+    "IJK 增强": {
+      "zh-Hans": "IJK 增强",
+      "zh-Hant": "IJK 增強",
+      "en": "IJK Enhanced"
+    },
+    "MPV 全能": {
+      "zh-Hans": "MPV 全能",
+      "zh-Hant": "MPV 全能",
+      "en": "MPV Enhanced"
+    },
+    "Media3 原生": {
+      "zh-Hans": "Media3 原生",
+      "zh-Hant": "Media3 原生",
+      "en": "Media3 Native"
     },
     "MoviePilot 小组件": {
       "zh-Hans": "MoviePilot 小组件",
@@ -55,6 +105,26 @@
       "zh-Hans": "Plex 访问令牌 (X-Plex-Token)",
       "zh-Hant": "Plex 存取權杖 (X-Plex-Token)",
       "en": "Plex Access Token (X-Plex-Token)"
+    },
+    "STRM 直链": {
+      "zh-Hans": "STRM 直链",
+      "zh-Hant": "STRM 直連",
+      "en": "STRM Direct"
+    },
+    "VLCKit 兼容": {
+      "zh-Hans": "VLCKit 兼容",
+      "zh-Hant": "VLCKit 相容",
+      "en": "VLCKit Legacy"
+    },
+    "Vue 插件兼容网页模式": {
+      "zh-Hans": "Vue 插件兼容网页模式",
+      "zh-Hant": "Vue 外掛相容網頁模式",
+      "en": "Legacy WebView Mode for Vue Plugins"
+    },
+    "Vue 插件运行容器": {
+      "zh-Hans": "Vue 插件运行容器",
+      "zh-Hant": "Vue 外掛執行容器",
+      "en": "Vue Plugin Runtime"
     },
     "上一页预览": {
       "zh-Hans": "上一页预览",
@@ -101,10 +171,30 @@
       "zh-Hant": "下載狀態",
       "en": "Download status"
     },
+    "下载管理": {
+      "zh-Hans": "下载管理",
+      "zh-Hant": "下載管理",
+      "en": "Downloads"
+    },
     "下载速度 %@，上传速度 %@": {
       "zh-Hans": "下载速度 %@，上传速度 %@",
       "zh-Hant": "下載速度 %@，上傳速度 %@",
       "en": "Download %@, upload %@"
+    },
+    "不转换": {
+      "zh-Hans": "不转换",
+      "zh-Hant": "不轉換",
+      "en": "None"
+    },
+    "不透明度": {
+      "zh-Hans": "不透明度",
+      "zh-Hant": "不透明度",
+      "en": "Opacity"
+    },
+    "不限评分": {
+      "zh-Hans": "不限评分",
+      "zh-Hant": "不限評分",
+      "en": "Any rating"
     },
     "专辑封面": {
       "zh-Hans": "专辑封面",
@@ -146,6 +236,11 @@
       "zh-Hant": "人物",
       "en": "People"
     },
+    "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解": {
+      "zh-Hans": "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解",
+      "zh-Hant": "僅全能增強核心支援視訊強制軟解，系統原生核心僅支援硬解或音訊軟解",
+      "en": "Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode"
+    },
     "仅进度同步": {
       "zh-Hans": "仅进度同步",
       "zh-Hant": "僅進度同步",
@@ -165,6 +260,11 @@
       "zh-Hans": "你的媒体世界，随时连接。",
       "zh-Hant": "你的媒體世界，隨時連接。",
       "en": "Your media world, always connected."
+    },
+    "使用外部播放器打开": {
+      "zh-Hans": "使用外部播放器打开",
+      "zh-Hant": "使用外部播放器開啟",
+      "en": "Open in External Player"
     },
     "使用实例配置": {
       "zh-Hans": "使用实例配置",
@@ -196,6 +296,11 @@
       "zh-Hant": "保存",
       "en": "Save"
     },
+    "保存偏移到服务端": {
+      "zh-Hans": "保存偏移到服务端",
+      "zh-Hant": "儲存偏移到伺服器",
+      "en": "Save Offset to Server"
+    },
     "保存结果未确认，修改已保留。": {
       "zh-Hans": "保存结果未确认，修改已保留。",
       "zh-Hant": "儲存結果未確認，修改已保留。",
@@ -206,10 +311,25 @@
       "zh-Hant": "保持登錄",
       "en": "Stay signed in"
     },
+    "信任自签名 HTTPS 证书": {
+      "zh-Hans": "信任自签名 HTTPS 证书",
+      "zh-Hant": "信任自簽名 HTTPS 憑證",
+      "en": "Trust self-signed HTTPS certificates"
+    },
     "修改显示名称": {
       "zh-Hans": "修改显示名称",
       "zh-Hant": "修改顯示名稱",
       "en": "Rename"
+    },
+    "儿童": {
+      "zh-Hans": "儿童",
+      "zh-Hant": "兒童",
+      "en": "Kids"
+    },
+    "允许自签名 HTTPS 证书": {
+      "zh-Hans": "允许自签名 HTTPS 证书",
+      "zh-Hant": "允許自簽名 HTTPS 憑證",
+      "en": "Allow self-signed HTTPS certificates"
     },
     "免费 Apple 个人签名没有 APNs 能力。主屏幕通知使用相同的私有 Server，无需开发者账号。": {
       "zh-Hans": "免费 Apple 个人签名没有 APNs 能力。主屏幕通知使用相同的私有 Server，无需开发者账号。",
@@ -221,10 +341,35 @@
       "zh-Hant": "免費自簽也可接收通知",
       "en": "Notifications with free signing"
     },
+    "入库记录与手动重整理": {
+      "zh-Hans": "入库记录与手动重整理",
+      "zh-Hant": "入庫記錄與手動重整理",
+      "en": "Import logs & re-transfer"
+    },
+    "全局搜索": {
+      "zh-Hans": "全局搜索",
+      "zh-Hant": "全域搜尋",
+      "en": "Global search"
+    },
+    "全能增强内核": {
+      "zh-Hans": "全能增强内核",
+      "zh-Hant": "全能增強核心",
+      "en": "Enhanced Engine"
+    },
     "全部": {
       "zh-Hans": "全部",
       "zh-Hant": "全部",
       "en": "All"
+    },
+    "全部类型": {
+      "zh-Hans": "全部类型",
+      "zh-Hant": "所有類型",
+      "en": "All genres"
+    },
+    "关键词屏蔽": {
+      "zh-Hans": "关键词屏蔽",
+      "zh-Hant": "關鍵字封鎖",
+      "en": "Blocked Keywords"
     },
     "关闭": {
       "zh-Hans": "关闭",
@@ -241,6 +386,11 @@
       "zh-Hant": "關閉播放器",
       "en": "Close player"
     },
+    "兼容内核（VLCKit）": {
+      "zh-Hans": "兼容内核（VLCKit）",
+      "zh-Hant": "相容核心（VLCKit）",
+      "en": "Legacy (VLCKit)"
+    },
     "内容": {
       "zh-Hans": "内容",
       "zh-Hant": "內容",
@@ -251,10 +401,30 @@
       "zh-Hant": "內嵌 · %@",
       "en": "Embedded · %@"
     },
+    "内核：%@": {
+      "zh-Hans": "内核：%@",
+      "zh-Hant": "核心：%@",
+      "en": "Engine: %@"
+    },
+    "内网 NAS 或私有证书环境可开启": {
+      "zh-Hans": "内网 NAS 或私有证书环境可开启",
+      "zh-Hant": "內網 NAS 或使用私人憑證時可開啟",
+      "en": "For a local NAS or private certificates"
+    },
+    "冒险": {
+      "zh-Hans": "冒险",
+      "zh-Hant": "冒險",
+      "en": "Adventure"
+    },
     "凭据已失效": {
       "zh-Hans": "凭据已失效",
       "zh-Hant": "憑證已失效",
       "en": "Token Expired"
+    },
+    "分享者：%@": {
+      "zh-Hans": "分享者：%@",
+      "zh-Hant": "分享者：%@",
+      "en": "Shared by %@"
     },
     "分类探索": {
       "zh-Hans": "分类探索",
@@ -266,10 +436,35 @@
       "zh-Hant": "分鐘",
       "en": "Minute"
     },
+    "切换": {
+      "zh-Hans": "切换",
+      "zh-Hant": "切換",
+      "en": "Switch"
+    },
+    "切换实例": {
+      "zh-Hans": "切换实例",
+      "zh-Hant": "切換伺服器",
+      "en": "Switch server"
+    },
+    "切换播放内核": {
+      "zh-Hans": "切换播放内核",
+      "zh-Hant": "切換播放核心",
+      "en": "Switch Playback Engine"
+    },
     "切换服务": {
       "zh-Hans": "切换服务",
       "zh-Hant": "切換服務",
       "en": "Switch Server"
+    },
+    "切换服务地址": {
+      "zh-Hans": "切换服务地址",
+      "zh-Hant": "切換服務位址",
+      "en": "Switch server"
+    },
+    "切换界面语言": {
+      "zh-Hans": "切换界面语言",
+      "zh-Hant": "切換介面語言",
+      "en": "Change interface language"
     },
     "创建管理员": {
       "zh-Hans": "创建管理员",
@@ -281,6 +476,16 @@
       "zh-Hant": "刪除",
       "en": "Delete"
     },
+    "删除失败，请检查登录密码后重试。": {
+      "zh-Hans": "删除失败，请检查登录密码后重试。",
+      "zh-Hant": "刪除失敗，請檢查登入密碼後重試。",
+      "en": "Could not delete the passkey. Check your sign-in password."
+    },
+    "删除已保存服务": {
+      "zh-Hans": "删除已保存服务",
+      "zh-Hant": "刪除已儲存服務",
+      "en": "Remove saved server"
+    },
     "删除已保存的服务？": {
       "zh-Hans": "删除已保存的服务？",
       "zh-Hant": "刪除已保存的服務？",
@@ -291,10 +496,25 @@
       "zh-Hant": "刪除服務",
       "en": "Delete server"
     },
+    "删除服务 %@": {
+      "zh-Hans": "删除服务 %@",
+      "zh-Hant": "刪除服務 %@",
+      "en": "Remove server %@"
+    },
     "删除服务？": {
       "zh-Hans": "删除服务？",
       "zh-Hant": "刪除服務？",
       "en": "Delete Service?"
+    },
+    "删除订阅历史": {
+      "zh-Hans": "删除订阅历史",
+      "zh-Hant": "刪除訂閱歷史",
+      "en": "Delete Subscription History"
+    },
+    "删除通行密钥": {
+      "zh-Hans": "删除通行密钥",
+      "zh-Hant": "刪除通行密鑰",
+      "en": "Delete passkey"
     },
     "刷新": {
       "zh-Hans": "刷新",
@@ -311,6 +531,11 @@
       "zh-Hant": "前進 10 秒",
       "en": "Forward 10 seconds"
     },
+    "剧情": {
+      "zh-Hans": "剧情",
+      "zh-Hant": "劇情",
+      "en": "Drama"
+    },
     "剧集订阅": {
       "zh-Hans": "剧集订阅",
       "zh-Hant": "劇集訂閱",
@@ -321,10 +546,40 @@
       "zh-Hant": "剩餘 %@",
       "en": "%@ free"
     },
+    "加载更多": {
+      "zh-Hans": "加载更多",
+      "zh-Hant": "載入更多",
+      "en": "Load more"
+    },
+    "动作": {
+      "zh-Hans": "动作",
+      "zh-Hant": "動作",
+      "en": "Action"
+    },
+    "动作冒险": {
+      "zh-Hans": "动作冒险",
+      "zh-Hant": "動作冒險",
+      "en": "Action & Adventure"
+    },
+    "动画": {
+      "zh-Hans": "动画",
+      "zh-Hant": "動畫",
+      "en": "Animation"
+    },
+    "助手": {
+      "zh-Hans": "助手",
+      "zh-Hant": "助手",
+      "en": "Assistant"
+    },
     "匹配此字段的全部值": {
       "zh-Hans": "匹配此字段的全部值",
       "zh-Hant": "符合此欄位的全部值",
       "en": "Match every value in this field"
+    },
+    "历史": {
+      "zh-Hans": "历史",
+      "zh-Hant": "歷史",
+      "en": "History"
     },
     "原生通知需要系统授权": {
       "zh-Hans": "原生通知需要系统授权",
@@ -351,10 +606,35 @@
       "zh-Hant": "可用",
       "en": "Free"
     },
+    "合并重复弹幕": {
+      "zh-Hans": "合并重复弹幕",
+      "zh-Hant": "合併重複彈幕",
+      "en": "Merge Duplicates"
+    },
     "合集": {
       "zh-Hans": "合集",
       "zh-Hant": "合集",
       "en": "Collections"
+    },
+    "同屏上限": {
+      "zh-Hans": "同屏上限",
+      "zh-Hant": "同屏上限",
+      "en": "Max On Screen"
+    },
+    "名称识别与规则验证": {
+      "zh-Hans": "名称识别与规则验证",
+      "zh-Hant": "名稱識別與規則驗證",
+      "en": "Test title parsing & rules"
+    },
+    "后台中转": {
+      "zh-Hans": "后台中转",
+      "zh-Hant": "背景中轉",
+      "en": "Proxy"
+    },
+    "后台任务查看与触发": {
+      "zh-Hans": "后台任务查看与触发",
+      "zh-Hant": "背景任務檢視與觸發",
+      "en": "Inspect & run background jobs"
     },
     "后退 10 秒": {
       "zh-Hans": "后退 10 秒",
@@ -381,10 +661,20 @@
       "zh-Hant": "啓用小組件",
       "en": "Enable widgets"
     },
+    "启用弹幕代理服务": {
+      "zh-Hans": "启用弹幕代理服务",
+      "zh-Hant": "啟用彈幕代理服務",
+      "en": "Enable Danmaku Proxy"
+    },
     "启用当前账号": {
       "zh-Hans": "启用当前账号",
       "zh-Hant": "啓用當前帳號",
       "en": "Enable current account"
+    },
+    "喜剧": {
+      "zh-Hans": "喜剧",
+      "zh-Hant": "喜劇",
+      "en": "Comedy"
     },
     "图标加载中": {
       "zh-Hans": "图标加载中",
@@ -436,20 +726,90 @@
       "zh-Hant": "複製綁定碼",
       "en": "Copy pairing code"
     },
+    "复用 %@ 次": {
+      "zh-Hans": "复用 %@ 次",
+      "zh-Hant": "沿用 %@ 次",
+      "en": "Used %@ times"
+    },
+    "复用中…": {
+      "zh-Hans": "复用中…",
+      "zh-Hant": "正在沿用…",
+      "en": "Adding…"
+    },
+    "复用次数": {
+      "zh-Hans": "复用次数",
+      "zh-Hant": "重用次數",
+      "en": "Reuse count"
+    },
+    "复用订阅": {
+      "zh-Hans": "复用订阅",
+      "zh-Hant": "沿用訂閱",
+      "en": "Use subscription"
+    },
+    "复用订阅失败，可能已存在相同订阅或网络异常。": {
+      "zh-Hans": "复用订阅失败，可能已存在相同订阅或网络异常。",
+      "zh-Hant": "無法沿用訂閱，可能已有相同的訂閱或網路發生錯誤。",
+      "en": "Could not use this subscription. It may already exist, or the network may be unavailable."
+    },
+    "复用订阅失败，请稍后重试": {
+      "zh-Hans": "复用订阅失败，请稍后重试",
+      "zh-Hant": "重用訂閱失敗，請稍後再試",
+      "en": "Could not reuse the subscription. Try again later."
+    },
     "外挂": {
       "zh-Hans": "外挂",
       "zh-Hant": "外掛",
       "en": "External"
+    },
+    "外网直连": {
+      "zh-Hans": "外网直连",
+      "zh-Hant": "外網直連",
+      "en": "WAN Direct"
+    },
+    "外观与主题": {
+      "zh-Hans": "外观与主题",
+      "zh-Hant": "外觀與主題",
+      "en": "Appearance & Theme"
     },
     "外观与本机": {
       "zh-Hans": "外观与本机",
       "zh-Hant": "外觀與本機",
       "en": "Appearance & Device"
     },
+    "外部播放器 URL 模板": {
+      "zh-Hans": "外部播放器 URL 模板",
+      "zh-Hant": "外部播放器 URL 範本",
+      "en": "External Player URL Template"
+    },
+    "多存储浏览与整理播放": {
+      "zh-Hans": "多存储浏览与整理播放",
+      "zh-Hant": "多儲存瀏覽與整理播放",
+      "en": "Browse storage & transfer"
+    },
+    "多站搜索与精细筛选": {
+      "zh-Hans": "多站搜索与精细筛选",
+      "zh-Hant": "多站搜尋與精細篩選",
+      "en": "Multi-site torrent search"
+    },
+    "夜间模式 / 人声增强": {
+      "zh-Hans": "夜间模式 / 人声增强",
+      "zh-Hant": "夜間模式 / 人聲增強",
+      "en": "Night Mode / Vocal Boost"
+    },
+    "大缓冲（4K / STRM）": {
+      "zh-Hans": "大缓冲（4K / STRM）",
+      "zh-Hant": "大緩衝（4K / STRM）",
+      "en": "Large (4K / STRM)"
+    },
     "头像已加载": {
       "zh-Hans": "头像已加载",
       "zh-Hant": "頭像已加載",
       "en": "Avatar loaded"
+    },
+    "奇幻": {
+      "zh-Hans": "奇幻",
+      "zh-Hant": "奇幻",
+      "en": "Fantasy"
     },
     "好": {
       "zh-Hans": "好",
@@ -476,15 +836,30 @@
       "zh-Hant": "媒體伺服器",
       "en": "Media Servers"
     },
+    "媒体服务器直连优先": {
+      "zh-Hans": "媒体服务器直连优先",
+      "zh-Hant": "媒體伺服器直連優先",
+      "en": "Prefer Direct Media Server Streaming"
+    },
     "媒体服务器进度同步与账号绑定": {
       "zh-Hans": "媒体服务器进度同步与账号绑定",
       "zh-Hant": "媒體伺服器進度同步與賬號綁定",
       "en": "Media Server Progress Sync & Account Binding"
     },
+    "字号大小": {
+      "zh-Hans": "字号大小",
+      "zh-Hant": "字號大小",
+      "en": "Font Size"
+    },
     "字幕": {
       "zh-Hans": "字幕",
       "zh-Hant": "字幕",
       "en": "Subtitles"
+    },
+    "字幕字号": {
+      "zh-Hans": "字幕字号",
+      "zh-Hant": "字幕字號",
+      "en": "Subtitle Size"
     },
     "字幕读取失败，请选择其他字幕或检查后台连接。": {
       "zh-Hans": "字幕读取失败，请选择其他字幕或检查后台连接。",
@@ -506,10 +881,20 @@
       "zh-Hant": "完成",
       "en": "Done"
     },
+    "完成的订阅会显示在这里": {
+      "zh-Hans": "完成的订阅会显示在这里",
+      "zh-Hant": "完成的訂閱會顯示在這裡",
+      "en": "Completed subscription history will be displayed here"
+    },
     "完整表达式": {
       "zh-Hans": "完整表达式",
       "zh-Hant": "完整運算式",
       "en": "Full expression"
+    },
+    "定时服务": {
+      "zh-Hans": "定时服务",
+      "zh-Hant": "排程服務",
+      "en": "Scheduler"
     },
     "实例 AppPush 当前使用 %@。请在后台配置相同地址，或选择“使用实例配置”后绑定。": {
       "zh-Hans": "实例 AppPush 当前使用 %@。请在后台配置相同地址，或选择“使用实例配置”后绑定。",
@@ -521,10 +906,25 @@
       "zh-Hant": "實例與重新整理",
       "en": "Instance & Refresh"
     },
+    "实例认证选项无效，请检查实例入口配置。": {
+      "zh-Hans": "实例认证选项无效，请检查实例入口配置。",
+      "zh-Hant": "實例認證選項無效，請檢查實例入口設定。",
+      "en": "Invalid authentication options. Check the configured instance address."
+    },
     "实时会话同步": {
       "zh-Hans": "实时会话同步",
       "zh-Hant": "即時會話同步",
       "en": "Live Session Sync"
+    },
+    "实时日志": {
+      "zh-Hans": "实时日志",
+      "zh-Hant": "即時日誌",
+      "en": "Live Logs"
+    },
+    "家庭": {
+      "zh-Hans": "家庭",
+      "zh-Hant": "家庭",
+      "en": "Family"
     },
     "密码": {
       "zh-Hans": "密码",
@@ -536,6 +936,11 @@
       "zh-Hant": "密碼為 6–50 位，至少包含字母、數字、符號中的兩類。API Key 僅提交至此服務。",
       "en": "Use 6–50 characters with at least two of letters, numbers, or symbols. The API key is sent only to this service."
     },
+    "密码仅在本机加密安全保存，验证码不会保存。": {
+      "zh-Hans": "密码仅在本机加密安全保存，验证码不会保存。",
+      "zh-Hant": "密碼只在本機加密儲存，驗證碼不會儲存。",
+      "en": "Passwords are encrypted on this device. Verification codes are never saved."
+    },
     "密码仅在本机安全保存，验证码不会保存。": {
       "zh-Hans": "密码仅在本机安全保存，验证码不会保存。",
       "zh-Hant": "密碼僅在本機安全儲存，驗證碼不會儲存。",
@@ -545,6 +950,16 @@
       "zh-Hans": "密码仅用于一次性换取访问令牌，不会保存明文密码。",
       "zh-Hant": "密碼僅用於一次性換取存取權杖，不會儲存明文密碼。",
       "en": "Your password is only used once to obtain a token and is never stored."
+    },
+    "密钥名称": {
+      "zh-Hans": "密钥名称",
+      "zh-Hant": "密鑰名稱",
+      "en": "Passkey name"
+    },
+    "将「%@」的过滤规则添加到我的订阅列表吗？": {
+      "zh-Hans": "将「%@」的过滤规则添加到我的订阅列表吗？",
+      "zh-Hant": "要將「%@」的篩選規則加入我的訂閱嗎？",
+      "en": "Add the filters from “%@” to your subscriptions?"
     },
     "将清空本机已缓存的海报图片与页面快照，不会影响服务器数据。": {
       "zh-Hans": "将清空本机已缓存的海报图片与页面快照，不会影响服务器数据。",
@@ -586,6 +1001,36 @@
       "zh-Hant": "尚未啓用",
       "en": "Not enabled"
     },
+    "尚未添加通行密钥": {
+      "zh-Hans": "尚未添加通行密钥",
+      "zh-Hant": "尚未加入通行密鑰",
+      "en": "No passkeys yet"
+    },
+    "尝试修改搜索关键词或下拉刷新。": {
+      "zh-Hans": "尝试修改搜索关键词或下拉刷新。",
+      "zh-Hant": "請更改搜尋關鍵字或下拉重新整理。",
+      "en": "Try another search or pull to refresh."
+    },
+    "局域网 NAS 自签证书无法通过系统校验时开启": {
+      "zh-Hans": "局域网 NAS 自签证书无法通过系统校验时开启",
+      "zh-Hant": "區域網路 NAS 的自簽憑證無法通過系統驗證時開啟",
+      "en": "Enable if your local NAS uses a self-signed certificate"
+    },
+    "局域网 NAS 自签证书的兼容选项": {
+      "zh-Hans": "局域网 NAS 自签证书的兼容选项",
+      "zh-Hant": "區域網路 NAS 自簽憑證的相容性選項",
+      "en": "Compatibility option for a local NAS with a self-signed certificate"
+    },
+    "局域网直连": {
+      "zh-Hans": "局域网直连",
+      "zh-Hant": "區域網直連",
+      "en": "LAN Direct"
+    },
+    "工作台": {
+      "zh-Hans": "工作台",
+      "zh-Hant": "工作台",
+      "en": "Workspace"
+    },
     "工作日 09:00": {
       "zh-Hans": "工作日 09:00",
       "zh-Hant": "工作日 09:00",
@@ -606,6 +1051,11 @@
       "zh-Hant": "已保留不在選項中的目前值。",
       "en": "Unlisted current values are kept."
     },
+    "已切换至 %@": {
+      "zh-Hans": "已切换至 %@",
+      "zh-Hant": "已切換至 %@",
+      "en": "Switched to %@"
+    },
     "已向系统申请推送令牌，稍后刷新查看绑定状态。": {
       "zh-Hans": "已向系统申请推送令牌，稍后刷新查看绑定状态。",
       "zh-Hant": "已向系統申請推送令牌，稍後刷新查看綁定狀態。",
@@ -616,10 +1066,30 @@
       "zh-Hant": "已啓用，只讀顯示當前帳號允許的內容。",
       "en": "Enabled. Only content allowed for the current account is displayed."
     },
+    "已复用": {
+      "zh-Hans": "已复用",
+      "zh-Hant": "已沿用",
+      "en": "Added"
+    },
+    "已复用「%@」到我的订阅。": {
+      "zh-Hans": "已复用「%@」到我的订阅。",
+      "zh-Hant": "已將「%@」加入我的訂閱。",
+      "en": "Added “%@” to your subscriptions."
+    },
+    "已复用订阅「%@」": {
+      "zh-Hans": "已复用订阅「%@」",
+      "zh-Hant": "已重用訂閱「%@」",
+      "en": "Reused subscription “%@”"
+    },
     "已安装": {
       "zh-Hans": "已安装",
       "zh-Hant": "已安裝",
       "en": "Installed"
+    },
+    "已安装插件": {
+      "zh-Hans": "已安装插件",
+      "zh-Hant": "已安裝外掛",
+      "en": "Installed Plugins"
     },
     "已安装管理与插件商店": {
       "zh-Hans": "已安装管理与插件商店",
@@ -646,6 +1116,11 @@
       "zh-Hant": "已清除",
       "en": "Cleared"
     },
+    "已清理 Vue 插件本地缓存": {
+      "zh-Hans": "已清理 Vue 插件本地缓存",
+      "zh-Hant": "已清理 Vue 外掛本地快取",
+      "en": "Cleared local Vue plugin cache"
+    },
     "已用": {
       "zh-Hans": "已用",
       "zh-Hant": "已用",
@@ -655,6 +1130,26 @@
       "zh-Hans": "已登录",
       "zh-Hant": "已登錄",
       "en": "Signed in"
+    },
+    "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转": {
+      "zh-Hans": "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转",
+      "zh-Hant": "已綁定個人帳號的 Emby / Jellyfin / Plex 在直連可達時優先直連播放，不可達或失敗時自動回退背景中轉",
+      "en": "Stream directly from bound Emby / Jellyfin / Plex servers when reachable, falling back to MoviePilot proxy automatically"
+    },
+    "已获取同源网关凭据，不影响 MoviePilot 账号令牌": {
+      "zh-Hans": "已获取同源网关凭据，不影响 MoviePilot 账号令牌",
+      "zh-Hant": "已取得同源閘道憑證，MoviePilot 帳號權杖維持有效",
+      "en": "Gateway access granted. Your MoviePilot session token is unchanged."
+    },
+    "已认证": {
+      "zh-Hans": "已认证",
+      "zh-Hant": "已認證",
+      "en": "Verified"
+    },
+    "已选中": {
+      "zh-Hans": "已选中",
+      "zh-Hant": "已選取",
+      "en": "Selected"
     },
     "已选择": {
       "zh-Hans": "已选择",
@@ -671,6 +1166,11 @@
       "zh-Hant": "常用排程",
       "en": "Presets"
     },
+    "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核": {
+      "zh-Hans": "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核",
+      "zh-Hant": "一般影片與音樂走系統原生核心省電秒開；MKV、多聲道原盤或特效字幕自動切至全能核心",
+      "en": "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles"
+    },
     "应用": {
       "zh-Hans": "应用",
       "zh-Hant": "應用",
@@ -680,6 +1180,11 @@
       "zh-Hans": "底层代理、并发与高级系统参数请在 Web 管理台配置。",
       "zh-Hant": "底層代理、並行與進階系統參數請在 Web 管理台設定。",
       "en": "Configure proxy, concurrency and advanced system settings in Web UI."
+    },
+    "底部弹幕": {
+      "zh-Hans": "底部弹幕",
+      "zh-Hant": "底部彈幕",
+      "en": "Bottom Fixed"
     },
     "开启系统通知": {
       "zh-Hans": "开启系统通知",
@@ -691,10 +1196,55 @@
       "zh-Hant": "開始",
       "en": "Start"
     },
+    "弹幕": {
+      "zh-Hans": "弹幕",
+      "zh-Hant": "彈幕",
+      "en": "Danmaku"
+    },
+    "弹幕已关闭": {
+      "zh-Hans": "弹幕已关闭",
+      "zh-Hant": "彈幕已關閉",
+      "en": "Danmaku disabled"
+    },
+    "弹幕已开启": {
+      "zh-Hans": "弹幕已开启",
+      "zh-Hant": "彈幕已開啟",
+      "en": "Danmaku enabled"
+    },
+    "弹幕服务配置": {
+      "zh-Hans": "弹幕服务配置",
+      "zh-Hant": "彈幕服務設定",
+      "en": "Danmaku Service"
+    },
+    "弹幕设置": {
+      "zh-Hans": "弹幕设置",
+      "zh-Hant": "彈幕設定",
+      "en": "Danmaku Settings"
+    },
+    "弹弹play v2 签名": {
+      "zh-Hans": "弹弹play v2 签名",
+      "zh-Hant": "彈彈play v2 簽章",
+      "en": "DandanPlay v2 Signature"
+    },
     "弹窗操作": {
       "zh-Hans": "弹窗操作",
       "zh-Hant": "彈窗操作",
       "en": "Dialog actions"
+    },
+    "强制刷新弹幕": {
+      "zh-Hans": "强制刷新弹幕",
+      "zh-Hant": "強制重新整理彈幕",
+      "en": "Refresh Danmaku"
+    },
+    "强制软件解码": {
+      "zh-Hans": "强制软件解码",
+      "zh-Hant": "強制軟體解碼",
+      "en": "Force Software"
+    },
+    "当前": {
+      "zh-Hans": "当前",
+      "zh-Hant": "目前",
+      "en": "Current"
     },
     "当前 App 尚不支持此实例要求的验证方式，请检查账户验证设置。": {
       "zh-Hans": "当前 App 尚不支持此实例要求的验证方式，请检查账户验证设置。",
@@ -726,6 +1276,11 @@
       "zh-Hant": "當前安裝的共享區域不可用，請檢查安裝或續簽後重試。",
       "en": "Shared storage is unavailable. Check the installation or renew its signature, then retry."
     },
+    "当前实例尚未启用原生通行密钥。": {
+      "zh-Hans": "当前实例尚未启用原生通行密钥。",
+      "zh-Hant": "目前實例尚未啟用原生通行密鑰。",
+      "en": "Native passkeys are not enabled for this instance."
+    },
     "当前播放": {
       "zh-Hans": "当前播放",
       "zh-Hant": "當前播放",
@@ -736,15 +1291,45 @@
       "zh-Hant": "當前服務",
       "en": "Current server"
     },
+    "当前服务端暂未开启此平台的原生通行密钥支持。": {
+      "zh-Hans": "当前服务端暂未开启此平台的原生通行密钥支持。",
+      "zh-Hant": "目前伺服器暫未開啟此平台的原生通行密鑰支援。",
+      "en": "Native passkeys are not yet enabled on this server for this platform."
+    },
+    "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。": {
+      "zh-Hans": "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。",
+      "zh-Hant": "目前伺服器版本暫不支援原生通行密鑰，請先將 MoviePilot 升級至最新版本。",
+      "en": "This server version does not support native passkeys. Upgrade MoviePilot to the latest version."
+    },
+    "当前格式不兼容，已自动切换全能内核": {
+      "zh-Hans": "当前格式不兼容，已自动切换全能内核",
+      "zh-Hant": "目前格式不相容，已自動切換全能核心",
+      "en": "Format unsupported by native engine; switched to enhanced engine"
+    },
+    "当前格式不兼容，已自动切换至 %@": {
+      "zh-Hans": "当前格式不兼容，已自动切换至 %@",
+      "zh-Hant": "目前格式不相容，已自動切換至 %@",
+      "en": "Incompatible format, automatically switched to %@"
+    },
     "当前签名使用主屏幕通知": {
       "zh-Hans": "当前签名使用主屏幕通知",
       "zh-Hant": "當前簽名使用主屏幕通知",
       "en": "This signature uses Home Screen notifications"
     },
+    "当前系统无法完成注册，请检查系统版本、签名和域名关联。": {
+      "zh-Hans": "当前系统无法完成注册，请检查系统版本、签名和域名关联。",
+      "zh-Hant": "目前系統無法完成註冊，請檢查系統版本、簽名和網域關聯。",
+      "en": "Registration is unavailable. Check the OS version, app signing and domain association."
+    },
     "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。": {
       "zh-Hans": "当前网络不可用。若连接局域网服务，请检查系统设置中 MoviePilot 的本地网络权限。",
       "zh-Hant": "當前網路不可用。若連接局域網服務，請檢查系統設置中 MoviePilot 的本地網路權限。",
       "en": "The network is unavailable. For local servers, check MoviePilot's Local Network permission in Settings."
+    },
+    "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。": {
+      "zh-Hans": "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。",
+      "zh-Hant": "目前裝置系統暫不支援原生通行密鑰（需 HarmonyOS 6.0 及以上）。",
+      "en": "This device OS does not support native passkeys (requires HarmonyOS 6.0 or later)."
     },
     "当前账号": {
       "zh-Hans": "当前账号",
@@ -771,6 +1356,11 @@
       "zh-Hant": "當前帳號還沒有綁定通知設備。",
       "en": "No notification devices are paired with this account."
     },
+    "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。": {
+      "zh-Hans": "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。",
+      "zh-Hant": "目前連線位址不在伺服器設定的存取網域（APP_DOMAIN）或允許清單中，請使用已設定的網域連線，或在 PASSKEY_NATIVE_INSTANCE_URLS 中補充目前位址。",
+      "en": "Current server URL does not match the server APP_DOMAIN or PASSKEY_NATIVE_INSTANCE_URLS allowlist."
+    },
     "当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。": {
       "zh-Hans": "当前连接或系统不支持通行密钥，请使用 HTTPS 地址和支持的系统。",
       "zh-Hant": "當前連接或系統不支持通行密鑰，請使用 HTTPS 地址和支持的系統。",
@@ -785,6 +1375,11 @@
       "zh-Hans": "当前页面暂不支持，请更新 MoviePilot 后重试。",
       "zh-Hant": "當前頁面暫不支持，請更新 MoviePilot 後重試。",
       "en": "This page is not supported yet. Update MoviePilot and retry."
+    },
+    "彩色弹幕": {
+      "zh-Hans": "彩色弹幕",
+      "zh-Hant": "彩色彈幕",
+      "en": "Colored Danmaku"
     },
     "影视": {
       "zh-Hans": "影视",
@@ -801,10 +1396,25 @@
       "zh-Hant": "待審批",
       "en": "Pending"
     },
+    "快捷前缀": {
+      "zh-Hans": "快捷前缀",
+      "zh-Hant": "快速前綴",
+      "en": "Quick prefix"
+    },
+    "快捷工具": {
+      "zh-Hans": "快捷工具",
+      "zh-Hant": "快捷工具",
+      "en": "Quick Tools"
+    },
     "快捷工具与系统诊断": {
       "zh-Hans": "快捷工具与系统诊断",
       "zh-Hant": "快捷工具與系統診斷",
-      "en": "Shortcuts & Diagnostics"
+      "en": "Quick Tools & Diagnostics"
+    },
+    "忽略 ASS 字幕特效样式": {
+      "zh-Hans": "忽略 ASS 字幕特效样式",
+      "zh-Hant": "忽略 ASS 字幕特效樣式",
+      "en": "Ignore ASS Subtitle Styles"
     },
     "总入库": {
       "zh-Hans": "总入库",
@@ -816,10 +1426,25 @@
       "zh-Hant": "總訂閱",
       "en": "Total subscriptions"
     },
+    "恐怖": {
+      "zh-Hans": "恐怖",
+      "zh-Hant": "恐怖",
+      "en": "Horror"
+    },
     "悬浮智能助手": {
       "zh-Hans": "悬浮智能助手",
       "zh-Hant": "懸浮智慧助手",
       "en": "Floating AI Assistant"
+    },
+    "悬疑": {
+      "zh-Hans": "悬疑",
+      "zh-Hant": "懸疑",
+      "en": "Mystery"
+    },
+    "惊悚": {
+      "zh-Hans": "惊悚",
+      "zh-Hant": "驚悚",
+      "en": "Thriller"
     },
     "我的": {
       "zh-Hans": "我的",
@@ -830,6 +1455,16 @@
       "zh-Hans": "我的订阅",
       "zh-Hant": "我的訂閱",
       "en": "Subscriptions"
+    },
+    "战争": {
+      "zh-Hans": "战争",
+      "zh-Hant": "戰爭",
+      "en": "War"
+    },
+    "战争政治": {
+      "zh-Hans": "战争政治",
+      "zh-Hant": "戰爭政治",
+      "en": "War & Politics"
     },
     "打开 App": {
       "zh-Hans": "打开 App",
@@ -850,6 +1485,11 @@
       "zh-Hans": "执行时间以服务器和插件的时区为准。",
       "zh-Hant": "執行時間以伺服器和外掛的時區為準。",
       "en": "Execution uses the server and plugin time zones."
+    },
+    "拍照或录像": {
+      "zh-Hans": "拍照或录像",
+      "zh-Hant": "拍照或錄影",
+      "en": "Take Photo or Video"
     },
     "指定值": {
       "zh-Hans": "指定值",
@@ -886,6 +1526,16 @@
       "zh-Hant": "插件圖標已加載",
       "en": "Plugin icon loaded"
     },
+    "插件市场": {
+      "zh-Hans": "插件市场",
+      "zh-Hant": "外掛市集",
+      "en": "Plugin Market"
+    },
+    "插件运行、配置与数据页": {
+      "zh-Hans": "插件运行、配置与数据页",
+      "zh-Hant": "外掛執行、設定與資料頁",
+      "en": "Configure & view plugin data"
+    },
     "插件面板": {
       "zh-Hans": "插件面板",
       "zh-Hant": "插件面板",
@@ -906,10 +1556,25 @@
       "zh-Hant": "搜尋與中繼資料來源",
       "en": "Search & Metadata Sources"
     },
+    "搜索弹幕剧集": {
+      "zh-Hans": "搜索弹幕剧集",
+      "zh-Hant": "搜尋彈幕劇集",
+      "en": "Search Danmaku"
+    },
     "搜索或输入自定义值": {
       "zh-Hans": "搜索或输入自定义值",
       "zh-Hant": "搜尋或輸入自訂值",
       "en": "Search or enter a custom value"
+    },
+    "搜索社区分享": {
+      "zh-Hans": "搜索社区分享",
+      "zh-Hant": "搜尋社群分享",
+      "en": "Search community shares"
+    },
+    "搜索社区分享…": {
+      "zh-Hans": "搜索社区分享…",
+      "zh-Hant": "搜尋社群分享…",
+      "en": "Search community shares…"
     },
     "播放": {
       "zh-Hans": "播放",
@@ -920,6 +1585,21 @@
       "zh-Hans": "播放偏好",
       "zh-Hant": "播放偏好",
       "en": "Playback Preferences"
+    },
+    "播放内核": {
+      "zh-Hans": "播放内核",
+      "zh-Hant": "播放核心",
+      "en": "Playback Engine"
+    },
+    "播放内核与解码": {
+      "zh-Hans": "播放内核与解码",
+      "zh-Hant": "播放核心與解碼",
+      "en": "Playback Engine & Decoding"
+    },
+    "播放方式": {
+      "zh-Hans": "播放方式",
+      "zh-Hant": "播放方式",
+      "en": "Playback Mode"
     },
     "播放暂不可用": {
       "zh-Hans": "播放暂不可用",
@@ -1011,10 +1691,20 @@
       "zh-Hant": "新增與管理",
       "en": "Add & Manage"
     },
+    "新闻": {
+      "zh-Hans": "新闻",
+      "zh-Hant": "新聞",
+      "en": "News"
+    },
     "方式": {
       "zh-Hans": "方式",
       "zh-Hant": "方式",
       "en": "Mode"
+    },
+    "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。": {
+      "zh-Hans": "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。",
+      "zh-Hant": "無法載入目前媒體串流，請檢查網路連線或在右上角選單中切換播放核心重試。",
+      "en": "Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu."
     },
     "无法加载插件，请重试。": {
       "zh-Hans": "无法加载插件，请重试。",
@@ -1046,6 +1736,11 @@
       "zh-Hant": "無法恢復系統音頻會話，請手動繼續播放。",
       "en": "Unable to resume audio. Resume playback manually."
     },
+    "无法打开文件选择器，请重试": {
+      "zh-Hans": "无法打开文件选择器，请重试",
+      "zh-Hant": "無法開啟檔案選擇器，請重試",
+      "en": "Unable to open the file picker. Please try again"
+    },
     "无法打开此小组件，请检查当前账号权限或重新启用资料。": {
       "zh-Hans": "无法打开此小组件，请检查当前账号权限或重新启用资料。",
       "zh-Hant": "無法打開此小組件，請檢查當前帳號權限或重新啓用資料。",
@@ -1060,6 +1755,11 @@
       "zh-Hans": "无法生成安全密钥，请重试。",
       "zh-Hant": "無法產生安全金鑰，請重試。",
       "en": "Unable to generate a secure key. Please try again."
+    },
+    "无法确认当前实例账号身份，请重新登录。": {
+      "zh-Hans": "无法确认当前实例账号身份，请重新登录。",
+      "zh-Hant": "無法確認目前實例帳號身分，請重新登入。",
+      "en": "Could not verify this account. Sign in again."
     },
     "无法解析服务地址，请检查主机名及当前网络的 DNS 设置。": {
       "zh-Hans": "无法解析服务地址，请检查主机名及当前网络的 DNS 设置。",
@@ -1101,10 +1801,20 @@
       "zh-Hant": "無法連接通知服務，請檢查網路與登錄狀態。",
       "en": "Unable to connect to the notification server. Check your network and sign-in status."
     },
+    "无鉴权 / 路径令牌": {
+      "zh-Hans": "无鉴权 / 路径令牌",
+      "zh-Hant": "無驗證 / 路徑權杖",
+      "en": "None / Path Token"
+    },
     "日期": {
       "zh-Hans": "日期",
       "zh-Hant": "日期",
       "en": "Day"
+    },
+    "时间偏移": {
+      "zh-Hans": "时间偏移",
+      "zh-Hant": "時間偏移",
+      "en": "Time Offset"
     },
     "星期": {
       "zh-Hans": "星期",
@@ -1115,6 +1825,11 @@
       "zh-Hans": "显示 API Key",
       "zh-Hant": "顯示 API Key",
       "en": "Show API Key"
+    },
+    "显示区域": {
+      "zh-Hans": "显示区域",
+      "zh-Hant": "顯示區域",
+      "en": "Display Area"
     },
     "显示名称": {
       "zh-Hans": "显示名称",
@@ -1131,6 +1846,11 @@
       "zh-Hant": "顯示密碼",
       "en": "Show password"
     },
+    "显示弹幕": {
+      "zh-Hans": "显示弹幕",
+      "zh-Hant": "顯示彈幕",
+      "en": "Show Danmaku"
+    },
     "显示操作菜单": {
       "zh-Hans": "显示操作菜单",
       "zh-Hant": "顯示操作菜單",
@@ -1143,8 +1863,13 @@
     },
     "智能、插件与自动化": {
       "zh-Hans": "智能、插件与自动化",
-      "zh-Hant": "智能、插件與自動化",
+      "zh-Hant": "智慧、外掛與自動化",
       "en": "AI, Plugins & Automation"
+    },
+    "智能助手": {
+      "zh-Hans": "智能助手",
+      "zh-Hant": "智慧助手",
+      "en": "AI Assistant"
     },
     "暂不支持的配置组件": {
       "zh-Hans": "暂不支持的配置组件",
@@ -1161,6 +1886,11 @@
       "zh-Hant": "暫無內容",
       "en": "No content"
     },
+    "暂无匹配的订阅分享": {
+      "zh-Hans": "暂无匹配的订阅分享",
+      "zh-Hant": "暫無符合條件的訂閱分享",
+      "en": "No matching community subscriptions"
+    },
     "暂无同名 LRC 歌词": {
       "zh-Hans": "暂无同名 LRC 歌词",
       "zh-Hant": "暫無同名 LRC 歌詞",
@@ -1175,6 +1905,16 @@
       "zh-Hans": "暂无已安装插件",
       "zh-Hant": "暫無已安裝外掛",
       "en": "No installed plugins"
+    },
+    "暂无热门推荐": {
+      "zh-Hans": "暂无热门推荐",
+      "zh-Hant": "暫無熱門推薦",
+      "en": "No popular recommendations"
+    },
+    "暂无热门订阅数据": {
+      "zh-Hans": "暂无热门订阅数据",
+      "zh-Hant": "暫無熱門訂閱資料",
+      "en": "No popular subscriptions"
     },
     "暂时无法开启画中画，请等待视频开始播放后重试。": {
       "zh-Hans": "暂时无法开启画中画，请等待视频开始播放后重试。",
@@ -1201,6 +1941,21 @@
       "zh-Hant": "暫時無法讀取，請解鎖設備、檢查連接後重試。",
       "en": "Unable to load. Unlock your device, check the connection and retry."
     },
+    "暂时无法载入热门推荐": {
+      "zh-Hans": "暂时无法载入热门推荐",
+      "zh-Hant": "暫時無法載入熱門推薦",
+      "en": "Unable to load popular recommendations"
+    },
+    "暂时无法载入订阅分享": {
+      "zh-Hans": "暂时无法载入订阅分享",
+      "zh-Hant": "暫時無法載入訂閱分享",
+      "en": "Unable to load shared subscriptions"
+    },
+    "暂时无法载入订阅广场": {
+      "zh-Hans": "暂时无法载入订阅广场",
+      "zh-Hant": "暫時無法載入訂閱廣場",
+      "en": "Unable to load community subscriptions"
+    },
     "暂时无法连接": {
       "zh-Hans": "暂时无法连接",
       "zh-Hant": "暫時無法連接",
@@ -1215,6 +1970,11 @@
       "zh-Hans": "更多播放选项",
       "zh-Hant": "更多播放選項",
       "en": "More playback options"
+    },
+    "更换匹配": {
+      "zh-Hans": "更换匹配",
+      "zh-Hant": "更換比對",
+      "en": "Change Match"
     },
     "更改地址": {
       "zh-Hans": "更改地址",
@@ -1291,6 +2051,11 @@
       "zh-Hant": "服務狀態已變更，請重試以重新檢查。",
       "en": "The service state has changed. Retry to check its current state."
     },
+    "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。": {
+      "zh-Hans": "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。",
+      "zh-Hant": "伺服器尚未設定存取網域（APP_DOMAIN），請先在後端「系統設定 → 基礎設定」中設定存取網域，或透過 PASSKEY_NATIVE_INSTANCE_URLS 加入允許位址。",
+      "en": "Configure APP_DOMAIN in server System Settings -> Basic, or add allowed addresses via PASSKEY_NATIVE_INSTANCE_URLS."
+    },
     "服务端通知渠道": {
       "zh-Hans": "服务端通知渠道",
       "zh-Hant": "伺服器通知管道",
@@ -1300,6 +2065,16 @@
       "zh-Hans": "服务返回了重定向，请检查完整服务地址。",
       "zh-Hant": "服務傳回重新導向，請檢查完整服務位址。",
       "en": "The service returned a redirect. Check the full service address."
+    },
+    "未匹配到弹幕": {
+      "zh-Hans": "未匹配到弹幕",
+      "zh-Hant": "未比對到彈幕",
+      "en": "No danmaku matched"
+    },
+    "未命名分享": {
+      "zh-Hans": "未命名分享",
+      "zh-Hant": "未命名分享",
+      "en": "Untitled share"
     },
     "未知艺人": {
       "zh-Hans": "未知艺人",
@@ -1321,10 +2096,25 @@
       "zh-Hant": "未能清除已保存的帳號密碼，請重試。",
       "en": "Unable to remove saved credentials. Try again."
     },
+    "未获得相机或麦克风权限": {
+      "zh-Hans": "未获得相机或麦克风权限",
+      "zh-Hant": "未獲得相機或麥克風權限",
+      "en": "Camera or microphone access was not granted"
+    },
+    "未认证": {
+      "zh-Hans": "未认证",
+      "zh-Hant": "未認證",
+      "en": "Unverified"
+    },
     "本地缓存清理": {
       "zh-Hans": "本地缓存清理",
       "zh-Hant": "清除本機快取",
       "en": "Clear Local Cache"
+    },
+    "本地运行时加载插件失败": {
+      "zh-Hans": "本地运行时加载插件失败",
+      "zh-Hant": "本地執行期載入外掛失敗",
+      "en": "Local runtime failed to load plugin"
     },
     "本机推送通知": {
       "zh-Hans": "本机推送通知",
@@ -1346,6 +2136,11 @@
       "zh-Hant": "查看服務概覽、下載、近期入庫與訂閱。",
       "en": "View server overview, downloads, recent imports and subscriptions."
     },
+    "标准缓冲": {
+      "zh-Hans": "标准缓冲",
+      "zh-Hant": "標準緩衝",
+      "en": "Standard"
+    },
     "桌面、锁屏与今天视图": {
       "zh-Hans": "桌面、锁屏与今天视图",
       "zh-Hant": "桌面、鎖屏與今天視圖",
@@ -1355,6 +2150,16 @@
       "zh-Hans": "桌面小组件",
       "zh-Hant": "桌面小工具",
       "en": "Home Screen Widgets"
+    },
+    "检测到 Cloudflare Access 验证要求": {
+      "zh-Hans": "检测到 Cloudflare Access 验证要求",
+      "zh-Hant": "偵測到 Cloudflare Access 驗證要求",
+      "en": "Cloudflare Access verification required"
+    },
+    "榜单探索与曲目播放": {
+      "zh-Hans": "榜单探索与曲目播放",
+      "zh-Hant": "榜單探索與曲目播放",
+      "en": "Charts, albums & playback"
     },
     "欢迎回来": {
       "zh-Hans": "欢迎回来",
@@ -1371,6 +2176,16 @@
       "zh-Hant": "正在載入…",
       "en": "Loading…"
     },
+    "正在匹配弹幕…": {
+      "zh-Hans": "正在匹配弹幕…",
+      "zh-Hant": "正在比對彈幕…",
+      "en": "Matching danmaku…"
+    },
+    "正在启动本地插件运行时…": {
+      "zh-Hans": "正在启动本地插件运行时…",
+      "zh-Hant": "正在啟動本地外掛執行期…",
+      "en": "Starting local plugin runtime…"
+    },
     "正在恢复页面": {
       "zh-Hans": "正在恢复页面",
       "zh-Hant": "正在恢復頁面",
@@ -1385,6 +2200,11 @@
       "zh-Hans": "正在检测服务连接…",
       "zh-Hant": "正在檢測服務連接…",
       "en": "Checking server connection…"
+    },
+    "正在登录...": {
+      "zh-Hans": "正在登录...",
+      "zh-Hant": "正在登錄…",
+      "en": "Signing in…"
     },
     "正在等待 MoviePilot": {
       "zh-Hans": "正在等待 MoviePilot",
@@ -1405,6 +2225,11 @@
       "zh-Hans": "正在读取通知绑定…",
       "zh-Hant": "正在讀取通知綁定…",
       "en": "Loading notification pairing…"
+    },
+    "正在进行 Cloudflare Access 认证…": {
+      "zh-Hans": "正在进行 Cloudflare Access 认证…",
+      "zh-Hant": "正在進行 Cloudflare Access 驗證…",
+      "en": "Authenticating with Cloudflare Access…"
     },
     "正在连接你的实例…": {
       "zh-Hans": "正在连接你的实例…",
@@ -1501,6 +2326,21 @@
       "zh-Hant": "沒有符合項目，可直接新增輸入值。",
       "en": "No matches. You can add the entered value."
     },
+    "没有已完成的订阅": {
+      "zh-Hans": "没有已完成的订阅",
+      "zh-Hant": "沒有已完成的訂閱",
+      "en": "No completed subscriptions"
+    },
+    "测试连接": {
+      "zh-Hans": "测试连接",
+      "zh-Hant": "測試連線",
+      "en": "Test Connection"
+    },
+    "浏览与安装社区扩展": {
+      "zh-Hans": "浏览与安装社区扩展",
+      "zh-Hant": "瀏覽與安裝社群擴充",
+      "en": "Discover community extensions"
+    },
     "海报加载中": {
       "zh-Hans": "海报加载中",
       "zh-Hant": "海報加載中",
@@ -1516,6 +2356,11 @@
       "zh-Hant": "訊息推播設定",
       "en": "Notification Channels"
     },
+    "添加失败，请检查实例配置和 App 的域名关联后重试。": {
+      "zh-Hans": "添加失败，请检查实例配置和 App 的域名关联后重试。",
+      "zh-Hant": "加入失敗，請檢查實例設定和 App 的網域關聯後重試。",
+      "en": "Could not add the passkey. Check instance settings and the app domain association."
+    },
     "添加小组件": {
       "zh-Hans": "添加小组件",
       "zh-Hant": "添加小組件",
@@ -1526,25 +2371,50 @@
       "zh-Hant": "添加服務",
       "en": "Add server"
     },
+    "添加通行密钥": {
+      "zh-Hans": "添加通行密钥",
+      "zh-Hant": "加入通行密鑰",
+      "en": "Add passkey"
+    },
     "清理": {
       "zh-Hans": "清理",
       "zh-Hant": "清除",
       "en": "Clear"
+    },
+    "清理 Vue 插件本地缓存": {
+      "zh-Hans": "清理 Vue 插件本地缓存",
+      "zh-Hant": "清理 Vue 外掛本地快取",
+      "en": "Clear Vue Plugin Cache"
     },
     "清理本地缓存": {
       "zh-Hans": "清理本地缓存",
       "zh-Hant": "清除本機快取",
       "en": "Clear Local Cache"
     },
+    "清空弹幕缓存": {
+      "zh-Hans": "清空弹幕缓存",
+      "zh-Hant": "清空彈幕快取",
+      "en": "Clear Danmaku Cache"
+    },
     "清空表达式": {
       "zh-Hans": "清空表达式",
       "zh-Hant": "清空運算式",
       "en": "Clear expression"
     },
+    "清除 Cloudflare Access 授权": {
+      "zh-Hans": "清除 Cloudflare Access 授权",
+      "zh-Hant": "清除 Cloudflare Access 授權",
+      "en": "Clear Cloudflare Access"
+    },
     "清除地址": {
       "zh-Hans": "清除地址",
       "zh-Hant": "清除位址",
       "en": "Clear Address"
+    },
+    "清除筛选": {
+      "zh-Hans": "清除筛选",
+      "zh-Hant": "清除篩選",
+      "en": "Clear filters"
     },
     "清除选择": {
       "zh-Hans": "清除选择",
@@ -1561,10 +2431,65 @@
       "zh-Hant": "管道授權與綁定",
       "en": "Channel Authorization"
     },
+    "渲染视图": {
+      "zh-Hans": "渲染视图",
+      "zh-Hant": "渲染檢視",
+      "en": "Video Surface"
+    },
+    "滚动弹幕": {
+      "zh-Hans": "滚动弹幕",
+      "zh-Hant": "捲動彈幕",
+      "en": "Scrolling"
+    },
+    "滚动速度": {
+      "zh-Hans": "滚动速度",
+      "zh-Hant": "捲動速度",
+      "en": "Scroll Speed"
+    },
     "点按切换 · 左滑删除": {
       "zh-Hans": "点按切换 · 左滑删除",
       "zh-Hant": "點按切換 · 左滑刪除",
       "en": "Tap to switch · Swipe left to delete"
+    },
+    "热度": {
+      "zh-Hans": "热度",
+      "zh-Hant": "熱度",
+      "en": "Popularity"
+    },
+    "热门剧集": {
+      "zh-Hans": "热门剧集",
+      "zh-Hant": "熱門劇集",
+      "en": "Popular series"
+    },
+    "热门推荐": {
+      "zh-Hans": "热门推荐",
+      "zh-Hant": "熱門推薦",
+      "en": "Popular recommendations"
+    },
+    "热门榜单与社区分享": {
+      "zh-Hans": "热门榜单与社区分享",
+      "zh-Hant": "熱門榜單與社群分享",
+      "en": "Popular charts & rule shares"
+    },
+    "热门电影": {
+      "zh-Hans": "热门电影",
+      "zh-Hant": "熱門電影",
+      "en": "Popular movies"
+    },
+    "照片图库": {
+      "zh-Hans": "照片图库",
+      "zh-Hant": "照片圖庫",
+      "en": "Photo Library"
+    },
+    "爱情": {
+      "zh-Hans": "爱情",
+      "zh-Hant": "愛情",
+      "en": "Romance"
+    },
+    "犯罪": {
+      "zh-Hans": "犯罪",
+      "zh-Hant": "犯罪",
+      "en": "Crime"
     },
     "生成 5 分钟渠道关联绑定码": {
       "zh-Hans": "生成 5 分钟渠道关联绑定码",
@@ -1575,6 +2500,11 @@
       "zh-Hans": "生成绑定码",
       "zh-Hant": "生成綁定碼",
       "en": "Generate pairing code"
+    },
+    "用兼容网页容器打开": {
+      "zh-Hans": "用兼容网页容器打开",
+      "zh-Hant": "使用相容網頁容器開啟",
+      "en": "Open in Legacy Web Container"
     },
     "用户名": {
       "zh-Hans": "用户名",
@@ -1601,6 +2531,11 @@
       "zh-Hant": "電影訂閱",
       "en": "Movie subscriptions"
     },
+    "电视电影": {
+      "zh-Hans": "电视电影",
+      "zh-Hant": "電視電影",
+      "en": "TV Movie"
+    },
     "界面语言": {
       "zh-Hans": "界面语言",
       "zh-Hant": "介面語言",
@@ -1620,6 +2555,11 @@
       "zh-Hans": "登录你的服务，继续管理订阅与媒体。",
       "zh-Hant": "登錄你的服務，繼續管理訂閱與媒體。",
       "en": "Sign in to manage your subscriptions and media."
+    },
+    "登录密码": {
+      "zh-Hans": "登录密码",
+      "zh-Hant": "登入密碼",
+      "en": "Sign-in password"
     },
     "登录尝试过于频繁，请在 %d 秒后重试。": {
       "zh-Hans": "登录尝试过于频繁，请在 %d 秒后重试。",
@@ -1646,15 +2586,55 @@
       "zh-Hant": "目錄對應與刮削",
       "en": "Directories & Scraping"
     },
+    "直流播放": {
+      "zh-Hans": "直流播放",
+      "zh-Hant": "直流播放",
+      "en": "Direct Stream"
+    },
+    "真人秀": {
+      "zh-Hans": "真人秀",
+      "zh-Hant": "實境節目",
+      "en": "Reality"
+    },
+    "硬件解码优先": {
+      "zh-Hans": "硬件解码优先",
+      "zh-Hant": "硬體解碼優先",
+      "en": "Hardware Preferred"
+    },
     "确定": {
       "zh-Hans": "确定",
       "zh-Hant": "確定",
+      "en": "Confirm"
+    },
+    "确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。": {
+      "zh-Hans": "确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。",
+      "zh-Hant": "確認後只刪除目前實例中的記錄，系統密碼管理器中的密鑰可另行移除。",
+      "en": "This removes the record from this instance. You can remove the key separately in your password manager."
+    },
+    "确认复用": {
+      "zh-Hans": "确认复用",
+      "zh-Hant": "確認沿用",
       "en": "Confirm"
     },
     "确认密码": {
       "zh-Hans": "确认密码",
       "zh-Hant": "確認密碼",
       "en": "Confirm Password"
+    },
+    "社区分享": {
+      "zh-Hans": "社区分享",
+      "zh-Hant": "社群分享",
+      "en": "Community shares"
+    },
+    "科幻": {
+      "zh-Hans": "科幻",
+      "zh-Hant": "科幻",
+      "en": "Science Fiction"
+    },
+    "科幻奇幻": {
+      "zh-Hans": "科幻奇幻",
+      "zh-Hant": "科幻奇幻",
+      "en": "Sci-Fi & Fantasy"
     },
     "移除": {
       "zh-Hans": "移除",
@@ -1670,6 +2650,11 @@
       "zh-Hans": "移除本机资料？",
       "zh-Hant": "移除本機資料？",
       "en": "Remove local profile?"
+    },
+    "稍后下拉刷新或切换其他分区查看。": {
+      "zh-Hans": "稍后下拉刷新或切换其他分区查看。",
+      "zh-Hant": "稍後下拉重新整理，或查看其他分頁。",
+      "en": "Pull to refresh later or try another tab."
     },
     "空值": {
       "zh-Hans": "空值",
@@ -1696,6 +2681,16 @@
       "zh-Hant": "站點資源",
       "en": "Site Resources"
     },
+    "站点配置与流量监控": {
+      "zh-Hans": "站点配置与流量监控",
+      "zh-Hant": "站點設定與流量監控",
+      "en": "Site setup & traffic stats"
+    },
+    "简繁转换": {
+      "zh-Hans": "简繁转换",
+      "zh-Hant": "簡繁轉換",
+      "en": "Chinese Script Conversion"
+    },
     "管理员": {
       "zh-Hans": "管理员",
       "zh-Hant": "管理員",
@@ -1706,15 +2701,45 @@
       "zh-Hant": "管理員已建立，請登入。",
       "en": "Administrator created. Please sign in."
     },
+    "管理当前账号的登录密钥": {
+      "zh-Hans": "管理当前账号的登录密钥",
+      "zh-Hant": "管理目前帳號的登入密鑰",
+      "en": "Manage sign-in keys for this account"
+    },
+    "类型过滤": {
+      "zh-Hans": "类型过滤",
+      "zh-Hant": "類型過濾",
+      "en": "Danmaku Types"
+    },
+    "系统原生内核": {
+      "zh-Hans": "系统原生内核",
+      "zh-Hant": "系統原生核心",
+      "en": "System Native"
+    },
     "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。": {
       "zh-Hans": "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。",
       "zh-Hant": "系統未能註冊 APNs。請檢查簽名能力，或使用主屏幕通知。",
       "en": "APNs registration failed. Check signing capabilities or use Home Screen notifications."
     },
+    "系统检查": {
+      "zh-Hans": "系统检查",
+      "zh-Hant": "系統檢查",
+      "en": "Health Check"
+    },
     "系统概览": {
       "zh-Hans": "系统概览",
       "zh-Hant": "系統概覽",
       "en": "System overview"
+    },
+    "系统没有提供可读取的文件表示": {
+      "zh-Hans": "系统没有提供可读取的文件表示",
+      "zh-Hant": "系統未提供可讀取的檔案表示",
+      "en": "The system did not provide a readable file"
+    },
+    "系统没有提供有效本地文件": {
+      "zh-Hans": "系统没有提供有效本地文件",
+      "zh-Hant": "系統未提供有效的本機檔案",
+      "en": "The system did not provide a valid local file"
     },
     "系统通知": {
       "zh-Hans": "系统通知",
@@ -1736,6 +2761,16 @@
       "zh-Hant": "索引與流量",
       "en": "Index & Traffic"
     },
+    "纪录": {
+      "zh-Hans": "纪录",
+      "zh-Hant": "紀錄",
+      "en": "Documentary"
+    },
+    "组件健康与运行状态": {
+      "zh-Hans": "组件健康与运行状态",
+      "zh-Hant": "元件健康與執行狀態",
+      "en": "Module health & status"
+    },
     "绑定个人媒体服务器账号后，在播放时可向 Emby / Jellyfin / Plex 仪表盘实时同步正在播放状态与精确进度。": {
       "zh-Hans": "绑定个人媒体服务器账号后，在播放时可向 Emby / Jellyfin / Plex 仪表盘实时同步正在播放状态与精确进度。",
       "zh-Hant": "綁定個人媒體伺服器賬號後，在播放時可向 Emby / Jellyfin / Plex 儀表板即時同步正在播放狀態與精準進度。",
@@ -1745,16 +2780,6 @@
       "zh-Hans": "绑定媒体服务器账号",
       "zh-Hant": "綁定媒體伺服器賬號",
       "en": "Bind Media Server Account"
-    },
-    "Emby · Jellyfin · Plex 个人同步": {
-      "zh-Hans": "Emby · Jellyfin · Plex 个人同步",
-      "zh-Hant": "Emby · Jellyfin · Plex 個人同步",
-      "en": "Emby · Jellyfin · Plex Personal Sync"
-    },
-    "账号与绑定": {
-      "zh-Hans": "账号与绑定",
-      "zh-Hant": "賬號與綁定",
-      "en": "Account & Bindings"
     },
     "绑定码已复制。请在主屏幕通知网页中粘贴。": {
       "zh-Hans": "绑定码已复制。请在主屏幕通知网页中粘贴。",
@@ -1770,6 +2795,11 @@
       "zh-Hans": "结束",
       "zh-Hant": "結束",
       "en": "End"
+    },
+    "结构化查看与级别过滤": {
+      "zh-Hans": "结构化查看与级别过滤",
+      "zh-Hant": "結構化檢視與級別過濾",
+      "en": "Structured log stream"
     },
     "继续播放": {
       "zh-Hans": "继续播放",
@@ -1801,6 +2831,56 @@
       "zh-Hant": "編輯排程",
       "en": "Edit schedule"
     },
+    "网络测试": {
+      "zh-Hans": "网络测试",
+      "zh-Hant": "網路測試",
+      "en": "Network Test"
+    },
+    "网络缓冲": {
+      "zh-Hans": "网络缓冲",
+      "zh-Hant": "網路緩衝",
+      "en": "Network Buffer"
+    },
+    "网页": {
+      "zh-Hans": "网页",
+      "zh-Hant": "網頁",
+      "en": "Web"
+    },
+    "网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。": {
+      "zh-Hans": "网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。",
+      "zh-Hant": "網頁密鑰繼續保留。加入原生密鑰後，即可在 App 內直接登入目前實例。",
+      "en": "Existing web passkeys stay available. Add an app passkey to sign in directly to this instance."
+    },
+    "聚合关联第三方弹幕": {
+      "zh-Hans": "聚合关联第三方弹幕",
+      "zh-Hant": "彙整關聯第三方彈幕",
+      "en": "Include Related Sources"
+    },
+    "肥皂剧": {
+      "zh-Hans": "肥皂剧",
+      "zh-Hant": "肥皂劇",
+      "en": "Soap"
+    },
+    "脱口秀": {
+      "zh-Hans": "脱口秀",
+      "zh-Hant": "脫口秀",
+      "en": "Talk"
+    },
+    "自动化流程与节点画布": {
+      "zh-Hans": "自动化流程与节点画布",
+      "zh-Hant": "自動化流程與節點畫布",
+      "en": "Visual automation workflows"
+    },
+    "自动测速与连通检测": {
+      "zh-Hans": "自动测速与连通检测",
+      "zh-Hant": "自動測速與連通檢測",
+      "en": "Connectivity & speed test"
+    },
+    "自动选择（推荐）": {
+      "zh-Hans": "自动选择（推荐）",
+      "zh-Hant": "自動選擇（推薦）",
+      "en": "Auto (Recommended)"
+    },
     "自定义": {
       "zh-Hans": "自定义",
       "zh-Hant": "自訂",
@@ -1810,6 +2890,11 @@
       "zh-Hans": "自定义值会原样交给插件处理。",
       "zh-Hant": "自訂值會原樣交給外掛處理。",
       "en": "Custom values are passed to the plugin unchanged."
+    },
+    "自定义弹弹play 兼容 API 地址": {
+      "zh-Hans": "自定义弹弹play 兼容 API 地址",
+      "zh-Hant": "自訂彈彈play 相容 API 位址",
+      "en": "Custom DandanPlay-Compatible API URL"
     },
     "自定义探索": {
       "zh-Hans": "自定义探索",
@@ -1821,10 +2906,20 @@
       "zh-Hant": "自定義推薦",
       "en": "Customize recommendations"
     },
+    "自定义请求头令牌": {
+      "zh-Hans": "自定义请求头令牌",
+      "zh-Hant": "自訂標頭權杖",
+      "en": "Custom Header Token"
+    },
     "自适应": {
       "zh-Hans": "自适应",
       "zh-Hant": "自適應",
       "en": "Fit"
+    },
+    "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权": {
+      "zh-Hans": "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权",
+      "zh-Hant": "若服務部署在 Cloudflare Access 後方，可先完成 OAuth 授權",
+      "en": "Complete OAuth first if this server uses Cloudflare Access."
     },
     "范围": {
       "zh-Hans": "范围",
@@ -1836,10 +2931,25 @@
       "zh-Hant": "運算式",
       "en": "Expression"
     },
+    "西部": {
+      "zh-Hans": "西部",
+      "zh-Hant": "西部",
+      "en": "Western"
+    },
     "视频画面": {
       "zh-Hans": "视频画面",
       "zh-Hant": "影片畫面",
       "en": "Video"
+    },
+    "解码模式": {
+      "zh-Hans": "解码模式",
+      "zh-Hant": "解碼模式",
+      "en": "Decode Mode"
+    },
+    "解绑恢复自动匹配": {
+      "zh-Hans": "解绑恢复自动匹配",
+      "zh-Hant": "解除綁定恢復自動比對",
+      "en": "Unbind & Restore Auto-Match"
     },
     "解绑账号": {
       "zh-Hans": "解绑账号",
@@ -1861,10 +2971,15 @@
       "zh-Hant": "訂閱與搜尋",
       "en": "Subscribe & Search"
     },
+    "订阅历史": {
+      "zh-Hans": "订阅历史",
+      "zh-Hant": "訂閱歷史",
+      "en": "Subscription History"
+    },
     "订阅广场": {
       "zh-Hans": "订阅广场",
       "zh-Hant": "訂閱廣場",
-      "en": "Community Subscriptions"
+      "en": "Community Hub"
     },
     "订阅日历": {
       "zh-Hans": "订阅日历",
@@ -1886,6 +3001,26 @@
       "zh-Hant": "設定",
       "en": "Settings"
     },
+    "评分 ≥ %d": {
+      "zh-Hans": "评分 ≥ %d",
+      "zh-Hant": "評分 ≥ %d",
+      "en": "Rating ≥ %d"
+    },
+    "识别与规则": {
+      "zh-Hans": "识别与规则",
+      "zh-Hant": "識別與規則",
+      "en": "Recognize & Rules"
+    },
+    "识别词、屏蔽词与规则": {
+      "zh-Hans": "识别词、屏蔽词与规则",
+      "zh-Hant": "識別詞、屏蔽詞與規則",
+      "en": "Identifiers, blocks & rules"
+    },
+    "词表管理": {
+      "zh-Hans": "词表管理",
+      "zh-Hant": "詞表管理",
+      "en": "Custom Words"
+    },
     "语言": {
       "zh-Hans": "语言",
       "zh-Hant": "語言",
@@ -1895,6 +3030,11 @@
       "zh-Hans": "语言切换后会重新加载当前页面，并与网页共享设置。",
       "zh-Hant": "語言切換後會重新加載當前頁面，並與網頁共享設置。",
       "en": "Changing language reloads the current page and shares the setting with the web interface."
+    },
+    "请先关闭正在使用的相机或文件选择窗口": {
+      "zh-Hans": "请先关闭正在使用的相机或文件选择窗口",
+      "zh-Hant": "請先關閉正在使用的相機或檔案選擇視窗",
+      "en": "Close the active camera or file picker first"
     },
     "请先配置并启用 AppPush 通知渠道。": {
       "zh-Hans": "请先配置并启用 AppPush 通知渠道。",
@@ -2006,6 +3146,11 @@
       "zh-Hant": "請輸入較短的顯示名稱，並移除特殊控制字符。",
       "en": "Enter a shorter display name without control characters."
     },
+    "请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。": {
+      "zh-Hans": "请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。",
+      "zh-Hant": "請輸入驗證器目前顯示的 6 位數驗證碼，即將到期時請等待刷新。",
+      "en": "Enter the six-digit code from your authenticator. If it is about to expire, wait for the next code."
+    },
     "请选择范围内的值，至少选择一项。": {
       "zh-Hans": "请选择范围内的值，至少选择一项。",
       "zh-Hant": "請選擇範圍內的值，至少選擇一項。",
@@ -2016,10 +3161,25 @@
       "zh-Hant": "請重新加載頁面後再試。",
       "en": "Reload the page and try again."
     },
+    "读取失败，重试": {
+      "zh-Hans": "读取失败，重试",
+      "zh-Hant": "讀取失敗，重試",
+      "en": "Loading failed, retry"
+    },
+    "读取通行密钥失败，请稍后重试。": {
+      "zh-Hans": "读取通行密钥失败，请稍后重试。",
+      "zh-Hant": "讀取通行密鑰失敗，請稍後重試。",
+      "en": "Could not load passkeys. Try again later."
+    },
     "账号与服务": {
       "zh-Hans": "账号与服务",
       "zh-Hant": "帳號與服務",
       "en": "Account & Service"
+    },
+    "账号与绑定": {
+      "zh-Hans": "账号与绑定",
+      "zh-Hant": "賬號與綁定",
+      "en": "Account & Bindings"
     },
     "账号信息仅发送到当前服务。记住的账号密码仅保存在本机，验证码不会保存。": {
       "zh-Hans": "账号信息仅发送到当前服务。记住的账号密码仅保存在本机，验证码不会保存。",
@@ -2039,7 +3199,7 @@
     "资源与媒体流转": {
       "zh-Hans": "资源与媒体流转",
       "zh-Hant": "資源與媒體流轉",
-      "en": "Resources & Media Flow"
+      "en": "Resources & Media"
     },
     "起点": {
       "zh-Hans": "起点",
@@ -2056,10 +3216,35 @@
       "zh-Hant": "身份驗證器驗證碼",
       "en": "Authenticator code"
     },
+    "转简体": {
+      "zh-Hans": "转简体",
+      "zh-Hant": "轉簡體",
+      "en": "To Simplified"
+    },
+    "转繁体": {
+      "zh-Hans": "转繁体",
+      "zh-Hant": "轉繁體",
+      "en": "To Traditional"
+    },
+    "输入作品名搜索弹幕": {
+      "zh-Hans": "输入作品名搜索弹幕",
+      "zh-Hant": "輸入作品名搜尋彈幕",
+      "en": "Search by title"
+    },
+    "输入屏蔽词（支持 /正则/）": {
+      "zh-Hans": "输入屏蔽词（支持 /正则/）",
+      "zh-Hant": "輸入封鎖詞（支援 /正則/）",
+      "en": "Enter keyword or /pattern/"
+    },
     "近期入库": {
       "zh-Hans": "近期入库",
       "zh-Hant": "近期入庫",
       "en": "Recent imports"
+    },
+    "近期剧集播出排期": {
+      "zh-Hans": "近期剧集播出排期",
+      "zh-Hant": "近期劇集播出排期",
+      "en": "Weekly episode schedule"
     },
     "返回": {
       "zh-Hans": "返回",
@@ -2070,6 +3255,11 @@
       "zh-Hans": "返回上一级菜单",
       "zh-Hant": "返回上一級菜單",
       "en": "Back to parent menu"
+    },
+    "返回上一页": {
+      "zh-Hans": "返回上一页",
+      "zh-Hant": "返回上一頁",
+      "en": "Go back"
     },
     "返回中的当前页面": {
       "zh-Hans": "返回中的当前页面",
@@ -2096,10 +3286,20 @@
       "zh-Hant": "連接",
       "en": "Connect"
     },
+    "连接 →": {
+      "zh-Hans": "连接 →",
+      "zh-Hant": "連接 →",
+      "en": "Connect →"
+    },
     "连接与显示": {
       "zh-Hans": "连接与显示",
       "zh-Hant": "連接與顯示",
       "en": "Connection & Display"
+    },
+    "连接已保存的服务": {
+      "zh-Hans": "连接已保存的服务",
+      "zh-Hant": "連接已儲存的服務",
+      "en": "Connect to a saved server"
     },
     "连接服务": {
       "zh-Hans": "连接服务",
@@ -2123,8 +3323,8 @@
     },
     "追剧与社区": {
       "zh-Hans": "追剧与社区",
-      "zh-Hant": "追劇與社區",
-      "en": "Calendar & Community"
+      "zh-Hant": "追劇與社群",
+      "en": "Tracking & Community"
     },
     "追剧排期": {
       "zh-Hans": "追剧排期",
@@ -2133,8 +3333,8 @@
     },
     "追剧日历": {
       "zh-Hans": "追剧日历",
-      "zh-Hant": "追劇日曆",
-      "en": "Release Calendar"
+      "zh-Hant": "追劇行事曆",
+      "en": "Airing Calendar"
     },
     "退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。": {
       "zh-Hans": "退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。",
@@ -2150,6 +3350,11 @@
       "zh-Hans": "选中项过多",
       "zh-Hant": "選取項目過多",
       "en": "Too many items selected"
+    },
+    "选取文件": {
+      "zh-Hans": "选取文件",
+      "zh-Hant": "選取檔案",
+      "en": "Choose Files"
     },
     "选择": {
       "zh-Hans": "选择",
@@ -2175,6 +3380,11 @@
       "zh-Hans": "选择或输入",
       "zh-Hant": "選擇或輸入",
       "en": "Select or enter"
+    },
+    "选择界面语言": {
+      "zh-Hans": "选择界面语言",
+      "zh-Hant": "選擇介面語言",
+      "en": "Choose interface language"
     },
     "选择站点": {
       "zh-Hans": "选择站点",
@@ -2231,6 +3441,16 @@
       "zh-Hant": "通知服務未返回帳號身份，請更新 MoviePilot 後端後重試。",
       "en": "The notification server returned no account identity. Update the MoviePilot backend and retry."
     },
+    "通行密钥": {
+      "zh-Hans": "通行密钥",
+      "zh-Hant": "通行密鑰",
+      "en": "Passkeys"
+    },
+    "通行密钥已添加。": {
+      "zh-Hans": "通行密钥已添加。",
+      "zh-Hant": "通行密鑰已加入。",
+      "en": "Passkey added."
+    },
     "通行密钥验证已过期，请重新尝试。": {
       "zh-Hans": "通行密钥验证已过期，请重新尝试。",
       "zh-Hant": "通行密鑰驗證已過期，請重新嘗試。",
@@ -2240,6 +3460,11 @@
       "zh-Hans": "通行密钥验证结果无效，请重新尝试。",
       "zh-Hant": "通行密鑰驗證結果無效，請重新嘗試。",
       "en": "Invalid passkey verification result. Try again."
+    },
+    "通过 Cloudflare Access 认证": {
+      "zh-Hans": "通过 Cloudflare Access 认证",
+      "zh-Hant": "透過 Cloudflare Access 驗證",
+      "en": "Authenticate with Cloudflare Access"
     },
     "部分配置暂不支持原生编辑，保存已停用。": {
       "zh-Hans": "部分配置暂不支持原生编辑，保存已停用。",
@@ -2276,10 +3501,30 @@
       "zh-Hant": "重新綁定",
       "en": "Rebind"
     },
+    "重新订阅": {
+      "zh-Hans": "重新订阅",
+      "zh-Hant": "重新訂閱",
+      "en": "Resubscribe"
+    },
+    "重新进行 Cloudflare Access 认证": {
+      "zh-Hans": "重新进行 Cloudflare Access 认证",
+      "zh-Hant": "重新進行 Cloudflare Access 驗證",
+      "en": "Reauthenticate with Cloudflare Access"
+    },
+    "重试": {
+      "zh-Hans": "重试",
+      "zh-Hant": "重試",
+      "en": "Retry"
+    },
     "重试连接": {
       "zh-Hans": "重试连接",
       "zh-Hant": "重試連線",
       "en": "Retry Connection"
+    },
+    "鉴权方式": {
+      "zh-Hans": "鉴权方式",
+      "zh-Hant": "驗證方式",
+      "en": "Authentication Mode"
     },
     "铺满": {
       "zh-Hans": "铺满",
@@ -2301,6 +3546,11 @@
       "zh-Hant": "間隔",
       "en": "Interval"
     },
+    "队列监控与限速控制": {
+      "zh-Hans": "队列监控与限速控制",
+      "zh-Hant": "佇列監控與限速控制",
+      "en": "Queue & speed controls"
+    },
     "隐藏 API Key": {
       "zh-Hans": "隐藏 API Key",
       "zh-Hant": "隱藏 API Key",
@@ -2311,6 +3561,11 @@
       "zh-Hant": "隱藏密碼",
       "en": "Hide password"
     },
+    "非直流播放": {
+      "zh-Hans": "非直流播放",
+      "zh-Hant": "非直流播放",
+      "en": "Proxied Stream"
+    },
     "音乐": {
       "zh-Hans": "音乐",
       "zh-Hant": "音樂",
@@ -2319,7 +3574,7 @@
     "音乐中心": {
       "zh-Hans": "音乐中心",
       "zh-Hant": "音樂中心",
-      "en": "Music Center"
+      "en": "Music"
     },
     "音乐订阅": {
       "zh-Hans": "音乐订阅",
@@ -2376,6 +3631,11 @@
       "zh-Hant": "頁面資源未能完成加載，請檢查連接後重試。",
       "en": "Page resources failed to load. Check the connection and retry."
     },
+    "顶部弹幕": {
+      "zh-Hans": "顶部弹幕",
+      "zh-Hant": "頂部彈幕",
+      "en": "Top Fixed"
+    },
     "项目 %d": {
       "zh-Hans": "项目 %d",
       "zh-Hant": "項目 %d",
@@ -2396,190 +3656,15 @@
       "zh-Hant": "驗證並綁定",
       "en": "Verify & Bind"
     },
-    "媒体服务器直连优先": {
-      "zh-Hans": "媒体服务器直连优先",
-      "zh-Hant": "媒體伺服器直連優先",
-      "en": "Prefer Direct Media Server Streaming"
-    },
-    "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转": {
-      "zh-Hans": "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转",
-      "zh-Hant": "已綁定個人帳號的 Emby / Jellyfin / Plex 在直連可達時優先直連播放，不可達或失敗時自動回退背景中轉",
-      "en": "Stream directly from bound Emby / Jellyfin / Plex servers when reachable, falling back to MoviePilot proxy automatically"
-    },
-    "STRM 直链": {
-      "zh-Hans": "STRM 直链",
-      "zh-Hant": "STRM 直連",
-      "en": "STRM Direct"
-    },
-    "局域网直连": {
-      "zh-Hans": "局域网直连",
-      "zh-Hant": "區域網直連",
-      "en": "LAN Direct"
-    },
-    "外网直连": {
-      "zh-Hans": "外网直连",
-      "zh-Hant": "外網直連",
-      "en": "WAN Direct"
-    },
-    "后台中转": {
-      "zh-Hans": "后台中转",
-      "zh-Hant": "背景中轉",
-      "en": "Proxy"
-    },
-    "播放内核与解码": {
-      "zh-Hans": "播放内核与解码",
-      "zh-Hant": "播放核心與解碼",
-      "en": "Playback Engine & Decoding"
-    },
-    "播放内核": {
-      "zh-Hans": "播放内核",
-      "zh-Hant": "播放核心",
-      "en": "Playback Engine"
-    },
-    "自动选择（推荐）": {
-      "zh-Hans": "自动选择（推荐）",
-      "zh-Hant": "自動選擇（推薦）",
-      "en": "Auto (Recommended)"
-    },
-    "系统原生内核": {
-      "zh-Hans": "系统原生内核",
-      "zh-Hant": "系統原生核心",
-      "en": "System Native"
-    },
-    "全能增强内核": {
-      "zh-Hans": "全能增强内核",
-      "zh-Hant": "全能增強核心",
-      "en": "Enhanced Engine"
-    },
-    "兼容内核（VLCKit）": {
-      "zh-Hans": "兼容内核（VLCKit）",
-      "zh-Hant": "相容核心（VLCKit）",
-      "en": "Legacy (VLCKit)"
-    },
-    "AVPlayer 原生": {
-      "zh-Hans": "AVPlayer 原生",
-      "zh-Hant": "AVPlayer 原生",
-      "en": "AVPlayer Native"
-    },
-    "MPV 全能": {
-      "zh-Hans": "MPV 全能",
-      "zh-Hant": "MPV 全能",
-      "en": "MPV Enhanced"
-    },
-    "VLCKit 兼容": {
-      "zh-Hans": "VLCKit 兼容",
-      "zh-Hant": "VLCKit 相容",
-      "en": "VLCKit Legacy"
-    },
-    "Media3 原生": {
-      "zh-Hans": "Media3 原生",
-      "zh-Hant": "Media3 原生",
-      "en": "Media3 Native"
-    },
-    "IJK 增强": {
-      "zh-Hans": "IJK 增强",
-      "zh-Hant": "IJK 增強",
-      "en": "IJK Enhanced"
-    },
-    "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核": {
-      "zh-Hans": "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核",
-      "zh-Hant": "一般影片與音樂走系統原生核心省電秒開；MKV、多聲道原盤或特效字幕自動切至全能核心",
-      "en": "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles"
-    },
-    "解码模式": {
-      "zh-Hans": "解码模式",
-      "zh-Hant": "解碼模式",
-      "en": "Decode Mode"
-    },
-    "硬件解码优先": {
-      "zh-Hans": "硬件解码优先",
-      "zh-Hant": "硬體解碼優先",
-      "en": "Hardware Preferred"
-    },
-    "强制软件解码": {
-      "zh-Hans": "强制软件解码",
-      "zh-Hant": "強制軟體解碼",
-      "en": "Force Software"
-    },
-    "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解": {
-      "zh-Hans": "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解",
-      "zh-Hant": "僅全能增強核心支援視訊強制軟解，系統原生核心僅支援硬解或音訊軟解",
-      "en": "Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode"
-    },
-    "网络缓冲": {
-      "zh-Hans": "网络缓冲",
-      "zh-Hant": "網路緩衝",
-      "en": "Network Buffer"
-    },
-    "标准缓冲": {
-      "zh-Hans": "标准缓冲",
-      "zh-Hant": "標準緩衝",
-      "en": "Standard"
-    },
-    "大缓冲（4K / STRM）": {
-      "zh-Hans": "大缓冲（4K / STRM）",
-      "zh-Hant": "大緩衝（4K / STRM）",
-      "en": "Large (4K / STRM)"
-    },
-    "夜间模式 / 人声增强": {
-      "zh-Hans": "夜间模式 / 人声增强",
-      "zh-Hant": "夜間模式 / 人聲增強",
-      "en": "Night Mode / Vocal Boost"
-    },
-    "忽略 ASS 字幕特效样式": {
-      "zh-Hans": "忽略 ASS 字幕特效样式",
-      "zh-Hant": "忽略 ASS 字幕特效樣式",
-      "en": "Ignore ASS Subtitle Styles"
-    },
-    "字幕字号": {
-      "zh-Hans": "字幕字号",
-      "zh-Hant": "字幕字號",
-      "en": "Subtitle Size"
-    },
-    "渲染视图": {
-      "zh-Hans": "渲染视图",
-      "zh-Hant": "渲染檢視",
-      "en": "Video Surface"
-    },
-    "切换播放内核": {
-      "zh-Hans": "切换播放内核",
-      "zh-Hant": "切換播放核心",
-      "en": "Switch Playback Engine"
-    },
-    "使用外部播放器打开": {
-      "zh-Hans": "使用外部播放器打开",
-      "zh-Hant": "使用外部播放器開啟",
-      "en": "Open in External Player"
-    },
-    "默认调用外部播放器": {
-      "zh-Hans": "默认调用外部播放器",
-      "zh-Hant": "預設呼叫外部播放器",
-      "en": "Open in External Player by Default"
-    },
-    "外部播放器 URL 模板": {
-      "zh-Hans": "外部播放器 URL 模板",
-      "zh-Hant": "外部播放器 URL 範本",
-      "en": "External Player URL Template"
-    },
-    "当前格式不兼容，已自动切换全能内核": {
-      "zh-Hans": "当前格式不兼容，已自动切换全能内核",
-      "zh-Hant": "目前格式不相容，已自動切換全能核心",
-      "en": "Format unsupported by native engine; switched to enhanced engine"
-    },
-    "已切换至 %@": {
-      "zh-Hans": "已切换至 %@",
-      "zh-Hant": "已切換至 %@",
-      "en": "Switched to %@"
-    },
-    "内核：%@": {
-      "zh-Hans": "内核：%@",
-      "zh-Hant": "核心：%@",
-      "en": "Engine: %@"
-    },
     "默认使用 https://movie-pilot.org。更换服务中心时，实例的 AppPush 渠道也须使用相同地址。": {
       "zh-Hans": "默认使用 https://movie-pilot.org。更换服务中心时，实例的 AppPush 渠道也须使用相同地址。",
       "zh-Hant": "預設使用 https://movie-pilot.org。更換服務中心時，實例的 AppPush 渠道也須使用相同地址。",
       "en": "The default is https://movie-pilot.org. When changing servers, use the same address in the instance's AppPush channel."
+    },
+    "默认使用本地预热运行时，原生背景融合、秒开且无需前端端口；若个别插件不兼容可开启此项回退完整网页前端。": {
+      "zh-Hans": "默认使用本地预热运行时，原生背景融合、秒开且无需前端端口；若个别插件不兼容可开启此项回退完整网页前端。",
+      "zh-Hant": "預設使用本地預熱執行期，原生背景融合、秒開且無需前端連接埠；若個別外掛不相容可開啟此項回退完整網頁前端。",
+      "en": "Uses the pre-warmed local runtime by default for native visual fusion, instant opening, and API-only servers. Enable this to fall back to the legacy full web frontend."
     },
     "默认图标": {
       "zh-Hans": "默认图标",
@@ -2591,465 +3676,10 @@
       "zh-Hant": "預設頭像",
       "en": "Default avatar"
     },
-    "Vue 插件运行容器": {
-      "zh-Hans": "Vue 插件运行容器",
-      "zh-Hant": "Vue 外掛執行容器",
-      "en": "Vue Plugin Runtime"
-    },
-    "Vue 插件兼容网页模式": {
-      "zh-Hans": "Vue 插件兼容网页模式",
-      "zh-Hant": "Vue 外掛相容網頁模式",
-      "en": "Legacy WebView Mode for Vue Plugins"
-    },
-    "默认使用本地预热运行时，原生背景融合、秒开且无需前端端口；若个别插件不兼容可开启此项回退完整网页前端。": {
-      "zh-Hans": "默认使用本地预热运行时，原生背景融合、秒开且无需前端端口；若个别插件不兼容可开启此项回退完整网页前端。",
-      "zh-Hant": "預設使用本地預熱執行期，原生背景融合、秒開且無需前端連接埠；若個別外掛不相容可開啟此項回退完整網頁前端。",
-      "en": "Uses the pre-warmed local runtime by default for native visual fusion, instant opening, and API-only servers. Enable this to fall back to the legacy full web frontend."
-    },
-    "清理 Vue 插件本地缓存": {
-      "zh-Hans": "清理 Vue 插件本地缓存",
-      "zh-Hant": "清理 Vue 外掛本地快取",
-      "en": "Clear Vue Plugin Cache"
-    },
-    "已清理 Vue 插件本地缓存": {
-      "zh-Hans": "已清理 Vue 插件本地缓存",
-      "zh-Hant": "已清理 Vue 外掛本地快取",
-      "en": "Cleared local Vue plugin cache"
-    },
-    "用兼容网页容器打开": {
-      "zh-Hans": "用兼容网页容器打开",
-      "zh-Hant": "使用相容網頁容器開啟",
-      "en": "Open in Legacy Web Container"
-    },
-    "正在启动本地插件运行时…": {
-      "zh-Hans": "正在启动本地插件运行时…",
-      "zh-Hant": "正在啟動本地外掛執行期…",
-      "en": "Starting local plugin runtime…"
-    },
-    "本地运行时加载插件失败": {
-      "zh-Hans": "本地运行时加载插件失败",
-      "zh-Hant": "本地執行期載入外掛失敗",
-      "en": "Local runtime failed to load plugin"
-    },
-    "重新加载": {
-      "zh-Hans": "重新加载",
-      "zh-Hant": "重新載入",
-      "en": "Reload"
-    },
-    "弹幕": {
-      "zh-Hans": "弹幕",
-      "zh-Hant": "彈幕",
-      "en": "Danmaku"
-    },
-    "弹幕设置": {
-      "zh-Hans": "弹幕设置",
-      "zh-Hant": "彈幕設定",
-      "en": "Danmaku Settings"
-    },
-    "显示弹幕": {
-      "zh-Hans": "显示弹幕",
-      "zh-Hant": "顯示彈幕",
-      "en": "Show Danmaku"
-    },
-    "弹幕已开启": {
-      "zh-Hans": "弹幕已开启",
-      "zh-Hant": "彈幕已開啟",
-      "en": "Danmaku enabled"
-    },
-    "弹幕已关闭": {
-      "zh-Hans": "弹幕已关闭",
-      "zh-Hant": "彈幕已關閉",
-      "en": "Danmaku disabled"
-    },
-    "未匹配到弹幕": {
-      "zh-Hans": "未匹配到弹幕",
-      "zh-Hant": "未比對到彈幕",
-      "en": "No danmaku matched"
-    },
-    "正在匹配弹幕…": {
-      "zh-Hans": "正在匹配弹幕…",
-      "zh-Hant": "正在比對彈幕…",
-      "en": "Matching danmaku…"
-    },
-    "不透明度": {
-      "zh-Hans": "不透明度",
-      "zh-Hant": "不透明度",
-      "en": "Opacity"
-    },
-    "字号大小": {
-      "zh-Hans": "字号大小",
-      "zh-Hant": "字號大小",
-      "en": "Font Size"
-    },
-    "滚动速度": {
-      "zh-Hans": "滚动速度",
-      "zh-Hant": "捲動速度",
-      "en": "Scroll Speed"
-    },
-    "显示区域": {
-      "zh-Hans": "显示区域",
-      "zh-Hant": "顯示區域",
-      "en": "Display Area"
-    },
-    "同屏上限": {
-      "zh-Hans": "同屏上限",
-      "zh-Hant": "同屏上限",
-      "en": "Max On Screen"
-    },
-    "时间偏移": {
-      "zh-Hans": "时间偏移",
-      "zh-Hant": "時間偏移",
-      "en": "Time Offset"
-    },
-    "类型过滤": {
-      "zh-Hans": "类型过滤",
-      "zh-Hant": "類型過濾",
-      "en": "Danmaku Types"
-    },
-    "滚动弹幕": {
-      "zh-Hans": "滚动弹幕",
-      "zh-Hant": "捲動彈幕",
-      "en": "Scrolling"
-    },
-    "顶部弹幕": {
-      "zh-Hans": "顶部弹幕",
-      "zh-Hant": "頂部彈幕",
-      "en": "Top Fixed"
-    },
-    "底部弹幕": {
-      "zh-Hans": "底部弹幕",
-      "zh-Hant": "底部彈幕",
-      "en": "Bottom Fixed"
-    },
-    "彩色弹幕": {
-      "zh-Hans": "彩色弹幕",
-      "zh-Hant": "彩色彈幕",
-      "en": "Colored Danmaku"
-    },
-    "合并重复弹幕": {
-      "zh-Hans": "合并重复弹幕",
-      "zh-Hant": "合併重複彈幕",
-      "en": "Merge Duplicates"
-    },
-    "关键词屏蔽": {
-      "zh-Hans": "关键词屏蔽",
-      "zh-Hant": "關鍵字封鎖",
-      "en": "Blocked Keywords"
-    },
-    "输入屏蔽词（支持 /正则/）": {
-      "zh-Hans": "输入屏蔽词（支持 /正则/）",
-      "zh-Hant": "輸入封鎖詞（支援 /正則/）",
-      "en": "Enter keyword or /pattern/"
-    },
-    "更换匹配": {
-      "zh-Hans": "更换匹配",
-      "zh-Hant": "更換比對",
-      "en": "Change Match"
-    },
-    "搜索弹幕剧集": {
-      "zh-Hans": "搜索弹幕剧集",
-      "zh-Hant": "搜尋彈幕劇集",
-      "en": "Search Danmaku"
-    },
-    "输入作品名搜索弹幕": {
-      "zh-Hans": "输入作品名搜索弹幕",
-      "zh-Hant": "輸入作品名搜尋彈幕",
-      "en": "Search by title"
-    },
-    "解绑恢复自动匹配": {
-      "zh-Hans": "解绑恢复自动匹配",
-      "zh-Hant": "解除綁定恢復自動比對",
-      "en": "Unbind & Restore Auto-Match"
-    },
-    "保存偏移到服务端": {
-      "zh-Hans": "保存偏移到服务端",
-      "zh-Hant": "儲存偏移到伺服器",
-      "en": "Save Offset to Server"
-    },
-    "强制刷新弹幕": {
-      "zh-Hans": "强制刷新弹幕",
-      "zh-Hant": "強制重新整理彈幕",
-      "en": "Refresh Danmaku"
-    },
-    "弹幕服务配置": {
-      "zh-Hans": "弹幕服务配置",
-      "zh-Hant": "彈幕服務設定",
-      "en": "Danmaku Service"
-    },
-    "启用弹幕代理服务": {
-      "zh-Hans": "启用弹幕代理服务",
-      "zh-Hant": "啟用彈幕代理服務",
-      "en": "Enable Danmaku Proxy"
-    },
-    "自定义弹弹play 兼容 API 地址": {
-      "zh-Hans": "自定义弹弹play 兼容 API 地址",
-      "zh-Hant": "自訂彈彈play 相容 API 位址",
-      "en": "Custom DandanPlay-Compatible API URL"
-    },
-    "鉴权方式": {
-      "zh-Hans": "鉴权方式",
-      "zh-Hant": "驗證方式",
-      "en": "Authentication Mode"
-    },
-    "无鉴权 / 路径令牌": {
-      "zh-Hans": "无鉴权 / 路径令牌",
-      "zh-Hant": "無驗證 / 路徑權杖",
-      "en": "None / Path Token"
-    },
-    "弹弹play v2 签名": {
-      "zh-Hans": "弹弹play v2 签名",
-      "zh-Hant": "彈彈play v2 簽章",
-      "en": "DandanPlay v2 Signature"
-    },
-    "自定义请求头令牌": {
-      "zh-Hans": "自定义请求头令牌",
-      "zh-Hant": "自訂標頭權杖",
-      "en": "Custom Header Token"
-    },
-    "聚合关联第三方弹幕": {
-      "zh-Hans": "聚合关联第三方弹幕",
-      "zh-Hant": "彙整關聯第三方彈幕",
-      "en": "Include Related Sources"
-    },
-    "简繁转换": {
-      "zh-Hans": "简繁转换",
-      "zh-Hant": "簡繁轉換",
-      "en": "Chinese Script Conversion"
-    },
-    "不转换": {
-      "zh-Hans": "不转换",
-      "zh-Hant": "不轉換",
-      "en": "None"
-    },
-    "转简体": {
-      "zh-Hans": "转简体",
-      "zh-Hant": "轉簡體",
-      "en": "To Simplified"
-    },
-    "转繁体": {
-      "zh-Hans": "转繁体",
-      "zh-Hant": "轉繁體",
-      "en": "To Traditional"
-    },
-    "测试连接": {
-      "zh-Hans": "测试连接",
-      "zh-Hant": "測試連線",
-      "en": "Test Connection"
-    },
-    "清空弹幕缓存": {
-      "zh-Hans": "清空弹幕缓存",
-      "zh-Hant": "清空彈幕快取",
-      "en": "Clear Danmaku Cache"
-    },
-    "播放方式": {
-      "zh-Hans": "播放方式",
-      "zh-Hant": "播放方式",
-      "en": "Playback Mode"
-    },
-    "直流播放": {
-      "zh-Hans": "直流播放",
-      "zh-Hant": "直流播放",
-      "en": "Direct Stream"
-    },
-    "非直流播放": {
-      "zh-Hans": "非直流播放",
-      "zh-Hant": "非直流播放",
-      "en": "Proxied Stream"
-    },
-    "当前格式不兼容，已自动切换至 %@": {
-      "zh-Hans": "当前格式不兼容，已自动切换至 %@",
-      "zh-Hant": "目前格式不相容，已自動切換至 %@",
-      "en": "Incompatible format, automatically switched to %@"
-    },
-    "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。": {
-      "zh-Hans": "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。",
-      "zh-Hant": "無法載入目前媒體串流，請檢查網路連線或在右上角選單中切換播放核心重試。",
-      "en": "Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu."
-    },
-    "订阅历史": {
-      "zh-Hans": "订阅历史",
-      "zh-Hant": "訂閱歷史",
-      "en": "Subscription History"
-    },
-    "重新订阅": {
-      "zh-Hans": "重新订阅",
-      "zh-Hant": "重新訂閱",
-      "en": "Resubscribe"
-    },
-    "没有已完成的订阅": {
-      "zh-Hans": "没有已完成的订阅",
-      "zh-Hant": "沒有已完成的訂閱",
-      "en": "No completed subscriptions"
-    },
-    "完成的订阅会显示在这里": {
-      "zh-Hans": "完成的订阅会显示在这里",
-      "zh-Hant": "完成的訂閱會顯示在這裡",
-      "en": "Completed subscription history will be displayed here"
-    },
-    "删除订阅历史": {
-      "zh-Hans": "删除订阅历史",
-      "zh-Hant": "刪除訂閱歷史",
-      "en": "Delete Subscription History"
-    },
-    "Cloudflare": {
-      "zh-Hans": "Cloudflare",
-      "zh-Hant": "Cloudflare",
-      "en": "Cloudflare"
-    },
-    "删除失败，请检查登录密码后重试。": {
-      "zh-Hans": "删除失败，请检查登录密码后重试。",
-      "zh-Hant": "刪除失敗，請檢查登入密碼後重試。",
-      "en": "Could not delete the passkey. Check your sign-in password."
-    },
-    "删除通行密钥": {
-      "zh-Hans": "删除通行密钥",
-      "zh-Hant": "刪除通行密鑰",
-      "en": "Delete passkey"
-    },
-    "实例认证选项无效，请检查实例入口配置。": {
-      "zh-Hans": "实例认证选项无效，请检查实例入口配置。",
-      "zh-Hant": "實例認證選項無效，請檢查實例入口設定。",
-      "en": "Invalid authentication options. Check the configured instance address."
-    },
-    "密钥名称": {
-      "zh-Hans": "密钥名称",
-      "zh-Hant": "密鑰名稱",
-      "en": "Passkey name"
-    },
-    "尚未添加通行密钥": {
-      "zh-Hans": "尚未添加通行密钥",
-      "zh-Hant": "尚未加入通行密鑰",
-      "en": "No passkeys yet"
-    },
-    "当前实例尚未启用原生通行密钥。": {
-      "zh-Hans": "当前实例尚未启用原生通行密钥。",
-      "zh-Hant": "目前實例尚未啟用原生通行密鑰。",
-      "en": "Native passkeys are not enabled for this instance."
-    },
-    "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。": {
-      "zh-Hans": "服务端尚未配置访问域名（APP_DOMAIN），请先在后端「系统设置 → 基础设置」中配置访问域名，或通过 PASSKEY_NATIVE_INSTANCE_URLS 添加允许地址。",
-      "zh-Hant": "伺服器尚未設定存取網域（APP_DOMAIN），請先在後端「系統設定 → 基礎設定」中設定存取網域，或透過 PASSKEY_NATIVE_INSTANCE_URLS 加入允許位址。",
-      "en": "Configure APP_DOMAIN in server System Settings -> Basic, or add allowed addresses via PASSKEY_NATIVE_INSTANCE_URLS."
-    },
-    "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。": {
-      "zh-Hans": "当前连接地址不在服务端配置的访问域名（APP_DOMAIN）或允许列表中，请使用已配置的域名连接，或在 PASSKEY_NATIVE_INSTANCE_URLS 中补充当前地址。",
-      "zh-Hant": "目前連線位址不在伺服器設定的存取網域（APP_DOMAIN）或允許清單中，請使用已設定的網域連線，或在 PASSKEY_NATIVE_INSTANCE_URLS 中補充目前位址。",
-      "en": "Current server URL does not match the server APP_DOMAIN or PASSKEY_NATIVE_INSTANCE_URLS allowlist."
-    },
-    "当前服务端暂未开启此平台的原生通行密钥支持。": {
-      "zh-Hans": "当前服务端暂未开启此平台的原生通行密钥支持。",
-      "zh-Hant": "目前伺服器暫未開啟此平台的原生通行密鑰支援。",
-      "en": "Native passkeys are not yet enabled on this server for this platform."
-    },
-    "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。": {
-      "zh-Hans": "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。",
-      "zh-Hant": "目前伺服器版本暫不支援原生通行密鑰，請先將 MoviePilot 升級至最新版本。",
-      "en": "This server version does not support native passkeys. Upgrade MoviePilot to the latest version."
-    },
-    "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。": {
-      "zh-Hans": "当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。",
-      "zh-Hant": "目前裝置系統暫不支援原生通行密鑰（需 HarmonyOS 6.0 及以上）。",
-      "en": "This device OS does not support native passkeys (requires HarmonyOS 6.0 or later)."
-    },
-    "当前系统无法完成注册，请检查系统版本、签名和域名关联。": {
-      "zh-Hans": "当前系统无法完成注册，请检查系统版本、签名和域名关联。",
-      "zh-Hant": "目前系統無法完成註冊，請檢查系統版本、簽名和網域關聯。",
-      "en": "Registration is unavailable. Check the OS version, app signing and domain association."
-    },
-    "无法确认当前实例账号身份，请重新登录。": {
-      "zh-Hans": "无法确认当前实例账号身份，请重新登录。",
-      "zh-Hant": "無法確認目前實例帳號身分，請重新登入。",
-      "en": "Could not verify this account. Sign in again."
-    },
-    "添加失败，请检查实例配置和 App 的域名关联后重试。": {
-      "zh-Hans": "添加失败，请检查实例配置和 App 的域名关联后重试。",
-      "zh-Hant": "加入失敗，請檢查實例設定和 App 的網域關聯後重試。",
-      "en": "Could not add the passkey. Check instance settings and the app domain association."
-    },
-    "添加通行密钥": {
-      "zh-Hans": "添加通行密钥",
-      "zh-Hant": "加入通行密鑰",
-      "en": "Add passkey"
-    },
-    "登录密码": {
-      "zh-Hans": "登录密码",
-      "zh-Hant": "登入密碼",
-      "en": "Sign-in password"
-    },
-    "确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。": {
-      "zh-Hans": "确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。",
-      "zh-Hant": "確認後只刪除目前實例中的記錄，系統密碼管理器中的密鑰可另行移除。",
-      "en": "This removes the record from this instance. You can remove the key separately in your password manager."
-    },
-    "管理当前账号的登录密钥": {
-      "zh-Hans": "管理当前账号的登录密钥",
-      "zh-Hant": "管理目前帳號的登入密鑰",
-      "en": "Manage sign-in keys for this account"
-    },
-    "网页": {
-      "zh-Hans": "网页",
-      "zh-Hant": "網頁",
-      "en": "Web"
-    },
-    "网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。": {
-      "zh-Hans": "网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。",
-      "zh-Hant": "網頁密鑰繼續保留。加入原生密鑰後，即可在 App 內直接登入目前實例。",
-      "en": "Existing web passkeys stay available. Add an app passkey to sign in directly to this instance."
-    },
-    "读取通行密钥失败，请稍后重试。": {
-      "zh-Hans": "读取通行密钥失败，请稍后重试。",
-      "zh-Hant": "讀取通行密鑰失敗，請稍後重試。",
-      "en": "Could not load passkeys. Try again later."
-    },
-    "通行密钥": {
-      "zh-Hans": "通行密钥",
-      "zh-Hant": "通行密鑰",
-      "en": "Passkeys"
-    },
-    "通行密钥已添加。": {
-      "zh-Hans": "通行密钥已添加。",
-      "zh-Hant": "通行密鑰已加入。",
-      "en": "Passkey added."
-    },
-    "拍照或录像": {
-      "zh-Hans": "拍照或录像",
-      "zh-Hant": "拍照或錄影",
-      "en": "Take Photo or Video"
-    },
-    "无法打开文件选择器，请重试": {
-      "zh-Hans": "无法打开文件选择器，请重试",
-      "zh-Hant": "無法開啟檔案選擇器，請重試",
-      "en": "Unable to open the file picker. Please try again"
-    },
-    "未获得相机或麦克风权限": {
-      "zh-Hans": "未获得相机或麦克风权限",
-      "zh-Hant": "未獲得相機或麥克風權限",
-      "en": "Camera or microphone access was not granted"
-    },
-    "照片图库": {
-      "zh-Hans": "照片图库",
-      "zh-Hant": "照片圖庫",
-      "en": "Photo Library"
-    },
-    "系统没有提供可读取的文件表示": {
-      "zh-Hans": "系统没有提供可读取的文件表示",
-      "zh-Hant": "系統未提供可讀取的檔案表示",
-      "en": "The system did not provide a readable file"
-    },
-    "系统没有提供有效本地文件": {
-      "zh-Hans": "系统没有提供有效本地文件",
-      "zh-Hant": "系統未提供有效的本機檔案",
-      "en": "The system did not provide a valid local file"
-    },
-    "请先关闭正在使用的相机或文件选择窗口": {
-      "zh-Hans": "请先关闭正在使用的相机或文件选择窗口",
-      "zh-Hant": "請先關閉正在使用的相機或檔案選擇視窗",
-      "en": "Close the active camera or file picker first"
-    },
-    "选取文件": {
-      "zh-Hans": "选取文件",
-      "zh-Hant": "選取檔案",
-      "en": "Choose Files"
+    "默认调用外部播放器": {
+      "zh-Hans": "默认调用外部播放器",
+      "zh-Hant": "預設呼叫外部播放器",
+      "en": "Open in External Player by Default"
     }
   }
 }

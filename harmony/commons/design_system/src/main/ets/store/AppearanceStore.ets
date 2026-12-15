@@ -155,6 +155,11 @@ export class HarmonyAppearanceStore {
   static readonly KEY_PURE_BLACK = 'mp_pure_black';
   static readonly KEY_SHOW_AI_MASCOT = 'mp_show_ai_mascot';
   static readonly KEY_LOCALE = 'mp_locale';
+  static readonly KEY_PENDING_LOCALE = 'mp_locale_pending';
+  private static readonly KEY_SYSTEM_LOCALE = 'mp_locale_system';
+  private static readonly KEY_INSTANCE_LOCALE = 'mp_locale_instance';
+  private static readonly KEY_SAVED_LOCALES = 'mp_locale_saved';
+  private static readonly KEY_LEGACY_LOCALE = 'mp_locale_legacy';
   static readonly KEY_ALLOW_SELF_SIGNED = 'mp_allow_self_signed';
   static readonly KEY_WINDOW_WIDTH_VP = 'mp_window_width_vp';
   static readonly KEY_WINDOW_HEIGHT_VP = 'mp_window_height_vp';
@@ -184,6 +189,11 @@ export class HarmonyAppearanceStore {
     ensure<boolean>(HarmonyAppearanceStore.KEY_PURE_BLACK, false);
     ensure<boolean>(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT, true);
     ensure<string>(HarmonyAppearanceStore.KEY_LOCALE, 'zh-CN');
+    ensure<string>(HarmonyAppearanceStore.KEY_PENDING_LOCALE, '');
+    ensure<string>(HarmonyAppearanceStore.KEY_SYSTEM_LOCALE, 'zh-CN');
+    ensure<string>(HarmonyAppearanceStore.KEY_INSTANCE_LOCALE, '');
+    ensure<string>(HarmonyAppearanceStore.KEY_SAVED_LOCALES, '{}');
+    ensure<string>(HarmonyAppearanceStore.KEY_LEGACY_LOCALE, '');
     ensure<boolean>(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED, false);
     ensure<number>(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP, 412);
     ensure<number>(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP, 892);
@@ -196,6 +206,7 @@ export class HarmonyAppearanceStore {
     ensure<string>(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(DEFAULT_DASHBOARD_MODULES));
   }
 
+  /** 初始化外观与窗口的默认值，随后由持久化快照和系统配置恢复。 */
   static initDefaults(): void {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IS_DARK, true);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SYSTEM_IS_DARK, true);
@@ -207,7 +218,6 @@ export class HarmonyAppearanceStore {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT, true);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_PURE_BLACK, false);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT, true);
-    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_LOCALE, 'zh-CN');
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED, false);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP, 412);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP, 892);
@@ -218,6 +228,99 @@ export class HarmonyAppearanceStore {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP, 0);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DISCOVER_MODULES, JSON.stringify(DEFAULT_DISCOVER_MODULES));
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(DEFAULT_DASHBOARD_MODULES));
+  }
+
+  /** 根据系统首选语言顺序解析支持的语言，保留繁体地区和脚本。 */
+  static preferredLanguage(tags: string[]): string {
+    for (const tag of tags) {
+      const parts = tag.toLowerCase().replace(/_/g, '-').split('-');
+      if (parts[0] === 'en') { return 'en-US'; }
+      if (parts[0] !== 'zh') { continue; }
+      if (parts.includes('hant')) { return 'zh-TW'; }
+      if (parts.includes('hans')) { return 'zh-CN'; }
+      return parts.includes('tw') || parts.includes('hk') || parts.includes('mo') ? 'zh-TW' : 'zh-CN';
+    }
+    return 'zh-CN';
+  }
+
+  /** 系统语言变化仅更新未设置显式偏好的实例。 */
+  static syncSystemLanguage(tags: string[]): void {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SYSTEM_LOCALE, HarmonyAppearanceStore.preferredLanguage(tags));
+    HarmonyAppearanceStore.refreshLanguage();
+  }
+
+  /** 地址页只保留预览值，当前实例的设置直接覆盖该实例偏好。 */
+  static selectLanguage(language: string, instance: string = ''): void {
+    if (!HarmonyAppearanceStore.isAppLanguage(language)) { return; }
+    if (instance.length === 0) {
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_PENDING_LOCALE, language);
+      return;
+    }
+    const saved = HarmonyAppearanceStore.savedLanguages();
+    saved[instance] = language;
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SAVED_LOCALES, JSON.stringify(saved));
+    HarmonyAppearanceStore.refreshLanguage();
+  }
+
+  /** 选择服务时绑定地址页偏好，重启时只恢复当前实例并接收旧版语言值。 */
+  static activateLanguage(instance: string, consumePending: boolean): void {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_INSTANCE_LOCALE, instance);
+    const pending = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PENDING_LOCALE) ?? '';
+    const legacy = AppStorage.get<string>(HarmonyAppearanceStore.KEY_LEGACY_LOCALE) ?? '';
+    const language = consumePending && pending.length > 0 ? pending : legacy;
+    if (instance.length > 0 && language.length > 0) {
+      const saved = HarmonyAppearanceStore.savedLanguages();
+      if (!saved[instance] || consumePending && pending.length > 0) {
+        HarmonyAppearanceStore.selectLanguage(language, instance);
+      }
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_LEGACY_LOCALE, '');
+    }
+    if (consumePending) { HarmonyAppearanceStore.cancelPendingLanguage(); }
+    HarmonyAppearanceStore.refreshLanguage();
+  }
+
+  /** 退出切换服务页时销毁地址预览语言。 */
+  static cancelPendingLanguage(): void {
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_PENDING_LOCALE, '');
+  }
+
+  /** 删除实例偏好并重新解析当前语言，已登录且继续使用的实例由调用方保留。 */
+  static forgetLanguage(instance: string): void {
+    const saved = HarmonyAppearanceStore.savedLanguages();
+    const remaining: Record<string, string> = {};
+    for (const key of Object.keys(saved)) {
+      if (key !== instance) { remaining[key] = saved[key]; }
+    }
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SAVED_LOCALES, JSON.stringify(remaining));
+    HarmonyAppearanceStore.refreshLanguage();
+  }
+
+  /** 读取受支持的显式偏好，损坏或未来版本的偏好回退到系统语言。 */
+  private static savedLanguages(): Record<string, string> {
+    const raw = AppStorage.get<string>(HarmonyAppearanceStore.KEY_SAVED_LOCALES) ?? '{}';
+    try {
+      const saved = JSON.parse(raw) as Record<string, string>;
+      if (saved && !Array.isArray(saved) && typeof saved === 'object') { return saved; }
+    } catch {
+      // 忽略损坏的偏好快照。
+    }
+    return {};
+  }
+
+  /** 持久化与资源覆盖只接受受支持的三种语言。 */
+  private static isAppLanguage(tag: string): boolean {
+    return tag === 'zh-CN' || tag === 'zh-TW' || tag === 'en-US';
+  }
+
+  /** 向界面与插件广播当前已绑定实例的有效语言。 */
+  private static refreshLanguage(): void {
+    const instance = AppStorage.get<string>(HarmonyAppearanceStore.KEY_INSTANCE_LOCALE) ?? '';
+    const stored = HarmonyAppearanceStore.savedLanguages()[instance];
+    const system = AppStorage.get<string>(HarmonyAppearanceStore.KEY_SYSTEM_LOCALE) ?? 'zh-CN';
+    const legacy = AppStorage.get<string>(HarmonyAppearanceStore.KEY_LEGACY_LOCALE) ?? '';
+    const language = HarmonyAppearanceStore.isAppLanguage(stored)
+      ? stored : (HarmonyAppearanceStore.isAppLanguage(legacy) ? legacy : system);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_LOCALE, language);
   }
 
   static paletteById(id: string): HarmonyPalettePreset {
@@ -309,7 +412,11 @@ export class HarmonyAppearanceStore {
     snap['dynamicLight'] = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) ?? true;
     snap['animateBg'] = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_ANIMATE_BG) ?? true;
     snap['showAiMascot'] = AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) ?? true;
-    snap['locale'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? 'zh-CN';
+    snap['instanceLocales'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_SAVED_LOCALES) ?? '{}';
+    const pendingLocale = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PENDING_LOCALE) ?? '';
+    if (pendingLocale.length > 0) { snap['pendingLocale'] = pendingLocale; }
+    const legacyLocale = AppStorage.get<string>(HarmonyAppearanceStore.KEY_LEGACY_LOCALE) ?? '';
+    if (legacyLocale.length > 0) { snap['locale'] = legacyLocale; }
     snap['discoverModules'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) ?? '';
     snap['dashboardModulesV3'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES) ?? '';
     return JSON.stringify(snap);
@@ -358,9 +465,16 @@ export class HarmonyAppearanceStore {
       if (typeof rec['showAiMascot'] === 'boolean') {
         AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT, rec['showAiMascot'] as boolean);
       }
-      if (typeof rec['locale'] === 'string' && (rec['locale'] as string).length > 0) {
-        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_LOCALE, rec['locale'] as string);
+      if (typeof rec['instanceLocales'] === 'string') {
+        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SAVED_LOCALES, rec['instanceLocales'] as string);
       }
+      if (typeof rec['locale'] === 'string' && HarmonyAppearanceStore.isAppLanguage(rec['locale'] as string)) {
+        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_LEGACY_LOCALE, rec['locale'] as string);
+      }
+      if (typeof rec['pendingLocale'] === 'string' && HarmonyAppearanceStore.isAppLanguage(rec['pendingLocale'] as string)) {
+        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_PENDING_LOCALE, rec['pendingLocale'] as string);
+      }
+      HarmonyAppearanceStore.refreshLanguage();
       if (typeof rec['discoverModules'] === 'string' && (rec['discoverModules'] as string).length > 2) {
         AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DISCOVER_MODULES, rec['discoverModules'] as string);
       }
