@@ -43,7 +43,10 @@ import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
 import com.moviepilot.media.MediaPlaybackRequest
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -55,50 +58,95 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun BlurayMenuScreen(
-    vfs: BlurayVfs,
+    sourceKey: Any,
+    openVfs: () -> BlurayVfs?,
     title: String,
     artworkUrl: String?,
-    buildMovieRequest: suspend (clipName: String, isMenuClip: Boolean) -> MediaPlaybackRequest?,
+    buildMovieRequest: suspend (vfs: BlurayVfs, clipName: String, isMenuClip: Boolean) -> MediaPlaybackRequest?,
     onPlayRequest: (MediaPlaybackRequest) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     /** BD-J 盘没有可驱动的 HDMV 菜单，用这里返回的片段直接播放正片。 */
-    resolveMainFeatureClip: (suspend () -> String?)? = null,
+    resolveMainFeatureClip: (suspend (BlurayVfs) -> String?)? = null,
 ) {
-    val engine = remember(vfs) { BlurayMenuEngine(vfs) }
+    val openedSource = remember(sourceKey) { mutableStateOf<Pair<BlurayVfs, BlurayMenuEngine>?>(null) }
+    val vfs = openedSource.value?.first
+    val engine = openedSource.value?.second
     val scope = rememberCoroutineScope()
-    var transferred by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(true) }
-    var status by remember { mutableStateOf("正在解析蓝光菜单…") }
-    var showTitles by remember { mutableStateOf(false) }
-    var titlesLoading by remember { mutableStateOf(false) }
-    var menuUnavailable by remember { mutableStateOf(false) }
-    val titles by engine.titles.collectAsState()
-    val error by engine.error.collectAsState()
+    var transferred by remember(sourceKey) { mutableStateOf(false) }
+    var loading by remember(sourceKey) { mutableStateOf(true) }
+    var openFailed by remember(sourceKey) { mutableStateOf(false) }
+    var discOpened by remember(sourceKey) { mutableStateOf(false) }
+    var retryCount by remember(sourceKey) { mutableStateOf(0) }
+    var status by remember(sourceKey) { mutableStateOf("正在读取蓝光原盘…") }
+    var showTitles by remember(sourceKey) { mutableStateOf(false) }
+    var titlesLoading by remember(sourceKey) { mutableStateOf(false) }
+    var menuUnavailable by remember(sourceKey) { mutableStateOf(false) }
+    val titles = engine?.titles?.collectAsState()?.value.orEmpty()
+    val error = engine?.error?.collectAsState()?.value
+
+    LaunchedEffect(sourceKey, retryCount) {
+        if (!BlurayNative.available) {
+            loading = false
+            status = "当前设备架构不支持原生蓝光菜单"
+            return@LaunchedEffect
+        }
+        loading = true
+        openFailed = false
+        status = "正在读取蓝光原盘…"
+        withContext(Dispatchers.IO) {
+            val candidate = runCatching(openVfs).getOrElse { failure ->
+                if (failure is CancellationException) throw failure
+                null
+            } ?: return@withContext
+            var transferredToScreen = false
+            try {
+                withContext(Dispatchers.Main.immediate) {
+                    openedSource.value = candidate to BlurayMenuEngine(candidate)
+                    transferredToScreen = true
+                }
+            } finally {
+                // 等待 IO 时离页，关闭未移交给屏幕的读取器。
+                if (!transferredToScreen) runCatching { candidate.close() }
+            }
+        }
+        if (openedSource.value == null) {
+            loading = false
+            openFailed = true
+            status = "无法读取蓝光原盘，请检查文件或存储连接"
+        }
+    }
 
     LaunchedEffect(engine) {
+        if (engine == null || vfs == null) return@LaunchedEffect
+        status = "正在解析蓝光菜单…"
         // 原生引擎/网络 VFS 的任何异常都转成界面错误，避免直接闪退。
         val opened = runCatching { engine.open() }.getOrElse { error ->
+            if (error is CancellationException) throw error
             loading = false
-            status = "打开蓝光原盘失败：${error.message ?: error.javaClass.simpleName}"
+            openFailed = true
+            status = "无法解析蓝光原盘"
             return@LaunchedEffect
         }
         if (!opened) {
             loading = false
+            openFailed = true
             status = engine.error.value ?: "无法打开蓝光原盘"
             return@LaunchedEffect
         }
+        discOpened = true
         // BD-J 盘不支持在本 App 内运行菜单：直接降级为播放主正片，并明确告知原因。
         val bdjDisc = runCatching {
             withContext(Dispatchers.IO) { engine.isBdjDisc() }
         }.getOrDefault(false)
         if (bdjDisc) {
             status = "该盘为 BD-J 菜单盘，正在直接播放正片…"
-            val mainClip = runCatching { resolveMainFeatureClip?.invoke() }.getOrNull()
+            val mainClip = runCatching { resolveMainFeatureClip?.invoke(vfs) }.getOrNull()
             val request = mainClip?.let { clip ->
-                runCatching { buildMovieRequest(clip, false) }.getOrNull()
+                runCatching { buildMovieRequest(vfs, clip, false) }.getOrNull()
             }
             if (request != null) {
+                currentCoroutineContext().ensureActive()
                 loading = false
                 onPlayRequest(request)
                 return@LaunchedEffect
@@ -123,14 +171,15 @@ fun BlurayMenuScreen(
                 status = "正在加载蓝光菜单画面…"
                 val graphicsReady = runCatching { engine.awaitMenuGraphics() }.getOrDefault(false)
                 val next = if (graphicsReady) {
-                    runCatching { buildMovieRequest(menuClip, true) }.getOrNull()
+                    runCatching { buildMovieRequest(vfs, menuClip, true) }.getOrNull()
                 } else {
                     null
                 }
                 if (next != null) {
+                    currentCoroutineContext().ensureActive()
                     val sessionId = UUID.randomUUID().toString()
                     val session = BlurayPlaybackSession(engine) { clipName ->
-                        buildMovieRequest(clipName, false)
+                        buildMovieRequest(vfs, clipName, false)
                     }
                     BlurayPlaybackSessions.register(sessionId, session)
                     transferred = true
@@ -160,10 +209,10 @@ fun BlurayMenuScreen(
         titlesLoading = false
     }
 
-    DisposableEffect(engine) {
+    DisposableEffect(sourceKey) {
         onDispose {
-            // 已把引擎交给播放会话时由播放器负责释放。
-            if (!transferred) engine.close()
+            // 播放会话接手后由播放器释放引擎和读取器。
+            if (!transferred) openedSource.value?.second?.close()
         }
     }
 
@@ -202,19 +251,21 @@ fun BlurayMenuScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = {
-                showTitles = true
-                scope.launch {
-                    titlesLoading = true
-                    runCatching { engine.ensureTitlesLoaded() }
-                    titlesLoading = false
+            if (engine != null && discOpened) {
+                TextButton(onClick = {
+                    showTitles = true
+                    scope.launch {
+                        titlesLoading = true
+                        runCatching { engine.ensureTitlesLoaded() }
+                        titlesLoading = false
+                    }
+                }) {
+                    Text("标题", color = Color.White, fontSize = 13.sp)
                 }
-            }) {
-                Text("标题", color = Color.White, fontSize = 13.sp)
             }
         }
 
-        if (loading || error != null) {
+        if (loading || openFailed || error != null || engine == null || (!showTitles && menuUnavailable)) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -228,11 +279,21 @@ fun BlurayMenuScreen(
                     color = if (error != null) Color(0xFFFF7A7A) else Color.White.copy(alpha = 0.86f),
                     fontSize = 14.sp,
                 )
+                if (openFailed) {
+                    TextButton(onClick = {
+                        openedSource.value?.second?.close()
+                        openedSource.value = null
+                        discOpened = false
+                        openFailed = false
+                        loading = true
+                        retryCount += 1
+                    }) { Text("重试", color = Color.White) }
+                }
             }
         }
     }
 
-    if (showTitles) {
+    if (showTitles && engine != null && vfs != null) {
         // 菜单不可用时是兜底弹窗，关闭它意味着退出蓝光菜单页。
         val dismissTitles = {
             showTitles = false
@@ -271,7 +332,7 @@ fun BlurayMenuScreen(
                                 IconButton(
                                     onClick = {
                                         scope.launch {
-                                            val request = buildMovieRequest(item.clipName, false)?.let { built ->
+                                            val request = buildMovieRequest(vfs, item.clipName, false)?.let { built ->
                                                 if (built.chapters.isEmpty() && item.playlistId >= 0) {
                                                     val chapters = withContext(Dispatchers.IO) {
                                                         engine.chaptersForPlaylist(item.playlistId, item.clipName)
@@ -282,6 +343,7 @@ fun BlurayMenuScreen(
                                                 }
                                             }
                                             if (request != null) {
+                                                currentCoroutineContext().ensureActive()
                                                 showTitles = false
                                                 onPlayRequest(request)
                                             }

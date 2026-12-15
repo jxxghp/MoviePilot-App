@@ -107,6 +107,9 @@ object BlurayNative {
         nativeAvailable() == 1
     }.getOrDefault(false)
 
+    /** 菜单需要 libbluray，ISO 镜像还需要能够读取 UDF。 */
+    fun supportsMenu(isIso: Boolean): Boolean = available && (!isIso || UdfNative.available)
+
     fun create(vfs: BlurayVfs, callback: BlurayCallback): Long = nativeCreate(vfs, callback)
 
     fun open(handle: Long): Boolean = nativeOpen(handle) == 1

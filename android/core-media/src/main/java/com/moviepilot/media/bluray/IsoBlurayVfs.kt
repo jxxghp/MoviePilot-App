@@ -6,16 +6,20 @@ package com.moviepilot.media.bluray
  * libbluray 仍然按 `BDMV/PLAYLIST/xxxxx.mpls` 这类路径读取；
  * 播放器要播放 m2ts 时通过 [fileExtent] 拿到镜像内的字节区间。
  */
-class IsoBlurayVfs(
+class IsoBlurayVfs private constructor(
     private val reader: IsoImageReader,
 ) : BlurayVfs {
-    private val engine: Long = UdfNative.open(reader)
+    private val engine: Long = try {
+        UdfNative.open(reader)
+    } catch (error: Throwable) {
+        runCatching { reader.close() }
+        throw error
+    }
 
     private var cachedPlaylists: List<BlurayPlaylist>? = null
     private var cachedClipSizes: Map<String, Long>? = null
 
-    val isOpen: Boolean get() = engine != 0L
-
+    /** 清理 JNI 所用的盘内相对路径。 */
     private fun normalize(path: String): String = path.trim().trim('/')
 
     override fun openFile(path: String): Long =
@@ -133,10 +137,26 @@ class IsoBlurayVfs(
         return result
     }
 
+    /** 无论原生 UDF 句柄是否打开，都释放镜像读取器。 */
     override fun close() {
-        if (engine != 0L) {
-            UdfNative.close(engine)
+        try {
+            if (engine != 0L) UdfNative.close(engine)
+        } finally {
+            runCatching { reader.close() }
         }
-        runCatching { reader.close() }
+    }
+
+    companion object {
+        /** 只交付可读取的镜像，失败时当场释放底层句柄。 */
+        fun open(reader: IsoImageReader): IsoBlurayVfs? {
+            if (!UdfNative.available) {
+                runCatching { reader.close() }
+                return null
+            }
+            val vfs = IsoBlurayVfs(reader)
+            if (vfs.engine != 0L) return vfs
+            runCatching { vfs.close() }
+            return null
+        }
     }
 }

@@ -133,6 +133,7 @@ import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
+import com.moviepilot.media.bluray.BlurayNative
 import com.moviepilot.media.bluray.BlurayProbe
 import com.moviepilot.media.bluray.BlurayProbeResult
 import com.moviepilot.rustbridge.MediaCardItem
@@ -782,12 +783,12 @@ fun MediaServerDetailScreen(
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         partDetail = loaded
     }
-    val canPrecheckBluray = d?.let {
+    val canPrecheckBluray = BlurayNative.available && d?.let {
         !isMusicAlbum && !isTv && (
             it.itemType.equals("Movie", ignoreCase = true) ||
                 it.itemType.equals("Video", ignoreCase = true)
             )
-    } ?: false
+    } == true
 
     // 详情页加载时即预检蓝光，避免用户点击播放后才发现是否原盘。
     LaunchedEffect(screenKey, d?.itemId, canPrecheckBluray, playbackPrefs.blurayDiscEnabled) {
@@ -811,7 +812,7 @@ fun MediaServerDetailScreen(
             val presence = BlurayProbe.probe(current.itemId, manifest)
             blurayPresence = presence
             // BD-J 盘无法在 App 内运行菜单：不显示蓝光入口，按普通影片直接播放。ISO 同样探测。
-            if (presence?.isBluray == true && !presence.path.isNullOrBlank()) {
+            if (presence?.isBluray == true && BlurayNative.supportsMenu(presence.isIso) && !presence.path.isNullOrBlank()) {
                 // 先做毫秒级连通性判定：连不上就立刻按普通视频播放，不再等目录遍历超时。
                 val reachable = withTimeoutOrNull(5_000L) {
                     probeBlurayReachable(presence.path.orEmpty())
@@ -830,7 +831,7 @@ fun MediaServerDetailScreen(
                     }
                 }
             } else {
-                blurayBdj = false
+                blurayBdj = presence?.isBluray == true
             }
         }
         blurayPrechecked = true
