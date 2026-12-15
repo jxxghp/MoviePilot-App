@@ -31,25 +31,33 @@ struct PlaybackInfoView: View {
     }
   }
 
+  /// 开播徽章仅把用户选色作为克制点缀，正文始终维持清晰柔和的影院白灰层次。
+  private var splashTint: Color {
+    switch options["color"] {
+    case "white": return .white.opacity(0.88)
+    case "cyan": return Color(red: 0.48, green: 0.87, blue: 0.94)
+    case "gold": return Color(red: 0.95, green: 0.80, blue: 0.48)
+    default: return accent.opacity(0.9)
+    }
+  }
+
   /// 横竖屏按安全区重新排版，开播提示不截获播放手势。
   var body: some View {
     GeometryReader { proxy in
       if splash {
-        if options.splashEnabled && !info.badges(options).isEmpty {
-          badges.padding(10 * unit).background(
-            .black.opacity(0.82), in: RoundedRectangle(cornerRadius: 12)
-          )
-          .accessibilityIdentifier("playback-splash")
-          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement)
-          .padding(.horizontal, preview ? 8 : 16).padding(
-            .vertical, preview ? 8 : min(84, proxy.size.height * 0.18))
+        if options.splashEnabled && !badgeGroups.isEmpty {
+          splashStrip
+            .accessibilityIdentifier("playback-splash")
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement)
+            .padding(.horizontal, preview ? 10 : 20)
+            .padding(.vertical, preview ? 10 : min(44, proxy.size.height * 0.10))
         }
       } else {
         ZStack {
           if let dismiss {
             Color.black.opacity(0.32).ignoresSafeArea().onTapGesture(perform: dismiss)
           }
-          VStack(spacing: 6 * unit) {
+          VStack(spacing: 8 * unit) {
             HStack {
               Text("播放信息").font(.system(size: 16 * unit, weight: .bold))
               Spacer()
@@ -84,7 +92,7 @@ struct PlaybackInfoView: View {
               }
             }
           }
-          .padding(12 * unit).frame(
+          .padding(14 * unit).frame(
             width: proxy.size.width * options.width, height: proxy.size.height * 0.86
           )
           .background(
@@ -96,24 +104,160 @@ struct PlaybackInfoView: View {
     }.foregroundStyle(.white).environment(\.colorScheme, .dark)
   }
 
-  /// 图形模式使用系统符号，文字模式仅显示实际读取的参数。
-  @ViewBuilder private var badges: some View {
-    let fields = info.badges(options)
-    if !fields.isEmpty {
-      HStack(spacing: 5 * unit) {
-        ForEach(fields, id: \.self) { field in
-          HStack(spacing: 3 * unit) {
-            if options["badge"] == "image" {
-              Image(
-                systemName: field == .hdr
-                  ? "sun.max" : field.section == "audio" ? "waveform" : "film")
-            }
-            Text((info[field] ?? "") + (field == .channels ? " 声道" : ""))
-          }.padding(4 * unit).background(accent.opacity(0.2), in: Capsule())
-        }
-      }.font(.system(size: 12 * unit, weight: .semibold)).foregroundStyle(accent)
-        .lineLimit(1).minimumScaleFactor(0.6)
+  /// 单个媒体规格分组：合并同类别信息，避免同类图标重复堆砌。
+  private struct BadgeGroup: Identifiable {
+    let id: String
+    let symbol: String
+    let primary: String
+    let secondary: String?
+    let emphasized: Bool
+  }
+
+  /// 将分辨率、视频编码、动态范围和音频声道归类为最多三组紧凑规格。
+  private var badgeGroups: [BadgeGroup] {
+    let active = Set(info.badges(options))
+    guard !active.isEmpty else { return [] }
+    var groups: [BadgeGroup] = []
+
+    let resolution =
+      active.contains(.resolution) ? info[.resolution].map(Self.compactResolution) : nil
+    let videoCodec = active.contains(.videoCodec) ? info[.videoCodec] : nil
+    if let primary = resolution ?? videoCodec {
+      groups.append(
+        BadgeGroup(
+          id: "video",
+          symbol: "film",
+          primary: primary,
+          secondary: resolution != nil ? videoCodec : nil,
+          emphasized: false
+        ))
     }
+
+    if active.contains(.hdr), let hdr = info[.hdr] {
+      let isHDR = Self.isHighDynamicRange(hdr)
+      groups.append(
+        BadgeGroup(
+          id: "hdr",
+          symbol: isHDR ? "sun.max" : "circle.lefthalf.filled",
+          primary: hdr,
+          secondary: nil,
+          emphasized: isHDR
+        ))
+    }
+
+    let audioCodec = active.contains(.audioCodec) ? info[.audioCodec] : nil
+    let channels = active.contains(.channels) ? info[.channels].map { "\($0) 声道" } : nil
+    if let primary = audioCodec ?? channels {
+      groups.append(
+        BadgeGroup(
+          id: "audio",
+          symbol: "waveform",
+          primary: primary,
+          secondary: audioCodec != nil ? channels : nil,
+          emphasized: false
+        ))
+    }
+
+    return groups
+  }
+
+  /// 开播轻透毛玻璃胶囊：单层柔和材质 + 细分隔线，融入画面不抢戏。
+  private var splashStrip: some View {
+    HStack(spacing: 8 * unit) {
+      ForEach(Array(badgeGroups.enumerated()), id: \.element.id) { index, group in
+        if index > 0 {
+          Rectangle()
+            .fill(Color.white.opacity(0.18))
+            .frame(width: 0.75, height: 10 * unit)
+        }
+        badgeSegment(group, compact: true)
+      }
+    }
+    .padding(.horizontal, 12 * unit)
+    .padding(.vertical, 6 * unit)
+    .background {
+      Capsule()
+        .fill(.ultraThinMaterial)
+        .overlay(Capsule().fill(Color.black.opacity(0.26)))
+    }
+    .overlay {
+      Capsule()
+        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+    }
+    .shadow(color: .black.opacity(0.24), radius: 10, x: 0, y: 3)
+    .lineLimit(1)
+    .minimumScaleFactor(0.72)
+  }
+
+  /// 信息面板顶部规格条，与开播胶囊共享同一分组与排版规范。
+  @ViewBuilder private var badges: some View {
+    if !badgeGroups.isEmpty {
+      HStack(spacing: 8 * unit) {
+        ForEach(Array(badgeGroups.enumerated()), id: \.element.id) { index, group in
+          if index > 0 {
+            Rectangle()
+              .fill(Color.white.opacity(0.16))
+              .frame(width: 0.75, height: 10 * unit)
+          }
+          badgeSegment(group, compact: false)
+        }
+      }
+      .padding(.horizontal, 10 * unit)
+      .padding(.vertical, 5 * unit)
+      .background(Color.white.opacity(0.08), in: Capsule())
+      .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+      .lineLimit(1)
+      .minimumScaleFactor(0.68)
+    }
+  }
+
+  /// 单个规格组内容：图形模式每组仅展示一枚克制图标，文字模式纯文本排布。
+  private func badgeSegment(_ group: BadgeGroup, compact: Bool) -> some View {
+    let iconColor = splash ? splashTint : accent.opacity(0.9)
+    let primaryColor: Color =
+      group.emphasized
+      ? iconColor
+      : (splash && options["color"] != "theme" && options["color"] != "white"
+        ? iconColor : .white.opacity(0.92))
+    return HStack(spacing: 4 * unit) {
+      if options["badge"] == "image" {
+        Image(systemName: group.symbol)
+          .font(.system(size: (compact ? 9.5 : 10) * unit, weight: .medium))
+          .foregroundStyle(group.emphasized ? iconColor : Color.white.opacity(0.58))
+      }
+      Text(group.primary)
+        .font(.system(size: (compact ? 11 : 11.5) * unit, weight: .semibold))
+        .monospacedDigit()
+        .foregroundStyle(primaryColor)
+      if let secondary = group.secondary, !secondary.isEmpty {
+        Text("·")
+          .font(.system(size: (compact ? 10 : 10.5) * unit, weight: .regular))
+          .foregroundStyle(Color.white.opacity(0.35))
+        Text(secondary)
+          .font(.system(size: (compact ? 10.5 : 11) * unit, weight: .medium))
+          .monospacedDigit()
+          .foregroundStyle(Color.white.opacity(0.64))
+      }
+    }
+  }
+
+  /// 将常见标准画幅缩写为影院规格标签，非标准画幅保留原始尺寸。
+  private static func compactResolution(_ raw: String) -> String {
+    switch raw {
+    case "7680 × 4320": "8K"
+    case "3840 × 2160", "4096 × 2160": "4K"
+    case "2560 × 1440": "1440p"
+    case "1920 × 1080": "1080p"
+    case "1280 × 720": "720p"
+    default: raw
+    }
+  }
+
+  /// 仅对真实高动态范围标记高光，标准 SDR / BT.1886 保持柔和中性样式。
+  private static func isHighDynamicRange(_ raw: String) -> Bool {
+    let upper = raw.uppercased()
+    return upper.contains("HDR") || upper.contains("HLG") || upper.contains("DOLBY")
+      || upper.contains("VISION") || upper.contains("VIVID") || upper.contains("PQ")
   }
 }
 
