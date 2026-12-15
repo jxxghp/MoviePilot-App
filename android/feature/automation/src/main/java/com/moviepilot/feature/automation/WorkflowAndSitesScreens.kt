@@ -35,6 +35,8 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
@@ -106,9 +108,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -142,6 +146,7 @@ import com.moviepilot.rustbridge.SitePolicy
 import com.moviepilot.rustbridge.SiteFormOptions
 import com.moviepilot.rustbridge.SiteItemDto
 import com.moviepilot.rustbridge.SiteUserDataPointDto
+import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.WorkflowActionCatalogDto
 import com.moviepilot.rustbridge.WorkflowActionDto
 import com.moviepilot.rustbridge.WorkflowFlowEdgeDto
@@ -203,11 +208,24 @@ fun WorkflowsScreen(
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val authScope by repository.globalSearchSession.collectAsState()
+    val session by repository.session.collectAsState()
+    val focusManager = LocalFocusManager.current
+    val shareListState = rememberLazyListState()
 
-    var workflows by remember { mutableStateOf<List<WorkflowItemDto>>(emptyList()) }
-    var shares by remember { mutableStateOf<List<WorkflowShareDto>>(emptyList()) }
-    var isLoadingMy by remember { mutableStateOf(true) }
-    var isLoadingShares by remember { mutableStateOf(true) }
+    var workflows by remember(authScope) { mutableStateOf<List<WorkflowItemDto>>(emptyList()) }
+    var shares by remember(authScope) { mutableStateOf<List<WorkflowShareDto>>(emptyList()) }
+    var shareDraft by remember(authScope) { mutableStateOf("") }
+    var shareName by remember(authScope) { mutableStateOf("") }
+    var appliedShareName by remember(authScope) { mutableStateOf("") }
+    var shareReload by remember(authScope) { mutableStateOf(0) }
+    var shareGeneration by remember(authScope) { mutableStateOf(0) }
+    var sharesHaveMore by remember(authScope) { mutableStateOf(false) }
+    var loadingMoreShares by remember(authScope) { mutableStateOf(false) }
+    var nextSharePage by remember(authScope) { mutableStateOf(1) }
+    var failedSharePage by remember(authScope) { mutableStateOf<Int?>(null) }
+    var isLoadingMy by remember(authScope) { mutableStateOf(true) }
+    var isLoadingShares by remember(authScope) { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var editingWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
@@ -217,33 +235,76 @@ fun WorkflowsScreen(
     var isSavingEdit by remember { mutableStateOf(false) }
     var editReadTicket by remember { mutableStateOf(0) }
     var myReadError by remember { mutableStateOf<String?>(null) }
-    var sharesReadError by remember { mutableStateOf<String?>(null) }
-    val readTickets = remember { intArrayOf(0, 0) }
+    var myReadTicket by remember(authScope) { mutableStateOf(0) }
     var confirmResetWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
     var confirmDeleteWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
-    var forkedShareIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var forkingShareId by remember { mutableStateOf<Int?>(null) }
+    var forkedShareIds by remember(authScope) { mutableStateOf<Set<Int>>(emptySet()) }
+    var forkingShareId by remember(authScope) { mutableStateOf<Int?>(null) }
+
+    /** 从服务器第一页或下一页读取，续页失败保留当前列表。 */
+    suspend fun loadSharePage(reset: Boolean) {
+        val owner = session as? SessionState.Authenticated ?: return
+        val name = shareName
+        if (reset) {
+            shareGeneration++
+            isLoadingShares = true
+            loadingMoreShares = false
+            if (appliedShareName != name) {
+                appliedShareName = name
+                shares = emptyList()
+                sharesHaveMore = false
+            }
+        } else {
+            if (isLoadingShares || loadingMoreShares || !sharesHaveMore || failedSharePage == 1) return
+            loadingMoreShares = true
+        }
+        val ticket = shareGeneration
+        val page = if (reset) 1 else nextSharePage
+        failedSharePage = null
+        try {
+            val result = repository.fetchWorkflowSharePage(page, 30, name, owner)
+            if (ticket != shareGeneration || name != shareName || repository.globalSearchSession.value !== authScope) return
+            result.fold(
+                onSuccess = { batch ->
+                    val existing = if (reset) emptyList() else shares
+                    val known = existing.mapTo(mutableSetOf()) { it.listKey }
+                    shares = existing + batch.items.filter { known.add(it.listKey) }
+                    sharesHaveMore = batch.hasMore
+                    nextSharePage = page + 1
+                    if (reset) shareListState.requestScrollToItem(0)
+                },
+                onFailure = { failedSharePage = page },
+            )
+        } finally {
+            if (ticket == shareGeneration) {
+                if (reset) isLoadingShares = false else loadingMoreShares = false
+            }
+        }
+    }
+
+    /** 提交名称搜索，清空焦点并从第一页刷新。 */
+    fun submitShareSearch() {
+        shareName = shareDraft.trim()
+        shareReload++
+        focusManager.clearFocus()
+    }
 
     /** 失败保留已有列表；只有最新请求才能结束加载和更新错误状态。 */
     suspend fun loadPage(page: Int) {
-        val ticket = ++readTickets[page]
+        if (page == 1) {
+            loadSharePage(reset = true)
+            return
+        }
+        val ticket = ++myReadTicket
         try {
-            if (page == 0) {
-                val result = repository.fetchWorkflows()
-                if (ticket == readTickets[page]) result.fold(
-                    onSuccess = { workflows = it; myReadError = null },
-                    onFailure = { myReadError = "工作流读取失败，请重试" },
-                )
-            } else {
-                val result = repository.fetchWorkflowShares(1)
-                if (ticket == readTickets[page]) result.fold(
-                    onSuccess = { shares = it; sharesReadError = null },
-                    onFailure = { sharesReadError = "社区分享读取失败，请重试" },
-                )
-            }
+            val result = repository.fetchWorkflows()
+            if (ticket == myReadTicket) result.fold(
+                onSuccess = { workflows = it; myReadError = null },
+                onFailure = { myReadError = "工作流读取失败，请重试" },
+            )
         } finally {
-            if (ticket == readTickets[page]) {
-                if (page == 0) isLoadingMy = false else isLoadingShares = false
+            if (ticket == myReadTicket) {
+                isLoadingMy = false
                 isRefreshing = false
             }
         }
@@ -267,15 +328,11 @@ fun WorkflowsScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        coroutineScope {
-            launch { loadPage(0) }
-            launch { loadPage(1) }
-        }
-    }
+    LaunchedEffect(authScope) { loadPage(0) }
+    LaunchedEffect(authScope, shareReload) { loadSharePage(reset = true) }
 
     val myTabTitle = if (isLoadingMy && workflows.isEmpty()) "我的工作流" else "我的工作流 (${workflows.size})"
-    val sharesTabTitle = if (isLoadingShares && shares.isEmpty()) "社区分享" else "社区分享 (${shares.size})"
+    val sharesReadError = if (failedSharePage == 1) "社区分享读取失败，请重试" else null
 
     ExpressiveTintedScaffold(
         title = "工作流",
@@ -289,18 +346,32 @@ fun WorkflowsScreen(
         },
         headerExtra = {
             ExpressivePillTabRow(
-                tabs = listOf(myTabTitle, sharesTabTitle),
+                tabs = listOf(myTabTitle, "社区分享"),
                 selectedIndex = pagerState.currentPage,
                 onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
                 onTintedHeader = true,
             )
+            if (pagerState.currentPage == 1) {
+                NativeFormSearchBar(
+                    value = shareDraft,
+                    onValueChange = { value ->
+                        shareDraft = value
+                        if (value.trim().isEmpty() && shareName.isNotEmpty()) submitShareSearch()
+                    },
+                    placeholder = "搜索社区工作流",
+                    modifier = Modifier.padding(horizontal = margin),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submitShareSearch() }),
+                    trailing = { TextButton(onClick = { submitShareSearch() }) { Text("搜索") } },
+                )
+            }
         },
     ) {
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { pageIdx ->
             PullToRefreshBox(
-                isRefreshing = isRefreshing,
+                isRefreshing = if (pageIdx == 0) isRefreshing else isLoadingShares && shares.isNotEmpty(),
                 onRefresh = {
-                    isRefreshing = true
+                    if (pageIdx == 0) isRefreshing = true
                     scope.launch { loadPage(pageIdx) }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -318,6 +389,7 @@ fun WorkflowsScreen(
                     )
                 } else {
                     LazyColumn(
+                        state = if (pageIdx == 0) rememberLazyListState() else shareListState,
                         contentPadding = PaddingValues(start = margin, end = margin, top = 14.dp, bottom = 96.dp + bottomOverlayInset),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -549,11 +621,11 @@ fun WorkflowsScreen(
                             if (shares.isEmpty() && sharesReadError == null) {
                                 item {
                                     CinematicPanel(padding = 26.dp, showsShadow = false) {
-                                        Text("暂无社区分享工作流，下拉可重新刷新。", color = colors.textSecondary, fontSize = 14.sp)
+                                        Text("暂无匹配的社区工作流", color = colors.textSecondary, fontSize = 14.sp)
                                     }
                                 }
                             } else {
-                                items(shares, key = { "${it.id}_${it.name}" }) { sh ->
+                                items(shares, key = { it.listKey }) { sh ->
                                     val isForked = sh.id in forkedShareIds
                                     val isForking = forkingShareId == sh.id
                                     CinematicPanel(padding = 16.dp, showsShadow = false) {
@@ -602,10 +674,12 @@ fun WorkflowsScreen(
                                                     selected = !isForked,
                                                     icon = Icons.Rounded.Add,
                                                     onClick = {
-                                                        if (!isForked && !isForking) {
+                                                        val owner = session as? SessionState.Authenticated
+                                                        if (owner != null && !isForked && !isForking) {
                                                             forkingShareId = sh.id
                                                             scope.launch {
-                                                                val (ok, msg) = repository.forkWorkflowShare(sh)
+                                                                val (ok, msg) = repository.forkWorkflowShare(sh, owner)
+                                                                if (repository.globalSearchSession.value !== authScope) return@launch
                                                                 forkingShareId = null
                                                                 if (ok) {
                                                                     forkedShareIds = forkedShareIds + sh.id
@@ -616,6 +690,22 @@ fun WorkflowsScreen(
                                                         }
                                                     },
                                                 )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (sharesHaveMore && !isLoadingShares && failedSharePage != 1) {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        if (loadingMoreShares) {
+                                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                        } else {
+                                            TextButton(onClick = { scope.launch { loadSharePage(reset = false) } }) {
+                                                Text(if (failedSharePage != null) "读取失败，重试" else "加载更多")
                                             }
                                         }
                                     }

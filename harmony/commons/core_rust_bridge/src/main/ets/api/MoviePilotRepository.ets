@@ -6412,20 +6412,24 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
-  /** 获取社区分享工作流列表（`GET /api/v1/workflow/shares`）。 */
-  async fetchWorkflowShares(): Promise<MpWorkflowShareItem[]> {
+  /** 按服务端名称和页码读取社区工作流，失败交给页面重试。 */
+  async fetchWorkflowShares(page: number, count: number, name: string): Promise<MpWorkflowShareItem[]> {
     const q: Record<string, string> = {};
-    q['page'] = '1';
-    q['count'] = '30';
+    q['page'] = String(page);
+    q['count'] = String(count);
+    if (name.trim().length > 0) { q['name'] = name.trim(); }
     const resp = await this.get(['workflow', 'shares'], q);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const payload = parseJsonSafe(resp.body);
+    if (resp.status !== 200 || !hasArrayPayload(payload) || asRec(payload)?.['success'] === false) {
+      throw new Error('读取社区工作流失败');
+    }
+    const arr = unwrapArray(payload);
     const out: MpWorkflowShareItem[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
-      if (!r) { continue; }
+      if (!r) { throw new Error('社区工作流条目格式错误'); }
       out.push({
-        id: numVal(r, 'id', i),
+        id: numVal(r, 'id', -((page - 1) * count + i + 2)),
         name: strVal(r, 'name'),
         shareTitle: strVal(r, 'share_title') || strVal(r, 'name', '社区工作流'),
         shareComment: strVal(r, 'share_comment') || strVal(r, 'description'),

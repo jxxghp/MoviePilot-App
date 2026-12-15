@@ -72,7 +72,7 @@ function extractPageMethod(name) {
 const helperStart = pageSource.indexOf('const NODE_CARD_W: number')
 const componentStart = pageSource.indexOf('/**\n * 鸿蒙工作流中心与全屏可编辑节点画布')
 const pageHelpers = pageSource.slice(helperStart, componentStart)
-const pageMethods = ['enterCanvas', 'retryCanvasDetail', 'appendNodeFromCatalog', 'saveCanvas']
+const pageMethods = ['enterCanvas', 'retryCanvasDetail', 'appendNodeFromCatalog', 'saveCanvas', 'loadSharePage']
 const compiledPage = compile(`${pageHelpers}\nexports.Page = class { ${pageMethods.map(extractPageMethod).join('\n')} }`)
 
 /** 创建带编辑状态的页面实例，实际调用页面读取门禁和保存实现。 */
@@ -81,6 +81,7 @@ function page(repo) {
   vm.runInNewContext(compiledPage, {
     exports,
     MoviePilotRepository: { shared: () => repo },
+    HarmonyWorkflowCanvasPage: { SHARE_PAGE_SIZE: 30 },
   })
   return Object.assign(new exports.Page(), {
     workflows: [], canvasWorkflow: null, canvasNodes: [], canvasEdges: [], actionCatalog: [], canvasLoading: false,
@@ -88,8 +89,66 @@ function page(repo) {
     canvasDetailError: '', canvasRequestId: 0, canvasReady: false, selectedNodeId: '',
     scaleVal: 0.9, offsetX: 18, offsetY: 24, notice: '', showAddNodeSheet: false,
     drawEdges: () => {},
+    shares: [], shareName: '', appliedShareName: '', shareDraft: '', shareOwner: -1,
+    shareGeneration: 0, shareNextPage: 1, failedSharePage: 0, sharesHaveMore: false,
+    sharesReady: false, loadingShares: false, loadingMoreShares: false,
   })
 }
+
+test('工作流目录用原关键词续页，503 后继续原页，重复批次后读到第三页', async () => {
+  const { instance } = repository()
+  const received = []
+  const first = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, name: `模板 ${index + 1}` }))
+  let triedPageTwo = false
+  instance.authLifecycleGeneration = () => 7
+  instance.get = async (segments, query) => {
+    assert.equal(segments.join('/'), 'workflow/shares')
+    assert.equal(query.count, '30')
+    assert.equal(query.name, '影视归档')
+    received.push(query.page)
+    if (query.page === '2' && !triedPageTwo) {
+      triedPageTwo = true
+      return response([], 503)
+    }
+    return response(query.page === '3' ? [{ id: 61, name: '较早模板' }] : first)
+  }
+  const target = page(instance)
+  target.shareName = '影视归档'
+  await target.loadSharePage(true)
+  assert.equal(target.shares.length, 30)
+  await target.loadSharePage(false)
+  assert.equal(target.failedSharePage, 2)
+  assert.equal(target.shares.length, 30)
+  await target.loadSharePage(false)
+  assert.equal(target.sharesHaveMore, true)
+  assert.equal(target.shares.length, 30)
+  await target.loadSharePage(false)
+  assert.equal(target.shares.at(-1).id, 61)
+  assert.equal(target.sharesHaveMore, false)
+  assert.deepEqual(received, ['1', '2', '2', '3'])
+})
+
+test('切换账号后旧工作流分享结果不能覆盖新目录', async () => {
+  const { instance } = repository()
+  let auth = 5
+  let deliver
+  instance.authLifecycleGeneration = () => auth
+  instance.get = () => new Promise(resolve => { deliver = resolve })
+  const target = page(instance)
+  target.shareDraft = '旧搜索'
+  target.shareName = '旧搜索'
+  const old = target.loadSharePage(true)
+  auth += 1
+  instance.get = async (_segments, query) => {
+    assert.equal(query.name, undefined)
+    return response([{ id: 12, name: '当前工作流' }])
+  }
+  await target.loadSharePage(true)
+  deliver(response([{ id: 61, name: '旧工作流' }]))
+  await old
+  assert.equal(target.shares.length, 1)
+  assert.equal(target.shares[0].id, 12)
+})
 
 test('详情读取保留 definition_revision，缺版本和结构不完整不允许当作可保存详情', async () => {
   const { instance } = repository()

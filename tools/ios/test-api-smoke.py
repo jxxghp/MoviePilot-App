@@ -78,6 +78,7 @@ def main():
                              "testNativeFileManagerAndWorkflowFlows", "testNativeClassificationReviewAndPublish", "testNativeClassificationPreviewModes",
                              "testNativeDirectoryClassificationReadback", "testNativeStorageDirectoryInstances", "testNativeScrapingPolicyReadback", "testNativeDirectoryOptionsReadback",
                              "testNativeWorkflowCanvasEditSaveAndCommunityFork",
+                             "testNativeWorkflowCommunitySearchPages",
                              "testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft",
                              "testNativeMusicSearchSiteScope",
                              "testNativeMusicSubscriptionSiteScope",

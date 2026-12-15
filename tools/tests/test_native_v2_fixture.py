@@ -56,6 +56,19 @@ class NativeFixtureTests(unittest.TestCase):
         with response:
             return response.status, json.load(response)
 
+    def test_workflow_share_fixture_search_and_next_page(self):
+        """工作流广场夹具记录服务端搜索，重复批次之后仍能读取较旧页。"""
+        config = b'{"profile":"a","mode":"workflow-community-pages","reset":true}'
+        self.assertEqual(self.request("/__native/config", config)[0], 200)
+        endpoint = "/a/api/v1/workflow/shares?name=galaxy&count=30&page="
+        token = "synthetic-native-a"
+        status, first = self.request(endpoint + "1", token=token)
+        self.assertEqual((status, len(first["data"])), (200, 30))
+        self.assertEqual(self.request(endpoint + "2", token=token)[0], 503)
+        self.assertEqual(self.request(endpoint + "2", token=token)[1]["data"], first["data"])
+        status, final = self.request(endpoint + "3", token=token)
+        self.assertEqual((status, final["data"][0]["id"]), (200, 1161))
+
     def test_plugin_image_page_and_dashboard_share_synthetic_nodes(self):
         """页面和仪表盘提供同一份合成图片树，读取不会隐式执行按钮 API。"""
         self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"plugin-images","reset":true}')[0], 200)

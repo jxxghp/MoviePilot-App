@@ -486,7 +486,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "agent-processing-false-eof-ack-direct-done", "agent-processing-false-eof-ack-direct-error",
                     "agent-processing-true-stop-alias",
                     "settings-read-failed", "settings-malformed", "settings-save-failed", "settings-partial-save-failed",
-                    "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate", "site-duplicate",
+                    "workflow-conflict", "workflow-incomplete", "workflow-malformed", "workflow-duplicate",
+                    "workflow-community-pages", "site-duplicate",
                 }:
                     raise ValueError()
             except (KeyError, ValueError, TypeError):
@@ -2100,6 +2101,28 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(200, {"success": True, "message": "", "data": catalog})
             return
         if endpoint == "api/v1/workflow/shares":
+            query = parse_qs(urlsplit(self.path).query)
+            if mode == "workflow-community-pages" and query.get("name"):
+                page = query.get("page", ["1"])[0]
+                if query["name"] != ["galaxy"] or query.get("count") != ["30"] or page not in {"1", "2", "3"}:
+                    self.reply(422, {"success": False})
+                    return
+                with self.server.lock:
+                    counts = self.server.profiles[name]["counts"]
+                    key = f"workflow-share:page:{page}"
+                    counts[key] += 1
+                    fail = page == "2" and counts[key] == 1
+                if fail:
+                    self.reply(503, {"success": False})
+                    return
+                indexes = [61] if page == "3" else range(1, 31)
+                shares = [
+                    {"id": 1100 + index, "name": f"galaxy workflow {index}", "share_title": f"合成社区工作流 {index:02d}",
+                     "share_user": "社区影迷", "count": index, "actions": "[]", "flows": "[]"}
+                    for index in indexes
+                ]
+                self.reply(200, {"success": True, "message": "", "data": shares})
+                return
             shares = [
                 {
                     "id": 901,
