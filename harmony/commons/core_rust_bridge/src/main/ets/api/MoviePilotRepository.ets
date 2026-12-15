@@ -6883,21 +6883,26 @@ export class MoviePilotRepository {
     return out;
   }
 
-  async fetchSubscribeShares(): Promise<MpSubscribeShareItem[]> {
+  /** 使用后端关键词搜索和页码契约，传输或解码失败交给页面重试。 */
+  async fetchSubscribeShares(page: number, count: number, name: string): Promise<MpSubscribeShareItem[]> {
     const q: Record<string, string> = {};
-    q['page'] = '1';
-    q['count'] = '30';
+    q['page'] = String(page);
+    q['count'] = String(count);
+    if (name.trim().length > 0) { q['name'] = name.trim(); }
     const resp = await this.get(['subscribe', 'shares'], q);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const parsed = parseJsonSafe(resp.body);
+    if (resp.status !== 200 || !hasArrayPayload(parsed) || asRec(parsed)?.['success'] === false) {
+      throw new Error('读取订阅分享失败');
+    }
+    const arr = unwrapArray(parsed);
     const out: MpSubscribeShareItem[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);
-      if (!r) { continue; }
+      if (!r) { throw new Error('订阅分享条目格式错误'); }
       const tmdbId = strVal(r, 'tmdbid') || strVal(r, 'tmdb_id');
       const doubanId = strVal(r, 'doubanid') || strVal(r, 'douban_id');
       out.push({
-        id: numVal(r, 'id', i),
+        id: numVal(r, 'id', -((page - 1) * count + i + 2)),
         name: strVal(r, 'name'),
         shareTitle: strVal(r, 'share_title') || strVal(r, 'name'),
         shareComment: strVal(r, 'share_comment') || strVal(r, 'description'),

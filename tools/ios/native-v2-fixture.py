@@ -452,7 +452,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "task-settings", "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed", "downloader-partial",
                     "schedule-updated", "schedule-failed", "message-pages",
-                    "partial-discovery-failed", "subscribe-failed", "mediaserver", "emby-quality", "multipart",
+                    "partial-discovery-failed", "subscribe-failed", "subscribe-share-pages", "mediaserver", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected", "history-pages",
@@ -1453,6 +1453,26 @@ class NativeHandler(BaseHTTPRequestHandler):
             item["popularity"] = 420
             value = [item]
         elif endpoint == "api/v1/subscribe/shares":
+            if mode == "subscribe-share-pages" and query.get("name"):
+                if query.get("name") != ["galaxy"] or query.get("count") != ["30"] or page not in {"1", "2", "3"}:
+                    self.reply(422, {"success": False})
+                    return
+                with self.server.lock:
+                    counts = self.server.profiles[name]["counts"]
+                    key = f"share-search:page:{page}"
+                    counts[key] += 1
+                    fail = page == "2" and counts[key] == 1
+                if fail:
+                    self.reply(503, {"success": False})
+                    return
+                indexes = range(1, 31) if page != "3" else [61]
+                value = [
+                    {"id": 1000 + i, "name": f"galaxy media {i}", "share_title": f"合成分享规则 {i:02d}",
+                     "type": "电影", "media_source": "themoviedb", "media_id": str(9000 + i)}
+                    for i in indexes
+                ]
+                self.reply(200, {"success": True, "message": "", "data": value})
+                return
             value = [{
                 "id": 601, "subscribe_id": 702, "share_title": "合成 4K 杜比洗版",
                 "share_comment": "仅保留中字与杜比视界高码率版本", "share_user": "社区影迷",
