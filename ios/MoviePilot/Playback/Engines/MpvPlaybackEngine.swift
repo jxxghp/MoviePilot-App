@@ -294,6 +294,7 @@ private final class MpvSession: @unchecked Sendable {
   private var wakeupContextPtr: UnsafeMutableRawPointer?
   private var renderCallbackCtxPtr: UnsafeMutableRawPointer?
   private var loopbackProxy: LoopbackAuthProxy?
+  private var subtitleFonts: SubtitleFontLibrary.Playback?
 
   // 以下状态仅在 `pipRenderQueue` 内读写
   private var renderUpdateScheduled = false
@@ -344,6 +345,7 @@ private final class MpvSession: @unchecked Sendable {
     return abs(osd.width - target.width) <= 2 && abs(osd.height - target.height) <= 2
   }
 
+  /// 加载本次播放使用的字体与媒体，保留系统兜底和内嵌字体。
   func start(
     source: EngineMediaSource,
     options: EngineLoadOptions,
@@ -355,6 +357,8 @@ private final class MpvSession: @unchecked Sendable {
       _ = retainedView
       guard let self, !self.isStopped else { return }
       let fontConfig = MpvSubtitleFontResolver.resolve()
+      let customFonts = options.isAudio ? nil : try? SubtitleFontLibrary.shared.preparePlayback()
+      let subtitleFamily = customFonts?.family ?? fontConfig.familyName
       guard let mpv = mpv_create() else {
         self.activeFlag.withLock { $0 = false }
         self.onEvent(.failed(.unknown))
@@ -386,17 +390,19 @@ private final class MpvSession: @unchecked Sendable {
       mpv_set_option_string(mpv, "sub-scale", String(format: "%.2f", options.subtitleScale))
       mpv_set_option_string(mpv, "sub-font-provider", "none")
       mpv_set_option_string(mpv, "osd-font-provider", "none")
-      mpv_set_option_string(mpv, "sub-font", fontConfig.familyName)
+      mpv_set_option_string(mpv, "sub-font", subtitleFamily)
       mpv_set_option_string(mpv, "osd-font", fontConfig.familyName)
       if let fontsDir = fontConfig.fontsDirectory {
         mpv_set_option_string(mpv, "config", "yes")
         mpv_set_option_string(mpv, "config-dir", fontsDir)
-        mpv_set_option_string(mpv, "sub-fonts-dir", fontsDir)
         mpv_set_option_string(mpv, "osd-fonts-dir", fontsDir)
+      }
+      if let subtitleDirectory = customFonts?.directory.path ?? fontConfig.fontsDirectory {
+        mpv_set_option_string(mpv, "sub-fonts-dir", subtitleDirectory)
       }
       if options.ignoreAssStyle {
         mpv_set_option_string(
-          mpv, "sub-ass-style-overrides", "FontName=\(fontConfig.familyName)")
+          mpv, "sub-ass-style-overrides-append", "FontName=\(subtitleFamily)")
       }
       mpv_set_option_string(mpv, "embeddedfonts", "yes")
       if options.audioNightMode {
@@ -449,6 +455,7 @@ private final class MpvSession: @unchecked Sendable {
       }
 
       self.rawHandle = mpv
+      self.subtitleFonts = customFonts
       mpv_observe_property(mpv, 1, "pause", MPV_FORMAT_FLAG)
       mpv_observe_property(mpv, 2, "time-pos", MPV_FORMAT_DOUBLE)
       mpv_observe_property(mpv, 3, "duration", MPV_FORMAT_DOUBLE)
@@ -947,8 +954,8 @@ private final class MpvSession: @unchecked Sendable {
       return
     }
     let retainedView = hostView
-    serialQueue.async { [weak self] in
-      if let self, !self.isStopped {
+    serialQueue.async { [self] in
+      if !self.isStopped {
         self.isStopped = true
         self.destroySwRenderContextOnSerialQueue()
         if let handleToDestroy = self.rawHandle {
@@ -956,6 +963,7 @@ private final class MpvSession: @unchecked Sendable {
           mpv_set_wakeup_callback(handleToDestroy, nil, nil)
           mpv_terminate_destroy(handleToDestroy)
         }
+        self.subtitleFonts = nil
         if let cbCtx = self.wakeupContextPtr {
           self.wakeupContextPtr = nil
           Unmanaged<WeakMpvSessionBox>.fromOpaque(cbCtx).release()

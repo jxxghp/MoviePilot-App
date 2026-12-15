@@ -151,10 +151,20 @@
       "zh-Hant": "上次採樣",
       "en": "Last updated"
     },
+    "上移": {
+      "zh-Hans": "上移",
+      "zh-Hant": "上移",
+      "en": "Move Up"
+    },
     "下一页": {
       "zh-Hans": "下一页",
       "zh-Hant": "下一頁",
       "en": "Next page"
+    },
+    "下移": {
+      "zh-Hans": "下移",
+      "zh-Hant": "下移",
+      "en": "Move Down"
     },
     "下载": {
       "zh-Hans": "下载",
@@ -291,6 +301,11 @@
       "zh-Hant": "使用此資料的小組件將停止顯示內容。",
       "en": "Widgets using this profile will stop displaying content."
     },
+    "使用自定义字体": {
+      "zh-Hans": "使用自定义字体",
+      "zh-Hant": "使用自訂字型",
+      "en": "Use Custom Fonts"
+    },
     "使用通行密钥登录": {
       "zh-Hans": "使用通行密钥登录",
       "zh-Hant": "使用通行密鑰登錄",
@@ -421,6 +436,11 @@
       "zh-Hant": "內網 NAS 或使用私人憑證時可開啟",
       "en": "For a local NAS or private certificates"
     },
+    "内置字体": {
+      "zh-Hans": "内置字体",
+      "zh-Hant": "內建字型",
+      "en": "Built-in Font"
+    },
     "冒险": {
       "zh-Hans": "冒险",
       "zh-Hant": "冒險",
@@ -490,6 +510,11 @@
       "zh-Hans": "删除失败，请检查登录密码后重试。",
       "zh-Hant": "刪除失敗，請檢查登入密碼後重試。",
       "en": "Could not delete the passkey. Check your sign-in password."
+    },
+    "删除字幕字体？": {
+      "zh-Hans": "删除字幕字体？",
+      "zh-Hant": "刪除字幕字型？",
+      "en": "Delete Subtitle Font?"
     },
     "删除已保存服务": {
       "zh-Hans": "删除已保存服务",
@@ -861,6 +886,16 @@
       "zh-Hant": "媒體伺服器進度同步與賬號綁定",
       "en": "Media Server Progress Sync & Account Binding"
     },
+    "字体文件或字库超过容量上限。": {
+      "zh-Hans": "字体文件或字库超过容量上限。",
+      "zh-Hant": "字型檔案或字型庫超過容量上限。",
+      "en": "The font file or library exceeds its size limit."
+    },
+    "字体设置暂不可用，请重试。": {
+      "zh-Hans": "字体设置暂不可用，请重试。",
+      "zh-Hant": "字型設定暫時無法使用，請重試。",
+      "en": "Font settings are unavailable. Try again."
+    },
     "字号大小": {
       "zh-Hans": "字号大小",
       "zh-Hant": "字號大小",
@@ -870,6 +905,11 @@
       "zh-Hans": "字幕",
       "zh-Hant": "字幕",
       "en": "Subtitles"
+    },
+    "字幕字体": {
+      "zh-Hans": "字幕字体",
+      "zh-Hant": "字幕字型",
+      "en": "Subtitle Fonts"
     },
     "字幕字号": {
       "zh-Hans": "字幕字号",
@@ -975,6 +1015,11 @@
       "zh-Hans": "密钥名称",
       "zh-Hant": "密鑰名稱",
       "en": "Passkey name"
+    },
+    "导入字体": {
+      "zh-Hans": "导入字体",
+      "zh-Hant": "匯入字型",
+      "en": "Import Font"
     },
     "将「%@」的过滤规则添加到我的订阅列表吗？": {
       "zh-Hans": "将「%@」的过滤规则添加到我的订阅列表吗？",
@@ -1115,6 +1160,11 @@
       "zh-Hans": "已安装管理与插件商店",
       "zh-Hant": "已安裝管理與插件商店",
       "en": "Installed Plugins & Store"
+    },
+    "已导入字体": {
+      "zh-Hans": "已导入字体",
+      "zh-Hant": "已匯入字型",
+      "en": "Imported Fonts"
     },
     "已授": {
       "zh-Hans": "已授",
@@ -1815,6 +1865,11 @@
       "zh-Hans": "无法访问安全存储，请解锁设备后重试。",
       "zh-Hant": "無法存取安全儲存，請解鎖裝置後重試。",
       "en": "Secure storage is unavailable. Unlock your device and try again."
+    },
+    "无法读取所选字体。": {
+      "zh-Hans": "无法读取所选字体。",
+      "zh-Hant": "無法讀取所選字型。",
+      "en": "Unable to read the selected font."
     },
     "无法读取播放信息，请确认影片仍在媒体库中并检查后台连接。": {
       "zh-Hans": "无法读取播放信息，请确认影片仍在媒体库中并检查后台连接。",
@@ -3411,6 +3466,11 @@
       "zh-Hant": "登出",
       "en": "Sign Out"
     },
+    "适用于全能增强内核，下次播放生效。": {
+      "zh-Hans": "适用于全能增强内核，下次播放生效。",
+      "zh-Hant": "適用於全能增強核心，下次播放生效。",
+      "en": "Applies to enhanced playback and takes effect the next time you play a video."
+    },
     "选中项过多": {
       "zh-Hans": "选中项过多",
       "zh-Hant": "選取項目過多",
@@ -3740,6 +3800,11 @@
       "zh-Hans": "默认头像",
       "zh-Hant": "預設頭像",
       "en": "Default avatar"
+    },
+    "默认字体": {
+      "zh-Hans": "默认字体",
+      "zh-Hant": "預設字型",
+      "en": "Default Font"
     },
     "默认调用外部播放器": {
       "zh-Hans": "默认调用外部播放器",
