@@ -1,4 +1,5 @@
 import { util } from '@kit.ArkTS';
+import { AgentHistoryRejected } from './AgentHistoryProtocol';
 import { AgentConversationAdapter, AgentConversationApplyResult, AgentConversationRunContext,
   AgentConversationProtectedDelivery, AgentConversationHistoryContext } from './AgentConversationAdapter';
 import { AgentConversationAttachment, AgentConversationCodec, AgentConversationHistory,
@@ -67,6 +68,7 @@ export class AgentConversationController {
   private latestHistorySequence: number = 0;
   private processingRecoveryNeeded: boolean = false;
   private processingCheckFailed: boolean = false;
+  private needsHistoryRetry: boolean = false;
   private processingCheckEpoch: number = 0;
   private processingTimer: number = -1;
   private processingFlight: number = -1;
@@ -109,6 +111,9 @@ export class AgentConversationController {
   get loading(): boolean { return this.reading; }
   /** 网络和业务失败的明确用户反馈，不包含原始秘密或坏帧。 */
   get notice(): string { return this.feedback; }
+
+  /** 没有本地待确认行时，历史失败也应单独提供重读入口。 */
+  get historyRetryAvailable(): boolean { return this.needsHistoryRetry; }
 
   /** 返回需要与服务器记录分开展示的首条本地消息，正常流式输入不显示提示。 */
   get unconfirmedStart(): string { return this.recoveryStart; }
@@ -246,6 +251,7 @@ export class AgentConversationController {
     } catch {
       if (this.accepts(conversation) && read.sequence === this.latestHistorySequence) {
         this.feedback = '会话记录加载失败，请重试。';
+        this.needsHistoryRetry = true;
         this.updateRecoveryStart();
       }
     } finally {
@@ -729,6 +735,7 @@ export class AgentConversationController {
     this.revokeProcessingCheck();
     this.processingRecoveryNeeded = false;
     this.processingCheckFailed = false;
+    this.needsHistoryRetry = false;
     this.conversation++;
     this.cancelLocal(keepPending);
     const pending = this.adapter.pendingRows();
@@ -772,12 +779,16 @@ export class AgentConversationController {
     serverOnly: boolean = false): AgentConversationApplyResult {
     if (history.historyMeta && history.session_id !== this.sessionID &&
       (this.parked.has(history.session_id) || this.aliases.has(history.session_id))) {
+      this.needsHistoryRetry = true;
+      this.processingRecoveryNeeded = false;
+      this.adapter.isProcessing = false;
       this.feedback = '会话记录身份不匹配，已保留本地消息。';
       return { kind: 'recoveryRequired' };
     }
     const result = this.adapter.restoreHistory(history, read, serverOnly);
     this.updateRecoveryStart();
     if (history.historyMeta && (result.kind === 'recoveryRequired' || (result.kind === 'ignored' && ++this.receiptAttempts >= 4))) {
+      this.needsHistoryRetry = true;
       this.processingRecoveryNeeded = false;
       this.adapter.isProcessing = false;
       this.feedback = result.historyFeedback === 'epoch_conflict' ? '会话实例已变化，已保留本地消息。' :
@@ -797,6 +808,9 @@ export class AgentConversationController {
       if (history.historyMeta) this.rememberAlias(history);
       this.originalChatID = history.original_chat_id;
       this.processingRecoveryNeeded = history.is_processing;
+      this.needsHistoryRetry = false;
+      // 有效的运行中快照会打断连续失败，但空闲且仍缺回执时必须保留重试上限。
+      if (history.is_processing || !this.pendingReceipts) this.receiptAttempts = 0;
       if (this.pendingReceipts && !history.is_processing) {
         if (result.historyFeedback === 'receipt_unknown' || ++this.receiptAttempts >= 4) {
           this.feedback = '本轮输入尚未确认保存，请重新读取会话记录。';
@@ -855,13 +869,15 @@ export class AgentConversationController {
       }
       delayed = true;
       this.changed();
-    } catch {
+    } catch (error) {
       if (!this.acceptsProcessingCheck(epoch, conversation, session, revision, read.sequence)) { return; }
       this.processingCheckFailed = true;
-      if (this.pendingReceipts && ++this.receiptAttempts >= 4) {
+      if (error instanceof AgentHistoryRejected || ++this.receiptAttempts >= 4) {
+        this.needsHistoryRetry = true;
         this.processingRecoveryNeeded = false;
         this.adapter.isProcessing = false;
-        this.feedback = '无法确认本轮保存状态，请重新读取会话记录。';
+        this.feedback = this.pendingReceipts ? '无法确认本轮保存状态，请重新读取会话记录。' :
+          '无法确认后台任务状态，请重新读取会话记录。';
         this.updateRecoveryStart();
       }
       delayed = true;

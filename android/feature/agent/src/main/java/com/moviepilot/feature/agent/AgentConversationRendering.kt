@@ -23,7 +23,7 @@ internal fun agentChoiceButtonSelected(
 /** 仅在附件网络边界生成既有 DTO，不保存另一份可写会话投影或修改规范 URL。 */
 internal fun downloadAgentAttachment(
     attachment: AgentConversationAttachment,
-    resolve: (String) -> String?,
+    resolve: (String) -> String? = { null },
 ): AgentAttachmentDto = AgentAttachmentDto(
     kind = attachment.kind,
     url = resolve(attachment.url) ?: attachment.url,

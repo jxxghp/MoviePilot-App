@@ -1,5 +1,8 @@
 package com.moviepilot.feature.agent
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import com.moviepilot.rustbridge.AgentConversationMessage
 import com.moviepilot.rustbridge.AgentAttachmentDto
 import com.moviepilot.rustbridge.AgentConversationAttachment
 import com.moviepilot.rustbridge.AgentConversationChoice
@@ -9,6 +12,37 @@ import org.junit.Test
 
 /** 展示策略直接调用生产辅助入口，验证实际选择身份和附件边界保真。 */
 class AgentConversationRenderingTest {
+    /** 已完成回复才可朗读，替换、系统角色和用户文本均不能沿用早先的操作。 */
+    @Test fun speechAndAttachmentMustStillBelongToTheOriginalMessage() {
+        val source = AgentReplySource("row", text = "普通回复")
+        val audio = AgentConversationAttachment("audio", "message/agent/file/sample", size = 12)
+        val row = AgentConversationMessage("row", content = " 普通回复 ", attachments = mutableListOf(audio))
+        assertTrue(source.matches(listOf(row)))
+        assertFalse(source.matches(listOf(row, row)))
+        assertFalse(source.matches(listOf(row.copy(content = "更新后"))))
+        assertFalse(source.matches(listOf(row.copy(status = "streaming"))))
+        for (role in listOf("system", "user")) assertNull(row.copy(role = role).spokenReply())
+        val selected = AgentReplySource("row", audio.copy())
+        assertEquals(audio.url, downloadAgentAttachment(audio).url)
+        assertTrue(selected.matches(listOf(row)))
+        audio.size = 18
+        assertFalse(selected.matches(listOf(row)))
+        assertFalse(selected.matches(emptyList()))
+        for (invalid in listOf(".", "..", "../text", "", "a/b")) assertEquals("附件", agentExportName(invalid))
+        assertEquals("报告.txt", agentExportName("  报告.txt  "))
+    }
+
+    /** 点击注解保留 HTTPS 完整目标，非法地址和非网页协议只能展示文字。 */
+    @Test fun linksKeepTheOriginalTargetAndExcludeInvalidSchemes() {
+        val rendered = buildInlineMarkdown("[正文](https://example.invalid/a?q=2#heading) [无效](file:///a) [坏](https://)",
+            Color.Blue, Color.Gray)
+        assertEquals("正文 无效 坏", rendered.text)
+        val link = rendered.getLinkAnnotations(0, rendered.length).single()
+        assertEquals("https://example.invalid/a?q=2#heading", (link.item as LinkAnnotation.Url).url)
+        assertEquals(0, link.start)
+        assertEquals(2, link.end)
+    }
+
     /** 二维按钮布局优先且保留空行、顺序和说明，不按平铺副本重复展示。 */
     @Test fun rowsKeepServerLayoutAndDescriptions() {
         val first = AgentConversationChoiceButton("first", "encoded:0", "first description")

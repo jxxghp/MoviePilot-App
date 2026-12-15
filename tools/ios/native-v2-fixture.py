@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import hashlib
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -16,6 +17,22 @@ import time
 import zlib
 import uuid
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
+
+
+def agent_audio_fixture():
+    """生成十秒低音量方波，验证播放器可持续播放并可手动停止。"""
+    pcm = (b"\x81" * 16 + b"\x7f" * 16) * 2500
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", len(pcm) + 36, b"WAVE", b"fmt ", 16,
+                       1, 1, 8000, 8000, 1, 8, b"data", len(pcm)) + pcm
+
+
+def agent_document_fixtures():
+    """返回可由系统预览和分享的合成附件。"""
+    return {
+        "picture": ("image", "示例图片.png", "image/png", base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")),
+        "document": ("file", "示例文档.txt", "text/plain", b"MoviePilot synthetic attachment\n"),
+    }
 
 
 def agent_history_fixture(rich=False, choice=False, traditional=False, nullable_choice=False):
@@ -442,6 +459,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "dashboard-mixed", "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                     "music-disabled-refreshed", "music-subscription",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
+                    "agent-v2-reopen", "agent-v2-manual", "agent-v2-audio", "agent-v2-documents",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-resume", "agent-callback-claimed",
                     "agent-callback-delayed", "agent-callback-traditional", "agent-callback-traditional-null", "agent-steering-ack",
@@ -616,6 +634,19 @@ class NativeHandler(BaseHTTPRequestHandler):
                         nullable_choice=mode == "agent-callback-traditional-null")
                     if mode == "agent-v2-new":
                         profile["agent_sessions"] = []
+                    if mode == "agent-v2-audio":
+                        audio = agent_audio_fixture()
+                        profile["agent_sessions"][0]["messages"][1]["attachments"] = [{
+                            "kind": "audio", "name": "示例语音.wav", "mime_type": "audio/wav",
+                            "url": "message/agent/file/sample", "size": len(audio),
+                            "sha256": hashlib.sha256(audio).hexdigest(),
+                        }]
+                    if mode == "agent-v2-documents":
+                        profile["agent_sessions"][0]["messages"][1]["attachments"] = [
+                            {"kind": kind, "name": filename, "mime_type": mime, "url": f"message/agent/file/{key}",
+                             "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+                            for key, (kind, filename, mime, payload) in agent_document_fixtures().items()
+                        ]
                     if mode.startswith("agent-processing-"):
                         profile["agent_sessions"][0]["is_processing"] = "-true-" in mode
                         if "-stop-late-" in mode or mode.endswith("-stop-alias"):
@@ -989,6 +1020,9 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/subscribe/shares",
             "api/v1/message/agent/commands",
             "api/v1/message/agent/history-capabilities",
+            "api/v1/message/agent/file/sample",
+            "api/v1/message/agent/file/picture",
+            "api/v1/message/agent/file/document",
             "api/v1/message/agent/sessions",
             "api/v1/dashboard/cpu",
             "api/v1/dashboard/network",
@@ -1016,6 +1050,26 @@ class NativeHandler(BaseHTTPRequestHandler):
             elif endpoint.startswith("api/v1/discover/"):
                 profile["counts"][f"discover:{endpoint.rsplit('/', 1)[-1]}:{page}"] += 1
             mode = profile["mode"]
+        file_id = endpoint.rsplit("/", 1)[-1]
+        agent_resource = None
+        if endpoint.startswith("api/v1/message/agent/file/"):
+            if mode == "agent-v2-audio" and file_id == "sample":
+                agent_resource = ("audio/wav", agent_audio_fixture())
+            elif mode == "agent-v2-documents" and file_id in agent_document_fixtures():
+                _, _, mime, payload = agent_document_fixtures()[file_id]
+                agent_resource = (mime, payload)
+        if agent_resource:
+            if (self.headers.get("Authorization") or
+                    self.headers.get("Cookie") != f"MoviePilot={self.resource_token(name)}"):
+                self.reply(401, {"success": False})
+                return
+            mime, payload = agent_resource
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if mode == "expired" or self.headers.get("Authorization") != f"Bearer synthetic-native-{name}":
             self.reply(401, {"success": False})
             return
@@ -3672,13 +3726,31 @@ export async function get(moduleName) {
             return
         receipts = []
         version = "10"
+        if profile["mode"] == "agent-v2-manual":
+            with self.server.lock:
+                profile["counts"]["agent-history-queries"] += 1
+                count = profile["counts"]["agent-history-queries"]
+            if count == 1:
+                row["is_processing"] = True
+            elif count <= 5:
+                self.reply(503, {"success": False}, {self.history_header: "2"})
+                return
+            else:
+                version = "11"
+                row = agent_processing_history(row["session_id"], False, "会话已恢复")
         if turn:
             with self.server.lock:
                 profile["counts"]["agent-history-queries"] += 1
                 count = profile["counts"]["agent-history-queries"]
             receipt = {"client_turn_id": turn, "display_state": "accepted", "server_turn_id": self.history_server,
                        "commit_revision": None, "message_ids": []}
-            if count == 1 and profile["mode"] == "agent-v2-new":
+            # 交替返回运行中快照与临时故障，第四次故障后仍应自动取得最终回复。
+            if profile["mode"] == "agent-v2-reopen" and count <= 8:
+                if count % 2 == 0:
+                    self.reply(503, {"success": False}, {self.history_header: "2"})
+                    return
+                row["is_processing"] = True
+            elif count == 1 and profile["mode"] == "agent-v2-new":
                 receipt = {"client_turn_id": turn, "display_state": "unknown"}
             elif count >= 2:
                 version = "11"
@@ -3692,8 +3764,9 @@ export async function get(moduleName) {
                                "turn_receipts": receipts}
         self.reply(200, {"success": True, "message": "", "data": row}, {self.history_header: "2"})
 
-    def agent_history_stream(self, profile, payload):
-        """核对协商头、规范身份及实例。新会话在首帧前断开，已有会话在正文中断开。"""
+    def agent_history_stream(self, name, payload):
+        """核对协商头、规范身份及实例，按场景在首帧前、正文中或切换会话后断开。"""
+        profile = self.server.profiles[name]
         turn = payload.get("client_turn_id", "")
         sid = profile["agent_sessions"][0]["session_id"] if profile["agent_sessions"] else None
         if (self.headers.get(self.history_header) != "2" or self.headers.get("X-MoviePilot-Agent-Interaction") != "1"
@@ -3709,12 +3782,14 @@ export async function get(moduleName) {
         self.send_header(self.history_header, "2")
         self.send_header("Connection", "close")
         self.end_headers()
-        if profile["mode"] == "agent-v2-existing":
+        if profile["mode"] in {"agent-v2-existing", "agent-v2-reopen"}:
             self.write_agent_frame({"type": "start", "session_id": sid, "assistant_message_id": "a", "turn": {
                 "client_turn_id": turn, "display_state": "accepted", "server_turn_id": self.history_server,
                 "display_epoch": self.history_epoch, "display_revision": "10", "input_message_id": "u",
                 "commit_revision": None, "message_ids": [], "replayed": False}})
             self.write_agent_frame({"type": "delta", "assistant_message_id": "a", "content": "断流前的正文"})
+            if profile["mode"] == "agent-v2-reopen":
+                self.wait_for_agent_phase(name, "main", self.server.agent_phase_release[name]["main"])
         self.close_connection = True
 
     def agent_stream_endpoint(self, name, body):
@@ -3737,7 +3812,7 @@ export async function get(moduleName) {
             self.reply(422, {"success": False})
             return
         if mode.startswith("agent-v2-"):
-            self.agent_history_stream(profile, payload)
+            self.agent_history_stream(name, payload)
             return
         if self.agent_processing_concurrent_stream(name, mode, payload, ordinal):
             return

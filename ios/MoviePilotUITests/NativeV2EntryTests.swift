@@ -2921,6 +2921,122 @@ final class NativeV2EntryTests: XCTestCase {
     try await verifyHistoryRecovery(newSession: false)
   }
 
+  /// 切出慢任务后从历史列表重开，连续失败计数只在相邻故障间累积，最终回执解除忙碌。
+  func testNativeAgentReopenedTaskRecoversAfterIntermittentFailures() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-v2-reopen")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["已检索 TMDB 评分"].waitForExistence(timeout: 10))
+    try await sendAgentFixtureText("history-test", app: app)
+    try await waitForAgentFixtureCount("agent-main-waiting")
+    XCTAssertTrue(app.staticTexts["断流前的正文"].waitForExistence(timeout: 10))
+    tap(app.buttons["native-agent-new"], app: app)
+    XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].waitForExistence(timeout: 8))
+    try await releaseAgentFixturePhase("main")
+    try await waitForAgentFixtureCount("agent-main-released")
+    XCTAssertFalse(app.staticTexts["断流前的正文"].exists)
+    let before = try await stats()
+    XCTAssertEqual(before["a"]?["agent-history-queries"] ?? 0, 0)
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let history = app.buttons["native-agent-session-sess-1"]
+    XCTAssertTrue(history.waitForExistence(timeout: 10))
+    tap(history, app: app)
+    XCTAssertTrue(app.buttons["native-agent-stop"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["断流前的正文"].exists)
+    XCTAssertTrue(app.staticTexts["版本回执已确认"].waitForExistence(timeout: 35))
+    XCTAssertFalse(app.staticTexts["断流前的正文"].exists)
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    XCTAssertFalse(app.staticTexts["native-agent-processing-status"].exists)
+    XCTAssertTrue(app.buttons["native-agent-send"].exists)
+    XCTAssertEqual(
+      app.staticTexts.matching(NSPredicate(format: "label == %@", "history-test")).count, 1)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["agent-history-queries"], 9)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["agent-main-timeout"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 从助手消息点击受保护语音，朗读动作应停止附件，并在离开会话后撤销操作。
+  func testNativeAgentAudioAndSpeech() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-v2-audio")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    let audio = app.buttons["native-agent-audio-示例语音.wav"]
+    let speech = app.buttons["native-agent-speak-m2"]
+    XCTAssertTrue(audio.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-agent-speak-m1"].exists)
+    tap(audio, app: app)
+    let playing = audio.wait(for: \.label, toEqual: "示例语音.wav, 播放中…", timeout: 8)
+    let started = try await stats()
+    XCTAssertEqual(started["a"]?["GET api/v1/message/agent/file/sample"], 1)
+    XCTAssertTrue(playing, audio.label)
+    capture("agent-audio-playing")
+    tap(speech, app: app)
+    XCTAssertTrue(speech.wait(for: \.label, toEqual: "停止朗读", timeout: 5))
+    XCTAssertTrue(audio.label.contains("点击播放语音"))
+    tap(app.buttons["native-agent-new"], app: app)
+    XCTAssertTrue(app.staticTexts["MoviePilot 智能助手"].waitForExistence(timeout: 10))
+    XCTAssertFalse(speech.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/file/sample"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 图片完成校验后可进入预览，文件使用系统分享并且各自只取回一次。
+  func testNativeAgentImageAndFile() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-v2-documents")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    let image = app.buttons["native-agent-image-示例图片.png"].firstMatch
+    XCTAssertTrue(image.waitForExistence(timeout: 12))
+    tap(image, app: app)
+    XCTAssertTrue(app.navigationBars["示例图片.png"].waitForExistence(timeout: 8))
+    capture("agent-image-preview")
+    let closePreview = app.buttons["native-agent-image-close"].firstMatch
+    XCTAssertTrue(closePreview.waitForExistence(timeout: 5))
+    closePreview.tap()
+
+    let file = app.buttons["native-agent-file-示例文档.txt"]
+    XCTAssertTrue(file.waitForExistence(timeout: 8))
+    tap(file, app: app)
+    let shareContents = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label IN %@", ["Copy", "复制", "拷贝", "Text Document", "文本文档"])
+    ).firstMatch
+    XCTAssertTrue(shareContents.waitForExistence(timeout: 12))
+    capture("agent-document-share")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/file/picture"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/file/document"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 仅有服务端历史时仍可在连续四次失败后手动重读，且不提供放弃本地内容的按钮。
+  func testNativeAgentManualReadAfterRepeatedFailures() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-v2-manual")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    let reload = app.buttons["native-agent-reload-history"]
+    XCTAssertTrue(reload.waitForExistence(timeout: 25))
+    XCTAssertTrue(app.staticTexts["已检索 TMDB 评分"].exists)
+    XCTAssertFalse(app.buttons["native-agent-discard-unconfirmed"].exists)
+    XCTAssertFalse(app.buttons["native-agent-stop"].exists)
+    let before = try await stats()
+    XCTAssertEqual(before["a"]?["agent-history-queries"], 5)
+    tap(reload, app: app)
+    XCTAssertTrue(app.staticTexts["会话已恢复"].waitForExistence(timeout: 10))
+    XCTAssertFalse(reload.exists)
+    XCTAssertFalse(app.staticTexts["已检索 TMDB 评分"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["agent-history-queries"], 6)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"] ?? 0, 0)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 通过页面输入和真实回环 HTTP 验证协商、会话身份与无重放约束。
   private func verifyHistoryRecovery(newSession: Bool) async throws {
     continueAfterFailure = false

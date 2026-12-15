@@ -337,6 +337,58 @@ test('无气泡回调离页只查询身份，未知反馈允许明确放弃，�
   assert.deepEqual(h.clients.map(item => item.options.method), ['GET', 'GET', 'POST', 'GET', 'GET'])
 })
 
+test('重开慢任务时有效进度打断连续故障，最终回复替换旧正文且没有重复发送', async t => {
+  const h = session(t), { c } = h
+  c.newSession()
+  const opening = c.openSession('s')
+  await enable(h)
+  const running = { ...detail('1', [message('a', 'assistant', '部分')]), is_processing: true }
+  await answer(request(h, 'GET', 'sessions/s'), running)
+  await opening
+  for (let i = 0; i < 4; i++) {
+    await answer(request(h, 'GET', 'sessions/s'), null, {}, 503)
+    assert.match(c.processingNotice, /重试/)
+    assert.equal(c.messages[0].content, '部分')
+    assert.ok(c.busy)
+    h.timers.runNext(); await flush()
+    await answer(request(h, 'GET', 'sessions/s'), running)
+    assert.doesNotMatch(c.processingNotice, /失败/)
+    h.timers.runNext(); await flush()
+  }
+  await answer(request(h, 'GET', 'sessions/s'), detail('2', [message('a', 'assistant', '完整回复')]))
+  assert.equal(c.messages.length, 1)
+  assert.equal(c.messages[0].content, '完整回复')
+  assert.equal(c.busy, false)
+  assert.equal(c.historyRetryAvailable, false)
+  assert.equal(h.timers.size, 0)
+  assert.ok(h.clients.every(item => item.options.method === 'GET'))
+})
+
+for (const status of [408, 429, 503, 404, 409]) test('无本地输入的慢任务有界停止并允许手动重读 ' + status, async t => {
+  const h = session(t), { c } = h, opening = c.openSession('s')
+  await enable(h)
+  await answer(request(h, 'GET', 'sessions/s'), { ...detail('1', [message('a', 'assistant', '旧正文')]), is_processing: true })
+  await opening
+  const attempts = [404, 409].includes(status) ? 1 : 4
+  for (let i = 0; i < attempts; i++) {
+    if (i) { h.timers.runNext(); await flush() }
+    await answer(request(h, 'GET', 'sessions/s'), null, {}, status)
+  }
+  assert.equal(h.timers.size, 0)
+  assert.equal(c.busy, false)
+  assert.equal(c.pendingReceipts, false)
+  assert.equal(c.historyRetryAvailable, true)
+  assert.equal(c.messages[0].content, '旧正文')
+  await c.openSession('s', true)
+  assert.equal(h.clients.length, 2 + attempts)
+  const reread = c.openSession('s')
+  await answer(request(h, 'GET', 'sessions/s'), detail('2', [message('a', 'assistant', '已恢复')]))
+  await reread
+  assert.equal(c.historyRetryAvailable, false)
+  assert.equal(c.messages[0].content, '已恢复')
+  assert.ok(h.clients.every(item => item.options.method === 'GET'))
+})
+
 for (const mode of ['accepted', 'failure', 'stale']) test('有界复查保留输入 ' + mode, async t => {
   const h = await start(t), { c, id, stream } = h
   headers(stream)

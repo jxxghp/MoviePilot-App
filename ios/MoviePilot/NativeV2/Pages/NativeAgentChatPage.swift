@@ -75,6 +75,7 @@ final class NativeAgentChatStore: ObservableObject {
   private var newConversation = true
   private var receiptAttempts = 0
   @Published fileprivate var pendingReceipts = false
+  @Published fileprivate var historyRetryAvailable = false
 
   /// 创建指定认证作用域的会话状态。
   private init(session: NativeSession) {
@@ -97,6 +98,7 @@ final class NativeAgentChatStore: ObservableObject {
     preparing?.cancel()
     preparing = nil
     receiptAttempts = 0
+    historyRetryAvailable = false
     if invalidateConversation && clearParked {
       negotiation?.cancel()
       negotiation = nil
@@ -379,6 +381,7 @@ final class NativeAgentChatStore: ObservableObject {
 
   /// 无法确认时保留未提交行和手动恢复入口，避免永久显示忙碌。
   private func endReceiptChecks(_ reason: String) {
+    historyRetryAvailable = true
     processingRecoveryNeeded = false
     isRestoringProcessing = false
     processingCheckFailed = false
@@ -473,6 +476,7 @@ final class NativeAgentChatStore: ObservableObject {
         activeSessionID == sessionID, !Task.isCancelled
       else { return }
       unconfirmedStart = conversation.pendingRows(in: messages).first?.id
+      historyRetryAvailable = true
       if !silentOnFailure { feedback = NativeAgentFeedback(isError: true, message: "读取会话记录失败。") }
     }
   }
@@ -500,6 +504,7 @@ final class NativeAgentChatStore: ObservableObject {
     }
     newConversation = false
     let resolvedID = detail.sessionID
+    historyRetryAvailable = false
     rememberSessionAlias(detail, requestedSessionID: requestedSessionID)
     activeSessionID = resolvedID
     UserDefaults.standard.set(resolvedID, forKey: lastSessionStorageKey)
@@ -509,6 +514,8 @@ final class NativeAgentChatStore: ObservableObject {
     isRestoringProcessing = detail.isProcessing
     processingRecoveryNeeded = false
     processingCheckFailed = false
+    // 处理中的有效快照中断连续失败，空闲且回执仍未提交时继续累计。
+    if detail.isProcessing || !conversation.hasPendingTurns { receiptAttempts = 0 }
     if conversation.historyFeedback == .legacy {
       feedback = NativeAgentFeedback(isError: false, message: "当前服务暂不能确认部分消息，已保留本地内容。")
     }
@@ -524,7 +531,17 @@ final class NativeAgentChatStore: ObservableObject {
     return true
   }
 
-  /// 一个 quiet flight 首轮立即确认，true 或失败后两秒再查；旧 owner 仅在真实请求返回后释放。
+  /// 限流和超时可恢复。其他客户端错误应由用户复核会话后再读。
+  private func rejectedHistoryRead(_ error: Error) -> Bool {
+    switch error as? APIError {
+    case .notFound, .unauthorized, .forbidden, .invalidCredential: return true
+    case .httpStatus(let status):
+      return (400..<500).contains(status) && ![408, 429].contains(status)
+    default: return false
+    }
+  }
+
+  /// 首轮立即确认，运行中或失败后两秒再查，旧请求返回后释放查询资格。
   private func scheduleProcessingConfirmation() {
     guard processingPollOwner == nil, canConfirmProcessing else { return }
     do { try session.checkActive() } catch { return }
@@ -582,12 +599,10 @@ final class NativeAgentChatStore: ObservableObject {
             self.contentRevision == revision, self.canConfirmProcessing
           else { return }
           do { try self.session.checkActive() } catch { return }
-          if self.historyVersion == true {
-            self.receiptAttempts += 1
-            if self.receiptAttempts >= 4 || (error as? APIError) == .notFound {
-              self.endReceiptChecks("无法确认最新会话记录，已保留本地消息。")
-              return
-            }
+          self.receiptAttempts += 1
+          if self.receiptAttempts >= 4 || self.rejectedHistoryRead(error) {
+            self.endReceiptChecks("无法确认最新会话记录，已保留本地消息。")
+            return
           }
           self.processingCheckFailed = true
           self.refreshActivity()
@@ -1049,6 +1064,9 @@ struct NativeAgentChatPage: View {
   @ObservedObject private var store: NativeAgentChatStore
   @ObservedObject private var petStore: NativeAgentPetStore
   @StateObject private var audioBridge = NativeAgentAudioController()
+  /// 页面由 UIKit 容器呈现，SwiftUI 环境里的场景状态可能仍是初始值。
+  private var mediaActive: Bool { UIApplication.shared.applicationState == .active }
+  @State private var attachmentRequest: UUID?
   @State private var draftText: String
   @State private var pendingUploads: [NativeAgentUploadedAttachment] = []
   @State private var isUploadingAttachment = false
@@ -1085,119 +1103,8 @@ struct NativeAgentChatPage: View {
     ZStack {
       CinematicBackground()
       VStack(spacing: 0) {
-        if let feedback {
-          feedbackBanner(feedback)
-            .padding(.horizontal, CinematicStyle.margin)
-            .padding(.top, 8)
-        }
-        if let status = store.processingStatus {
-          Text(status)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, CinematicStyle.margin)
-            .padding(.top, 8)
-            .accessibilityIdentifier("native-agent-processing-status")
-        }
-        if (store.unconfirmedStart != nil || store.pendingReceipts) && !isSending
-          && !store.isLoadingHistory
-        {
-          VStack(alignment: .leading, spacing: 6) {
-            Text("服务器未确认部分消息，已保留本地内容。")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-            HStack(spacing: 12) {
-              Button("重新读取") {
-                Task { await openSession(activeSessionID) }
-              }
-              .font(.caption.weight(.medium))
-              .accessibilityIdentifier("native-agent-reload-history")
-              Button("放弃未确认内容，仅看服务器记录", role: .destructive) {
-                Task { await store.showServerHistory() }
-              }
-              .font(.caption.weight(.medium))
-              .accessibilityIdentifier("native-agent-discard-unconfirmed")
-            }
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.horizontal, CinematicStyle.margin)
-          .padding(.top, 6)
-        }
-        ScrollViewReader { proxy in
-          ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-              if isLoadingInitialSession && messages.isEmpty && !isSending {
-                NativeCardListSkeletonView(style: .chatBubbles)
-                  .transition(.opacity)
-              } else if messages.isEmpty && !isSending {
-                welcomeSection
-              } else {
-                ForEach(messages) { message in
-                  if message.id == store.unconfirmedStart {
-                    Text("以下消息尚未确认保存")
-                      .font(.caption)
-                      .foregroundStyle(.secondary)
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                      .accessibilityIdentifier("native-agent-unconfirmed-divider")
-                  }
-                  if message.isUser || message.hasVisibleContent {
-                    messageRow(message)
-                      .id(message.id)
-                      .accessibilityElement(children: .contain)
-                      .accessibilityIdentifier("native-agent-message-\(message.wireID)")
-                  }
-                }
-              }
-              ForEach(store.protectedDeliveries) { delivery in
-                VStack(alignment: .leading, spacing: 8) {
-                  Label("受保护结果", systemImage: "lock.shield.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(NativeTheme.warning)
-                  Text(verbatim: delivery.content)
-                    .font(.subheadline)
-                    .textSelection(.disabled)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(13)
-                .background(
-                  NativeTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12)
-                )
-                .accessibilityIdentifier("native-agent-protected-\(delivery.id)")
-              }
-              if isSending {
-                HStack(spacing: 6) {
-                  ProgressView().controlSize(.small).tint(appearance.accentColor)
-                  Text(store.processingStatus ?? "思考中")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 2)
-                .id("native-agent-thinking")
-              }
-            }
-            .frame(maxWidth: 820)
-            .padding(.horizontal, CinematicStyle.margin)
-            .padding(.top, 14)
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity)
-          }
-          .scrollIndicators(.hidden)
-          .scrollDismissesKeyboard(.interactively)
-          .modifier(NativeSoftTopScrollEdge())
-          .accessibilityIdentifier("native-agent-scroll")
-          .onChange(of: messages.count) { _ in
-            if let last = messages.last {
-              withAnimation(.easeOut(duration: 0.2)) {
-                proxy.scrollTo(last.id, anchor: .bottom)
-              }
-            }
-          }
-          .onChange(of: messages.last?.content.count ?? 0) { _ in
-            if isSending, let last = messages.last {
-              proxy.scrollTo(last.id, anchor: .bottom)
-            }
-          }
-        }
+        historyFeedback
+        messageList
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -1296,10 +1203,164 @@ struct NativeAgentChatPage: View {
     .onAppear {
       store.setProtectedPresentationActive(true)
     }
+    .onChange(of: activeSessionID) { _ in
+      endMediaActions()
+      previewImageItem = nil
+      shareFileItem = nil
+    }
+    .onReceive(NotificationCenter.default.publisher(for: UIScene.didEnterBackgroundNotification)) {
+      _ in
+      endMediaActions()
+    }
+    .onChange(of: messages) { rows in
+      if let id = audioBridge.readingID,
+        !rows.contains(where: { $0.id == id && $0.spokenReply == audioBridge.readingText })
+      {
+        audioBridge.stopPlayback()
+      }
+      if let item = audioBridge.playingItem,
+        !rows.contains(where: { !$0.isProtected && $0.attachments.contains(item) })
+      {
+        audioBridge.stopPlayback()
+      }
+    }
     .onDisappear {
       store.setProtectedPresentationActive(false)
-      audioBridge.stopAll()
+      endMediaActions()
     }
+  }
+
+  /// 独立呈现后台状态与重读入口，仅在存在待确认内容时提供放弃选项。
+  @ViewBuilder private var historyFeedback: some View {
+    if let feedback {
+      feedbackBanner(feedback)
+        .padding(.horizontal, CinematicStyle.margin)
+        .padding(.top, 8)
+    }
+    if let status = store.processingStatus {
+      Text(status)
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CinematicStyle.margin)
+        .padding(.top, 8)
+        .accessibilityIdentifier("native-agent-processing-status")
+    }
+    let hasUnconfirmed = store.unconfirmedStart != nil || store.pendingReceipts
+    if (hasUnconfirmed || store.historyRetryAvailable) && !isSending
+      && !store.isLoadingHistory
+    {
+      VStack(alignment: .leading, spacing: 6) {
+        if hasUnconfirmed {
+          Text("服务器未确认部分消息，已保留本地内容。")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+        HStack(spacing: 12) {
+          Button("重新读取") {
+            Task { await openSession(activeSessionID) }
+          }
+          .font(.caption.weight(.medium))
+          .accessibilityIdentifier("native-agent-reload-history")
+          if hasUnconfirmed {
+            Button("放弃未确认内容，仅看服务器记录", role: .destructive) {
+              Task { await store.showServerHistory() }
+            }
+            .font(.caption.weight(.medium))
+            .accessibilityIdentifier("native-agent-discard-unconfirmed")
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, CinematicStyle.margin)
+      .padding(.top, 6)
+    }
+  }
+
+  /// 普通消息与受保护结果使用独立的展示路径。
+  private var messageList: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          if isLoadingInitialSession && messages.isEmpty && !isSending {
+            NativeCardListSkeletonView(style: .chatBubbles)
+              .transition(.opacity)
+          } else if messages.isEmpty && !isSending {
+            welcomeSection
+          } else {
+            ForEach(messages) { message in
+              if message.id == store.unconfirmedStart {
+                Text("以下消息尚未确认保存")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .accessibilityIdentifier("native-agent-unconfirmed-divider")
+              }
+              if message.isUser || message.hasVisibleContent {
+                messageRow(message)
+                  .id(message.id)
+                  .accessibilityElement(children: .contain)
+                  .accessibilityIdentifier("native-agent-message-\(message.wireID)")
+              }
+            }
+          }
+          ForEach(store.protectedDeliveries) { delivery in
+            VStack(alignment: .leading, spacing: 8) {
+              Label("受保护结果", systemImage: "lock.shield.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(NativeTheme.warning)
+              Text(verbatim: delivery.content)
+                .font(.subheadline)
+                .textSelection(.disabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(13)
+            .background(
+              NativeTheme.warning.opacity(0.12), in: RoundedRectangle(cornerRadius: 12)
+            )
+            .accessibilityIdentifier("native-agent-protected-\(delivery.id)")
+          }
+          if isSending {
+            HStack(spacing: 6) {
+              ProgressView().controlSize(.small).tint(appearance.accentColor)
+              Text(store.processingStatus ?? "思考中")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+            .id("native-agent-thinking")
+          }
+        }
+        .frame(maxWidth: 820)
+        .padding(.horizontal, CinematicStyle.margin)
+        .padding(.top, 14)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity)
+      }
+      .scrollIndicators(.hidden)
+      .scrollDismissesKeyboard(.interactively)
+      .modifier(NativeSoftTopScrollEdge())
+      .accessibilityIdentifier("native-agent-scroll")
+      .onChange(of: messages.count) { _ in
+        if let last = messages.last {
+          withAnimation(.easeOut(duration: 0.2)) {
+            proxy.scrollTo(last.id, anchor: .bottom)
+          }
+        }
+      }
+      .onChange(of: messages.last?.content.count ?? 0) { _ in
+        if isSending, let last = messages.last {
+          proxy.scrollTo(last.id, anchor: .bottom)
+        }
+      }
+    }
+  }
+
+  /// 撤销在途附件的交付资格，旧会话不能继续播音。
+  private func endMediaActions() {
+    attachmentRequest = nil
+    downloadingAttachmentURL = nil
+    audioBridge.stopAll()
   }
 
   // MARK: - 欢迎区与斜杠命令建议
@@ -1426,7 +1487,9 @@ struct NativeAgentChatPage: View {
   @ViewBuilder
   /// 按消息角色呈现正文、工具、附件和选择卡。
   private func messageRow(_ message: NativeAgentMessage) -> some View {
-    if message.isUser {
+    if message.isProtected {
+      Text(verbatim: message.content).textSelection(.disabled)
+    } else if message.isUser {
       HStack {
         Spacer(minLength: 44)
         VStack(alignment: .trailing, spacing: 6) {
@@ -1509,6 +1572,25 @@ struct NativeAgentChatPage: View {
                 choiceCardView(card, messageID: message.id)
               }
             }
+            if let reply = message.spokenReply {
+              let reading = audioBridge.readingID == message.id
+              Button {
+                guard mediaActive, (try? session.checkActive()) != nil,
+                  messages.contains(where: { $0.id == message.id && $0.spokenReply == reply })
+                else { return }
+                attachmentRequest = nil
+                downloadingAttachmentURL = nil
+                audioBridge.toggleSpeech(reply, id: message.id)
+              } label: {
+                Label(
+                  reading ? "停止朗读" : "朗读", systemImage: reading ? "stop.circle" : "speaker.wave.2"
+                )
+                .font(.caption.weight(.medium)).frame(minHeight: 32)
+              }
+              .buttonStyle(.plain).foregroundStyle(appearance.accentColor)
+              .disabled(audioBridge.isRecording)
+              .accessibilityIdentifier("native-agent-speak-\(message.wireID)")
+            }
           }
           .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -1533,9 +1615,9 @@ struct NativeAgentChatPage: View {
             }
           )
         } else if att.isAudio {
-          let playing = audioBridge.playingURL == att.url
+          let playing = audioBridge.playingItem == att
           Button {
-            Task { await togglePlayAudioAttachment(att) }
+            handleAttachment(att, play: true)
           } label: {
             HStack(spacing: 8) {
               if downloadingAttachmentURL == att.url {
@@ -1561,9 +1643,12 @@ struct NativeAgentChatPage: View {
               in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           }
           .buttonStyle(.plain)
+          .disabled(audioBridge.isRecording)
+          .accessibilityLabel(att.displayName + (playing ? ", 播放中…" : ", 点击播放语音"))
+          .accessibilityIdentifier("native-agent-audio-\(att.displayName)")
         } else {
           Button {
-            Task { await downloadAndShareAttachment(att) }
+            handleAttachment(att, play: false)
           } label: {
             HStack(spacing: 9) {
               Image(systemName: "doc.fill")
@@ -1595,6 +1680,7 @@ struct NativeAgentChatPage: View {
               in: RoundedRectangle(cornerRadius: 12, style: .continuous))
           }
           .buttonStyle(.plain)
+          .accessibilityIdentifier("native-agent-file-\(att.displayName)")
         }
       }
     }
@@ -2221,8 +2307,9 @@ struct NativeAgentChatPage: View {
 
   /// 通过受保护同源资源端点取回附件，使用与上传相同的 32 MB 上限拒绝超限响应。
   private func fetchAttachmentBytes(_ att: NativeAgentAttachmentItem) async throws -> Data {
-    let rawURL = att.downloadURL ?? att.url
-    guard let fileID = Self.extractAgentFileID(from: rawURL) else {
+    let rawURL = att.downloadURL?.isEmpty == false ? (att.downloadURL ?? att.url) : att.url
+    guard let fileID = AgentAttachmentContract.fileID(rawURL, server: session.instance.address)
+    else {
       throw APIError.invalidEndpoint
     }
     let ep = try APIEndpoint(
@@ -2230,56 +2317,48 @@ struct NativeAgentChatPage: View {
       responseContract: .payload,
       maximumResponseBytes: AgentAttachmentContract.maximumBytes)
     let data = try await session.requestResourcePayload(ep).value
-    if let expected = att.sha256, !expected.isEmpty,
-      AgentAttachmentContract.sha256Hex(data) != expected
-    {
+    if !AgentAttachmentContract.matches(data, attachment: att) {
       throw APIError.invalidResponse
     }
     return data
   }
 
-  /// 下载同源语音附件并切换原生播放。
-  private func togglePlayAudioAttachment(_ att: NativeAgentAttachmentItem) async {
-    if audioBridge.playingURL == att.url {
+  /// 按点击时的会话和附件元数据校验结果，旧请求不能顶替新请求。
+  private func handleAttachment(_ att: NativeAgentAttachmentItem, play: Bool) {
+    guard mediaActive, !audioBridge.isRecording else { return }
+    if play && audioBridge.playingItem == att {
       audioBridge.stopPlayback()
       return
     }
+    let owner = UUID()
+    let sessionID = activeSessionID
+    attachmentRequest = owner
     downloadingAttachmentURL = att.url
-    defer { downloadingAttachmentURL = nil }
-    do {
-      let data = try await fetchAttachmentBytes(att)
-      audioBridge.playAudioData(data, urlKey: att.url)
-    } catch {
-      store.feedback = NativeAgentFeedback(isError: true, message: "加载语音附件失败。")
+    Task {
+      defer {
+        if attachmentRequest == owner {
+          attachmentRequest = nil
+          downloadingAttachmentURL = nil
+        }
+      }
+      do {
+        let data = try await fetchAttachmentBytes(att)
+        try session.checkActive()
+        guard attachmentRequest == owner, activeSessionID == sessionID, mediaActive,
+          !audioBridge.isRecording,
+          messages.contains(where: { !$0.isProtected && $0.attachments.contains(att) })
+        else { return }
+        if play {
+          try audioBridge.playAudioData(data, attachment: att)
+        } else {
+          shareFileItem = try NativeAgentShareFileItem(data: data, name: att.displayName)
+        }
+      } catch {
+        guard attachmentRequest == owner, activeSessionID == sessionID else { return }
+        store.feedback = NativeAgentFeedback(
+          isError: true, message: play ? "加载语音附件失败。" : "下载附件失败。")
+      }
     }
-  }
-
-  /// 下载附件后交给系统分享面板。
-  private func downloadAndShareAttachment(_ att: NativeAgentAttachmentItem) async {
-    downloadingAttachmentURL = att.url
-    defer { downloadingAttachmentURL = nil }
-    do {
-      let data = try await fetchAttachmentBytes(att)
-      let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-        .appendingPathComponent("AgentDownloads", isDirectory: true)
-      try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-      let safeName = att.displayName.replacingOccurrences(of: "/", with: "_")
-      let fileURL = dir.appendingPathComponent(safeName)
-      try data.write(to: fileURL, options: .atomic)
-      shareFileItem = NativeAgentShareFileItem(url: fileURL)
-    } catch {
-      store.feedback = NativeAgentFeedback(isError: true, message: "下载附件失败。")
-    }
-  }
-
-  /// 仅从助手附件路由提取文件标识。
-  fileprivate static func extractAgentFileID(from urlString: String) -> String? {
-    let clean = urlString.split(separator: "?").first.map(String.init) ?? urlString
-    let parts = clean.split(separator: "/")
-    guard let idx = parts.lastIndex(of: "file"), idx + 1 < parts.endIndex else {
-      return parts.last.map(String.init)
-    }
-    return String(parts[idx + 1])
   }
 
   /// 按当前全局资源搜索开关返回快捷提问提示词，关闭资源搜索时替换涉及站点的示例。
@@ -2554,7 +2633,7 @@ private struct NativeAgentAttachmentImageTile: View {
 
   /// 共享 URL 在不同实例或用户下可能对应不同附件。
   private var cacheKey: String {
-    "\(session.scope.instanceID)|\(session.scope.userID)|\(attachment.url)"
+    "\(session.scope)|\(attachment.url)|\(attachment.size ?? 0)|\(attachment.sha256 ?? "")"
   }
   private let tileSize = CGSize(width: 200, height: 140)
 
@@ -2574,6 +2653,8 @@ private struct NativeAgentAttachmentImageTile: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(attachment.displayName)
+        .accessibilityIdentifier("native-agent-image-\(attachment.displayName)")
       } else {
         RoundedRectangle(cornerRadius: 12, style: .continuous)
           .fill(NativeTheme.chipFill)
@@ -2593,7 +2674,7 @@ private struct NativeAgentAttachmentImageTile: View {
       }
     }
     .frame(width: tileSize.width, height: tileSize.height)
-    .task(id: attachment.url) { await load() }
+    .task(id: cacheKey) { await load() }
   }
 
   /// 按实例和用户隔离附件缓存，离开或切换附件后忽略迟到响应。
@@ -2602,16 +2683,18 @@ private struct NativeAgentAttachmentImageTile: View {
       image = cached
       return
     }
-    guard image == nil else { return }
+    image = nil
     loading = true
     defer { loading = false }
-    if let fileID = NativeAgentChatPage.extractAgentFileID(from: attachment.url),
+    if let fileID = AgentAttachmentContract.fileID(
+      attachment.url, server: session.instance.address),
       let ep = try? APIEndpoint(
         path: ["message", "agent", "file", fileID],
         responseContract: .payload,
-        maximumResponseBytes: APIImage.maximumBytes),
+        maximumResponseBytes: AgentAttachmentContract.maximumBytes),
       let data = try? await session.requestResourcePayload(ep).value,
       !Task.isCancelled,
+      AgentAttachmentContract.matches(data, attachment: attachment),
       let img = NativeImageAsset(data: data, limit: 1200)
     {
       Self.memoryCache.setObject(img, forKey: cacheKey as NSString, cost: img.cost)
@@ -2647,6 +2730,7 @@ private struct NativeAgentImagePreviewSheet: View {
         ToolbarItem(placement: .topBarLeading) {
           Button("关闭") { dismiss() }
             .tint(.primary)
+            .accessibilityIdentifier("native-agent-image-close")
         }
         ToolbarItem(placement: .topBarTrailing) {
           Button(saved ? "已保存" : "保存相册") {
@@ -2662,9 +2746,23 @@ private struct NativeAgentImagePreviewSheet: View {
 }
 
 /// 保存一次系统分享使用的临时文件。
-private struct NativeAgentShareFileItem: Identifiable {
+private final class NativeAgentShareFileItem: Identifiable {
   let id = UUID()
   let url: URL
+
+  /// 每次分享独立落盘，避免同名文件相互覆盖。
+  init(data: Data, name: String) throws {
+    let directory = URL.cachesDirectory.appendingPathComponent("AgentDownloads/\(id.uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    url = directory.appendingPathComponent(AgentAttachmentContract.exportName(name))
+    do { try data.write(to: url, options: .atomic) } catch {
+      try? FileManager.default.removeItem(at: directory)
+      throw error
+    }
+  }
+
+  /// 分享面板释放后仅移除本次临时目录。
+  deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 }
 
 /// 桥接系统文件分享面板。
@@ -2684,10 +2782,16 @@ private struct NativeAgentActivityShareView: UIViewControllerRepresentable {
 
 /// 管理录音和语音播放的系统资源生命周期。
 @MainActor
-private final class NativeAgentAudioController: NSObject, ObservableObject, AVAudioPlayerDelegate {
+private final class NativeAgentAudioController: NSObject, ObservableObject, AVAudioPlayerDelegate,
+  AVSpeechSynthesizerDelegate
+{
   @Published var isRecording = false
   @Published var recordingSeconds = 0
-  @Published var playingURL: String?
+  @Published var playingItem: NativeAgentAttachmentItem?
+  @Published var readingID: String?
+  private(set) var readingText: String?
+  private let speech = AVSpeechSynthesizer()
+  private var utterance: AVSpeechUtterance?
 
   private var recorder: AVAudioRecorder?
   private var recordingURL: URL?
@@ -2755,26 +2859,58 @@ private final class NativeAgentAudioController: NSObject, ObservableObject, AVAu
   }
 
   /// 使用已下载音频开始播放并记录附件身份。
-  func playAudioData(_ data: Data, urlKey: String) {
+  func playAudioData(_ data: Data, attachment: NativeAgentAttachmentItem) throws {
     stopPlayback()
-    do {
-      try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-      try AVAudioSession.sharedInstance().setActive(true)
-      let p = try AVAudioPlayer(data: data)
-      p.delegate = self
-      p.play()
-      player = p
-      playingURL = urlKey
-    } catch {
-      playingURL = nil
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let p = try AVAudioPlayer(data: data)
+    p.delegate = self
+    guard p.play() else { throw APIError.invalidResponse }
+    player = p
+    playingItem = attachment
+  }
+
+  /// 只朗读普通回复，重复点击停止，切换消息先释放附件播放。
+  func toggleSpeech(_ text: String, id: String) {
+    let stopping = readingID == id
+    stopPlayback()
+    guard !stopping, !isRecording else { return }
+    let line = AVSpeechUtterance(string: text)
+    line.voice = AVSpeechSynthesisVoice(language: "zh-CN")
+    speech.delegate = self
+    speech.usesApplicationAudioSession = false
+    readingID = id
+    readingText = text
+    utterance = line
+    speech.speak(line)
+  }
+
+  /// 按实际话语对象核对回调，迟到的结束通知不影响下一条回复。
+  nonisolated func speechSynthesizer(
+    _ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance
+  ) {
+    let identity = ObjectIdentifier(utterance)
+    Task { @MainActor in
+      if let current = self.utterance, ObjectIdentifier(current) == identity { self.stopPlayback() }
     }
+  }
+
+  /// 系统取消同样需要清除当前话语状态。
+  nonisolated func speechSynthesizer(
+    _ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance
+  ) {
+    speechSynthesizer(synthesizer, didFinish: utterance)
   }
 
   /// 停止播放并清空正在播放的附件身份。
   func stopPlayback() {
     player?.stop()
     player = nil
-    playingURL = nil
+    playingItem = nil
+    utterance = nil
+    readingID = nil
+    readingText = nil
+    speech.stopSpeaking(at: .immediate)
   }
 
   /// 结束录音与播放，释放页面持有的音频资源。
@@ -2785,9 +2921,9 @@ private final class NativeAgentAudioController: NSObject, ObservableObject, AVAu
 
   /// 音频播放结束后在主线程更新界面状态。
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    let identity = ObjectIdentifier(player)
     Task { @MainActor in
-      self.playingURL = nil
-      self.player = nil
+      if let current = self.player, ObjectIdentifier(current) == identity { self.stopPlayback() }
     }
   }
 }

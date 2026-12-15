@@ -9246,22 +9246,41 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     suspend fun fetchAgentAttachmentBytes(
         attachment: AgentAttachmentDto,
         snapshot: AgentConversationSessionSnapshot? = agentConversationSession.value,
+        declaredSize: Long? = attachment.size,
     ): ByteArray? {
         val pinned = snapshot ?: throw CancellationException("Agent 认证资格已撤销")
         val (auth, onAuthFailure, cookieRequest) = captureAgentConversationAuth(pinned)
         val rawUrl = attachment.downloadUrl.ifBlank { attachment.url.ifBlank { attachment.ref } }
         val url = resolveAgentAttachmentUrl(rawUrl, auth)
-        if (url.isBlank() || !isAgentAttachmentSizeAllowed(attachment.size)) return null
+        if (url.isBlank() || (declaredSize != null && !isAgentAttachmentSizeAllowed(declaredSize))) return null
         val sameOrigin = RustCoreBridge.containsUrl(auth.serverUrl, url)
-        val downloadAuthFailure: () -> Unit = if (sameOrigin) onAuthFailure else ({})
-        val bytes = transport.downloadBytesBounded(
-            url, if (sameOrigin) auth.token else null, AGENT_ATTACHMENT_MAX_BYTES,
-            authFailureHandlerOverride = downloadAuthFailure,
-            includeInstanceCredentials = sameOrigin, cookieRequest = cookieRequest,
+        val resource = sameOrigin && url.startsWith(auth.serverUrl.trimEnd('/') + "/api/v1/message/agent/file/")
+        var resourceRejected = false
+        val downloadAuthFailure: () -> Unit = when {
+            resource -> ({ resourceRejected = true })
+            sameOrigin -> onAuthFailure
+            else -> ({})
+        }
+        val bearer = auth.token.takeIf { sameOrigin && !resource }
+        val downloadScope = if (resource) cookieRequest.withoutBearer() else cookieRequest
+        var bytes = transport.downloadBytesBounded(
+            url, bearer, AGENT_ATTACHMENT_MAX_BYTES, authFailureHandlerOverride = downloadAuthFailure,
+            includeInstanceCredentials = sameOrigin, cookieRequest = downloadScope,
         )
+        // 附件路由验证独立的资源 Cookie，拒绝时先续签一次，避免将其误报为主会话失效。
+        if (resourceRejected && isAgentConversationSessionCurrent(pinned)) {
+            val refresh = authedRequest(listOf("media", "source"), expectedSession = auth, cancellable = true).getOrNull()
+            if (refresh?.status in 200..299 && isAgentConversationSessionCurrent(pinned)) {
+                bytes = transport.downloadBytesBounded(
+                    url, null, AGENT_ATTACHMENT_MAX_BYTES, authFailureHandlerOverride = {},
+                    cookieRequest = downloadScope,
+                )
+            }
+        }
         currentCoroutineContext().ensureActive()
         if (!isAgentConversationSessionCurrent(pinned)) throw CancellationException("Agent 认证资格已撤销")
-        if (bytes == null || bytes.size.toLong() != attachment.size) return null
+        // 老会话可缺少大小，但真实响应仍受流式上限和摘要约束。
+        if (bytes == null || bytes.isEmpty() || (declaredSize != null && bytes.size.toLong() != declaredSize)) return null
         val expectedSha256 = attachment.sha256.trim()
         if (expectedSha256.isNotEmpty() && !expectedSha256.equals(sha256Hex(bytes), ignoreCase = true)) return null
         return bytes

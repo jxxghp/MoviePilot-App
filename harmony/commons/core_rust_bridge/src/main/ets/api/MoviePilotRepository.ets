@@ -6,6 +6,7 @@ import { userChannels, userCategories, userFeatures } from './UserFormOptions';
 import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
 import { NativePasskeyProtocol, NativePasskeyInfo, NativePasskeyAvailability } from './NativePasskeyProtocol';
 import { image } from '@kit.ImageKit';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util, JSON as StorageJSON } from '@kit.ArkTS';
 import { PlaybackRouteCandidate, RustCoreBridge } from '../bridge/RustCoreBridge';
 import { NativeRcpTransport, NativeHttpResponse, SseEventChunk, NativeSsePostRequest, ByteRangeFetchResult } from '../network/NativeRcpTransport';
@@ -19,7 +20,7 @@ import { SiteEditor, SiteDraft } from './SiteEditor';
 import { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload } from './DownloadTaskSettings';
 import { HarmonyPermissionState, parseHarmonyPermissions, harmonyPermissionAllows } from './HarmonyPermissions';
 import { AgentConversationCodec, AgentConversationHistory } from './AgentConversationModel';
-import { AgentHistoryProtocol } from './AgentHistoryProtocol';
+import { AgentHistoryProtocol, AgentHistoryRejected } from './AgentHistoryProtocol';
 import { AgentConversationCallbacks } from './AgentConversationCallbacks';
 import { AgentConversationController } from './AgentConversationController';
 
@@ -10246,6 +10247,7 @@ export class MoviePilotRepository {
     const payload: Record<string, string> = { 'session_id': id };
     const response = prepare ? await this.postJson(['message', 'agent', 'sessions', 'prepare'], JSON.stringify(payload), false, headers) :
       await this.getMultiQuery(['message', 'agent', 'sessions', id], ids.map((key: string): string[] => ['client_turn_id', key]), false, headers);
+    AgentHistoryRejected.check(response.status);
     this.verifyAgentHistory(response);
     const envelope = this.agentResponseEnvelope(response);
     if (envelope['success'] !== true) throw new Error('无法读取会话记录');
@@ -10255,6 +10257,7 @@ export class MoviePilotRepository {
   /** 严格读取正式详情信封及完整规范历史，失败不能伪装成合法空消息。 */
   async fetchAgentSessionDetail(sessionId: string): Promise<AgentConversationHistory> {
     const resp = await this.get(['message', 'agent', 'sessions', sessionId]);
+    AgentHistoryRejected.check(resp.status);
     const envelope = this.agentResponseEnvelope(resp);
     if (envelope['success'] !== true) {
       throw new Error((envelope['message'] as string) || '读取会话记录失败');
@@ -10318,13 +10321,36 @@ export class MoviePilotRepository {
   }
 
   /** 使用当前会话凭据完整取回 AI 附件；超过合同上限或短读均返回空值。 */
-  async fetchAgentAttachmentBytes(attachment: MpAgentAttachment): Promise<ArrayBuffer | null> {
-    const raw = attachment.downloadUrl || attachment.url || attachment.ref;
-    const url = this.resolveAgentAttachmentUrl(raw);
-    if (!url || attachment.sizeBytes <= 0 || attachment.sizeBytes > AGENT_ATTACHMENT_MAX_BYTES) { return null; }
-    const data = await this.transport.fetchBytesBounded(url, this.token, AGENT_ATTACHMENT_MAX_BYTES, 60000);
-    if (!data || data.byteLength !== attachment.sizeBytes) { return null; }
-    return data;
+  async fetchAgentAttachmentBytes(attachment: MpAgentAttachment, declaredSize: number | null = attachment.sizeBytes):
+    Promise<ArrayBuffer | null> {
+    const scope = this.agentConversationScopeID();
+    const raw = (attachment.downloadUrl || attachment.url || attachment.ref).trim();
+    const route = '/api/v1/message/agent/file/';
+    const candidate = raw.startsWith('api/v1/') ? this.baseUrl + '/' + raw : this.resolveAgentAttachmentUrl(raw);
+    const filePrefix = this.baseUrl + route;
+    const fileID = candidate.startsWith(filePrefix) ? candidate.slice(filePrefix.length) : '';
+    if (!/^[a-zA-Z0-9_-]+$/.test(fileID) || !this.transport.isSameOriginUrl(candidate) ||
+      (declaredSize !== null && (declaredSize <= 0 || declaredSize > AGENT_ATTACHMENT_MAX_BYTES))) { return null; }
+    // 资源接口只消费 Cookie。刷新过期的资源 Cookie 时由普通 API 负责处理主会话状态。
+    let data = await this.transport.fetchBytesBounded(candidate, '', AGENT_ATTACHMENT_MAX_BYTES, 60000);
+    if (!data && scope === this.agentConversationScopeID()) {
+      const refreshed = await this.get(['media', 'source']);
+      if (scope !== this.agentConversationScopeID() || refreshed.status !== 200) { return null; }
+      data = await this.transport.fetchBytesBounded(candidate, '', AGENT_ATTACHMENT_MAX_BYTES, 60000);
+    }
+    if (!data || data.byteLength === 0 || data.byteLength > AGENT_ATTACHMENT_MAX_BYTES ||
+      (declaredSize !== null && data.byteLength !== declaredSize)) { return null; }
+    const expected = attachment.sha256.trim().toLowerCase();
+    if (expected.length > 0) {
+      try {
+        const digest = cryptoFramework.createMd('SHA256');
+        await digest.update({ data: new Uint8Array(data) });
+        const result = await digest.digest();
+        const actual = Array.from(result.data).map((b: number) => b.toString(16).padStart(2, '0')).join('');
+        if (actual !== expected) { return null; }
+      } catch { return null; }
+    }
+    return scope === this.agentConversationScopeID() ? data : null;
   }
 
   /** 返回完整且严格预检的选择信封，业务失败由规范回调事务展示且不触发续流。 */

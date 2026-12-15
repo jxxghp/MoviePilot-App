@@ -7,7 +7,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
-import android.speech.tts.TextToSpeech
+import androidx.compose.material3.AlertDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -139,7 +139,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 import java.io.ByteArrayOutputStream
-import java.util.Locale
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.withLink
 import java.util.UUID
 
 private const val AGENT_ATTACHMENT_READ_BUFFER_BYTES = 64 * 1024
@@ -227,6 +228,11 @@ private data class AgentPageOperation(
         page.isActive && repository.isAgentConversationSessionCurrent(snapshot) && controller.isCurrentScope()
 }
 
+/** 系统保存窗口返回前只在当前页面持有已验证的内容。 */
+private data class AgentExportRequest(
+    val operation: AgentPageOperation, val source: AgentReplySource, val bytes: ByteArray,
+)
+
 /** 原生 Agent 页只读取规范 Controller；页面草稿与上传附件不充当第二份会话状态。 */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -280,7 +286,11 @@ fun AgentChatScreen(
     var dismissedNotice by remember(controller, conversationEpoch) { mutableStateOf<String?>(null) }
     var showHistorySheet by remember(controller) { mutableStateOf(false) }
     var showAttachSheet by remember(controller) { mutableStateOf(false) }
-    var previewImageUrl by remember(controller, conversationEpoch) { mutableStateOf<String?>(null) }
+    val media = remember(controller) { AgentReplyMedia(context) }
+    var preview by remember(controller, conversationEpoch) { mutableStateOf<Pair<AgentReplySource, ByteArray>?>(null) }
+    var exportRequest by remember { mutableStateOf<AgentExportRequest?>(null) }
+    var deleteTarget by remember(controller, conversationEpoch) { mutableStateOf<AgentSessionSummaryDto?>(null) }
+    var deleting by remember(controller) { mutableStateOf(false) }
     val pendingUploads = remember(controller, conversationEpoch) { mutableStateListOf<AgentAttachmentDto>() }
     var uploadCount by remember(controller, conversationEpoch) { mutableIntStateOf(0) }
     val isUploading = uploadCount > 0
@@ -306,7 +316,8 @@ fun AgentChatScreen(
         isRecording = false
         pendingUploads.clear()
         uploadCount = 0
-        previewImageUrl = null
+        media.stop()
+        preview = null
     }
     /** 先清理旧归属再开启新动作，避免异步重组的旧清理误取消新上传。 */
     fun synchronizeVisibleOperations() = operationCleanup.synchronize(controller.state.value, ::clearVisibleOperations)
@@ -332,19 +343,13 @@ fun AgentChatScreen(
     DisposableEffect(activityReturnGate) {
         onDispose {
             activityReturnGate.dispose()
+            exportRequest = null
             clearVisibleOperations()
             pickerOperation = null
             permissionOperation = null
         }
     }
 
-    val tts = remember(controller) {
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) engine?.language = Locale.SIMPLIFIED_CHINESE
-        }
-        engine
-    }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(controller, lifecycleOwner) {
         var ownerToken: Long? = null
@@ -359,7 +364,6 @@ fun AgentChatScreen(
                 ownerToken?.let(controller::detachPresentation)
                 ownerToken = null
                 synchronizeVisibleOperations()
-                tts.stop()
             }
         }
         val observer = androidx.lifecycle.LifecycleEventObserver { _, _ -> syncVisibility() }
@@ -368,8 +372,7 @@ fun AgentChatScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             ownerToken?.let(controller::detachPresentation)
-            tts.stop()
-            tts.shutdown()
+            media.stop()
         }
     }
     LaunchedEffect(controller, activeSessionId, presentation.presentationEpoch, presentation.conversationEpoch) {
@@ -382,6 +385,8 @@ fun AgentChatScreen(
         }
     }
     LaunchedEffect(controller, revision) {
+        if (media.active?.matches(messages) == false) media.stop()
+        if (preview?.first?.matches(messages) == false) preview = null
         if (messages.isNotEmpty()) runCatching { listState.animateScrollToItem(messages.lastIndex) }
     }
 
@@ -499,6 +504,7 @@ fun AgentChatScreen(
     /** 录音与发起页面绑定，失败也释放 recorder 和本次独占临时文件。 */
     fun beginRecording(operation: AgentPageOperation) {
         if (!operation.isCurrent(repository) || isRecording) return
+        media.stop()
         val file = File(context.cacheDir, "agent_voice_${UUID.randomUUID()}.m4a")
         var recorder: MediaRecorder? = null
         runCatching {
@@ -591,17 +597,69 @@ fun AgentChatScreen(
             input = ""; pendingUploads.clear(); feedbackBanner = null
         }
     }
-    /** 附件下载复用已有验证器，完成反馈仍属于发起会话，不从保护区取得输入。 */
-    fun downloadAttachment(attachment: AgentAttachmentDto) {
+    /** 保存面板经过后台后只认原页面、原会话及原附件，不复用后续点击的字节。 */
+    val saveDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val pending = exportRequest
+        exportRequest = null
+        if (uri != null && pending != null) resumeActivityResult(pending.operation) { resumed ->
+            if (pending.source.matches(controller.messages)) scope.launch {
+                try {
+                    withContext(Dispatchers.IO) {
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(pending.bytes) }
+                    }
+                    if (resumed.isCurrent(repository)) feedbackBanner = false to "附件已保存"
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) {
+                    if (resumed.isCurrent(repository)) feedbackBanner = true to "附件保存失败，请重试。"
+                }
+            }
+        }
+    }
+
+    /** 只对仍在同一行的普通回复发起朗读，录音与播音互斥。 */
+    fun readReply(source: AgentReplySource) {
         val operation = captureOperation()
-        if (!operation.isCurrent(repository)) return
+        val current = { operation.isCurrent(repository) && source.matches(controller.messages) && !isRecording }
+        if (current()) media.speak(source, current) {
+            if (current()) feedbackBanner = true to "朗读失败，请检查系统语音服务。"
+        }
+    }
+
+    /** 所有附件先经过同一有界下载及摘要校验，完成后才可交付给系统或播放器。 */
+    fun downloadAttachment(source: AgentReplySource) {
+        val attachment = source.attachment ?: return
+        val operation = captureOperation()
+        val current = { operation.isCurrent(repository) && source.matches(controller.messages) }
+        if (!current()) return
+        val id = if (attachment.kind == "audio") {
+            if (isRecording) return
+            media.begin(source) ?: return
+        } else null
+        val failed = {
+            if (current()) feedbackBanner = true to "附件读取或播放失败，请重试。"
+        }
         scope.launch {
             try {
-                val bytes = repository.fetchAgentAttachmentBytes(attachment, snapshot = operation.snapshot)
-                if (operation.isCurrent(repository)) feedbackBanner = if (bytes != null) false to "附件已完整取回" else true to "附件取回失败或已损坏"
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) {
-                if (operation.isCurrent(repository)) feedbackBanner = true to "附件取回失败，请稍后重试。"
+                val bytes = requireNotNull(repository.fetchAgentAttachmentBytes(
+                    downloadAgentAttachment(attachment), operation.snapshot, attachment.size))
+                if (!current()) {
+                    if (id != null) media.finish(id)
+                    return@launch
+                }
+                when {
+                    id != null -> media.play(id, bytes, current, failed)
+                    attachment.kind == "image" -> preview = source to bytes
+                    exportRequest == null -> {
+                        exportRequest = AgentExportRequest(operation, source, bytes)
+                        try { saveDocument.launch(agentExportName(attachment.name)) }
+                        catch (e: Exception) { exportRequest = null; throw e }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                if (id != null) media.finish(id)
+                throw cancelled
+            } catch (_: Exception) {
+                if (id != null) media.finish(id, failed) else failed()
             }
         }.also { job -> operationJobs.add(job); job.invokeOnCompletion { operationJobs.remove(job) } }
     }
@@ -632,11 +690,14 @@ fun AgentChatScreen(
                 Text("后台状态待确认", color = colors.textSecondary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = margin, vertical = 4.dp))
             }
-            if ((presentation.unconfirmedStart != null || presentation.pendingReceipts) && !presentation.loading && !presentation.busy) {
+            val hasUnconfirmed = presentation.unconfirmedStart != null || presentation.pendingReceipts
+            if ((hasUnconfirmed || presentation.historyRetryAvailable) && !presentation.loading && !presentation.busy) {
                 FlowRow(modifier = Modifier.fillMaxWidth().padding(horizontal = margin),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { controller.openSession(activeSessionId) }) { Text("重新读取") }
-                    TextButton(onClick = { controller.showServerHistory() }) { Text("放弃未确认内容，仅看服务器记录") }
+                    if (hasUnconfirmed) {
+                        TextButton(onClick = { controller.showServerHistory() }) { Text("放弃未确认内容，仅看服务器记录") }
+                    }
                 }
             }
             if ((isInitialLoading || presentation.loading || presentation.busy) && messages.isEmpty()) {
@@ -653,12 +714,20 @@ fun AgentChatScreen(
                             Text("以下消息尚未确认保存", color = colors.textSecondary, fontSize = 12.sp)
                         }
                         AgentConversationMessageRow(message, revision,
-                            presentation.pendingChoiceIds, repository,
+                            presentation.pendingChoiceIds, media.active,
+                            loadThumbnail = { attachment ->
+                                val operation = captureOperation()
+                                if (!operation.isCurrent(repository)) null else repository.fetchAgentAttachmentBytes(
+                                    downloadAgentAttachment(attachment), operation.snapshot, attachment.size
+                                )?.takeIf { operation.isCurrent(repository) }
+                            },
                             recovery = { controller.choiceRecovery(it.id, message.uiId) },
                             onRecover = { controller.recoverChoice(it.id, message.uiId) },
-                            onImageClick = { if (captureOperation().isCurrent(repository)) previewImageUrl = it },
+                            onImageClick = { source, data ->
+                                if (captureOperation().isCurrent(repository) && source.matches(controller.messages)) preview = source to data
+                            },
                             onDownload = ::downloadAttachment,
-                            onSpeak = { if (captureOperation().isCurrent(repository)) tts.speak(message.content, TextToSpeech.QUEUE_FLUSH, null, message.uiId) },
+                            onSpeak = ::readReply,
                             onChoose = { choice, button -> controller.choose(choice.id, message.uiId, button.callbackData) })
                     }
                     items(controller.protectedDeliveries, key = { "protected-${it.id}" }) { delivery ->
@@ -857,6 +926,41 @@ fun AgentChatScreen(
     }
 
             // 历史会话管理弹层（真实读取 / 切换 / 新建 / 删除）
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除会话") },
+            text = { Text("确认删除会话「${target.title}」吗？") },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+            confirmButton = {
+                TextButton(enabled = !deleting, onClick = {
+                    deleteTarget = null
+                    val operation = captureOperation()
+                    if (!operation.isCurrent(repository) || deleting || target !in sessions) return@TextButton
+                    deleting = true
+                    scope.launch {
+                        try {
+                            check(repository.deleteAgentSession(target.sessionId, snapshot = operation.snapshot))
+                            if (operation.isPageCurrent(repository)) {
+                                sessionRead++
+                                isLoadingSessions = false
+                                sessions = sessions.filterNot { it.sessionId == target.sessionId }
+                                sessionsError = null
+                                controller.forgetDeletedSession(target.sessionId)
+                                if (operation.isCurrent(repository) && controller.sessionId == target.sessionId) startNewSession()
+                            }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) {
+                            if (operation.isPageCurrent(repository)) {
+                                sessionsError = "删除会话失败，请重试。"
+                                feedbackBanner = true to "删除会话失败，请重试。"
+                            }
+                        } finally { deleting = false }
+                    }
+                }) { Text("确认删除", color = colors.danger) }
+            },
+        )
+    }
     if (showHistorySheet) {
         NativeGlassSheet(onDismissRequest = { showHistorySheet = false }) {
             Column(
@@ -942,24 +1046,8 @@ fun AgentChatScreen(
                                         }
                                     }
                                     IconButton(
-                                        onClick = {
-                                            scope.launch {
-                                                val operation = captureOperation()
-                                                try {
-                                                    val ok = repository.deleteAgentSession(sess.sessionId, snapshot = operation.snapshot)
-                                                    if (operation.isCurrent(repository)) {
-                                                        if (ok) {
-                                                            sessions = sessions.filterNot { it.sessionId == sess.sessionId }
-                                                            controller.forgetDeletedSession(sess.sessionId)
-                                                            if (controller.sessionId == sess.sessionId) startNewSession()
-                                                        } else feedbackBanner = true to "删除会话失败，请重试。"
-                                                    }
-                                                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                                                catch (_: Exception) {
-                                                    if (operation.isCurrent(repository)) feedbackBanner = true to "删除会话失败，请重试。"
-                                                }
-                                            }
-                                        },
+                                        enabled = !deleting,
+                                        onClick = { deleteTarget = sess },
                                         modifier = Modifier.size(34.dp),
                                     ) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "删除会话", tint = colors.danger, modifier = Modifier.size(18.dp))
@@ -1061,20 +1149,20 @@ fun AgentChatScreen(
     }
 
     // 图片放大预览弹窗（高度自适应当前视口 82%，防止短屏横屏溢出裁切）
-    previewImageUrl?.let { imgUrl ->
+    preview?.let { (_, bytes) ->
         val maxPreviewHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).coerceIn(180f, 520f).dp
-        Dialog(onDismissRequest = { previewImageUrl = null }) {
+        Dialog(onDismissRequest = { preview = null }) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(20.dp))
                     .background(Color.Black)
-                    .clickable { previewImageUrl = null }
+                    .clickable { preview = null }
                     .padding(10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 AsyncImage(
-                    model = imgUrl,
+                    model = bytes,
                     contentDescription = "图片预览",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = maxPreviewHeight),
@@ -1110,21 +1198,22 @@ private fun AgentConversationMessageRow(
     message: AgentConversationMessage,
     revision: Long,
     pendingChoiceIds: Set<String>,
-    repository: MoviePilotRepository,
+    active: AgentReplySource?,
+    loadThumbnail: suspend (AgentConversationAttachment) -> ByteArray?,
     recovery: (AgentConversationChoice) -> AgentChoiceRecovery?,
     onRecover: (AgentConversationChoice) -> Unit,
-    onImageClick: (String) -> Unit,
-    onDownload: (AgentAttachmentDto) -> Unit,
-    onSpeak: () -> Unit,
+    onImageClick: (AgentReplySource, ByteArray) -> Unit,
+    onDownload: (AgentReplySource) -> Unit,
+    onSpeak: (AgentReplySource) -> Unit,
     onChoose: (AgentConversationChoice, AgentConversationChoiceButton) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
     val content = remember(message, revision) { message.content }
-    val attachments = message.attachments.map { downloadAgentAttachment(it, repository::resolveImageUrl) }
+    val attachments = message.attachments
     if (message.role == "user") {
         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (attachments.isNotEmpty()) AgentAttachmentsRow(attachments, onImageClick, onDownload)
+            if (attachments.isNotEmpty()) AgentAttachmentsRow(attachments, message.uiId, active, loadThumbnail, onDownload, onImageClick)
             if (content.isNotEmpty()) {
                 Box(modifier = Modifier.widthIn(max = if (AdaptiveDeviceLayout.isWideCanvas()) 520.dp else 310.dp)
                     .clip(RoundedCornerShape(20.dp)).background(colors.accent).padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -1154,14 +1243,17 @@ private fun AgentConversationMessageRow(
                             ?.let { AgentToolGroupCard(listOf(it), revision) }
                     }
                 }
-                if (content.isNotEmpty()) {
+                message.spokenReply()?.let { text ->
+                    val source = AgentReplySource(message.uiId, text = text)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        IconButton(onClick = onSpeak, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = "朗读回复", tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { onSpeak(source) }, modifier = Modifier.size(32.dp)) {
+                            Icon(if (active == source) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (active == source) "停止朗读" else "朗读回复",
+                                tint = colors.textMuted, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
-                if (attachments.isNotEmpty()) AgentAttachmentsRow(attachments, onImageClick, onDownload)
+                if (attachments.isNotEmpty()) AgentAttachmentsRow(attachments, message.uiId, active, loadThumbnail, onDownload, onImageClick)
                 message.choices.forEach { card ->
                     AgentConversationChoiceCard(card, revision, card.id in pendingChoiceIds,
                         recovery(card), { onRecover(card) }) { onChoose(card, it) }
@@ -1307,43 +1399,55 @@ private fun AgentToolGroupCard(tools: List<AgentConversationTool>, revision: Lon
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentAttachmentsRow(
-    attachments: List<AgentAttachmentDto>,
-    onImageClick: (String) -> Unit,
-    onDownload: (AgentAttachmentDto) -> Unit,
+    attachments: List<AgentConversationAttachment>,
+    messageID: String,
+    active: AgentReplySource?,
+    loadThumbnail: suspend (AgentConversationAttachment) -> ByteArray?,
+    onDownload: (AgentReplySource) -> Unit,
+    onImageClick: (AgentReplySource, ByteArray) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        attachments.forEach { att ->
-            if (att.kind == "image" && att.url.isNotBlank()) {
-                AsyncImage(
-                    model = att.url,
-                    contentDescription = att.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(104.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(0.7.dp, colors.divider, RoundedCornerShape(14.dp))
-                        .clickable { onImageClick(att.url) },
-                )
+        attachments.forEach { original ->
+            val item = original.copy()
+            val source = AgentReplySource(messageID, item)
+            val playing = active == source
+            if (item.kind == "image") {
+                var thumbnail by remember(source) { mutableStateOf<ByteArray?>(null) }
+                var failed by remember(source) { mutableStateOf(false) }
+                LaunchedEffect(source) {
+                    try { thumbnail = loadThumbnail(item) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { thumbnail = null }
+                    failed = thumbnail == null
+                }
+                Box(Modifier.size(104.dp).clip(RoundedCornerShape(14.dp))
+                    .border(0.7.dp, colors.divider, RoundedCornerShape(14.dp))
+                    .clickable { thumbnail?.let { onImageClick(source, it) } ?: onDownload(source) },
+                    contentAlignment = Alignment.Center) {
+                    if (thumbnail != null) AsyncImage(
+                        model = thumbnail, contentDescription = item.name ?: "图片", contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(), onError = { thumbnail = null; failed = true })
+                    else if (failed) Text("点击重试", color = colors.textSecondary, fontSize = 12.sp)
+                    else CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
             } else {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surfaceContainerHigh)
-                        .clickable {
-                            onDownload(att)
-                        }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(colors.surfaceContainerHigh)
+                        .clickable { onDownload(source) }.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        if (att.kind == "audio") Icons.Rounded.GraphicEq else Icons.AutoMirrored.Rounded.InsertDriveFile,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(att.name.ifBlank { if (att.kind == "audio") "语音消息" else "文件附件" }, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Icon(when {
+                        playing -> Icons.Rounded.Stop
+                        item.kind == "audio" -> Icons.Rounded.GraphicEq
+                        else -> Icons.AutoMirrored.Rounded.InsertDriveFile
+                    }, contentDescription = when {
+                        playing -> "停止播放"
+                        item.kind == "audio" -> "播放语音"
+                        else -> "保存文件"
+                    }, tint = colors.accent, modifier = Modifier.size(16.dp))
+                    Text(item.name?.takeIf { it.isNotBlank() } ?: if (item.kind == "audio") "语音消息" else "文件附件",
+                        color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -1558,8 +1662,8 @@ private fun ExpressiveMarkdownContent(markdown: String) {
     }
 }
 
-/** 将普通消息的行内标记转为展示样式，链接仅显示标签且不会隐式执行 URL。 */
-private fun buildInlineMarkdown(text: String, accentColor: Color, codeBg: Color): AnnotatedString = buildAnnotatedString {
+/** 普通正文中仅给完整的 HTTP 与 HTTPS 链接添加点击动作。 */
+internal fun buildInlineMarkdown(text: String, accentColor: Color, codeBg: Color): AnnotatedString = buildAnnotatedString {
     val pattern = Regex("(\\*\\*[^*]+\\*\\*|~~[^~]+~~|`[^`]+`|\\[[^\\]]+\\]\\([^)]+\\)|\\*[^*]+\\*)")
     var last = 0
     for (match in pattern.findAll(text)) {
@@ -1579,9 +1683,13 @@ private fun buildInlineMarkdown(text: String, accentColor: Color, codeBg: Color)
             }
             token.startsWith("[") && token.contains("](") -> {
                 val label = token.substringAfter("[").substringBefore("](")
-                withStyle(SpanStyle(color = accentColor, textDecoration = TextDecoration.Underline, fontWeight = FontWeight.Medium)) {
-                    append(label)
-                }
+                val target = token.substringAfter("](").dropLast(1)
+                val uri = runCatching { java.net.URI(target) }.getOrNull()
+                if (uri?.scheme?.lowercase() in setOf("http", "https") && !uri?.host.isNullOrEmpty() && uri?.userInfo == null) {
+                    withLink(LinkAnnotation.Url(target)) {
+                        withStyle(SpanStyle(color = accentColor, textDecoration = TextDecoration.Underline)) { append(label) }
+                    }
+                } else append(label)
             }
             token.startsWith("*") && token.endsWith("*") -> {
                 withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(token.removeSurrounding("*")) }
