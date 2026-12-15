@@ -274,6 +274,10 @@ fun AgentChatScreen(
     var commands by remember(controller) { mutableStateOf<List<AgentCommandDto>>(emptyList()) }
     var isInitialLoading by remember(controller) { mutableStateOf(true) }
     var isLoadingSessions by remember(controller) { mutableStateOf(false) }
+    var hasOlderSessions by remember(controller) { mutableStateOf(false) }
+    var nextSessionPage by remember(controller) { mutableIntStateOf(2) }
+    var failedSessionPage by remember(controller) { mutableStateOf<Int?>(null) }
+    val sessionPageSize = 30
     var sessionRead by remember(controller) { mutableStateOf(0L) }
     var commandRead by remember(controller) { mutableStateOf(0L) }
     var sessionsError by remember(controller) { mutableStateOf<String?>(null) }
@@ -390,22 +394,30 @@ fun AgentChatScreen(
         if (messages.isNotEmpty()) runCatching { listState.animateScrollToItem(messages.lastIndex) }
     }
 
-    /** 历史目录响应只回到原展示；后发读取不会被较早目录结果覆盖。 */
-    suspend fun refreshSessions() {
+    /** 刷新或续读原认证会话的历史目录，保留失败页和已显示的行。 */
+    suspend fun refreshSessions(older: Boolean = false) {
+        if (older && (!hasOlderSessions || isLoadingSessions || failedSessionPage == 1)) return
         val operation = captureOperation()
+        val page = if (older) nextSessionPage else 1
         val read = ++sessionRead
         isLoadingSessions = true
+        sessionsError = null
+        failedSessionPage = null
         try {
-            val result = repository.fetchAgentSessions(snapshot = snapshot)
+            val result = repository.fetchAgentSessions(page = page, count = sessionPageSize, snapshot = snapshot)
             if (operation.isPageCurrent(repository) && read == sessionRead) {
-                sessions = result
-                sessionsError = null
+                val existing = if (older) sessions else emptyList()
+                val known = existing.mapTo(mutableSetOf()) { it.sessionId }
+                sessions = existing + result.filter { known.add(it.sessionId) }
+                nextSessionPage = page + 1
+                hasOlderSessions = result.size >= sessionPageSize
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (_: Exception) {
             if (operation.isPageCurrent(repository) && read == sessionRead) {
+                failedSessionPage = page
                 sessionsError = "会话目录读取失败，请重试。"
-                feedbackBanner = true to sessionsError!!
+                if (!older) feedbackBanner = true to sessionsError!!
             }
         } finally {
             if (operation.isPageCurrent(repository) && read == sessionRead) isLoadingSessions = false
@@ -942,12 +954,15 @@ fun AgentChatScreen(
                         try {
                             check(repository.deleteAgentSession(target.sessionId, snapshot = operation.snapshot))
                             if (operation.isPageCurrent(repository)) {
+                                val needsRefresh = hasOlderSessions || isLoadingSessions
                                 sessionRead++
                                 isLoadingSessions = false
                                 sessions = sessions.filterNot { it.sessionId == target.sessionId }
                                 sessionsError = null
+                                failedSessionPage = null
                                 controller.forgetDeletedSession(target.sessionId)
                                 if (operation.isCurrent(repository) && controller.sessionId == target.sessionId) startNewSession()
+                                if (needsRefresh) refreshSessions()
                             }
                         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                         catch (_: Exception) {
@@ -973,7 +988,7 @@ fun AgentChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (isLoadingSessions && sessions.isEmpty()) "历史会话" else "历史会话 (${sessions.size})",
+                        text = "历史会话",
                         color = colors.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
@@ -988,9 +1003,11 @@ fun AgentChatScreen(
                         },
                     )
                 }
-                sessionsError?.let { error ->
+                sessionsError?.takeIf { failedSessionPage == null || failedSessionPage == 1 }?.let { error ->
                     Text(error, color = colors.danger, fontSize = 13.sp)
-                    TextButton(onClick = { scope.launch { refreshSessions() } }) { Text("重试") }
+                    if (failedSessionPage == 1) {
+                        TextButton(onClick = { scope.launch { refreshSessions() } }) { Text("重试") }
+                    }
                 }
                 val pendingOnly = presentation.pendingSessions.filterNot { id -> sessions.any { it.sessionId == id } }
                 if (isLoadingSessions && sessions.isEmpty() && pendingOnly.isEmpty()) {
@@ -1051,6 +1068,19 @@ fun AgentChatScreen(
                                         modifier = Modifier.size(34.dp),
                                     ) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "删除会话", tint = colors.danger, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                        if (hasOlderSessions && failedSessionPage != 1) {
+                            item {
+                                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                    if (isLoadingSessions) {
+                                        CircularProgressIndicator(Modifier.size(24.dp))
+                                    } else {
+                                        TextButton(onClick = { scope.launch { refreshSessions(older = true) } }) {
+                                            Text(if (failedSessionPage != null) "目录读取失败，重试" else "查看更早会话")
+                                        }
                                     }
                                 }
                             }

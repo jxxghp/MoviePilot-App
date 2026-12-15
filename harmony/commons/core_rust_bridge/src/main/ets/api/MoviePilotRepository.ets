@@ -10223,9 +10223,14 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 严格读取历史目录并保留合法可空元信息，失败时交由页面保留原列表。 */
-  async fetchAgentSessions(): Promise<MpAgentSessionSummary[]> {
-    const resp = await this.get(['message', 'agent', 'sessions']);
+  /** 严格读取指定页历史目录，保留合法可空元信息，并拒绝旧认证响应。 */
+  async fetchAgentSessions(page: number = 1, count: number = 30): Promise<MpAgentSessionSummary[]> {
+    const generation = this.nativePasskeySessionGeneration;
+    const query: Record<string, string> = {};
+    query['page'] = String(page);
+    query['count'] = String(count);
+    const resp = await this.get(['message', 'agent', 'sessions'], query);
+    if (generation !== this.nativePasskeySessionGeneration) { throw new Error('session_changed'); }
     const rows = this.agentDirectoryRows(resp, '会话目录');
     const out: MpAgentSessionSummary[] = [];
     const optionalTextFields: string[] = ['client_session_id', 'channel', 'source', 'user_id',

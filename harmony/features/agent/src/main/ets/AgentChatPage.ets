@@ -509,6 +509,10 @@ export struct HarmonyAgentChatPage {
   @State private prompt: string = '';
   @State private loadingMessages: boolean = true;
   @State private loadingSessions: boolean = true;
+  @State private hasOlderSessions: boolean = false;
+  @State private failedSessionPage: number = 0;
+  private nextSessionPage: number = 2;
+  private static readonly SESSION_PAGE_SIZE: number = 30;
   @State private loadingCommands: boolean = true;
   @State private sessionsError: string = '';
   @State private commandsError: string = '';
@@ -569,6 +573,8 @@ export struct HarmonyAgentChatPage {
     if (this.controller && this.controller !== controller) {
       this.resetPageOperations();
       this.sessions = [];
+      this.hasOlderSessions = false;
+      this.nextSessionPage = 2;
       this.commands = [];
       this.notice = '';
       this.activeSessionTitle = '新对话';
@@ -589,6 +595,7 @@ export struct HarmonyAgentChatPage {
     this.loadingSessions = false;
     this.loadingCommands = false;
     this.sessionsError = '';
+    this.failedSessionPage = 0;
     this.commandsError = '';
     this.uploading = false;
     this.controller?.detach();
@@ -668,21 +675,36 @@ export struct HarmonyAgentChatPage {
     await Promise.all([this.refreshSessions(), this.refreshCommands()]);
   }
 
-  /** 账号目录不随同一会话的服务端身份规范化失效，显式切换仍由页面代次撤销。 */
-  private async refreshSessions(): Promise<void> {
+  /** 刷新或续读同一认证的目录，失败保留旧列表和失败页，显式切换撤销旧请求。 */
+  private async refreshSessions(older: boolean = false): Promise<void> {
     const ticket = this.pageTicket();
     if (!ticket) { return; }
+    if (older && (!this.hasOlderSessions || this.loadingSessions || this.failedSessionPage === 1)) { return; }
+    const page = older ? this.nextSessionPage : 1;
     const sequence = ++this.listRequestSequence;
     this.loadingSessions = true;
+    this.sessionsError = '';
+    this.failedSessionPage = 0;
     try {
-      const sessions = await MoviePilotRepository.shared().fetchAgentSessions();
+      const sessions = await MoviePilotRepository.shared().fetchAgentSessions(page, HarmonyAgentChatPage.SESSION_PAGE_SIZE);
       if (this.isTicketCurrent(ticket, false) && sequence === this.listRequestSequence) {
-        this.sessions = sessions;
-        this.sessionsError = '';
+        const existing: MpAgentSessionSummary[] = older ? this.sessions : [];
+        const known = new Set<string>(existing.map((item: MpAgentSessionSummary): string => item.sessionId));
+        const combined = existing.slice();
+        for (const item of sessions) {
+          if (!known.has(item.sessionId)) {
+            known.add(item.sessionId);
+            combined.push(item);
+          }
+        }
+        this.sessions = combined;
+        this.nextSessionPage = page + 1;
+        this.hasOlderSessions = sessions.length >= HarmonyAgentChatPage.SESSION_PAGE_SIZE;
       }
     } catch {
       if (this.isTicketCurrent(ticket, false) && sequence === this.listRequestSequence) {
         this.sessionsError = '读取会话目录失败，请重试。';
+        this.failedSessionPage = page;
       }
     } finally {
       if (this.isTicketCurrent(ticket, false) && sequence === this.listRequestSequence) { this.loadingSessions = false; }
@@ -769,6 +791,7 @@ export struct HarmonyAgentChatPage {
     this.loadingSessions = false;
     this.loadingCommands = false;
     this.sessionsError = '';
+    this.failedSessionPage = 0;
     this.commandsError = '';
     this.cleanupRecorder();
     this.stopReplyAction();
@@ -1169,6 +1192,11 @@ export struct HarmonyAgentChatPage {
       const removed = await MoviePilotRepository.shared().deleteAgentSession(session.sessionId);
       if (!this.isTicketCurrent(ticket)) { return; }
       if (!removed) { this.notice = '删除会话失败'; return; }
+      const needsRefresh = this.hasOlderSessions || this.loadingSessions;
+      this.listRequestSequence++;
+      this.loadingSessions = false;
+      this.sessionsError = '';
+      this.failedSessionPage = 0;
       this.sessions = this.sessions.filter((item: MpAgentSessionSummary) => item.sessionId !== session.sessionId);
       if (ticket.controller.sessionID === session.sessionId) {
         this.resetPageOperations();
@@ -1176,6 +1204,7 @@ export struct HarmonyAgentChatPage {
         this.showHistorySheet = false;
       }
       ticket.controller.forgetDeletedSession(session.sessionId);
+      if (needsRefresh) { await this.refreshSessions(); }
     } catch {
       if (this.isTicketCurrent(ticket)) { this.notice = '删除会话失败'; }
     } finally { this.deletePending = false; }
@@ -1186,9 +1215,7 @@ export struct HarmonyAgentChatPage {
   historySheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: (this.sessions.length === 0 && (this.loadingSessions || this.sessionsError.length > 0))
-          ? '历史会话'
-          : `历史会话 (${this.sessions.length})`,
+        title: '历史会话',
         cancelText: '关闭',
         actionText: '+ 新对话',
         onCancel: () => { this.showHistorySheet = false; },
@@ -1201,7 +1228,7 @@ export struct HarmonyAgentChatPage {
               NativeAdaptivePill({ title: `未确认对话 ${index + 1}`, onTap: () => this.reopenPending(sessionID) })
             }
           }, (sessionID: string) => sessionID)
-          if (this.sessionsError.length > 0) {
+          if (this.failedSessionPage === 1) {
             Row({ space: 10 }) {
               Text(this.sessionsError).fontSize(13).fontColor('#E84855').layoutWeight(1)
               if (this.loadingSessions) {
@@ -1251,6 +1278,14 @@ export struct HarmonyAgentChatPage {
               }
               .width('100%')
             }, (s: MpAgentSessionSummary) => s.sessionId)
+          }
+          if (this.loadingSessions && this.sessions.length > 0) {
+            LoadingProgress().width(24).height(24).color(this.accentHex)
+          } else if (this.hasOlderSessions && this.failedSessionPage !== 1) {
+            NativeAdaptivePill({
+              title: this.failedSessionPage > 1 ? '目录读取失败，重试' : '查看更早会话',
+              onTap: () => this.refreshSessions(true)
+            })
           }
         }.padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)

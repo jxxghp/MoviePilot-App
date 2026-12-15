@@ -39,6 +39,8 @@ final class NativeAgentChatStore: ObservableObject {
   @Published var isSending = false
   @Published fileprivate var isLoadingInitialSession = true
   @Published fileprivate var isLoadingSessions = false
+  @Published fileprivate var hasOlderSessions = false
+  @Published fileprivate var failedSessionPage: Int?
   @Published fileprivate var feedback: NativeAgentFeedback?
   @Published fileprivate var processingStatus: String?
   @Published fileprivate var unconfirmedStart: String?
@@ -65,6 +67,9 @@ final class NativeAgentChatStore: ObservableObject {
   private var pendingStopKnownProcessing: [UUID: Bool] = [:]
   private var sessionAliases = AgentConversationSessionAliases()
   private var hasBootstrapped = false
+  private static let sessionPageSize = 30
+  private var nextSessionPage = 2
+  private var sessionListRevision = 0
   private var conversation: AgentConversationAdapter
   private var historyRequestID = UUID()
   private var conversationGeneration = UUID()
@@ -277,17 +282,39 @@ final class NativeAgentChatStore: ObservableObject {
     }
   }
 
-  /// 刷新会话目录，失败时保留现有列表。
-  func loadSessions() async {
+  /// 刷新会话目录或追加更早的一页。失败保留列表与页码，迟到请求不覆盖较新的结果。
+  func loadSessions(older: Bool = false) async {
+    if older && (!hasOlderSessions || isLoadingSessions || failedSessionPage == 1) { return }
+    let page = older ? nextSessionPage : 1
+    sessionListRevision += 1
+    let revision = sessionListRevision
     isLoadingSessions = true
-    defer { isLoadingSessions = false }
+    failedSessionPage = nil
+    defer {
+      if sessionListRevision == revision { isLoadingSessions = false }
+    }
     do {
       let endpoint = try APIEndpoint(
         path: ["message", "agent", "sessions"],
-        query: [URLQueryItem(name: "page", value: "1"), URLQueryItem(name: "count", value: "30")])
-      sessions = try await session.request(endpoint, as: [NativeAgentSessionSummary].self).value
-    } catch {
+        query: [
+          URLQueryItem(name: "page", value: String(page)),
+          URLQueryItem(name: "count", value: String(Self.sessionPageSize)),
+        ])
+      let received = try await session.request(endpoint, as: [NativeAgentSessionSummary].self).value
+      try Task.checkCancellation()
+      try session.checkActive()
+      guard sessionListRevision == revision else { return }
+      let current = older ? sessions : []
+      var known = Set(current.map(\.sessionID))
+      sessions = current + received.filter { known.insert($0.sessionID).inserted }
+      nextSessionPage = page + 1
+      hasOlderSessions = received.count >= Self.sessionPageSize
+    } catch is CancellationError {
       return
+    } catch {
+      if sessionListRevision == revision && (try? session.checkActive()) != nil {
+        failedSessionPage = page
+      }
     }
   }
 
@@ -618,12 +645,14 @@ final class NativeAgentChatStore: ObservableObject {
       let endpoint = try APIEndpoint(
         path: ["message", "agent", "sessions", item.sessionID], method: .delete)
       try await session.perform(endpoint)
+      try session.checkActive()
       sessions.removeAll { $0.sessionID == item.sessionID }
       forgetDeletedPendingSession(item.sessionID)
       if canonicalSession(activeSessionID) == canonicalSession(item.sessionID) {
         startNewSession(keepPending: false)
       }
       feedback = NativeAgentFeedback(isError: false, message: "已删除会话。")
+      if hasOlderSessions || isLoadingSessions { await loadSessions() }
     } catch {
       feedback = NativeAgentFeedback(isError: true, message: "删除会话失败。")
     }
@@ -1889,6 +1918,7 @@ struct NativeAgentChatPage: View {
 
   // MARK: - 历史会话弹层
 
+  /// 使用已有全局渐变弹窗呈现本地未确认对话和可继续翻页的服务端目录。
   private var sessionsSheet: some View {
     NavigationStack {
       ZStack {
@@ -1928,7 +1958,7 @@ struct NativeAgentChatPage: View {
             if isLoadingSessions && sessions.isEmpty && pendingOnly.isEmpty {
               NativeCardListSkeletonView(count: 4, style: .groupedIconList, showsIcon: false)
                 .transition(.opacity)
-            } else if sessions.isEmpty && pendingOnly.isEmpty {
+            } else if sessions.isEmpty && pendingOnly.isEmpty && store.failedSessionPage == nil {
               CinematicPanel {
                 VStack(spacing: 8) {
                   Image(systemName: "bubble.left.and.bubble.right")
@@ -1980,12 +2010,24 @@ struct NativeAgentChatPage: View {
                 }
               }
             }
+            if isLoadingSessions && !sessions.isEmpty {
+              ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+            } else if store.hasOlderSessions || store.failedSessionPage != nil {
+              Button(
+                store.failedSessionPage != nil ? "目录读取失败，重试" : "查看更早会话"
+              ) {
+                Task { await store.loadSessions(older: store.failedSessionPage != 1) }
+              }
+              .frame(maxWidth: .infinity, minHeight: 44)
+              .accessibilityIdentifier("native-agent-sessions-next-page")
+            }
           }
           .frame(maxWidth: 680)
           .padding(.horizontal, CinematicStyle.margin).padding(.vertical, 14)
           .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
+        .accessibilityIdentifier("native-agent-sessions-scroll")
       }
       .navigationTitle("历史会话")
       .navigationBarTitleDisplayMode(.inline)

@@ -3056,6 +3056,44 @@ final class NativeV2EntryTests: XCTestCase {
     try await verifyHistoryRecovery(newSession: false)
   }
 
+  /// 目录首批以外的老会话可打开，续页失败只重试原页，重复条目不停止分页。
+  func testNativeAgentDirectoryOpensOlderSession() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-directory-pages")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["已检索 TMDB 评分"].waitForExistence(timeout: 10))
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let content = app.scrollViews["native-agent-sessions-scroll"]
+    XCTAssertTrue(content.waitForExistence(timeout: 10))
+    let more = app.buttons["native-agent-sessions-next-page"]
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    for _ in 0..<10 where !more.isHittable { content.swipeUp() }
+    XCTAssertTrue(more.isHittable)
+    more.tap()
+    let retry = app.buttons.matching(identifier: "native-agent-sessions-next-page")
+      .matching(NSPredicate(format: "label == %@", "目录读取失败，重试")).firstMatch
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    retry.tap()
+    let older = app.buttons.matching(identifier: "native-agent-sessions-next-page")
+      .matching(NSPredicate(format: "label == %@", "查看更早会话")).firstMatch
+    XCTAssertTrue(older.waitForExistence(timeout: 10))
+    older.tap()
+    let target = app.buttons["native-agent-session-sess-61"]
+    XCTAssertTrue(target.waitForExistence(timeout: 10))
+    if !target.isHittable { content.swipeUp() }
+    XCTAssertFalse(more.exists)
+    capture("agent-older-session-list")
+    target.tap()
+    XCTAssertTrue(app.staticTexts["助手旧会话正文 61"].waitForExistence(timeout: 12))
+    XCTAssertFalse(content.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["agent-directory:page:2"], 2)
+    XCTAssertEqual(counts["a"]?["agent-directory:page:3"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/sessions/sess-61"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 切出慢任务后从历史列表重开，连续失败计数只在相邻故障间累积，最终回执解除忙碌。
   func testNativeAgentReopenedTaskRecoversAfterIntermittentFailures() async throws {
     continueAfterFailure = false
