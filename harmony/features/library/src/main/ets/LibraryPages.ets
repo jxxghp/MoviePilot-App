@@ -42,7 +42,8 @@ import {
   HarmonyFormSearchBar,
   mpPrimaryText,
   mpSecondaryText,
-  mpMutedText
+  mpMutedText,
+  harmonyText
 } from '@moviepilot/design_system';
 import {
   HarmonyPlaybackRequest,
@@ -281,6 +282,7 @@ export struct HarmonyLibraryPage {
 
   onBack: () => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
+  onOpenDeviceSmb: () => void = () => {};
   /** 回传当前入口所属的目录与父目录标识，供切换主 Tab 时恢复。 */
   onFileLocationChanged: (request: string, storage: string, path: string, directories: MpStorageFile[]) => void = () => {};
 
@@ -1312,6 +1314,9 @@ export struct HarmonyLibraryPage {
         .onClick(() => { this.selectStorageFromMenu(this.primaryStorageOption()); })
       MenuItem({ content: '本机媒体' })
         .onClick(() => { this.openLocalMediaPicker().catch(() => {}); })
+      MenuItem({ content: harmonyText(
+        AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? 'zh-CN', this.getUIContext(), '设备 SMB') })
+        .onClick(() => { this.onOpenDeviceSmb(); })
       ForEach(this.otherStorages(), (st: MpStorageConfig) => {
         MenuItem({
           content: this.activeStorage === storageReference(st) ? `✓ ${st.name}` : st.name

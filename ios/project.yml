@@ -39,6 +39,12 @@ targets:
         type: folder
         buildPhase: resources
       - path: NativeDesignSystem
+    preBuildScripts:
+      - name: Build Device SMB
+        script: bash "$SRCROOT/../tools/ios/build-device-smb.sh"
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(BUILT_PRODUCTS_DIR)/libmp_device_smb.a
     dependencies:
       - package: MoviePilotCore
       - package: MoviePilotCore
@@ -60,6 +66,9 @@ targets:
         INFOPLIST_FILE: MoviePilot/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: false
         CODE_SIGN_ENTITLEMENTS: MoviePilot/Resources/APNs.entitlements
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+        OTHER_LDFLAGS: ["$(inherited)", "$(BUILT_PRODUCTS_DIR)/libmp_device_smb.a"]
+        SWIFT_OBJC_BRIDGING_HEADER: MoviePilot/NativeV2/DeviceSmb.h
     scheme:
       gatherCoverageData: true
       testTargets:

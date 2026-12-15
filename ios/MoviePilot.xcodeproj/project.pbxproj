@@ -55,6 +55,7 @@
 		5B9056CCEFFB28FB154F87D5 /* NativeAnimatedImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 282A1D15F145BF0B4861BFB2 /* NativeAnimatedImage.swift */; };
 		5D3E6E5DA1BB440CBDF5E6FA /* NativeSubscribeEditorSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7566D9064F4C7139A064B5BD /* NativeSubscribeEditorSheet.swift */; };
 		6051CDC21EA5C85DA1DD6D3E /* NativeFileManagerPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */; };
+		E682254D813046C59A47E9E1 /* NativeDeviceSmbPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73D2CE81851B4C30A8150FE8 /* NativeDeviceSmbPage.swift */; };
 		60C934B3A627113848AA3617 /* ThirdPartyNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = 074E2F176D7B19065BD0557F /* ThirdPartyNotices.txt */; };
 		62A18E96D48B58BCD86BF56A /* AVPlayerPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 474B78994605A9AAE8AE2900 /* AVPlayerPlaybackEngine.swift */; };
 		64B9099EF7EB76476330E0EE /* DanmakuPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 894C43E166ED37461CBC2171 /* DanmakuPreferences.swift */; };
@@ -218,6 +219,7 @@
 		4365514BAF4C18C82A3BCB98 /* NativeSettingsHubPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsHubPage.swift; sourceTree = "<group>"; };
 		43A6F2A1F8489C21FBF44F14 /* PluginShellSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginShellSchemeHandler.swift; sourceTree = "<group>"; };
 		4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFileManagerPage.swift; sourceTree = "<group>"; };
+		73D2CE81851B4C30A8150FE8 /* NativeDeviceSmbPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDeviceSmbPage.swift; sourceTree = "<group>"; };
 		45EAB81992967CE5216573A7 /* PluginWebViewPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginWebViewPool.swift; sourceTree = "<group>"; };
 		45F7C55CF76C93C422A267E7 /* MoviePilotUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MoviePilotUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		474B78994605A9AAE8AE2900 /* AVPlayerPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AVPlayerPlaybackEngine.swift; sourceTree = "<group>"; };
@@ -429,6 +431,7 @@
 				EF6849CE05D1EC77AFA67129 /* NativeDownloadsPage.swift */,
 				77D6979872674A2654C34AE8 /* NativeExplorePage.swift */,
 				4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */,
+				73D2CE81851B4C30A8150FE8 /* NativeDeviceSmbPage.swift */,
 				E2CBAA3DC386BDCFF67D1137 /* NativeMediaDetailPage.swift */,
 				A8D947D97A101D7977471583 /* NativeMediaServerDetailPage.swift */,
 				3B862EABE429A361CC27AD33 /* NativeMediaServerLibraryPage.swift */,
@@ -645,6 +648,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = F8789B3CD6539F406D10081C /* Build configuration list for PBXNativeTarget "MoviePilot" */;
 			buildPhases = (
+				0E761C542A384AC8BE41E362 /* Build Device SMB */,
 				A024A51B23104B868F5A00EA /* Sources */,
 				065BDDECA607E3275AADE990 /* Resources */,
 				7F5BE2EA1DC8A22CBDB7824C /* Frameworks */,
@@ -809,6 +813,20 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXShellScriptBuildPhase section */
+		0E761C542A384AC8BE41E362 /* Build Device SMB */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = ();
+			name = "Build Device SMB";
+			outputPaths = ("$(BUILT_PRODUCTS_DIR)/libmp_device_smb.a");
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "bash \"$SRCROOT/../tools/ios/build-device-smb.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
 /* Begin PBXSourcesBuildPhase section */
 		50F552640E4558423E67956B /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -878,6 +896,7 @@
 				1B6DCC76020A6EE81DA87E69 /* NativeEntityIcons.swift in Sources */,
 				DB471BEA03F64E92F0182C28 /* NativeExplorePage.swift in Sources */,
 				6051CDC21EA5C85DA1DD6D3E /* NativeFileManagerPage.swift in Sources */,
+				E682254D813046C59A47E9E1 /* NativeDeviceSmbPage.swift in Sources */,
 				E6614181F752357720A889EB /* NativeMediaDetailPage.swift in Sources */,
 				823F9719D320A50E3E7ACBFF /* NativeMediaPlaybackLauncher.swift in Sources */,
 				D2F28E40B4CA7F797613B2BD /* NativeMediaSearchPage.swift in Sources */,
@@ -1111,6 +1130,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = MoviePilot/Resources/APNs.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MoviePilot/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1118,7 +1138,9 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.moviepilot.app;
+				OTHER_LDFLAGS = ("$(inherited)", "$(BUILT_PRODUCTS_DIR)/libmp_device_smb.a");
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = MoviePilot/NativeV2/DeviceSmb.h;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -1129,6 +1151,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = MoviePilot/Resources/APNs.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MoviePilot/Resources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1136,7 +1159,9 @@
 					"@executable_path/Frameworks",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.moviepilot.app;
+				OTHER_LDFLAGS = ("$(inherited)", "$(BUILT_PRODUCTS_DIR)/libmp_device_smb.a");
 				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = MoviePilot/NativeV2/DeviceSmb.h;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;

@@ -66,6 +66,7 @@ struct NativeFileManagerPage: View {
   @State private var isSelecting = false
   @State private var selectedIDs: Set<String> = []
   @State private var showsLocalMediaImporter = false
+  @State private var showsDeviceSmb = false
   @State private var batchTransferRequest: NativeFileBatchTransferRequest?
   @State private var batchDeleteItems: [NativeFileItem]?
   @State private var recognition: NativeFileRecognition?
@@ -240,6 +241,7 @@ struct NativeFileManagerPage: View {
     .sheet(item: $recognition) { result in
       NativeFileRecognitionSheet(result: result)
     }
+    .sheet(isPresented: $showsDeviceSmb) { NativeDeviceSmbPage() }
     .fileImporter(
       isPresented: $showsLocalMediaImporter,
       allowedContentTypes: [.movie, .video, .audio],
@@ -718,6 +720,11 @@ struct NativeFileManagerPage: View {
                   showsLocalMediaImporter = true
                 } label: {
                   Label("本机媒体", systemImage: "iphone")
+                }
+                Button {
+                  showsDeviceSmb = true
+                } label: {
+                  Label(L10n.text("设备 SMB"), systemImage: "externaldrive.connected.to.line.below")
                 }
                 let otherStorages = storages.filter { $0.value != localStorage?.value }
                 if !otherStorages.isEmpty {

@@ -7,6 +7,7 @@ import {
   HarmonySideNavRail,
   HarmonyAppearanceStore,
   HarmonyThemeColors,
+  HarmonyAdaptiveLayout,
   HarmonyMainTab,
   HarmonySkeletonHost,
   HarmonySkeletonBlock,
@@ -60,7 +61,7 @@ import {
 } from '@moviepilot/media';
 import { HarmonySubscriptionsPage } from '@moviepilot/subscribe';
 import { HarmonyResourceSearchPage, HarmonyDownloadsPage } from '@moviepilot/download';
-import { HarmonyLibraryPage } from '@moviepilot/library';
+import { HarmonyDeviceSmbSheet, HarmonyLibraryPage } from '@moviepilot/library';
 import { HarmonyDashboardPage, HarmonyDiagnosticsPage, HarmonyMoreHubPage } from '@moviepilot/dashboard';
 import { HarmonyWorkflowCanvasPage, HarmonySitesPage } from '@moviepilot/automation';
 import { HarmonyAgentChatPage } from '@moviepilot/agent';
@@ -165,6 +166,7 @@ struct Index {
   @State private selectedSeasonServer: string = '';
   @State private selectedPerson: MpCastMember | null = null;
   @State private activePlayer: HarmonyPlaybackRequest | null = null;
+  @State private showDeviceSmb: boolean = false;
   @State private miniMusic: HarmonyPlaybackRequest | null = null;
   private tabsController: TabsController = new TabsController();
   private lastUsageLookupMs: number = 0;
@@ -959,7 +961,7 @@ struct Index {
   }
 
   private playMedia(req: HarmonyPlaybackRequest): void {
-    const isRemoteHttp = (req.fdPath ?? '').trim().length === 0 && /^https?:\/\//i.test(req.url.trim());
+    const isRemoteHttp = !req.deviceSmbToken && (req.fdPath ?? '').trim().length === 0 && /^https?:\/\//i.test(req.url.trim());
     if (isRemoteHttp && PlaybackPreferencesStore.getCellularWarn() && this.isOnCellularNetwork()) {
       try {
         this.getUIContext().showAlertDialog({
@@ -1258,6 +1260,10 @@ struct Index {
       } else {
         this.activePlayer = null;
       }
+      return true;
+    }
+    if (this.showDeviceSmb) {
+      this.showDeviceSmb = false;
       return true;
     }
     if (this.authStage === 'main' && HarmonyPluginCapsuleManager.shared().handleSystemBackPress()) {
@@ -1578,6 +1584,7 @@ struct Index {
             this.rememberFileLocation(request, storage, path, directories);
           },
           onBack: () => this.popRoute(),
+          onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })
       } else if (this.currentRoute() === 'workflows') {
@@ -1694,6 +1701,7 @@ struct Index {
         HarmonyServerConnectionPage({
           savedServers: this.savedServers,
           canGoBack: this.serverSwitchReturnStage.length > 0,
+          onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
           onBack: () => this.restoreFromServerSwitch(),
           onConnectSuccess: (url: string, selfSigned: boolean) => {
             const existing = this.savedServers.find((s: SavedServerEntry) => s.url === url);
@@ -1724,6 +1732,7 @@ struct Index {
       } else if (this.authStage === 'login') {
         HarmonyLoginPage({
           serverUrl: this.serverUrl,
+          onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
           onSwitchServer: () => {
             this.serverSwitchReturnStage = 'login';
             this.authStage = 'connect';
@@ -1917,6 +1926,14 @@ struct Index {
           }
         })
       }
+      Row().width(0).height(0).bindSheet($$this.showDeviceSmb, this.deviceSmbSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
       HarmonyPluginScannerOverlay()
     }
     .width('100%')
@@ -1925,5 +1942,14 @@ struct Index {
       [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
       [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END]
     )
+  }
+
+  /** 设备共享入口对登录页和文件管理器复用同一系统弹层。 */
+  @Builder
+  private deviceSmbSheetBuilder() {
+    HarmonyDeviceSmbSheet({
+      onCancel: () => { this.showDeviceSmb = false; },
+      onPlay: (req: HarmonyPlaybackRequest) => { this.playMedia(req); }
+    })
   }
 }

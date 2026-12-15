@@ -454,7 +454,32 @@ pub mod bridge {
 mod napi_exports {
     use super::bridge;
     use napi_derive_ohos::napi;
-    use napi_ohos::Result;
+    use napi_ohos::bindgen_prelude::AsyncTask;
+    use napi_ohos::{Env, Result, Task};
+
+    /// 在 Node-API 后台线程执行设备共享命令，保持 ArkUI 可响应。
+    pub struct DeviceSmbTask(String);
+
+    impl Task for DeviceSmbTask {
+        type Output = String;
+        type JsValue = String;
+
+        /// 运行有超时的连接、读取或释放操作。
+        fn compute(&mut self) -> Result<Self::Output> {
+            Ok(mp_device_smb::handle_json(&self.0))
+        }
+
+        /// 仅返回结构化结果，避免将传入的凭据混入系统回执。
+        fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+            Ok(output)
+        }
+    }
+
+    /// 将设备端共享与播放器命令提交至原生后台线程。
+    #[napi]
+    pub fn device_smb_json(input_json: String) -> AsyncTask<DeviceSmbTask> {
+        AsyncTask::new(DeviceSmbTask(input_json))
+    }
 
     #[napi]
     pub fn core_version() -> String {
