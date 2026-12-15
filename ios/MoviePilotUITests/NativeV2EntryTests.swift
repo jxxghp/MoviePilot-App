@@ -2338,6 +2338,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(saveBtn.waitForExistence(timeout: 10))
     XCTAssertFalse(saveBtn.isEnabled)
     XCTAssertTrue(app.switches["native-settings-image-cache"].waitForExistence(timeout: 12))
+    XCTAssertFalse(app.buttons["native-settings-server-update"].exists)
     XCTAssertFalse(app.switches["native-settings-db-wal-enable"].exists)
     XCTAssertTrue(app.switches["native-settings-module:test"].exists)
     capture("advanced-system-admin")
@@ -5785,8 +5786,9 @@ final class NativeV2EntryTests: XCTestCase {
     defer { app.terminate() }
     openSettingsHub(app: app)
     tap(app.buttons["native-settings-hub-notifications"], app: app)
-    let entry = app.buttons["native-sysmod-notification-global-card"]
+    let entry = app.buttons["native-sysmod-notification-global"]
     XCTAssertTrue(entry.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-sysmod-notification-global-card"].exists)
     tap(entry, app: app)
     let save = app.buttons["global-notice-save"]
     let retry = app.buttons["global-notice-retry"]

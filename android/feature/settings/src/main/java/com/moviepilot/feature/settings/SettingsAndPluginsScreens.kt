@@ -482,14 +482,16 @@ fun SettingsHubScreen(
                                         SettingsRow(Icons.Outlined.Download, "下载器", "qBittorrent · Transmission · rTorrent", onOpenDownloaders)
                                         NativeSettingsDivider()
                                     }
-                                    SettingsRow(Icons.Outlined.Settings, "高级设置", "网络、更新与系统参数", onOpenSystemSettings)
-                                    NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Dns, "媒体服务器", "$mediaServersCount 个", onOpenMediaServers, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Folder, "整理与目录", "目录映射与刮削", onOpenDirectories)
                                     NativeSettingsDivider()
                                 }
                                 SettingsRow(Icons.Outlined.PlayCircle, "播放偏好", playbackPrefs.summaryText, onOpenPlayback)
+                                if (isAdmin) {
+                                    NativeSettingsDivider()
+                                    SettingsRow(Icons.Outlined.Settings, "高级设置", "网络、更新与系统参数", onOpenSystemSettings)
+                                }
                             }
                         }
                         if (isAdmin) {

@@ -344,21 +344,39 @@ struct NativeClassificationPage: View {
   /// 选择历史快照后只替换本地草稿，另行检查、确认才回滚。
   private var historySheet: some View {
     NavigationStack {
-      List {
-        if history.isEmpty { Text("暂无历史版本") }
-        ForEach(history, id: \.revision) { item in
-          Button {
-            showHistory = false
-            confirmation = .restore(item)
-          } label: {
-            VStack(alignment: .leading) {
-              Text("版本 \(item.revision) · \(item.categories.count) 个分类 · \(item.rules.count) 条规则")
-              Text(item.updatedAt ?? "").font(.caption)
+      ZStack {
+        CinematicBackground()
+        List {
+          if history.isEmpty {
+            Text("暂无历史版本").listRowBackground(NativeTheme.fieldFill)
+          }
+          ForEach(history, id: \.revision) { item in
+            Button {
+              showHistory = false
+              confirmation = .restore(item)
+            } label: {
+              VStack(alignment: .leading) {
+                Text("版本 \(item.revision) · \(item.categories.count) 个分类 · \(item.rules.count) 条规则")
+                Text(item.updatedAt ?? "").font(.caption).foregroundStyle(.secondary)
+              }
             }
-          }.disabled(active.map { !canApply(item, to: $0) } ?? true)
+            .disabled(active.map { !canApply(item, to: $0) } ?? true)
+            .listRowBackground(NativeTheme.fieldFill)
+          }
         }
-      }.navigationTitle("历史版本").toolbar { Button("关闭") { showHistory = false } }
+        .scrollContentBackground(.hidden)
+      }
+      .navigationTitle("历史版本")
+      .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("关闭") { showHistory = false }.tint(.primary)
+        }
+      }
     }
+    .nativeGlassSheet()
+    .nativeAdaptiveSheetSizing()
   }
 
   /// 任何本地修改都使之前的分析与回滚意图失效。

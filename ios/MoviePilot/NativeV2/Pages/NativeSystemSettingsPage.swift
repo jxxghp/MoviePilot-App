@@ -16,10 +16,17 @@ struct NativeSystemSettingsPage: View {
   @State private var isSaving = false
   @State private var attempt = 0
   @State private var feedback: NativeSettingsFeedback?
-  @State private var serverUpdateStatus: NativeSystemUpdateStatus?
-  @State private var showServerUpdate = false
-  @Environment(\.scenePhase) private var scenePhase
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+
+  /// 仅长文本或逗号分隔列表采用上下两行编辑，其余单行参数统一右对齐放置在行尾。
+  private static let multilineFieldKeys: Set<String> = [
+    "DOH_RESOLVERS",
+    "DOH_DOMAINS",
+    "AI_RECOMMEND_USER_PREFERENCE",
+    "LLM_USER_AGENT",
+    "LOG_FILE_FORMAT",
+    "PLUGIN_LOCAL_REPO_PATHS",
+  ]
 
   /// 连续渐变背景、弱化层次分组玻璃卡（网络与代理、媒体与元数据、性能订阅、更新与日志）与原生保存按钮。
   var body: some View {
@@ -73,17 +80,6 @@ struct NativeSystemSettingsPage: View {
       }
     }
     .task(id: attempt) { await load() }
-    .task { await loadServerUpdateStatus() }
-    .onChange(of: scenePhase) { phase in
-      if phase == .active {
-        Task { await loadServerUpdateStatus() }
-      }
-    }
-    .sheet(
-      isPresented: $showServerUpdate,
-      onDismiss: { Task { await loadServerUpdateStatus() } },
-      content: { NativeServerUpdateSheet(session: session) }
-    )
   }
 
   /// 根据当前草稿和资源开关动态决定可见项与保存范围。
@@ -120,9 +116,10 @@ struct NativeSystemSettingsPage: View {
             VStack(spacing: 14) {
               ForEach(0..<section.fieldRows, id: \.self) { idx in
                 if idx > 0 { rowDivider }
-                VStack(alignment: .leading, spacing: 6) {
-                  NativeSkeletonBlock(width: 96, height: 13, cornerRadius: 4)
-                  NativeSkeletonBlock(height: 36, cornerRadius: 10)
+                HStack {
+                  NativeSkeletonBlock(width: 96, height: 15, cornerRadius: 5)
+                  Spacer()
+                  NativeSkeletonBlock(width: 120, height: 15, cornerRadius: 5)
                 }
               }
               ForEach(0..<section.toggleRows, id: \.self) { _ in
@@ -208,40 +205,19 @@ struct NativeSystemSettingsPage: View {
       .accessibilityIdentifier(id)
   }
 
-  /// 版本、数据库与时区只读，服务器更新保留原生操作页。
+  /// 版本、数据库与时区只读（服务器更新已统一收口在外层设置页）。
+  @ViewBuilder
   private var serverSection: some View {
-    CinematicPanel {
-      VStack(spacing: 14) {
-        Text(
-          [draft["VERSION"], draft["DB_TYPE"], draft["TZ"]].compactMap { $0 }.joined(
-            separator: " · ")
-        )
-        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-        rowDivider
-        Button {
-          showServerUpdate = true
-        } label: {
-          HStack(spacing: 10) {
-            Image(systemName: "arrow.down.circle")
-              .font(.system(size: 16, weight: .semibold))
-              .foregroundStyle(Color.accentColor)
-            VStack(alignment: .leading, spacing: 2) {
-              Text("服务器更新")
-                .font(.subheadline)
-                .foregroundStyle(.primary.opacity(0.84))
-              Text(serverUpdateSubtitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-          }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("native-settings-server-update")
+    let summary = [draft["VERSION"], draft["DB_TYPE"], draft["TZ"]]
+      .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+      .joined(separator: " · ")
+    if !summary.isEmpty {
+      CinematicPanel {
+        Text(summary)
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
   }
@@ -262,7 +238,21 @@ struct NativeSystemSettingsPage: View {
     }
   }
 
-  /// 旧自动化标识保持兼容。密钥使用安全输入，未知枚举展示原值。
+  /// 判断字段是否属于需要独立多行编辑区的长文本或逗号分隔列表。
+  private func usesMultilineLayout(_ field: SystemField) -> Bool {
+    field.kind == "list" || Self.multilineFieldKeys.contains(field.key)
+  }
+
+  /// 按字段类型返回对应的原生键盘，避免数字与小数配置弹出无关按键。
+  private func keyboardType(for kind: String) -> UIKeyboardType {
+    switch kind {
+    case "integer": return .numberPad
+    case "decimal": return .decimalPad
+    default: return .default
+    }
+  }
+
+  /// 旧自动化标识保持兼容。密钥使用安全输入，未知枚举展示原值，非长文本参数优先右对齐放置在行尾。
   @ViewBuilder private func settingRow(_ field: SystemField) -> some View {
     let key = field.key
     let id =
@@ -287,9 +277,24 @@ struct NativeSystemSettingsPage: View {
       menuSettingRow(
         title: field.title, value: selected ?? value.wrappedValue,
         options: Array(zip(field.options, field.labels)), selection: value, id: id)
-    } else {
+    } else if usesMultilineLayout(field) {
       VStack(alignment: .leading, spacing: 6) {
         Text(field.title)
+          .font(.body)
+          .foregroundStyle(.primary)
+        TextField("未设置", text: value, axis: .vertical)
+          .accessibilityIdentifier(id)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .font(.subheadline)
+          .lineLimit(1...4)
+      }
+    } else {
+      HStack(spacing: 12) {
+        Text(field.title)
+          .font(.body)
+          .foregroundStyle(.primary)
+          .layoutPriority(1)
         Group {
           if field.kind == "secret" {
             SecureField("未设置", text: value)
@@ -298,11 +303,14 @@ struct NativeSystemSettingsPage: View {
           }
         }
         .accessibilityIdentifier(id)
+        .multilineTextAlignment(.trailing)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .font(.subheadline)
-        .keyboardType(field.kind == "integer" ? .numberPad : .default)
+        .keyboardType(keyboardType(for: field.kind))
+        .frame(minWidth: 72, maxWidth: .infinity, alignment: .trailing)
       }
+      .frame(minHeight: 30)
     }
   }
 
@@ -377,23 +385,6 @@ struct NativeSystemSettingsPage: View {
     } catch is CancellationError { return } catch {
       loadFailed = true
       if loaded != nil { feedback = NativeSettingsFeedback(isError: true, message: "刷新设置失败") }
-    }
-  }
-
-  /// 服务器更新入口副标题，完全跟随服务端状态，不在客户端本地判断版本。
-  private var serverUpdateSubtitle: String {
-    serverUpdateStatus?.entrySummary(resourceSearchEnabled: policyStore.isResourceSearchEnabled)
-      ?? "检查服务端版本与更新"
-  }
-
-  /// 自动读取服务端后台检查结果；读取失败时保持静默，入口仍可打开查看原因。
-  private func loadServerUpdateStatus() async {
-    do {
-      serverUpdateStatus = try await NativeSystemUpdateAPI.status(session: session)
-    } catch is CancellationError {
-      return
-    } catch {
-      return
     }
   }
 

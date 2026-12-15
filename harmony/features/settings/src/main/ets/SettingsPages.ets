@@ -138,6 +138,15 @@ import {
   VueChromeAction
 } from '@moviepilot/plugin_host';
 
+const SYSTEM_MULTILINE_FIELD_KEYS: string[] = [
+  'DOH_RESOLVERS',
+  'DOH_DOMAINS',
+  'AI_RECOMMEND_USER_PREFERENCE',
+  'LLM_USER_AGENT',
+  'LOG_FILE_FORMAT',
+  'PLUGIN_LOCAL_REPO_PATHS'
+];
+
 const DOWNLOADER_TYPES: string[][] = [
   ['qbittorrent', 'qBittorrent'],
   ['transmission', 'Transmission'],
@@ -4028,6 +4037,35 @@ export struct HarmonySettingsHubPage {
       if (!groups.includes(field.group) && field.visible(this.sysDraft, this.resourceSearchEnable)) { groups.push(field.group); }
     }
     return groups;
+  }
+
+  /** 仅逗号分隔列表与已知长文本使用上下两行多行输入，其余参数统一右对齐置于行尾。 */
+  private isSystemMultilineField(row: SystemField): boolean {
+    return row.kind === 'list' || SYSTEM_MULTILINE_FIELD_KEYS.includes(row.key);
+  }
+
+  /** 返回高级设置枚举项的当前展示文本，服务端返回未知原值时保留展示。 */
+  private systemOptionLabel(row: SystemField): string {
+    const current = this.sysDraft[row.key] ?? '';
+    const idx = row.options.indexOf(current);
+    if (idx >= 0 && idx < row.labels.length) {
+      return row.labels[idx];
+    }
+    return current.length > 0 ? current : '默认';
+  }
+
+  /** 高级设置枚举项统一下拉菜单，保持右侧选择风格与其它两端一致。 */
+  @Builder
+  private systemOptionMenuBuilder(row: SystemField) {
+    Menu() {
+      if (!row.options.includes(this.sysDraft[row.key] ?? '')) {
+        MenuItem({ content: `${(this.sysDraft[row.key] ?? '').length > 0 ? this.sysDraft[row.key] : '默认'} ✓` })
+      }
+      ForEach(row.options, (option: string, i: number) => {
+        MenuItem({ content: `${row.labels[i]}${this.sysDraft[row.key] === option ? ' ✓' : ''}` })
+          .onClick(() => { this.setSystemValue(row.key, option); })
+      }, (option: string) => `${row.key}_${option}`)
+    }
   }
 
   /** 单项编辑触发联动，不修改原始基线或未提供的字段。 */
@@ -8375,22 +8413,31 @@ export struct HarmonySettingsHubPage {
                       HarmonyFormToggleRow({ label: row.title, checked: this.sysDraft[row.key] === 'true',
                         onChange: (value: boolean) => { this.setSystemValue(row.key, String(value)); } })
                     } else if (row.options.length > 0) {
-                      Column({ space: 8 }) {
-                        Text(row.title).width('100%').fontSize(16).fontColor(mpPrimaryText(this.isDark))
-                        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-                          if (!row.options.includes(this.sysDraft[row.key])) {
-                            NativeAdaptivePill({ title: this.sysDraft[row.key] || '默认', selected: true })
-                          }
-                          ForEach(row.options, (option: string, i: number) => {
-                            NativeAdaptivePill({ title: row.labels[i], selected: this.sysDraft[row.key] === option,
-                              onTap: () => { this.setSystemValue(row.key, option); } })
-                          }, (option: string) => option)
-                        }.width('100%')
-                      }.width('100%').padding(14)
+                      Row() {
+                        HarmonyFormValueRow({
+                          label: row.title,
+                          value: this.systemOptionLabel(row),
+                          isPicker: true
+                        })
+                      }.width('100%').bindMenu(this.systemOptionMenuBuilder(row))
+                    } else if (this.isSystemMultilineField(row)) {
+                      HarmonyFormMultilineRow({
+                        label: row.title,
+                        value: this.sysDraft[row.key],
+                        placeholder: '未设置',
+                        enabledInput: !this.sysEnvSaving,
+                        onChange: (value: string) => { this.setSystemValue(row.key, value); }
+                      })
                     } else {
-                      HarmonyFormInputRow({ label: row.title, value: this.sysDraft[row.key], isPassword: row.kind === 'secret',
-                        placeholder: '未设置', inputType: row.kind === 'integer' ? InputType.Number : InputType.Normal,
-                        onChange: (value: string) => { this.setSystemValue(row.key, value); } })
+                      HarmonyFormInputRow({
+                        label: row.title,
+                        value: this.sysDraft[row.key],
+                        isPassword: row.kind === 'secret',
+                        placeholder: '未设置',
+                        inputType: row.kind === 'integer' ? InputType.Number : InputType.Normal,
+                        enabledInput: !this.sysEnvSaving,
+                        onChange: (value: string) => { this.setSystemValue(row.key, value); }
+                      })
                     }
                   }, (row: SystemField) => row.key)
                 }.width('100%').enabled(!this.sysEnvSaving)
@@ -8588,14 +8635,6 @@ export struct HarmonySettingsHubPage {
                     }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
-                  HarmonySettingsRow({
-                    title: '高级设置',
-                    sub: '代理 · 性能与日志',
-                    symbolName: 'sys.symbol.slider_horizontal_2',
-                    symbolTint: '#AF52DE',
-                    onTap: () => { this.openSystemEnvSheet(); }
-                  })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
                 }
                 HarmonySettingsRow({
                   title: '播放偏好',
@@ -8608,6 +8647,16 @@ export struct HarmonySettingsHubPage {
                   symbolTint: '#5AC8FA',
                   onTap: () => { this.openPlaybackSettingsSheet(); }
                 })
+                if (this.isSuperuser) {
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  HarmonySettingsRow({
+                    title: '高级设置',
+                    sub: '代理 · 性能与日志',
+                    symbolName: 'sys.symbol.slider_horizontal_2',
+                    symbolTint: '#AF52DE',
+                    onTap: () => { this.openSystemEnvSheet(); }
+                  })
+                }
               }
             }
 

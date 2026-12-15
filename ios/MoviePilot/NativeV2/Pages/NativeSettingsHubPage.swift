@@ -385,11 +385,6 @@ struct NativeSettingsHubPage: View {
       ) { onNavigate(.mediaServersManage) }
       settingsRowDivider
       navRow(
-        title: t("高级设置"), subtitle: t("网络、更新与系统参数"), symbol: "slider.horizontal.3",
-        id: "native-workspace-settings"
-      ) { onNavigate(.settings) }
-      settingsRowDivider
-      navRow(
         title: t("整理与目录"), subtitle: t("目录、存储与刮削"), symbol: "folder.badge.gearshape",
         id: "native-settings-hub-directories"
       ) { onNavigate(.systemModule(.directories)) }
@@ -398,6 +393,11 @@ struct NativeSettingsHubPage: View {
         title: t("播放偏好"), subtitle: playbackSummaryText, symbol: "play.rectangle",
         id: "native-settings-playback"
       ) { onNavigate(.playbackSettings) }
+      settingsRowDivider
+      navRow(
+        title: t("高级设置"), subtitle: t("网络、更新与系统参数"), symbol: "slider.horizontal.3",
+        id: "native-workspace-settings"
+      ) { onNavigate(.settings) }
     }
   }
 

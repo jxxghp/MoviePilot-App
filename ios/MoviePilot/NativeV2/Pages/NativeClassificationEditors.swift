@@ -34,37 +34,73 @@ struct ClassificationCategoryEditor: View {
     self.commit = commit
   }
 
-  /// 展示禁用、删除前必须解除的引用。
+  /// 展示禁用、删除前必须解除的引用，并与其余设置弹层共用全局渐变与玻璃表单底面。
   var body: some View {
     NavigationStack {
-      Form {
-        Section(item.mediaType) {
-          TextField("分类名称", text: $item.name).accessibilityIdentifier("policy-category-name")
-          TextField("相对路径，以 / 分层", text: $path).autocorrectionDisabled().accessibilityIdentifier(
-            "policy-category-path")
-          TextField("标签，每行一个", text: $labels, axis: .vertical)
-          Toggle("启用", isOn: $item.enabled).disabled(!references.isEmpty && item.enabled)
-        }
-        if !references.isEmpty {
-          Section("已被引用") {
-            ForEach(Array(references.enumerated()), id: \.offset) { _, ref in Text(ref) }
+      ZStack {
+        CinematicBackground()
+        Form {
+          CinematicFormSection(item.mediaType) {
+            CinematicFormRow {
+              TextField("分类名称", text: $item.name).accessibilityIdentifier("policy-category-name")
+            }
+            CinematicFormDivider()
+            CinematicFormRow {
+              TextField("相对路径，以 / 分层", text: $path).autocorrectionDisabled()
+                .accessibilityIdentifier("policy-category-path")
+            }
+            CinematicFormDivider()
+            CinematicFormRow {
+              TextField("标签，每行一个", text: $labels, axis: .vertical)
+            }
+            CinematicFormDivider()
+            CinematicFormRow {
+              Toggle("启用", isOn: $item.enabled)
+                .tint(NativeAppearanceStore.shared.accentColor)
+                .disabled(!references.isEmpty && item.enabled)
+            }
+          }
+          if !references.isEmpty {
+            CinematicFormSection("已被引用") {
+              ForEach(Array(references.enumerated()), id: \.offset) { index, ref in
+                if index > 0 { CinematicFormDivider() }
+                CinematicFormRow { Text(ref) }
+              }
+            }
+          }
+          if existing {
+            CinematicFormSection {
+              CinematicFormRow {
+                Button("删除分类", role: .destructive) { deleting = true }
+                  .disabled(!references.isEmpty)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
+          }
+          if !message.isEmpty {
+            CinematicFormSection {
+              CinematicFormRow { Text(message).foregroundStyle(NativeTheme.danger) }
+            }
           }
         }
-        if existing {
-          Button("删除分类", role: .destructive) { deleting = true }.disabled(!references.isEmpty)
-        }
-        if !message.isEmpty { Text(message).foregroundStyle(.red) }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
       }
       .navigationTitle(existing ? "编辑分类" : "新增分类").navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.tint(.primary) }
         ToolbarItem(placement: .confirmationAction) {
-          Button("完成") { save(false) }.accessibilityIdentifier("policy-category-save")
+          Button("完成") { save(false) }
+            .tint(.primary)
+            .accessibilityIdentifier("policy-category-save")
         }
       }.confirmationDialog("删除这个分类？", isPresented: $deleting, titleVisibility: .visible) {
         Button("删除", role: .destructive) { save(true) }
       }
     }
+    .nativeGlassSheet()
+    .nativeAdaptiveSheetSizing()
   }
 
   /// 新增时自动补齐末级名称，已有路径必须显式有效。
@@ -118,73 +154,140 @@ struct ClassificationRuleEditor: View {
     draft.categories.filter { $0.enabled && item.mediaTypes == [$0.mediaType] }
   }
 
-  /// 主分类只能指向同一媒体类型，标签规则允许多类型。
+  /// 主分类只能指向同一媒体类型，标签规则允许多类型，与全局渐变背景与玻璃表单保持一致。
   var body: some View {
     NavigationStack {
-      Form {
-        Section("规则") {
-          TextField("规则名称", text: $item.name).accessibilityIdentifier("policy-rule-name")
-          Toggle("启用", isOn: $item.enabled)
-          Picker("输出", selection: $item.kind) {
-            Text("分类").tag("category")
-            Text("标签").tag("label")
+      ZStack {
+        CinematicBackground()
+        Form {
+          CinematicFormSection("规则") {
+            CinematicFormRow {
+              TextField("规则名称", text: $item.name).accessibilityIdentifier("policy-rule-name")
+            }
+            CinematicFormDivider()
+            CinematicFormRow {
+              Toggle("启用", isOn: $item.enabled)
+                .tint(NativeAppearanceStore.shared.accentColor)
+            }
+            CinematicFormDivider()
+            CinematicFormRow {
+              HStack {
+                Text("输出")
+                Spacer(minLength: 8)
+                Picker("输出", selection: $item.kind) {
+                  Text("分类").tag("category")
+                  Text("标签").tag("label")
+                }
+                .labelsHidden()
+              }
+            }
+            if item.kind == "category" {
+              CinematicFormDivider()
+              CinematicFormRow {
+                HStack {
+                  Text("媒体类型")
+                  Spacer(minLength: 8)
+                  Picker(
+                    "媒体类型",
+                    selection: Binding(
+                      get: { item.mediaTypes.first ?? "" },
+                      set: {
+                        item.mediaTypes = [$0]
+                        item.target.categoryID = targets.first?.id
+                      })
+                  ) {
+                    ForEach(types, id: \.self) { Text($0) }
+                  }
+                  .labelsHidden()
+                }
+              }
+              CinematicFormDivider()
+              CinematicFormRow {
+                HStack {
+                  Text("目标分类")
+                  Spacer(minLength: 8)
+                  Picker(
+                    "目标分类",
+                    selection: Binding(
+                      get: { item.target.categoryID ?? "" }, set: { item.target.categoryID = $0 })
+                  ) {
+                    Text("请选择").tag("")
+                    ForEach(targets) { Text($0.fullPath).tag($0.id) }
+                  }
+                  .labelsHidden()
+                }
+              }
+            } else {
+              ForEach(types, id: \.self) { type in
+                CinematicFormDivider()
+                CinematicFormRow {
+                  Toggle(type, isOn: membership(type, in: $item.mediaTypes))
+                    .tint(NativeAppearanceStore.shared.accentColor)
+                }
+              }
+            }
+            CinematicFormDivider()
+            CinematicFormRow {
+              TextField("输出标签，每行一个", text: $labels, axis: .vertical)
+            }
           }
-          if item.kind == "category" {
-            Picker(
-              "媒体类型",
-              selection: Binding(
-                get: { item.mediaTypes.first ?? "" },
-                set: {
-                  item.mediaTypes = [$0]
-                  item.target.categoryID = targets.first?.id
-                })
-            ) {
-              ForEach(types, id: \.self) { Text($0) }
-            }
-            Picker(
-              "目标分类",
-              selection: Binding(
-                get: { item.target.categoryID ?? "" }, set: { item.target.categoryID = $0 })
-            ) {
-              Text("请选择").tag("")
-              ForEach(targets) { Text($0.fullPath).tag($0.id) }
-            }
-          } else {
-            ForEach(types, id: \.self) { type in
-              Toggle(type, isOn: membership(type, in: $item.mediaTypes))
+          CinematicFormSection("匹配条件") {
+            CinematicFormRow {
+              NavigationLink {
+                ClassificationConditionEditor(
+                  row: item.when, catalog: catalog, types: item.mediaTypes, sources: item.sources,
+                  depth: 1
+                ) { item.when = $0 }
+              } label: {
+                HStack {
+                  Text(conditionLabel(item.when, catalog)).foregroundStyle(.primary)
+                  Spacer(minLength: 8)
+                  Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary.opacity(0.55))
+                }
+                .contentShape(Rectangle())
+              }.accessibilityIdentifier("policy-rule-condition")
             }
           }
-          TextField("输出标签，每行一个", text: $labels, axis: .vertical)
-        }
-        Section("匹配条件") {
-          NavigationLink {
-            ClassificationConditionEditor(
-              row: item.when, catalog: catalog, types: item.mediaTypes, sources: item.sources,
-              depth: 1
-            ) { item.when = $0 }
-          } label: {
-            Text(conditionLabel(item.when, catalog))
-          }.accessibilityIdentifier("policy-rule-condition")
-        }
-        Section("数据来源 · 不选时匹配全部") {
-          ForEach(Array(sources.enumerated()), id: \.offset) { _, source in
-            if let id = source["media_source"]?.policyText, !id.isEmpty {
-              Toggle(source["name"]?.policyText ?? id, isOn: membership(id, in: $item.sources))
+          CinematicFormSection("数据来源 · 不选时匹配全部") {
+            let knownSources = sources.compactMap { source -> (id: String, title: String)? in
+              guard let id = source["media_source"]?.policyText, !id.isEmpty else { return nil }
+              return (id: id, title: source["name"]?.policyText ?? id)
+            }
+            let unknownSources = item.sources.filter { selected in
+              !knownSources.contains { $0.id == selected }
+            }
+            ForEach(Array(knownSources.enumerated()), id: \.offset) { index, source in
+              if index > 0 { CinematicFormDivider() }
+              CinematicFormRow {
+                Toggle(source.title, isOn: membership(source.id, in: $item.sources))
+                  .tint(NativeAppearanceStore.shared.accentColor)
+              }
+            }
+            ForEach(Array(unknownSources.enumerated()), id: \.offset) { index, id in
+              if index > 0 || !knownSources.isEmpty { CinematicFormDivider() }
+              CinematicFormRow { Text(id).foregroundStyle(.secondary) }
             }
           }
-          ForEach(
-            item.sources.filter { selected in
-              !sources.contains { $0["media_source"]?.policyText == selected }
-            }, id: \.self
-          ) { id in Text(id).foregroundStyle(.secondary) }
+          if existing {
+            CinematicFormSection {
+              CinematicFormRow {
+                Button("删除规则", role: .destructive) { deleting = true }
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
+          }
         }
-        if existing { Button("删除规则", role: .destructive) { deleting = true } }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
       }
       .navigationTitle(existing ? "编辑规则" : "新增规则").navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.tint(.primary) }
         ToolbarItem(placement: .confirmationAction) {
-          Button("完成") { save(false) }.accessibilityIdentifier("policy-rule-save")
+          Button("完成") { save(false) }.tint(.primary).accessibilityIdentifier("policy-rule-save")
         }
       }
       .confirmationDialog("删除这个规则？", isPresented: $deleting, titleVisibility: .visible) {
@@ -192,6 +295,8 @@ struct ClassificationRuleEditor: View {
       }
       .alert("请检查名称、类型、目标、条件与数量限制", isPresented: $failed) { Button("好") {} }
     }
+    .nativeGlassSheet()
+    .nativeAdaptiveSheetSizing()
   }
 
   /// 保留未显示的来源及原顺序。
@@ -303,21 +408,28 @@ private struct ClassificationConditionEditor: View {
 
   /// 结构限制在新增时生效。禁止通过切换组合方式隐式丢失多个子项。
   var body: some View {
-    Form {
-      Picker("匹配方式", selection: $kind) {
-        if children.isEmpty { Text("单个条件").tag("field") }
-        if depth <= catalog.limits.maxConditionDepth {
-          Text("全部满足").tag("all")
-          Text("任一满足").tag("any")
-          if children.count <= 1 { Text("取反").tag("not") }
+    ZStack {
+      CinematicBackground()
+      Form {
+        Picker("匹配方式", selection: $kind) {
+          if children.isEmpty { Text("单个条件").tag("field") }
+          if depth <= catalog.limits.maxConditionDepth {
+            Text("全部满足").tag("all")
+            Text("任一满足").tag("any")
+            if children.count <= 1 { Text("取反").tag("not") }
+          }
         }
+        .listRowBackground(NativeTheme.fieldFill)
+        if kind == "field" { leaf } else { group }
       }
-      if kind == "field" { leaf } else { group }
+      .scrollContentBackground(.hidden)
+      .scrollDismissesKeyboard(.interactively)
     }
     .navigationTitle("匹配条件").navigationBarTitleDisplayMode(.inline)
+    .nativeTopNavigationBar()
     .toolbar {
       ToolbarItem(placement: .confirmationAction) {
-        Button("应用") { save() }.accessibilityIdentifier("policy-condition-save")
+        Button("应用") { save() }.tint(.primary).accessibilityIdentifier("policy-condition-save")
       }
     }
     .alert("请检查条件值、区间和分组", isPresented: $failure) { Button("好") {} }
@@ -334,6 +446,7 @@ private struct ClassificationConditionEditor: View {
         } label: {
           Text(conditionLabel(child, catalog))
         }
+        .listRowBackground(NativeTheme.fieldFill)
       }.onDelete { children.remove(atOffsets: $0) }.onMove {
         children.move(fromOffsets: $0, toOffset: $1)
       }
@@ -343,6 +456,7 @@ private struct ClassificationConditionEditor: View {
             row: [:], catalog: catalog, types: types, sources: sources, depth: depth + 1
           ) { children.append($0) }
         }
+        .listRowBackground(NativeTheme.fieldFill)
       }
     }
   }
@@ -361,7 +475,9 @@ private struct ClassificationConditionEditor: View {
     ) {
       if field == nil { Text(fieldID.isEmpty ? "无可选字段" : fieldID).tag(fieldID) }
       ForEach(fields) { item in Text(item.group + " · " + item.label).tag(item.id) }
-    }.accessibilityIdentifier("policy-condition-field")
+    }
+    .accessibilityIdentifier("policy-condition-field")
+    .listRowBackground(NativeTheme.fieldFill)
     if let field {
       Picker(
         "运算符",
@@ -375,9 +491,11 @@ private struct ClassificationConditionEditor: View {
         ForEach(field.operators, id: \.self) { op in Text(PolicyCondition.titles[op] ?? op).tag(op)
         }
       }
+      .listRowBackground(NativeTheme.fieldFill)
       if !PolicyCondition.unary.contains(operation) { inputs(field) }
     } else {
       Text("字段已停用或不适用于所选类型，返回可保留原条件。")
+        .listRowBackground(NativeTheme.fieldFill)
     }
   }
 
@@ -420,8 +538,12 @@ private struct ClassificationConditionEditor: View {
             Button("移除") { entries.remove(at: index) }
           }
         }
+        .listRowBackground(NativeTheme.fieldFill)
       }
-      if many && operation != "between" { Button("添加值") { entries.append("") } }
+      if many && operation != "between" {
+        Button("添加值") { entries.append("") }
+          .listRowBackground(NativeTheme.fieldFill)
+      }
     }
   }
 

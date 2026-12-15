@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -70,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -484,6 +486,16 @@ private fun UserGroupSection(
     }
 }
 
+/** 高级设置中需要多行输入区的长文本参数键，其余单行参数统一右对齐放置在行尾。 */
+private val SYSTEM_MULTILINE_FIELD_KEYS = setOf(
+    "DOH_RESOLVERS",
+    "DOH_DOMAINS",
+    "AI_RECOMMEND_USER_PREFERENCE",
+    "LLM_USER_AGENT",
+    "LOG_FILE_FORMAT",
+    "PLUGIN_LOCAL_REPO_PATHS",
+)
+
 /** 高级配置按所属实例隔离，切换账号或离开页面立即丢弃含私密字段的草稿。 */
 @Composable
 fun SystemSettingsScreen(repository: MoviePilotRepository, onBack: () -> Unit) {
@@ -554,8 +566,21 @@ fun SystemSettingsScreen(repository: MoviePilotRepository, onBack: () -> Unit) {
                                             { edit(it.toString()) }, enabled = !saving)
                                         field.options.isNotEmpty() -> SubscriptionChoice(field.title, value, field.options,
                                             !saving, onChoose = edit)
-                                        else -> NativeFormInputRow(field.title, value, edit, enabled = !saving,
-                                            isPassword = field.kind == "secret")
+                                        field.kind == "list" || field.key in SYSTEM_MULTILINE_FIELD_KEYS ->
+                                            NativeFormMultilineRow(field.title, value, edit, placeholder = "未设置", enabled = !saving)
+                                        else -> NativeFormInputRow(
+                                            field.title,
+                                            value,
+                                            edit,
+                                            placeholder = "未设置",
+                                            enabled = !saving,
+                                            isPassword = field.kind == "secret",
+                                            keyboardOptions = when (field.kind) {
+                                                "integer" -> KeyboardOptions(keyboardType = KeyboardType.Number)
+                                                "decimal" -> KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                                                else -> KeyboardOptions.Default
+                                            },
+                                        )
                                     }
                                 }
                             }

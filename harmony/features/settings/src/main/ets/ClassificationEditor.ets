@@ -1,6 +1,6 @@
 import { util, JSON as StorageJSON } from '@kit.ArkTS';
 import { LengthMetrics } from '@kit.ArkUI';
-import { CinematicPanel, HarmonyAppearanceStore, HarmonyEntityLogoPill, HarmonyFormInputRow, HarmonyFormMultilineRow,
+import { CinematicPanel, HarmonyAppearanceStore, HarmonyEntityLogoPill, HarmonyFormDivider, HarmonyFormInputRow, HarmonyFormMultilineRow,
   HarmonyFormToggleRow, HarmonyFormValueRow, HarmonySheetHeader, NativeAdaptivePill, mpPrimaryText, mpSecondaryText } from '@moviepilot/design_system';
 import { ClassificationPolicy, PolicyRow, copyPolicy, ensurePolicy, policyRow, policyStrings } from './ClassificationPolicy';
 import { ConditionDraft, PolicyField, conditionLabels, listOperators, unaryOperators } from './ClassificationConditions';
@@ -278,10 +278,13 @@ export struct ClassificationEditor {
               Column() {
                 HarmonyFormInputRow({ label: this.rule ? '规则名称' : '分类名称', value: this.name, onChange: (text: string) => { this.name = text; } })
                 if (!this.rule) {
+                  HarmonyFormDivider()
                   HarmonyFormInputRow({ label: '相对路径', placeholder: '以 / 分层', value: this.path, onChange: (text: string) => { this.path = text; } })
                 }
+                HarmonyFormDivider()
                 HarmonyFormMultilineRow({ label: this.rule ? '输出标签' : '标签', placeholder: '每行一个', value: this.tags,
                   onChange: (text: string) => { this.tags = text; } })
+                HarmonyFormDivider()
                 HarmonyFormToggleRow({ label: '启用', checked: this.entryEnabled, onChange: (value: boolean) => { this.entryEnabled = value; } })
                   .enabled(!this.refs.length || !this.entryEnabled)
               }.width('100%')

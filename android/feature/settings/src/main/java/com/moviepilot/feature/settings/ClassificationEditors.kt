@@ -116,8 +116,11 @@ private fun CategoryEditor(policy: ClassificationPolicy, snapshot: Classificatio
         if (message.isNotEmpty()) Text(message)
         NativeFormSection(title = type) {
             NativeFormInputRow("分类名称", name, { name = it })
+            NativeFormDivider()
             NativeFormInputRow("相对路径", path, { path = it }, placeholder = "以 / 分层")
+            NativeFormDivider()
             NativeFormMultilineRow("标签", text, { text = it }, placeholder = "每行一个")
+            NativeFormDivider()
             NativeFormToggleRow("启用", enabled, { enabled = it }, enabled = refs.isEmpty() || !enabled)
         }
         refs.forEach { Text(it) }

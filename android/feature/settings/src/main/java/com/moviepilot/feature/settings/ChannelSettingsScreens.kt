@@ -32,7 +32,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
@@ -455,12 +454,6 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, templateOwn
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        NativeAdaptivePill(
-                            title = "全局通知设置",
-                            selected = false,
-                            icon = Icons.Rounded.NotificationsActive,
-                            onClick = { showGlobalSettings = true },
-                        )
                         NativeAdaptivePill(
                             title = "通知模板",
                             selected = false,

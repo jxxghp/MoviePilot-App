@@ -1115,38 +1115,14 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 新版通知渠道设置视图（消费 `/api/v1/notification/channels*`，提供全局通知设置及连接/通知/交互统一编辑）。
+  /// 新版通知渠道设置视图（消费 `/api/v1/notification/channels*`，全局通知设置统一由右上角入口打开，主列表提供模板与渠道编辑）。
   private var notificationsContent: some View {
     let orderedConnections = channelSettings.orderedConnections
     return VStack(alignment: .leading, spacing: 14) {
-      Button {
-        showsGlobalNotificationSettings = true
-      } label: {
-        CinematicPanel(padding: 12) {
-          HStack(spacing: 8) {
-            Image(systemName: "bell.and.waves.left.and.right")
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(NativeTheme.brand)
-            VStack(alignment: .leading, spacing: 2) {
-              Text("全局通知设置")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-              Text("消息范围与时段")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary.opacity(0.55))
-          }
-        }
-      }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier("native-sysmod-notification-global-card")
-
       if session.user.isSuperuser {
-        Button { showsTemplates = true } label: {
+        Button {
+          showsTemplates = true
+        } label: {
           CinematicPanel(padding: 12) {
             HStack(spacing: 8) {
               Image(systemName: "doc.text").foregroundStyle(NativeTheme.brand)
