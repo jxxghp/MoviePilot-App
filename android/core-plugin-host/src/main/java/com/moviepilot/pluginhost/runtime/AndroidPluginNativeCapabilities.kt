@@ -34,6 +34,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -471,6 +472,38 @@ class AndroidPluginNativeCapabilities(
                             add(JsonPrimitive("PROCESS_LIFETIME"))
                             add(JsonPrimitive("POSITIVE_DELAY_ROUNDED_UP_TO_MILLISECONDS"))
                         })
+                    })
+                    put("audio.setNowPlaying", buildJsonObject {
+                        put("support", "supported")
+                        put("parameters", buildJsonObject {
+                            listOf("timedLyrics", "commandForwarding", "customActions", "customButtons")
+                                .forEach { put(it, "supported") }
+                        })
+                        put("limitations", buildJsonArray {})
+                    })
+                    put("audio.setSpectrum", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject { put("enabled", "supported") })
+                        put("permission", if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED) "granted" else "undetermined")
+                        put("limitations", buildJsonArray { add("VISUALIZER_PERMISSION_AND_DEVICE_DEPENDENT") })
+                    })
+                    put("audio.record.start", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            put("format.m4a", "supported")
+                            put("format.wav", "unsupported")
+                        })
+                        put("limitations", buildJsonArray { add("AAC_M4A_ONLY"); add("MICROPHONE_PERMISSION_REQUIRED") })
+                    })
+                    put("device.saveMedia", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            put("destination.photos", "supported")
+                            put("destination.documents", "unsupported")
+                            put("mimeType", "supported")
+                        })
+                        put("limitations", buildJsonArray { add("IMAGES_ONLY") })
                     })
                 })
             },
@@ -928,12 +961,11 @@ class AndroidPluginNativeCapabilities(
         sendError(current.requestId, code, status, message)
     }
 
+    /** 用解码器提供的 MIME 写入图片库，失败时移除悬空的待发布记录。 */
     private fun handleSaveMedia(requestId: String, payload: JsonObject) {
         val rawB64 = payload["base64"]?.strOrNull().orEmpty()
         val rawApi = payload["apiPath"]?.strOrNull().orEmpty()
         val rawUrl = payload["url"]?.strOrNull().orEmpty()
-        val mime = payload["mimeType"]?.strOrNull().orEmpty().ifBlank { "image/png" }
-        val fileName = payload["fileName"]?.strOrNull().orEmpty().ifBlank { "moviepilot_${System.currentTimeMillis()}.png" }
 
         val bytes: ByteArray? = when {
             rawB64.isNotBlank() -> runCatching { Base64.decode(stripDataUriPrefix(rawB64), Base64.DEFAULT) }.getOrNull()
@@ -961,6 +993,17 @@ class AndroidPluginNativeCapabilities(
             sendError(requestId, "INVALID_MEDIA", 400, "无法获取待保存的媒体字节数据")
             return
         }
+        val imageInfo = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, imageInfo)
+        val mime = imageInfo.outMimeType
+        if (mime == null || !mime.startsWith("image/") || imageInfo.outWidth <= 0 || imageInfo.outHeight <= 0) {
+            sendError(requestId, "INVALID_MEDIA", 400, "仅支持将有效图片保存至系统相册")
+            return
+        }
+        val suffix = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        val defaultName = listOfNotNull("moviepilot_${System.currentTimeMillis()}", suffix).joinToString(".")
+        val fileName = payload["fileName"]?.strOrNull()?.substringAfterLast('/')?.substringAfterLast('\\')
+            ?.ifBlank { defaultName } ?: defaultName
 
         runCatching {
             val values = ContentValues().apply {
@@ -972,12 +1015,21 @@ class AndroidPluginNativeCapabilities(
             val resolver = appContext.contentResolver
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("无法创建相册媒体记录")
-            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入相册文件")
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            try {
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入相册文件")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                check(resolver.update(uri, values, null, null) > 0) { "无法发布相册记录" }
+            } catch (error: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw error
+            }
         }.onSuccess {
-            sendSuccess(requestId, buildJsonObject { put("saved", true) })
+            sendSuccess(requestId, buildJsonObject {
+                put("saved", true)
+                put("mimeType", mime)
+                put("destination", "photos")
+            })
         }.onFailure { err ->
             sendError(requestId, "SAVE_MEDIA_FAILED", 500, err.message ?: "保存媒体到相册失败")
         }
@@ -1005,7 +1057,12 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Audio Recording (`audio.record.*`)
 
+    /** 在请求权限前校验录音容器，当前 Android 录音器使用 AAC/M4A。 */
     private fun handleRecordStart(requestId: String, payload: JsonObject) {
+        if (payload.containsKey("format") && payload["format"]?.strOrNull() != "m4a") {
+            sendError(requestId, "UNSUPPORTED_PARAMETER", 400, "当前设备桥支持 M4A 录音")
+            return
+        }
         val sampleRate = ((payload["sampleRate"] as? JsonPrimitive)?.intOrNull ?: 24_000).coerceIn(8_000, 48_000)
         val channels = ((payload["channels"] as? JsonPrimitive)?.intOrNull ?: 1).coerceIn(1, 2)
         val bitRate = ((payload["bitRate"] as? JsonPrimitive)?.intOrNull ?: 96_000).coerceIn(16_000, 256_000)

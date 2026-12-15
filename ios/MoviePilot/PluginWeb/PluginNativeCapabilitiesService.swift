@@ -456,6 +456,32 @@ final class PluginNativeCapabilitiesService: NSObject {
           ),
           "device.pickFile": PluginDevicePickerReader.capabilityReport(
             isMedia: false, cameraAvailable: false),
+          "audio.setNowPlaying": [
+            "support": "partial",
+            "parameters": [
+              "timedLyrics": "supported", "commandForwarding": "supported",
+              "customActions": "supported", "customButtons": "unsupported",
+            ],
+            "limitations": ["FIRST_ACTION_USES_SYSTEM_BOOKMARK"],
+          ],
+          "audio.setSpectrum": [
+            "support": "partial",
+            "parameters": ["enabled": "supported"],
+            "limitations": ["AVAILABLE_DEPENDS_ON_AUDIO_SOURCE"],
+          ],
+          "audio.record.start": [
+            "support": "supported",
+            "parameters": ["format.m4a": "supported", "format.wav": "supported"],
+            "limitations": [],
+          ],
+          "device.saveMedia": [
+            "support": "partial",
+            "parameters": [
+              "destination.photos": "supported", "destination.documents": "unsupported",
+              "mimeType": "supported",
+            ],
+            "limitations": ["IMAGES_ONLY", "PHOTOS_ADD_PERMISSION_REQUIRED"],
+          ],
         ],
       ]
     )
@@ -600,9 +626,16 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - Audio Recording (`audio.record.*`)
 
+  /// 仅在容器有效时申请麦克风权限，并按实际容器配置录音器。
   private func handleRecordStart(requestId: String, payload: [String: Any]) {
-    let rawFormat = (payload["format"] as? String ?? "m4a").lowercased()
-    let format = rawFormat == "wav" ? "wav" : "m4a"
+    let format = (payload["format"] as? String)?.lowercased() ?? "m4a"
+    guard payload["format"] == nil || (payload["format"] is String && ["m4a", "wav"].contains(format))
+    else {
+      sendError(
+        requestId: requestId, code: "UNSUPPORTED_PARAMETER", status: 400,
+        message: "当前设备桥支持 M4A 和 WAV 录音")
+      return
+    }
     let sampleRate = min(max((payload["sampleRate"] as? Double) ?? 24_000, 8_000), 48_000)
     let channels = min(max((payload["channels"] as? Int) ?? 1, 1), 2)
     let bitRate = min(max((payload["bitRate"] as? Int) ?? 96_000, 16_000), 256_000)
@@ -3218,6 +3251,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       requestId: requestID, code: failure.code, status: failure.status, message: failure.message)
   }
 
+  /// 将实际识别的图片原始字节保存到相册，成功结果携带格式与保存目标。
   private func handleSaveMedia(requestId: String, payload: [String: Any]) {
     runManagedTask { [weak self] in
       guard let self else { return }
@@ -3251,34 +3285,59 @@ final class PluginNativeCapabilitiesService: NSObject {
           if let cookie = ctx.resourceCookie {
             req.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "Cookie")
           }
-          let (data, _) = try await self.urlSession.data(for: req)
-          rawData = data
+          rawData = try await self.loadSaveMediaResponse(req)
         } else if let rawURL = payload["url"] as? String, let url = URL(string: rawURL),
           let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
         {
-          let (data, _) = try await self.urlSession.data(from: url)
-          rawData = data
+          rawData = try await self.loadSaveMediaResponse(URLRequest(url: url))
         } else {
           throw NSError(
             domain: "PluginSaveMedia", code: -3,
             userInfo: [NSLocalizedDescriptionKey: "缺少 base64、apiPath 或 url 媒体源"])
         }
 
-        guard let image = UIImage(data: rawData) else {
+        guard let source = CGImageSourceCreateWithData(rawData as CFData, nil),
+          let identifier = CGImageSourceGetType(source) as String?,
+          let type = UTType(identifier), let mimeType = type.preferredMIMEType,
+          type.conforms(to: .image), CGImageSourceGetCount(source) > 0
+        else {
           throw NSError(
             domain: "PluginSaveMedia", code: -4,
             userInfo: [NSLocalizedDescriptionKey: "仅支持将有效图片保存至系统相册"])
         }
-        try await PHPhotoLibrary.shared().performChanges {
-          PHAssetChangeRequest.creationRequestForAsset(from: image)
+        try Task.checkCancellation()
+        let options = PHAssetResourceCreationOptions()
+        if #available(iOS 26, *) {
+          options.contentType = type
+        } else {
+          options.uniformTypeIdentifier = type.identifier
         }
-        self.sendSuccess(requestId: requestId, data: ["saved": true])
+        if let fileName = payload["fileName"] as? String, !fileName.isEmpty {
+          options.originalFilename = URL(fileURLWithPath: fileName).lastPathComponent
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+          PHAssetCreationRequest.forAsset().addResource(with: .photo, data: rawData, options: options)
+        }
+        try Task.checkCancellation()
+        self.sendSuccess(
+          requestId: requestId, data: ["saved": true, "mimeType": mimeType, "destination": "photos"])
+      } catch is CancellationError {
+        return
       } catch {
         self.sendError(
           requestId: requestId, code: "SAVE_MEDIA_FAILED", status: 500,
           message: error.localizedDescription)
       }
     }
+  }
+
+  /// 仅接受服务器成功回执，避免将 HTTP 错误页当作待保存媒体。
+  private func loadSaveMediaResponse(_ request: URLRequest) async throws -> Data {
+    let (data, response) = try await urlSession.data(for: request)
+    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+      throw URLError(.badServerResponse)
+    }
+    return data
   }
 
   /// 严格处理器在授权前取得共享租约，原宿主后台事件撤销当前扫码归属。

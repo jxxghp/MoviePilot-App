@@ -1853,29 +1853,49 @@
       ]
     },
     "device_saveMediaResult": {
-      "type": "object",
-      "properties": {
-        "saved": {
-          "const": true
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "saved": {
+              "const": true
+            },
+            "mimeType": {
+              "type": "string",
+              "minLength": 1
+            },
+            "destination": {
+              "enum": [
+                "photos",
+                "documents",
+                "downloads"
+              ]
+            }
+          },
+          "required": [
+            "saved",
+            "mimeType",
+            "destination"
+          ],
+          "additionalProperties": false
         },
-        "mimeType": {
-          "type": "string",
-          "minLength": 1
-        },
-        "destination": {
-          "enum": [
-            "photos",
-            "documents",
-            "downloads"
-          ]
+        {
+          "type": "object",
+          "properties": {
+            "saved": {
+              "const": false
+            },
+            "cancelled": {
+              "const": true
+            }
+          },
+          "required": [
+            "saved",
+            "cancelled"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "saved",
-        "mimeType",
-        "destination"
-      ],
-      "additionalProperties": false
+      ]
     },
     "device_scanCodeRequest": {
       "type": "object",

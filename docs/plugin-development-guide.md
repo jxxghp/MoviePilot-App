@@ -368,7 +368,7 @@ Web 插件的 `catalogs.storages({ instances: true })` 和 `files.select({ insta
 | `stopRecord({ includeBase64: true })` | 结束并返回录音字节信息，`includeBase64` 默认 `true` |
 | `cancelRecord()` | 放弃当前录音 |
 
-`startRecord` 可选参数：`sampleRate`（8000–48000）、`channels`（1–2）、`bitRate`（16000–256000）、`maxDurationSec`（1–1800，默认 300）、`metering`。建议显式使用 `format: 'm4a'`；iOS 额外支持 `wav`，Android / HarmonyOS 当前输出 AAC / M4A，不承诺按 `format: 'wav'` 录制。设备不支持的采样参数可能导致失败，应读取实际返回的 MIME 类型。
+`startRecord` 可选 `format`、`sampleRate`（8000–48000）、`channels`（1–2）、`bitRate`（16000–256000）、`maxDurationSec`（1–1800，默认 300）和 `metering`。三端默认使用 AAC/M4A，iOS 还支持 WAV。Android 和鸿蒙在申请麦克风权限前以 `UNSUPPORTED_PARAMETER` 回应 WAV 请求。用返回的 `mimeType` 处理录音结果。
 
 ```js
 await audio.startRecord({
@@ -411,7 +411,7 @@ if (recording.truncated || !recording.base64) {
 | `notify({ title, body?, id?, delaySec? })` | 本地通知；返回 `{ scheduled, id, mechanism, persistent }`，只表示系统提交或进程队列接纳，不代表一定展示 |
 | `pickMedia({ source?, mediaType?, multiple?, maxCount?, includeBase64? })` | 媒体选择；`source: 'library' \| 'camera'`，`mediaType: 'image' \| 'video' \| 'any'`，具体支持见下表 |
 | `pickFile({ accept?, multiple?, includeBase64? })` | 文件选择；`accept` 支持精确 MIME、类别通配、扩展名，多项 OR、忽略大小写和首尾空白 |
-| `saveMedia({ base64? , apiPath?, url?, mimeType?, fileName? })` | 保存媒体字节，来源任选一种；返回 `{ saved }` |
+| `saveMedia({ base64? , apiPath?, url?, mimeType?, fileName? })` | 来源任选一种。成功返回 `{ saved: true, mimeType, destination }`，鸿蒙关闭选择器时返回 `{ saved: false, cancelled: true }` |
 | `scanCode({ prompt? })` | 扫码，返回 `{ cancelled, value?, format? }`；Android 当前不支持 |
 | `authenticate({ reason? })` | 系统身份验证，返回 `{ authenticated, biometryType }`；`false` 不能继续受保护操作 |
 | `openExternal(url)` | 打开 HTTP / HTTPS 外链 |
@@ -527,10 +527,10 @@ if (sdk?.supports('native.widget')) {
 | 录音格式 | M4A，另支持 WAV | AAC / M4A | AAC / M4A |
 | 选择器 `maxCount` / 文件 `accept` | 媒体数量与精确类型校验；UTType 预过滤 | 数量在读取前裁剪；系统 MIME 预过滤及实际结果校验 | 媒体数量、后缀预过滤及实际类型校验；部分 MIME 无 UI 预过滤、文件最多 500 项，报告限制 |
 | `share()` | 系统确认后返回 `completed` 或 `cancelled` | chooser 启动成功只返回 `opened` | 文本 / URL 复制成功返回 `copied`；二进制、标题、MIME 和文件名明确报错 |
-| `saveMedia()` | 保存到相册，需相册写权限 | 写入图片媒体库 | 打开系统保存选择器，可能返回 `saved: false` |
+| `saveMedia()` | 保存系统识别的图片至相册，需相册写权限 | 保存系统识别的图片至图片媒体库 | 用系统保存选择器导出可识别的图片、视频或音频 |
 | `notify({ delaySec })` | 系统安排延时通知；零延迟立即提交 | App 进程内延时后发送，返回非持久机制；异步提交失败显式回报 | 系统代理安排正整数秒延时；零延迟立即提交，小数秒及系统额度限制明确报错 |
 | `keepOutsideApp` / `overlay` | 无 Android 系统悬浮窗能力 | 授权后提供系统单行悬浮胶囊 | 无此系统悬浮窗能力 |
-| 歌词 / 自定义媒体动作 | 逐行歌词；自定义动作只映射首项到系统书签命令 | 逐行歌词；单色爱心状态栏图标与循环 / 随机 / 红心矢量动作图标 | 歌词按 `setNowPlaying` 时进度选取，当前不消费 `customActions` 描述数组 |
+| 歌词 / 自定义媒体动作 | 逐行歌词，首个自定义动作映射到系统书签 | 逐行歌词及媒体通知的自定义按钮 | 逐行歌词和已登记的自定义动作转发，系统播控中心使用系统按钮 |
 | 桌面小组件（主体 / 正在播放 / 插件预设与自定义 DSL） | WidgetKit（iOS 17+，需在 App 内启用只读凭据并保持 App Groups 一致） | Jetpack Glance（支持重配置、实时广播刷新与后台 WorkManager 同步） | FormExtensionAbility 服务卡片（支持多尺寸与主应用联动刷新） |
 
 插件发布前建议至少检查：

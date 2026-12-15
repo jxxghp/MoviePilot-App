@@ -947,12 +947,25 @@
         "method": "device.saveMedia",
         "result": {
           "saved": true,
-          "mimeType": "text/plain",
+          "mimeType": "image/png",
           "destination": "documents"
         }
       },
       "valid": true,
       "purpose": "结果与关联请求方法一致"
+    },
+    {
+      "id": "result-cancelled-device.saveMedia",
+      "schema": "plugin-device-v1.schema.json#/$defs/Result",
+      "instance": {
+        "method": "device.saveMedia",
+        "result": {
+          "saved": false,
+          "cancelled": true
+        }
+      },
+      "valid": true,
+      "purpose": "用户关闭文档保存选择器时返回显式取消结果"
     },
     {
       "id": "result-missing-device.saveMedia",
