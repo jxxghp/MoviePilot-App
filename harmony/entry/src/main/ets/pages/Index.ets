@@ -34,6 +34,7 @@ import {
   MpMediaItem,
   MpCastMember,
   MpSeasonInfo,
+  MpStorageFile,
   MoviePilotRepository,
   HarmonyPermissionState,
   harmonyPermissionsUnknown,
@@ -79,6 +80,24 @@ import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 'more'];
 const DIAGNOSTIC_SECTIONS: string[] = ['check', 'schedulers', 'logs', 'words', 'recognize', 'network'];
 
+/** 尚未显示的主 Tab 保留路由、转场标识和当前页面的入口参数。 */
+interface HarmonyTabRouteState {
+  routes: string[];
+  zoomKeys: string[];
+  fileRequest: string;
+  exploreSource: string;
+  libraryId: string;
+  libraryServer: string;
+  searchKeyword: string;
+  subscribeHistoryType: string;
+  media: MpMediaItem | null;
+  seasonSeries: MpMediaItem | null;
+  season: MpSeasonInfo;
+  seasonSeriesItemId: string;
+  seasonServer: string;
+  person: MpCastMember | null;
+}
+
 /**
  * MoviePilot HarmonyOS NEXT / HarmonyOS 7 主入口页面：
  * - 启动时自动恢复 HUKS 安全凭据会话、已保存服务器与主题外观快照，401/令牌失效自动全局登出；
@@ -122,7 +141,9 @@ struct Index {
   @State private savedServers: SavedServerEntry[] = [];
   @State private selectedTab: HarmonyMainTab = 'discover';
   @State private routeStack: string[] = [];
+  private tabRouteStates: Map<HarmonyMainTab, HarmonyTabRouteState> = new Map();
   @State private fileOpenRequest: string = '';
+  private fileResumeRequest: string = '';
   private fileOpenSequence: number = 0;
   @State private routeZoomKeys: string[] = [];
   private mediaZoomSeq: number = 0;
@@ -433,7 +454,7 @@ struct Index {
         return;
       }
       if (kind === 'discover') {
-        this.switchTab('discover');
+        this.switchTab('discover', true);
       } else if (kind === 'explore') {
         const src = String(obj['source'] ?? '');
         if (src.length > 0) {
@@ -441,17 +462,15 @@ struct Index {
         }
         this.pushRoute('explore');
       } else if (kind === 'subscriptions') {
-        this.switchTab('subscribe');
+        this.switchTab('subscribe', true);
       } else if (kind === 'subscribeCommunity') {
         this.pushRoute('subscribe_square');
       } else if (kind === 'calendar') {
         this.pushRoute('calendar');
       } else if (kind === 'dashboard') {
-        this.routeStack = [];
-        this.switchTab('dashboard');
+        this.switchTab('dashboard', true);
       } else if (kind === 'messages') {
-        this.routeStack = [];
-        this.switchTab('dashboard');
+        this.switchTab('dashboard', true);
         const nextRev = (AppStorage.get<number>('mp_open_messages_revision') ?? 0) + 1;
         AppStorage.setOrCreate('mp_open_messages_revision', nextRev);
       } else if (kind === 'search') {
@@ -507,20 +526,18 @@ struct Index {
         this.pushRoute('music');
       } else if (kind === 'playbackSettings') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'playback');
-        this.routeStack = ['settings'];
+        this.discardCurrentTabRoutes();
+        this.pushRoute('settings');
       } else if (kind === 'appearance') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'appearance');
-        this.routeStack = ['settings'];
+        this.discardCurrentTabRoutes();
+        this.pushRoute('settings');
       } else if (kind === 'users') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'users');
-        this.routeStack = [];
-        this.routeZoomKeys = [];
-        HarmonyMediaZoomStore.clear();
+        this.discardCurrentTabRoutes();
         this.pushRoute('users');
       } else if (kind === 'settings' || kind === 'systemSettings') {
-        this.routeStack = [];
-        this.routeZoomKeys = [];
-        HarmonyMediaZoomStore.clear();
+        this.discardCurrentTabRoutes();
         const advanced = kind === 'systemSettings';
         AppStorage.setOrCreate('mp_open_settings_sheet', advanced && this.isSuperuser ? 'system' : '');
         this.pushRoute(advanced ? 'systemSettings' : 'settings');
@@ -655,9 +672,9 @@ struct Index {
     return false;
   }
 
-  /** 将依赖全局内容源的探索页归一到实际音乐权限分类。 */
-  private permissionRouteName(route: string): string {
-    return route === 'explore' && this.exploreSource.trim().toLowerCase() === 'music' ? 'music' : route;
+  /** 按路由所属 Tab 的内容源判断探索页是否需要音乐权限。 */
+  private permissionRouteName(route: string, source: string = this.exploreSource): string {
+    return route === 'explore' && source.trim().toLowerCase() === 'music' ? 'music' : route;
   }
 
   /** 权限解析完成后将默认发现页回退到仍可用的安全主 Tab。 */
@@ -666,19 +683,16 @@ struct Index {
     const subscribeAllowed = this.canUsePermissionCategory('subscribe');
     if ((this.selectedTab === 'discover' && !discoveryAllowed) ||
       (this.selectedTab === 'subscribe' && !subscribeAllowed)) {
+      this.discardCurrentTabRoutes();
       this.selectedTab = 'dashboard';
+      this.restoreSavedTabRoutes('dashboard', false);
       this.tabsController.changeIndex(MAIN_TAB_ORDER.indexOf('dashboard'));
-      this.routeStack = [];
-      this.routeZoomKeys = [];
-      HarmonyMediaZoomStore.clear();
     }
     for (const route of this.routeStack) {
       const denied = harmonyRouteDeniedReason(this.permissionRouteName(route), this.permissionState,
         this.resourceSearchEnable, this.musicEnabled);
       if (denied.length > 0) {
-        this.routeStack = [];
-        this.routeZoomKeys = [];
-        HarmonyMediaZoomStore.clear();
+        this.discardCurrentTabRoutes();
         this.showPermissionToast(denied);
         break;
       }
@@ -731,6 +745,7 @@ struct Index {
     }
     if (route === 'files') {
       this.fileOpenRequest = JSON.stringify({ storage: 'local', path: '/', revision: ++this.fileOpenSequence });
+      this.fileResumeRequest = '';
     }
     const key = `zoom_${++this.mediaZoomSeq}`;
     if (route === 'detail' || route === 'mediaserver_detail') {
@@ -758,7 +773,93 @@ struct Index {
     }
   }
 
-  private switchTab(tab: HarmonyMainTab): void {
+  /** 将当前二级路由和入口参数保存在其所属 Tab。 */
+  private snapshotTabRoutes(): HarmonyTabRouteState {
+    return {
+      routes: this.routeStack,
+      zoomKeys: this.routeZoomKeys,
+      fileRequest: this.fileResumeRequest || this.fileOpenRequest,
+      exploreSource: this.exploreSource,
+      libraryId: this.activeLibraryId,
+      libraryServer: this.activeLibraryServer,
+      searchKeyword: this.resourceSearchKeyword,
+      subscribeHistoryType: this.subscribeHistoryType,
+      media: this.selectedMedia,
+      seasonSeries: this.selectedSeasonSeries,
+      season: this.selectedSeasonInfo,
+      seasonSeriesItemId: this.selectedSeasonSeriesItemId,
+      seasonServer: this.selectedSeasonServer,
+      person: this.selectedPerson
+    };
+  }
+
+  /** 同时恢复路由和入口参数；首次进入时将二级页面清空。 */
+  private restoreTabRoutes(state?: HarmonyTabRouteState): void {
+    this.routeStack = state?.routes ?? [];
+    this.routeZoomKeys = state?.zoomKeys ?? [];
+    this.fileOpenRequest = state?.fileRequest ?? '';
+    this.fileResumeRequest = '';
+    this.exploreSource = state?.exploreSource ?? 'tmdb_movies';
+    this.activeLibraryId = state?.libraryId ?? '';
+    this.activeLibraryServer = state?.libraryServer ?? '';
+    this.resourceSearchKeyword = state?.searchKeyword ?? '';
+    const historyType = state?.subscribeHistoryType ?? '电影';
+    this.subscribeHistoryType = historyType === '音乐' && !this.musicEnabled ? '电影' : historyType;
+    this.selectedMedia = state?.media ?? null;
+    this.selectedSeasonSeries = state?.seasonSeries ?? null;
+    this.selectedSeasonInfo = state?.season ?? {
+      seasonNumber: 1, name: '第 1 季', episodeCount: 0, airDate: '', posterUrl: '', overview: ''
+    };
+    this.selectedSeasonSeriesItemId = state?.seasonSeriesItemId ?? '';
+    this.selectedSeasonServer = state?.seasonServer ?? '';
+    this.selectedPerson = state?.person ?? null;
+  }
+
+  /** 返回被停用的 Tab 时重新验证其每个页面的权限和当前功能开关。 */
+  private deniedSavedRoute(state: HarmonyTabRouteState): string {
+    for (const route of state.routes) {
+      if (route === 'agent' && !this.agentEnabled) { return '智能助手已停用'; }
+      const denied = harmonyRouteDeniedReason(this.permissionRouteName(route, state.exploreSource),
+        this.permissionState, this.resourceSearchEnable, this.musicEnabled);
+      if (denied.length > 0) { return denied; }
+    }
+    return '';
+  }
+
+  /** 记录当前文件目录及其远端标识，保持恢复请求独立于正在工作的文件页。 */
+  private rememberFileLocation(request: string, storage: string, path: string, directories: MpStorageFile[]): void {
+    if (this.currentRoute() !== 'files' || request !== this.fileOpenRequest) { return; }
+    this.fileResumeRequest = JSON.stringify({ storage, path, directories, revision: ++this.fileOpenSequence });
+  }
+
+  /** 根路由操作回到当前栏目的一级页并释放其二级转场。 */
+  private discardCurrentTabRoutes(): void {
+    this.routeZoomKeys.forEach((key: string) => HarmonyMediaZoomStore.releaseRoute(key));
+    this.restoreTabRoutes();
+    HarmonyMediaZoomStore.resetActiveInteraction();
+  }
+
+  /** 回到暂存栏目时重新检查权限；指向一级页的深链只清除目标栏目的历史。 */
+  private restoreSavedTabRoutes(tab: HarmonyMainTab, reset: boolean): void {
+    const saved = this.tabRouteStates.get(tab);
+    this.tabRouteStates.delete(tab);
+    if (saved && (reset || this.deniedSavedRoute(saved).length > 0)) {
+      saved.zoomKeys.forEach((key: string) => HarmonyMediaZoomStore.releaseRoute(key));
+      this.restoreTabRoutes();
+      return;
+    }
+    this.restoreTabRoutes(saved);
+  }
+
+  /** 身份变更时清空当前及所有停用中的 Tab 页面和转场数据。 */
+  private clearSessionNavigation(): void {
+    this.tabRouteStates.clear();
+    this.restoreTabRoutes();
+    HarmonyMediaZoomStore.clear();
+  }
+
+  /** 切换时恢复目标 Tab 自己的二级栈，再点当前 Tab 保留返回一级页的入口。 */
+  private switchTab(tab: HarmonyMainTab, reset: boolean = false): void {
     const tabRoute = tab === 'discover' ? 'explore' : (tab === 'subscribe' ? 'subscriptions' : '');
     if (tabRoute.length > 0) {
       const denied = harmonyRouteDeniedReason(tabRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
@@ -767,10 +868,16 @@ struct Index {
         return;
       }
     }
-    this.selectedTab = tab;
-    this.routeStack = [];
-    this.routeZoomKeys = [];
-    HarmonyMediaZoomStore.clear();
+    if (tab === this.selectedTab) {
+      this.discardCurrentTabRoutes();
+    } else {
+      if (this.routeStack.length > 0) {
+        this.tabRouteStates.set(this.selectedTab, this.snapshotTabRoutes());
+      }
+      this.selectedTab = tab;
+      this.restoreSavedTabRoutes(tab, reset);
+      HarmonyMediaZoomStore.resetActiveInteraction();
+    }
     const idx = MAIN_TAB_ORDER.indexOf(tab);
     if (idx >= 0) {
       this.tabsController.changeIndex(idx);
@@ -998,7 +1105,7 @@ struct Index {
       } catch {
         // ignore web domStorage cleanup error
       }
-      this.routeStack = [];
+      this.clearSessionNavigation();
       this.selectedTab = 'discover';
     }
 
@@ -1067,7 +1174,7 @@ struct Index {
     } catch {
       // ignore web domStorage cleanup error
     }
-    this.routeStack = [];
+    this.clearSessionNavigation();
     this.selectedTab = 'discover';
     this.authStage = this.serverUrl.length > 0 ? 'login' : 'connect';
   }
@@ -1406,6 +1513,9 @@ struct Index {
         HarmonyLibraryPage({
           initialMode: this.currentRoute(),
           initialFileRequest: this.fileOpenRequest,
+          onFileLocationChanged: (request: string, storage: string, path: string, directories: MpStorageFile[]) => {
+            this.rememberFileLocation(request, storage, path, directories);
+          },
           onBack: () => this.popRoute(),
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })

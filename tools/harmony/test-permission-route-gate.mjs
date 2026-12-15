@@ -92,10 +92,110 @@ function extractIndexMethod(name) {
 }
 
 const compiledIndexMethods = ts.transpileModule(
-  `export class IndexHarness { ${extractIndexMethod('applyDeepLinkJson')}\n${extractIndexMethod('deepLinkDeniedReason')}\n${extractIndexMethod('canUsePermissionCategory')}\n${extractIndexMethod('permissionRouteName')}\n${extractIndexMethod('normalizeNavigationForPermissions')}\n${extractIndexMethod('pushRoute')} }`,
+  `export class IndexHarness { ${[
+    'applyDeepLinkJson', 'deepLinkDeniedReason', 'canUsePermissionCategory', 'permissionRouteName',
+    'normalizeNavigationForPermissions', 'pushRoute', 'switchTab', 'popRoute', 'snapshotTabRoutes',
+    'restoreTabRoutes', 'deniedSavedRoute', 'clearSessionNavigation', 'rememberFileLocation', 'currentRoute',
+    'discardCurrentTabRoutes', 'restoreSavedTabRoutes',
+  ].map(extractIndexMethod).join('\n')} }`,
   { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true },
 )
 assert.equal(compiledIndexMethods.diagnostics?.length ?? 0, 0)
+
+/** 切换 HarmonyOS 宽屏侧栏后，返回键应继续弹出当前 Tab 原有的二级路由。 */
+test('切换主 Tab 保持各自的二级路由和返回顺序', () => {
+  const indexExports = {}
+  const released = []
+  vm.runInNewContext(compiledIndexMethods.outputText, {
+    exports: indexExports,
+    harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
+    HarmonyMediaZoomStore: {
+      resetActiveInteraction: () => {}, bindPendingToRoute: () => {},
+      releaseRoute: key => released.push(key), clear: () => released.push('all'),
+    },
+    MAIN_TAB_ORDER: ['discover', 'subscribe', 'dashboard', 'more'],
+  })
+  const seenTabs = []
+  const page = Object.assign(new indexExports.IndexHarness(), {
+    selectedTab: 'discover',
+    tabRouteStates: new Map(),
+    permissionState: resolved({ discovery: true, subscribe: true }, true),
+    resourceSearchEnable: true,
+    musicEnabled: true,
+    exploreSource: 'tmdb_movies',
+    routeStack: ['explore', 'detail'],
+    routeZoomKeys: ['explore-key', 'detail-key'],
+    mediaZoomSeq: 10,
+    tabsController: { changeIndex: index => seenTabs.push(index) },
+    showPermissionToast: message => assert.fail(message),
+  })
+  page.switchTab('subscribe')
+  assert.deepEqual(Array.from(page.routeStack), [])
+  page.pushRoute('calendar')
+  page.switchTab('discover')
+  assert.deepEqual(Array.from(page.routeStack), ['explore', 'detail'])
+  assert.deepEqual(Array.from(page.routeZoomKeys), ['explore-key', 'detail-key'])
+  page.popRoute()
+  assert.deepEqual(Array.from(page.routeStack), ['explore'])
+  assert.deepEqual(released, ['detail-key'])
+  page.switchTab('subscribe')
+  assert.deepEqual(Array.from(page.routeStack), ['calendar'])
+  assert.deepEqual(seenTabs, [1, 0, 1])
+  page.applyDeepLinkJson(JSON.stringify({ kind: 'dashboard' }))
+  assert.equal(page.selectedTab, 'dashboard')
+  assert.deepEqual(Array.from(page.routeStack), [])
+  page.switchTab('subscribe')
+  assert.deepEqual(Array.from(page.routeStack), ['calendar'])
+  page.clearSessionNavigation()
+  page.switchTab('discover')
+  assert.deepEqual(Array.from(page.routeStack), [])
+  assert.deepEqual(released, ['detail-key', 'all'])
+})
+
+/** 文件目录按 Tab 与已提交的入口区分，恢复时保留远端目录标识并重新检查权限。 */
+test('恢复文件目录时保留实例和目录标识，权限撤回会丢弃缓存入口', () => {
+  const indexExports = {}
+  const released = []
+  vm.runInNewContext(compiledIndexMethods.outputText, {
+    exports: indexExports,
+    harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
+    HarmonyMediaZoomStore: {
+      resetActiveInteraction: () => {}, releaseRoute: key => released.push(key),
+    },
+    MAIN_TAB_ORDER: ['discover', 'subscribe', 'dashboard', 'more'],
+  })
+  const page = Object.assign(new indexExports.IndexHarness(), {
+    selectedTab: 'more',
+    tabRouteStates: new Map(),
+    permissionState: resolved({ manage: true }),
+    resourceSearchEnable: true,
+    musicEnabled: true,
+    exploreSource: 'tmdb_movies',
+    routeStack: [],
+    routeZoomKeys: [],
+    mediaZoomSeq: 0,
+    fileOpenSequence: 0,
+    tabsController: { changeIndex: () => {} },
+    showPermissionToast: message => assert.fail(message),
+  })
+  page.pushRoute('files')
+  const request = page.fileOpenRequest
+  const folders = [{ type: 'dir', storage: '115:account-b', path: '/shows/series/', fileId: 'folder-81' }]
+  page.rememberFileLocation(request, '115:account-b', '/shows/series/', folders)
+  page.switchTab('discover')
+  page.rememberFileLocation(request, 'local', '/stale/', [])
+  page.switchTab('more')
+  const restored = JSON.parse(page.fileOpenRequest)
+  assert.equal(restored.storage, '115:account-b')
+  assert.equal(restored.path, '/shows/series/')
+  assert.deepEqual(restored.directories, folders)
+  page.switchTab('discover')
+  page.permissionState = resolved({ manage: false })
+  page.switchTab('more')
+  assert.deepEqual(Array.from(page.routeStack), [])
+  assert.equal(page.fileOpenRequest, '')
+  assert.deepEqual(released, ['zoom_1'])
+})
 
 test('实际深链映射复用路由 RBAC，systemSettings 和所有诊断分区都要求管理员', () => {
   const indexExports = {}
@@ -182,7 +282,7 @@ test('管理员系统设置与用户深链保留受 admin 门禁的路由身份�
   vm.runInNewContext(compiledIndexMethods.outputText, {
     exports: indexExports,
     harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
-    HarmonyMediaZoomStore: { clear: () => {}, bindPendingToRoute: () => {} },
+    HarmonyMediaZoomStore: { resetActiveInteraction: () => {}, releaseRoute: () => {}, bindPendingToRoute: () => {} },
     AppStorage: { setOrCreate: (key, value) => settingsRequests.push([key, value]) },
   })
   const page = Object.assign(new indexExports.IndexHarness(), {
@@ -213,11 +313,11 @@ test('管理员系统设置与用户深链保留受 admin 门禁的路由身份�
 
 test('权限刷新检查整个导航返回栈，不能从允许的子页返回已失权父页', () => {
   const indexExports = {}
-  let zoomsCleared = 0
+  const released = []
   vm.runInNewContext(compiledIndexMethods.outputText, {
     exports: indexExports,
     harmonyRouteDeniedReason: exports.harmonyRouteDeniedReason,
-    HarmonyMediaZoomStore: { clear: () => { zoomsCleared += 1 } },
+    HarmonyMediaZoomStore: { resetActiveInteraction: () => {}, releaseRoute: key => released.push(key) },
   })
   const notices = []
   const page = Object.assign(new indexExports.IndexHarness(), {
@@ -233,6 +333,6 @@ test('权限刷新检查整个导航返回栈，不能从允许的子页返回�
   page.normalizeNavigationForPermissions()
   assert.deepEqual(Array.from(page.routeStack), [])
   assert.deepEqual(Array.from(page.routeZoomKeys), [])
-  assert.equal(zoomsCleared, 1)
+  assert.deepEqual(released, ['file-zoom', 'detail-zoom'])
   assert.match(notices[0], /无下载与文件整理权限/)
 })
