@@ -78,6 +78,9 @@ data class MediaCardItem(
         get() = played == true && (unplayedEpisodeCount ?: 0) == 0
 }
 
+/** 社区分享的服务端标识与用于原生展示和复用的媒体信息。 */
+data class SubscribeCommunityShare(val id: String, val card: MediaCardItem)
+
 /** 媒体服务器继续观看条目。 */
 @Serializable
 data class ContinueWatchingItem(

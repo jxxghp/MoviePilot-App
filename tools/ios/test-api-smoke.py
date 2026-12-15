@@ -163,6 +163,8 @@ def main():
         supported.append("testNativeInstalledPluginManualOrder")
         supported.append("testNativeMessageCategoryCanReadOlderPages")
         supported.append("testNativeAgentDirectoryOpensOlderSession")
+        supported.append("testNativeSubscribeCommunitySearchPages")
+        supported.append("testNativeSubscribeEditorAndCommunityForkFlows")
         if set(args.only_test) - set(supported):
             raise ValueError("只能选择已声明的 smoke 用例")
         tests = list(dict.fromkeys(args.only_test))

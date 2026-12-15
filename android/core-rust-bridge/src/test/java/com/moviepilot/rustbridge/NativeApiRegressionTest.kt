@@ -54,6 +54,36 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 分享目录保留服务端搜索和独立分享身份，同媒体的多条规则可以同时出现。 */
+    @Test fun subscribeCommunityQueryContract() = runBlocking {
+        ApiFixture().use { api ->
+            val calls = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                require(exchange.requestURI.path.endsWith("/api/v1/subscribe/shares"))
+                val query = java.net.URLDecoder.decode(exchange.requestURI.rawQuery, Charsets.UTF_8.name())
+                calls += query
+                when (query) {
+                    "page=2&count=30&name=galaxy series" -> exchange.reply(
+                        200,
+                        """{"success":true,"data":[{"id":41,"name":"galaxy series","share_title":"原盘规则","media_id":"71","share_user":"同一位作者"},{"id":42,"name":"galaxy series","share_title":"高码率规则","media_id":"71","share_user":"同一位作者"}]}""",
+                    )
+                    "page=3&count=30&name=galaxy series" -> exchange.reply(503, "{}")
+                    "page=1&count=30" -> exchange.reply(200, "[]")
+                    else -> error("意外的分享目录查询")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = requireNotNull(repo.session.value as? SessionState.Authenticated)
+            val result = repo.fetchSubscribeShares(2, 30, " galaxy series ", owner).getOrThrow()
+            assertEquals(listOf("41", "42"), result.map { it.id })
+            assertEquals(listOf("原盘规则", "高码率规则"), result.map { it.card.title })
+            assertTrue(repo.fetchSubscribeShares(3, 30, "galaxy series", owner).isFailure)
+            assertTrue(repo.fetchSubscribeShares(1, 30, "", owner).getOrThrow().isEmpty())
+            assertEquals(3, calls.size)
+        }
+    }
+
     /** 分页使用后端 count，区分带类型消息、已读完、网关失败与切换认证。 */
     @Test fun messageCenterPageContract() = runBlocking {
         ApiFixture().use { api ->

@@ -2892,9 +2892,38 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     suspend fun fetchSubscribePopular(stype: String = "电影", page: Int = 1): List<MediaCardItem> =
         fetchMediaList(listOf("subscribe", "popular"), listOf("stype" to stype, "page" to page.toString()))
 
-    /** 读取社区分享的订阅。 */
-    suspend fun fetchSubscribeShares(page: Int = 1): List<MediaCardItem> =
-        fetchMediaList(listOf("subscribe", "shares"), listOf("page" to page.toString()))
+    /** 按服务端关键词分页读取社区分享，成功空列表与失败分别返回。 */
+    suspend fun fetchSubscribeShares(
+        page: Int,
+        count: Int,
+        name: String,
+        owner: SessionState.Authenticated,
+    ): Result<List<SubscribeCommunityShare>> {
+        val query = buildList {
+            add("page" to page.toString())
+            add("count" to count.toString())
+            name.trim().takeIf { it.isNotEmpty() }?.let { add("name" to it) }
+        }
+        val received = authedRequest(
+            listOf("subscribe", "shares"),
+            query = query,
+            expectedSession = owner,
+            cancellable = true,
+        ).getOrElse { return Result.failure(it) }
+        return runCatching {
+            check(received.status in 200..299) { "HTTP ${received.status}" }
+            val values = extractArrayOrNull(received.body) ?: error("订阅分享响应格式错误")
+            values.map { value ->
+                val obj = value.asObj() ?: error("订阅分享条目格式错误")
+                val media = parseMediaCard(value) ?: error("订阅分享缺少标题")
+                val shareTitle = obj.str("share_title")?.takeIf { it.isNotBlank() }
+                val card = if (shareTitle == null) media else media.copy(title = shareTitle)
+                val id = obj.str("id")?.takeIf { it.isNotBlank() }
+                    ?: "${card.source}|${card.resolvedId}|${card.season}|${card.shareUser}|${obj.str("share_title")}"
+                SubscribeCommunityShare(id, card)
+            }
+        }
+    }
 
     /** 分页拉取已完成订阅历史（`GET /api/v1/subscribe/history/{mtype}?page=&count=`）。 */
     suspend fun fetchSubscribeHistory(

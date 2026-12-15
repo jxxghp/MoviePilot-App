@@ -38,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -63,6 +64,7 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -108,6 +110,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,6 +123,7 @@ import com.moviepilot.designsystem.CinematicGlassCapsule
 import com.moviepilot.designsystem.CinematicGlassSurface
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.ExpressiveHeaderActionButton
+import com.moviepilot.designsystem.NativeFormSearchBar
 import com.moviepilot.designsystem.ExpressivePillTabRow
 import com.moviepilot.designsystem.ExpressiveTintedScaffold
 import com.moviepilot.designsystem.LocalBottomOverlayInset
@@ -147,6 +152,7 @@ import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SessionState
+import com.moviepilot.rustbridge.SubscribeCommunityShare
 import com.moviepilot.rustbridge.SubscribeDownloadFileDto
 import com.moviepilot.rustbridge.SubscribeEpisodeFileGroupDto
 import com.moviepilot.rustbridge.SubscribeFilesInfoDto
@@ -2022,6 +2028,8 @@ fun SubscribeCommunityScreen(
     }
 }
 
+/** 订阅广场保留热门推荐视图，社区分享使用服务端搜索和独立分页。 */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubscribeCommunityContent(
     repository: MoviePilotRepository,
@@ -2035,6 +2043,9 @@ private fun SubscribeCommunityContent(
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val owner = repository.session.collectAsState().value as? SessionState.Authenticated
+    val authScope = repository.globalSearchSession.collectAsState().value
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val cols = AdaptiveDeviceLayout.posterGridColumns()
     val tabKeys = remember { listOf("popular_movie", "popular_tv", "shares") }
@@ -2042,22 +2053,83 @@ private fun SubscribeCommunityContent(
     var internalIdx by rememberSaveable { mutableIntStateOf(0) }
     val selectedIdx = externalTabIndex ?: internalIdx
     val tab = tabKeys[selectedIdx.coerceIn(0, tabKeys.lastIndex)]
-    var items by remember(tab) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
-    var isLoading by remember(tab) { mutableStateOf(true) }
-    var forkedIds by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
-    var forkingId by remember { mutableStateOf<String?>(null) }
-    var pendingForkShare by remember { mutableStateOf<MediaCardItem?>(null) }
+    var popular by remember(tab, authScope) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
+    var isLoading by remember(tab, authScope) { mutableStateOf(true) }
+    var shares by remember(authScope) { mutableStateOf<List<SubscribeCommunityShare>>(emptyList()) }
+    var draftName by remember(authScope) { mutableStateOf("") }
+    var shareLookup by remember(authScope) { mutableStateOf("") }
+    var appliedName by remember(authScope) { mutableStateOf("") }
+    var shareReload by remember(authScope) { mutableIntStateOf(0) }
+    var shareGeneration by remember(authScope) { mutableIntStateOf(0) }
+    var nextSharePage by remember(authScope) { mutableIntStateOf(2) }
+    var sharesHaveMore by remember(authScope) { mutableStateOf(false) }
+    var isLoadingMoreShares by remember(authScope) { mutableStateOf(false) }
+    var failedSharePage by remember(authScope) { mutableStateOf<Int?>(null) }
+    var forkedIds by rememberSaveable(owner?.serverUrl, owner?.identity?.name) { mutableStateOf<Set<String>>(emptySet()) }
+    var forkingId by remember(authScope) { mutableStateOf<String?>(null) }
+    var pendingForkShare by remember(authScope) { mutableStateOf<SubscribeCommunityShare?>(null) }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
 
-    LaunchedEffect(tab) {
-        isLoading = true
-        items = when (tab) {
-            "popular_movie" -> repository.fetchSubscribePopular("电影", 1)
-            "popular_tv" -> repository.fetchSubscribePopular("电视剧", 1)
-            else -> repository.fetchSubscribeShares(1)
+    /** 服务端关键词与原始页码绑定，刷新或切换账号会使在途续页失效。 */
+    suspend fun loadShares(first: Boolean) {
+        val session = owner ?: return
+        val pageSize = 30
+        val page = if (first) 1 else nextSharePage
+        val name = shareLookup
+        if (first) {
+            shareGeneration += 1
+            isLoading = true
+            isLoadingMoreShares = false
+            if (appliedName != name) {
+                appliedName = name
+                shares = emptyList()
+                sharesHaveMore = false
+            }
+        } else {
+            if (isLoading || isLoadingMoreShares || !sharesHaveMore || failedSharePage == 1) return
+            isLoadingMoreShares = true
         }
-        isLoading = false
+        val generation = shareGeneration
+        failedSharePage = null
+        try {
+            val result = repository.fetchSubscribeShares(page, pageSize, name, session)
+            if (shareGeneration != generation || name != shareLookup || repository.globalSearchSession.value !== authScope) return
+            val received = result.getOrNull()
+            if (received == null) {
+                failedSharePage = page
+                return
+            }
+            val existing = if (first) emptyList() else shares
+            val known = existing.mapTo(mutableSetOf()) { it.id }
+            shares = existing + received.filter { known.add(it.id) }
+            nextSharePage = page + 1
+            sharesHaveMore = received.size >= pageSize
+            if (first) listState.requestScrollToItem(0)
+        } finally {
+            if (shareGeneration == generation) {
+                if (first) isLoading = false else isLoadingMoreShares = false
+            }
+        }
+    }
+
+    /** 提交或清空关键词后，从服务端第一页重新开始。 */
+    fun submitShareSearch() {
+        shareLookup = draftName.trim()
+        shareReload += 1
+        focusManager.clearFocus()
+    }
+
+    LaunchedEffect(tab, authScope, shareReload) {
+        if (tab == "shares") {
+            loadShares(first = true)
+        } else {
+            shareGeneration += 1
+            isLoadingMoreShares = false
+            isLoading = true
+            popular = repository.fetchSubscribePopular(if (tab == "popular_movie") "电影" else "电视剧", 1)
+            isLoading = false
+        }
     }
 
     Column(modifier = modifier) {
@@ -2085,7 +2157,24 @@ private fun SubscribeCommunityContent(
             Spacer(Modifier.height(14.dp))
         }
 
-        if (isLoading && items.isEmpty()) {
+        if (tab == "shares") {
+            NativeFormSearchBar(
+                value = draftName,
+                onValueChange = { value ->
+                    draftName = value
+                    if (value.isEmpty() && shareLookup.isNotEmpty()) submitShareSearch()
+                },
+                placeholder = "搜索社区分享",
+                modifier = Modifier.padding(horizontal = margin, vertical = 6.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submitShareSearch() }),
+                trailing = {
+                    TextButton(onClick = { submitShareSearch() }) { Text("搜索") }
+                },
+            )
+        }
+
+        if (isLoading && (if (tab == "shares") shares.isEmpty() else popular.isEmpty())) {
             if (tab == "shares") {
                 NativeCardListSkeleton(
                     style = SkeletonCardStyle.PosterRow,
@@ -2102,106 +2191,138 @@ private fun SubscribeCommunityContent(
                 )
             }
         } else if (tab == "shares") {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            PullToRefreshBox(
+                isRefreshing = isLoading,
+                onRefresh = { scope.launch { loadShares(first = true) } },
                 modifier = Modifier.weight(1f),
             ) {
-                items(items, key = { "${it.resolvedId}-${it.shareUser}" }) { share ->
-                    val shareKey = "${share.resolvedId}_${share.shareUser}"
-                    val isForked = shareKey in forkedIds
-                    val isForking = forkingId == shareKey
-                    CinematicPanel(
-                        padding = 14.dp,
-                        modifier = Modifier.clickable {
-                            if (!isForked && !isForking) {
-                                pendingForkShare = share
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (failedSharePage == 1) {
+                        item {
+                            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("暂时无法载入订阅分享", color = colors.textSecondary)
+                                TextButton(onClick = { scope.launch { loadShares(first = true) } }) { Text("重试") }
                             }
-                        },
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier.width(58.dp).height(86.dp).clip(RoundedCornerShape(10.dp)).background(colors.chipFill),
-                            ) {
-                                if (!share.posterPath.isNullOrBlank()) {
-                                    AsyncImage(model = share.posterPath, contentDescription = share.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        }
+                    } else if (shares.isEmpty()) {
+                        item {
+                            Text("暂无匹配的订阅分享", modifier = Modifier.padding(vertical = 24.dp), color = colors.textSecondary)
+                        }
+                    }
+                    items(shares, key = { it.id }) { entry ->
+                        val share = entry.card
+                        val shareKey = entry.id
+                        val isForked = shareKey in forkedIds
+                        val isForking = forkingId == shareKey
+                        CinematicPanel(
+                            padding = 14.dp,
+                            modifier = Modifier.clickable {
+                                if (!isForked && !isForking) {
+                                    pendingForkShare = entry
                                 }
-                            }
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                            },
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier.width(58.dp).height(86.dp).clip(RoundedCornerShape(10.dp)).background(colors.chipFill),
                                 ) {
-                                    Text(
-                                        text = share.title,
-                                        color = colors.textPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (share.popularityCount > 0) {
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(colors.warning.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
-                                                .border(0.6.dp, colors.warning.copy(alpha = 0.34f), CircleShape)
-                                                .padding(horizontal = 7.dp, vertical = 2.5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.LocalFireDepartment,
-                                                contentDescription = "复用次数",
-                                                tint = colors.warning,
-                                                modifier = Modifier.size(12.dp),
-                                            )
-                                            Text(
-                                                text = "${share.popularityCount}",
-                                                color = colors.warning,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
+                                    if (!share.posterPath.isNullOrBlank()) {
+                                        AsyncImage(model = share.posterPath, contentDescription = share.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     }
                                 }
-                                if (!share.shareComment.isNullOrBlank()) {
-                                    Text(share.shareComment!!, color = colors.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    if (!share.shareUser.isNullOrBlank()) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Text(
-                                            text = "分享者：${share.shareUser}",
-                                            color = colors.textMuted,
-                                            fontSize = 11.sp,
+                                            text = share.title,
+                                            color = colors.textPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f),
                                         )
-                                    } else {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    NativeAdaptivePill(
-                                        title = when {
-                                            isForked -> "已复用"
-                                            isForking -> "复用中…"
-                                            else -> "复用订阅"
-                                        },
-                                        selected = !isForked,
-                                        onClick = {
-                                            if (!isForked && !isForking) {
-                                                pendingForkShare = share
+                                        if (share.popularityCount > 0) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(colors.warning.copy(alpha = if (colors.isDark) 0.18f else 0.12f))
+                                                    .border(0.6.dp, colors.warning.copy(alpha = 0.34f), CircleShape)
+                                                    .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.LocalFireDepartment,
+                                                    contentDescription = "复用次数",
+                                                    tint = colors.warning,
+                                                    modifier = Modifier.size(12.dp),
+                                                )
+                                                Text(
+                                                    text = "${share.popularityCount}",
+                                                    color = colors.warning,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
                                             }
-                                        },
-                                    )
+                                        }
+                                    }
+                                    if (!share.shareComment.isNullOrBlank()) {
+                                        Text(share.shareComment!!, color = colors.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (!share.shareUser.isNullOrBlank()) {
+                                            Text(
+                                                text = "分享者：${share.shareUser}",
+                                                color = colors.textMuted,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        NativeAdaptivePill(
+                                            title = when {
+                                                isForked -> "已复用"
+                                                isForking -> "复用中…"
+                                                else -> "复用订阅"
+                                            },
+                                            selected = !isForked,
+                                            onClick = {
+                                                if (!isForked && !isForking) {
+                                                    pendingForkShare = entry
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (sharesHaveMore && failedSharePage != 1 && !isLoading) {
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (isLoadingMoreShares) {
+                                    CircularProgressIndicator(Modifier.size(24.dp))
+                                } else {
+                                    TextButton(onClick = { scope.launch { loadShares(first = false) } }) {
+                                        Text(if (failedSharePage != null) "读取失败，重试" else "加载更多")
+                                    }
                                 }
                             }
                         }
@@ -2217,7 +2338,7 @@ private fun SubscribeCommunityContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                items(items, key = { "${it.resolvedId}-${it.title}" }) { item ->
+                items(popular, key = { "${it.resolvedId}-${it.title}" }) { item ->
                     val hotText = when {
                         item.popularityCount >= 1000 -> "🔥 ${String.format("%.1fk", item.popularityCount / 1000.0)}"
                         item.popularityCount > 0 -> "🔥 ${item.popularityCount}"
@@ -2237,8 +2358,9 @@ private fun SubscribeCommunityContent(
         }
     }
 
-    pendingForkShare?.let { share ->
-        val shareKey = "${share.resolvedId}_${share.shareUser}"
+    pendingForkShare?.let { entry ->
+        val share = entry.card
+        val shareKey = entry.id
         AlertDialog(
             onDismissRequest = { pendingForkShare = null },
             title = { Text("复用订阅") },
@@ -2255,7 +2377,9 @@ private fun SubscribeCommunityContent(
                         if (shareKey !in forkedIds && forkingId != shareKey) {
                             forkingId = shareKey
                             scope.launch {
+                                if (repository.globalSearchSession.value !== authScope) return@launch
                                 val (ok, msg) = repository.forkSubscribeShare(share)
+                                if (repository.globalSearchSession.value !== authScope) return@launch
                                 forkingId = null
                                 if (ok) {
                                     forkedIds = forkedIds + shareKey

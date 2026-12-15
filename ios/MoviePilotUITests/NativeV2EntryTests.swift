@@ -2597,6 +2597,51 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 分享搜索提交给服务端，保留命中的不同分享标题，续页失败按原页重试。
+  func testNativeSubscribeCommunitySearchPages() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "subscribe-share-pages")
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    tap(app.buttons["native-subscriptions-community"], app: app)
+    tap(app.buttons["native-community-tab-社区分享"], app: app)
+    XCTAssertTrue(app.buttons["native-share-fork-601"].waitForExistence(timeout: 10))
+    let content = app.scrollViews["native-community-scroll"]
+    let inlineSearch = app.textFields["native-community-search"]
+    let nativeSearch = app.searchFields.firstMatch
+    if !inlineSearch.isHittable && !nativeSearch.isHittable {
+      content.swipeDown()
+    }
+    let field = inlineSearch.exists ? inlineSearch : nativeSearch
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    XCTAssertTrue(field.isHittable)
+    // 系统搜索栏位于导航区，正文滚动助手只适用于导航区下方的控件。
+    field.tap()
+    field.typeText("galaxy\n")
+    XCTAssertTrue(app.staticTexts["合成分享规则 01"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-share-fork-601"].exists)
+    let more = app.buttons["native-community-next-page"]
+    for _ in 0..<14 where !more.isHittable { content.swipeUp(velocity: .fast) }
+    XCTAssertTrue(more.isHittable)
+    more.tap()
+    let retry = app.buttons.matching(identifier: "native-community-next-page")
+      .matching(NSPredicate(format: "label == %@", "读取失败，重试")).firstMatch
+    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    retry.tap()
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    more.tap()
+    let older = app.buttons["native-share-fork-1061"]
+    if !older.exists { content.swipeUp() }
+    XCTAssertTrue(older.waitForExistence(timeout: 10))
+    XCTAssertFalse(more.exists)
+    capture("subscribe-community-search-page-three")
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["share-search:page:1"], 1)
+    XCTAssertEqual(counts["a"]?["share-search:page:2"], 2)
+    XCTAssertEqual(counts["a"]?["share-search:page:3"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 冷启动读取音乐关闭策略后仍显示影视推荐，只隐藏音乐入口且不发起音乐请求。
   func testNativeMusicDisabledHidesDiscoverySearchAndSettings() async throws {
     let app = try await signInToNativeBusiness(mode: "music-disabled")

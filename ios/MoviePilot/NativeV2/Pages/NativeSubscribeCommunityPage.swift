@@ -28,6 +28,13 @@ struct NativeSubscribeCommunityPage: View {
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var reloadToken = 0
+  private static let sharePageSize = 30
+  @State private var shareLookup = ""
+  @State private var nextSharePage = 2
+  @State private var sharesHaveMore = false
+  @State private var isLoadingMoreShares = false
+  @State private var loadMoreSharesFailed = false
+  @State private var loadGeneration = 0
   @State private var pendingFork: NativeSubscribeShareItem?
   @State private var forkingID: Int?
   @State private var feedback: NativeCommunityFeedback?
@@ -63,11 +70,19 @@ struct NativeSubscribeCommunityPage: View {
         .navigationTitle("订阅广场")
         .navigationBarTitleDisplayMode(.inline)
         .nativeTopNavigationBar()
-        .searchable(text: $searchText, prompt: "筛选片名或分享标题")
+        .searchable(text: $searchText, prompt: selectedTab == .shares ? "搜索社区分享" : "筛选片名")
         .onSubmit(of: .search) { reloadToken += 1 }
       }
     }
     .task(id: "\(selectedTab.rawValue)|\(reloadToken)") { await load() }
+    .onChange(of: searchText) { value in
+      if selectedTab == .shares,
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !shareLookup.isEmpty
+      {
+        reloadToken += 1
+      }
+    }
+    .onDisappear { loadGeneration += 1 }
     .alert(
       "复用订阅",
       isPresented: Binding(
@@ -124,6 +139,7 @@ struct NativeSubscribeCommunityPage: View {
         } else if loadFailed && isCurrentEmpty {
           failureCard
         } else if selectedTab == .shares {
+          if loadFailed { failureCard }
           sharesContent
         } else {
           popularGrid
@@ -147,7 +163,7 @@ struct NativeSubscribeCommunityPage: View {
       Image(systemName: "magnifyingglass")
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
-      TextField("筛选片名或分享标题…", text: $searchText)
+      TextField(selectedTab == .shares ? "搜索社区分享…" : "筛选片名…", text: $searchText)
         .font(.subheadline)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
@@ -157,9 +173,6 @@ struct NativeSubscribeCommunityPage: View {
       if !searchText.isEmpty {
         Button {
           searchText = ""
-          if selectedTab == .shares {
-            reloadToken += 1
-          }
         } label: {
           Image(systemName: "xmark.circle.fill")
             .font(.caption)
@@ -354,13 +367,23 @@ struct NativeSubscribeCommunityPage: View {
   /// 社区分享订阅卡片清单，展示分享者、复用次数、过滤标签与一键复用动作。
   @ViewBuilder
   private var sharesContent: some View {
-    let items = filteredShares
-    if items.isEmpty {
+    if shareItems.isEmpty {
       emptyCard(title: "暂无匹配的订阅分享", subtitle: "尝试修改搜索关键词或下拉刷新。")
     } else {
       LazyVStack(spacing: 12) {
-        ForEach(items) { share in
+        ForEach(shareItems) { share in
           shareCard(share)
+        }
+        if sharesHaveMore && !isLoading && !loadFailed {
+          if isLoadingMoreShares {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 44)
+          } else {
+            Button(loadMoreSharesFailed ? "读取失败，重试" : "加载更多") {
+              Task { await loadMoreShares() }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .accessibilityIdentifier("native-community-next-page")
+          }
         }
       }
     }
@@ -478,17 +501,6 @@ struct NativeSubscribeCommunityPage: View {
     return popularItems.filter { $0.title.lowercased().contains(trimmed) }
   }
 
-  /// 过滤后的社区分享列表。
-  private var filteredShares: [NativeSubscribeShareItem] {
-    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !trimmed.isEmpty else { return shareItems }
-    return shareItems.filter {
-      $0.displayTitle.lowercased().contains(trimmed)
-        || ($0.shareComment ?? "").lowercased().contains(trimmed)
-        || ($0.shareUser ?? "").lowercased().contains(trimmed)
-    }
-  }
-
   /// 操作结果横幅。
   private func feedbackBanner(_ feedback: NativeCommunityFeedback) -> some View {
     CinematicPanel(padding: 11) {
@@ -538,27 +550,35 @@ struct NativeSubscribeCommunityPage: View {
     }
   }
 
-  /// 按当前分区拉取热门订阅或社区分享列表。
+  /// 刷新当前分区，社区搜索提交给服务端，旧查询不能覆盖后发结果。
   private func load() async {
+    loadGeneration += 1
+    let generation = loadGeneration
+    let tab = selectedTab
     isLoading = true
     loadFailed = false
-    defer { isLoading = false }
+    isLoadingMoreShares = false
+    loadMoreSharesFailed = false
+    defer {
+      if generation == loadGeneration { isLoading = false }
+    }
     do {
-      if selectedTab == .shares {
-        var query = [
-          URLQueryItem(name: "page", value: "1"),
-          URLQueryItem(name: "count", value: "30"),
-        ]
-        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { query.append(URLQueryItem(name: "name", value: trimmed)) }
-        let endpoint = try APIEndpoint(path: ["subscribe", "shares"], query: query)
-        let loaded = try await session.request(
-          endpoint, as: [NativeSubscribeShareItem].self, requiring: .init(category: .subscribe)
-        ).value
+      if tab == .shares {
+        let name = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name != shareLookup {
+          shareLookup = name
+          shareItems = []
+          sharesHaveMore = false
+        }
+        let loaded = try await fetchShares(page: 1, name: name)
         try Task.checkCancellation()
-        shareItems = loaded
+        guard generation == loadGeneration, selectedTab == tab else { return }
+        var known = Set<Int>()
+        shareItems = loaded.filter { known.insert($0.id).inserted }
+        nextSharePage = 2
+        sharesHaveMore = loaded.count >= Self.sharePageSize
       } else {
-        let stype = selectedTab == .popularMovies ? "电影" : "电视剧"
+        let stype = tab == .popularMovies ? "电影" : "电视剧"
         let endpoint = try APIEndpoint(
           path: ["subscribe", "popular"],
           query: [
@@ -570,13 +590,53 @@ struct NativeSubscribeCommunityPage: View {
           endpoint, as: [NativePopularSubscribeRaw].self, requiring: .init(category: .subscribe)
         ).value
         try Task.checkCancellation()
+        guard generation == loadGeneration, selectedTab == tab else { return }
         popularItems = loaded.compactMap { $0.project(fallbackType: stype) }
       }
     } catch is CancellationError {
       return
     } catch {
-      loadFailed = true
+      if generation == loadGeneration && selectedTab == tab { loadFailed = true }
     }
+  }
+
+  /// 续读同一服务端搜索，追加按分享 ID 去重，失败时维持原页码。
+  private func loadMoreShares() async {
+    guard selectedTab == .shares, sharesHaveMore, !isLoading, !isLoadingMoreShares, !loadFailed
+    else { return }
+    let generation = loadGeneration
+    let page = nextSharePage
+    isLoadingMoreShares = true
+    loadMoreSharesFailed = false
+    defer {
+      if generation == loadGeneration { isLoadingMoreShares = false }
+    }
+    do {
+      let loaded = try await fetchShares(page: page, name: shareLookup)
+      try Task.checkCancellation()
+      guard generation == loadGeneration, selectedTab == .shares else { return }
+      var known = Set(shareItems.map(\.id))
+      shareItems.append(contentsOf: loaded.filter { known.insert($0.id).inserted })
+      nextSharePage = page + 1
+      sharesHaveMore = loaded.count >= Self.sharePageSize
+    } catch is CancellationError {
+      return
+    } catch {
+      if generation == loadGeneration && selectedTab == .shares { loadMoreSharesFailed = true }
+    }
+  }
+
+  /// 使用后端共享目录提供的关键词和页码契约。
+  private func fetchShares(page: Int, name: String) async throws -> [NativeSubscribeShareItem] {
+    var query = [
+      URLQueryItem(name: "page", value: String(page)),
+      URLQueryItem(name: "count", value: String(Self.sharePageSize)),
+    ]
+    if !name.isEmpty { query.append(URLQueryItem(name: "name", value: name)) }
+    let endpoint = try APIEndpoint(path: ["subscribe", "shares"], query: query)
+    return try await session.request(
+      endpoint, as: [NativeSubscribeShareItem].self, requiring: .init(category: .subscribe)
+    ).value
   }
 
   /// 显式二次确认后单次提交复用分享订阅（`POST /api/v1/subscribe/fork`）。
