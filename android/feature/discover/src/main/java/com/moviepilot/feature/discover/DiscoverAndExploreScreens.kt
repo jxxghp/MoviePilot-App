@@ -169,6 +169,7 @@ import com.moviepilot.rustbridge.MediaPlaybackManifestDto
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MediaServerItemDetailDto
 import com.moviepilot.rustbridge.PlaybackChapterDto
+import com.moviepilot.media.bluray.BlurayNative
 import com.moviepilot.media.bluray.BlurayProbe
 import com.moviepilot.media.bluray.BlurayProbeResult
 import androidx.compose.foundation.BorderStroke
@@ -1046,12 +1047,13 @@ fun DiscoverScreen(
                                                 val cwKey = continueBlurayKey(cw)
                                                 // 卡片进入可视区后按需探测一次蓝光，命中才显示角标。
                                                 LaunchedEffect(cwKey) {
+                                                    if (!BlurayNative.available) return@LaunchedEffect
                                                     if (cwKey in blurayProbedKeys || blurayPresence.containsKey(cwKey)) return@LaunchedEffect
                                                     if (!isMovieContinue(cw) || cw.id.isBlank() || cw.server.isBlank()) return@LaunchedEffect
                                                     blurayProbedKeys += cwKey
                                                     val manifest = repository.fetchVideoStreamInfo(cw.id, cw.server) ?: return@LaunchedEffect
                                                     val probed = BlurayProbe.probe(cw.id, manifest) ?: return@LaunchedEffect
-                                                    if (probed.isBluray) blurayPresence[cwKey] = probed
+                                                    if (probed.isBluray && BlurayNative.supportsMenu(probed.isIso)) blurayPresence[cwKey] = probed
                                                 }
                                                 Column(
                                                     modifier = Modifier
@@ -1076,15 +1078,15 @@ fun DiscoverScreen(
                                                                     null to null
                                                                 }
                                                                 if (manifest != null) {
-                                                                    val probed = blurayPresence[cwKey] ?: if (isMovieContinue(cw)) {
+                                                                    val probed = blurayPresence[cwKey] ?: if (BlurayNative.available && isMovieContinue(cw)) {
                                                                         BlurayProbe.probe(manifest.itemId, manifest)?.also { result ->
                                                                             blurayProbedKeys += cwKey
-                                                                            if (result.isBluray) blurayPresence[cwKey] = result
+                                                                            if (result.isBluray && BlurayNative.supportsMenu(result.isIso)) blurayPresence[cwKey] = result
                                                                         }
                                                                     } else {
                                                                         null
                                                                     }
-                                                                    val reachable = if (probed?.isBluray == true && !probed.path.isNullOrBlank()) {
+                                                                    val reachable = if (probed?.isBluray == true && BlurayNative.supportsMenu(probed.isIso) && !probed.path.isNullOrBlank()) {
                                                                         runCatching {
                                                                             withTimeoutOrNull(5_000L) {
                                                                                 probeBlurayReachable(probed.path.orEmpty())

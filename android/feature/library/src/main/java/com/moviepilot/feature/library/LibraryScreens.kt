@@ -141,10 +141,11 @@ import com.moviepilot.media.LocalMediaMetadataExtractor
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.media.bluray.BlurayMenuScreen
+import com.moviepilot.media.bluray.BlurayNative
 import com.moviepilot.media.bluray.BlurayPlaylistParser
-import com.moviepilot.media.bluray.BlurayVfs
 import com.moviepilot.media.bluray.IsoBlurayVfs
 import com.moviepilot.media.bluray.StorageHttpVfs
+import com.moviepilot.media.bluray.UdfNative
 import com.moviepilot.rustbridge.DirectoryConfigDto
 import com.moviepilot.rustbridge.ManualTransferPreviewItemDto
 import com.moviepilot.rustbridge.MediaCardItem
@@ -255,6 +256,7 @@ private fun mergeLocalSmbStorages(
     return serverStorages + localEntries
 }
 
+/** 将后端文件类型归类为文件管理支持的操作类型。 */
 private fun StorageFileDto.storageItemCategory(): StorageItemCategory {
     if (type == "dir") return StorageItemCategory.DIR
     val ext = (extension?.takeIf { it.isNotBlank() } ?: name.substringAfterLast('.', "")).lowercase()
@@ -267,6 +269,11 @@ private fun StorageFileDto.storageItemCategory(): StorageItemCategory {
         else -> StorageItemCategory.OTHER
     }
 }
+
+/** 识别 ISO 文件，并兼容旧存储只返回文件名的目录清单。 */
+internal fun StorageFileDto.isBlurayIso(): Boolean =
+    type != "dir" && (extension?.takeIf { it.isNotBlank() } ?: name.substringAfterLast('.', ""))
+        .equals("iso", ignoreCase = true)
 
 /** 批量操作前过滤不支持的项目，并返回被忽略的数量供调用方提示。 */
 private fun splitSupportedStorageTargets(
@@ -338,9 +345,6 @@ fun FileManagerScreen(
     var blurayBusyFolder by remember { mutableStateOf<String?>(null) }
     var blurayDialogFolder by remember { mutableStateOf<StorageFileDto?>(null) }
     var blurayMenuTarget by remember { mutableStateOf<StorageFileDto?>(null) }
-    // 蓝光弹窗打开时检测 BD-J：这类盘只能直接播正片，不提供蓝光导航入口。
-    var blurayDialogBdj by remember { mutableStateOf(false) }
-    var blurayDialogBdjChecking by remember { mutableStateOf(false) }
     var localRenameTarget by remember { mutableStateOf<StorageFileDto?>(null) }
     var showSmbManager by remember { mutableStateOf(false) }
     var showSmbEditor by remember { mutableStateOf(false) }
@@ -744,41 +748,46 @@ fun FileManagerScreen(
         }
     }
 
-    /** ISO 镜像：直接解析 UDF 找到主正片并播放，不经过目录式蓝光流程。 */
+    /** 从本机 NAS 或后端 Range 打开 ISO，返回值由调用方关闭。 */
+    fun openBlurayIso(file: StorageFileDto, storageRef: String): IsoBlurayVfs? {
+        if (!UdfNative.available) return null
+        val reader = if (isLocalSmbReference(storageRef)) {
+            val localSource = LocalSmbRuntime.sourceByReference(storageRef) ?: return null
+            SmbIsoReader(localSource, file.path)
+        } else {
+            val parent = file.path.trimEnd('/').substringBeforeLast('/')
+            StorageHttpVfs(repository, storageRef, parent).asIsoImageReader(file.path.substringAfterLast('/'))
+        }
+        return reader?.let { IsoBlurayVfs.open(it) }
+    }
+
+    /** ISO 镜像直接解析 UDF 找到主正片并播放。 */
     fun beginIsoMainFeature(file: StorageFileDto) {
-        if (blurayBusyFolder != null) return
-        val storageRef = StorageIdentity.resolve(storages, activeStorage)
+        if (blurayBusyFolder != null || !UdfNative.available) return
+        val storageRef = StorageIdentity.resolve(storages, file.storage)
         val localSource = LocalSmbRuntime.sourceByReference(storageRef)
         scope.launch {
             blurayBusyFolder = file.name
-            snackbar?.showSnackbar("正在读取蓝光 ISO…")
-            val isoVfs = withContext(Dispatchers.IO) {
-                if (localSource != null) {
-                    IsoBlurayVfs(SmbIsoReader(localSource, file.path))
-                } else {
-                    val parent = file.path.trimEnd('/').substringBeforeLast('/')
-                    StorageHttpVfs(repository, storageRef, parent)
-                        .asIsoImageReader(file.path.substringAfterLast('/'))
-                        ?.let { IsoBlurayVfs(it) }
-                }
-            }
+            scope.launch { snackbar?.showSnackbar("正在读取蓝光 ISO…") }
             try {
-                val opened = isoVfs
-                if (opened == null || !opened.isOpen) {
+                val mainFeature = withContext(Dispatchers.IO) {
+                    val opened = openBlurayIso(file, storageRef) ?: return@withContext null
+                    try {
+                        val clip = BlurayPlaylistParser.pickMainPlaylist(opened.playlists(), opened.clipSizes())
+                            ?.longestPlayitem
+                        clip to clip?.let { opened.fileExtent("BDMV/STREAM/${it.clipName}.m2ts") }
+                    } finally {
+                        runCatching { opened.close() }
+                    }
+                }
+                if (mainFeature == null) {
                     snackbar?.showSnackbar("无法读取蓝光 ISO 镜像")
                     return@launch
                 }
-                val clip = withContext(Dispatchers.IO) {
-                    val playlists = opened.playlists()
-                    BlurayPlaylistParser.pickMainPlaylist(playlists, opened.clipSizes())
-                        ?.longestPlayitem
-                }
+                val (clip, extent) = mainFeature
                 if (clip == null) {
                     snackbar?.showSnackbar("无法在 ISO 中找到正片")
                     return@launch
-                }
-                val extent = withContext(Dispatchers.IO) {
-                    opened.fileExtent("BDMV/STREAM/${clip.clipName}.m2ts")
                 }
                 if (extent == null) {
                     snackbar?.showSnackbar("无法读取 ISO 内正片片段")
@@ -825,9 +834,12 @@ fun FileManagerScreen(
                         isBlurayDisc = true,
                     ),
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                snackbar?.showSnackbar("无法读取蓝光 ISO 镜像，请检查文件或存储连接后重试")
             } finally {
                 blurayBusyFolder = null
-                runCatching { isoVfs?.close() }
             }
         }
     }
@@ -842,8 +854,7 @@ fun FileManagerScreen(
             beginIsoMainFeature(folder)
             return
         }
-        val storageAtClick = activeStorage
-        val storageRef = StorageIdentity.resolve(storages, storageAtClick)
+        val storageRef = StorageIdentity.resolve(storages, folder.storage)
         scope.launch {
             blurayBusyFolder = folder.name
             scope.launch { snackbar?.showSnackbar("正在查找蓝光主文件…") }
@@ -1057,48 +1068,25 @@ fun FileManagerScreen(
     blurayMenuTarget?.let { folder ->
         val storageRef = StorageIdentity.resolve(storages, folder.storage)
         val localSource = LocalSmbRuntime.sourceByReference(storageRef)
-        val isServerLocal = storageRef == "local"
-        if (localSource != null || isServerLocal) {
-            val isIsoFile = folder.type != "dir" &&
-                folder.extension?.equals("iso", ignoreCase = true) == true
+        val isIsoFile = folder.isBlurayIso()
+        if (isLocalSmbReference(storageRef) || storageRef == "local") {
             val isoParent = folder.path.trimEnd('/').substringBeforeLast('/')
             val root = if (isIsoFile) isoParent else folder.path.trimEnd('/')
-            val folderVfs = remember(storageRef, folder.path, isIsoFile) {
-                if (isIsoFile) {
-                    null
-                } else if (localSource != null) {
-                    LocalSmbRuntime.createBlurayVfs(localSource, folder.path)
-                } else {
-                    StorageHttpVfs(repository, storageRef, folder.path)
-                }
-            }
-            // ISO 的打开涉及网络/SMB 读取，必须在后台线程完成，否则会 NetworkOnMainThread。
-            val isoVfsState = remember(storageRef, folder.path) { mutableStateOf<IsoBlurayVfs?>(null) }
-            LaunchedEffect(storageRef, folder.path, isIsoFile) {
-                if (!isIsoFile) return@LaunchedEffect
-                isoVfsState.value = withContext(Dispatchers.IO) {
-                    runCatching {
-                        if (localSource != null) {
-                            IsoBlurayVfs(SmbIsoReader(localSource, folder.path))
-                        } else {
-                            StorageHttpVfs(repository, storageRef, isoParent)
-                                .asIsoImageReader(folder.path.substringAfterLast('/'))
-                                ?.let { IsoBlurayVfs(it) }
-                        }
-                    }.getOrNull()
-                }
-            }
-            val blurayVfs: BlurayVfs? = if (isIsoFile) isoVfsState.value else folderVfs
-            if (blurayVfs == null) {
-                // ISO 解析中保持空白等待；非 ISO 失败才退回上一页。
-                if (!isIsoFile) LaunchedEffect(folder.path) { blurayMenuTarget = null }
-            } else
+            BackHandler { blurayMenuTarget = null }
             BlurayMenuScreen(
-                vfs = blurayVfs,
+                sourceKey = folder,
+                openVfs = {
+                    when {
+                        isLocalSmbReference(storageRef) && localSource == null -> null
+                        isIsoFile -> openBlurayIso(folder, storageRef)
+                        localSource != null -> LocalSmbRuntime.createBlurayVfs(localSource, folder.path)
+                        else -> StorageHttpVfs(repository, storageRef, folder.path)
+                    }
+                },
                 title = if (isIsoFile) folder.name.removeSuffix(".iso") else folder.name,
                 artworkUrl = null,
                 onBack = { blurayMenuTarget = null },
-                resolveMainFeatureClip = {
+                resolveMainFeatureClip = { blurayVfs ->
                     if (isIsoFile) {
                         val iso = blurayVfs as? IsoBlurayVfs ?: return@BlurayMenuScreen null
                         withContext(Dispatchers.IO) {
@@ -1119,7 +1107,7 @@ fun FileManagerScreen(
                         }
                     }
                 },
-                buildMovieRequest = { clipName, isMenuClip ->
+                buildMovieRequest = { blurayVfs, clipName, isMenuClip ->
                     if (isIsoFile) {
                         val iso = blurayVfs as? IsoBlurayVfs ?: return@BlurayMenuScreen null
                         val extent = withContext(Dispatchers.IO) {
@@ -1702,7 +1690,7 @@ fun FileManagerScreen(
                                                 } else if (file.type == "dir") {
                                                     browseSession.remember(activeStorage, file)
                                                     currentPath = file.path
-                                                } else if (blurayEnabled && file.extension?.equals("iso", ignoreCase = true) == true) {
+                                                } else if (blurayEnabled && file.isBlurayIso()) {
                                                     blurayDialogFolder = file
                                                 } else if (playableKind != null) {
                                                     playStorageFile(file, playableKind)
@@ -2209,24 +2197,20 @@ fun FileManagerScreen(
 
     if (blurayEnabled) blurayDialogFolder?.let { folder ->
         val dialogStorageRef = StorageIdentity.resolve(storages, folder.storage)
-        val dialogIsIso = folder.type != "dir" && folder.extension?.equals("iso", ignoreCase = true) == true
-        LaunchedEffect(folder.path, dialogStorageRef, dialogIsIso) {
-            blurayDialogBdjChecking = true
-            blurayDialogBdj = false
+        val dialogIsIso = folder.isBlurayIso()
+        val canReadMainFeature = !dialogIsIso || UdfNative.available
+        val canUseNativeMenu = BlurayNative.supportsMenu(dialogIsIso)
+        val canOpenMenu = canUseNativeMenu && (isLocalSmbReference(dialogStorageRef) || dialogStorageRef == "local")
+        var blurayDialogBdj by remember(folder, dialogStorageRef) { mutableStateOf<Boolean?>(null) }
+        LaunchedEffect(folder, dialogStorageRef, canOpenMenu) {
+            if (!canOpenMenu) return@LaunchedEffect
             val localSource = LocalSmbRuntime.sourceByReference(dialogStorageRef)
-            // 弹窗只保留「直接播放正片」，但仍检测盘类型：BD-J 盘没有可导航菜单，需要如实告知。
+            // 原生菜单可用时，提前识别需要直接播放正片的 BD-J 光盘。
             blurayDialogBdj = withContext(Dispatchers.IO) {
                 runCatching {
                     when {
                         dialogIsIso -> {
-                            val isoVfs = if (localSource != null) {
-                                IsoBlurayVfs(SmbIsoReader(localSource, folder.path))
-                            } else {
-                                val isoParent = folder.path.trimEnd('/').substringBeforeLast('/')
-                                StorageHttpVfs(repository, dialogStorageRef, isoParent)
-                                    .asIsoImageReader(folder.path.substringAfterLast('/'))
-                                    ?.let { IsoBlurayVfs(it) }
-                            }
+                            val isoVfs = openBlurayIso(folder, dialogStorageRef)
                             try {
                                 isoVfs?.listDir("BDMV")?.any {
                                     it.equals("BDJO", ignoreCase = true) ||
@@ -2247,17 +2231,20 @@ fun FileManagerScreen(
                                 )
                         }
                     }
-                }.getOrDefault(false)
+                }.getOrElse { failure ->
+                    if (failure is CancellationException) throw failure
+                    false
+                }
             }
-            blurayDialogBdjChecking = false
         }
         BlurayDiscDialog(
             repository = repository,
             folder = folder,
-            isLocalSmb = isLocalSmbReference(folder.storage) ||
-                StorageIdentity.resolve(storages, folder.storage) == "local",
-            bdjDetected = blurayDialogBdj,
-            bdjChecking = blurayDialogBdjChecking,
+            canOpenMenu = canOpenMenu,
+            canReadMainFeature = canReadMainFeature,
+            canUseNativeMenu = canUseNativeMenu,
+            bdjDetected = blurayDialogBdj == true,
+            bdjChecking = canOpenMenu && blurayDialogBdj == null,
             onDismiss = { blurayDialogFolder = null },
             onPlayMainFeature = {
                 blurayDialogFolder = null
@@ -2354,13 +2341,16 @@ private fun BlurayDiscBanner(
 private fun BlurayDiscDialog(
     repository: MoviePilotRepository,
     folder: StorageFileDto,
-    isLocalSmb: Boolean,
+    canOpenMenu: Boolean,
+    canReadMainFeature: Boolean,
+    canUseNativeMenu: Boolean,
     bdjDetected: Boolean,
     bdjChecking: Boolean,
     onDismiss: () -> Unit,
     onPlayMainFeature: () -> Unit,
     onOpenMenu: () -> Unit,
-) {    val colors = LocalMoviePilotColors.current
+) {
+    val colors = LocalMoviePilotColors.current
     var recognition by remember(folder.path) { mutableStateOf<RecognizeResultDto?>(null) }
     var recognizing by remember(folder.path) { mutableStateOf(true) }
 
@@ -2434,7 +2424,7 @@ private fun BlurayDiscDialog(
                         }
                         Text(
                             text = if (folder.type != "dir") {
-                                "蓝光 ISO · 检测到 UDF 镜像"
+                                "蓝光 ISO 镜像"
                             } else {
                                 "蓝光原盘 · 检测到 BDMV"
                             },
@@ -2442,9 +2432,15 @@ private fun BlurayDiscDialog(
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                        if (bdjDetected) {
+                        val playbackHint = when {
+                            !canReadMainFeature -> "当前设备架构无法读取 ISO 镜像"
+                            !canUseNativeMenu -> "当前设备架构不支持蓝光菜单，可直接播放正片"
+                            bdjDetected -> "BD-J 交互式光盘 · 请直接播放正片"
+                            else -> null
+                        }
+                        if (playbackHint != null) {
                             Text(
-                                text = "BD-J 交互式光盘 · 暂不支持蓝光导航，请直接播放正片",
+                                text = playbackHint,
                                 color = colors.textMuted,
                                 fontSize = 11.sp,
                             )
@@ -2459,7 +2455,7 @@ private fun BlurayDiscDialog(
                 } else {
                     val overview = recognition?.overview.orEmpty()
                     Text(
-                        text = overview.ifBlank { "未识别到简介，仍可直接播放正片。" },
+                        text = overview.ifBlank { "未识别到简介。" },
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                         maxLines = 5,
@@ -2479,7 +2475,7 @@ private fun BlurayDiscDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (isLocalSmb && !bdjDetected) {
+                    if (canOpenMenu && !bdjDetected) {
                         OutlinedButton(
                             onClick = onOpenMenu,
                             enabled = !bdjChecking,
@@ -2497,7 +2493,7 @@ private fun BlurayDiscDialog(
                             }
                         }
                     }
-                    Button(
+                    if (canReadMainFeature) Button(
                         onClick = onPlayMainFeature,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = colors.accent,

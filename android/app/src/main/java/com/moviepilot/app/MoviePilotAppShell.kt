@@ -162,7 +162,7 @@ import com.moviepilot.media.EmbeddedAudioMetadataFetcher
 import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.bluray.BlurayMenuScreen
-import com.moviepilot.media.bluray.BlurayVfs
+import com.moviepilot.media.bluray.BlurayNative
 import com.moviepilot.media.ExternalPlaybackService
 import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.ExternalPlayerPicker
@@ -611,11 +611,17 @@ fun MoviePilotRootShell(
     var bgAudioSyncTracker by remember { mutableStateOf<PlaybackSyncSessionTracker?>(null) }
     var bgAudioStartedSent by remember { mutableStateOf(false) }
 
-    /** 蓝光原盘本地路径是否可达；详情页预检与发现页「继续观看」共用。 */
-    suspend fun probeBlurayPathReachable(embyPath: String): Boolean = runCatching {
-        LocalSmbRuntime.initialize(context)
-        LocalBlurayResolver.isReachable(embyPath)
-    }.getOrDefault(false)
+    /** 确认设备能打开对应蓝光菜单，再探测本机路径。 */
+    suspend fun probeBlurayPathReachable(embyPath: String): Boolean {
+        if (!BlurayNative.supportsMenu(embyPath.endsWith(".iso", ignoreCase = true))) return false
+        return runCatching {
+            LocalSmbRuntime.initialize(context)
+            LocalBlurayResolver.isReachable(embyPath)
+        }.getOrElse { failure ->
+            if (failure is CancellationException) throw failure
+            false
+        }
+    }
 
     /** 解析原盘路径并打开蓝光导航；返回 false 表示不可访问，调用方回落直接续播。 */
     suspend fun openBlurayMenuRoute(
@@ -629,15 +635,12 @@ fun MoviePilotRootShell(
         embyPlaySessionId: String?,
         embyMediaSourceId: String?,
     ): Boolean {
-        val target = if (embyPath.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                LocalSmbRuntime.initialize(context)
-                LocalBlurayResolver.resolve(embyPath)
-            }
-        }
-        if (target == null) return false
+        if (embyPath.isNullOrBlank() || !BlurayNative.supportsMenu(embyPath.endsWith(".iso", ignoreCase = true))) return false
+        val target = withContext(Dispatchers.IO) {
+            LocalSmbRuntime.initialize(context)
+            LocalBlurayResolver.resolve(embyPath)
+        } ?: return false
+        if (!BlurayNative.supportsMenu(target.isoPath != null)) return false
         pushRoute(
             AppRoute.BlurayMenu(
                 menuTitle,
@@ -2077,35 +2080,20 @@ fun MoviePilotRootShell(
                                                                                 )
                                                                             }
                                                                         }
-                                                                        // ISO/SMB 打开涉及网络读取，必须在后台线程完成。
-                                                                        val localVfsState = remember(localTarget) {
-                                                                            mutableStateOf<BlurayVfs?>(null)
-                                                                        }
-                                                                        LaunchedEffect(localTarget) {
-                                                                            val target = localTarget ?: return@LaunchedEffect
-                                                                            localVfsState.value = withContext(Dispatchers.IO) {
-                                                                                LocalBlurayResolver.createVfs(target)
-                                                                            }
-                                                                        }
-                                                                        val localVfs = localVfsState.value
                                                                         if (localTarget == null) {
                                                                             LaunchedEffect(route) { popRoute() }
-                                                                        } else if (localVfs == null) {
-                                                                            // 解析中保持空白，等后台创建完成。
                                                                         } else {
-                                                                            LaunchedEffect(localTarget, localVfs) {
-                                                                                LocalBlurayResolver.prefetchPlaylists(localTarget, localVfs)
-                                                                            }
                                                                             BlurayMenuScreen(
-                                                                                vfs = localVfs,
+                                                                                sourceKey = route,
+                                                                                openVfs = { LocalBlurayResolver.createVfs(localTarget) },
                                                                                 title = route.title,
                                                                                 artworkUrl = route.poster,
                                                                                 onBack = ::popRoute,
-                                                                                resolveMainFeatureClip = {
+                                                                                resolveMainFeatureClip = { localVfs ->
                                                                                     LocalBlurayResolver.mainClip(localTarget, localVfs)
                                                                                 },
-                                                                                buildMovieRequest = { clipName, isMenuClip ->
-                                                                    LocalBlurayResolver.clipUrl(localTarget, clipName, localVfs)?.let { url ->
+                                                                                buildMovieRequest = { localVfs, clipName, isMenuClip ->
+                                                                    withContext(Dispatchers.IO) { LocalBlurayResolver.clipUrl(localTarget, clipName, localVfs) }?.let { url ->
                                                                         val labels = if (isMenuClip) {
                                                                             LocalBlurayResolver.StreamLabels()
                                                                         } else {
