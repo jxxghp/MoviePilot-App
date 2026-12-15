@@ -42,16 +42,28 @@ struct ClassificationCategoryEditor: View {
         Form {
           CinematicFormSection(item.mediaType) {
             CinematicFormRow {
-              TextField("分类名称", text: $item.name).accessibilityIdentifier("policy-category-name")
+              Text("分类名称").layoutPriority(1)
+                .accessibilityIdentifier("policy-category-name-label")
+              TextField("未设置", text: $item.name)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel("分类名称")
+                .accessibilityIdentifier("policy-category-name")
             }
             CinematicFormDivider()
             CinematicFormRow {
-              TextField("相对路径，以 / 分层", text: $path).autocorrectionDisabled()
+              Text("相对路径").layoutPriority(1)
+              TextField("以 / 分层", text: $path)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .accessibilityLabel("相对路径")
                 .accessibilityIdentifier("policy-category-path")
             }
             CinematicFormDivider()
             CinematicFormRow {
-              TextField("标签，每行一个", text: $labels, axis: .vertical)
+              Text("标签").layoutPriority(1)
+              TextField("每行一个", text: $labels, axis: .vertical)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel("标签")
             }
             CinematicFormDivider()
             CinematicFormRow {
@@ -162,7 +174,11 @@ struct ClassificationRuleEditor: View {
         Form {
           CinematicFormSection("规则") {
             CinematicFormRow {
-              TextField("规则名称", text: $item.name).accessibilityIdentifier("policy-rule-name")
+              Text("规则名称").layoutPriority(1)
+              TextField("未设置", text: $item.name)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel("规则名称")
+                .accessibilityIdentifier("policy-rule-name")
             }
             CinematicFormDivider()
             CinematicFormRow {
@@ -228,7 +244,10 @@ struct ClassificationRuleEditor: View {
             }
             CinematicFormDivider()
             CinematicFormRow {
-              TextField("输出标签，每行一个", text: $labels, axis: .vertical)
+              Text("输出标签").layoutPriority(1)
+              TextField("每行一个", text: $labels, axis: .vertical)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel("输出标签")
             }
           }
           CinematicFormSection("匹配条件") {
@@ -519,9 +538,16 @@ private struct ClassificationConditionEditor: View {
               Text("否").tag("false")
             }
           } else {
+            let label = operation == "between" ? (index == 0 ? "起点" : "终点") : "值"
+            Text(label).layoutPriority(1)
             if (field.allowCustomValues && field.valueType != "enum") || options.isEmpty {
-              TextField(operation == "between" ? (index == 0 ? "起点" : "终点") : "输入值", text: binding)
-                .autocorrectionDisabled().accessibilityIdentifier("policy-condition-value-\(index)")
+              TextField("未设置", text: binding)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("policy-condition-value-\(index)")
+            } else {
+              Spacer(minLength: 8)
             }
             if !options.isEmpty {
               Menu(
