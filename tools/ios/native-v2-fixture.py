@@ -459,6 +459,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "dashboard-mixed", "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
                     "music-disabled-refreshed", "music-subscription",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
+                    "agent-directory-pages",
                     "agent-v2-reopen", "agent-v2-manual", "agent-v2-audio", "agent-v2-documents",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-resume", "agent-callback-claimed",
@@ -634,6 +635,11 @@ class NativeHandler(BaseHTTPRequestHandler):
                         nullable_choice=mode == "agent-callback-traditional-null")
                     if mode == "agent-v2-new":
                         profile["agent_sessions"] = []
+                    if mode == "agent-directory-pages":
+                        for index in range(2, 62):
+                            row = agent_processing_history(f"sess-{index}", False, f"助手旧会话正文 {index}")
+                            row["title"] = f"合成历史会话 {index}"
+                            profile["agent_sessions"].append(row)
                     if mode == "agent-v2-audio":
                         audio = agent_audio_fixture()
                         profile["agent_sessions"][0]["messages"][1]["attachments"] = [{
@@ -1178,6 +1184,20 @@ class NativeHandler(BaseHTTPRequestHandler):
                     for row in self.server.profiles[name]["agent_sessions"]
                 ]
                 release = self.server.agent_bootstrap_release[name]
+                if mode == "agent-directory-pages" and page in {"1", "2", "3"}:
+                    key = f"agent-directory:page:{page}"
+                    self.server.profiles[name]["counts"][key] += 1
+                    fail = page == "2" and self.server.profiles[name]["counts"][key] == 1
+            if mode == "agent-directory-pages":
+                if query.get("count") != ["30"] or page not in {"1", "2", "3"}:
+                    self.reply(422, {"success": False})
+                    return
+                if fail:
+                    self.reply(503, {"success": False})
+                    return
+                # 中间批次模拟近期目录排序变化时的重复数据。
+                begin = 60 if page == "3" else 0
+                value = value[begin:begin + 30]
             if mode == "agent-bootstrap-delayed" and not self.wait_for_agent_bootstrap(name, release):
                 return
         elif re.fullmatch(r"api/v1/message/agent/sessions/[A-Za-z0-9_-]+", endpoint):

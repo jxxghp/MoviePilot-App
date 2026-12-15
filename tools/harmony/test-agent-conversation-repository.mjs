@@ -110,7 +110,7 @@ async function activeConversation() {
 
 /** 两个正式目录入口复用同一失败矩阵，仍分别执行各自真实 HTTP 方法。 */
 const agentDirectoryReads = [
-  { name: '会话', endpoint: 'sessions', read: repo => repo.fetchAgentSessions(),
+  { name: '会话', endpoint: 'sessions?page=1&count=30', read: repo => repo.fetchAgentSessions(),
     valid: { session_id: 'synthetic-session', title: '历史标题', message_count: 2, updated_at: '2026-12-13T10:00:00Z' },
     expected: { sessionId: 'synthetic-session', title: '历史标题', messageCount: 2, updatedAt: '2026-12-13T10:00:00Z' } },
   { name: '命令', endpoint: 'commands', read: repo => repo.fetchAgentCommands(),

@@ -26,7 +26,7 @@ const begin = source.indexOf('export struct HarmonyAgentChatPage')
 const methods = source.indexOf('  private currentQuickSkills()', begin)
 const end = source.indexOf('  @Builder\n  historySheetBuilder()', methods)
 assert.ok(begin >= 0 && methods > begin && end > methods)
-const fields = source.slice(begin, methods).replace('export struct HarmonyAgentChatPage', 'export class Page')
+const fields = source.slice(begin, methods).replace('export struct HarmonyAgentChatPage', 'export class HarmonyAgentChatPage')
   .replace(/@Storage(?:Link|Prop)\([^\n]*?\)\s*/g, '').replace(/@Watch\([^)]*\)\s*/g, '').replace(/@(?:State|Prop)\s*/g, '')
 const output = ts.transpileModule(`${selection}\n${row}\n${fields}${source.slice(methods, end)}\n}\nexports.Row = ObservableAgentMessage;\nexports.isAgentButtonSelected = isAgentButtonSelected;\nexports.agentRenderKey = agentRenderKey;\nexports.agentSegmentRenderKey = agentSegmentRenderKey;`, {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
@@ -82,7 +82,8 @@ function harness(t, catalogs = {}) {
     sizeBytes: 3, sha256: 'a'.repeat(64) }
   const repository = {
     getAgentConversationController: () => controller,
-    fetchAgentSessions: async () => catalogs.repository ? await catalogs.repository.fetchAgentSessions() : await state.sessions,
+    fetchAgentSessions: async (page, count) => catalogs.repository ?
+      await catalogs.repository.fetchAgentSessions(page, count) : await state.sessions,
     fetchAgentCommands: async () => catalogs.repository ? await catalogs.repository.fetchAgentCommands() : await state.commands,
     uploadAgentAttachment: async (...args) => {
       state.uploads.push(args)
@@ -130,7 +131,7 @@ function harness(t, catalogs = {}) {
     setInterval(callback) { const id = state.timers.size + 1; state.timers.set(id, callback); return id },
     clearInterval: id => state.timers.delete(id),
   })
-  const page = new exports.Page()
+  const page = new exports.HarmonyAgentChatPage()
   page.appForeground = true
   page.getUIContext = () => ({ getHostContext: () => ({ cacheDir: '/synthetic-cache' }), showAlertDialog: options => { state.dialog = options } })
   page.aboutToAppear()
@@ -463,7 +464,7 @@ test('真实 Repository HTTP 失败经页面保留缓存，实际重试和成功
   const h = harness(t, { repository: network.repo })
   /** 仅交付系统 HTTP ABI 响应；生产 Transport 和 Repository 解码器完整执行。 */
   const respondCatalog = (kind, data, status = 200, success = true) => {
-    const request = network.clients.findLast(item => item.url?.endsWith(`/message/agent/${kind}`) && !item.answered)
+    const request = network.clients.findLast(item => item.url?.split('?')[0].endsWith(`/message/agent/${kind}`) && !item.answered)
     assert.ok(request, `缺少实际 ${kind} HTTP 请求`)
     assert.equal(request.options.method, 'GET')
     assert.equal(request.options.header.Authorization, `Bearer ${network.token}`)
@@ -500,11 +501,46 @@ test('真实 Repository HTTP 失败经页面保留缓存，实际重试和成功
   assert.equal(h.page.notice, '并行业务提示')
 })
 
+test('会话目录失败保留原页，整页重叠后仍能读取第三页', async t => {
+  const network = agentRepositoryRuntime()
+  const h = harness(t, { repository: network.repo })
+  /** 断言收到指定服务端页码后投递其响应。 */
+  const respondPage = (page, rows, status = 200) => {
+    const request = network.clients.findLast(client => !client.answered &&
+      client.url?.endsWith(`/sessions?page=${page}&count=30`))
+    assert.ok(request, `未请求第 ${page} 页`)
+    request.answered = true
+    request.resolve({ responseCode: status, result: JSON.stringify({ success: status === 200, message: '', data: rows }), header: {} })
+  }
+  const first = Array.from({ length: 30 }, (_, index) => ({ session_id: `recent-${index}` }))
+  respondPage(1, first)
+  network.clients.find(client => client.url?.endsWith('/commands'))
+    .resolve({ responseCode: 200, result: '{"success":true,"message":"","data":[]}', header: {} })
+  await flush()
+  assert.equal(h.page.sessions.length, 30)
+  assert.equal(h.page.hasOlderSessions, true)
+  const failed = h.page.refreshSessions(true)
+  respondPage(2, null, 503)
+  await failed
+  assert.equal(h.page.failedSessionPage, 2)
+  assert.equal(h.page.sessions.length, 30)
+  const retry = h.page.refreshSessions(true)
+  respondPage(2, first)
+  await retry
+  assert.equal(h.page.hasOlderSessions, true)
+  assert.equal(h.page.sessions.length, 30)
+  const last = h.page.refreshSessions(true)
+  respondPage(3, [{ session_id: 'older' }])
+  await last
+  assert.equal(h.page.sessions.at(-1).sessionId, 'older')
+  assert.equal(h.page.hasOlderSessions, false)
+})
+
 test('目录与快捷命令的 bindSheet 源码直接接线错误、重试和互斥空态', () => {
   // 主机运行器不执行 Builder DSL；此处仅核对正式接线，不冒充真实 ArkUI 显示或点击验收。
   const history = source.slice(source.indexOf('  historySheetBuilder()'), source.indexOf('  attachSheetBuilder()'))
   const attach = source.slice(source.indexOf('  attachSheetBuilder()'), source.indexOf('  build() {', source.indexOf('  attachSheetBuilder()')))
-  assert.match(history, /if \(this\.sessionsError\.length > 0\)/)
+  assert.match(history, /if \(this\.failedSessionPage === 1\)/)
   assert.match(history, /Text\(this\.sessionsError\)/)
   assert.match(history, /onTap: \(\) => this\.refreshSessions\(\)/)
   assert.match(history, /this\.sessions\.length === 0 && this\.sessionsError\.length === 0/)
