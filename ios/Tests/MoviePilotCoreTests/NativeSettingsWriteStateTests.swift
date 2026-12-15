@@ -71,4 +71,115 @@ struct NativeSettingsWriteStateTests {
       state.pendingChanges(in: ["SEARCH_SOURCE": .string("bangumi")])
         == ["SEARCH_SOURCE": .string("bangumi")])
   }
+
+  /// 两条共享序列驱动订阅设置使用的真实写入逻辑，记录每轮实际提交项。
+  @MainActor
+  @Test func followsSharedSettingsOutcomes() async throws {
+    let url = try #require(
+      Bundle.module.url(
+        forResource: "settings-outcomes", withExtension: "json", subdirectory: "Fixtures/Contracts")
+    )
+    let data = try Data(contentsOf: url)
+    let fixture = try JSONDecoder().decode(SettingsOutcomesFixture.self, from: data)
+    #expect(fixture.contractVersion == 1)
+    let nullCase = try #require(fixture.cases.first { $0.id == "settings-explicit-null" })
+    let read = try JSONDecoder().decode(
+      NativeSettingValue<JSONValue>.self, from: JSONEncoder().encode(nullCase.instance))
+    #expect(nullCase.valid && read.value == nil)
+
+    for sequence in fixture.sequences {
+      var state = NativeSettingsWriteState()
+      var draft = sequence.initial.baseline ?? [:]
+      if sequence.initial.loaded { state.load(draft) }
+      var writes: [[String: JSONValue]] = []
+      var failed = false
+      for action in sequence.actions {
+        switch action.kind {
+        case "readFailure":
+          let details = try #require(action.value)
+          #expect(details != .null)
+          state = NativeSettingsWriteState()
+        case "edit":
+          let key = try #require(action.key)
+          let value = try #require(action.value)
+          draft[key] = value
+        case "save":
+          let snapshot = state
+          var batch: [String: JSONValue] = [:]
+          failed = false
+          do {
+            try await snapshot.save(
+              draft: draft, fields: ["SubscribeSearchStrategy", "SUBSCRIBE_MODE"]
+            ) { key, value in
+              batch[key] = value
+              let accepted = try #require(action.outcomes?[key])
+              if !accepted { throw CocoaError(.fileWriteUnknown) }
+            } confirm: { key, value in
+              state.confirmSaved(key: key, value: value)
+            }
+          } catch let error as CocoaError {
+            #expect(error.code == .fileWriteUnknown)
+            failed = true
+          }
+          if !batch.isEmpty { writes.append(batch) }
+          #expect(failed == (action.outcomes?.values.contains(false) ?? false))
+        default:
+          Issue.record("未知设置动作：\(action.kind)")
+        }
+      }
+      #expect(writes == sequence.expected.writes)
+      if let loaded = sequence.expected.loaded { #expect(state.isLoaded == loaded) }
+      if let baseline = sequence.expected.baseline {
+        #expect(state.pendingChanges(in: baseline).isEmpty)
+        let original = try #require(sequence.initial.baseline)
+        #expect(
+          state.pendingChanges(in: original)
+            == original.filter { key, value in
+              baseline[key] != value
+            })
+      }
+    }
+  }
+}
+
+/// 共享设置验收夹具只解码运行序列所需的字段，业务写入仍由生产类型完成。
+private struct SettingsOutcomesFixture: Decodable {
+  let contractVersion: Int
+  let cases: [Case]
+  let sequences: [Sequence]
+
+  /// 用于调用真实解码器的设置响应。
+  struct Case: Decodable {
+    let id: String
+    let instance: JSONValue
+    let valid: Bool
+  }
+
+  /// 每个序列同时保留初始值、操作和独立期望。
+  struct Sequence: Decodable {
+    let initial: Initial
+    let actions: [Action]
+    let expected: Expected
+  }
+
+  /// 读取完成前的草稿不能建立写入基线。
+  struct Initial: Decodable {
+    let loaded: Bool
+    let baseline: [String: JSONValue]?
+  }
+
+  /// 用户修改和服务端回执都由夹具提供。
+  struct Action: Decodable {
+    let kind: String
+    let key: String?
+    let value: JSONValue?
+    let outcomes: [String: Bool]?
+  }
+
+  /// 核对实际请求分组及最终可写状态。
+  struct Expected: Decodable {
+    let writes: [[String: JSONValue]]
+    let loaded: Bool?
+    let baseline: [String: JSONValue]?
+  }
 }
