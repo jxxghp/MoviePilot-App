@@ -3,6 +3,9 @@ import { util } from '@kit.ArkTS';
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 
+/** 过期的读标记和已撤销标记都拒绝显示私有数据，卡片提示需区分两者。 */
+export type NativeWidgetReadStatus = 'allowed' | 'expired' | 'logged_out';
+
 /** 独立于 Preferences 清理结果的卡片读撤销标记；缺失、损坏和存储错误都拒绝私有投影。 */
 export class NativeWidgetReadGuard {
   private static blocked: boolean = false;
@@ -32,17 +35,28 @@ export class NativeWidgetReadGuard {
 
   /** 验证独立读标记；注销后即使 Preferences 删除或 flush 失败也不读取旧快照。 */
   static allows(context: common.Context, scope: string, generation: number): boolean {
-    if (NativeWidgetReadGuard.blocked || !context.filesDir || scope.length === 0 || generation < 0) { return false; }
+    return NativeWidgetReadGuard.status(context, scope, generation) === 'allowed';
+  }
+
+  /** 只把当前作用域的已知期限判为过期，撤销、损坏与账号不匹配都保持闭锁。 */
+  static status(context: common.Context, scope: string, generation: number): NativeWidgetReadStatus {
+    if (NativeWidgetReadGuard.blocked || !context.filesDir || scope.length === 0 || generation < 0) {
+      return 'logged_out';
+    }
     try {
       const target = `${context.filesDir}/moviepilot_widget_session_v1.json`;
-      if (fileIo.accessSync(`${target}.pending`)) { return false; }
+      if (fileIo.accessSync(`${target}.pending`)) { return 'logged_out'; }
       const raw = fileIo.readTextSync(target);
-      if (raw === 'logged_out') { return false; }
+      if (raw === 'logged_out') { return 'logged_out'; }
       const parsed = JSON.parse(raw) as Record<string, Object>;
-      return String(parsed['scope'] ?? '') === scope && Number(parsed['generation']) === generation &&
-        Number(parsed['expiresAt']) > Date.now();
+      const expiry = parsed['expiresAt'];
+      if (String(parsed['scope'] ?? '') !== scope || Number(parsed['generation']) !== generation ||
+        typeof expiry !== 'number' || !Number.isFinite(expiry) || expiry <= 0) {
+        return 'logged_out';
+      }
+      return expiry > Date.now() ? 'allowed' : 'expired';
     } catch {
-      return false;
+      return 'logged_out';
     }
   }
 
@@ -61,6 +75,16 @@ export class NativeWidgetReadGuard {
     const dir = fileIo.openSync(context.filesDir, fileIo.OpenMode.READ_ONLY);
     try { fileIo.fsyncSync(dir.fd); } finally { fileIo.closeSync(dir); }
   }
+}
+
+/** 使用保存的采样时间显示本地日期与时刻，前一日的快照不冒充当天。 */
+export function nativeWidgetSampleTime(sampledAt: number, now: number = Date.now()): string {
+  if (!Number.isFinite(sampledAt) || sampledAt <= 0) { return ''; }
+  const date = new Date(sampledAt);
+  const current = new Date(now);
+  if (!Number.isFinite(date.getTime())) { return ''; }
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return current.toDateString() === date.toDateString() ? time : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
 }
 
 /**

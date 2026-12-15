@@ -1,7 +1,7 @@
 import { FormExtensionAbility, formBindingData, formProvider } from '@kit.FormKit';
 import { preferences } from '@kit.ArkData';
 import { Want, common } from '@kit.AbilityKit';
-import { NativeWidgetReadGuard } from '@moviepilot/core_rust_bridge';
+import { NativeWidgetReadGuard, nativeWidgetSampleTime } from '@moviepilot/core_rust_bridge';
 
 /** 单张已放置鸿蒙桌面卡片的持久化绑定记录。 */
 interface ActiveFormBindingRecord {
@@ -76,7 +76,8 @@ function readWidgetSnapshot(context: common.Context, pref: preferences.Preferenc
     const scope = String(pref.getSync(KEY_ACTIVE_WIDGET_SCOPE, '') ?? '');
     if (scope.length === 0) { return { snapshot: null, state: 'logged_out' }; }
     const generation = Number(pref.getSync(KEY_ACTIVE_WIDGET_GENERATION, -1));
-    if (!NativeWidgetReadGuard.allows(context, scope, generation)) { return { snapshot: null, state: 'logged_out' }; }
+    const status = NativeWidgetReadGuard.status(context, scope, generation);
+    if (status !== 'allowed') { return { snapshot: null, state: status }; }
     const raw = String(pref.getSync(key, '') ?? '');
     const envelope = asRecord(raw.length > 2 ? JSON.parse(raw) as Object : null);
     if (!envelope || strField(envelope, 'scope', '') !== scope || numField(envelope, 'generation', -1) !== generation) {
@@ -226,12 +227,13 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
           out['movies'] = movies;
           out['tvs'] = tvs;
           out['speed'] = speed;
-          out['updatedAt'] = strField(snap, 'updatedAt', '');
+          const sampledAt = nativeWidgetSampleTime(numField(snap, 'generatedAt', 0));
+          out['updatedAt'] = sampledAt || strField(snap, 'updatedAt', '');
 
           const sec = asRecord(snap[content]);
           if (sec) {
             out['title'] = strField(sec, 'title', titleForMainContent(content));
-            out['updatedAt'] = strField(sec, 'updatedAt', strField(snap, 'updatedAt', ''));
+            if (!sampledAt) { out['updatedAt'] = strField(sec, 'updatedAt', strField(snap, 'updatedAt', '')); }
             const metricsArr = Array.isArray(sec['metrics']) ? (sec['metrics'] as Object[]) : [];
             const rawItems = Array.isArray(sec['items']) ? (sec['items'] as Object[]) : [];
             const projectedItems: Record<string, Object>[] = [];
