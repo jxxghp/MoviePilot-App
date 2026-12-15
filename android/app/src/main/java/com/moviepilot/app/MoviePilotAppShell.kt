@@ -133,6 +133,7 @@ import com.moviepilot.feature.media.MediaSeasonDetailScreen
 import com.moviepilot.feature.media.MediaServerDetailScreen
 import com.moviepilot.feature.media.PersonDetailScreen
 import com.moviepilot.feature.settings.AppearanceSettingsScreen
+import com.moviepilot.feature.settings.AssistantSettingsScreen
 import com.moviepilot.feature.settings.ChannelAuthorizationScreen
 import com.moviepilot.feature.settings.DirectoriesStorageSettingsScreen
 import com.moviepilot.feature.settings.DownloadersSettingsScreen
@@ -267,6 +268,8 @@ sealed interface AppRoute {
     data object MediaSourcesSettings : AppRoute
     /** 管理员高级设置不依赖资源搜索功能。 */
     data object SystemSettings : AppRoute
+    /** 智能助手设置整合客户端悬浮开关与管理员服务端智能助手及模型音频配置。 */
+    data object AssistantSettings : AppRoute
     data object DownloadersSettings : AppRoute
     data object MediaServersSettings : AppRoute
     data object MediaServerAccountBindings : AppRoute
@@ -1947,6 +1950,8 @@ fun MoviePilotRootShell(
                                                                         onOpenPlayback = { pushRoute(AppRoute.PlaybackSettings) },
                                                                         onOpenServerUpdate = { pushRoute(AppRoute.ServerUpdate) },
                                                                         onOpenNotifications = { pushRoute(AppRoute.NotificationsSettings) },
+                                                                        onOpenAssistantSettings = { pushRoute(AppRoute.AssistantSettings) },
+                                                                        canShowFloatingAssistant = AndroidAgentPetManager.canShowFloatingAssistant,
                                                                         onOpenAppearance = { pushRoute(AppRoute.Appearance) },
                                                                         onOpenPlugins = { pushRoute(AppRoute.Plugins(installedOnly = true)) },
                                                                         onOpenChannelAuth = { pushRoute(AppRoute.ChannelAuthorization) },
@@ -2240,6 +2245,12 @@ fun MoviePilotRootShell(
                                                                     AppRoute.SubscribeSearchSettings -> SubscribeSearchSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaSourcesSettings -> MediaSourcesSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.SystemSettings -> SystemSettingsScreen(repository, onBack = ::popRoute)
+                                                                    AppRoute.AssistantSettings -> AssistantSettingsScreen(
+                                                                        repository = repository,
+                                                                        isAdmin = s.permissions.admin,
+                                                                        canShowFloatingAssistant = AndroidAgentPetManager.canShowFloatingAssistant,
+                                                                        onBack = ::popRoute,
+                                                                    )
                                                                     AppRoute.DownloadersSettings -> DownloadersSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaServersSettings -> MediaServersSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaServerAccountBindings -> MediaServerAccountBindingsScreen(repository, onBack = ::popRoute)
@@ -2298,10 +2309,7 @@ fun MoviePilotRootShell(
                                                                             null
                                                                         },
                                                                     )
-                                                                    AppRoute.Appearance -> AppearanceSettingsScreen(
-                                                                        onBack = ::popRoute,
-                                                                        canShowFloatingAssistant = AndroidAgentPetManager.canShowFloatingAssistant,
-                                                                    )
+                                                                    AppRoute.Appearance -> AppearanceSettingsScreen(onBack = ::popRoute)
                                                                         }
                                                         }
                                                     }

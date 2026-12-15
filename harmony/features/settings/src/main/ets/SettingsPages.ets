@@ -2680,8 +2680,9 @@ export struct HarmonySettingsHubPage {
   @State private notifSwitchs: string[] = [];
   @State private notifSaving: boolean = false;
 
-  // 高级系统设置（/api/v1/system/env）
+  // 高级系统设置与智能助手设置（/api/v1/system/env）
   @State private showSystemEnvSheet: boolean = false;
+  @State private sysEnvScope: 'advanced' | 'assistant' = 'advanced';
   @State private sysEnvLoading: boolean = false;
   @State private sysEnvSaving: boolean = false;
   @State private sysEnvLoaded: boolean = false;
@@ -4003,16 +4004,35 @@ export struct HarmonySettingsHubPage {
 
   /** 每次重新读取可编辑字段，旧请求不能恢复已关闭或已切换账号的表单。 */
   private async openSystemEnvSheet(): Promise<void> {
+    await this.openScopedSystemEnvSheet('advanced');
+  }
+
+  /** 打开智能助手设置弹层，整合悬浮入口开关与管理员服务端智能助手/模型音频配置。 */
+  private async openAssistantSettingsSheet(): Promise<void> {
+    await this.openScopedSystemEnvSheet('assistant');
+  }
+
+  /** 按作用域打开高级系统设置或智能助手设置弹层。 */
+  private async openScopedSystemEnvSheet(scope: 'advanced' | 'assistant'): Promise<void> {
     const repo = MoviePilotRepository.shared();
     const owner = repo.settingsSessionGeneration();
-    if (!repo.canConfigureSystem(owner) || this.sysEnvSaving) { return; }
+    const canConfigure = repo.canConfigureSystem(owner);
+    if (this.sysEnvSaving || (!canConfigure && (scope === 'advanced' || !this.agentFloatingAvailable))) { return; }
     const sequence = ++this.sysEnvLoadSeq;
+    this.sysEnvScope = scope;
     this.showSystemEnvSheet = true;
-    this.sysEnvLoading = true;
     this.sysEnvLoaded = false;
     this.sysEnvNotice = '';
     this.sysPolicy = null;
     this.sysDraft = {};
+    if (scope === 'assistant') {
+      HarmonyAgentPetManager.shared().refresh(false).catch(() => {});
+    }
+    if (!canConfigure) {
+      this.sysEnvLoading = false;
+      return;
+    }
+    this.sysEnvLoading = true;
     try {
       const snapshot = await repo.readSystemPolicy(owner);
       if (sequence !== this.sysEnvLoadSeq || !this.showSystemEnvSheet || !repo.canConfigureSystem(owner)) { return; }
@@ -4022,7 +4042,9 @@ export struct HarmonySettingsHubPage {
       this.sysDraft = draft;
       this.sysEnvLoaded = true;
     } catch {
-      if (sequence === this.sysEnvLoadSeq) { this.sysEnvNotice = '加载高级系统设置失败，请重试'; }
+      if (sequence === this.sysEnvLoadSeq) {
+        this.sysEnvNotice = scope === 'assistant' ? '加载智能助手设置失败，请重试' : '加载高级系统设置失败，请重试';
+      }
     } finally {
       if (sequence === this.sysEnvLoadSeq) { this.sysEnvLoading = false; }
     }
@@ -4039,8 +4061,15 @@ export struct HarmonySettingsHubPage {
     this.sysDraft = {};
   }
 
+  /** 判断服务端分组是否属于当前打开的设置页作用域（智能助手与模型音频收口至智能助手页）。 */
+  private isSystemGroupInScope(group: string): boolean {
+    const isAssistantGroup = group === '智能助手' || group === '模型与音频';
+    return this.sysEnvScope === 'assistant' ? isAssistantGroup : !isAssistantGroup;
+  }
+
   /** 只为后端返回且当前可用的字段创建控件。 */
   private systemRows(group: string): SystemField[] {
+    if (!this.isSystemGroupInScope(group)) { return []; }
     return this.sysPolicy?.fields.filter((field: SystemField) => field.group === group &&
       field.visible(this.sysDraft, this.resourceSearchEnable)) ?? [];
   }
@@ -4049,7 +4078,10 @@ export struct HarmonySettingsHubPage {
   private systemGroups(): string[] {
     const groups: string[] = [];
     for (const field of this.sysPolicy?.fields ?? []) {
-      if (!groups.includes(field.group) && field.visible(this.sysDraft, this.resourceSearchEnable)) { groups.push(field.group); }
+      if (this.isSystemGroupInScope(field.group) && !groups.includes(field.group) &&
+        field.visible(this.sysDraft, this.resourceSearchEnable)) {
+        groups.push(field.group);
+      }
     }
     return groups;
   }
@@ -4086,6 +4118,8 @@ export struct HarmonySettingsHubPage {
   /** 单项编辑触发联动，不修改原始基线或未提供的字段。 */
   private setSystemValue(key: string, value: string): void {
     if (this.sysEnvSaving || this.sysDraft[key] === undefined) { return; }
+    const field = this.sysPolicy?.fields.find((row: SystemField) => row.key === key);
+    if (!field || !this.isSystemGroupInScope(field.group)) { return; }
     const next: Record<string, string> = {};
     for (const name of Object.keys(this.sysDraft)) { next[name] = name === key ? value : this.sysDraft[name]; }
     this.sysDraft = next;
@@ -4096,7 +4130,8 @@ export struct HarmonySettingsHubPage {
   private systemChanged(): boolean {
     const policy = this.sysPolicy;
     if (!policy) { return false; }
-    return policy.fields.some((field: SystemField) => field.visible(this.sysDraft, this.resourceSearchEnable) &&
+    return policy.fields.some((field: SystemField) => this.isSystemGroupInScope(field.group) &&
+      field.visible(this.sysDraft, this.resourceSearchEnable) &&
       this.sysDraft[field.key] !== policy.initial[field.key]);
   }
 
@@ -4105,14 +4140,18 @@ export struct HarmonySettingsHubPage {
     const policy = this.sysPolicy;
     if (!policy || this.sysEnvSaving || this.sysEnvLoading || !this.sysEnvLoaded || !this.systemChanged()) { return; }
     const sequence = this.sysEnvLoadSeq;
+    const savedScope = this.sysEnvScope;
     const repo = MoviePilotRepository.shared();
     this.sysEnvSaving = true;
     this.sysEnvNotice = '';
     try {
       await repo.saveSystemPolicy(policy, this.sysDraft);
       if (sequence !== this.sysEnvLoadSeq || !repo.canConfigureSystem(policy.owner)) { return; }
+      if (savedScope === 'assistant') {
+        HarmonyAgentPetManager.shared().refresh(false).catch(() => {});
+      }
       this.closeSystemEnvSheet();
-      this.notice = '已保存高级系统设置';
+      this.notice = savedScope === 'assistant' ? '已保存智能助手设置' : '已保存高级系统设置';
     } catch {
       if (sequence === this.sysEnvLoadSeq) { this.sysEnvNotice = '未能保存全部设置，请检查输入和服务端变化后重试'; }
     } finally {
@@ -4963,24 +5002,6 @@ export struct HarmonySettingsHubPage {
                     this.persistAppearanceToDisk();
                   })
               }.width('100%')
-
-              if (this.agentFloatingAvailable) {
-                Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-                Row() {
-                  Column({ space: 2 }) {
-                    Text('显示悬浮智能助手').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                    Text('在主界面展示可自由拖拽的 MoviePilot 紫色机器人助手').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.showAiMascot })
-                    .selectedColor(this.accentHex)
-                    .onChange((v: boolean) => {
-                      if (!this.agentFloatingAvailable) { return; }
-                      this.showAiMascot = v;
-                      this.persistAppearanceToDisk();
-                    })
-                }.width('100%')
-              }
             }
           }
 
@@ -8496,9 +8517,9 @@ export struct HarmonySettingsHubPage {
   systemEnvSheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: '高级系统设置',
+        title: this.sysEnvScope === 'assistant' ? '智能助手' : '高级系统设置',
         cancelText: '关闭',
-        actionText: this.sysEnvSaving ? '保存中' : '保存',
+        actionText: this.sysEnvScope === 'assistant' && !this.isSuperuser ? '' : (this.sysEnvSaving ? '保存中' : '保存'),
         actionEnabled: !this.sysEnvSaving && !this.sysEnvLoading && this.sysEnvLoaded && this.systemChanged(),
         onCancel: () => { this.closeSystemEnvSheet(); },
         onAction: () => { this.saveSystemEnvSettings(); }
@@ -8507,20 +8528,46 @@ export struct HarmonySettingsHubPage {
       if (this.sysEnvNotice.length > 0) {
         Text(this.sysEnvNotice).fontSize(12).fontColor('#E84855').width('100%')
       }
-      if (!this.sysEnvLoading && !this.sysEnvLoaded) {
-        NativeAdaptivePill({ title: '重新加载', onTap: () => { this.openSystemEnvSheet(); } })
+      if ((this.sysEnvScope === 'advanced' || this.isSuperuser) && !this.sysEnvLoading && !this.sysEnvLoaded) {
+        NativeAdaptivePill({
+          title: '重新加载',
+          onTap: () => { this.openScopedSystemEnvSheet(this.sysEnvScope); }
+        })
       }
 
       Scroll() {
         Column({ space: 14 }) {
+          if (this.sysEnvScope === 'assistant') {
+            if (this.agentFloatingAvailable) {
+              HarmonyFormSectionHeader({ title: '悬浮入口' })
+              CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
+                Row() {
+                  Column({ space: 2 }) {
+                    Text('显示悬浮智能助手').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                    Text('在主界面展示可自由拖拽的智能助手悬浮入口').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.showAiMascot })
+                    .selectedColor(this.accentHex)
+                    .onChange((v: boolean) => {
+                      if (!this.agentFloatingAvailable) { return; }
+                      this.showAiMascot = v;
+                      this.persistAppearanceToDisk();
+                    })
+                }.width('100%')
+              }
+            } else if (!this.isSuperuser) {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
+                Text('服务端当前未开启悬浮智能助手入口。').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+              }
+            }
+          }
           if (this.sysEnvLoading) {
             Row({ space: 8 }) {
               LoadingProgress().width(18).height(18).color(this.accentHex)
-              Text('正在读取系统环境配置…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
+              Text(this.sysEnvScope === 'assistant' ? '正在读取智能助手配置…' : '正在读取系统环境配置…')
+                .fontSize(13).fontColor(mpSecondaryText(this.isDark))
             }.width('100%').padding({ top: 12, bottom: 12 })
           } else if (this.sysEnvLoaded) {
-            HarmonyFormValueRow({ label: '服务端信息', showChevron: false,
-              value: [this.sysDraft['VERSION'], this.sysDraft['DB_TYPE'], this.sysDraft['TZ']].filter((s: string) => !!s).join(' · ') })
             ForEach(this.systemGroups(), (group: string) => {
               HarmonyFormSectionHeader({ title: group })
               CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
@@ -8790,6 +8837,16 @@ export struct HarmonySettingsHubPage {
                     logoKind: 'notification',
                     logoValue: this.primaryNotificationType(),
                     onTap: () => { this.openNotifications(); }
+                  })
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                }
+                if (this.isSuperuser || this.agentFloatingAvailable) {
+                  HarmonySettingsRow({
+                    title: '智能助手',
+                    sub: this.isSuperuser ? '悬浮开关、模型与音频' : (this.showAiMascot ? '悬浮助手已开启' : '悬浮助手已关闭'),
+                    symbolName: 'sys.symbol.message',
+                    symbolTint: this.accentHex,
+                    onTap: () => { this.openAssistantSettingsSheet(); }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                 }

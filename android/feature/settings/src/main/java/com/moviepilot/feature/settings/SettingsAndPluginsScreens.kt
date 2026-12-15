@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -221,6 +222,8 @@ fun SettingsHubScreen(
     onOpenDirectories: () -> Unit,
     onOpenPlayback: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenAssistantSettings: () -> Unit,
+    canShowFloatingAssistant: Boolean,
     onOpenAppearance: () -> Unit,
     onOpenPlugins: () -> Unit,
     onOpenServerUpdate: () -> Unit = {},
@@ -608,6 +611,21 @@ fun SettingsHubScreen(
                                     SettingsRow(Icons.Outlined.Notifications, "服务端通知渠道", "$notificationsCount 个已启用", onOpenNotifications, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
                                 }
+                                if (isAdmin || canShowFloatingAssistant) {
+                                    SettingsRow(
+                                        icon = Icons.Outlined.SmartToy,
+                                        title = moviePilotText("智能助手"),
+                                        value = if (isAdmin) {
+                                            "悬浮开关、模型与音频"
+                                        } else if (appearance.showAgentMascot) {
+                                            "悬浮助手已开启"
+                                        } else {
+                                            "悬浮助手已关闭"
+                                        },
+                                        onClick = onOpenAssistantSettings,
+                                    )
+                                    NativeSettingsDivider()
+                                }
                                 NativeLanguageSettingsRow()
                                 NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Palette, moviePilotText("外观与主题"), appearance.summaryText, onOpenAppearance)
@@ -738,10 +756,7 @@ private fun SettingsRow(
  * 播放封面动态取色、界面圆角尺度与底部导航栏风格自定义。
  */
 @Composable
-fun AppearanceSettingsScreen(
-    onBack: () -> Unit,
-    canShowFloatingAssistant: Boolean = com.moviepilot.pluginhost.runtime.AndroidAgentPetManager.canShowFloatingAssistant,
-) {
+fun AppearanceSettingsScreen(onBack: () -> Unit) {
     val colors = LocalMoviePilotColors.current
     val store = LocalAppearanceStore.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
@@ -1092,31 +1107,6 @@ fun AppearanceSettingsScreen(
                                     selectedIndex = navOptions.indexOf(store.navBarStyle).coerceAtLeast(0),
                                     onSelect = { idx -> store.updateNavBarStyle(navOptions[idx]) },
                                 )
-                            }
-                            if (canShowFloatingAssistant) {
-                                HorizontalDivider(color = colors.divider)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text("悬浮智能助手按钮", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("在一级主页面右下角显示可拖拽 AI 助手悬浮球", color = colors.textMuted, fontSize = 12.sp)
-                                    }
-                                    Switch(
-                                        checked = store.showAgentMascot,
-                                        onCheckedChange = {
-                                            if (canShowFloatingAssistant) {
-                                                store.updateShowAgentMascot(it)
-                                            }
-                                        },
-                                        colors = SwitchDefaults.colors(
-                                            checkedTrackColor = colors.accent,
-                                            checkedThumbColor = colors.primaryButtonFg,
-                                        ),
-                                    )
-                                }
                             }
                         }
                     }

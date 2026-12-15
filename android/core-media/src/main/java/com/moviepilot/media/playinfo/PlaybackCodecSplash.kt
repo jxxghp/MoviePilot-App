@@ -83,14 +83,14 @@ fun PlaybackCodecSplash(
         exit = fadeOut(tween(420)),
     ) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xD90D0E11),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0x78101218),
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (hasBadges) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (snapshot.hdrBadges.isNotEmpty()) {

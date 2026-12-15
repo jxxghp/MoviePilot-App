@@ -454,35 +454,24 @@ struct NativeSettingsHubPage: View {
           id: "native-settings-hub-notifications"
         ) { onNavigate(.systemModule(.notifications)) }
       }
-      if petStore.canShowFloatingAssistant {
+      if snapshot.user.isSuperuser || petStore.canShowFloatingAssistant {
         settingsRowDivider
-        HStack(spacing: 14) {
-          iconBadge("text.bubble")
-          Text(t("悬浮智能助手"))
-            .font(.body)
-            .foregroundStyle(.primary)
-          Spacer(minLength: 8)
-          Toggle(
-            "",
-            isOn: Binding(
-              get: { petStore.canShowFloatingAssistant && showFloatingAssistant },
-              set: { next in
-                guard petStore.canShowFloatingAssistant else { return }
-                showFloatingAssistant = next
-              }
-            )
-          )
-          .labelsHidden()
-          .tint(appearance.accentColor)
-          .frame(minHeight: 44)
-          .accessibilityLabel(t("悬浮智能助手"))
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .frame(minHeight: 56)
-        .accessibilityIdentifier("native-settings-hub-floating-assistant")
+        navRow(
+          title: t("智能助手"),
+          subtitle: assistantSummaryText,
+          symbol: "text.bubble",
+          id: "native-settings-hub-assistant"
+        ) { onNavigate(.assistantSettings) }
       }
     }
+  }
+
+  /// 管理员可管理服务端模型，普通用户仅查看本机悬浮开关的状态。
+  private var assistantSummaryText: String {
+    if snapshot.user.isSuperuser {
+      return t("悬浮开关、模型与音频")
+    }
+    return showFloatingAssistant ? t("悬浮助手已开启") : t("悬浮助手已关闭")
   }
 
   // MARK: - 4. 分组三：外观与本机

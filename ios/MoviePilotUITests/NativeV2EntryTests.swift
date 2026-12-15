@@ -2411,7 +2411,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// P6.2 / P6.3：验证管理员系统设置白名单读写/增量单次保存与用户权限清单浏览，零 WebView。
+  /// 验证高级设置增量保存、独立的智能助手设置入口与用户权限清单。
   func testNativeSystemSettingsAndUsersFlows() async throws {
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
@@ -2426,6 +2426,12 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(saveBtn.waitForExistence(timeout: 10))
     XCTAssertFalse(saveBtn.isEnabled)
     XCTAssertTrue(app.switches["native-settings-image-cache"].waitForExistence(timeout: 12))
+    let agentEnabled = app.switches["native-settings-ai-agent-enable"]
+    let modelField = app.textFields["native-settings-llm-model"]
+    let floatingAssistant = "native-settings-hub-floating-assistant"
+    XCTAssertFalse(agentEnabled.exists)
+    XCTAssertFalse(modelField.exists)
+    XCTAssertFalse(app.staticTexts["v3.0.0-synthetic · postgresql · Asia/Shanghai"].exists)
     XCTAssertFalse(app.buttons["native-settings-server-update"].exists)
     XCTAssertFalse(app.switches["native-settings-db-wal-enable"].exists)
     XCTAssertTrue(app.switches["native-settings-module:test"].exists)
@@ -2437,6 +2443,20 @@ final class NativeV2EntryTests: XCTestCase {
       app.descendants(matching: .any)["native-settings-feedback"].firstMatch
         .waitForExistence(timeout: 10))
     XCTAssertFalse(saveBtn.isEnabled)
+    app.navigationBars.buttons.firstMatch.tap()
+
+    let assistantEntry = app.buttons["native-settings-hub-assistant"]
+    reveal(assistantEntry, app: app)
+    XCTAssertFalse(app.switches[floatingAssistant].exists)
+    tap(assistantEntry, app: app)
+    XCTAssertTrue(app.scrollViews["native-assistant-settings-scroll"].waitForExistence(timeout: 10))
+    XCTAssertTrue(agentEnabled.waitForExistence(timeout: 10))
+    toggle(floatingAssistant, to: false, app: app)
+    toggle(floatingAssistant, to: true, app: app)
+    reveal(modelField, app: app)
+    XCTAssertEqual(modelField.value as? String, "synthetic-assistant-model")
+    XCTAssertFalse(app.switches["native-settings-image-cache"].exists)
+    capture("assistant-settings-admin")
     app.navigationBars.buttons.firstMatch.tap()
 
     let usersEntry = app.buttons["native-workspace-users"]

@@ -3951,6 +3951,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       infoTimeout = Task { [weak self] in
         try? await Task.sleep(for: .seconds(seconds))
         guard !Task.isCancelled else { return }
+        if splash, let view = self?.infoHost?.view, !UIAccessibility.isReduceMotionEnabled {
+          await MainActor.run {
+            UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseIn]) {
+              view.alpha = 0
+            }
+          }
+          try? await Task.sleep(for: .milliseconds(360))
+          guard !Task.isCancelled else { return }
+        }
         self?.clearPlaybackInfo()
         if !splash { self?.showControls() }
       }
@@ -4016,9 +4025,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     host.view.frame = view.bounds
     host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     addChild(host)
+    if splash && !UIAccessibility.isReduceMotionEnabled {
+      host.view.alpha = 0
+    }
     view.addSubview(host.view)
     host.didMove(toParent: self)
     infoHost = host
+    if splash && !UIAccessibility.isReduceMotionEnabled {
+      UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
+        host.view.alpha = 1
+      }
+    }
   }
 
   /// 创建并挂载目标播放内核，将旧内核异步移交后台释放队列避免主线程阻塞。

@@ -1675,6 +1675,8 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       NativeMediaServerAccountBindingsPage(session: session)
     case .playbackSettings:
       NativePlaybackPreferencesPage(session: session)
+    case .assistantSettings:
+      NativeAssistantSettingsPage(session: session)
     }
   }
 
@@ -3344,6 +3346,7 @@ enum NativeWorkspaceDestination: Hashable {
   case mediaServersManage
   case mediaServerBindings
   case playbackSettings
+  case assistantSettings
 }
 
 /// 发现导航栈只接收已加载的分区、可验证媒体身份、媒体服务器目标或受控业务页面。
