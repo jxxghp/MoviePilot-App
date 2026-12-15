@@ -61,6 +61,7 @@ import com.moviepilot.designsystem.ExpressiveHeaderActionButton
 import com.moviepilot.designsystem.ExpressiveTintedScaffold
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.petCardEdge
 import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustcore.PermissionsFfi
@@ -362,7 +363,7 @@ private fun BentoFlatContainer(
         border = BorderStroke(0.75.dp, borderColor),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
-        modifier = modifier,
+        modifier = modifier.petCardEdge(),
     ) {
         Box(
             modifier = Modifier

@@ -65,6 +65,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +88,7 @@ import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalHazeState
 import com.moviepilot.designsystem.LocalMediaZoomController
+import com.moviepilot.designsystem.LocalPetPageKey
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.LocalSnackbarHostState
 import com.moviepilot.designsystem.MainTab
@@ -1617,6 +1619,7 @@ fun MoviePilotRootShell(
         LocalSnackbarHostState provides snackbarHostState,
         LocalBottomOverlayInset provides bottomOverlayInset,
         LocalMediaZoomController provides mediaZoomController,
+        LocalPetPageKey provides currentStateKey,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -1744,7 +1747,7 @@ fun MoviePilotRootShell(
                                                             }
                                                         },
                                                 ) {
-                                                    saveableStateHolder.SaveableStateProvider("tab_root_${tab.id}") {
+                                                    saveableStateHolder.PageContent("tab_root_${tab.id}") {
                                                         when (tab) {
                                                             MainTab.Discover -> DiscoverScreen(
                                                                 repository = repository,
@@ -1856,7 +1859,7 @@ fun MoviePilotRootShell(
                                                     onDismiss = ::popRoute,
                                                 ) { requestRouteBack ->
                                                     CinematicAmbientGradient()
-                                                    saveableStateHolder.SaveableStateProvider(stateKey) {
+                                                    saveableStateHolder.PageContent(stateKey) {
                                                         Box(
                                                             modifier = Modifier.fillMaxSize().remotePageFocus(
                                                                 active = route == currentRoute && stateKey == currentStateKey &&
@@ -2556,6 +2559,14 @@ fun MoviePilotRootShell(
                 )
             }
         }
+    }
+}
+
+/** 保活标签页和转场中的子页面各自绑定固定的卡片归属。 */
+@Composable
+private fun SaveableStateHolder.PageContent(key: String, content: @Composable () -> Unit) {
+    SaveableStateProvider(key) {
+        CompositionLocalProvider(LocalPetPageKey provides key, content = content)
     }
 }
 

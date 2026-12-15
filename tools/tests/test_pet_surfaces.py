@@ -32,6 +32,14 @@ class PetSurfacesTest(unittest.TestCase):
                 check(!document.elementsFromPoint(100, 202).includes(card))
                 __mpPetSurfaces([[4, 30, 150, 200]])
                 check(!card.isConnected && cards().length === 1)
+                __mpPetSurfaces([[5, 12, 180, 96], [6, 118, 180, 96], [7, -80, 180, 96]])
+                check(cards().length === 2)
+                for (const [index, center] of [60, 166].entries()) {
+                  const poster = cards()[index]
+                  const rect = poster.getBoundingClientRect()
+                  check(rect.width >= 120 && rect.left + rect.width / 2 === center)
+                  check(document.elementsFromPoint(center, 182)[0] === poster)
+                }
                 __mpPetSurfaces([])
                 check(cards().length === 0)
                 document.title = 'passed'

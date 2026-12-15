@@ -7,7 +7,11 @@
       if (![x, y, width].every(Number.isFinite) || y < 0 || y >= innerHeight) continue
       const left = Math.max(0, x)
       const right = Math.min(innerWidth, x + width)
-      if (right <= left) continue
+      // 插件要求站立面至少 120 CSS px。窄海报以可见中心补宽，排除屏幕边缘的碎片。
+      const visibleWidth = right - left
+      if (visibleWidth < 64 || (visibleWidth < 120 && visibleWidth < width / 2)) continue
+      const span = Math.min(innerWidth, Math.max(120, visibleWidth))
+      const start = Math.max(0, Math.min(innerWidth - span, (left + right - span) / 2))
       live.add(id)
       let edge = edges.get(id)
       if (!edge) {
@@ -19,9 +23,9 @@
         document.body.appendChild(edge)
         edges.set(id, edge)
       }
-      edge.style.left = left + 'px'
+      edge.style.left = start + 'px'
       edge.style.top = y + 'px'
-      edge.style.width = right - left + 'px'
+      edge.style.width = span + 'px'
     }
     for (const [id, edge] of edges) {
       if (!live.has(id)) {

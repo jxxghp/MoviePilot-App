@@ -91,6 +91,7 @@ import com.moviepilot.designsystem.FloatingAgentMascot
 import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.PetCardEdges
+import com.moviepilot.designsystem.LocalPetPageKey
 import com.moviepilot.pluginhost.VuePluginSessionPayload
 import com.moviepilot.rustbridge.AgentPetDeclarationDto
 import com.moviepilot.rustbridge.AgentPetSelection
@@ -863,7 +864,8 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
             }
         }
 
-        LaunchedEffect(slot, isMounted, motionActive, widthDp, heightDp, density) {
+        val pageKey = LocalPetPageKey.current
+        LaunchedEffect(slot, isMounted, motionActive, widthDp, heightDp, density, pageKey) {
             if (!pet.isStageMode || !isMounted) return@LaunchedEffect
             val web = slot.webView
             if (!motionActive) {
@@ -875,7 +877,7 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
             PetCardEdges.changes.collect {
                 androidx.compose.runtime.withFrameNanos { }
                 web.getLocationInWindow(origin)
-                val rows = PetCardEdges.snapshot(web.windowToken, origin, density.density).toString()
+                val rows = PetCardEdges.snapshot(web.windowToken, pageKey, origin, density.density).toString()
                 if (rows != previous && !slot.disposed) {
                     web.evaluateJavascript("window.__mpPetSurfaces?.($rows)", null)
                     previous = rows
