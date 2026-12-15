@@ -10,9 +10,11 @@
     <string name="mp_02396185" formatted="false">Connecting to your instance…</string>
     <string name="mp_02478d88" formatted="false">Couldn’t load plugins. Try again.</string>
     <string name="mp_024d6757" formatted="false">%1$s times</string>
+    <string name="mp_02796beb" formatted="false">Business push is unavailable on this device</string>
     <string name="mp_02c329cb" formatted="false">Enter keyword or /pattern/</string>
     <string name="mp_02e6ffb1" formatted="false">Hardware Preferred</string>
     <string name="mp_03c62efa" formatted="false">Embedded · %1$s</string>
+    <string name="mp_04758171" formatted="false">Business Notifications</string>
     <string name="mp_05c46fa3" formatted="false">Move Down</string>
     <string name="mp_060bd69b" formatted="false">Album artwork</string>
     <string name="mp_061c171e" formatted="false">Previous page preview</string>
@@ -53,6 +55,7 @@
     <string name="mp_1204486f" formatted="false">Music</string>
     <string name="mp_1209bc96" formatted="false">Current server</string>
     <string name="mp_122c3f28" formatted="false">Save Offset to Server</string>
+    <string name="mp_12de74a2" formatted="false">Disconnected</string>
     <string name="mp_130448bc" formatted="false">Pause</string>
     <string name="mp_135f634f" formatted="false">Animation</string>
     <string name="mp_13a1e043" formatted="false">Documentary</string>
@@ -176,6 +179,7 @@
     <string name="mp_3c810b77" formatted="false">TV Movie</string>
     <string name="mp_3d20ab8c" formatted="false">View server overview, downloads, recent imports and subscriptions.</string>
     <string name="mp_3d313870" formatted="false">Index &amp; Traffic</string>
+    <string name="mp_3dec7f67" formatted="false">Allowed</string>
     <string name="mp_3e14ba36" formatted="false">Open AppGallery</string>
     <string name="mp_3f00601d" formatted="false">Enter a name to identify this server.</string>
     <string name="mp_3f03d07f" formatted="false">Shared by %1$s</string>
@@ -231,6 +235,7 @@
     <string name="mp_513189d7" formatted="false">Airing Schedule</string>
     <string name="mp_513c1c63" formatted="false">Expression</string>
     <string name="mp_5156d0c2" formatted="false">Unable to apply. Your changes are kept.</string>
+    <string name="mp_51d3cb57" formatted="false">Could not complete the action. Try again.</string>
     <string name="mp_51d80639" formatted="false">Month</string>
     <string name="mp_51ecaee2" formatted="false">Custom Words</string>
     <string name="mp_523e40a0" formatted="false">Discover</string>
@@ -273,6 +278,7 @@
     <string name="mp_64f2b4a7" formatted="false">Unable to load subtitles. Select another track or check the server connection.</string>
     <string name="mp_65a876f5" formatted="false">Invalid notification server response.</string>
     <string name="mp_65ae053f" formatted="false">Last updated</string>
+    <string name="mp_65fe35c4" formatted="false">Connected</string>
     <string name="mp_66b4e346" formatted="false">Thriller</string>
     <string name="mp_66c5aa72" formatted="false">TV subscriptions</string>
     <string name="mp_66efa37e" formatted="false">Wait for the page to sign in and finish loading.</string>
@@ -312,6 +318,7 @@
     <string name="mp_75930b7d" formatted="false">Theme &amp; Appearance</string>
     <string name="mp_759ac735" formatted="false">Pull to refresh later or try another tab.</string>
     <string name="mp_75ae6a8a" formatted="false">Display name</string>
+    <string name="mp_762ec4b3" formatted="false">Allow</string>
     <string name="mp_76484b3b" formatted="false">News</string>
     <string name="mp_76b98808" formatted="false">End</string>
     <string name="mp_76fcd732" formatted="false">Plugins</string>
@@ -418,10 +425,12 @@
     <string name="mp_a54d1159" formatted="false">Connectivity &amp; speed test</string>
     <string name="mp_a5d9fdec" formatted="false">Welcome back</string>
     <string name="mp_a61b00ed" formatted="false">Update pending</string>
+    <string name="mp_a6317c2a" formatted="false">Test notification submitted. Check the notification center.</string>
     <string name="mp_a690898d" formatted="false">This signature uses Home Screen notifications</string>
     <string name="mp_a6df3858" formatted="false">Check for updates</string>
     <string name="mp_a721506c" formatted="false">Token Expired</string>
     <string name="mp_a7786512" formatted="false">Specific values</string>
+    <string name="mp_a827abed" formatted="false">The HarmonyOS notification binding record is damaged.</string>
     <string name="mp_a82c993d" formatted="false">Mine</string>
     <string name="mp_a858e8aa" formatted="false">Discard unsaved changes?</string>
     <string name="mp_a8a0e7bb" formatted="false">Rebind</string>
@@ -466,6 +475,7 @@
     <string name="mp_app_fa2776e2" formatted="false">Update the instance\'s frontend before signing in with a passkey in the App.</string>
     <string name="mp_apple_apns_server_c371983a" formatted="false">Free Apple personal signing does not support APNs. Home Screen notifications use the same private Server and need no developer account.</string>
     <string name="mp_apppush_52bb00c6" formatted="false">Configure and enable the AppPush notification channel first.</string>
+    <string name="mp_apppush_94d358c1" formatted="false">Enable the AppPush channel on your server.</string>
     <string name="mp_apppush_c2f6b265" formatted="false">The notification server differs from the instance\'s AppPush settings. Match the addresses, then generate a new pairing code.</string>
     <string name="mp_apppush_e1861f52" formatted="false">The instance AppPush channel uses %1$s. Use the same address or select Use instance settings before pairing.</string>
     <string name="mp_ass_43d9c16b" formatted="false">Ignore ASS Subtitle Styles</string>
@@ -492,11 +502,13 @@
     <string name="mp_b7575d6f" formatted="false">System notifications</string>
     <string name="mp_b819becc" formatted="false">Customize recommendations</string>
     <string name="mp_b8d0b7f3" formatted="false">Members</string>
+    <string name="mp_b9004e6f" formatted="false">Off</string>
     <string name="mp_b9352fb1" formatted="false">The system did not provide a readable file</string>
     <string name="mp_b974f6bc" formatted="false">Photo Library</string>
     <string name="mp_b9d1a421" formatted="false">Use subscription</string>
     <string name="mp_b9efdd4c" formatted="false">No notification devices are paired with this account.</string>
     <string name="mp_ba3e98d2" formatted="false">Unable to load. Unlock your device, check the connection and retry.</string>
+    <string name="mp_bac95e1e" formatted="false">Reconnect</string>
     <string name="mp_baf84751" formatted="false">Users</string>
     <string name="mp_bb370d56" formatted="false">Unable to load local lyrics.</string>
     <string name="mp_bbc7d362" formatted="false">Connect to server</string>
@@ -530,6 +542,7 @@
     <string name="mp_c753c38b" formatted="false">Reopen</string>
     <string name="mp_c75c40a9" formatted="false">Unsupported settings component</string>
     <string name="mp_c773293d" formatted="false">System notifications are disabled. Allow them in Settings.</string>
+    <string name="mp_c7beb4ef" formatted="false">HarmonyOS push is currently unavailable.</string>
     <string name="mp_c834c49b" formatted="false">No completed subscriptions</string>
     <string name="mp_c839a8ff" formatted="false">Password</string>
     <string name="mp_c8bea479" formatted="false">Checking for updates…</string>
@@ -562,6 +575,7 @@
     <string name="mp_cloudflare_access_oauth_e04d0fbf" formatted="false">Complete OAuth first if this server uses Cloudflare Access.</string>
     <string name="mp_d013d4bd" formatted="false">Registration is unavailable. Check the OS version, app signing and domain association.</string>
     <string name="mp_d04f51a0" formatted="false">No matches. You can add the entered value.</string>
+    <string name="mp_d0a726da" formatted="false">Notifications and Personalization</string>
     <string name="mp_d0d89915" formatted="false">Force Software</string>
     <string name="mp_d0ff6b41" formatted="false">Loading icon</string>
     <string name="mp_d121eaef" formatted="false">Tap to switch · Swipe left to delete</string>
@@ -661,6 +675,7 @@
     <string name="mp_f12849f1" formatted="false">Switch Server</string>
     <string name="mp_f152f119" formatted="false">Empty value</string>
     <string name="mp_f1aff11d" formatted="false">Community Hub</string>
+    <string name="mp_f1fb214b" formatted="false">Notification Permission</string>
     <string name="mp_f28c38e5" formatted="false">Unable to connect. Check the address, port and server status, then retry.</string>
     <string name="mp_f3940ada" formatted="false">Switch server</string>
     <string name="mp_f3ea6d34" formatted="false">Actions</string>
@@ -733,6 +748,7 @@
     <string name="mp_moviepilot_19ecc094" formatted="false">This server version does not support native passkeys. Upgrade MoviePilot to the latest version.</string>
     <string name="mp_moviepilot_44bc8971" formatted="false">Open MoviePilot</string>
     <string name="mp_moviepilot_4d98d7a3" formatted="false">Opening MoviePilot</string>
+    <string name="mp_moviepilot_5354e4a8" formatted="false">Allow notifications for MoviePilot in system settings.</string>
     <string name="mp_moviepilot_548882e2" formatted="false">Check that the item is still in the library and that MoviePilot and cloud storage are connected.</string>
     <string name="mp_moviepilot_579e1402" formatted="false">Unable to open MoviePilot</string>
     <string name="mp_moviepilot_87d8dff1" formatted="false">Update MoviePilot and refresh the widget</string>
@@ -740,6 +756,7 @@
     <string name="mp_moviepilot_a0cfe3e6" formatted="false">MoviePilot status</string>
     <string name="mp_moviepilot_a77d197d" formatted="false">Waiting for MoviePilot</string>
     <string name="mp_moviepilot_apppush_71c49051" formatted="false">Add, enable and save an AppPush channel in MoviePilot Settings → Notifications. If already enabled, update the backend and retry.</string>
+    <string name="mp_moviepilot_apppush_a55d3fed" formatted="false">Update MoviePilot and enable its AppPush channel.</string>
     <string name="mp_moviepilot_cd89aea8" formatted="false">MoviePilot server address</string>
     <string name="mp_moviepilot_d6f2bdb1" formatted="false">You will need to sign in again to access this MoviePilot server.</string>
     <string name="mp_moviepilot_e7f15286" formatted="false">This page is not supported yet. Update MoviePilot and retry.</string>

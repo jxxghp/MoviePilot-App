@@ -144,7 +144,9 @@ function createHarmonyHarness({
   const entryExports = {}
   vm.runInNewContext(entryAbilityCode, {
     exports: entryExports,
+    canIUse: () => false,
     require(specifier) {
+      if (specifier === '@kit.PushKit') return {}
       if (specifier === '@kit.AbilityKit') {
         return {
           UIAbility: FakeUIAbility,
@@ -171,6 +173,7 @@ function createHarmonyHarness({
         return {
           RustCoreBridge: { parseDeepLinkJson: () => '', detectPlayableMediaKind: () => '' },
           MoviePilotRepository: { shared: () => ({ setAgentApplicationForeground() {} }) },
+          HarmonyBusinessNotifications: { intentFromWant: () => null },
           NativeHuksStore: { shared: () => huksStore },
           CloudflareAccessOAuthManager: { shared: () => ({ handleCallbackUrl() {} }) },
           PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() {}, handleCallbackUrl() {} }) },

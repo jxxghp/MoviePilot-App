@@ -154,6 +154,7 @@ test('password results are inactive until one strict commit, and root rejects st
     selectedTab: 'dashboard', routeStack: [], routeZoomKeys: [], permissionState: result.permissionState,
     userName: '', userAvatar: '', userLevel: 1, isSuperuser: false, resourceSearchEnable: true, musicEnabled: true,
     tabsController: { changeIndex() {} }, showPermissionToast() {}, triggerUsageReportIfAdmin() {}, consumePendingIntents() {},
+    updateBusinessNotificationSession() {}, consumeBusinessNotification() {},
     refreshWidgetSnapshotsForCurrentSession() { widgetRefreshes++ } })
   rootPage.acceptCommittedLogin(result); assert.equal(rootPage.authStage, 'login')
   assert.equal(widgetRefreshes, 0)

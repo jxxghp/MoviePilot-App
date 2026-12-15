@@ -10,9 +10,11 @@
     <string name="mp_02396185" formatted="false">正在连接你的实例…</string>
     <string name="mp_02478d88" formatted="false">无法加载插件，请重试。</string>
     <string name="mp_024d6757" formatted="false">%1$s 倍</string>
+    <string name="mp_02796beb" formatted="false">当前设备不支持业务推送</string>
     <string name="mp_02c329cb" formatted="false">输入屏蔽词（支持 /正则/）</string>
     <string name="mp_02e6ffb1" formatted="false">硬件解码优先</string>
     <string name="mp_03c62efa" formatted="false">内嵌 · %1$s</string>
+    <string name="mp_04758171" formatted="false">业务通知</string>
     <string name="mp_05c46fa3" formatted="false">下移</string>
     <string name="mp_060bd69b" formatted="false">专辑封面</string>
     <string name="mp_061c171e" formatted="false">上一页预览</string>
@@ -53,6 +55,7 @@
     <string name="mp_1204486f" formatted="false">音乐中心</string>
     <string name="mp_1209bc96" formatted="false">当前服务</string>
     <string name="mp_122c3f28" formatted="false">保存偏移到服务端</string>
+    <string name="mp_12de74a2" formatted="false">尚未连接</string>
     <string name="mp_130448bc" formatted="false">暂停</string>
     <string name="mp_135f634f" formatted="false">动画</string>
     <string name="mp_13a1e043" formatted="false">纪录</string>
@@ -176,6 +179,7 @@
     <string name="mp_3c810b77" formatted="false">电视电影</string>
     <string name="mp_3d20ab8c" formatted="false">查看服务概览、下载、近期入库与订阅。</string>
     <string name="mp_3d313870" formatted="false">索引与流量</string>
+    <string name="mp_3dec7f67" formatted="false">已允许</string>
     <string name="mp_3e14ba36" formatted="false">打开应用市场</string>
     <string name="mp_3f00601d" formatted="false">填写便于区分服务的名称。</string>
     <string name="mp_3f03d07f" formatted="false">分享者：%1$s</string>
@@ -231,6 +235,7 @@
     <string name="mp_513189d7" formatted="false">追剧排期</string>
     <string name="mp_513c1c63" formatted="false">表达式</string>
     <string name="mp_5156d0c2" formatted="false">无法应用，修改已保留。</string>
+    <string name="mp_51d3cb57" formatted="false">操作失败，请重试</string>
     <string name="mp_51d80639" formatted="false">月份</string>
     <string name="mp_51ecaee2" formatted="false">词表管理</string>
     <string name="mp_523e40a0" formatted="false">发现</string>
@@ -273,6 +278,7 @@
     <string name="mp_64f2b4a7" formatted="false">字幕读取失败，请选择其他字幕或检查后台连接。</string>
     <string name="mp_65a876f5" formatted="false">通知服务响应无效。</string>
     <string name="mp_65ae053f" formatted="false">上次采样</string>
+    <string name="mp_65fe35c4" formatted="false">已连接</string>
     <string name="mp_66b4e346" formatted="false">惊悚</string>
     <string name="mp_66c5aa72" formatted="false">剧集订阅</string>
     <string name="mp_66efa37e" formatted="false">请等待页面登录并完成加载。</string>
@@ -312,6 +318,7 @@
     <string name="mp_75930b7d" formatted="false">主题与外观</string>
     <string name="mp_759ac735" formatted="false">稍后下拉刷新或切换其他分区查看。</string>
     <string name="mp_75ae6a8a" formatted="false">显示名称</string>
+    <string name="mp_762ec4b3" formatted="false">去授权</string>
     <string name="mp_76484b3b" formatted="false">新闻</string>
     <string name="mp_76b98808" formatted="false">结束</string>
     <string name="mp_76fcd732" formatted="false">插件</string>
@@ -418,10 +425,12 @@
     <string name="mp_a54d1159" formatted="false">自动测速与连通检测</string>
     <string name="mp_a5d9fdec" formatted="false">欢迎回来</string>
     <string name="mp_a61b00ed" formatted="false">数据待更新</string>
+    <string name="mp_a6317c2a" formatted="false">已提交测试通知，请查看系统通知栏</string>
     <string name="mp_a690898d" formatted="false">当前签名使用主屏幕通知</string>
     <string name="mp_a6df3858" formatted="false">检查更新</string>
     <string name="mp_a721506c" formatted="false">凭据已失效</string>
     <string name="mp_a7786512" formatted="false">指定值</string>
+    <string name="mp_a827abed" formatted="false">鸿蒙通知绑定记录损坏</string>
     <string name="mp_a82c993d" formatted="false">我的</string>
     <string name="mp_a858e8aa" formatted="false">放弃未保存的修改？</string>
     <string name="mp_a8a0e7bb" formatted="false">重新绑定</string>
@@ -466,6 +475,7 @@
     <string name="mp_app_fa2776e2" formatted="false">请更新实例的前端资源后，再使用 App 通行密钥登录。</string>
     <string name="mp_apple_apns_server_c371983a" formatted="false">免费 Apple 个人签名没有 APNs 能力。主屏幕通知使用相同的私有 Server，无需开发者账号。</string>
     <string name="mp_apppush_52bb00c6" formatted="false">请先配置并启用 AppPush 通知渠道。</string>
+    <string name="mp_apppush_94d358c1" formatted="false">需在服务端启用 AppPush 渠道。</string>
     <string name="mp_apppush_c2f6b265" formatted="false">通知服务中心与实例 AppPush 配置不一致，请先统一服务地址后重新生成绑定码。</string>
     <string name="mp_apppush_e1861f52" formatted="false">实例 AppPush 当前使用 %1$s。请在后台配置相同地址，或选择“使用实例配置”后绑定。</string>
     <string name="mp_ass_43d9c16b" formatted="false">忽略 ASS 字幕特效样式</string>
@@ -492,11 +502,13 @@
     <string name="mp_b7575d6f" formatted="false">系统通知</string>
     <string name="mp_b819becc" formatted="false">自定义推荐</string>
     <string name="mp_b8d0b7f3" formatted="false">位成员</string>
+    <string name="mp_b9004e6f" formatted="false">未开启</string>
     <string name="mp_b9352fb1" formatted="false">系统没有提供可读取的文件表示</string>
     <string name="mp_b974f6bc" formatted="false">照片图库</string>
     <string name="mp_b9d1a421" formatted="false">复用订阅</string>
     <string name="mp_b9efdd4c" formatted="false">当前账号还没有绑定通知设备。</string>
     <string name="mp_ba3e98d2" formatted="false">暂时无法读取，请解锁设备、检查连接后重试。</string>
+    <string name="mp_bac95e1e" formatted="false">重新连接</string>
     <string name="mp_baf84751" formatted="false">用户管理</string>
     <string name="mp_bb370d56" formatted="false">无法读取本地歌词。</string>
     <string name="mp_bbc7d362" formatted="false">连接服务</string>
@@ -530,6 +542,7 @@
     <string name="mp_c753c38b" formatted="false">重新打开</string>
     <string name="mp_c75c40a9" formatted="false">暂不支持的配置组件</string>
     <string name="mp_c773293d" formatted="false">系统通知未开启，可前往设置允许通知。</string>
+    <string name="mp_c7beb4ef" formatted="false">鸿蒙通知服务暂不可用</string>
     <string name="mp_c834c49b" formatted="false">没有已完成的订阅</string>
     <string name="mp_c839a8ff" formatted="false">密码</string>
     <string name="mp_c8bea479" formatted="false">正在检查更新…</string>
@@ -562,6 +575,7 @@
     <string name="mp_cloudflare_access_oauth_e04d0fbf" formatted="false">若服务部署在 Cloudflare Access 后可先完成 OAuth 授权</string>
     <string name="mp_d013d4bd" formatted="false">当前系统无法完成注册，请检查系统版本、签名和域名关联。</string>
     <string name="mp_d04f51a0" formatted="false">没有匹配项，可直接添加输入值。</string>
+    <string name="mp_d0a726da" formatted="false">通知与个性化</string>
     <string name="mp_d0d89915" formatted="false">强制软件解码</string>
     <string name="mp_d0ff6b41" formatted="false">图标加载中</string>
     <string name="mp_d121eaef" formatted="false">点按切换 · 左滑删除</string>
@@ -661,6 +675,7 @@
     <string name="mp_f12849f1" formatted="false">切换服务</string>
     <string name="mp_f152f119" formatted="false">空值</string>
     <string name="mp_f1aff11d" formatted="false">订阅广场</string>
+    <string name="mp_f1fb214b" formatted="false">通知权限</string>
     <string name="mp_f28c38e5" formatted="false">无法连接服务，请检查地址、端口和服务状态后重试。</string>
     <string name="mp_f3940ada" formatted="false">切换实例</string>
     <string name="mp_f3ea6d34" formatted="false">操作</string>
@@ -733,6 +748,7 @@
     <string name="mp_moviepilot_19ecc094" formatted="false">当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。</string>
     <string name="mp_moviepilot_44bc8971" formatted="false">打开 MoviePilot</string>
     <string name="mp_moviepilot_4d98d7a3" formatted="false">正在打开 MoviePilot</string>
+    <string name="mp_moviepilot_5354e4a8" formatted="false">请在系统设置中允许 MoviePilot 发送通知</string>
     <string name="mp_moviepilot_548882e2" formatted="false">请确认影片仍在媒体库中，并检查 MoviePilot 与网盘连接。</string>
     <string name="mp_moviepilot_579e1402" formatted="false">暂时无法打开 MoviePilot</string>
     <string name="mp_moviepilot_87d8dff1" formatted="false">请更新 MoviePilot 并刷新小组件</string>
@@ -740,6 +756,7 @@
     <string name="mp_moviepilot_a0cfe3e6" formatted="false">MoviePilot 状态</string>
     <string name="mp_moviepilot_a77d197d" formatted="false">正在等待 MoviePilot</string>
     <string name="mp_moviepilot_apppush_71c49051" formatted="false">请在 MoviePilot「设定 → 通知」中添加、启用并保存 AppPush 渠道；若已启用，请更新后端后重试。</string>
+    <string name="mp_moviepilot_apppush_a55d3fed" formatted="false">请更新 MoviePilot 服务并启用 AppPush 渠道</string>
     <string name="mp_moviepilot_cd89aea8" formatted="false">MoviePilot 服务地址</string>
     <string name="mp_moviepilot_d6f2bdb1" formatted="false">退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。</string>
     <string name="mp_moviepilot_e7f15286" formatted="false">当前页面暂不支持，请更新 MoviePilot 后重试。</string>

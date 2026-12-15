@@ -61,15 +61,17 @@ function abilityRuntime(repo) {
   }
   const stubs = {
     '@kit.AbilityKit': { UIAbility }, '@kit.ArkUI': { display: {}, window: {}, KeyboardAvoidMode: { RESIZE: 1 } },
+    '@kit.PushKit': {},
     '@moviepilot/design_system': { HarmonyAppearanceStore: {}, HarmonyAdaptiveLayout: {}, PlaybackPreferencesStore: {} },
     '@moviepilot/core_rust_bridge': { MoviePilotRepository: { shared: () => repo },
-      PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() { events.foregrounds++ } }) } },
+      PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() { events.foregrounds++ } }) },
+      HarmonyBusinessNotifications: { shared: () => ({ resume() {} }), intentFromWant: () => null } },
     '../widget/HarmonyWidgetSyncService': { HarmonyWidgetSyncService: { shared: () => ({ async syncAll() { events.widgetSyncs++ } }) } },
   }
   vm.runInNewContext(abilityCode, { exports, require: name => {
     assert.ok(stubs[name], name)
     return stubs[name]
-  }, AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) } })
+  }, canIUse: () => false, AppStorage: { get: key => storage.get(key), setOrCreate: (key, value) => storage.set(key, value) } })
   return { Ability: exports.default, events }
 }
 

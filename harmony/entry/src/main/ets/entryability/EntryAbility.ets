@@ -8,12 +8,14 @@ import {
   common
 } from '@kit.AbilityKit';
 import { display, window, KeyboardAvoidMode } from '@kit.ArkUI';
+import { pushService } from '@kit.PushKit';
 import {
   HarmonyAdaptiveLayout, HarmonyAppearanceStore, PlaybackPreferencesStore, harmonySystemLanguages
 } from '@moviepilot/design_system';
 import {
   RustCoreBridge,
   MoviePilotRepository,
+  HarmonyBusinessNotifications,
   NativeHuksStore,
   CloudflareAccessOAuthManager,
   PasskeyAuthManager
@@ -37,6 +39,7 @@ export default class EntryAbility extends UIAbility {
   private envCallbackId: number = -1;
   private agentForeground: boolean = false;
   private agentWindowStageAvailable: boolean = false;
+  private pushRefresh: ((token: string) => void) | null = null;
 
   /** 将应用外观模式映射为 HarmonyOS ApplicationContext.setColorMode 枚举，确保 system 释放覆盖以跟随系统。 */
   static resolveApplicationColorMode(mode: string | undefined): ConfigurationConstant.ColorMode {
@@ -159,6 +162,7 @@ export default class EntryAbility extends UIAbility {
     // 在调用任何 setColorMode 覆盖前，先捕获系统最原始的真实深浅色状态
     this.syncSystemColorMode(this.context.config.colorMode);
     this.registerEnvironmentColorModeListener();
+    this.listenForPushToken();
 
     EntryAbility.storeInitPromise = Promise.all([
       NativeHuksStore.shared().init(this.context).then(async () => {
@@ -182,6 +186,10 @@ export default class EntryAbility extends UIAbility {
     this.agentForeground = false;
     this.agentWindowStageAvailable = false;
     this.syncAgentPresentation();
+    if (this.pushRefresh) {
+      try { pushService.off('tokenUpdate', this.pushRefresh); } catch {}
+      this.pushRefresh = null;
+    }
     if (this.envCallbackId >= 0) {
       try {
         this.context.getApplicationContext().off('environment', this.envCallbackId).catch(() => {});
@@ -206,6 +214,7 @@ export default class EntryAbility extends UIAbility {
     // 冷启动认证由根页面恢复；恢复前不把内存中的暂时空会话当作注销清理。
     if (MoviePilotRepository.shared().token.length > 0) {
       HarmonyWidgetSyncService.shared().syncAll(this.context).catch(() => {});
+      HarmonyBusinessNotifications.shared().resume(this.context);
     }
   }
 
@@ -215,10 +224,22 @@ export default class EntryAbility extends UIAbility {
     this.syncAgentPresentation();
   }
 
-  /** 前台与窗口同时存在才登记本实例，旧实例销毁不能覆盖其他实例的有效资格。 */
+  /** 通过实际前台窗口管理当前 Ability 的助手展示。 */
   private syncAgentPresentation(): void {
-    MoviePilotRepository.shared().setAgentApplicationForeground(this,
-      this.agentForeground && this.agentWindowStageAvailable);
+    const visible = this.agentForeground && this.agentWindowStageAvailable;
+    MoviePilotRepository.shared().setAgentApplicationForeground(this, visible);
+  }
+
+  /** 在支持令牌更新回调的系统上复用账号绑定，不把旧通知投递给新登录账号。 */
+  private listenForPushToken(): void {
+    if (!canIUse('SystemCapability.Push.PushService')) { return; }
+    const listener = (token: string): void => { HarmonyBusinessNotifications.shared().resume(this.context, token); };
+    try {
+      pushService.on('tokenUpdate', this, listener);
+      this.pushRefresh = listener;
+    } catch {
+      // 较早系统由回前台时的显式令牌读取覆盖更新。
+    }
   }
 
   /** 接收新的系统入口并分发深链、卡片动作和媒体文件。 */
@@ -421,6 +442,11 @@ export default class EntryAbility extends UIAbility {
 
   /** 解析系统入口参数，将卡片播控、插件动作与媒体路由交给主页面消费。 */
   private handleIncomingWant(want: Want): void {
+    const notification = HarmonyBusinessNotifications.intentFromWant(want);
+    if (notification) {
+      AppStorage.setOrCreate(HarmonyBusinessNotifications.PENDING_INTENT, JSON.stringify(notification));
+      return;
+    }
     const params = want.parameters;
     if (params) {
       const audioCmd = params['audioCmd'] !== undefined ? String(params['audioCmd']).trim() : '';

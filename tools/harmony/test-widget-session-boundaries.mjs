@@ -1106,7 +1106,7 @@ test('启动与无认证前台回调等待根页面恢复，不提前清除有�
   const ability = new Entry()
   h.repo.setAgentApplicationForeground = () => {}
   Object.assign(ability, { context: { ...h.ctx, config: { colorMode: 0 } }, syncSystemColorMode() {},
-    registerEnvironmentColorModeListener() {}, handleIncomingWant() {} })
+    registerEnvironmentColorModeListener() {}, listenForPushToken() {}, handleIncomingWant() {} })
   ability.onCreate({}, {}); await Entry.storeInitPromise; ability.onForeground()
   assert.equal(h.huks.loadActiveCalls, 0)
   assert.equal(h.values.get('mp_widget_snapshot_v1'), expected)
@@ -1129,7 +1129,7 @@ test('根页面确认没有可恢复认证或读取失败后清除旧卡片，�
       EntryAbility: { storeInitPromise: Promise.resolve() },
     })
     const page = new Root()
-    Object.assign(page, { consumePendingIntents() {}, showAuthCleanupFailure() {},
+    Object.assign(page, { consumePendingIntents() {}, showAuthCleanupFailure() {}, updateBusinessNotificationSession() {},
       clearWidgetSnapshotsForCurrentSession() { cleared = h.service.clearWidgetPrivateSnapshots(h.ctx) } })
     const boot = page.bootstrapSessionAndAppearance(); await started.promise
     assert.equal(h.values.get('mp_widget_snapshot_v1'), expected)

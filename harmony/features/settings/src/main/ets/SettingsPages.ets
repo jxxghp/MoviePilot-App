@@ -35,6 +35,8 @@ import { image } from '@kit.ImageKit';
 import {
   RustCoreBridge,
   MoviePilotRepository,
+  HarmonyBusinessNotifications,
+  HarmonyBusinessNotificationStatus,
   DirectoryPolicy,
   ScrapingField,
   ScrapingPolicy,
@@ -2502,6 +2504,13 @@ export struct HarmonySettingsHubPage {
   // 弹层开关
   @State private showAppearanceSheet: boolean = false;
   @State private showLanguageSheet: boolean = false;
+  @State private showBusinessNotificationSheet: boolean = false;
+  @State private businessNotificationStatus: HarmonyBusinessNotificationStatus = {
+    available: false, authorized: false, enabled: false, registered: false
+  };
+  @State private businessNotificationBusy: boolean = false;
+  @State private businessNotificationFeedback: string = '';
+  private businessNotificationGeneration: number = 0;
   @State private showClientUpdateSheet: boolean = false;
   @State private clientUpdateBusy: boolean = false;
   @State private clientUpdateFailed: boolean = false;
@@ -2752,6 +2761,7 @@ export struct HarmonySettingsHubPage {
   onSwitchServer: () => void = () => {};
   onLogout: () => void = () => {};
 
+  /** 恢复设置页的现有摘要、助手入口与待打开弹窗。 */
   aboutToAppear(): void {
     HarmonyAgentPetManager.shared().refresh(false).catch(() => {});
     this.loadSettingsSummary();
@@ -2763,6 +2773,7 @@ export struct HarmonySettingsHubPage {
 
   /** 离开设置页时释放高级配置。 */
   aboutToDisappear(): void {
+    this.businessNotificationGeneration++;
     this.closeSystemEnvSheet();
     this.showClassification = false;
     this.closeScrapingSheet();
@@ -6442,6 +6453,109 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%')
   }
 
+  /** 每次打开业务通知设置都重新确认当前登录和系统权限。 */
+  private openBusinessNotificationSheet(): void {
+    this.businessNotificationFeedback = '';
+    this.businessNotificationBusy = false;
+    this.showBusinessNotificationSheet = true;
+    this.updateBusinessNotifications('status');
+  }
+
+  /** 把本机开关、服务注册和系统授权映射为当前语言的设置状态。 */
+  private businessPushStatusLabel(status: HarmonyBusinessNotificationStatus): string {
+    if (!status.available) { return '当前设备不支持业务推送'; }
+    if (!status.enabled) { return '未开启'; }
+    return status.registered ? '已连接' : '尚未连接';
+  }
+
+  /** 执行明确的设置操作，忽略弹窗关闭或切换账号后的异步返回。 */
+  private async updateBusinessNotifications(action: string, enabled: boolean = false): Promise<void> {
+    if (this.businessNotificationBusy) { return; }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (!context) { return; }
+    const service = HarmonyBusinessNotifications.shared();
+    const generation = ++this.businessNotificationGeneration;
+    this.businessNotificationBusy = true;
+    this.businessNotificationFeedback = '';
+    try {
+      let ok = true;
+      if (action === 'enable') {
+        ok = await service.setEnabled(context, enabled);
+      } else if (action === 'authorize') {
+        ok = await HarmonyBusinessNotifications.requestAuthorization(context);
+      } else if (action === 'test') {
+        ok = await service.sendTest(context);
+      }
+      const status = await service.status(context);
+      if (generation !== this.businessNotificationGeneration) { return; }
+      this.businessNotificationStatus = status;
+      if (!ok) {
+        this.businessNotificationFeedback = status.authorized ? '操作失败，请重试' : '请在系统设置中允许 MoviePilot 发送通知';
+      } else if (action === 'test') {
+        this.businessNotificationFeedback = '已提交测试通知，请查看系统通知栏';
+      }
+    } catch (error) {
+      const status = await service.status(context).catch(() => this.businessNotificationStatus);
+      if (generation === this.businessNotificationGeneration) {
+        this.businessNotificationStatus = status;
+        this.businessNotificationFeedback = (error as Error).message || '操作失败，请重试';
+      }
+    } finally {
+      if (generation === this.businessNotificationGeneration) { this.businessNotificationBusy = false; }
+    }
+  }
+
+  /** 使用现有右侧开关和值行展示通知连接和系统授权。 */
+  @Builder
+  businessNotificationSheetBuilder() {
+    Column({ space: 14 }) {
+      HarmonySheetHeader({
+        title: harmonyText(this.locale, this.getUIContext(), '业务通知'),
+        cancelText: harmonyText(this.locale, this.getUIContext(), '完成'),
+        onCancel: () => { this.showBusinessNotificationSheet = false; }
+      })
+      CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+        Column() {
+          HarmonyFormToggleRow({
+            label: harmonyText(this.locale, this.getUIContext(), '业务通知'),
+            subtitle: harmonyText(this.locale, this.getUIContext(), this.businessPushStatusLabel(this.businessNotificationStatus)),
+            checked: this.businessNotificationStatus.enabled,
+            enabledToggle: this.businessNotificationStatus.available && !this.businessNotificationBusy,
+            onChange: (enabled: boolean) => { this.updateBusinessNotifications('enable', enabled); }
+          })
+          HarmonyFormDivider()
+          HarmonyFormValueRow({
+            label: harmonyText(this.locale, this.getUIContext(), '通知权限'),
+            value: harmonyText(this.locale, this.getUIContext(),
+              this.businessNotificationStatus.authorized ? '已允许' : '去授权'),
+            showChevron: this.businessNotificationStatus.available && !this.businessNotificationStatus.authorized,
+            onTap: () => {
+              if (this.businessNotificationStatus.available) { this.updateBusinessNotifications('authorize'); }
+            }
+          })
+          if (this.businessNotificationStatus.enabled) {
+            HarmonyFormDivider()
+            HarmonyFormValueRow({
+              label: harmonyText(this.locale, this.getUIContext(),
+                this.businessNotificationStatus.registered ? '发送测试通知' : '重新连接'),
+              placeholder: '',
+              onTap: () => {
+                if (this.businessNotificationStatus.registered) { this.updateBusinessNotifications('test'); }
+                else { this.updateBusinessNotifications('enable', true); }
+              }
+            })
+          }
+        }
+      }
+      Text(harmonyText(this.locale, this.getUIContext(), '需在服务端启用 AppPush 渠道。'))
+        .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+      if (this.businessNotificationFeedback.length > 0) {
+        Text(harmonyText(this.locale, this.getUIContext(), this.businessNotificationFeedback))
+          .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+      }
+    }.padding(20).width('100%')
+  }
+
   /** 打开服务器更新半模态面板并读取服务端状态。 */
   private openServerUpdateSheet(): void {
     this.serverUpdateError = '';
@@ -8826,7 +8940,8 @@ export struct HarmonySettingsHubPage {
             }
 
             // 通知与个性化
-            Text(this.isSuperuser ? '通知与个性化' : '个性化').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            Text(harmonyText(this.locale, this.getUIContext(), '通知与个性化'))
+              .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
                 if (this.isSuperuser) {
@@ -8840,6 +8955,12 @@ export struct HarmonySettingsHubPage {
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                 }
+                HarmonyFormValueRow({
+                  label: harmonyText(this.locale, this.getUIContext(), '业务通知'),
+                  placeholder: '',
+                  onTap: () => { this.openBusinessNotificationSheet(); }
+                })
+                HarmonyFormDivider()
                 if (this.isSuperuser || this.agentFloatingAvailable) {
                   HarmonySettingsRow({
                     title: '智能助手',
@@ -8965,6 +9086,15 @@ export struct HarmonySettingsHubPage {
       .layoutWeight(1)
       .width('100%')
 
+      Blank().width(0).height(0).bindSheet($$this.showBusinessNotificationSheet, this.businessNotificationSheetBuilder(), {
+        onDisappear: () => { this.businessNotificationGeneration++; },
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
       Blank().width(0).height(0).bindSheet($$this.showClientUpdateSheet, this.clientUpdateSheetBuilder(), {
         onDisappear: () => { this.clientUpdateGeneration++; },
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
