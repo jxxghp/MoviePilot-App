@@ -110,6 +110,7 @@ export class NativeHuksStore {
   private static instance: NativeHuksStore | null = null;
   private pref: preferences.Preferences | null = null;
   private huksAvailable: boolean = false;
+  private huksInitialization: Promise<void> | null = null;
   private memoryFallback: Map<string, string> = new Map<string, string>();
   private authJournalDirectory: string = '';
   private authJournalPath: string = '';
@@ -154,13 +155,21 @@ export class NativeHuksStore {
     ];
   }
 
-  /** 初始化当前设备的加解密密钥能力。 */
-  private async ensureHuksKey(): Promise<void> {
+  /** 合并本进程同时发起的密钥初始化，避免同名密钥被重复生成。 */
+  private ensureHuksKey(): Promise<void> {
+    if (!this.huksInitialization) {
+      this.huksInitialization = this.initializeHuksKey().finally(() => { this.huksInitialization = null; });
+    }
+    return this.huksInitialization;
+  }
+
+  /** 系统确认别名不存在时才生成密钥，已有密钥继续读取存量密文。 */
+  private async initializeHuksKey(): Promise<void> {
     const props = this.baseAesGcmParams(
       huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT | huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_DECRYPT
     );
     try {
-      const exists = await huks.isKeyItemExist(NativeHuksStore.KEY_ALIAS, { properties: props });
+      const exists = await huks.hasKeyItem(NativeHuksStore.KEY_ALIAS, { properties: [] });
       if (!exists) {
         await huks.generateKeyItem(NativeHuksStore.KEY_ALIAS, { properties: props });
       }
@@ -181,8 +190,7 @@ export class NativeHuksStore {
         const props: huks.HuksParam[] = [
           ...this.baseAesGcmParams(huks.HuksKeyPurpose.HUKS_KEY_PURPOSE_ENCRYPT),
           { tag: huks.HuksTag.HUKS_TAG_NONCE, value: iv },
-          { tag: huks.HuksTag.HUKS_TAG_ASSOCIATED_DATA, value: NativeHuksStore.AAD_BYTES },
-          { tag: huks.HuksTag.HUKS_TAG_AE_TAG, value: new Uint8Array(16) }
+          { tag: huks.HuksTag.HUKS_TAG_ASSOCIATED_DATA, value: NativeHuksStore.AAD_BYTES }
         ];
         const initRes = await huks.initSession(NativeHuksStore.KEY_ALIAS, { properties: props });
         handle = initRes.handle;
@@ -192,7 +200,7 @@ export class NativeHuksStore {
         };
         const finRes = await huks.finishSession(handle, finishOpts);
         handle = -1;
-        if (finRes && finRes.outData && finRes.outData.length > 16) {
+        if (finRes && finRes.outData && finRes.outData.length === plainBytes.length + 16) {
           return `huks1:${bytesToHex(iv)}:${bytesToHex(finRes.outData)}`;
         }
       } catch {
@@ -636,10 +644,9 @@ export class NativeHuksStore {
     return sealed;
   }
 
-  /** 后台卡片进程无需初始化或读取主应用会话。 */
+  /** 后台卡片只用现有密钥解密自己的授权，密钥读取失败时保留原记录。 */
   async openWidgetGrant(value: string): Promise<string> {
     if (!value.startsWith('huks1:')) { return ''; }
-    await this.ensureHuksKey();
     return this.decryptSecret(value);
   }
 
