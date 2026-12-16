@@ -3101,6 +3101,50 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Waiting"].exists)
   }
 
+  /// 整理历史入口的英语表单预览保留原始标题，并显示真实的逐项失败。
+  func testNativeManualTransferUsesInstanceLanguage() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "history-pages")
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let languageMenu = app.buttons["native-v2-language"]
+    reveal(languageMenu, app: app)
+    tap(languageMenu, app: app)
+    tap(app.buttons["English"], app: app)
+
+    let more = tabButton("More", app: app)
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    tap(more, app: app)
+    if !app.scrollViews["native-more-scroll"].waitForExistence(timeout: 2.5) {
+      tap(more, app: app)
+    }
+    let entry = app.buttons["native-workspace-history"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+
+    let title = app.staticTexts["分页整理记录 001"]
+    XCTAssertTrue(title.waitForExistence(timeout: 10))
+    title.press(forDuration: 1)
+    tap(app.buttons["Reorganize"], app: app)
+    XCTAssertTrue(app.navigationBars["Reorganize"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Destination and method"].exists)
+    XCTAssertFalse(app.staticTexts["Overwrite mode"].exists)
+    XCTAssertTrue(app.staticTexts["/downloads/dummy.mkv"].exists)
+    capture("manual-transfer-english")
+    let preview = app.buttons["Preview"]
+    reveal(preview, app: app)
+    XCTAssertTrue(preview.isEnabled)
+    tap(preview, app: app)
+    let originalTitle = app.staticTexts["原始预览标题"]
+    reveal(originalTitle, app: app)
+    XCTAssertTrue(originalTitle.waitForExistence(timeout: 8))
+    let error = app.staticTexts["Synthetic source is unavailable"]
+    reveal(error, app: app)
+    XCTAssertTrue(error.exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/transfer/manual"], 1)
+  }
+
   /// 超过三页的合成历史中，服务端可直接找到旧失败记录和独有路径。
   func testNativeTransferHistoryServerPaging() async throws {
     continueAfterFailure = false

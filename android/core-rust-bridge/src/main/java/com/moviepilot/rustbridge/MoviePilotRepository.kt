@@ -9029,7 +9029,6 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             targetStorage = data.str("target_storage") ?: data.str("library_storage") ?: "",
             targetPath = data.str("target_path") ?: data.str("library_path") ?: "",
             transferType = data.str("transfer_type") ?: "",
-            overwriteMode = data.str("overwrite_mode") ?: "",
             scrape = data.bool("scrape"),
             libraryTypeFolder = data.bool("library_type_folder"),
             libraryCategoryFolder = data.bool("library_category_folder"),
@@ -9051,7 +9050,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         )
     }
 
-    /** 按预览和后台选项提交手动整理请求。 */
+    /** 保留服务端逐条结果与原始文案，界面负责本地回退提示。 */
     suspend fun executeManualTransfer(
         payloadJson: String,
         preview: Boolean,
@@ -9062,13 +9061,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             method = "POST",
             query = listOf("background" to (if (preview) "false" else background.toString())),
             body = payloadJson,
-        ).getOrNull() ?: return Triple(false, "整理请求失败，请检查网络连接", emptyList())
+        ).getOrNull() ?: return Triple(false, "", emptyList())
         val root = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
         val data = root?.get("data").asObj() ?: root
-        val ok = root?.bool("success") ?: (resp.status in 200..299)
-        val msg = root?.str("message")?.takeIf { it.isNotBlank() }
-            ?: data?.str("message")?.takeIf { it.isNotBlank() }
-            ?: if (ok) "整理任务已提交" else "整理失败（HTTP ${resp.status}）"
+        val ok = resp.status in 200..299 && root != null && root.bool("success") != false
+        val msg = (root?.str("message")?.takeIf { it.isNotBlank() }
+            ?: data?.str("message")?.takeIf { it.isNotBlank() }).orEmpty()
         val items = (data?.get("items").asArr() ?: data?.get("preview_items").asArr() ?: JsonArray(emptyList()))
             .mapNotNull { el ->
                 val o = el.asObj() ?: return@mapNotNull null
@@ -9077,6 +9075,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     dest = o.str("dest") ?: o.str("target") ?: o.str("dest_path") ?: "",
                     title = o.str("title") ?: o.str("name") ?: "",
                     seasonEpisode = o.str("season_episode") ?: o.str("episodes") ?: "",
+                    success = o.bool("success"),
                     status = o.str("status") ?: "",
                     message = o.str("message") ?: o.str("errmsg") ?: "",
                 )

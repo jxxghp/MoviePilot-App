@@ -1604,25 +1604,29 @@ export interface MpMediaServerAccountBindResult {
   binding?: MpMediaServerAccountBinding;
 }
 
+/** 后端自动匹配的目标存储、路径和整理方式。 */
 export interface MpManualTransferTargetHint {
   targetStorage: string;
   targetPath: string;
   transferType: string;
-  overwriteMode: string;
 }
 
+/** 已有整理记录的数量与重整建议。 */
 export interface MpManualTransferHistoryHint {
   historyCount: number;
   reorganize: boolean;
 }
 
+/** 单个文件的预览路径和实际结果。 */
 export interface MpManualTransferPreviewItem {
   src: string;
   dest: string;
   title: string;
   status: string;
+  message: string;
 }
 
+/** 手动整理回执，缺少文案时由调用界面提供译文。 */
 export interface MpManualTransferResult {
   success: boolean;
   message: string;
@@ -10198,8 +10202,7 @@ export class MoviePilotRepository {
     return {
       targetStorage: strVal(r, 'target_storage'),
       targetPath: strVal(r, 'target_path'),
-      transferType: strVal(r, 'transfer_type'),
-      overwriteMode: strVal(r, 'overwrite_mode')
+      transferType: strVal(r, 'transfer_type')
     };
   }
 
@@ -10221,11 +10224,11 @@ export class MoviePilotRepository {
     q['background'] = background ? 'true' : 'false';
     const resp = await this.postJsonQuery(['transfer', 'manual'], q, payloadJson);
     const root = asRec(parseJsonSafe(resp.body));
-    const ok = boolVal(root, 'success', resp.status >= 200 && resp.status < 300);
-    const msg = strVal(root, 'message') || (ok ? '整理任务已提交' : '整理请求失败');
+    const ok = resp.status >= 200 && resp.status < 300 && root !== null && boolVal(root, 'success', true);
     const previewItems: MpManualTransferPreviewItem[] = [];
     const dataNode = root ? root['data'] : undefined;
     const dataRec = asRec(dataNode);
+    const msg = strVal(root, 'message') || strVal(dataRec, 'message');
     const rawList = Array.isArray(dataNode)
       ? (dataNode as Object[])
       : (dataRec ? (asArr(dataRec['items']).length > 0 ? asArr(dataRec['items']) : asArr(dataRec['preview'])) : []);
@@ -10236,7 +10239,8 @@ export class MoviePilotRepository {
         src: strVal(it, 'src') || strVal(it, 'source'),
         dest: strVal(it, 'dest') || strVal(it, 'target'),
         title: strVal(it, 'title') || strVal(it, 'name'),
-        status: strVal(it, 'status', '就绪')
+        status: strVal(it, 'status') || (boolVal(it, 'success', true) ? '' : 'failed'),
+        message: strVal(it, 'message') || strVal(it, 'errmsg')
       });
     }
     return { success: ok, message: msg, previewItems: previewItems };
