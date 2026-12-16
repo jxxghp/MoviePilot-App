@@ -428,6 +428,7 @@
 "无法读取蓝光光盘，请检查文件或文件夹。" = "Could not read the Blu-ray disc. Check the file or folder.";
 "无法读取设备共享" = "Could not read device shares";
 "无法读取设备共享，请检查网络连接后重试。" = "Could not read the device share. Check your network connection and try again.";
+"无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。" = "Some subtitles could not be read. Select SRT, ASS, SSA or VTT files.";
 "无法连接服务，请检查地址、端口和服务状态后重试。" = "Unable to connect. Check the address, port and server status, then retry.";
 "无法连接服务，请重试或更改地址。" = "Unable to connect. Retry or change the service address.";
 "无法连接此实例，请检查地址、网络和服务状态。" = "Unable to connect to this instance. Check the address, network and server status.";

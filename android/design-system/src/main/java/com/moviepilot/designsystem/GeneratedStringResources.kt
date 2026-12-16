@@ -436,6 +436,7 @@ internal val moviePilotStringResources = mapOf(
     "无法读取蓝光光盘，请检查文件或文件夹。" to R.string.mp_a4640958,
     "无法读取设备共享" to R.string.mp_284e67d9,
     "无法读取设备共享，请检查网络连接后重试。" to R.string.mp_42402e59,
+    "无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。" to R.string.mp_srt_ass_ssa_vtt_ca02eec5,
     "无法连接服务，请检查地址、端口和服务状态后重试。" to R.string.mp_f28c38e5,
     "无法连接服务，请重试或更改地址。" to R.string.mp_344d0525,
     "无法连接此实例，请检查地址、网络和服务状态。" to R.string.mp_09fe2f71,

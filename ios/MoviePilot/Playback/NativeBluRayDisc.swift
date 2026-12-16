@@ -4,6 +4,12 @@ import MoviePilotCore
 
 /// 由当前设备授权的无保护蓝光光盘及其可播放列表。
 struct NativeBluRayDisc: Sendable {
+  private static let subtitleExtensions: Set<String> = ["srt", "ass", "ssa", "vtt"]
+  private static let subtitleFolders: Set<String> = [
+    "sub", "subs", "subtitle", "subtitles", "字幕", "字幕文件",
+  ]
+  static let subtitleLimit = 12
+
   /// 播放列表自身的时间轴可跨片段，章节为相对列表起点的毫秒。
   struct Playlist: Identifiable, Sendable {
     let id: UInt32
@@ -81,5 +87,48 @@ struct NativeBluRayDisc: Sendable {
     }
     guard let longest = playlists.first else { throw ReadError.noTitles }
     return Self(location: location, playlists: playlists, mainPlaylistID: mainID ?? longest.id)
+  }
+
+  /// 在用户授权的原盘目录及常见字幕子目录内查找外挂字幕。
+  static func sidecarSubtitles(in selection: URL) -> [URL] {
+    let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+    guard let metadata = try? selection.resourceValues(forKeys: keys),
+      metadata.isDirectory == true, metadata.isSymbolicLink != true
+    else { return [] }
+    let files = FileManager.default
+    let rootEntries =
+      (try? files.contentsOfDirectory(
+        at: selection, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles)) ?? []
+    var subtitles = rootEntries.lazy.filter(isReadableSubtitle).sorted {
+      $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+    }
+    for entry in rootEntries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+    where subtitleFolders.contains(entry.lastPathComponent.lowercased()) {
+      guard let attributes = try? entry.resourceValues(forKeys: keys),
+        attributes.isDirectory == true, attributes.isSymbolicLink != true
+      else { continue }
+      let children =
+        (try? files.contentsOfDirectory(
+          at: entry,
+          includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey],
+          options: .skipsHiddenFiles)) ?? []
+      subtitles.append(
+        contentsOf: children.filter(isReadableSubtitle).sorted {
+          $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        })
+    }
+    return Array(subtitles.prefix(subtitleLimit))
+  }
+
+  /// 在选取或载入时确认字幕格式、普通文件类型与移动端读取上限。
+  static func isReadableSubtitle(_ url: URL) -> Bool {
+    guard url.isFileURL, subtitleExtensions.contains(url.pathExtension.lowercased()),
+      let attributes = try? url.resourceValues(forKeys: [
+        .isRegularFileKey, .fileSizeKey, .isSymbolicLinkKey,
+      ]),
+      attributes.isRegularFile == true, attributes.isSymbolicLink != true,
+      let size = attributes.fileSize, (1...2_097_152).contains(size)
+    else { return false }
+    return true
   }
 }

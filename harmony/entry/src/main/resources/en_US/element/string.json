@@ -3421,6 +3421,10 @@
       "value": "No device SMB shares added"
     },
     {
+      "name": "mp_srt_ass_ssa_vtt_ca02eec5",
+      "value": "Some subtitles could not be read. Select SRT, ASS, SSA or VTT files."
+    },
+    {
       "name": "mp_strm_895f2616",
       "value": "STRM Direct"
     },

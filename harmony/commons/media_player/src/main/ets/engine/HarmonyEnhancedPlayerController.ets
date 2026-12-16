@@ -47,6 +47,7 @@ export class HarmonyEnhancedPlayerController {
   private pollTimer: number = -1;
   private released: boolean = false;
   private prepared: boolean = false;
+  private videoRendered: boolean = false;
   private currentSpeed: number = 1.0;
   private pendingStartSeekMs: number = 0;
 
@@ -74,6 +75,7 @@ export class HarmonyEnhancedPlayerController {
     this.startInternal(config, callbacks);
   }
 
+  /** 按会话配置启动新的解码器，并重新观测该解码器的首帧。 */
   private startInternal(config: EnhancedLoadConfig, callbacks: EnhancedPlayerCallbacks): void {
     this.stopPollTimer();
     this.teardownIjkInstance();
@@ -162,6 +164,7 @@ export class HarmonyEnhancedPlayerController {
           if (what === 701) {
             callbacks.onBufferingChanged(true);
           } else if (what === 702 || what === 3) {
+            if (what === 3) { this.videoRendered = true; }
             callbacks.onBufferingChanged(false);
           }
         }
@@ -200,6 +203,16 @@ export class HarmonyEnhancedPlayerController {
     } catch {
       callbacks.onError(-1, -1);
     }
+  }
+
+  /** 同时接受原生首帧事件与实际输出采样，避免遗漏先于界面到达的渲染事件。 */
+  hasRenderedVideo(): boolean {
+    if (this.videoRendered) { return true; }
+    if (!this.ijk || !this.prepared) { return false; }
+    try {
+      this.videoRendered = this.ijk.getVideoOutputFramesPerSecond() > 0;
+    } catch { /* 等待下一次原生报告。 */ }
+    return this.videoRendered;
   }
 
   private startPollTimer(player: IjkMediaPlayer, callbacks: EnhancedPlayerCallbacks): void {
@@ -311,6 +324,7 @@ export class HarmonyEnhancedPlayerController {
     const wasPrepared = this.prepared;
     this.ijk = null;
     this.prepared = false;
+    this.videoRendered = false;
     if (inst) {
       if (wasPrepared) {
         try { inst.stop(); } catch { /* ignore */ }

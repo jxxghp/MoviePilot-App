@@ -1,6 +1,7 @@
+import { util } from '@kit.ArkTS';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { MpPlaybackChapter, RustCoreBridge } from '@moviepilot/core_rust_bridge';
-import { formatMediaDurationMs, HarmonyPlaybackRequest } from '@moviepilot/media_player';
+import { decodeSubtitleBytes, formatMediaDurationMs, HarmonyPlaybackRequest, HarmonySubtitleOption } from '@moviepilot/media_player';
 import {
   CinematicPanel, HarmonyAppearanceStore, HarmonyFormDivider, HarmonyFormValueRow,
   HarmonySheetHeader, harmonyText, mpSecondaryText
@@ -20,14 +21,26 @@ interface BluRayPlaylist {
   chapterPositionsMs: number[];
 }
 
+/** Rust 从授权目录读取的字幕，保留原始编码供播放器识别。 */
+interface BluRaySubtitle {
+  name: string;
+  format: string;
+  base64: string;
+}
+
 /** 光盘桥接返回的列表、流租约或错误码。 */
 interface BluRayReply {
   playlists?: BluRayPlaylist[];
   mainPlaylistID?: number;
+  subtitles?: BluRaySubtitle[];
   url?: string;
   token?: string;
   code?: string;
 }
+
+const MAX_SUBTITLES = 12;
+const MAX_SUBTITLE_BYTES = 2 * 1024 * 1024;
+const MAX_SUBTITLE_TOTAL_BYTES = 8 * 1024 * 1024;
 
 /** 本机蓝光选择和列表播放，沿用文件管理的原生半模态和表单行。 */
 @Component
@@ -38,6 +51,8 @@ export struct HarmonyBluRaySheet {
   @StorageLink(HarmonyAppearanceStore.KEY_PENDING_LOCALE) pendingLocale: string = '';
   @State private source: BluRaySelection | null = null;
   @State private playlists: BluRayPlaylist[] = [];
+  @State private discoveredSubtitles: HarmonySubtitleOption[] = [];
+  @State private selectedSubtitles: HarmonySubtitleOption[] = [];
   @State private mainPlaylistID: number = -1;
   @State private busy: boolean = false;
   @State private message: string = '';
@@ -59,15 +74,16 @@ export struct HarmonyBluRaySheet {
 
   /** 交给 Rust 复制只读描述符，原始描述符在任务排队后即可关闭。 */
   private async open(source: BluRaySelection, playlist?: number): Promise<BluRayReply> {
-    const file = fileIo.openSync(source.uri, fileIo.OpenMode.READ_ONLY);
+    const file = await fileIo.open(source.uri, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NONBLOCK);
     let pending: Promise<string>;
     try {
-      if (fileIo.statSync(file.fd).isDirectory() !== source.isDirectory) {
+      const stat = await fileIo.stat(file.fd);
+      if (source.isDirectory ? !stat.isDirectory() : !stat.isFile()) {
         return { code: 'unreadable' };
       }
       pending = RustCoreBridge.localBluRayJson(file.fd, source.isDirectory, playlist);
     } finally {
-      fileIo.closeSync(file);
+      await fileIo.close(file);
     }
     return JSON.parse(await pending) as BluRayReply;
   }
@@ -89,6 +105,8 @@ export struct HarmonyBluRaySheet {
       if (generation !== this.generation || uris.length === 0) { return; }
       this.source = null;
       this.playlists = [];
+      this.discoveredSubtitles = [];
+      this.selectedSubtitles = [];
       const source: BluRaySelection = { uri: uris[0], isDirectory, name: new fileUri.FileUri(uris[0]).name };
       const reply = await this.open(source);
       if (generation !== this.generation) { return; }
@@ -103,11 +121,119 @@ export struct HarmonyBluRaySheet {
       this.source = source;
       this.mainPlaylistID = reply.mainPlaylistID ?? -1;
       this.playlists = reply.playlists;
+      this.discoveredSubtitles = this.decodeSidecarSubtitles(reply.subtitles ?? []);
     } catch {
       if (generation === this.generation) { this.message = '无法读取蓝光光盘，请检查文件或文件夹。'; }
     } finally {
       if (generation === this.generation) { this.busy = false; }
     }
+  }
+
+  /** 将已授权目录返回的字幕转换为播放器可读取的本地轨道。 */
+  private decodeSidecarSubtitles(subtitles: BluRaySubtitle[]): HarmonySubtitleOption[] {
+    const decoder = new util.Base64Helper();
+    const result: HarmonySubtitleOption[] = [];
+    for (const item of subtitles) {
+      try {
+        const text = decodeSubtitleBytes(decoder.decodeSync(item.base64));
+        if (text.trim().length > 0) {
+          result.push(this.subtitleTrack(item.name, item.format, text, `disc-folder-${result.length}`));
+        }
+      } catch { /* 单条无效字幕不影响读取光盘。 */ }
+    }
+    return result;
+  }
+
+  /** 系统授权范围内分段读取普通字幕文件，达到已知长度后检查文件是否变化。 */
+  private async readPickedSubtitle(uri: string, remaining: number): Promise<Uint8Array> {
+    const file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NONBLOCK);
+    try {
+      const stat = await fileIo.stat(file.fd);
+      if (!stat.isFile() || stat.size <= 0 || stat.size > Math.min(MAX_SUBTITLE_BYTES, remaining)) {
+        throw new Error('无法读取字幕文件');
+      }
+      const bytes = new Uint8Array(stat.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const buffer = new ArrayBuffer(Math.min(65536, bytes.length - offset));
+        const count = await fileIo.read(file.fd, buffer);
+        if (count <= 0 || count > buffer.byteLength) { throw new Error('无法读取字幕文件'); }
+        bytes.set(new Uint8Array(buffer, 0, count), offset);
+        offset += count;
+      }
+      if (await fileIo.read(file.fd, new ArrayBuffer(1)) !== 0) { throw new Error('字幕文件已变化'); }
+      return bytes;
+    } finally {
+      await fileIo.close(file);
+    }
+  }
+
+  /** 给 ISO 或文件夹显式关联字幕，取消选择时保留已选择的内容。 */
+  private async selectSubtitles(): Promise<void> {
+    if (this.busy || !this.source) { return; }
+    const generation = ++this.generation;
+    this.busy = true;
+    this.message = '';
+    try {
+      const options: picker.DocumentSelectOptions = {
+        maxSelectNumber: MAX_SUBTITLES,
+        fileSuffixFilters: ['SRT · ASS · SSA · VTT|.srt,.ass,.ssa,.vtt']
+      };
+      const uris = await new picker.DocumentViewPicker().select(options);
+      if (generation !== this.generation || uris.length === 0) { return; }
+      const accepted: HarmonySubtitleOption[] = [];
+      let remaining = MAX_SUBTITLE_TOTAL_BYTES;
+      for (const uri of uris) {
+        try {
+          const name = new fileUri.FileUri(uri).name;
+          const format = name.split('.').pop()?.toLowerCase() ?? '';
+          if (!name.includes('.') || !['srt', 'ass', 'ssa', 'vtt'].includes(format)) { continue; }
+          const bytes = await this.readPickedSubtitle(uri, remaining);
+          if (generation !== this.generation) { return; }
+          const text = decodeSubtitleBytes(bytes);
+          if (text.trim().length === 0) { continue; }
+          remaining -= bytes.length;
+          accepted.push(this.subtitleTrack(name, format, text, `disc-picked-${accepted.length}`));
+        } catch { /* 保留本次成功选中的其它文件。 */ }
+      }
+      if (generation !== this.generation) { return; }
+      if (accepted.length > 0) { this.selectedSubtitles = accepted; }
+      if (accepted.length !== uris.length) { this.showSubtitleReadError(); }
+    } catch {
+      if (generation === this.generation) { this.showSubtitleReadError(); }
+    } finally {
+      if (generation === this.generation) { this.busy = false; }
+    }
+  }
+
+  /** 复用播放器的外部轨道字段，字幕内容不需要生成服务器 URL。 */
+  private subtitleTrack(name: string, format: string, text: string, id: string): HarmonySubtitleOption {
+    return { id, label: name, language: '', format, isExternal: true, localText: text };
+  }
+
+  /** 将选取和读取失败显示在原有表单错误行。 */
+  private showSubtitleReadError(): void {
+    this.message = '无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。';
+  }
+
+  /** 同一内容已被明确选取时只显示一次，优先保留手选文件。 */
+  private playbackSubtitles(): HarmonySubtitleOption[] {
+    const result = this.selectedSubtitles.slice();
+    for (const subtitle of this.discoveredSubtitles) {
+      if (result.length >= MAX_SUBTITLES) { break; }
+      if (!this.selectedSubtitles.some((item: HarmonySubtitleOption) =>
+        item.label === subtitle.label && item.localText === subtitle.localText)) {
+        result.push(subtitle);
+      }
+    }
+    return result;
+  }
+
+  /** 选择项右侧显示已授权字幕的文件名或数量。 */
+  private subtitleSummary(): string {
+    const subtitles = this.playbackSubtitles();
+    if (subtitles.length === 1) { return subtitles[0].label; }
+    return subtitles.length > 1 ? this.label('%d 项内容', subtitles.length) : '';
   }
 
   /** 播放完整列表，传递原盘章节并交由播放器管理本机流。 */
@@ -127,11 +253,13 @@ export struct HarmonyBluRaySheet {
       }
       const chapters: MpPlaybackChapter[] = playlist.chapterPositionsMs.map(
         (startMs: number): MpPlaybackChapter => ({ startMs, title: '' }));
+      const subtitles = this.playbackSubtitles();
+      const preferredSubLang = this.selectedSubtitles.length === 1 ? this.selectedSubtitles[0].label : undefined;
       this.onCancel();
       this.onPlay({
         url: reply.url, title: source.name || this.label('蓝光光盘'), subtitle: this.playlistTitle(playlist),
         isAudio: false, isSessionBound: false, localStreamToken: token, bluRayDurationMs: playlist.durationMs,
-        chapters
+        chapters, subtitles, preferredSubLang
       });
     } catch {
       if (generation === this.generation) { this.message = '无法播放此蓝光列表，请重试或选择其他列表。'; }
@@ -167,6 +295,13 @@ export struct HarmonyBluRaySheet {
                   label: this.label('选择蓝光文件夹'), placeholder: '',
                   value: this.source?.isDirectory === true ? this.source?.name ?? '' : '',
                   onTap: () => { this.select(true).catch(() => {}); }
+                })
+              }
+              if (this.source) {
+                HarmonyFormDivider()
+                HarmonyFormValueRow({
+                  label: this.label('选择字幕'), placeholder: '', value: this.subtitleSummary(),
+                  onTap: () => { this.selectSubtitles().catch(() => {}); }
                 })
               }
             }.enabled(!this.busy)

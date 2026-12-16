@@ -1,14 +1,24 @@
 //! 设备授权的光盘元数据与按列表顺序读取的 MPEG-TS。
 
 use super::{DeviceSmbError, Reply as StreamReply, playback_runtime, stream};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rustix::fs::{Dir, Mode, OFlags, openat};
 use serde::Serialize;
 use std::ffi::{c_int, c_uint, c_void};
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::path::Path;
 use std::ptr::NonNull;
 
 const MAX_TITLES: u32 = 1024;
 const MAX_CHAPTERS: usize = 4096;
+const MAX_SUBTITLES: usize = 12;
+const MAX_SUBTITLE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_SUBTITLE_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_DIRECTORY_ENTRIES: usize = 4096;
+const SUBTITLE_FOLDERS: &[&str] = &["sub", "subs", "subtitle", "subtitles", "字幕", "字幕文件"];
+const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt"];
 
 unsafe extern "C" {
     fn mp_bluray_dup_fd(fd: c_int, is_directory: c_int) -> c_int;
@@ -40,6 +50,14 @@ struct Playlist {
     chapter_positions_ms: Vec<u64>,
 }
 
+/// 描述符范围内的外挂字幕，由客户端按字幕编码解码。
+#[derive(Serialize)]
+struct SidecarSubtitle {
+    name: String,
+    format: String,
+    base64: String,
+}
+
 /// ArkTS 仅收到白名单状态与光盘元数据。
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
@@ -48,6 +66,8 @@ enum DiscReply {
         playlists: Vec<Playlist>,
         #[serde(rename = "mainPlaylistID")]
         main_playlist_id: u32,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        subtitles: Vec<SidecarSubtitle>,
     },
     Failed {
         code: &'static str,
@@ -91,7 +111,7 @@ impl DiscStream {
     }
 
     /// 枚举相关标题，保留正片身份，并按实际时长显示其他列表。
-    fn list(&mut self) -> Result<DiscReply, &'static str> {
+    fn list(&mut self, is_directory: bool) -> Result<DiscReply, &'static str> {
         let handle = self.handle.as_ptr();
         let count = unsafe { mp_bluray_list_titles(handle) };
         let main_index = unsafe { bd_get_main_title(handle) };
@@ -132,6 +152,11 @@ impl DiscStream {
         Ok(DiscReply::Listed {
             main_playlist_id: main_playlist_id.unwrap_or(longest.id),
             playlists,
+            subtitles: if is_directory {
+                sidecar_subtitles(&self._file)
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -180,6 +205,86 @@ impl DiscStream {
     }
 }
 
+/// 枚举盘根和一层字幕目录，不解析用户授权之外的路径。
+fn sidecar_subtitles(root: &OwnedFd) -> Vec<SidecarSubtitle> {
+    let roots = subtitle_entry_names(root);
+    let mut subtitles = Vec::new();
+    let mut remaining = MAX_SUBTITLE_TOTAL_BYTES;
+    collect_sidecar_subtitles(root, &roots, &mut subtitles, &mut remaining);
+    let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    for name in roots {
+        if subtitles.len() == MAX_SUBTITLES || remaining == 0 {
+            break;
+        }
+        if SUBTITLE_FOLDERS.contains(&name.to_ascii_lowercase().as_str())
+            && let Ok(directory) = openat(root, name.as_str(), directory_flags, Mode::empty())
+        {
+            let children = subtitle_entry_names(&directory);
+            collect_sidecar_subtitles(&directory, &children, &mut subtitles, &mut remaining);
+        }
+    }
+    subtitles
+}
+
+/// 只返回有限数量的稳定文件名，跳过隐藏项和无法作为字幕标签显示的路径。
+fn subtitle_entry_names(directory: &OwnedFd) -> Vec<String> {
+    let Ok(entries) = Dir::read_from(directory) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .take(MAX_DIRECTORY_ENTRIES)
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str().ok()?;
+            (!name.starts_with('.')).then(|| name.to_owned())
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// 通过目录描述符读取普通文件，校验单文件与本次扫描的总大小。
+fn collect_sidecar_subtitles(
+    directory: &OwnedFd,
+    names: &[String],
+    subtitles: &mut Vec<SidecarSubtitle>,
+    remaining: &mut u64,
+) {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    for name in names {
+        if subtitles.len() == MAX_SUBTITLES || *remaining == 0 {
+            return;
+        }
+        let Some(format) = Path::new(name).extension().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        let format = format.to_ascii_lowercase();
+        if !SUBTITLE_EXTENSIONS.contains(&format.as_str()) {
+            continue;
+        }
+        let Ok(fd) = openat(directory, name.as_str(), flags, Mode::empty()) else {
+            continue;
+        };
+        let file = File::from(fd);
+        let Ok(metadata) = file.metadata() else {
+            continue;
+        };
+        let size = metadata.len();
+        if !metadata.is_file() || !(1..=MAX_SUBTITLE_BYTES.min(*remaining)).contains(&size) {
+            continue;
+        }
+        let mut data = Vec::with_capacity(size as usize);
+        if file.take(size + 1).read_to_end(&mut data).is_ok() && data.len() == size as usize {
+            *remaining -= size;
+            subtitles.push(SidecarSubtitle {
+                name: name.clone(),
+                format,
+                base64: STANDARD.encode(data),
+            });
+        }
+    }
+}
+
 /// 在后台任务入队前复制系统选择器的描述符，防止页面关闭后复用到其他文件。
 pub fn duplicate_bluray_source(fd: RawFd, is_directory: bool) -> Option<OwnedFd> {
     let value = unsafe { mp_bluray_dup_fd(fd, is_directory.into()) };
@@ -208,11 +313,49 @@ pub fn handle_bluray_json(
                 })?;
             serde_json::to_string::<StreamReply>(&reply).map_err(|_| "unavailable")
         } else {
-            serde_json::to_string(&disc.list()?).map_err(|_| "unavailable")
+            serde_json::to_string(&disc.list(is_directory)?).map_err(|_| "unavailable")
         }
     };
     run().unwrap_or_else(|code| {
         serde_json::to_string(&DiscReply::Failed { code })
             .unwrap_or_else(|_| r#"{"status":"failed","code":"unavailable"}"#.into())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    /// 测试盘根和字幕目录，拒绝越界链接、深层目录、空文件和超限文件。
+    #[test]
+    fn collects_only_bounded_subtitles_inside_selected_disc() {
+        let root = tempfile::tempdir().unwrap();
+        let disc = root.path().join("disc");
+        let subs = disc.join("字幕");
+        fs::create_dir_all(subs.join("nested")).unwrap();
+        let outside = root.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("outside.srt"), b"outside").unwrap();
+        fs::write(disc.join("episode.SRT"), b"subtitle").unwrap();
+        fs::write(subs.join("繁體.ass"), b"\xfe\xff").unwrap();
+        fs::write(subs.join("empty.vtt"), b"").unwrap();
+        fs::write(subs.join("preview.txt"), b"ignored").unwrap();
+        fs::write(subs.join("nested").join("hidden.ssa"), b"ignored").unwrap();
+        File::create(subs.join("oversize.vtt"))
+            .unwrap()
+            .set_len(MAX_SUBTITLE_BYTES + 1)
+            .unwrap();
+        symlink(outside.join("outside.srt"), disc.join("alias.srt")).unwrap();
+        symlink(outside, disc.join("subs")).unwrap();
+        let file = File::open(disc).unwrap().into();
+        let result = sidecar_subtitles(&file);
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].name, "episode.SRT");
+        assert_eq!(result[0].format, "srt");
+        assert_eq!(STANDARD.decode(&result[0].base64).unwrap(), b"subtitle");
+        assert_eq!(result[1].name, "繁體.ass");
+        assert_eq!(STANDARD.decode(&result[1].base64).unwrap(), b"\xfe\xff");
+    }
 }

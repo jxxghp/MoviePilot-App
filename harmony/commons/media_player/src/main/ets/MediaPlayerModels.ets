@@ -1,7 +1,7 @@
 import { media } from '@kit.MediaKit';
 import { MpMediaServerDetail, MoviePilotRepository, multipartDetailItemId, playableMediaParts, MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate, RustCoreBridge } from '@moviepilot/core_rust_bridge';
 
-/** 字幕轨道选项（同时覆盖内封轨道与服务端 `/stream-subtitle` 外挂轨道）。 */
+/** 字幕轨道选项，包含内封、服务端外挂和用户授权的本地文本字幕。 */
 export interface HarmonySubtitleOption {
   id: string;
   label: string;
@@ -9,6 +9,7 @@ export interface HarmonySubtitleOption {
   format?: string;
   isExternal: boolean;
   url?: string;
+  localText?: string;
   trackIndex?: number;
 }
 

@@ -2146,6 +2146,11 @@
       "zh-Hant": "無法讀取裝置共享，請檢查網路連線後重試。",
       "en": "Could not read the device share. Check your network connection and try again."
     },
+    "无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。": {
+      "zh-Hans": "无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。",
+      "zh-Hant": "無法讀取部分字幕，請選擇 SRT、ASS、SSA 或 VTT 檔案。",
+      "en": "Some subtitles could not be read. Select SRT, ASS, SSA or VTT files."
+    },
     "无法连接服务，请检查地址、端口和服务状态后重试。": {
       "zh-Hans": "无法连接服务，请检查地址、端口和服务状态后重试。",
       "zh-Hant": "無法連接服務，請檢查地址、端口和服務狀態後重試。",
