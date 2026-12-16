@@ -1355,6 +1355,46 @@ final class SecurityScopedResourceLease: @unchecked Sendable {
   }
 }
 
+/// 在后台串行处理播放器的系统音频会话，避免旧播放器的异步释放打断新会话。
+private final class MediaPlaybackAudioSessions: @unchecked Sendable {
+  static let shared = MediaPlaybackAudioSessions()
+
+  private let queue = DispatchQueue(
+    label: "com.moviepilot.playback.audio-session", qos: .userInitiated)
+  // 仅在 queue 中修改，系统激活与注销按同一顺序执行。
+  private var owners: Set<UUID> = []
+
+  /// 起播时先配置模式，中断恢复时沿用现有模式。系统完成后再回主线程。
+  func activate(
+    owner: UUID,
+    mode: AVAudioSession.Mode? = nil,
+    completion: @escaping @MainActor @Sendable (Bool) -> Void
+  ) {
+    queue.async {
+      let session = AVAudioSession.sharedInstance()
+      let activated: Bool
+      do {
+        // `.playback` 自带隔空播放支持，`.allowAirPlay` 仅适用于 `.playAndRecord`。
+        if let mode { try session.setCategory(.playback, mode: mode, options: []) }
+        try session.setActive(true)
+        self.owners.insert(owner)
+        activated = true
+      } catch {
+        activated = false
+      }
+      DispatchQueue.main.async { completion(activated) }
+    }
+  }
+
+  /// 解码器已释放后注销其会话，只有最后一个播放器关闭时才停用系统会话。
+  func release(owner: UUID) {
+    queue.async {
+      guard self.owners.remove(owner) != nil, self.owners.isEmpty else { return }
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+  }
+}
+
 /// 使用原生 UIKit 控件统一驱动多播放内核（AVPlayer / MPVKit / VLCKit），提供影院级视频播放与 Apple Music 质感音乐播放体验，并在独立后台队列安全释放解码器避免返回卡死。
 @MainActor
 final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDelegate {
@@ -1364,8 +1404,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 专用串行后台释放队列，彻底避免底层解码器停止与渲染线程在主线程互相死锁。
   private static let teardownQueue = DispatchQueue(
     label: "com.moviepilot.playback.teardown", qos: .userInitiated)
-  /// 当前活跃播放器数量，防止前一个播放器异步释放时误关闭新开播放器的系统音频会话。
-  private static let activeAudioSessions = OSAllocatedUnfairLock(initialState: 0)
 
   private var manifest: MediaPlaybackManifest
   private let client: MediaPlaybackClient?
@@ -1562,7 +1600,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var isMinimizedAudio = false
   private var showRemainingTime = false
   private var showsFullLyrics = false
-  private var audioSessionClaimed = false
+  private let audioSessionOwner = UUID()
+  private var pendingAudioResume: UUID?
   private var idleTimerClaimedByPlayback = false
   private var currentPlaybackRate: Float = {
     let saved = UserDefaults.standard.double(forKey: "nativeV2.playback.defaultRate")
@@ -1691,14 +1730,34 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     fatalError("Use init(manifest:client:instanceId:itemId:displayTitle:)")
   }
 
-  /// 当前页面进入全屏播放并创建系统控制与播放会话；先激活音频会话再初始化引擎，避免底层音频时钟启动失败。
+  /// 先显示可关闭的原生界面，并在后台激活系统音频会话。
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .black
     showRemainingTime = isAudioPlayback
     configureViews()
-    configureAudioSession()
-    guard configurePlayer() else { return }
+    observeAudioSession()
+    let owner = audioSessionOwner
+    MediaPlaybackAudioSessions.shared.activate(
+      owner: owner, mode: isAudioPlayback ? .default : .moviePlayback
+    ) { [weak self] activated in
+      guard let self, !self.closed else {
+        MediaPlaybackAudioSessions.shared.release(owner: owner)
+        return
+      }
+      if !activated {
+        self.showError(L10n.text("无法启动系统音频会话，请检查设备声音设置。"))
+      }
+      self.startPlayback()
+    }
+  }
+
+  /// 音频会话初次激活返回后，在主线程创建播放内核与控件。
+  private func startPlayback() {
+    let pausedWhileOpening = userPausedPlayback
+    let configured = configurePlayer()
+    userPausedPlayback = pausedWhileOpening
+    guard configured else { return }
     configureRemoteCommands()
     configureAppLifecycleObservers()
     if let client {
@@ -1707,9 +1766,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     updateTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.refreshPlaybackState() }
     }
-    engine?.play()
-    if !isAudioPlayback {
-      updateIdleTimerDisabled(true)
+    if !interruption.isInterrupted && !userPausedPlayback && pendingAudioResume == nil {
+      engine?.play()
+      if !isAudioPlayback { updateIdleTimerDisabled(true) }
     }
     if isAudioPlayback {
       if #available(iOS 17.0, *) {
@@ -4470,7 +4529,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       showControls()
     }
     if presentedViewController == nil {
-      let message = manifest.bluRayPlaylistID == nil
+      let message =
+        manifest.bluRayPlaylistID == nil
         ? "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。"
         : "无法播放此蓝光列表，请重试或选择其他列表。"
       showError(L10n.text(message))
@@ -5249,8 +5309,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     refreshPlaybackState()
   }
 
-  /// 按媒体类型选择系统音乐或电影音频会话，支持锁屏后继续播放。
-  private func configureAudioSession() {
+  /// 订阅系统中断和音频路由变化，后台激活期间同样接收。
+  private func observeAudioSession() {
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(handleAudioInterruption(_:)),
@@ -5261,57 +5321,72 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       selector: #selector(handleAudioRouteChange(_:)),
       name: AVAudioSession.routeChangeNotification,
       object: AVAudioSession.sharedInstance())
-    do {
-      // `.playback` 原生支持隔空播放输出；`.allowAirPlay` 仅适用于 `.playAndRecord`，混用会触发 OSStatus -50 导致音频会话激活失败。
-      try AVAudioSession.sharedInstance().setCategory(
-        .playback, mode: isAudioPlayback ? .default : .moviePlayback, options: [])
-      try AVAudioSession.sharedInstance().setActive(true)
-      if !audioSessionClaimed {
-        audioSessionClaimed = true
-        Self.activeAudioSessions.withLock { $0 += 1 }
-      }
-    } catch {
-      showError(L10n.text("无法启动系统音频会话，请检查设备声音设置。"))
+  }
+
+  /// 从系统通知提取值类型参数，交由主线程按顺序处理播放器状态。
+  @objc nonisolated private func handleAudioInterruption(_ notification: Notification) {
+    guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else {
+      return
+    }
+    let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+    DispatchQueue.main.async { [weak self] in
+      self?.applyAudioInterruption(type: type, options: options)
     }
   }
 
-  /// 系统音频会话中断时暂停，并仅在系统允许恢复时接续原播放状态。
-  @objc private func handleAudioInterruption(_ notification: Notification) {
-    guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-      let type = AVAudioSession.InterruptionType(rawValue: rawType)
-    else { return }
+  /// 系统音频会话中断时暂停，仅在系统允许时接续原播放意图。
+  private func applyAudioInterruption(type rawType: UInt, options rawOptions: UInt) {
+    guard !closed, let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
     switch type {
     case .began:
-      interruption.begin(wasPlaying: engine?.isPlaying == true)
+      let expectsPlayback = engine?.isPlaying ?? !userPausedPlayback
+      interruption.begin(wasPlaying: expectsPlayback || pendingAudioResume != nil)
+      pendingAudioResume = nil
       engine?.pause()
       showControls()
     case .ended:
-      let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+      let wasInterrupted = interruption.isInterrupted
       let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
-      if interruption.end(systemAllowsResume: options.contains(.shouldResume)), !closed {
-        do {
-          try AVAudioSession.sharedInstance().setActive(true)
-          engine?.play()
-          if !isAudioPlayback {
-            updateIdleTimerDisabled(true)
-          }
-        } catch {
-          showError(L10n.text("无法恢复系统音频会话，请手动继续播放。"))
-        }
+      if interruption.end(systemAllowsResume: options.contains(.shouldResume)) {
+        resumeAfterAudioInterruption()
+      } else if wasInterrupted && engine == nil {
+        userPausedPlayback = true
       }
     @unknown default:
+      pendingAudioResume = nil
       _ = interruption.end(systemAllowsResume: false)
     }
   }
 
-  /// 耳机等当前输出设备拔出时暂停，避免声音意外切换到扬声器继续播放。
-  @objc private func handleAudioRouteChange(_ notification: Notification) {
+  /// 激活完成后复核中断代次，避免已暂停、重新中断或已退出的播放器被恢复。
+  private func resumeAfterAudioInterruption() {
+    let request = UUID()
+    pendingAudioResume = request
+    MediaPlaybackAudioSessions.shared.activate(owner: audioSessionOwner) { [weak self] activated in
+      guard let self, !self.closed, self.pendingAudioResume == request else { return }
+      self.pendingAudioResume = nil
+      if activated {
+        self.engine?.play()
+        if !self.isAudioPlayback && self.engine != nil { self.updateIdleTimerDisabled(true) }
+      } else {
+        self.showError(L10n.text("无法恢复系统音频会话，请手动继续播放。"))
+      }
+    }
+  }
+
+  /// 音频路由通知可能在后台发出，耳机断开后的界面与播放状态统一在主线程更新。
+  @objc nonisolated private func handleAudioRouteChange(_ notification: Notification) {
     guard let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
       AVAudioSession.RouteChangeReason(rawValue: rawReason) == .oldDeviceUnavailable
     else { return }
-    interruption.cancelResume()
-    engine?.pause()
-    showControls()
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.closed else { return }
+      self.interruption.cancelResume()
+      self.pendingAudioResume = nil
+      self.userPausedPlayback = true
+      self.engine?.pause()
+      self.showControls()
+    }
   }
 
   /// 将播放、暂停和拖动命令接入 iOS 锁屏及耳机控制。
@@ -5664,7 +5739,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 用户点击主播放按钮时切换播放状态并恢复控制栏。
   private func togglePlayback() {
     interruption.cancelResume()
-    guard !interruption.isInterrupted else {
+    if pendingAudioResume != nil {
+      _ = remotePause()
+      return
+    }
+    guard engine != nil, !interruption.isInterrupted else {
       showControls()
       return
     }
@@ -6570,6 +6649,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       reportPlaybackEvent(.stop)
     }
     closed = true
+    pendingAudioResume = nil
     cancelQualityChange()
     stopQualityStream()
     clearPlaybackInfo()
@@ -6614,10 +6694,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     engineToStop?.onTracksChanged = nil
     engineToStop?.detachVideoContainer()
     engine = nil
-    if audioSessionClaimed {
-      audioSessionClaimed = false
-      Self.activeAudioSessions.withLock { $0 = max(0, $0 - 1) }
-    }
     var filesToClean = subtitleFiles
     if manifest.contentUrl.isFileURL,
       deleteContentFileOnClose
@@ -6635,11 +6711,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     failedExternalSubtitleIDs.removeAll()
     activeSubtitleFile = nil
 
-    let audioSessionLock = Self.activeAudioSessions
+    let owner = audioSessionOwner
     let finalizeResources: @Sendable () -> Void = {
-      if audioSessionLock.withLock({ $0 == 0 }) {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-      }
+      MediaPlaybackAudioSessions.shared.release(owner: owner)
       for file in filesSnapshot {
         try? FileManager.default.removeItem(at: file)
       }
@@ -6699,7 +6773,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 锁屏播放命令恢复解码器。
   @objc private func remotePlay() -> MPRemoteCommandHandlerStatus {
-    guard !interruption.isInterrupted else { return .commandFailed }
+    guard !interruption.isInterrupted, pendingAudioResume == nil else { return .commandFailed }
     userPausedPlayback = false
     engine?.play()
     if !isAudioPlayback {
@@ -6712,6 +6786,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 锁屏暂停命令暂停解码器。
   @objc private func remotePause() -> MPRemoteCommandHandlerStatus {
     interruption.cancelResume()
+    pendingAudioResume = nil
     userPausedPlayback = true
     startupWatchdogTask?.cancel()
     startupWatchdogTask = nil

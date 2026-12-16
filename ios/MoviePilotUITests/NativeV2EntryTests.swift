@@ -2411,10 +2411,11 @@ final class NativeV2EntryTests: XCTestCase {
         format: "label BEGINSWITH %@ AND label CONTAINS %@", "外挂", "Native-Disc-字幕.srt")
     ).firstMatch
     XCTAssertTrue(track.waitForExistence(timeout: 10), app.debugDescription)
-    XCTAssertFalse(app.buttons.matching(
-      NSPredicate(
-        format: "label BEGINSWITH %@ AND label CONTAINS %@", "内嵌", "Native-Disc-字幕.srt")
-    ).firstMatch.exists)
+    XCTAssertFalse(
+      app.buttons.matching(
+        NSPredicate(
+          format: "label BEGINSWITH %@ AND label CONTAINS %@", "内嵌", "Native-Disc-字幕.srt")
+      ).firstMatch.exists)
     capture("disc-sidecar-playback")
   }
 
@@ -7647,15 +7648,21 @@ final class NativeV2EntryTests: XCTestCase {
         ("AVPlayer 原生", "native", "multi-engine-06-engine-avplayer"),
       ]
 
-    let centerCoord = app.windows.firstMatch.coordinate(
-      withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let revealCoordinate = app.windows.firstMatch.coordinate(
+      withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    /// 等待切核后控制栏重新可用，若播放中已淡出则点击画面空白处唤回。
+    func revealPlaybackControl(_ control: XCUIElement) async throws -> Bool {
+      for _ in 0..<3 {
+        if control.exists && control.isHittable { return true }
+        revealCoordinate.tap()
+        try await Task.sleep(for: .milliseconds(450))
+      }
+      return control.exists && control.isHittable
+    }
     for (idx, step) in switchSequence.enumerated() {
       let currentMoreBtn = app.buttons["video-playback-more"].firstMatch
-      if !currentMoreBtn.exists || !currentMoreBtn.isHittable {
-        centerCoord.tap()
-        try await Task.sleep(nanoseconds: 400_000_000)
-      }
-      XCTAssertTrue(currentMoreBtn.waitForExistence(timeout: 8))
+      let moreAvailable = try await revealPlaybackControl(currentMoreBtn)
+      XCTAssertTrue(moreAvailable)
       currentMoreBtn.tap()
 
       let switchMenu = app.buttons.matching(
@@ -7684,11 +7691,9 @@ final class NativeV2EntryTests: XCTestCase {
       let exp = XCTNSPredicateExpectation(predicate: switched, object: currentMoreBtn)
       let result = await XCTWaiter().fulfillment(of: [exp], timeout: 10)
       XCTAssertEqual(result, .completed, "Expected playback engine \(step.expectedValue)")
-      try await Task.sleep(nanoseconds: 1_800_000_000)
-      if !currentMoreBtn.isHittable {
-        centerCoord.tap()
-        try await Task.sleep(nanoseconds: 400_000_000)
-      }
+      try await Task.sleep(for: .milliseconds(1_800))
+      let switchedControlsAvailable = try await revealPlaybackControl(currentMoreBtn)
+      XCTAssertTrue(switchedControlsAvailable)
       capture(step.shot)
       if step.expectedValue == "enhanced" {
         // 固定方向覆盖传感器后，改用真实按钮验收 MPV 横屏居中与无控制层画面。
@@ -7721,13 +7726,8 @@ final class NativeV2EntryTests: XCTestCase {
 
     // 4. 关闭播放器并校验流清单、流切片请求均由回环夹具正常响应，无意外请求
     let closeBtn = app.buttons["video-playback-close"].firstMatch
-    // 切核后控制栏会自行淡出，等待真实按钮可操作后再点击。
-    for _ in 0..<3 {
-      if closeBtn.exists && closeBtn.isHittable { break }
-      app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
-      try await Task.sleep(for: .milliseconds(450))
-    }
-    XCTAssertTrue(closeBtn.exists && closeBtn.isHittable)
+    let closeAvailable = try await revealPlaybackControl(closeBtn)
+    XCTAssertTrue(closeAvailable)
     closeBtn.tap()
     XCTAssertTrue(playBtn.waitForExistence(timeout: 10))
 
