@@ -16,7 +16,6 @@ import uuid
 
 
 TARGET = "MoviePilotNativeCapabilityTests"
-TEST_CLASS = TARGET
 DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
 
 
@@ -103,7 +102,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--test-class", default="", help="仅执行指定的原生 XCTest 测试类")
     args = parser.parse_args()
+    if args.test_class and not args.test_class.isidentifier():
+        parser.error("测试类必须是 Swift 类型名")
+    test_identifier = f"{TARGET}/{args.test_class}" if args.test_class else TARGET
     ci = bool(os.environ.get("CI"))
     parent = Path(os.environ["RUNNER_TEMP"]) if ci else Path.home() / "Library/Caches/MoviePilotSimulator"
     output = args.output_dir.resolve()
@@ -115,7 +118,7 @@ def main():
     scratch = Path(tempfile.mkdtemp(prefix="native-capabilities-", dir=parent))
     simulator = None
     result = scratch / "native-capabilities.xcresult"
-    summary = {"testIdentifier": TEST_CLASS, "status": "failed", "scratch": str(scratch)}
+    summary = {"testIdentifier": test_identifier, "status": "failed", "scratch": str(scratch)}
     failure = None
     try:
         if platform.machine() not in {"arm64", "aarch64"}:
@@ -148,7 +151,7 @@ def main():
                    "-parallel-testing-enabled", "NO", "-enableCodeCoverage", "NO",
                    "-test-timeouts-enabled", "YES", "-maximum-test-execution-time-allowance", "120",
                    "-clonedSourcePackagesDirPath", str(packages), "-resultBundlePath", str(result),
-                   f"-only-testing:{TEST_CLASS}"]
+                   f"-only-testing:{test_identifier}"]
         # 继承正常生产启动环境，不注入夹具地址、账号或绕过启动的测试开关。
         status, _ = run(command, output, "test", check=False)
         summary["xcodebuildExitCode"] = status
