@@ -58,15 +58,20 @@ jobs:
           cargo test --workspace
 
   ios:
-    runs-on: macos-26
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: standard
+            runner: xcode-27
+            native_test_class: NativeBluRayPlaybackTests
             project: MoviePilot.xcodeproj
             lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           - variant: legacy
+            runner: macos-26
+            # 保留原生能力全量门禁，包括实际 WebKit 文件选择。
+            native_test_class: ""
             project: MoviePilotLegacy.xcodeproj
             lockfile: ios/Package.legacy.resolved
     timeout-minutes: 45
@@ -119,6 +124,7 @@ jobs:
           python3 tools/ios/test-native-capabilities.py
           --derived-data "${{ runner.temp }}/DerivedData"
           --output-dir "${{ runner.temp }}/native-capability-results"
+          --test-class "${{ matrix.native_test_class }}"
       - name: Upload native capability failure evidence
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
