@@ -1454,7 +1454,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             stype = query.get("stype", ["电影"])[0]
             item = self.media(101 if stype == "电影" else 111, stype)
             item["popularity"] = 420
-            value = [item]
+            value = [item] if page == "1" else []
         elif endpoint == "api/v1/subscribe/shares":
             if mode == "subscribe-share-pages" and query.get("name"):
                 if query.get("name") != ["galaxy"] or query.get("count") != ["30"] or page not in {"1", "2", "3"}:
@@ -1630,7 +1630,11 @@ class NativeHandler(BaseHTTPRequestHandler):
             first = dict(self.media(111, stype), title="合成榜单第 1 季", season=1, popularity=420)
             second = dict(first, title="合成榜单第 2 季", season=2, popularity=320)
             third = dict(self.media(112, stype), title="合成榜单第三页", season=1, popularity=125)
-            value = {"1": [first], "2": [first, second], "3": [third], "4": []}[page]
+            initial = [first] + [
+                dict(self.media(1200 + i, stype), title=f"合成榜单首批 {i:02d}", season=1, popularity=200)
+                for i in range(1, 30)
+            ]
+            value = {"1": initial, "2": [first, second], "3": [third], "4": []}[page]
         elif page == "1":
             titles = {
                 "movie-default": "合成热门电影", "movie-latest": "合成最新电影",

@@ -2666,13 +2666,13 @@ final class NativeV2EntryTests: XCTestCase {
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["GET api/v1/subscribe/702"], 1)
     XCTAssertEqual(counts["a"]?["PUT api/v1/subscribe/"], 1)
-    XCTAssertEqual(counts["a"]?["GET api/v1/subscribe/popular"], 1)
+    XCTAssertTrue((1...2).contains(counts["a"]?["GET api/v1/subscribe/popular"] ?? 0))
     XCTAssertEqual(counts["a"]?["GET api/v1/subscribe/shares"], 1)
     XCTAssertEqual(counts["a"]?["POST api/v1/subscribe/fork"], 1)
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// 分享搜索提交给服务端，保留命中的不同分享标题，续页失败按原页重试。
+  /// 社区分享触底自动续读，失败停在原页，重叠页后可继续读取。
   func testNativeSubscribeCommunitySearchPages() async throws {
     continueAfterFailure = false
     let app = try await signInToNativeBusiness(mode: "subscribe-share-pages")
@@ -2695,20 +2695,18 @@ final class NativeV2EntryTests: XCTestCase {
     field.typeText("galaxy\n")
     XCTAssertTrue(app.staticTexts["合成分享规则 01"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["native-share-fork-601"].exists)
-    let more = app.buttons["native-community-next-page"]
-    for _ in 0..<14 where !more.isHittable { content.swipeUp(velocity: .fast) }
-    XCTAssertTrue(more.isHittable)
-    more.tap()
-    let retry = app.buttons.matching(identifier: "native-community-next-page")
-      .matching(NSPredicate(format: "label == %@", "读取失败，重试")).firstMatch
-    XCTAssertTrue(retry.waitForExistence(timeout: 10))
+    let beforeScroll = try await stats()
+    XCTAssertNil(beforeScroll["a"]?["share-search:page:2"])
+    XCTAssertFalse(app.buttons["加载更多"].exists)
+    let retry = app.buttons["native-community-share-retry"]
+    scrollCommunity(content, until: retry)
+    XCTAssertEqual(retry.label, "读取失败，重试")
+    let failed = try await stats()
+    XCTAssertEqual(failed["a"]?["share-search:page:2"], 1)
     retry.tap()
-    XCTAssertTrue(more.waitForExistence(timeout: 10))
-    more.tap()
     let older = app.buttons["native-share-fork-1061"]
-    if !older.exists { content.swipeUp() }
-    XCTAssertTrue(older.waitForExistence(timeout: 10))
-    XCTAssertFalse(more.exists)
+    scrollCommunity(content, until: older)
+    XCTAssertFalse(retry.exists)
     capture("subscribe-community-search-page-three")
     let counts = try await stats()
     XCTAssertEqual(counts["a"]?["share-search:page:1"], 1)
@@ -2717,7 +2715,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// 热门订阅提交媒体分类、排序和筛选，短页可继续，原页重试后保留不同季并到达末页。
+  /// 热门订阅滚动续读并按原页重试，保留筛选、短页和同一剧集的不同季。
   func testNativePopularSubscriptionsFilterAndPage() async throws {
     continueAfterFailure = false
     let app = try await signInToNativeBusiness(mode: "subscribe-popular-pages")
@@ -2753,27 +2751,32 @@ final class NativeV2EntryTests: XCTestCase {
 
     let first = poster("合成榜单第 1 季")
     XCTAssertTrue(first.firstMatch.waitForExistence(timeout: 10))
-    let next = app.buttons["native-community-popular-next-page"]
-    tap(next, app: app)
-    let retry = app.buttons.matching(identifier: "native-community-popular-next-page")
-      .matching(NSPredicate(format: "label == %@", "读取失败，重试")).firstMatch
-    XCTAssertTrue(retry.waitForExistence(timeout: 10))
-    XCTAssertTrue(first.firstMatch.exists)
-    tap(retry, app: app)
-    XCTAssertTrue(poster("合成榜单第 2 季").firstMatch.waitForExistence(timeout: 10))
-    XCTAssertEqual(first.count, 1)
-    tap(next, app: app)
-    XCTAssertTrue(poster("合成榜单第三页").firstMatch.waitForExistence(timeout: 10))
+    let content = app.scrollViews["native-community-scroll"]
+    let beforeScroll = try await stats()
+    XCTAssertNil(beforeScroll["a"]?["popular:tv-filtered:page:2"])
+    XCTAssertFalse(app.buttons["加载更多"].exists)
+    let retry = app.buttons["native-community-popular-retry"]
+    scrollCommunity(content, until: retry)
+    XCTAssertEqual(retry.label, "读取失败，重试")
+    let failed = try await stats()
+    XCTAssertEqual(failed["a"]?["popular:tv-filtered:page:2"], 1)
+    retry.tap()
+    scrollCommunity(content, until: poster("合成榜单第 2 季").firstMatch)
+    scrollCommunity(content, until: poster("合成榜单第三页").firstMatch)
     capture("subscribe-popular-filtered-page-three")
-    tap(next, app: app)
-    XCTAssertTrue(
-      XCTWaiter.wait(
-        for: [
-          XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: next)
-        ], timeout: 10) == .completed)
-    XCTAssertTrue(poster("合成榜单第三页").firstMatch.exists)
+    content.swipeUp()
+    let reachedEnd = try await stats()
+    XCTAssertEqual(reachedEnd["a"]?["popular:tv-filtered:page:4"], 1)
+    XCTAssertFalse(retry.exists)
 
-    tap(app.buttons["native-community-tab-热门电影"], app: app)
+    // 筛选栏随页面滚动，返回顶部后再检查分区保留的筛选。
+    let movies = app.buttons["native-community-tab-热门电影"]
+    for _ in 0..<16 {
+      if movies.isHittable { break }
+      content.swipeDown(velocity: .fast)
+    }
+    XCTAssertTrue(movies.isHittable)
+    movies.tap()
     XCTAssertTrue(poster("合成最新电影").firstMatch.waitForExistence(timeout: 10))
     tap(television, app: app)
     XCTAssertTrue(first.firstMatch.waitForExistence(timeout: 10))
@@ -2786,6 +2789,15 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["a"]?["popular:tv-filtered:page:3"], 1)
     XCTAssertEqual(counts["a"]?["popular:tv-filtered:page:4"], 1)
     XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 只通过滑动抵达续页内容或失败入口，不点击正常分页。
+  private func scrollCommunity(_ content: XCUIElement, until item: XCUIElement) {
+    for _ in 0..<20 {
+      if item.isHittable { return }
+      content.swipeUp(velocity: .fast)
+    }
+    XCTAssertTrue(item.isHittable, content.debugDescription)
   }
 
   /// 冷启动读取音乐关闭策略后仍显示影视推荐，只隐藏音乐入口且不发起音乐请求。

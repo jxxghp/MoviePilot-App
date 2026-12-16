@@ -134,7 +134,8 @@ export struct HarmonySubscriptionsPage {
   @State private refreshingPopular: boolean = false;
   @State private popularHasMore: boolean = false;
   @State private failedPopularPage: number = 0;
-  private nextPopularPage: number = 2;
+  @State private nextPopularPage: number = 2;
+  private repeatedPopularPages: Set<string> = new Set<string>();
   private popularGeneration: number = 0;
   private popularGridScroller: Scroller = new Scroller();
   @State private loadingShares: boolean = false;
@@ -143,7 +144,9 @@ export struct HarmonySubscriptionsPage {
   @State private failedSharePage: number = 0;
   @State private shareDraft: string = '';
   private shareLookup: string = '';
-  private nextSharePage: number = 2;
+  @State private nextSharePage: number = 2;
+  private repeatedSharePages: Set<string> = new Set<string>();
+  private shareGridScroller: Scroller = new Scroller();
   private shareGeneration: number = 0;
   private shareAuth: number = -1;
   private sharesReady: boolean = false;
@@ -390,10 +393,17 @@ export struct HarmonySubscriptionsPage {
   /** 登录身份切换时丢弃原列表和筛选条件，迟到的结果由请求代次拦截。 */
   private onPopularSessionChanged(): void {
     this.invalidatePopularPage();
+    this.shareGeneration += 1;
+    this.loadingShares = false;
+    this.loadingMoreShares = false;
+    this.shares = [];
+    this.sharesReady = false;
+    this.sharesHaveMore = false;
+    this.failedSharePage = 0;
     this.popularMovieFilters = defaultPopularFilters();
     this.popularTvFilters = defaultPopularFilters();
-    if (this.mainTabIndex === 1 && this.squareModeIndex < 2 && MoviePilotRepository.shared().token.length > 0) {
-      this.loadPopularPage(true, true);
+    if (this.mainTabIndex === 1 && MoviePilotRepository.shared().token.length > 0) {
+      this.loadSquareIfNeeded();
     }
   }
 
@@ -433,7 +443,7 @@ export struct HarmonySubscriptionsPage {
   }
 
   /** 支持短页与重叠页，失败时保留当前内容并允许重试同一页。 */
-  private async loadPopularPage(first: boolean, reset: boolean = false): Promise<void> {
+  private async loadPopularPage(first: boolean, reset: boolean = false, retry: boolean = false): Promise<void> {
     const repo = MoviePilotRepository.shared();
     const owner = repo.settingsSessionGeneration();
     const page = first ? 1 : this.nextPopularPage;
@@ -442,8 +452,10 @@ export struct HarmonySubscriptionsPage {
       this.popularGeneration += 1;
       this.loadingPopular = true;
       this.loadingMorePopular = false;
+      this.repeatedPopularPages.clear();
     } else {
-      if (this.loadingPopular || this.loadingMorePopular || !this.popularHasMore || this.failedPopularPage === 1) {
+      if (this.mainTabIndex !== 1 || this.squareModeIndex === 2 || this.loadingPopular || this.loadingMorePopular ||
+        !this.popularHasMore || this.failedPopularPage === 1 || (this.failedPopularPage > 0 && !retry)) {
         return;
       }
       this.loadingMorePopular = true;
@@ -456,6 +468,7 @@ export struct HarmonySubscriptionsPage {
       const batch = await repo.fetchSubscribePopular(type, page, filters);
       if (generation !== this.popularGeneration || owner !== repo.settingsSessionGeneration()) { return; }
       const shown: MpPopularSubscription[] = first ? [] : this.popularItems.slice();
+      const previousCount = shown.length;
       const known = new Set<string>(shown.map((item: MpPopularSubscription): string => item.key));
       for (const item of batch.items) {
         if (!known.has(item.key)) {
@@ -466,7 +479,9 @@ export struct HarmonySubscriptionsPage {
       if (first && this.popularItems.length > 0) { this.popularGridScroller.scrollToIndex(0, false); }
       this.popularItems = shown;
       this.nextPopularPage = page + 1;
-      this.popularHasMore = batch.hasMore;
+      this.popularHasMore = batch.hasMore && this.hasNewCommunityPage(
+        this.repeatedPopularPages, batch.items.map((item: MpPopularSubscription): string => item.key),
+        shown.length > previousCount);
     } catch {
       if (generation === this.popularGeneration && owner === repo.settingsSessionGeneration()) {
         this.failedPopularPage = page;
@@ -481,7 +496,7 @@ export struct HarmonySubscriptionsPage {
   }
 
   /** 新关键词从第一页读取，续页采用最后一次提交给后端的关键词。 */
-  private async loadSharePage(first: boolean): Promise<void> {
+  private async loadSharePage(first: boolean, retry: boolean = false): Promise<void> {
     const repo = MoviePilotRepository.shared();
     const owner = repo.authLifecycleGeneration();
     const page = first ? 1 : this.nextSharePage;
@@ -489,6 +504,7 @@ export struct HarmonySubscriptionsPage {
       this.shareGeneration += 1;
       this.loadingShares = true;
       this.loadingMoreShares = false;
+      this.repeatedSharePages.clear();
       if (this.shareAuth >= 0 && owner !== this.shareAuth) { this.shareDraft = ''; }
       const name = this.shareDraft.trim();
       if (name !== this.shareLookup || owner !== this.shareAuth) {
@@ -499,7 +515,10 @@ export struct HarmonySubscriptionsPage {
         this.sharesHaveMore = false;
       }
     } else {
-      if (this.loadingShares || this.loadingMoreShares || !this.sharesHaveMore || this.failedSharePage === 1) { return; }
+      if (this.mainTabIndex !== 1 || this.squareModeIndex !== 2 || owner !== this.shareAuth || this.loadingShares ||
+        this.loadingMoreShares || !this.sharesHaveMore || this.failedSharePage === 1 || (this.failedSharePage > 0 && !retry)) {
+        return;
+      }
       this.loadingMoreShares = true;
     }
     const generation = this.shareGeneration;
@@ -508,6 +527,7 @@ export struct HarmonySubscriptionsPage {
       const batch = await repo.fetchSubscribeShares(page, HarmonySubscriptionsPage.SHARE_PAGE_SIZE, this.shareLookup);
       if (generation !== this.shareGeneration || owner !== repo.authLifecycleGeneration()) { return; }
       const shown: MpSubscribeShareItem[] = first ? [] : this.shares.slice();
+      const previousCount = shown.length;
       const known = new Set<number>(shown.map((item: MpSubscribeShareItem): number => item.id));
       for (const item of batch) {
         if (!known.has(item.id)) {
@@ -515,10 +535,13 @@ export struct HarmonySubscriptionsPage {
           known.add(item.id);
         }
       }
+      if (first && this.shares.length > 0) { this.shareGridScroller.scrollToIndex(0, false); }
       this.shares = shown;
       this.sharesReady = true;
       this.nextSharePage = page + 1;
-      this.sharesHaveMore = batch.length >= HarmonySubscriptionsPage.SHARE_PAGE_SIZE;
+      this.sharesHaveMore = batch.length >= HarmonySubscriptionsPage.SHARE_PAGE_SIZE && this.hasNewCommunityPage(
+        this.repeatedSharePages, batch.map((item: MpSubscribeShareItem): string => String(item.id)),
+        shown.length > previousCount);
     } catch {
       if (generation === this.shareGeneration && owner === repo.authLifecycleGeneration()) {
         this.failedSharePage = page;
@@ -529,6 +552,18 @@ export struct HarmonySubscriptionsPage {
         this.loadingMoreShares = false;
       }
     }
+  }
+
+  /** 单个重叠页仍可续读，同一批无新增内容再次出现时结束自动请求。 */
+  private hasNewCommunityPage(seen: Set<string>, ids: string[], appended: boolean): boolean {
+    if (appended) {
+      seen.clear();
+      return true;
+    }
+    const signature = JSON.stringify(Array.from(new Set<string>(ids)).sort());
+    if (seen.has(signature)) { return false; }
+    seen.add(signature);
+    return true;
   }
 
   private openSubMediaDetail(sub: MpSubscribeItem): void {
@@ -1688,28 +1723,37 @@ export struct HarmonySubscriptionsPage {
           SymbolGlyph($r('sys.symbol.flame')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
           Text(harmonyText(this.locale, this.getUIContext(), this.failedPopularPage === 1 ? '暂时无法载入热门推荐' : '暂无热门推荐'))
             .fontSize(14).fontColor(mpSecondaryText(this.isDark))
+          if (this.failedPopularPage === 1) {
+            NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '重试'),
+              onTap: () => { this.loadPopularPage(true); } })
+          }
         }
         .width('100%')
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)
       }
-      if (!this.loadingPopular && (this.popularHasMore || this.failedPopularPage > 0)) {
-        Row() {
-          if (this.loadingMorePopular) {
-            LoadingProgress().width(24).height(24).color(this.accentHex)
-          } else {
-            NativeAdaptivePill({
-              title: harmonyText(this.locale, this.getUIContext(), this.failedPopularPage === 0 ? '加载更多' :
-                (this.failedPopularPage === 1 ? '重试' : '读取失败，重试')),
-              onTap: () => { this.loadPopularPage(this.failedPopularPage === 1); }
-            })
-          }
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .padding({ bottom: this.showBack ? 24 : 110 })
-      }
     }
+  }
+
+  /** 末尾只显示读取状态或失败后的手动重试。 */
+  @Builder
+  private communityPageFooter(popular: boolean) {
+    Row() {
+      if (popular ? this.loadingMorePopular : this.loadingMoreShares) {
+        LoadingProgress().width(24).height(24).color(this.accentHex)
+      } else if ((popular ? this.failedPopularPage : this.failedSharePage) > 0) {
+        NativeAdaptivePill({
+          title: harmonyText(this.locale, this.getUIContext(),
+            (popular ? this.failedPopularPage : this.failedSharePage) === 1 ? '重试' : '读取失败，重试'),
+          onTap: () => {
+            if (popular) { this.loadPopularPage(this.failedPopularPage === 1, false, true); }
+            else { this.loadSharePage(this.failedSharePage === 1, true); }
+          }
+        })
+      } else {
+        Blank().height(1)
+      }
+    }.width('100%').justifyContent(FlexAlign.Center)
   }
 
   /** 沿用热门海报网格和媒体详情跳转，使用后端热度与媒体季标识。 */
@@ -1768,14 +1812,23 @@ export struct HarmonySubscriptionsPage {
           .onClick(() => this.onOpenMedia(item.media))
         }
       }, (item: MpPopularSubscription): string => item.key)
+      if (!this.loadingPopular && (this.popularHasMore || this.failedPopularPage > 0)) {
+        ForEach([this.nextPopularPage], (page: number) => {
+          GridItem() { this.communityPageFooter(true) }
+            .columnStart(0).columnEnd(HarmonyAdaptiveLayout.posterGridColumns(this.windowWidthVp) - 1)
+            .onVisibleAreaChange([0.5], (visible: boolean) => {
+              if (visible && page === this.nextPopularPage) { this.loadPopularPage(false); }
+            })
+        }, (page: number): string => `popular-page-${page}`)
+      }
     }
     .columnsTemplate(this.posterColumnsTemplate())
     .columnsGap(10)
     .rowsGap(14)
-    .padding({ left: 16, right: 16, top: 6,
-      bottom: this.popularHasMore || this.failedPopularPage > 0 ? 10 : (this.showBack ? 40 : 128) })
+    .padding({ left: 16, right: 16, top: 6, bottom: this.showBack ? 40 : 128 })
     .scrollBar(BarState.Off)
     .height('100%')
+    .onReachEnd(() => { this.loadPopularPage(false); })
   }
 
   /** 订阅入口与深链共享可翻周的日历，并沿用同一个媒体详情跳转。 */
@@ -2197,7 +2250,7 @@ export struct HarmonySubscriptionsPage {
             .layoutWeight(1)
             .justifyContent(FlexAlign.Center)
           } else {
-            Grid() {
+            Grid(this.shareGridScroller) {
               ForEach(this.shares, (sh: MpSubscribeShareItem) => {
                 GridItem() {
                   Column() {
@@ -2300,29 +2353,23 @@ export struct HarmonySubscriptionsPage {
                   })
                 }
               }, (sh: MpSubscribeShareItem) => String(sh.id))
+              if (!this.loadingShares && (this.sharesHaveMore || this.failedSharePage > 0)) {
+                ForEach([this.nextSharePage], (page: number) => {
+                  GridItem() { this.communityPageFooter(false) }
+                    .columnStart(0).columnEnd(HarmonyAdaptiveLayout.cardGridColumns(this.windowWidthVp) - 1)
+                    .onVisibleAreaChange([0.5], (visible: boolean) => {
+                      if (visible && page === this.nextSharePage) { this.loadSharePage(false); }
+                    })
+                }, (page: number): string => `share-page-${page}`)
+              }
             }
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
             .columnsGap(12)
             .rowsGap(10)
-            .padding({ left: 16, right: 16, top: 6,
-              bottom: this.sharesHaveMore || this.failedSharePage > 0 ? 10 : (this.showBack ? 40 : 128) })
+            .padding({ left: 16, right: 16, top: 6, bottom: this.showBack ? 40 : 128 })
             .scrollBar(BarState.Off)
             .layoutWeight(1)
-            if (!this.loadingShares && (this.sharesHaveMore || this.failedSharePage > 0)) {
-              Row() {
-                if (this.loadingMoreShares) {
-                  LoadingProgress().width(24).height(24).color(this.accentHex)
-                } else {
-                  NativeAdaptivePill({
-                    title: harmonyText(this.locale, this.getUIContext(), this.failedSharePage > 0 ? '读取失败，重试' : '加载更多'),
-                    onTap: () => { this.loadSharePage(this.failedSharePage === 1); }
-                  })
-                }
-              }
-              .width('100%')
-              .justifyContent(FlexAlign.Center)
-              .padding({ bottom: this.showBack ? 24 : 110 })
-            }
+            .onReachEnd(() => { this.loadSharePage(false); })
           }
         } else {
           this.calendarListBuilder()

@@ -2058,10 +2058,11 @@ private fun SubscribeCommunityContent(
     var sharesHaveMore by remember(authScope) { mutableStateOf(false) }
     var isLoadingMoreShares by remember(authScope) { mutableStateOf(false) }
     var failedSharePage by remember(authScope) { mutableStateOf<Int?>(null) }
+    var repeatedShareIds by remember(authScope) { mutableStateOf<Set<Set<String>>>(emptySet()) }
     var forkedIds by rememberSaveable(owner?.serverUrl, owner?.identity?.name) { mutableStateOf<Set<String>>(emptySet()) }
     var forkingId by remember(authScope) { mutableStateOf<String?>(null) }
     var pendingForkShare by remember(authScope) { mutableStateOf<SubscribeCommunityShare?>(null) }
-    val listState = rememberLazyListState()
+    val listState = key(tab, authScope, shareReload) { rememberLazyListState() }
 
     /** 服务端关键词与原始页码绑定，刷新或切换账号会使在途续页失效。 */
     suspend fun loadShares(first: Boolean) {
@@ -2073,6 +2074,7 @@ private fun SubscribeCommunityContent(
             shareGeneration += 1
             isLoadingShares = true
             isLoadingMoreShares = false
+            repeatedShareIds = emptySet()
             if (appliedName != name) {
                 appliedName = name
                 shares = emptyList()
@@ -2086,6 +2088,7 @@ private fun SubscribeCommunityContent(
         failedSharePage = null
         try {
             val result = repository.fetchSubscribeShares(page, pageSize, name, session)
+            currentCoroutineContext().ensureActive()
             if (shareGeneration != generation || name != shareLookup || repository.globalSearchSession.value !== authScope) return
             val received = result.getOrNull()
             if (received == null) {
@@ -2094,9 +2097,13 @@ private fun SubscribeCommunityContent(
             }
             val existing = if (first) emptyList() else shares
             val known = existing.mapTo(mutableSetOf()) { it.id }
-            shares = existing + received.filter { known.add(it.id) }
+            val additions = received.filter { known.add(it.id) }
+            shares = existing + additions
             nextSharePage = page + 1
-            sharesHaveMore = received.size >= pageSize
+            // 单个重叠页仍可续读，持续返回已经见过的整页时结束。
+            val repeated = if (additions.isEmpty()) received.mapTo(mutableSetOf()) { it.id } else null
+            sharesHaveMore = received.size >= pageSize && (repeated == null || repeated !in repeatedShareIds)
+            repeatedShareIds = if (repeated == null) emptySet() else repeatedShareIds + setOf(repeated)
             if (first) listState.requestScrollToItem(0)
         } finally {
             if (shareGeneration == generation) {
@@ -2107,17 +2114,35 @@ private fun SubscribeCommunityContent(
 
     /** 提交或清空关键词后，从服务端第一页重新开始。 */
     fun submitShareSearch() {
+        shareGeneration += 1
+        isLoadingShares = true
+        isLoadingMoreShares = false
         shareLookup = draftName.trim()
         shareReload += 1
         focusManager.clearFocus()
     }
 
-    LaunchedEffect(tab, authScope, shareReload) {
+    LaunchedEffect(tab, authScope, owner != null, shareReload) {
         if (tab == "shares") {
             loadShares(first = true)
         } else {
             shareGeneration += 1
             isLoadingMoreShares = false
+        }
+    }
+
+    // Compose 滚动布局的末尾进入视口时触发，失败页只由重试按钮重新发起。
+    LaunchedEffect(tab, authScope, owner != null, listState) {
+        if (tab != "shares" || owner == null) return@LaunchedEffect
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            nextSharePage.takeIf {
+                sharesHaveMore && !isLoadingShares && !isLoadingMoreShares && failedSharePage == null &&
+                    layout.totalItemsCount == shares.size && last >= shares.lastIndex
+            }
+        }.collect { page ->
+            if (page != null) loadShares(first = false)
         }
     }
 
@@ -2307,14 +2332,14 @@ private fun SubscribeCommunityContent(
                             }
                         }
                     }
-                    if (sharesHaveMore && failedSharePage != 1 && !isLoadingShares) {
+                    if (isLoadingMoreShares || (failedSharePage != null && failedSharePage != 1)) {
                         item {
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 if (isLoadingMoreShares) {
                                     CircularProgressIndicator(Modifier.size(24.dp))
                                 } else {
                                     TextButton(onClick = { scope.launch { loadShares(first = false) } }) {
-                                        Text(moviePilotText(if (failedSharePage != null) "读取失败，重试" else "加载更多"))
+                                        Text(moviePilotText("读取失败，重试"))
                                     }
                                 }
                             }
@@ -2396,6 +2421,7 @@ private fun PopularSubscriptionsContent(
         var nextPage by remember { mutableIntStateOf(2) }
         var hasMore by remember { mutableStateOf(false) }
         var failedPage by remember { mutableStateOf<Int?>(null) }
+        var repeatedPageIds by remember { mutableStateOf<Set<Set<String>>>(emptySet()) }
 
         /** 仅按实际收到的原始页翻页，刷新和会话切换使旧请求失效。 */
         suspend fun load(first: Boolean) {
@@ -2405,6 +2431,7 @@ private fun PopularSubscriptionsContent(
                 generation += 1
                 loadingFirst = true
                 loadingMore = false
+                repeatedPageIds = emptySet()
             } else {
                 if (loadingFirst || loadingMore || !hasMore || failedPage == 1) return
                 loadingMore = true
@@ -2422,8 +2449,11 @@ private fun PopularSubscriptionsContent(
                 }
                 val existing = if (first) emptyList() else items
                 val known = existing.mapTo(mutableSetOf(), ::popularSubscriptionKey)
-                items = existing + result.items.filter { known.add(popularSubscriptionKey(it)) }
-                hasMore = result.hasMore
+                val additions = result.items.filter { known.add(popularSubscriptionKey(it)) }
+                items = existing + additions
+                val repeated = if (additions.isEmpty()) result.items.mapTo(mutableSetOf(), ::popularSubscriptionKey) else null
+                hasMore = result.hasMore && (repeated == null || repeated !in repeatedPageIds)
+                repeatedPageIds = if (repeated == null) emptySet() else repeatedPageIds + setOf(repeated)
                 nextPage = page + 1
                 if (first) gridState.requestScrollToItem(0)
             } finally {
@@ -2434,6 +2464,21 @@ private fun PopularSubscriptionsContent(
         }
 
         LaunchedEffect(authScope, owner != null) { load(first = true) }
+
+        // 网格的最后一行进入视口后自动续页，布局更新后才判断新一页的末尾。
+        LaunchedEffect(gridState, owner != null) {
+            if (owner == null) return@LaunchedEffect
+            snapshotFlow {
+                val layout = gridState.layoutInfo
+                val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                nextPage.takeIf {
+                    hasMore && !loadingFirst && !loadingMore && failedPage == null &&
+                        layout.totalItemsCount == items.size && last >= items.lastIndex
+                }
+            }.collect { page ->
+                if (page != null) load(first = false)
+            }
+        }
 
         Column(modifier = modifier) {
             LazyRow(
@@ -2515,14 +2560,14 @@ private fun PopularSubscriptionsContent(
                                 onClick = { onOpenMedia(item) },
                             )
                         }
-                        if (hasMore && failedPage != 1 && !loadingFirst) {
+                        if (loadingMore || (failedPage != null && failedPage != 1)) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     if (loadingMore) {
                                         CircularProgressIndicator(Modifier.size(24.dp))
                                     } else {
                                         TextButton(onClick = { scope.launch { load(first = false) } }) {
-                                            Text(moviePilotText(if (failedPage == null) "加载更多" else "读取失败，重试"))
+                                            Text(moviePilotText("读取失败，重试"))
                                         }
                                     }
                                 }
