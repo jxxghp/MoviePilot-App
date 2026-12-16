@@ -1,4 +1,3 @@
-import { DirectoryPolicy } from './DirectoryPolicy';
 import { ScrapingPolicy } from './ScrapingPolicy';
 import { SystemPolicy } from './SystemPolicy';
 import { SitePolicy } from './SitePolicy';
@@ -10742,56 +10741,6 @@ export class MoviePilotRepository {
       next.push(obj);
     }
     return this.saveRawSettingArray('Notifications', next);
-  }
-
-  /** 整理选项按当前实例来源目录提供选择，不返回环境中的其他数据。 */
-  async readDirectoryPolicy(owner: number): Promise<DirectoryPolicy> {
-    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
-    const env = await this.fetchSystemEnv();
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    const flag = await this.fetchSystemSettingValue(DirectoryPolicy.cleanup);
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    const catalog = await this.fetchMediaSearchSources();
-    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
-    const sources: Record<string, string> = {};
-    for (const row of catalog) {
-      if (MoviePilotRepository.allowsMediaSource(row.id) && row.mediaTypes.some((type: string) => MoviePilotRepository.allowsMediaType(type))) {
-        sources[row.id] = row.displayName;
-      }
-    }
-    return new DirectoryPolicy(owner, env, flag, sources);
-  }
-
-  /** 仅在用户清空模板时读取当前版本默认格式。两批写入完成后重新对照实际结果。 */
-  async saveDirectoryPolicy(policy: DirectoryPolicy, draft: Record<string, string>): Promise<DirectoryPolicy> {
-    const defaults: Record<string, string> = {};
-    for (const key of policy.resets(draft, MoviePilotRepository.isMusicEnabled())) {
-      if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
-      const response = await this.get(['system', 'settings', 'describe', key]);
-      const data = this.requireSettingsObject(response, '无法读取默认模板');
-      const value = asRec(data['definition'])?.['default'];
-      if (data['setting_key'] !== key || typeof value !== 'string') { throw new Error('默认模板无效'); }
-      defaults[key] = value;
-    }
-    const latest = await this.readDirectoryPolicy(policy.owner);
-    const music = MoviePilotRepository.isMusicEnabled();
-    const changes = policy.changes(draft, latest, defaults, music);
-    const env: Record<string, Object | null> = {};
-    for (const key of Object.keys(changes)) {
-      if (key !== DirectoryPolicy.cleanup) { env[key] = changes[key]; }
-    }
-    if (!this.canConfigureSystem(policy.owner)) { throw new Error('会话已变化'); }
-    if (Object.keys(env).length) {
-      const reply = await this.postJson(['system', 'env'], JSON.stringify(env));
-      if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(reply)) { throw new Error('保存整理选项失败'); }
-    }
-    if (changes[DirectoryPolicy.cleanup] !== undefined) {
-      const reply = await this.postJson(['system', 'setting', DirectoryPolicy.cleanup], JSON.stringify(changes[DirectoryPolicy.cleanup]));
-      if (!this.canConfigureSystem(policy.owner) || !this.settingsWriteSucceeded(reply)) { throw new Error('清理开关未保存'); }
-    }
-    const saved = await this.readDirectoryPolicy(policy.owner);
-    if (Object.keys(policy.changes(draft, saved, defaults, music)).length) { throw new Error('整理设置未生效'); }
-    return saved;
   }
 
   /** 读取管理员刮削策略，不能把读取失败或账号切换当作默认配置。 */

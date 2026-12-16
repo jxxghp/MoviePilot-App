@@ -312,10 +312,9 @@ fun NotificationsSettingsScreen(
     repository: MoviePilotRepository,
     onBack: () -> Unit,
 ) {
-    val templateOwner by repository.globalSearchSession.collectAsState()
-    val canEditTemplates = repository.canConfigureSystem(templateOwner)
-    androidx.compose.runtime.key(templateOwner) {
-        if (canEditTemplates) ChannelSettingsContent(repository, templateOwner, onBack)
+    val owner by repository.globalSearchSession.collectAsState()
+    androidx.compose.runtime.key(owner) {
+        if (repository.canConfigureSystem(owner)) ChannelSettingsContent(repository, owner, onBack)
         else LaunchedEffect(Unit) { onBack() }
     }
 }
@@ -323,7 +322,7 @@ fun NotificationsSettingsScreen(
 /** 弹窗和所有关联草稿只归属当前管理员会话。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun ChannelSettingsContent(repository: MoviePilotRepository, templateOwner: Any, onBack: () -> Unit) {
+private fun ChannelSettingsContent(repository: MoviePilotRepository, owner: Any, onBack: () -> Unit) {
     val colors = LocalMoviePilotColors.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -336,7 +335,6 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, templateOwn
     var loadError by remember { mutableStateOf<String?>(null) }
 
     var showAddSheet by remember { mutableStateOf(false) }
-    var showTemplates by remember(templateOwner) { mutableStateOf(false) }
     var showGlobalSettings by remember { mutableStateOf(false) }
     var editorTarget by remember { mutableStateOf<Pair<ChannelConnectionInfoDto, Int>?>(null) }
     var deletingTarget by remember { mutableStateOf<Pair<ChannelConnectionInfoDto, ChannelConnectionReferencesDto?>?>(null) }
@@ -449,24 +447,13 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, templateOwn
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "quick_actions") {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        NativeAdaptivePill(
-                            title = "通知模板",
-                            selected = false,
-                            icon = Icons.Rounded.Edit,
-                            onClick = { showTemplates = true },
-                        )
-                        NativeAdaptivePill(
-                            title = "新增渠道连接",
-                            selected = true,
-                            icon = Icons.Rounded.Add,
-                            onClick = { showAddSheet = true },
-                        )
-                    }
+                item(key = "add_connection") {
+                    NativeAdaptivePill(
+                        title = "新增渠道连接",
+                        selected = true,
+                        icon = Icons.Rounded.Add,
+                        onClick = { showAddSheet = true },
+                    )
                 }
 
                 if (loadError != null && settings == null) {
@@ -644,13 +631,10 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, templateOwn
         }
     }
 
-    if (showTemplates) {
-        NoticeTemplatesSheet(repository, templateOwner) { showTemplates = false }
-    }
     if (showGlobalSettings) {
         GlobalNotificationSettingsSheet(
             repository = repository,
-            owner = templateOwner,
+            owner = owner,
             resourceSearchEnabled = resourceSearchEnabled,
             onDismiss = { showGlobalSettings = false },
             onSaved = { msg -> scope.launch { snackbar?.showSnackbar(msg) } },
@@ -677,7 +661,7 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, templateOwn
         val currentSettings = settings ?: return@let
         ChannelEditorSheet(
             repository = repository,
-            owner = templateOwner,
+            owner = owner,
             settings = currentSettings,
             connection = conn,
             initialTab = initialTab,
@@ -792,7 +776,14 @@ private fun GlobalNotificationSettingsSheet(
         }
         isLoading = false
     }
-    if (discard) PolicyConfirm("放弃当前修改？", { discard = false }, onDismiss)
+    if (discard) {
+        AlertDialog(
+            onDismissRequest = { discard = false },
+            title = { Text("放弃当前修改？") },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("确认") } },
+            dismissButton = { TextButton(onClick = { discard = false }) { Text("取消") } },
+        )
+    }
     val current = baseline
     val timeValid = sendTime.all { it.validNoticeTime() }
 

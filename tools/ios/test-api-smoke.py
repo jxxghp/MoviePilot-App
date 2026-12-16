@@ -71,12 +71,12 @@ def main():
              "testOTPAndSessionNotRemembered", "testUserEditorPreservesUneditedFields",
              "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
     if args.only_test:
-        supported = tests + ["testNativeChannelDraftOwnership", "testNativeGlobalNoticeRecovery", "testNativeNoticeTemplateRoundTrip", "testNativeMusicDiscoveryAlbumArtistAndSubscribe", "testNativeMusicDisabledHidesDiscoverySearchAndSettings",
+        supported = tests + ["testNativeChannelDraftOwnership", "testNativeGlobalNoticeRecovery", "testNativeMusicDiscoveryAlbumArtistAndSubscribe", "testNativeMusicDisabledHidesDiscoverySearchAndSettings",
                              "testNativeEmbyQuality", "testNativePlaybackInformation", "testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker",
                              "testNativeMultipartSelectionAndAutomaticPlayback",
                              "testNativeLibraryWatchBadgesRefresh", "testNativeStorageInstancesAndLegacyDeepLink",
-                             "testNativeFileManagerAndWorkflowFlows", "testNativeClassificationReviewAndPublish", "testNativeClassificationPreviewModes",
-                             "testNativeDirectoryClassificationReadback", "testNativeStorageDirectoryInstances", "testNativeScrapingPolicyReadback", "testNativeDirectoryOptionsReadback",
+                             "testNativeFileManagerAndWorkflowFlows",
+                             "testNativeDirectoryClassificationReadback", "testNativeStorageDirectoryInstances", "testNativeScrapingPolicyReadback",
                              "testNativeWorkflowCanvasEditSaveAndCommunityFork",
                              "testNativeWorkflowCommunitySearchPages",
                              "testNativeWorkflowBasicEditorRequiresDetailAndPreservesConflictDraft",

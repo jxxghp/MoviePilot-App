@@ -281,112 +281,30 @@ test('渠道辅助规则校验与页面接线检查（12 渠道字段、丢弃�
   assert.match(authSheetSource, /formatBindingCommand/)
 })
 
-/** 使用生产模板和全局设置代码，只替换请求与平台 JSON。 */
-function noticeHarness() {
+/** 使用生产全局通知设置，只替换系统设置请求。 */
+function globalNoticeHarness() {
   const { repo, api, helper } = createHarness()
-  const modules = { '@kit.ArkTS': { JSON }, '@moviepilot/core_rust_bridge': api, './ChannelSettingsHelper': helper }
-  for (const name of ['NoticeTemplates', 'NoticeService', 'NoticeSettings']) {
-    const exports = {}
-    vm.runInNewContext(compile(read('harmony/features/settings/src/main/ets/' + name + '.ets')), {
-      exports, require: key => { assert.ok(modules[key], key); return modules[key] },
-    })
-    modules['./' + name] = exports
-  }
-  const scene = 'organizeSuccess'
-  const state = { owner: 3, writes: [], revision: 'a', value: null, NotificationSwitchs: null, NotificationSendTime: null }
+  const exports = {}
+  vm.runInNewContext(compile(read('harmony/features/settings/src/main/ets/NoticeSettings.ets')), {
+    exports,
+    require: key => key === '@moviepilot/core_rust_bridge' ? api : helper,
+  })
+  const state = { owner: 3, writes: [], NotificationSwitchs: null, NotificationSendTime: null }
   const reply = data => ({ status: 200, body: JSON.stringify({ success: true, data }) })
   repo.canConfigureSystem = owner => owner === state.owner
-  api.MoviePilotRepository.allowsMediaType = type => type !== '音乐'
-  repo.get = async (path, query) => {
-    if (path.at(-1) === 'context') return reply({ template_type: scene, defaults: { title: '系统' },
-      source_label: '整理历史', variables: ['title'], configuration: { value: state.value, revision: state.revision } })
-    if (path.at(-1) === 'options') {
-      assert.deepEqual({ ...query }, { page: '2', count: '20', media_type: '电影', query: '电影名' })
-      return reply({ page: 2, total: 21, count: 20, items: [{ id: '017', label: '影片' }] })
-    }
-    return reply({ value: state[path.at(-1)] })
-  }
-  repo.postJsonQuery = async (path, query, body) => {
-    assert.equal(path.join('/'), 'system/setting/NotificationTemplates')
-    assert.equal(query.expected_revision, state.revision)
-    const previous = state.revision
-    state.writes.push(JSON.parse(body))
-    if (previous === 'a') {
-      state.revision = 'b'
-      state.value = { downloadAdded: { text: '并发修改' } }
-      return { status: 409, body: '{}' }
-    }
-    state.revision = previous === 'b' ? 'c' : 'd'
-    if (!state.drift) state.value = JSON.parse(body)
-    return reply({ previous_revision: previous, revision: state.revision, changed: true, saved_value: JSON.parse(body), values_redacted: false })
-  }
-  const preview = { valid: true, empty: false, message: { format: 'plain', title: '合成标题' }, errors: [] }
+  repo.get = async path => reply({ value: state[path.at(-1)] })
   repo.postJson = async (path, body) => {
     const key = path.at(-1)
     state.writes.push({ key, body: JSON.parse(body) })
-    if (key === 'preview') return reply(preview)
-    if (key === 'test') return reply({ accepted: true, preview })
     if (key === state.fail) return { status: 200, body: '{"success":false}' }
     state[key] = JSON.parse(body)
     return reply(null)
   }
-  const service = new modules['./NoticeService'].NoticeService(repo, state.owner)
-  const settings = new modules['./NoticeSettings'].NoticeSettings(repo, state.owner)
-  return { ...modules['./NoticeTemplates'], ...modules['./NoticeService'], service, settings, state, scene, repo }
+  return { settings: new exports.NoticeSettings(repo, state.owner), state }
 }
 
-test('无记录可保存，冲突保留并发场景，显式清空及回读漂移均按完整快照校验', async () => {
-  const { service, state, scene, NoticeConflict, NoticeService, repo } = noticeHarness()
-  const base = await service.load(scene)
-  assert.equal(base.record, null)
-  await assert.rejects(service.save(base, { title: '' }), NoticeConflict)
-  const latest = await service.save(await service.load(scene), { title: '' })
-  assert.equal(latest.revision, 'c')
-  assert.deepEqual(state.writes.at(-1), { organizeSuccess: { title: '' }, downloadAdded: { text: '并发修改' } })
-  state.drift = true
-  await assert.rejects(service.save(latest, {}))
-  assert.deepEqual(state.writes.at(-1).organizeSuccess, {})
-  state.owner++
-  await assert.rejects(service.load(scene))
-  await assert.rejects(new NoticeService(repo, state.owner).save(latest, {}))
-  assert.equal(state.writes.length, 3)
-})
-
-test('记录分页、媒体过滤和预览绑定，修改输入和重复试发都不发送请求', async () => {
-  const { service, noticeInput, state, scene } = noticeHarness()
-  const page = await service.options(scene, '电影名', '电影', 2)
-  assert.equal(page.hasNext, false)
-  await assert.rejects(service.options(scene, '电影名', '音乐', 2))
-  const input = noticeInput(scene, {}, page.items[0], true, '{"title":"临时"}')
-  const other = noticeInput(scene, {}, null, true, '{"title":"临时"}')
-  await assert.rejects(service.send(input))
-  await service.preview(input)
-  await assert.rejects(service.send(other))
-  await assert.rejects(service.send(input))
-  await service.preview(input)
-  assert.equal((await service.send(input)).accepted, true)
-  await assert.rejects(service.send(input))
-  assert.deepEqual(state.writes.map(w => w.key), ['preview', 'preview', 'test'])
-  assert.deepEqual(state.writes.at(-1).body, { template_type: scene, template: {}, format: 'rich', channel: 'telegram',
-    context: { record_id: '017', overrides: { title: '临时' } }, target: 'all' })
-  service.close()
-  await assert.rejects(service.preview(input))
-})
-
-test('拒绝矛盾预览、嵌套变量、未知模板字段和超长源码', () => {
-  const { scene, noticeInput, NoticePreview, validNotice } = noticeHarness()
-  for (const overrides of ['{}', '{"title":{}}', '{"title":[[1]]}', '{"title":9007199254740992}']) {
-    assert.throws(() => noticeInput(scene, {}, null, false, overrides))
-  }
-  assert.equal(validNotice({ title: '🎬'.repeat(32768) }), true)
-  assert.equal(validNotice({ title: '🎬'.repeat(32768) + 'x' }), false)
-  assert.equal(validNotice({ other: '' }), false)
-  assert.throws(() => new NoticePreview({ valid: true, empty: false, errors: [], message: { format: 'plain', html: 'x' } }))
-  assert.equal(new NoticePreview({ valid: false, empty: true, errors: [{ field: 'text', message: '格式错误', line: 2 }] }).errors[0], '普通正文 2行 格式错误')
-})
-
 test('全局设置读取不全时禁止保存，单改时段不写范围，部分失败只重试未确认项', async () => {
-  const { settings, state } = noticeHarness()
+  const { settings, state } = globalNoticeHarness()
   const noon = { start: '12:00:30', end: '13:00' }
   const windows = start => [{ start, end: '07:00' }, noon]
   state.NotificationSendTime = [{ start: '22:00', end: '07:00' }, { start: '08:00:60', end: '13:00' }]

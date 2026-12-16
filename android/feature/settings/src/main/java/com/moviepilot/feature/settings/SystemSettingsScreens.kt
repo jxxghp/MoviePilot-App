@@ -54,7 +54,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -110,8 +109,8 @@ import com.moviepilot.rustbridge.DirectoryCategory
 import com.moviepilot.rustbridge.DirectoryConfigDto
 import com.moviepilot.rustbridge.MediaServerAccountBindingDto
 import com.moviepilot.rustbridge.MoviePilotRepository
-import com.moviepilot.rustbridge.DirectoryPolicy
 import com.moviepilot.rustbridge.ScrapingForm
+import com.moviepilot.rustbridge.ScrapingPolicy
 import com.moviepilot.rustbridge.SystemPolicy
 import com.moviepilot.rustbridge.DownloaderSettings
 import com.moviepilot.rustbridge.DownloaderMapping
@@ -1903,37 +1902,33 @@ private fun formatStorageLabel(type: String, storages: List<StorageConfigDto> = 
     else -> type
 }
 
-/** 整理选项和刮削策略共用加载、重试与固定操作栏，账号切换时销毁草稿。 */
+/** 按媒体类型分组编辑刮削策略，账号切换时销毁草稿。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T : Any> DirectorySettingsSheet(
-    title: String, owner: Any, close: () -> Unit,
-    load: suspend () -> Result<T>, save: suspend (T, Map<String, String>) -> Result<T>,
-    initial: (T) -> Map<String, String>, visible: (String) -> Boolean,
-    form: @Composable (T, Map<String, String>, Boolean, (String, String) -> Unit) -> Unit,
-) {
+private fun ScrapingPolicySheet(repository: MoviePilotRepository, owner: Any, music: Boolean, close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val colors = LocalMoviePilotColors.current
-    var baseline by remember(owner) { mutableStateOf<T?>(null) }
+    val fields = ScrapingForm.fields.filter { it.visible(music) }
+    var baseline by remember(owner) { mutableStateOf<ScrapingPolicy?>(null) }
     var draft by remember(owner) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var notice by remember(owner) { mutableStateOf("") }
     var saving by remember(owner) { mutableStateOf(false) }
     var attempt by remember(owner) { mutableStateOf(0) }
     LaunchedEffect(owner, attempt) {
         notice = ""
-        load().fold(
-            onSuccess = { baseline = it; draft = initial(it) },
-            onFailure = { notice = "读取${title}失败" },
+        repository.readScrapingPolicy(owner).fold(
+            onSuccess = { baseline = it; draft = it.initial },
+            onFailure = { notice = "读取刮削策略失败" },
         )
     }
     val policy = baseline
-    val changed = policy != null && draft.any { (key, value) -> visible(key) && value != initial(policy)[key] }
+    val changed = policy != null && fields.any { draft[it.key] != policy.initial[it.key] }
     NativeGlassSheet(onDismissRequest = { if (!saving) close() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = close, enabled = !saving) { Text("关闭") }
                 Spacer(Modifier.weight(1f))
-                Text(title, color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("刮削策略", color = colors.textPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Spacer(Modifier.weight(1f))
                 TextButton(enabled = changed && !saving, onClick = {
                     if (policy != null && !saving) {
@@ -1941,8 +1936,8 @@ private fun <T : Any> DirectorySettingsSheet(
                         notice = ""
                         scope.launch {
                             try {
-                                save(policy, draft).fold(
-                                    onSuccess = { baseline = it; draft = initial(it); notice = "${title}已保存" },
+                                repository.saveScrapingPolicy(policy, draft).fold(
+                                    onSuccess = { baseline = it; draft = it.initial; notice = "刮削策略已保存" },
                                     onFailure = { notice = "保存失败，请核对服务端变化后重试" },
                                 )
                             } finally { saving = false }
@@ -1957,56 +1952,17 @@ private fun <T : Any> DirectorySettingsSheet(
             } else {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    form(policy, draft, !saving) { key, value ->
-                        draft = draft + (key to value)
-                        notice = ""
+                    fields.groupBy { it.group }.forEach { (group, items) ->
+                        NativeFormSection(title = group) {
+                            items.forEachIndexed { index, field ->
+                                if (index > 0) NativeFormDivider()
+                                SubscriptionChoice(field.title, draft[field.key], field.options, !saving) { value ->
+                                    draft = draft + (field.key to value)
+                                    notice = ""
+                                }
+                            }
+                        }
                     }
-                }
-            }
-        }
-    }
-}
-
-/** 按媒体类型分组展示刮削动作，只有歌词支持质量升级。 */
-@Composable
-private fun ScrapingPolicySheet(repository: MoviePilotRepository, owner: Any, music: Boolean, close: () -> Unit) {
-    val fields = ScrapingForm.fields.filter { it.visible(music) }
-    DirectorySettingsSheet("刮削策略", owner, close, { repository.readScrapingPolicy(owner) },
-        repository::saveScrapingPolicy, { it.initial }, { key -> fields.any { it.key == key } },
-    ) { _, draft, enabled, edit ->
-        fields.groupBy { it.group }.forEach { (group, items) ->
-            NativeFormSection(title = group) {
-                items.forEachIndexed { index, field ->
-                    if (index > 0) NativeFormDivider()
-                    SubscriptionChoice(field.title, draft[field.key], field.options, enabled) { edit(field.key, it) }
-                }
-            }
-        }
-    }
-}
-
-/** 目录页只管理整理选项，保留未编辑模板和后端已下线的旧来源。 */
-@Composable
-private fun DirectoryOptionsSheet(repository: MoviePilotRepository, owner: Any, music: Boolean, close: () -> Unit) {
-    DirectorySettingsSheet("整理选项", owner, close, { repository.readDirectoryPolicy(owner) },
-        repository::saveDirectoryPolicy, { it.initial }, { music || it != DirectoryPolicy.MUSIC },
-    ) { policy, draft, enabled, edit ->
-        NativeFormSection(title = "整理与刮削") {
-            if (DirectoryPolicy.SOURCE in draft) {
-                val sources = policy.sources.filterKeys { repository.allowsMediaSource(it) }
-                SubscriptionChoice("刮削来源", draft[DirectoryPolicy.SOURCE], sources, enabled && sources.isNotEmpty()) {
-                    edit(DirectoryPolicy.SOURCE, it)
-                }
-                NativeFormDivider()
-            }
-            NativeFormToggleRow("清理挂载盘空目录", draft[DirectoryPolicy.CLEANUP] == "true",
-                { edit(DirectoryPolicy.CLEANUP, it.toString()) }, enabled = enabled)
-        }
-        DirectoryPolicy.templates.forEach { (key, name) ->
-            if (key in draft && (music || key != DirectoryPolicy.MUSIC)) {
-                NativeFormSection(title = name) {
-                    NativeFormMultilineRow("重命名格式", draft.getValue(key), { edit(key, it) },
-                        placeholder = "保存后使用服务端默认模板", enabled = enabled, monospace = true, minLines = 4, maxLines = 10)
                 }
             }
         }
@@ -2024,16 +1980,6 @@ fun DirectoriesStorageSettingsScreen(
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val owner by repository.globalSearchSession.collectAsState()
-    var editingOptions by remember(owner) { mutableStateOf(false) }
-    if (editingOptions) {
-        DirectoryOptionsSheet(repository, owner, musicFeatureEnabled) { editingOptions = false }
-    }
-    var editingClassification by remember(owner) { mutableStateOf(false) }
-    if (editingClassification) {
-        key(owner) {
-            ClassificationSheet(repository, owner, musicFeatureEnabled) { editingClassification = false }
-        }
-    }
     var editingScraping by remember(owner) { mutableStateOf(false) }
     if (editingScraping) {
         ScrapingPolicySheet(repository, owner, musicFeatureEnabled) { editingScraping = false }
@@ -2179,13 +2125,7 @@ fun DirectoriesStorageSettingsScreen(
         ) {
             item(key = "scraping_policy") {
                 CinematicPanel(padding = 0.dp, showsShadow = false) {
-                    Column {
-                        SimpleSettingRow("整理选项", "来源、空目录与重命名") { editingOptions = true }
-                        NativeFormDivider()
-                        SimpleSettingRow("刮削策略", if (musicFeatureEnabled) "元数据、图片和歌词" else "元数据与图片") { editingScraping = true }
-                        NativeFormDivider()
-                        SimpleSettingRow("分类策略", "分类、规则与预览") { editingClassification = true }
-                    }
+                    SimpleSettingRow("刮削策略", if (musicFeatureEnabled) "元数据、图片和歌词" else "元数据与图片") { editingScraping = true }
                 }
             }
             item(key = "dirs_section") {

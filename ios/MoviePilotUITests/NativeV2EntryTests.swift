@@ -2100,87 +2100,6 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// 通过原生目录页进入策略管理，校验、分析、编辑失效与发布回读均走真实网络层。
-  func testNativeClassificationReviewAndPublish() async throws {
-    continueAfterFailure = false
-    let app = try await signInToNativeBusiness()
-    defer { app.terminate() }
-    openSettingsHub(app: app)
-    tap(app.buttons["native-settings-hub-directories"], app: app)
-    tap(app.buttons["native-directory-classification"], app: app)
-    let revision = app.staticTexts["policy-revision"]
-    XCTAssertTrue(revision.waitForExistence(timeout: 10))
-    XCTAssertTrue(revision.label.contains("4"))
-    XCTAssertTrue(app.staticTexts["policy-fallback-title"].exists)
-    tap(app.buttons["policy-category-Movie.Main"], app: app)
-    XCTAssertTrue(app.staticTexts["目录 · 默认电影目录"].waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["删除分类"].isEnabled)
-    app.navigationBars["编辑分类"].buttons["取消"].tap()
-    tap(app.buttons["policy-add-category"], app: app)
-    let name = app.textFields["policy-category-name"]
-    XCTAssertTrue(name.waitForExistence(timeout: 6))
-    let nameLabel = app.staticTexts["policy-category-name-label"]
-    XCTAssertTrue(nameLabel.exists)
-    XCTAssertGreaterThan(name.frame.midX, nameLabel.frame.maxX)
-    XCTAssertEqual(name.frame.midY, nameLabel.frame.midY, accuracy: 5)
-    capture("classification-category-editor")
-    replacePlainText(name, with: "Festival", app: app)
-    app.navigationBars["新增分类"].buttons["policy-category-save"].tap()
-    let check = app.navigationBars["分类策略"].buttons["policy-check"]
-    let publish = app.buttons["policy-publish"]
-    XCTAssertTrue(check.isEnabled)
-    check.tap()
-    XCTAssertTrue(publish.waitForExistence(timeout: 10))
-    tap(app.switches["policy-enrichment"], app: app)
-    XCTAssertTrue(publish.waitForNonExistence(timeout: 5))
-    XCTAssertTrue(check.isEnabled)
-    check.tap()
-    XCTAssertTrue(publish.waitForExistence(timeout: 10))
-    capture("classification-analysis")
-    tap(publish, app: app)
-    app.alerts.buttons["确认"].tap()
-    let notice = app.staticTexts["policy-notice"]
-    XCTAssertTrue(notice.waitForExistence(timeout: 10))
-    XCTAssertTrue(notice.label.contains("已发布版本 5"))
-    XCTAssertFalse(check.isEnabled)
-    capture("classification-published")
-    let counts = try await stats()
-    XCTAssertEqual(counts["a"]?["POST api/v1/media/classification/validate"], 2)
-    XCTAssertEqual(counts["a"]?["POST api/v1/media/classification/impact"], 2)
-    XCTAssertEqual(counts["a"]?["PUT api/v1/media/classification/policy"], 1)
-    XCTAssertEqual(counts["a"]?["GET api/v1/media/classification/policy"], 2)
-    XCTAssertEqual(counts["unexpected"], [:])
-  }
-
-  /// 使用实际媒体搜索、完整媒体输入和两种预览模式，确保无策略写入。
-  func testNativeClassificationPreviewModes() async throws {
-    continueAfterFailure = false
-    let app = try await signInToNativeBusiness()
-    defer { app.terminate() }
-    openSettingsHub(app: app)
-    tap(app.buttons["native-settings-hub-directories"], app: app)
-    tap(app.buttons["native-directory-classification"], app: app)
-    tap(app.buttons["policy-preview"], app: app)
-    let field = app.textFields["policy-preview-keyword"]
-    XCTAssertTrue(field.waitForExistence(timeout: 10))
-    replacePlainText(field, with: "galaxy", app: app)
-    tap(app.buttons["policy-preview-search"], app: app)
-    tap(app.buttons["policy-preview-item-0"], app: app)
-    let recommended = app.staticTexts["policy-preview-recommended"]
-    XCTAssertTrue(recommended.waitForExistence(timeout: 10))
-    XCTAssertTrue(recommended.label.contains("院线"))
-    XCTAssertFalse(app.keyboards.firstMatch.exists)
-    capture("classification-preview")
-    tap(app.buttons["已发布"], app: app)
-    let refreshed = NSPredicate(format: "label CONTAINS %@", "活动分类")
-    let expectation = XCTNSPredicateExpectation(predicate: refreshed, object: recommended)
-    await fulfillment(of: [expectation], timeout: 10)
-    let counts = try await stats()
-    XCTAssertEqual(counts["a"]?["POST api/v1/media/classification/preview"], 2)
-    XCTAssertNil(counts["a"]?["PUT api/v1/media/classification/policy"])
-    XCTAssertEqual(counts["unexpected"], [:])
-  }
-
   /// 真实目录菜单按完整路径识别旧分类，切换类型后保存新 ID，重开后明确清空。
   func testNativeDirectoryClassificationReadback() async throws {
     continueAfterFailure = false
@@ -2192,6 +2111,9 @@ final class NativeV2EntryTests: XCTestCase {
     tap(directories, app: app)
     let row = app.buttons["native-directory-row-0"]
     XCTAssertTrue(row.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-directory-options"].exists)
+    XCTAssertFalse(app.buttons["native-directory-classification"].exists)
+    XCTAssertTrue(app.buttons["native-directory-scraping"].exists)
     tap(row, app: app)
     let type = app.buttons["directory-media-type"]
     let category = app.buttons["directory-media-category"]
@@ -6194,6 +6116,7 @@ final class NativeV2EntryTests: XCTestCase {
     tap(app.buttons["native-settings-hub-notifications"], app: app)
     let card = app.buttons["native-channel-card-probe"]
     XCTAssertTrue(card.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.staticTexts["通知模板"].exists)
     tap(card, app: app)
     let name = app.textFields["native-channel-name"]
     XCTAssertTrue(name.waitForExistence(timeout: 10))
@@ -6263,112 +6186,6 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["a"]?["POST api/v1/system/setting/NotificationSendTime"], 2)
     XCTAssertEqual(app.textFields["global-notice-start-1"].value as? String, "12:00:30")
     capture("global-notice-readback")
-  }
-
-  /// 无记录保存、并发修订后保留标题、重开与独立预览试发均走原生界面。
-  func testNativeNoticeTemplateRoundTrip() async throws {
-    continueAfterFailure = false
-    let app = try await signInToNativeBusiness()
-    defer { app.terminate() }
-    openSettingsHub(app: app)
-    tap(app.buttons["native-settings-hub-notifications"], app: app)
-    let entry = app.buttons["native-notice-templates"]
-    XCTAssertTrue(entry.waitForExistence(timeout: 10))
-    tap(entry, app: app)
-    let scene = app.buttons["notice-scene-organizeSuccess"]
-    XCTAssertTrue(scene.waitForExistence(timeout: 10))
-    tap(scene, app: app)
-    let save = app.buttons["notice-save"]
-    let title = app.textViews["notice-editor-title"]
-    XCTAssertTrue(app.switches["notice-toggle-title"].waitForExistence(timeout: 10))
-    XCTAssertFalse(save.isEnabled)
-    toggle("notice-toggle-title", to: true, app: app)
-    XCTAssertEqual(title.value as? String, "合成标题")
-    let titleLabel = app.staticTexts["notice-editor-title-label"]
-    XCTAssertTrue(titleLabel.exists)
-    XCTAssertGreaterThan(title.frame.midX, titleLabel.frame.maxX)
-    XCTAssertEqual(title.frame.midY, titleLabel.frame.midY, accuracy: 5)
-    capture("notice-template-editor")
-    tap(save, app: app)
-    let reload = app.buttons["读取最新版本"]
-    XCTAssertTrue(reload.waitForExistence(timeout: 10))
-    XCTAssertFalse(save.isEnabled)
-    tap(reload, app: app)
-    let keep = app.buttons["保留本地草稿"]
-    XCTAssertTrue(keep.waitForExistence(timeout: 10))
-    tap(keep, app: app)
-    app.alerts.buttons["确认"].tap()
-    XCTAssertEqual(title.value as? String, "合成标题")
-    tap(save, app: app)
-    let feedback = app.staticTexts["notice-feedback"]
-    XCTAssertTrue(feedback.waitForExistence(timeout: 10))
-    XCTAssertEqual(feedback.label, "通知模板已保存")
-    XCTAssertFalse(save.isEnabled)
-    capture("notice-saved")
-    app.navigationBars.buttons.firstMatch.tap()
-    tap(scene, app: app)
-    XCTAssertTrue(title.waitForExistence(timeout: 10))
-    XCTAssertEqual(title.value as? String, "合成标题")
-    tap(app.buttons["选择记录"], app: app)
-    tap(app.buttons["notice-search"], app: app)
-    tap(app.buttons["notice-select-17"], app: app)
-    let send = app.buttons["notice-test"]
-    reveal(send, app: app)
-    XCTAssertFalse(send.isEnabled)
-    tap(app.buttons["notice-preview"], app: app)
-    XCTAssertTrue(app.staticTexts["合成预览"].waitForExistence(timeout: 10))
-    capture("notice-preview")
-    tap(send, app: app)
-    app.alerts.buttons["确认"].tap()
-    reveal(feedback, app: app)
-    XCTAssertEqual(feedback.label, "试发已受理")
-    reveal(send, app: app)
-    XCTAssertFalse(send.isEnabled)
-  }
-
-  /// 真实菜单验证清空电影模板、选择来源以及挂载盘开关分别提交，重开使用回读结果。
-  func testNativeDirectoryOptionsReadback() async throws {
-    continueAfterFailure = false
-    let app = try await signInToNativeBusiness()
-    defer { app.terminate() }
-    openSettingsHub(app: app)
-    let directories = app.buttons["native-settings-hub-directories"]
-    reveal(directories, app: app)
-    tap(directories, app: app)
-    let options = app.buttons["native-directory-options"]
-    XCTAssertTrue(options.waitForExistence(timeout: 10))
-    tap(options, app: app)
-    let source = app.buttons["directory-source"]
-    XCTAssertTrue(source.waitForExistence(timeout: 10))
-    let save = app.buttons["directory-options-save"]
-    XCTAssertFalse(save.isEnabled)
-    capture("directory-options")
-    tap(source, app: app)
-    let douban = app.buttons["豆瓣"]
-    XCTAssertTrue(douban.waitForExistence(timeout: 6))
-    douban.tap()
-    toggle("directory-cleanup", to: false, app: app)
-    tap(app.buttons["directory-reset-MOVIE_RENAME_FORMAT"], app: app)
-    XCTAssertTrue(app.staticTexts["保存后使用服务端默认模板"].waitForExistence(timeout: 5))
-    tap(save, app: app)
-    XCTAssertTrue(app.staticTexts["整理选项已保存"].waitForExistence(timeout: 10))
-    XCTAssertFalse(save.isEnabled)
-    app.navigationBars.buttons.firstMatch.tap()
-    tap(options, app: app)
-    XCTAssertTrue(source.waitForExistence(timeout: 10))
-    XCTAssertTrue(source.label.contains("豆瓣"))
-    XCTAssertEqual(
-      app.textViews["directory-template-MOVIE_RENAME_FORMAT"].value as? String,
-      "{{title}}{{fileExt}}")
-    XCTAssertEqual(app.switches["directory-cleanup"].value as? String, "0")
-    let snapshot = try await settingsWriteSnapshot()
-    XCTAssertEqual(snapshot.values["MountedLocalDiskDeleteEmptyDirs"] as? Bool, false)
-    let counts = try await stats()
-    XCTAssertEqual(counts["a"]?["ENV MOVIE_RENAME_FORMAT"], 1)
-    XCTAssertEqual(counts["a"]?["ENV SCRAP_SOURCE"], 1)
-    XCTAssertNil(counts["a"]?["ENV TV_RENAME_FORMAT"])
-    XCTAssertNil(counts["a"]?["ENV MUSIC_RENAME_FORMAT"])
-    XCTAssertEqual(counts["unexpected"], [:])
   }
 
   /// 从设置中心进入客户端更新，核对本机版本和独立发行入口。

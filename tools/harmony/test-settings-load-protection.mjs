@@ -34,7 +34,7 @@ vm.runInNewContext(compile(fs.readFileSync(path.join(root,
   'harmony/commons/core_rust_bridge/src/main/ets/api/UserFormOptions.ets'), 'utf8')), { exports: userOptions })
 
 const systemTypes = {}
-for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField', 'ScrapingForm', 'ScrapingPolicy', 'DirectoryPolicy']) {
+for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField', 'ScrapingForm', 'ScrapingPolicy']) {
   const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', name + '.ets'), 'utf8')
   vm.runInNewContext(compile(source), { exports: systemTypes, require: () => systemTypes })
 }
@@ -42,7 +42,7 @@ for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField'
 /** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
 function repository() {
   const exports = {}
-  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : ['./SystemPolicy', './ScrapingPolicy', './DirectoryPolicy'].includes(module) ? systemTypes : {} })
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : ['./SystemPolicy', './ScrapingPolicy'].includes(module) ? systemTypes : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   const values = {
@@ -79,8 +79,7 @@ function method(name) {
 const pageMethods = ['userEditorOriginal', 'userEditorOriginalSettings', 'userEditorOriginalFeature', 'userEditorProfileFields',
   'openUserEditor', 'canSubmitUserForm', 'saveUserForm', 'setUserFeatures', 'visibleUserFeatures', 'selectUserCategory',
   'userCategoryEnabled', 'setUserCategory', 'openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
-  'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'openDirectoryOptions', 'closeDirectoryOptions', 'editOption', 'optionsChanged',
-  'directoryTemplates', 'directorySources', 'saveDirectoryOptions', 'loadScrapingSettings', 'closeScrapingSheet', 'scrapingRows', 'scrapingGroups',
+  'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'closeScrapingSheet', 'scrapingRows', 'scrapingGroups',
   'setScrapingValue', 'scrapingChanged', 'saveScrapingSettings',
   'openSystemEnvSheet', 'openAssistantSettingsSheet', 'openScopedSystemEnvSheet', 'isSystemGroupInScope',
   'setSystemValue', 'systemRows', 'systemGroups', 'systemChanged', 'closeSystemEnvSheet', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
@@ -98,7 +97,6 @@ function page(repo) {
   return Object.assign(new exports.Page(), {
     userEditorRevision: 0, userName: "admin", musicEnabled: true, resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
     mediaSourcesLoadSeq: 0, savingMediaSources: false, loadingMediaSources: false, mediaSourcesLoaded: false,
-    optionSequence: 0, optionBusy: false, directoryPolicy: null,
     scrapingLoadSeq: 0, scrapingLoading: false, scrapingPolicy: null, scrapingSaving: false, showDirectoriesSheet: true,
     sysEnvLoadSeq: 0, sysEnvLoading: false, sysEnvLoaded: false, sysEnvSaving: false,
     dmLoadSeq: 0, dmLoaded: false, dmLoading: false, dmBusy: false, defaultRuleLoadSeq: 0,
@@ -372,71 +370,6 @@ test('媒体源全部成功才完成，读取失败与保存异常均保留草�
   repo.postJson = async () => response(null)
   await view.saveMediaSourcesSettings()
   assert.equal(view.showMediaSourcesSheet, false)
-})
-
-test('整理选项按实例恢复默认模板，部分失败只补写清理开关，隐藏音乐和未修改项不提交', async () => {
-  const { repo, env, values, writes } = repository()
-  const view = page(repo)
-  view.musicEnabled = false
-  const get = repo.get
-  Object.assign(env, { SCRAP_SOURCE: 'legacy', MOVIE_RENAME_FORMAT: 'old', TV_RENAME_FORMAT: 'tv', MUSIC_RENAME_FORMAT: 'music' })
-  repo.get = async parts => parts[2] === 'describe'
-    ? response({ setting_key: parts[3], definition: { default: '{{title}}' } }) : get(parts)
-  repo.fetchMediaSearchSources = async () => [{ id: 'douban', displayName: '豆瓣', mediaTypes: ['电影'] }]
-  repo.postJson = async (parts, text) => {
-    const key = parts.at(-1)
-    const data = JSON.parse(text)
-    writes.push({ key, data })
-    if (key === 'env') Object.assign(env, data, { MOVIE_RENAME_FORMAT: '{{title}}' })
-    else if (writes.length === 2) return { status: 403, body: '{}' }
-    else values[key] = data
-    return response(null)
-  }
-  await view.openDirectoryOptions()
-  assert.equal(view.showDirectoriesSheet, false)
-  assert.equal(view.optionsChanged(), false)
-  assert.deepEqual(Array.from(view.directoryTemplates()), ['MOVIE_RENAME_FORMAT', 'TV_RENAME_FORMAT'])
-  assert.deepEqual(Array.from(view.directorySources()), ['douban'])
-  assert.equal(view.optionDraft.MountedLocalDiskDeleteEmptyDirs, 'true')
-  view.editOption('SCRAP_SOURCE', 'douban')
-  view.editOption('MOVIE_RENAME_FORMAT', '')
-  view.editOption('MountedLocalDiskDeleteEmptyDirs', 'false')
-  await view.saveDirectoryOptions()
-  assert.deepEqual(writes[0], { key: 'env', data: { MOVIE_RENAME_FORMAT: null, SCRAP_SOURCE: 'douban' } })
-  assert.equal(view.optionsChanged(), true)
-  assert.match(view.optionNotice, /失败/)
-  await view.saveDirectoryOptions()
-  assert.deepEqual(writes.slice(1), Array(2).fill({ key: 'MountedLocalDiskDeleteEmptyDirs', data: false }))
-  assert.equal(view.optionsChanged(), false)
-  assert.equal(view.optionDraft.MOVIE_RENAME_FORMAT, '{{title}}')
-  assert.equal(view.optionDraft.MountedLocalDiskDeleteEmptyDirs, 'false')
-  assert.match(view.optionNotice, /已保存/)
-})
-
-test('整理选项拒绝错误开关、模板冲突和换号，关闭后迟到的读取不恢复草稿', async () => {
-  const { repo, env, values, writes } = repository()
-  const view = page(repo)
-  repo.fetchMediaSearchSources = async () => []
-  env.TV_RENAME_FORMAT = 'old'
-  values.MountedLocalDiskDeleteEmptyDirs = 1
-  await view.openDirectoryOptions()
-  assert.equal(view.directoryPolicy, null)
-  values.MountedLocalDiskDeleteEmptyDirs = false
-  await view.openDirectoryOptions()
-  view.editOption('TV_RENAME_FORMAT', 'edited')
-  env.TV_RENAME_FORMAT = 'concurrent'
-  await view.saveDirectoryOptions()
-  assert.equal(writes.length, 0)
-  assert.equal(view.optionDraft.TV_RENAME_FORMAT, 'edited')
-  env.TV_RENAME_FORMAT = 'old'
-  repo.nativePasskeySessionGeneration++
-  await view.saveDirectoryOptions()
-  assert.equal(writes.length, 0)
-  const reading = view.openDirectoryOptions()
-  view.closeDirectoryOptions()
-  await reading
-  assert.equal(view.directoryPolicy, null)
-  assert.equal(view.showDirectoryOptions, false)
 })
 
 test('刮削读取失败不写，旧布尔值和覆盖别名正确展示，失败保留草稿，回读确认后禁止重复保存', async () => {
