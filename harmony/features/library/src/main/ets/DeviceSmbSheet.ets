@@ -218,7 +218,7 @@ export struct HarmonyDeviceSmbSheet {
     this.onCancel();
     this.onPlay({
       url: result.url, title: item.name, subtitle: source.name, isAudio: kind === 'audio',
-      isSessionBound: false, deviceSmbToken: token, fileName: item.name, fileSize: item.size,
+      isSessionBound: false, localStreamToken: token, fileName: item.name, fileSize: item.size,
       itemId: `local:smb:${source.id}:${item.path}`
     });
   }

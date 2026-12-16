@@ -1,0 +1,98 @@
+import Foundation
+import UIKit
+import XCTest
+import zlib
+
+@testable import MoviePilot
+
+/// 使用两段无保护的合成原盘验收元数据与实际增强内核。
+@MainActor
+final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 原盘列表含 4 秒和 8 秒章节，第二章在第二段视频内。
+  func testMultiClipDiscPlaysAndSeeksPastTheClipBoundary() async throws {
+    let file = try unpackDisc()
+    let engine = MpvPlaybackEngine()
+    let scene = try XCTUnwrap(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+    let previousWindow = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene)
+    let presenter = UIViewController()
+    window.rootViewController = presenter
+    window.makeKeyAndVisible()
+    presenter.view.layoutIfNeeded()
+    defer {
+      engine.detachVideoContainer()
+      engine.stopAndReleaseAsync(on: .main) { try? FileManager.default.removeItem(at: file) }
+      window.isHidden = true
+      previousWindow?.makeKey()
+    }
+
+    let disc = try NativeBluRayDisc.read(file)
+    let main = try XCTUnwrap(disc.playlists.first { $0.id == disc.mainPlaylistID })
+    XCTAssertEqual(main.durationMs, 12_000)
+    XCTAssertEqual(main.chapterPositionsMs, [4_000, 8_000])
+
+    engine.attachVideoContainer(presenter.view)
+    try engine.load(
+      source: EngineMediaSource(
+        url: disc.location, bluRayPlaylistID: main.id, bluRayDurationMs: main.durationMs),
+      options: PlaybackEngineFactory.makeLoadOptions(
+        isAudio: false, startPositionMs: 0, aspectFill: false, rate: 1))
+    try await waitForPlayback(engine, after: 600, before: 5_000)
+    XCTAssertEqual(engine.durationMs, 12_000)
+    XCTAssertTrue(engine.isSeekable)
+    XCTAssertFalse(engine.audioTracks.isEmpty)
+
+    engine.pause()
+    let pausedBy = ContinuousClock.now + .seconds(3)
+    while engine.isPlaying, ContinuousClock.now < pausedBy {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertFalse(engine.isPlaying)
+    engine.seek(toMs: main.chapterPositionsMs[1])
+    try await Task.sleep(for: .milliseconds(500))
+    XCTAssertEqual(engine.currentTimeMs, 8_000, accuracy: 1_000)
+    XCTAssertFalse(engine.isPlaying)
+    engine.play()
+    try await waitForPlayback(engine, after: 8_300, before: 11_900)
+    let information = await engine.samplePlaybackInfo()
+    XCTAssertNotNil(information[.videoCodec])
+    XCTAssertNotNil(information[.audioCodec])
+  }
+
+  /// 等待解码时钟实际前进，排除仅在请求 seek 时写入的目标时间。
+  private func waitForPlayback(_ engine: MpvPlaybackEngine, after start: Int, before end: Int)
+    async throws
+  {
+    let deadline = ContinuousClock.now + .seconds(15)
+    while ContinuousClock.now < deadline {
+      if engine.isPlaying, (start..<end).contains(engine.currentTimeMs), engine.durationMs > 0 {
+        return
+      }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTFail("未到达光盘播放区间 \(start)..<\(end)，当前 \(engine.currentTimeMs)，总时长 \(engine.durationMs)")
+  }
+
+  /// 解压测试包内由 FFmpeg 和 tsMuxeR 生成的 12 秒 H.264/AC-3 合成光盘。
+  private func unpackDisc() throws -> URL {
+    let asset = try XCTUnwrap(
+      Bundle(for: Self.self).url(forResource: "TwoClips", withExtension: "iso.gz"))
+    let handle = try XCTUnwrap(gzopen(asset.path, "rb"))
+    defer { gzclose(handle) }
+    var data = Data()
+    var bytes = [UInt8](repeating: 0, count: 65_536)
+    let blockSize = UInt32(bytes.count)
+    while true {
+      let count = bytes.withUnsafeMutableBytes { gzread(handle, $0.baseAddress, blockSize) }
+      guard count >= 0, data.count < 8 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+      if count == 0 { break }
+      data.append(contentsOf: bytes.prefix(Int(count)))
+    }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("iso")
+    try data.write(to: file, options: .atomic)
+    return file
+  }
+}

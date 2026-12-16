@@ -601,6 +601,10 @@
       "value": "Account & Bindings"
     },
     {
+      "name": "mp_324a6a96",
+      "value": "Blu-ray Disc"
+    },
+    {
       "name": "mp_32bc332f",
       "value": "LAN Direct"
     },
@@ -1001,6 +1005,10 @@
       "value": "The service response could not be read. Check the backend version and address."
     },
     {
+      "name": "mp_55da9fd1",
+      "value": "Play Main Feature"
+    },
+    {
       "name": "mp_567cb450",
       "value": "No danmaku matched"
     },
@@ -1211,6 +1219,10 @@
     {
       "name": "mp_6_otp_46bcdf8e",
       "value": "6-digit verification code (OTP)"
+    },
+    {
+      "name": "mp_6a5829e8",
+      "value": "This disc has no playable playlists."
     },
     {
       "name": "mp_6ab2e222",
@@ -1447,6 +1459,10 @@
     {
       "name": "mp_83e48d7c",
       "value": "Current value (unlisted)"
+    },
+    {
+      "name": "mp_83f34ca2",
+      "value": "This protected disc cannot be played."
     },
     {
       "name": "mp_8483cd2b",
@@ -1735,6 +1751,10 @@
     {
       "name": "mp_a4474dd6",
       "value": "Account & Service"
+    },
+    {
+      "name": "mp_a4640958",
+      "value": "Could not read the Blu-ray disc. Check the file or folder."
     },
     {
       "name": "mp_a46f5f42",
@@ -2077,6 +2097,10 @@
       "value": "The system did not provide a readable file"
     },
     {
+      "name": "mp_b942231c",
+      "value": "Choose Blu-ray Folder"
+    },
+    {
       "name": "mp_b974f6bc",
       "value": "Photo Library"
     },
@@ -2179,6 +2203,10 @@
     {
       "name": "mp_c2e7e96e",
       "value": "Edit schedule"
+    },
+    {
+      "name": "mp_c2fceea3",
+      "value": "Could not play this Blu-ray playlist. Try again or choose another."
     },
     {
       "name": "mp_c303690c",
@@ -2737,6 +2765,10 @@
       "value": "Server Channels"
     },
     {
+      "name": "mp_eecd16ee",
+      "value": "Playlist %s"
+    },
+    {
       "name": "mp_ef84e765",
       "value": "Administrator"
     },
@@ -3039,6 +3071,10 @@
     {
       "name": "mp_ipv6_local_ec409aad",
       "value": "This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address."
+    },
+    {
+      "name": "mp_iso_015079fb",
+      "value": "Choose ISO Image"
     },
     {
       "name": "mp_lrc_d90270cd",

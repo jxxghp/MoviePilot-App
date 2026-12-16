@@ -44,10 +44,16 @@ class StorageHttpVfs(
     }
 
     private val root = discRoot.trimEnd('/').ifBlank { "/" }
+    private val owner = repository.session.value
+    private val download = repository.storageDownloadUrl()?.let { url ->
+        val headers = repository.buildPlaybackHeaders(url)
+        (url to headers).takeIf { repository.session.value === owner }
+    }
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(false)
         .build()
     private val files = ConcurrentHashMap<Long, OpenFile>()
     private val dirs = ConcurrentHashMap<Long, MutableList<String>>()
@@ -71,13 +77,14 @@ class StorageHttpVfs(
         return if (index >= 0) normalized.substring(index + 1) else normalized.trim('/')
     }
 
+    /** 解析当前光盘中的文件，后续 Range 始终绑定创建时的账号。 */
     override fun openFile(path: String): Long {
         // AACS 探测文件必然不存在，直接返回缺失，避免服务端 500 日志。
         if (isAacsProbePath(path)) return 0L
         val full = fullPath(path)
         val key = cacheKey(full)
-        val url = repository.storageDownloadUrl() ?: return 0L
-        val headers = repository.buildPlaybackHeaders(url)
+        val (url, headers) = download ?: return 0L
+        if (repository.session.value !== owner) return 0L
         val name = full.substringAfterLast('/').ifBlank { full }
         val cached = prefetched[key]
         val size = cached?.size?.toLong() ?: knownSizes[key] ?: probeSize(url, headers, full, name)
@@ -96,7 +103,9 @@ class StorageHttpVfs(
         return token
     }
 
+    /** 读取此前打开的文件，切换账号后停止沿用旧授权。 */
     override fun readFile(handle: Long, buffer: ByteArray, size: Int): Int {
+        if (repository.session.value !== owner) return -1
         val file = files[handle] ?: return -1
         if (size <= 0) return 0
         synchronized(file) {
@@ -116,7 +125,7 @@ class StorageHttpVfs(
         val needEnd = file.position + minBytes
         if (file.cache.isNotEmpty() &&
             file.position >= file.cacheStart &&
-            needEnd <= file.cacheStart + file.cache.size
+            minOf(needEnd, file.size) <= file.cacheStart + file.cache.size
         ) {
             return true
         }
@@ -183,9 +192,7 @@ class StorageHttpVfs(
     /** 并行下载目录下的小文件，避免标题枚举时逐个 MPLS 串行请求。 */
     override fun prefetchSmallFiles(path: String, maxBytes: Long, concurrency: Int) {
         val dir = fullPath(path)
-        val entries = runCatching {
-            runBlocking { repository.fetchFiles(storage, dir) }
-        }.getOrNull() ?: return
+        val entries = listForOwner(dir) ?: return
         entries.filter { it.type != "dir" && it.size in 1..maxBytes }
             .forEach { knownSizes[cacheKey(it.path)] = it.size }
         val targets = entries.filter { entry ->
@@ -195,8 +202,7 @@ class StorageHttpVfs(
                 prefetched[cacheKey(entry.path)] == null
         }
         if (targets.isEmpty()) return
-        val url = repository.storageDownloadUrl() ?: return
-        val headers = repository.buildPlaybackHeaders(url)
+        val (url, headers) = download ?: return
         val startedAt = System.currentTimeMillis()
         runCatching {
             runBlocking {
@@ -257,14 +263,18 @@ class StorageHttpVfs(
         }.getOrNull()
     }
 
-    /** 把大文件（ISO 镜像）暴露成 UDF 随机读取源；打开失败返回 null。 */
+    /** 把此专用 VFS 的所有权移交给镜像读取器，打开失败时直接释放。 */
     fun asIsoImageReader(path: String): IsoImageReader? {
         val token = openFile(path)
-        if (token == 0L) return null
-        val file = files[token] ?: return null
+        val file = files[token]
+        if (file == null) {
+            close()
+            return null
+        }
         return object : IsoImageReader {
             override val sizeBytes: Long = file.size
 
+            /** 将镜像范围读取映射到同一账号授权的文件。 */
             override fun readAt(offset: Long, buffer: ByteArray, size: Int): Int {
                 if (offset < 0L || size <= 0 || offset >= file.size) return -1
                 synchronized(file) {
@@ -273,17 +283,15 @@ class StorageHttpVfs(
                 }
             }
 
-            override fun close() {
-                closeFile(token)
-            }
+            /** 关闭镜像上游连接和缓存。 */
+            override fun close() = this@StorageHttpVfs.close()
         }
     }
 
+    /** 枚举当前光盘的相对目录。 */
     override fun openDir(path: String): Long {
         val full = fullPath(path)
-        val entries = runCatching {
-            runBlocking { repository.fetchFiles(storage, full) }
-        }.getOrNull() ?: return 0L
+        val entries = listForOwner(full) ?: return 0L
         entries.filter { it.type != "dir" && it.size > 0L }.forEach { entry ->
             knownSizes[cacheKey(entry.path)] = entry.size
         }
@@ -308,9 +316,23 @@ class StorageHttpVfs(
         dirs.remove(handle)
     }
 
+    /** 销毁 VFS 时停止上游请求，并清理缓存和在用句柄。 */
     override fun close() {
+        client.dispatcher.cancelAll()
+        client.connectionPool.evictAll()
         files.clear()
         dirs.clear()
+        prefetched.clear()
+        knownSizes.clear()
+    }
+
+    /** 仅采用光盘所属账号的目录结果。 */
+    private fun listForOwner(path: String): List<StorageFileDto>? {
+        val auth = owner as? com.moviepilot.rustbridge.SessionState.Authenticated ?: return null
+        if (repository.session.value !== auth) return null
+        return runCatching {
+            runBlocking { repository.fetchFiles(storage, path, expectedSession = auth) }
+        }.getOrNull()?.takeIf { repository.session.value === auth }
     }
 
     private fun buildRequest(file: OpenFile, range: String?): Request {

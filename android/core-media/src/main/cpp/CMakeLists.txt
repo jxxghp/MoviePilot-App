@@ -17,3 +17,6 @@ else()
     add_library(blurayjni SHARED bluray_stub.c)
     target_link_libraries(blurayjni log)
 endif()
+
+# 旧版 NDK 也按可支持的最大页尺寸布置蓝光运行库和能力空壳。
+target_link_options(blurayjni PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-z,common-page-size=16384")

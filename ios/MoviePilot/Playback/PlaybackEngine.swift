@@ -49,14 +49,19 @@ struct EngineMediaSource: Sendable {
   let sameOriginCookie: HTTPCookie?
   let rawExternalSafeURL: URL?
   let mimeTypeHint: String?
+  let bluRayPlaylistID: UInt32?
+  let bluRayDurationMs: Int?
 
+  /// 保存已校验的播放地址、同源鉴权以及可选的本机光盘列表。
   init(
     url: URL,
     headers: [String: String] = [:],
     isSameOriginInstance: Bool = false,
     sameOriginCookie: HTTPCookie? = nil,
     rawExternalSafeURL: URL? = nil,
-    mimeTypeHint: String? = nil
+    mimeTypeHint: String? = nil,
+    bluRayPlaylistID: UInt32? = nil,
+    bluRayDurationMs: Int? = nil
   ) {
     self.url = url
     self.headers = headers
@@ -64,6 +69,8 @@ struct EngineMediaSource: Sendable {
     self.sameOriginCookie = sameOriginCookie
     self.rawExternalSafeURL = rawExternalSafeURL
     self.mimeTypeHint = mimeTypeHint
+    self.bluRayPlaylistID = bluRayPlaylistID
+    self.bluRayDurationMs = bluRayDurationMs
   }
 
   /// 根据文件名提示或 URL 后缀推断无扩展名代理流的 MIME 类型，协助系统解码器即时识别容器。

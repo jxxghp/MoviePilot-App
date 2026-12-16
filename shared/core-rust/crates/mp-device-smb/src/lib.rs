@@ -5,6 +5,12 @@ mod stream;
 #[cfg(target_os = "ios")]
 mod apple;
 
+#[cfg(feature = "bluray")]
+mod bluray;
+
+#[cfg(feature = "bluray")]
+pub use bluray::{duplicate_bluray_source, handle_bluray_json};
+
 use serde::{Deserialize, Serialize};
 use smb2::{ClientConfig, ErrorKind, SmbClient, Tree};
 use std::net::IpAddr;
@@ -222,18 +228,22 @@ async fn play(source: Source, path: String) -> Result<Reply> {
     }
 }
 
-/// 执行原生入口的一次命令；运行时共享但连接独立，后台线程不触碰 UI。
-pub fn handle_json(input: &str) -> String {
+/// 共用运行时绑定本机播放器端口与连接任务。
+fn playback_runtime() -> &'static std::io::Result<Runtime> {
     static RUNTIME: OnceLock<std::io::Result<Runtime>> = OnceLock::new();
-    let runtime = RUNTIME.get_or_init(|| {
+    RUNTIME.get_or_init(|| {
         Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("moviepilot-smb")
+            .thread_name("moviepilot-local-media")
             .enable_all()
             .build()
-    });
+    })
+}
+
+/// 执行原生入口的一次命令；运行时共享但连接独立，后台线程不触碰 UI。
+pub fn handle_json(input: &str) -> String {
     let request = serde_json::from_str::<Request>(input);
-    let result = match (runtime, request) {
+    let result = match (playback_runtime(), request) {
         (Ok(runtime), Ok(request)) => runtime.block_on(async {
             match request {
                 Request::Close { token } => {

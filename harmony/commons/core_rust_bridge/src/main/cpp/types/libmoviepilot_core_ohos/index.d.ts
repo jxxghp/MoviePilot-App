@@ -2,6 +2,8 @@
 export declare function coreVersion(): string;
 /** 在后台执行设备共享的目录、播放或关闭请求。 */
 export declare function deviceSmbJson(inputJson: string): Promise<string>;
+/** 扫描或播放已由系统文件窗口授权的无保护蓝光光盘。 */
+export declare function localBluRayJson(fd: number, isDirectory: boolean, playlist?: number): Promise<string>;
 export declare function normalizeServerAddress(raw: string): string;
 export declare function serverAddressContains(baseUrl: string, candidateUrl: string): boolean;
 export declare function buildV3EndpointUrl(baseUrl: string, segments: string[], queryJson: string, trailingSlash: boolean): string;

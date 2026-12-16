@@ -164,6 +164,7 @@ import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.bluray.BlurayMenuScreen
 import com.moviepilot.media.bluray.BlurayNative
+import com.moviepilot.media.bluray.hasBdjFiles
 import com.moviepilot.media.ExternalPlaybackService
 import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.ExternalPlayerPicker
@@ -719,6 +720,10 @@ fun MoviePilotRootShell(
     /** 登出、凭据失效或切换实例时，同时撤销内播与外部播放器仍在使用的会话资源。 */
     fun stopSessionBoundPlayback() {
         if (pendingExternalRequest?.isSessionBound == true) pendingExternalRequest = null
+        pendingCellularRequest?.takeIf { it.isSessionBound }?.let {
+            it.blurayMainPlayback?.close()
+            pendingCellularRequest = null
+        }
         ExternalPlaybackService.stop(context, onlySessionBound = true)
         if (bgAudioRequest?.isSessionBound == true) {
             releaseBackgroundAudio(reportStopped = false)
@@ -868,6 +873,7 @@ fun MoviePilotRootShell(
     val latestAudioRepeat by rememberUpdatedState(audioRepeatMode)
     val latestBgAudioReq by rememberUpdatedState(bgAudioRequest)
     val latestActivePlayerReq by rememberUpdatedState(activePlayerRequest)
+    val latestPendingCellularReq by rememberUpdatedState(pendingCellularRequest)
 
     // 前向声明供监听器与队列控制复用
     var startPlaybackInternalRef: ((MediaPlaybackRequest, Boolean) -> Unit)? = null
@@ -976,8 +982,13 @@ fun MoviePilotRootShell(
     ) {
         scope.launch {
             val startingAuth = repository.session.value as? SessionState.Authenticated
-            val req = runCatching { resolvePlayableRequest(rawReq) }.getOrNull()
+            val req = runCatching { resolvePlayableRequest(rawReq) }.getOrElse { error ->
+                rawReq.blurayMainPlayback?.close()
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                null
+            }
             if (req == null) {
+                rawReq.blurayMainPlayback?.close()
                 snackbarHostState.showSnackbar("暂无法解析「${rawReq.title}」的可播放流")
                 return@launch
             }
@@ -985,8 +996,11 @@ fun MoviePilotRootShell(
             val currentAuth = repository.session.value as? SessionState.Authenticated
             if (req.isSessionBound && (currentAuth == null ||
                     currentAuth.serverUrl != startingAuth?.serverUrl || currentAuth.token != startingAuth.token)
-            ) return@launch
-            if (allowExternalPlayer && ExternalPlayerLauncher.shouldLaunchExternally(
+            ) {
+                req.blurayMainPlayback?.close()
+                return@launch
+            }
+            if (allowExternalPlayer && req.blurayMainPlayback == null && ExternalPlayerLauncher.shouldLaunchExternally(
                     req, PlaybackPreferencesStore(context).defaultExternalPlayer,
                 )
             ) {
@@ -1110,6 +1124,8 @@ fun MoviePilotRootShell(
                 throw e
             } catch (e: Throwable) {
                 snackbarHostState.showSnackbar("无法启动播放「${req.title}」：${e.message ?: "播放器初始化失败"}")
+            } finally {
+                if (activePlayerRequest?.blurayMainPlayback !== req.blurayMainPlayback) req.blurayMainPlayback?.close()
             }
         }
     }
@@ -1118,11 +1134,13 @@ fun MoviePilotRootShell(
 
     /** 先统一确认移动网络流量，再进入全局内外部播放分流。 */
     fun startPlayback(req: MediaPlaybackRequest) {
-        val isRemoteStream = req.url.startsWith("http://", ignoreCase = true) ||
+        val isLocalDisc = req.blurayMainPlayback != null && !req.isSessionBound
+        val isRemoteStream = !isLocalDisc && (req.url.startsWith("http://", ignoreCase = true) ||
             req.url.startsWith("https://", ignoreCase = true) ||
-            req.lazySpec != null
+            req.lazySpec != null)
         val prefs = PlaybackPreferencesStore(context)
         if (isRemoteStream && prefs.cellularWarn && !cellularConfirmedInSession && isMeteredCellularOnly(context)) {
+            pendingCellularRequest?.blurayMainPlayback?.close()
             pendingCellularRequest = req
             return
         }
@@ -1157,6 +1175,8 @@ fun MoviePilotRootShell(
 
     DisposableEffect(Unit) {
         onDispose {
+            latestPendingCellularReq?.blurayMainPlayback?.close()
+            latestActivePlayerReq?.blurayMainPlayback?.close()
             releaseBackgroundAudio(reportStopped = true)
             PlaybackServiceBridge.releaseAll()
         }
@@ -2057,7 +2077,7 @@ fun MoviePilotRootShell(
                                                                             val probeVfs = LocalBlurayResolver.createVfs(target)
                                                                                 ?: return@runCatching null
                                                                             try {
-                                                                                LocalBlurayResolver.isBdjDisc(target, probeVfs)
+                                                                                hasBdjFiles(probeVfs)
                                                                             } finally {
                                                                                 probeVfs.close()
                                                                             }
@@ -2582,12 +2602,16 @@ fun MoviePilotRootShell(
 
             // 8. 蜂窝移动数据网络播放确认对话框
             pendingCellularRequest?.let { pendingReq ->
+                val dismissPlayback: () -> Unit = {
+                    pendingReq.blurayMainPlayback?.close()
+                    pendingCellularRequest = null
+                }
                 AlertDialog(
-                    onDismissRequest = { pendingCellularRequest = null },
+                    onDismissRequest = dismissPlayback,
                     title = { Text("当前使用移动数据网络") },
                     text = { Text("即将播放「${pendingReq.title}」，在线音视频流可能消耗较多移动数据流量，是否继续？") },
                     dismissButton = {
-                        TextButton(onClick = { pendingCellularRequest = null }) {
+                        TextButton(onClick = dismissPlayback) {
                             Text("取消")
                         }
                     },

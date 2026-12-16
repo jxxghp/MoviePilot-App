@@ -456,6 +456,7 @@ mod napi_exports {
     use napi_derive_ohos::napi;
     use napi_ohos::bindgen_prelude::AsyncTask;
     use napi_ohos::{Env, Result, Task};
+    use std::os::fd::OwnedFd;
 
     /// 在 Node-API 后台线程执行设备共享命令，保持 ArkUI 可响应。
     pub struct DeviceSmbTask(String);
@@ -479,6 +480,46 @@ mod napi_exports {
     #[napi]
     pub fn device_smb_json(input_json: String) -> AsyncTask<DeviceSmbTask> {
         AsyncTask::new(DeviceSmbTask(input_json))
+    }
+
+    /// 在系统选择器授权的描述符上执行扫描或启动光盘播放。
+    pub struct BluRayTask {
+        file: Option<OwnedFd>,
+        is_directory: bool,
+        playlist: Option<u32>,
+    }
+
+    impl Task for BluRayTask {
+        type Output = String;
+        type JsValue = String;
+
+        /// 在后台持有独立描述符，前台界面销毁时也不会复用到其他文件。
+        fn compute(&mut self) -> Result<Self::Output> {
+            Ok(mp_device_smb::handle_bluray_json(
+                self.file.take(),
+                self.is_directory,
+                self.playlist,
+            ))
+        }
+
+        /// 返回可播放列表或本机播放租约。
+        fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+            Ok(output)
+        }
+    }
+
+    /// 复制当前授权描述符后将光盘操作交给 Node-API 后台线程。
+    #[napi]
+    pub fn local_blu_ray_json(
+        fd: i32,
+        is_directory: bool,
+        playlist: Option<u32>,
+    ) -> AsyncTask<BluRayTask> {
+        AsyncTask::new(BluRayTask {
+            file: mp_device_smb::duplicate_bluray_source(fd, is_directory),
+            is_directory,
+            playlist,
+        })
     }
 
     #[napi]

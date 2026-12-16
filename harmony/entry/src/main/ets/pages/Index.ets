@@ -61,7 +61,7 @@ import {
 } from '@moviepilot/media';
 import { HarmonySubscriptionsPage } from '@moviepilot/subscribe';
 import { HarmonyResourceSearchPage, HarmonyDownloadsPage } from '@moviepilot/download';
-import { HarmonyDeviceSmbSheet, HarmonyLibraryPage } from '@moviepilot/library';
+import { HarmonyBluRaySheet, HarmonyDeviceSmbSheet, HarmonyLibraryPage } from '@moviepilot/library';
 import { HarmonyDashboardPage, HarmonyDiagnosticsPage, HarmonyMoreHubPage } from '@moviepilot/dashboard';
 import { HarmonyWorkflowCanvasPage, HarmonySitesPage } from '@moviepilot/automation';
 import { HarmonyAgentChatPage } from '@moviepilot/agent';
@@ -167,6 +167,7 @@ struct Index {
   @State private selectedPerson: MpCastMember | null = null;
   @State private activePlayer: HarmonyPlaybackRequest | null = null;
   @State private showDeviceSmb: boolean = false;
+  @State private showBluRay: boolean = false;
   @State private miniMusic: HarmonyPlaybackRequest | null = null;
   private tabsController: TabsController = new TabsController();
   private lastUsageLookupMs: number = 0;
@@ -960,8 +961,9 @@ struct Index {
     }
   }
 
+  /** 仅远程播放按偏好弹出移动网络确认，本机媒体流直接起播。 */
   private playMedia(req: HarmonyPlaybackRequest): void {
-    const isRemoteHttp = !req.deviceSmbToken && (req.fdPath ?? '').trim().length === 0 && /^https?:\/\//i.test(req.url.trim());
+    const isRemoteHttp = !req.localStreamToken && (req.fdPath ?? '').trim().length === 0 && /^https?:\/\//i.test(req.url.trim());
     if (isRemoteHttp && PlaybackPreferencesStore.getCellularWarn() && this.isOnCellularNetwork()) {
       try {
         this.getUIContext().showAlertDialog({
@@ -1252,6 +1254,7 @@ struct Index {
     this.activePlayer = null;
   }
 
+  /** 先退出当前半模态或播放器，再处理应用导航。 */
   onBackPress(): boolean {
     if (HarmonyPluginScanManager.shared().consumeBack()) { return true; }
     if (this.activePlayer) {
@@ -1264,6 +1267,10 @@ struct Index {
     }
     if (this.showDeviceSmb) {
       this.showDeviceSmb = false;
+      return true;
+    }
+    if (this.showBluRay) {
+      this.showBluRay = false;
       return true;
     }
     if (this.authStage === 'main' && HarmonyPluginCapsuleManager.shared().handleSystemBackPress()) {
@@ -1585,6 +1592,7 @@ struct Index {
           },
           onBack: () => this.popRoute(),
           onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
+          onOpenBluRay: () => { this.showBluRay = true; },
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })
       } else if (this.currentRoute() === 'workflows') {
@@ -1934,6 +1942,14 @@ struct Index {
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
+      Row().width(0).height(0).bindSheet($$this.showBluRay, this.bluRaySheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
       HarmonyPluginScannerOverlay()
     }
     .width('100%')
@@ -1949,6 +1965,15 @@ struct Index {
   private deviceSmbSheetBuilder() {
     HarmonyDeviceSmbSheet({
       onCancel: () => { this.showDeviceSmb = false; },
+      onPlay: (req: HarmonyPlaybackRequest) => { this.playMedia(req); }
+    })
+  }
+
+  /** 从文件管理弹出原生光盘列表，播放交给现有播放器。 */
+  @Builder
+  private bluRaySheetBuilder() {
+    HarmonyBluRaySheet({
+      onCancel: () => { this.showBluRay = false; },
       onPlay: (req: HarmonyPlaybackRequest) => { this.playMedia(req); }
     })
   }

@@ -2349,6 +2349,92 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
   }
 
+  /// 从系统 Files 读取有效原盘并跳转到光盘章节，再验证无效镜像反馈。
+  func testNativeBluRayDiscFromFiles() async throws {
+    guard ProcessInfo.processInfo.environment["MOVIEPILOT_BLURAY_FIXTURE"] == "1" else {
+      throw XCTSkip("需要安装 Disc Fixture 的专用模拟器。")
+    }
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+
+    openOverflowItem("native-workspace-files", viaTab: "发现", app: app)
+    tap(app.buttons["native-files-storage-menu"], app: app)
+    tap(app.buttons["蓝光光盘"].firstMatch, app: app)
+    let pickerButton = app.buttons["native-bluray-select-iso"]
+    XCTAssertTrue(pickerButton.waitForExistence(timeout: 10))
+
+    pickBluRayTestFile("Native-Disc.iso", pickerButton: pickerButton, app: app)
+    let playlist = app.buttons["native-bluray-playlist-0"]
+    XCTAssertTrue(playlist.waitForExistence(timeout: 10), app.debugDescription)
+    capture("disc-playlists")
+    tap(playlist, app: app)
+    let close = app.buttons["video-playback-close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 12))
+    let pause = app.buttons["暂停"].firstMatch
+    XCTAssertTrue(pause.waitForExistence(timeout: 8))
+    pause.tap()
+    XCTAssertTrue(app.buttons["播放"].firstMatch.waitForExistence(timeout: 5))
+    let duration = app.descendants(matching: .any)["playback-duration"].firstMatch
+    XCTAssertTrue(duration.waitForExistence(timeout: 6), app.debugDescription)
+    XCTAssertEqual(duration.label, "00:12")
+    let chapter = app.buttons["playback-chapter-8000"]
+    let chapterReady = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "exists == true AND enabled == true AND hittable == true"),
+      object: chapter)
+    let chapterAvailability = await XCTWaiter.fulfillment(of: [chapterReady], timeout: 8)
+    XCTAssertEqual(chapterAvailability, .completed, app.debugDescription)
+    chapter.tap()
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    let chapterTime = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label IN %@", ["00:07", "00:08", "00:09"]), object: elapsed)
+    let chapterResult = await XCTWaiter.fulfillment(of: [chapterTime], timeout: 5)
+    XCTAssertEqual(chapterResult, .completed, app.debugDescription)
+    capture("disc-chapter-8s")
+    close.tap()
+
+    XCTAssertTrue(pickerButton.waitForExistence(timeout: 10))
+    pickBluRayTestFile("Native-Broken-Disc.iso", pickerButton: pickerButton, app: app)
+    XCTAssertTrue(
+      app.staticTexts["无法读取蓝光光盘，请检查文件或文件夹。"].waitForExistence(timeout: 10))
+    XCTAssertFalse(playlist.exists)
+  }
+
+  /// 通过 Files 打开夹具 App 分享的原始 ISO 文件。
+  private func pickBluRayTestFile(
+    _ name: String, pickerButton: XCUIElement, app: XCUIApplication
+  ) {
+    pickerButton.tap()
+    let file = app.cells.matching(
+      NSPredicate(format: "identifier == %@ OR identifier BEGINSWITH %@", name, name + ",")
+    ).firstMatch
+    if !file.waitForExistence(timeout: 2) {
+      let fixture = app.cells.matching(
+        NSPredicate(format: "label BEGINSWITH 'Disc Fixture'")
+      ).firstMatch
+      if !fixture.exists {
+        let local = app.cells.matching(
+          NSPredicate(format: "identifier BEGINSWITH 'DOC.sidebar.item.' AND label CONTAINS 'iPhone'")
+        ).firstMatch
+        if !local.exists && !fixture.exists {
+          let browse = app.buttons.matching(
+            NSPredicate(format: "label IN %@", ["浏览", "Browse"])
+          ).firstMatch
+          if browse.waitForExistence(timeout: 3) && !fixture.exists { browse.tap() }
+        }
+        if !fixture.exists {
+          XCTAssertTrue(local.waitForExistence(timeout: 8), app.debugDescription)
+          local.tap()
+        }
+      }
+      XCTAssertTrue(fixture.waitForExistence(timeout: 8), app.debugDescription)
+      fixture.tap()
+    }
+    XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
+    XCTAssertTrue(file.isEnabled, file.debugDescription)
+    file.tap()
+  }
+
   /// 验证原有文件和工作流操作在不带实例 ID 的旧响应下继续可用。
   func testNativeFileManagerAndWorkflowFlows() async throws {
     let app = try await signInToNativeBusiness()

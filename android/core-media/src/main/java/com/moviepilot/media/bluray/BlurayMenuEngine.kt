@@ -429,33 +429,14 @@ class BlurayMenuEngine(
     /**
      * 判断是否为 BD-J 菜单盘：
      * 先看 libbluray 的 disc info（bdj_detected / BD-J 标题 / First Play / Top Menu），
-     * 再用目录结构兜底（BDMV/BDJO 或 BDMV/JAR 存在）。命中任一即视为 BD-J。
+     * 再用盘内实际 BDJO 或 JAR 文件兜底。
      */
     suspend fun isBdjDisc(): Boolean = withContext(Dispatchers.IO) {
         val mask = runCatching { BlurayNative.discBdjMask(handle) }.getOrDefault(0)
         if ((mask and 0x0F) != 0) return@withContext true
-        val bdmv = runCatching { listDirNames("BDMV") }.getOrDefault(emptyList())
-        val structured = bdmv.any {
-            it.equals("BDJO", ignoreCase = true) || it.equals("JAR", ignoreCase = true)
-        }
+        val structured = runCatching { hasBdjFiles(vfs) }.getOrDefault(false)
         android.util.Log.i("BlurayMenu", "bdj detect mask=$mask structured=$structured")
         structured
-    }
-
-    /** 枚举目录项名称；失败返回空列表。 */
-    private fun listDirNames(path: String): List<String> {
-        val token = vfs.openDir(path)
-        if (token == 0L) return emptyList()
-        return try {
-            buildList {
-                while (true) {
-                    val name = vfs.readDir(token) ?: break
-                    add(name)
-                }
-            }
-        } finally {
-            vfs.closeDir(token)
-        }
     }
 
     /** 等待菜单背景片段解析完成；超时或没有菜单时返回 null。 */

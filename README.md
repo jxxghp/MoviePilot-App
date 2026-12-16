@@ -98,7 +98,7 @@ BUILD_UNIVERSAL=1 bash tools/android/build-android.sh artifacts
 
 ### 4. HarmonyOS NEXT（ArkTS / ArkUI + ohos-rs NAPI）
 
-需安装 **DevEco Studio** 或 **HarmonyOS Command Line Tools**（含 `hvigorw` / `ohpm` / OpenHarmony Native NDK）：
+需安装 **DevEco Studio** 或 **HarmonyOS Command Line Tools**（含 `hvigorw` / `ohpm` / OpenHarmony Native NDK），以及 Meson 和 Ninja。打包时按固定版本与校验值构建光盘解码依赖。
 
 ```zsh
 # 一键编译 Rust NAPI .so、打包 Release HAP 并校验字节码与共享资产

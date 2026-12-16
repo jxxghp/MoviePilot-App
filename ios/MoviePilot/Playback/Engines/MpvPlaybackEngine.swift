@@ -419,7 +419,17 @@ private final class MpvSession: @unchecked Sendable {
       // 远端流统一经本机环回代理由 `URLSession` 出网：`libmpv` 自带的 GnuTLS 在 iOS 上读不到系统根证书，
       // 直连 HTTPS 必然校验失败；同时避免把实例凭据交给 `libmpv` 后在跨源 302 中外泄。
       let targetString: String
-      if source.url.isFileURL {
+      if let playlist = source.bluRayPlaylistID {
+        guard source.url.isFileURL,
+          mpv_set_option_string(mpv, "bluray-device", source.url.path) >= 0
+        else {
+          mpv_terminate_destroy(mpv)
+          self.activeFlag.withLock { $0 = false }
+          self.onEvent(.failed(.unsupportedFormat))
+          return
+        }
+        targetString = "bd://mpls/\(playlist)"
+      } else if source.url.isFileURL {
         targetString = source.url.path
       } else {
         var mergedHeaders = source.headers
@@ -1060,6 +1070,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
   private var videoDimensions: (width: Int, height: Int) = (1920, 1080)
   private var currentPosSec: Double = 0
   private var durationSec: Double = 0
+  private var bluRayDurationMs: Int?
   private var currentRate: Float = 1.0
   private var cachedAudioTracks: [EngineTrack] = []
   private var cachedSubtitleTracks: [EngineTrack] = []
@@ -1097,8 +1108,11 @@ final class MpvPlaybackEngine: PlaybackEngine {
 
   var isPlaying: Bool { !isPausedState && activeSession?.isActive == true }
   var isSeekable: Bool { isSeekableState }
-  var currentTimeMs: Int { max(0, Int((currentPosSec * 1000).rounded())) }
-  var durationMs: Int { max(0, Int((durationSec * 1000).rounded())) }
+  var currentTimeMs: Int {
+    let position = max(0, Int((currentPosSec * 1000).rounded()))
+    return min(position, bluRayDurationMs ?? position)
+  }
+  var durationMs: Int { bluRayDurationMs ?? max(0, Int((durationSec * 1000).rounded())) }
 
   var rate: Float {
     get { currentRate }
@@ -1162,6 +1176,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
     session.setSoftwarePipMode(active, appInBackground: inBg)
   }
 
+  /// 加载来源并固定光盘时间轴，传输流的探测时长可能受盘内时间戳影响。
   func load(source: EngineMediaSource, options: EngineLoadOptions) throws {
     guard
       source.url.isFileURL
@@ -1181,6 +1196,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
     videoDimensions = (1920, 1080)
     currentPosSec = Double(max(0, options.startPositionMs)) / 1000.0
     durationSec = 0
+    bluRayDurationMs = source.bluRayDurationMs
     cachedAudioTracks = []
     cachedSubtitleTracks = []
 
