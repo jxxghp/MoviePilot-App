@@ -2364,7 +2364,7 @@ final class NativeV2EntryTests: XCTestCase {
     let pickerButton = app.buttons["native-bluray-select-iso"]
     XCTAssertTrue(pickerButton.waitForExistence(timeout: 10))
 
-    pickBluRayTestFile("Native-Disc.iso", pickerButton: pickerButton, app: app)
+    pickTestFile("Native-Disc.iso", pickerButton: pickerButton, app: app)
     let playlist = app.buttons["native-bluray-playlist-0"]
     XCTAssertTrue(playlist.waitForExistence(timeout: 10), app.debugDescription)
     capture("disc-playlists")
@@ -2394,14 +2394,14 @@ final class NativeV2EntryTests: XCTestCase {
     close.tap()
 
     XCTAssertTrue(pickerButton.waitForExistence(timeout: 10))
-    pickBluRayTestFile("Native-Broken-Disc.iso", pickerButton: pickerButton, app: app)
+    pickTestFile("Native-Broken-Disc.iso", pickerButton: pickerButton, app: app)
     XCTAssertTrue(
       app.staticTexts["无法读取蓝光光盘，请检查文件或文件夹。"].waitForExistence(timeout: 10))
     XCTAssertFalse(playlist.exists)
   }
 
-  /// 通过 Files 打开夹具 App 分享的原始 ISO 文件。
-  private func pickBluRayTestFile(
+  /// 通过系统文件选择器打开夹具 App 公开的原始文件。
+  private func pickTestFile(
     _ name: String, pickerButton: XCUIElement, app: XCUIApplication
   ) {
     pickerButton.tap()
@@ -2414,7 +2414,8 @@ final class NativeV2EntryTests: XCTestCase {
       ).firstMatch
       if !fixture.exists {
         let local = app.cells.matching(
-          NSPredicate(format: "identifier BEGINSWITH 'DOC.sidebar.item.' AND label CONTAINS 'iPhone'")
+          NSPredicate(
+            format: "identifier BEGINSWITH 'DOC.sidebar.item.' AND label CONTAINS 'iPhone'")
         ).firstMatch
         if !local.exists && !fixture.exists {
           let browse = app.buttons.matching(
@@ -6412,6 +6413,161 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(cancel.waitForExistence(timeout: 10))
     cancel.tap()
     XCTAssertTrue(picker.waitForExistence(timeout: 10))
+  }
+
+  /// 经系统「文件」导入两种字体，验证排序能更换下一次播放使用的默认字体。
+  func testNativeSubtitleFontsImportAndReorderForPlayback() async throws {
+    guard #available(iOS 16.4, *),
+      let value = ProcessInfo.processInfo.environment["MOVIEPILOT_SUBTITLE_FIXTURE_PORT"],
+      let port = UInt16(value), port > 1024
+    else {
+      throw XCTSkip("仅在提供字体与字幕视频夹具的专用模拟器上运行。")
+    }
+    let launchPreferences = [
+      "-nativeV2.showFloatingAssistant", "NO",
+      "-nativeV2.playback.videoEngine", "enhanced",
+      "-nativeV2.playback.ignoreAssStyle", "YES",
+    ]
+    var app = try await signInToNativeBusiness(extra: launchPreferences)
+    defer { app.terminate() }
+    openSubtitleFontSheet(app: app)
+    let picker = app.buttons["native-subtitle-fonts-import"]
+    let initialFont = app.staticTexts["native-subtitle-fonts-default"]
+    XCTAssertTrue(picker.waitForExistence(timeout: 10))
+    XCTAssertEqual(initialFont.label, "内置字体")
+    pickTestFile("Native-Font-Georgia.ttf", pickerButton: picker, app: app)
+    await fulfillment(
+      of: [
+        expectation(
+          for: NSPredicate(format: "label == %@", "Georgia"),
+          evaluatedWith: initialFont)
+      ], timeout: 12)
+    pickTestFile("Native-Font-Courier.ttf", pickerButton: picker, app: app)
+    XCTAssertTrue(app.buttons["native-subtitle-font-options-1"].waitForExistence(timeout: 12))
+    XCTAssertEqual(initialFont.label, "Georgia")
+    app.navigationBars["字幕字体"].buttons["完成"].tap()
+    try await captureSubtitleFixturePlayback(port: port, name: "subtitle-georgia", app: app)
+
+    // 用正常登录重新打开弹窗，同时复核冷启动后的本机字体清单。
+    app.terminate()
+    app = try await signInToNativeBusiness(extra: launchPreferences)
+    openSubtitleFontSheet(app: app)
+    let second = app.buttons["native-subtitle-font-options-1"]
+    reveal(second, app: app)
+    tap(second, app: app)
+    let move = app.buttons["上移"].firstMatch
+    XCTAssertTrue(move.waitForExistence(timeout: 8))
+    move.tap()
+    await fulfillment(
+      of: [
+        expectation(
+          for: NSPredicate(format: "label == %@", "Courier New"),
+          evaluatedWith: app.staticTexts["native-subtitle-fonts-default"])
+      ], timeout: 12)
+    capture("subtitle-fonts-reordered")
+    app.navigationBars["字幕字体"].buttons["完成"].tap()
+    try await captureSubtitleFixturePlayback(port: port, name: "subtitle-courier", app: app)
+  }
+
+  /// 从设置中心经播放偏好打开字幕字体弹窗。
+  private func openSubtitleFontSheet(app: XCUIApplication) {
+    openSettingsHub(app: app)
+    let playback = app.buttons["native-settings-playback"]
+    reveal(playback, app: app)
+    tap(playback, app: app)
+    let entry = app.buttons["native-playback-subtitle-fonts"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+    XCTAssertTrue(app.navigationBars["字幕字体"].waitForExistence(timeout: 10))
+  }
+
+  /// 打开套有内嵌中文字幕的回环视频，等待解码器开始呈现字幕后记录画面。
+  @available(iOS 16.4, *)
+  private func captureSubtitleFixturePlayback(port: UInt16, name: String, app: XCUIApplication)
+    async throws
+  {
+    var link = URLComponents()
+    link.scheme = "moviepilot"
+    link.host = "play"
+    let mediaURL = "http://127.0.0.1:\(port)/subtitle-demo.mkv?sample=\(UUID().uuidString)"
+    link.queryItems = [
+      URLQueryItem(name: "url", value: mediaURL),
+      URLQueryItem(name: "title", value: name),
+    ]
+    app.open(try XCTUnwrap(link.url))
+    let close = app.buttons["video-playback-close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 15))
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    let advances = XCTNSPredicateExpectation(
+      predicate: NSPredicate(
+        format: "label MATCHES %@", "00:(0[2-9]|1[0-9]|2[0-5])"), object: elapsed)
+    let result = await XCTWaiter.fulfillment(of: [advances], timeout: 45)
+    XCTAssertEqual(result, .completed, app.debugDescription)
+    let backdrop = app.windows.firstMatch.coordinate(
+      withNormalizedOffset: CGVector(dx: 0.46, dy: 0.35))
+    let subtitles = app.buttons["video-playback-subtitles"].firstMatch
+    if !subtitles.isHittable { backdrop.tap() }
+    XCTAssertTrue(subtitles.isHittable)
+    subtitles.tap()
+    let track = app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "内嵌", "Fixture")
+    ).firstMatch
+    XCTAssertTrue(track.waitForExistence(timeout: 8), app.debugDescription)
+    track.tap()
+    // 隐藏控制栏后轮询黑底夹具的第二行字幕像素，避免截图早于绘制或选轨后首条字幕。
+    if close.isHittable { backdrop.tap() }
+    try await captureVisibleSubtitle(name)
+    if !close.isHittable { backdrop.tap() }
+    XCTAssertTrue(close.isHittable)
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 10))
+  }
+
+  /// 夹具在黑底底部中央呈现中英文两行字幕。只采样控制栏下方的第二行。
+  private func captureVisibleSubtitle(_ name: String) async throws {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while ContinuousClock.now < deadline {
+      let screenshot = XCUIScreen.main.screenshot()
+      if hasBrightSubtitlePixels(screenshot.image) {
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return
+      }
+      try await Task.sleep(for: .milliseconds(250))
+    }
+    XCTFail("选轨后未在黑底视频的预期位置看到中文字幕")
+  }
+
+  /// 将方向已知的播放器画面采样为固定大小，视频和系统状态栏保持在取样范围外。
+  private func hasBrightSubtitlePixels(_ image: UIImage) -> Bool {
+    let width = 128
+    let height = 10
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = true
+    let region = UIGraphicsImageRenderer(
+      size: CGSize(width: width, height: height), format: format
+    ).image { _ in
+      image.draw(in: CGRect(x: -176, y: -201, width: 480, height: 220))
+    }
+    guard let frame = region.cgImage else { return false }
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    return pixels.withUnsafeMutableBytes { bytes in
+      guard
+        let context = CGContext(
+          data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return false }
+      context.draw(frame, in: CGRect(x: 0, y: 0, width: width, height: height))
+      let rgb = bytes.bindMemory(to: UInt8.self)
+      let bright = stride(from: 0, to: rgb.count, by: 4).filter { position in
+        min(rgb[position], rgb[position + 1], rgb[position + 2]) >= 72
+      }
+      return bright.count >= 18
+    }
   }
 
   /// 用隔离 Samba 夹具验证登录前管理来源、持久化、目录、起播及原生进度拖动。
