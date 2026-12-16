@@ -1379,6 +1379,7 @@
           "url": "https://example.invalid/audio.m4a",
           "rate": 1.25,
           "volume": 0.7,
+        "durationMs": 120000,
           "spectrum": {
             "enabled": true,
             "bands": 64,

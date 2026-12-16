@@ -45,6 +45,7 @@
 		442AFE68163D4BB6E29882A8 /* PluginHTMLFilePanelDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC2314A232BDC0B2A04F11FC /* PluginHTMLFilePanelDriver.swift */; };
 		49B4D0B75FD74C15C723375D /* MediaPictureInPictureController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33F2AC19EE7708468CFADFF /* MediaPictureInPictureController.swift */; };
 		49E389A8F3CA2E221DC15FD7 /* MpvPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800433E6B69542DBF4C24A8B /* MpvPlaybackEngine.swift */; };
+		E3F98AD062F2F311E8A32973 /* PluginNativeAudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8851FC8A17E87EE98359D17C /* PluginNativeAudioTests.swift */; };
 		4F8D760B6F31DBA621B2B6B8 /* PluginNativeScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE10406EB10E17D28F0D90EF /* PluginNativeScanTests.swift */; };
 		528DDA8EB6B423A11DB733E6 /* TokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E0A361DAFEEE9F51B4F91B7 /* TokenStore.swift */; };
 		54E9EBAF180B0BCF04DE4FC6 /* MPVKit-GPL in Frameworks */ = {isa = PBXBuildFile; productRef = 1E7CB3F32BC8E527322728D1 /* MPVKit-GPL */; };
@@ -268,6 +269,7 @@
 		A8D947D97A101D7977471583 /* NativeMediaServerDetailPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMediaServerDetailPage.swift; sourceTree = "<group>"; };
 		ABDB7D26B25547D2A4BA97CD /* NativeAgentPetManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAgentPetManager.swift; sourceTree = "<group>"; };
 		AC48C1614B5128296F31DB7D /* CinematicSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CinematicSurfaces.swift; sourceTree = "<group>"; };
+		8851FC8A17E87EE98359D17C /* PluginNativeAudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginNativeAudioTests.swift; sourceTree = "<group>"; };
 		AE10406EB10E17D28F0D90EF /* PluginNativeScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginNativeScanTests.swift; sourceTree = "<group>"; };
 		B27822CB5BB7D354B979B834 /* NativePluginFormView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePluginFormView.swift; sourceTree = "<group>"; };
 		B3191247C287F641E8A353FB /* DanmakuRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DanmakuRepository.swift; sourceTree = "<group>"; };
@@ -412,6 +414,7 @@
 				59EEA778B3CEE77F5BDFAA86 /* PluginHTMLFileDriverTests.swift */,
 				C8168717B1CF86A7F2FD9A8D /* PluginHTMLFileInputTests.swift */,
 				F8EAD14F9FBBA01B880D3FA9 /* PluginHTMLFilePoolTests.swift */,
+				8851FC8A17E87EE98359D17C /* PluginNativeAudioTests.swift */,
 				AE10406EB10E17D28F0D90EF /* PluginNativeScanTests.swift */,
 				C07BCE032048FE2B909D2269 /* PluginScanPresentationTests.swift */,
 				CD0E4354119A3692F79EC88C /* TwoClips.iso.gz */,
@@ -856,6 +859,7 @@
 				10845852F67DCD9259297996 /* PluginHTMLFileDriverTests.swift in Sources */,
 				A6FE29172F41067506D0E6B3 /* PluginHTMLFileInputTests.swift in Sources */,
 				57A5FBE3A7A0B3E8EBC4F55E /* PluginHTMLFilePoolTests.swift in Sources */,
+				E3F98AD062F2F311E8A32973 /* PluginNativeAudioTests.swift in Sources */,
 				4F8D760B6F31DBA621B2B6B8 /* PluginNativeScanTests.swift in Sources */,
 				E6DD4E6737E14609357A2EF0 /* PluginScanPresentationTests.swift in Sources */,
 			);
