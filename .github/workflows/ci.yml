@@ -2,7 +2,8 @@ name: Multiplatform CI
 
 on:
   push:
-    branches: ['**']
+    # Codex 临时分支由下方的 PR 事件检查合并结果。
+    branches-ignore: ['codex/**']
   pull_request:
   workflow_dispatch:
     inputs:
