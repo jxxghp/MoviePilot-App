@@ -58,19 +58,34 @@ jobs:
           cargo test --workspace
 
   ios:
-    runs-on: macos-26
+    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            project: MoviePilot.xcodeproj
+            lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          - variant: legacy
+            project: MoviePilotLegacy.xcodeproj
+            lockfile: ios/Package.legacy.resolved
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
         run: xcodebuild -version
+      - name: Generate compatibility project
+        if: matrix.variant == 'legacy'
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          bash tools/ios/generate-legacy-project.sh
       - name: Cache Xcode SwiftPM dependencies
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/SourcePackages
-          key: spm-packages-${{ runner.os }}-${{ hashFiles('ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          key: spm-packages-${{ runner.os }}-${{ matrix.variant }}-${{ hashFiles(matrix.lockfile) }}
           restore-keys: |
-            spm-packages-${{ runner.os }}-
+            spm-packages-${{ runner.os }}-${{ matrix.variant }}-
       - name: Cache SwiftPM core build
         uses: actions/cache@v6
         with:
@@ -79,14 +94,15 @@ jobs:
           restore-keys: |
             swiftpm-core-${{ runner.os }}-
       - name: Swift core tests
+        if: matrix.variant == 'standard'
         run: zsh tools/ios/test-core.sh
       - name: Swift formatting check
         run: xcrun swift-format lint --strict ios/NativeDesignSystem/GeneratedTokens.swift
       - name: Build iOS simulator app & WidgetKit extension
         run: |
           # 默认编译原生能力测试；可选 UI smoke 复用同一份 Products。
-          xcodebuild build-for-testing -enableCodeCoverage NO \
-            -project ios/MoviePilot.xcodeproj \
+          xcodebuild build-for-testing -enableCodeCoverage NO -onlyUsePackageVersionsFromResolvedFile \
+            -project ios/${{ matrix.project }} \
             -scheme MoviePilot \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "${{ runner.temp }}/DerivedData" \
@@ -107,7 +123,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
         with:
-          name: ios-native-capability-results
+          name: ios-native-capability-results-${{ matrix.variant }}
           path: |
             ${{ runner.temp }}/native-capability-results
             ${{ runner.temp }}/native-capability-build.xcresult
@@ -122,7 +138,7 @@ jobs:
         if: ${{ failure() && inputs.run_ios_ui_tests == true }}
         uses: actions/upload-artifact@v7
         with:
-          name: ios-api-smoke-results
+          name: ios-api-smoke-results-${{ matrix.variant }}
           path: ${{ runner.temp }}/api-smoke-results
 
   android:

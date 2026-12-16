@@ -17,7 +17,7 @@ struct NativeMiniMusicState {
   let hasNext: Bool
 }
 
-/// 原生媒体播放调度器：脱离 WebCoordinator 直接拉起 `MediaPlaybackViewController`（VLCKit/AVKit/PiP），支持媒体服务器流、音乐队列、存储文件、系统打开的本地音视频文件与外部直链播放，以及可最小化悬浮音乐迷你条。
+/// 原生媒体播放调度器负责媒体服务器流、音乐队列、存储文件、外部直链和画中画。
 @MainActor
 final class NativeMediaPlaybackLauncher: ObservableObject {
   static let shared = NativeMediaPlaybackLauncher()

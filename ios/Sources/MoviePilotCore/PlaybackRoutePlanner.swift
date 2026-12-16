@@ -228,32 +228,6 @@ public enum PlaybackRoutePlanner {
     )
   }
 
-  /// 为不支持自定义 `X-Emby-Token` / `X-Plex-Token` 请求头的 libVLC 构造仅驻留内存的直连媒体流 URL。
-  public static func buildVlcDirectURL(url: URL, headers: [String: String]) -> URL {
-    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-      return url
-    }
-    var lowerMap: [String: String] = [:]
-    for (key, value) in headers where !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      lowerMap[key.lowercased()] = value
-    }
-    var items = components.queryItems ?? []
-    let existingLower = Set(items.map { $0.name.lowercased() })
-
-    if let embyToken = lowerMap["x-emby-token"] ?? lowerMap["x-mediabrowser-token"] {
-      if !existingLower.contains("api_key") && !existingLower.contains("x-emby-token") {
-        items.append(URLQueryItem(name: "api_key", value: embyToken))
-      }
-    } else if let plexToken = lowerMap["x-plex-token"] {
-      if !existingLower.contains("x-plex-token") {
-        items.append(URLQueryItem(name: "X-Plex-Token", value: plexToken))
-      }
-    }
-
-    components.queryItems = items.isEmpty ? nil : items
-    return components.url ?? url
-  }
-
   /// 为直连预检与跨源 302 播放计算一致的 `User-Agent`，避免网关签链 UA 与播放器取流 UA 不匹配导致 CDN 403。
   public static func resolvePreflightUserAgent(
     headers: [String: String],

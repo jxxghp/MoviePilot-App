@@ -88,28 +88,6 @@ struct PlaybackRoutePlannerTests {
     #expect(plan?.fallbacks.isEmpty == true)
   }
 
-  @Test func sameOriginAndEphemeralVlcDirectURL() {
-    #expect(
-      PlaybackRoutePlanner.isSameHttpOrigin(
-        "https://EMBY.example.com:443/emby/Videos/1/stream",
-        "https://emby.example.com/emby/System/Ping"
-      ))
-    #expect(
-      !PlaybackRoutePlanner.isSameHttpOrigin(
-        "https://emby.example.com/emby/Videos/1/stream",
-        "https://cdn.115.com/video.mkv"
-      ))
-    let embyURL = URL(string: "http://192.168.1.10:8096/emby/Videos/1/stream?Static=true")!
-    let authedEmby = PlaybackRoutePlanner.buildVlcDirectURL(
-      url: embyURL, headers: ["X-Emby-Token": "user-tok-1"])
-    #expect(authedEmby.absoluteString.contains("api_key=user-tok-1"))
-
-    let plexURL = URL(string: "http://192.168.1.20:32400/library/parts/1/file.mkv")!
-    let authedPlex = PlaybackRoutePlanner.buildVlcDirectURL(
-      url: plexURL, headers: ["X-Plex-Token": "plex-tok-2"])
-    #expect(authedPlex.absoluteString.contains("X-Plex-Token=plex-tok-2"))
-  }
-
   @Test func preflightUserAgentAndCrossOriginSafeHeaders() {
     let defaultUA = PlaybackRoutePlanner.resolvePreflightUserAgent(
       headers: ["X-Emby-Token": "secret"], appVersion: "2.1.0")

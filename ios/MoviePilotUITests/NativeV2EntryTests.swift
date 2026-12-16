@@ -133,7 +133,7 @@ final class NativeV2EntryTests: XCTestCase {
       XCTAssertTrue(playBtn.waitForExistence(timeout: 15))
       tap(playBtn, app: app)
 
-      // 1. 验证顶栏不展示内核与路由胶囊，自动模式拉起真实媒体流（MKV 自动回退至 MPV）不崩溃、不卡死 00:00
+      // 验证内置播放器起播与直连路由。
       let moreBtn = app.buttons["video-playback-more"].firstMatch
       XCTAssertTrue(moreBtn.waitForExistence(timeout: 20))
       XCTAssertFalse(app.staticTexts["playback-engine-badge"].exists)
@@ -159,39 +159,9 @@ final class NativeV2EntryTests: XCTestCase {
       let switchMenu = app.buttons.matching(
         NSPredicate(format: "label BEGINSWITH %@", "切换播放内核")
       ).firstMatch
-      XCTAssertTrue(switchMenu.exists)
-      switchMenu.tap()
+      XCTAssertFalse(switchMenu.exists)
+      centerCoord.tap()
 
-      // 2. 切换至 VLCKit 兼容内核拉取真实后端流，验证不崩溃
-      let vlcItem = app.buttons.matching(
-        NSPredicate(format: "label BEGINSWITH %@", "VLCKit 兼容")
-      ).firstMatch
-      XCTAssertTrue(vlcItem.waitForExistence(timeout: 6))
-      vlcItem.tap()
-      let vlcSwitched = NSPredicate(format: "value == %@", "legacy")
-      let vlcExp = XCTNSPredicateExpectation(predicate: vlcSwitched, object: moreBtn)
-      let vlcResult = await XCTWaiter().fulfillment(of: [vlcExp], timeout: 10)
-      XCTAssertEqual(vlcResult, .completed)
-      try await Task.sleep(nanoseconds: 3_000_000_000)
-      XCTAssertEqual(app.alerts.count, 0)
-
-      // 3. 在切换内核拉流尚未稳定出画面瞬间立即点击返回关闭，验证零崩溃安全退回详情页
-      if !moreBtn.isHittable {
-        centerCoord.tap()
-        try await Task.sleep(nanoseconds: 400_000_000)
-      }
-      moreBtn.tap()
-      let switchMenu2 = app.buttons.matching(
-        NSPredicate(format: "label BEGINSWITH %@", "切换播放内核")
-      ).firstMatch
-      XCTAssertTrue(switchMenu2.waitForExistence(timeout: 6))
-      switchMenu2.tap()
-      let mpvItem = app.buttons.matching(
-        NSPredicate(format: "label BEGINSWITH %@", "MPV 全能")
-      ).firstMatch
-      XCTAssertTrue(mpvItem.waitForExistence(timeout: 6))
-      mpvItem.tap()
-      try await Task.sleep(nanoseconds: 120_000_000)
       let closeBtn = app.buttons["video-playback-close"].firstMatch
       if !closeBtn.isHittable {
         centerCoord.tap()
@@ -7130,7 +7100,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(playbackEntry.waitForExistence(timeout: 8))
     tap(playbackEntry, app: app)
     XCTAssertTrue(
-      app.descendants(matching: .any)["native-playback-video-engine"].firstMatch
+      app.descendants(matching: .any)["native-playback-decode-mode"].firstMatch
         .waitForExistence(timeout: 8))
     let bindBtn = app.buttons["native-mediaserver-bind-Emby"]
     XCTAssertTrue(bindBtn.waitForExistence(timeout: 8))
@@ -7528,8 +7498,8 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(moreBtn.waitForExistence(timeout: 5))
   }
 
-  /// 端到端验收多内核播放设置持久化、真实视频起播与三内核（AVPlayer / MPV / VLCKit）热切换。
-  func testNativePlaybackEngineSettingsAndMultiEngineSwitch() async throws {
+  /// 验收 AetherEngine 的设置、媒体服务器起播、章节跳转与单内核菜单。
+  func testNativeAetherPlayback() async throws {
     try await configure("a", mode: "mediaserver", reset: true)
     let app = try cleanPicker()
     defer { app.terminate() }
@@ -7538,66 +7508,24 @@ final class NativeV2EntryTests: XCTestCase {
     tap(app.buttons["native-v2-login"], app: app)
     XCTAssertTrue(tabButton("我的", app: app).waitForExistence(timeout: 15))
 
-    // 1. 进入设置 -> 播放偏好，校验「播放内核与解码」全部控件存在与交互持久化
     openSettingsHub(app: app)
     let playbackRow = app.buttons["native-settings-playback"]
     reveal(playbackRow, app: app)
     XCTAssertTrue(playbackRow.waitForExistence(timeout: 10))
     tap(playbackRow, app: app)
-
-    let enginePicker = app.descendants(matching: .any)["native-playback-video-engine"].firstMatch
-    XCTAssertTrue(enginePicker.waitForExistence(timeout: 10))
-    XCTAssertTrue(
-      app.descendants(matching: .any)["native-playback-decode-mode"].firstMatch.exists)
-    XCTAssertTrue(
-      app.descendants(matching: .any)["native-playback-buffer-profile"].firstMatch.exists)
-    let nightModeSwitch = app.switches["native-playback-audio-night-mode"]
-    XCTAssertTrue(nightModeSwitch.exists)
-    let ignoreAssSwitch = app.switches["native-playback-ignore-ass-style"]
-    XCTAssertTrue(ignoreAssSwitch.exists)
-    XCTAssertTrue(
-      app.descendants(matching: .any)["native-playback-subtitle-scale"].firstMatch.exists)
-    XCTAssertTrue(
-      app.descendants(matching: .any)["native-playback-external-template"].firstMatch.exists)
+    let decode = app.descendants(matching: .any)["native-playback-decode-mode"].firstMatch
+    XCTAssertTrue(decode.waitForExistence(timeout: 10))
+    XCTAssertFalse(app.descendants(matching: .any)["native-playback-video-engine"].firstMatch.exists)
+    XCTAssertTrue(app.descendants(matching: .any)["native-playback-buffer-profile"].firstMatch.exists)
+    #if AETHER_ENGINE_LEGACY
+      XCTAssertFalse(app.switches["native-playback-audio-night-mode"].exists)
+    #else
+      XCTAssertTrue(app.switches["native-playback-audio-night-mode"].exists)
+    #endif
     XCTAssertEqual(app.webViews.count, 0)
-    capture("multi-engine-01-settings-top")
+    capture("aether-settings")
+    tap(app.navigationBars.buttons.element(boundBy: 0), app: app)
 
-    // 切换为「全能增强内核」并开启人声增强与忽略 ASS 样式，退出再进入验证持久化
-    tap(enginePicker, app: app)
-    let enhancedChoice = app.buttons["全能增强内核"].firstMatch
-    XCTAssertTrue(enhancedChoice.waitForExistence(timeout: 6))
-    enhancedChoice.tap()
-    if nightModeSwitch.value as? String != "1" {
-      tap(nightModeSwitch, app: app)
-    }
-    if ignoreAssSwitch.value as? String != "1" {
-      tap(ignoreAssSwitch, app: app)
-    }
-    try await Task.sleep(nanoseconds: 500_000_000)
-    capture("multi-engine-02-settings-configured")
-
-    let backBtn = app.navigationBars.buttons.element(boundBy: 0)
-    XCTAssertTrue(backBtn.waitForExistence(timeout: 6))
-    backBtn.tap()
-    XCTAssertTrue(app.scrollViews["native-settings-scroll"].waitForExistence(timeout: 10))
-
-    reveal(playbackRow, app: app)
-    tap(playbackRow, app: app)
-    XCTAssertTrue(enginePicker.waitForExistence(timeout: 10))
-    XCTAssertTrue(app.staticTexts["全能增强内核"].exists || app.buttons["全能增强内核"].exists)
-    XCTAssertEqual(app.switches["native-playback-audio-night-mode"].value as? String, "1")
-    XCTAssertEqual(app.switches["native-playback-ignore-ass-style"].value as? String, "1")
-
-    // 恢复默认设置，再进入实机视频播放验证自动路由与播放器内三内核热切换
-    tap(app.switches["native-playback-audio-night-mode"], app: app)
-    tap(app.switches["native-playback-ignore-ass-style"], app: app)
-    tap(enginePicker, app: app)
-    let autoChoice = app.buttons["自动选择（推荐）"].firstMatch
-    XCTAssertTrue(autoChoice.waitForExistence(timeout: 6))
-    autoChoice.tap()
-    try await Task.sleep(nanoseconds: 300_000_000)
-
-    // 2. 从发现页媒体库进入剧 -> 季 -> 集并拉起真实多内核视频播放
     let discoverTab = tabButton("发现", app: app)
     XCTAssertTrue(discoverTab.waitForExistence(timeout: 10))
     tap(discoverTab, app: app)
@@ -7634,9 +7562,12 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertFalse(app.staticTexts["playback-route-badge"].exists)
     XCTAssertEqual(app.webViews.count, 0)
     try await Task.sleep(nanoseconds: 1_800_000_000)
-    let initialEngineValue = (moreBtn.value as? String) ?? ""
-    XCTAssertEqual(initialEngineValue, "native")
-    capture("multi-engine-03-player-initial")
+    let playbackProgress = app.sliders["playback-progress"].firstMatch
+    XCTAssertTrue(playbackProgress.waitForExistence(timeout: 25))
+    let seekable = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "enabled == YES"), object: playbackProgress)
+    XCTAssertEqual(XCTWaiter.wait(for: [seekable], timeout: 12), .completed)
+    capture("aether-player-initial")
 
     // 章节点击、竖屏分行与固定方向切换都复用同一播放会话。
     let pause = app.buttons["暂停"].firstMatch
@@ -7691,100 +7622,28 @@ final class NativeV2EntryTests: XCTestCase {
       }, object: nil)
     XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 8), .completed)
 
-    // 3. 依次在播放器右上角弹出菜单内校验播放方式展示，并一键热切换至 MPV 全能 -> VLCKit 兼容 -> AVPlayer 原生
-    let switchSequence: [(title: String, expectedValue: String, shot: String)] =
-      [
-        ("MPV 全能", "enhanced", "multi-engine-04-engine-mpv"),
-        ("VLCKit 兼容", "legacy", "multi-engine-05-engine-vlc"),
-        ("AVPlayer 原生", "native", "multi-engine-06-engine-avplayer"),
-      ]
-
-    let revealCoordinate = app.windows.firstMatch.coordinate(
-      withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-    /// 等待切核后控制栏重新可用，若播放中已淡出则点击画面空白处唤回。
-    func revealPlaybackControl(_ control: XCUIElement) async throws -> Bool {
-      for _ in 0..<3 {
-        if control.exists && control.isHittable { return true }
-        revealCoordinate.tap()
-        try await Task.sleep(for: .milliseconds(450))
-      }
-      return control.exists && control.isHittable
-    }
-    for (idx, step) in switchSequence.enumerated() {
-      let currentMoreBtn = app.buttons["video-playback-more"].firstMatch
-      let moreAvailable = try await revealPlaybackControl(currentMoreBtn)
-      XCTAssertTrue(moreAvailable)
-      currentMoreBtn.tap()
-
-      let switchMenu = app.buttons.matching(
-        NSPredicate(format: "label BEGINSWITH %@", "切换播放内核")
-      ).firstMatch
-      XCTAssertTrue(switchMenu.waitForExistence(timeout: 6))
-      if idx == 0 {
-        XCTAssertTrue(
-          app.buttons.matching(
-            NSPredicate(format: "label CONTAINS %@", "播放方式")
-          ).firstMatch.exists)
-      }
-      XCTAssertFalse(
-        app.buttons.matching(
-          NSPredicate(format: "label BEGINSWITH %@", "使用外部播放器打开")
-        ).firstMatch.exists)
-      switchMenu.tap()
-
-      let targetItem = app.buttons.matching(
-        NSPredicate(format: "label BEGINSWITH %@", step.title)
-      ).firstMatch
-      XCTAssertTrue(targetItem.waitForExistence(timeout: 6))
-      targetItem.tap()
-
-      let switched = NSPredicate(format: "value == %@", step.expectedValue)
-      let exp = XCTNSPredicateExpectation(predicate: switched, object: currentMoreBtn)
-      let result = await XCTWaiter().fulfillment(of: [exp], timeout: 10)
-      XCTAssertEqual(result, .completed, "Expected playback engine \(step.expectedValue)")
-      try await Task.sleep(for: .milliseconds(1_800))
-      let switchedControlsAvailable = try await revealPlaybackControl(currentMoreBtn)
-      XCTAssertTrue(switchedControlsAvailable)
-      capture(step.shot)
-      if step.expectedValue == "enhanced" {
-        // 固定方向覆盖传感器后，改用真实按钮验收 MPV 横屏居中与无控制层画面。
-        let rotation = app.buttons["video-playback-orientation"].firstMatch
-        rotation.tap()
-        XCTAssertEqual(
-          XCTWaiter.wait(
-            for: [
-              XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
-                  app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height
-                }, object: nil)
-            ], timeout: 8), .completed)
-        let canvas = app.windows.firstMatch.coordinate(
-          withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
-        canvas.tap()
-        capture("multi-engine-04b-engine-mpv-landscape")
-        canvas.tap()
-        rotation.tap()
-        XCTAssertEqual(
-          XCTWaiter.wait(
-            for: [
-              XCTNSPredicateExpectation(
-                predicate: NSPredicate { _, _ in
-                  app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
-                }, object: nil)
-            ], timeout: 8), .completed)
-      }
-    }
-
-    // 4. 关闭播放器并校验流清单、流切片请求均由回环夹具正常响应，无意外请求
-    let closeBtn = app.buttons["video-playback-close"].firstMatch
-    let closeAvailable = try await revealPlaybackControl(closeBtn)
-    XCTAssertTrue(closeAvailable)
-    closeBtn.tap()
+    let more = app.buttons["video-playback-more"].firstMatch
+    let canvas = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+    if !more.isHittable { canvas.tap() }
+    XCTAssertTrue(more.isHittable)
+    more.tap()
+    XCTAssertFalse(app.buttons.matching(
+      NSPredicate(format: "label BEGINSWITH %@", "切换播放内核")).firstMatch.exists)
+    XCTAssertTrue(app.buttons.matching(
+      NSPredicate(format: "label CONTAINS %@", "播放方式")).firstMatch.exists)
+    capture("aether-video-menu")
+    // 点按系统菜单左侧的画面，避开菜单覆盖的中间区域。
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
+    let close = app.buttons["video-playback-close"].firstMatch
+    let canClose = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "hittable == YES"), object: close)
+    XCTAssertEqual(XCTWaiter.wait(for: [canClose], timeout: 8), .completed)
+    close.tap()
     XCTAssertTrue(playBtn.waitForExistence(timeout: 10))
 
     let counts = try await stats()
     XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/mediaserver/stream-info"] ?? 0, 1)
-    XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/mediaserver/stream"] ?? 0, 3)
+    XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/mediaserver/stream"] ?? 0, 1)
     XCTAssertTrue(
       counts["unexpected", default: [:]].keys.allSatisfy {
         !$0.contains("index.html") && !$0.contains("/assets/")

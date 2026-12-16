@@ -1,16 +1,25 @@
-VLCKit
+AetherEngine (LGPL-3.0 with Apple Store / DRM Exception)
 
-MoviePilot App includes VLCKit, the VideoLAN wrapper for libVLC, for in-app
-media playback. VLCKit is licensed under the GNU Lesser General Public License
-version 2.1 or later (LGPL-2.1-or-later).
+Standard iOS build: https://github.com/superuser404notfound/AetherEngine/tree/7.83.1
+Compatibility iOS build: https://github.com/superuser404notfound/AetherEngine/tree/6.89.1
+License: AetherEngine.txt
 
-Source project: https://code.videolan.org/videolan/vlckit
-License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+FFmpegBuild (FFmpeg, dav1d, zimg, libzvbi)
 
-The Swift package is pinned to VideoLAN/vlckit commit
-3d0f0fa7031eab1a67c817c98a495e1c68fc998c. The package manifest identifies
-the binary archive checksum so the framework can be reproduced from that
-source revision.
+Standard iOS build: https://github.com/superuser404notfound/FFmpegBuild/tree/4.1.4
+Compatibility iOS build: https://github.com/superuser404notfound/FFmpegBuild/tree/3.3.0
+Licenses: LGPL-2.1.txt, dav1d.BSD-2-Clause.txt, zimg.WTFPL.txt, libzvbi-ure.MIT.txt
+
+LibDovi (MIT)
+
+Standard iOS build: https://github.com/superuser404notfound/LibDovi/tree/2.2.0
+Compatibility iOS build: https://github.com/superuser404notfound/LibDovi/tree/2.1.0
+License and upstream notice: LibDovi.txt
+
+Anime4K (MIT, standard iOS build)
+
+Source: https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426
+License: Anime4K.txt
 
 smb2
 
