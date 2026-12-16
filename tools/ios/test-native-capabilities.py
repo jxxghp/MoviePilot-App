@@ -103,7 +103,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--runtime-version", default="", help="使用指定的 iOS 模拟器运行时")
     args = parser.parse_args()
     ci = bool(os.environ.get("CI"))
     parent = Path(os.environ["RUNNER_TEMP"]) if ci else Path.home() / "Library/Caches/MoviePilotSimulator"
@@ -133,11 +132,8 @@ def main():
         available = [runtime for runtime in json.loads(text)["runtimes"]
                      if runtime.get("isAvailable") and runtime["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
                      and any(device["identifier"] == DEVICE_TYPE for device in runtime.get("supportedDeviceTypes", []))]
-        if args.runtime_version:
-            available = [runtime for runtime in available if runtime["version"] == args.runtime_version]
         if not available:
-            version = args.runtime_version or "任意版本"
-            raise RuntimeError(f"没有支持 iPhone 17 的 iOS 模拟器运行时（{version}）")
+            raise RuntimeError("没有支持 iPhone 17 的可用 iOS 模拟器运行时")
         runtime = max(available, key=lambda item: tuple(int(part) for part in item["version"].split(".")))
         _, created = run(["xcrun", "simctl", "create", f"MoviePilot-Native-Capabilities-{scratch.name}",
                           DEVICE_TYPE, runtime["identifier"]], output, "create")

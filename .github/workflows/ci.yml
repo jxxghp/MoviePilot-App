@@ -58,20 +58,15 @@ jobs:
           cargo test --workspace
 
   ios:
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: standard
-            runner: xcode-27
-            # iOS 27.2 的 WebKit 文件选择夹具出现状态转换失败。
-            simulator: "27.0"
             project: MoviePilot.xcodeproj
             lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           - variant: legacy
-            runner: macos-26
-            simulator: ""
             project: MoviePilotLegacy.xcodeproj
             lockfile: ios/Package.legacy.resolved
     timeout-minutes: 45
@@ -124,7 +119,6 @@ jobs:
           python3 tools/ios/test-native-capabilities.py
           --derived-data "${{ runner.temp }}/DerivedData"
           --output-dir "${{ runner.temp }}/native-capability-results"
-          --runtime-version "${{ matrix.simulator }}"
       - name: Upload native capability failure evidence
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
@@ -140,7 +134,6 @@ jobs:
           python3 tools/ios/test-api-smoke.py
           --derived-data "${{ runner.temp }}/DerivedData"
           --output-dir "${{ runner.temp }}/api-smoke-results"
-          --runtime-version "${{ matrix.simulator }}"
       - name: Upload API smoke failure evidence
         if: ${{ failure() && inputs.run_ios_ui_tests == true }}
         uses: actions/upload-artifact@v7
