@@ -12,13 +12,18 @@ const compiler = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME, '/Appli
 assert.ok(compiler, '需要 HarmonyOS SDK')
 const ts = createRequire(import.meta.url)(compiler)
 const api = '../../harmony/commons/core_rust_bridge/src/main/ets/api/'
+const design = '../../harmony/commons/design_system/src/main/ets/store/'
 const page = fs.readFileSync(new URL('../../harmony/features/download/src/main/ets/DownloadPages.ets', import.meta.url), 'utf8')
+const downloads = page.slice(page.indexOf('export struct HarmonyDownloadsPage'))
+const strings = JSON.parse(fs.readFileSync(new URL('../../harmony/entry/src/main/resources/en_US/element/string.json',
+  import.meta.url), 'utf8')).string
 
 /** 从 ArkUI 组件提取非布局逻辑，传输和弹框由测试控制。 */
 function load(name, require = () => ({}), bindings = {}) {
-  const source = name === 'Page' ? 'exports.Page = class { ' + page.slice(page.indexOf('  aboutToAppear()',
-    page.indexOf('export struct HarmonyDownloadsPage')), page.indexOf('  /** 单行字段使用')) + '}'
-    : fs.readFileSync(new URL(api + name + '.ets', import.meta.url), 'utf8')
+  const source = name === 'Page' ? 'exports.Page = class { ' + downloads.slice(downloads.indexOf('  private t('),
+    downloads.indexOf('  /** 单行字段使用')) + '}'
+    : fs.readFileSync(new URL(name.startsWith('Language/') ? design + name.slice(9) + '.ets' : api + name + '.ets',
+      import.meta.url), 'utf8')
   const compiled = ts.transpileModule(source, { reportDiagnostics: true,
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } })
   assert.equal(compiled.diagnostics?.length, 0)
@@ -28,6 +33,8 @@ function load(name, require = () => ({}), bindings = {}) {
 }
 const model = load('DownloadTaskSettings')
 const permissions = load('HarmonyPermissions')
+const generated = load('Language/GeneratedStringResources')
+const { harmonyText } = load('Language/HarmonyAppLanguage', name => name === './GeneratedStringResources' ? generated : {})
 const { MoviePilotRepository } = load('MoviePilotRepository', name => ({
   './DownloadTaskSettings': model, './HarmonyPermissions': permissions,
 })[name] ?? {})
@@ -40,7 +47,7 @@ const report = { ...target, current_save_path: '/old', target_save_path: '/new',
 /** 正常 HTTP 回执可以携带业务失败。 */
 function response(value) { return { status: 200, body: JSON.stringify(value) } }
 /** 只给当前测试账号管理权限，不需要高级配置权限。 */
-function harness() {
+function harness(locale = 'zh-CN') {
   const calls = []
   const alerts = []
   const repo = Object.assign(Object.create(MoviePilotRepository.prototype), {
@@ -63,9 +70,26 @@ function harness() {
     },
     buildEndpointUrlSafe: segments => segments.join('/'),
   })
-  const { Page } = load('Page', undefined, { ...model, MoviePilotRepository: { shared: () => repo } })
-  const view = Object.assign(new Page(), { owner: 9, generation: 0, busy: false, failed: false, loading: false,
-    showEditor: false, tasks: [row], getUIContext: () => ({ showAlertDialog: dialog => alerts.push(dialog) }) })
+  const { Page } = load('Page', undefined, { ...model, harmonyText, MoviePilotRepository: { shared: () => repo } })
+  const languageResources = {
+    'en_US': strings,
+    'zh_CN': JSON.parse(fs.readFileSync(new URL('../../harmony/entry/src/main/resources/zh_CN/element/string.json',
+      import.meta.url), 'utf8')).string,
+  }
+  const resourceManager = {
+    getOverrideConfiguration: () => ({}),
+    getOverrideResourceManager: ({ locale: configLocale }) => ({
+      getStringByNameSync: (key, ...args) => {
+        const value = languageResources[configLocale].find(item => item.name === key)?.value
+        return value?.replace(/%[sd]/g, () => String(args.shift()))
+      },
+    }),
+  }
+  const view = Object.assign(new Page(), { locale, owner: 9, generation: 0, busy: false, failed: false, loading: false,
+    showEditor: false, tasks: [row], getUIContext: () => ({
+      getHostContext: () => ({ resourceManager }),
+      showAlertDialog: dialog => alerts.push(dialog),
+    }) })
   return { view, repo, calls, alerts }
 }
 
@@ -215,4 +239,15 @@ test('品牌加载失败仍能查看，列表错误与空列表分离', async ()
   repo.get = async () => response({ success: false, data: [] })
   await view.loadDownloads()
   assert.equal(view.failed, true)
+})
+
+/** 系统确认框读取应用选择的语言，实例名和任务名仍由任务提供。 */
+test('下载删除提示使用英语并保留实例和任务名称', () => {
+  const { view, alerts, calls } = harness('en-US')
+  view.confirmDelete(row)
+  assert.equal(alerts[0].title, 'Delete download task and files?')
+  assert.equal(alerts[0].message, '甲 / 乙 · 任务\nDownloaded files will also be deleted. This cannot be undone.')
+  assert.equal(alerts[0].primaryButton.value, 'Cancel')
+  assert.equal(alerts[0].secondaryButton.value, 'Delete')
+  assert.deepEqual(calls, [])
 })

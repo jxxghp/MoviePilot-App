@@ -82,7 +82,7 @@ class DownloadTaskPresentationValuesTest {
         val task = DownloadTaskDto(leftTime = " 999天23时59分59秒 ")
         assertTrue(task.cardPresentation().isDownloading)
         assertEquals("下载中", task.cardPresentation().stateText)
-        assertEquals("剩余 999天23时59分59秒", task.cardPresentation().remainingTime)
+        assertEquals("999天23时59分59秒", task.cardPresentation().remainingTime)
         listOf("", " ", "--", " -- ").forEach { assertNull(task.copy(leftTime = it).cardPresentation().remainingTime) }
     }
 

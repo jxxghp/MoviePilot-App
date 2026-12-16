@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -31,7 +32,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-/** The fixed web dialog's three sections, incremental fields and explicit preview/commit flow. */
+/** 打开下载任务的设置，按任务身份隔离草稿、预览和保存。 */
 @Composable
 internal fun DownloadTaskSettingsDialog(
     task: DownloadTaskDto,
@@ -44,8 +45,10 @@ internal fun DownloadTaskSettingsDialog(
     }
 }
 
+/** 编辑器明确区分保存、预览和执行来源分类。 */
 private enum class SettingsAction { SAVE, PREVIEW, EXECUTE }
 
+/** 加载固定任务的快照，按账号和操作代次显示回执。 */
 @Composable
 private fun DownloadTaskSettingsDialogContent(
     task: DownloadTaskDto,
@@ -85,17 +88,20 @@ private fun DownloadTaskSettingsDialogContent(
     val busy = action != null
     val editable = !closed && !loading && !sessionChanged && !busy && snapshot != null && caps.known
 
+    /** 关闭弹窗并取消本次写入等待。 */
     fun dismiss() {
         if (closed) return
         closed = true
         operationJob?.cancel()
         latestDismiss()
     }
+    /** 只通知仍属于当前会话的界面。 */
     fun saved() {
         if (closed || repository.session.value !== capturedSession) return
         closed = true
         latestSaved()
     }
+    /** 保留草稿；路径改变时清除旧预览。 */
     fun updateForm(value: DownloadTaskSettingsForm) {
         form = value
         // A path edit invalidates a previous movement plan. Neither edit triggers a request.
@@ -103,6 +109,7 @@ private fun DownloadTaskSettingsDialogContent(
         actionError = null
         failedAction = null
     }
+    /** 在提交时固定草稿和预览，完成后按回执处理。 */
     fun perform(requested: SettingsAction) {
         if (!editable) return
         val baseline = snapshot ?: return
@@ -154,7 +161,7 @@ private fun DownloadTaskSettingsDialogContent(
             } catch (error: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (!closed && repository.session.value === capturedSession) {
-                    actionError = error.message ?: "操作失败，请检查网络后重试"
+                    actionError = error.message.orEmpty()
                     failedAction = requested
                 }
             } finally {
@@ -176,7 +183,7 @@ private fun DownloadTaskSettingsDialogContent(
             throw error
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            if (!closed) loadError = error.message ?: "无法读取真实任务设置，请重试"
+            if (!closed) loadError = error.message.orEmpty()
         } finally {
             if (!closed) loading = false
         }
@@ -187,7 +194,7 @@ private fun DownloadTaskSettingsDialogContent(
                 sessionChanged = true
                 operationJob?.cancel()
                 action = null
-                actionError = "登录或服务器已切换。为防止修改其他实例，请关闭并重新打开设置。"
+                actionError = null
                 failedAction = null
             }
         }
@@ -211,32 +218,35 @@ private fun DownloadTaskSettingsDialogContent(
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(Icons.Outlined.Tune, null, tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
-                            Text("下载任务设置", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                            Text(task.title.ifBlank { task.name }.ifBlank { "未知任务" }, style = MaterialTheme.typography.bodySmall,
+                            Text(moviePilotText("下载任务设置"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                            Text(task.title.ifBlank { task.name }.ifBlank { moviePilotText("未知任务") }, style = MaterialTheme.typography.bodySmall,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = ::dismiss, modifier = Modifier.testTag("download-settings-close")) {
-                            Icon(Icons.Outlined.Close, "关闭设置")
+                            Icon(Icons.Outlined.Close, moviePilotText("关闭设置"))
                         }
                     }
                     HorizontalDivider()
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(if (compactFields) 16.dp else 24.dp),
                         verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         when {
-                            sessionChanged -> SettingsMessage(actionError ?: "服务器已切换，请重新打开设置", error = true)
+                            sessionChanged -> SettingsMessage(
+                                moviePilotText("登录或服务器已切换。为防止修改其他实例，请关闭并重新打开设置。"),
+                                error = true,
+                            )
                             loading -> Row(Modifier.fillMaxWidth().testTag("download-settings-loading"), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                                Text("正在读取当前任务设置…")
+                                Text(moviePilotText("正在读取当前任务设置…"))
                             }
                             loadError != null -> {
-                                SettingsMessage(loadError!!, error = true)
-                                OutlinedButton(onClick = { retryLoad++ }, modifier = Modifier.testTag("download-settings-retry-load")) { Text("重试读取设置") }
+                                SettingsMessage(loadError.orEmpty().ifEmpty { moviePilotText("无法读取真实任务设置，请重试") }, error = true)
+                                OutlinedButton(onClick = { retryLoad++ }, modifier = Modifier.testTag("download-settings-retry-load")) { Text(moviePilotText("重试读取设置")) }
                             }
                             snapshot != null -> {
                                 Text("${identity.downloader} · ${caps.type}", style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (!caps.known) SettingsMessage("当前下载器类型尚未支持安全编辑；所有字段均为只读。请更新应用或服务器后重试。", error = false)
+                                if (!caps.known) SettingsMessage(moviePilotText("当前下载器类型尚未支持安全编辑；所有字段均为只读。请更新应用或服务器后重试。"), error = false)
                                 DownloadSettingsFields(
                                     form = form, capabilities = caps, editable = editable, compact = compactFields,
                                     errors = if (validationVisible) validation else emptyMap(), onChange = ::updateForm,
@@ -249,19 +259,29 @@ private fun DownloadTaskSettingsDialogContent(
                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = .45f),
                                     modifier = Modifier.fillMaxWidth().testTag("download-settings-results")) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text("逐项执行结果", fontWeight = FontWeight.SemiBold)
+                                        Text(moviePilotText("逐项执行结果"), fontWeight = FontWeight.SemiBold)
                                         results.forEach { item ->
-                                            Text("${if (item.success) "✓" else "!"} ${settingsOperationLabel(item.operation)}：${item.message.ifBlank { if (item.success) "已生效" else "未成功" }}",
+                                            val operation = settingsOperationLabel(item.operation)
+                                            val detail = item.message.ifBlank {
+                                                moviePilotText(if (item.success) "已生效" else "未成功")
+                                            }
+                                            Text(moviePilotText("%@ %@：%@", if (item.success) "✓" else "!", operation, detail),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = if (item.success) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error)
                                         }
                                     }
                                 }
-                                actionError?.let { SettingsMessage(it, error = true) }
+                                actionError?.let {
+                                    SettingsMessage(it.ifEmpty { moviePilotText("操作失败，请检查网络后重试") }, error = true)
+                                }
                                 failedAction?.let { failed ->
                                     OutlinedButton(onClick = { perform(failed) }, enabled = editable && (failed != SettingsAction.SAVE || patch?.hasChanges == true),
                                         modifier = Modifier.testTag("download-settings-retry-action")) {
-                                        Text(when (failed) { SettingsAction.SAVE -> "重试未成功的设置"; SettingsAction.PREVIEW -> "重试分类预览"; SettingsAction.EXECUTE -> "重试执行分类" })
+                                        Text(moviePilotText(when (failed) {
+                                            SettingsAction.SAVE -> "重试未成功的设置"
+                                            SettingsAction.PREVIEW -> "重试分类预览"
+                                            SettingsAction.EXECUTE -> "重试执行分类"
+                                        }))
                                     }
                                 }
                             }
@@ -270,12 +290,12 @@ private fun DownloadTaskSettingsDialogContent(
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextButton(onClick = ::dismiss, modifier = Modifier.testTag("download-settings-cancel")) { Text("取消") }
+                        TextButton(onClick = ::dismiss, modifier = Modifier.testTag("download-settings-cancel")) { Text(moviePilotText("取消")) }
                         Spacer(Modifier.weight(1f))
                         Button(onClick = { perform(SettingsAction.SAVE) }, enabled = editable && (patch?.hasChanges == true || validation.isNotEmpty()),
                             shape = RoundedCornerShape(12.dp), modifier = Modifier.testTag("download-settings-save")) {
                             if (action == SettingsAction.SAVE) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                            else Text("保存")
+                            else Text(moviePilotText("保存"))
                         }
                     }
                 }
@@ -284,6 +304,7 @@ private fun DownloadTaskSettingsDialogContent(
     }
 }
 
+/** 原位展示下载器支持的设置，并允许单独预览来源分类。 */
 @Composable
 private fun DownloadSettingsFields(
     form: DownloadTaskSettingsForm,
@@ -322,21 +343,21 @@ private fun DownloadSettingsFields(
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = .38f),
             modifier = Modifier.fillMaxWidth().testTag("download-settings-classification")) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("按来源分类", fontWeight = FontWeight.SemiBold)
-                Text("按下载历史与当前目录规则计算目标位置；预览不会执行移动。", style = MaterialTheme.typography.bodySmall)
+                Text(moviePilotText("按来源分类"), fontWeight = FontWeight.SemiBold)
+                Text(moviePilotText("按下载历史与当前目录规则计算目标位置；预览不会执行移动。"), style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = onPreview, enabled = editable && action == null, modifier = Modifier.testTag("download-settings-preview")) {
                     if (action == SettingsAction.PREVIEW) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text("预览来源分类")
+                    else Text(moviePilotText("预览来源分类"))
                 }
                 preview?.let { item ->
-                    Text("分类：${item.category.ifBlank { "未识别" }}", style = MaterialTheme.typography.bodySmall)
-                    Text("当前：${item.currentSavePath}", style = MaterialTheme.typography.bodySmall)
-                    Text("目标：${item.targetSavePath}", style = MaterialTheme.typography.bodySmall)
+                    Text(moviePilotText("分类：%@", item.category.ifBlank { moviePilotText("未识别") }), style = MaterialTheme.typography.bodySmall)
+                    Text(moviePilotText("当前：%@", item.currentSavePath), style = MaterialTheme.typography.bodySmall)
+                    Text(moviePilotText("目标：%@", item.targetSavePath), style = MaterialTheme.typography.bodySmall)
                     if (item.changed) Button(onClick = onExecute, enabled = editable && action == null,
                         modifier = Modifier.fillMaxWidth().testTag("download-settings-execute")) {
                         if (action == SettingsAction.EXECUTE) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        else Text("确认执行来源分类")
-                    } else Text("目录无需调整", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+                        else Text(moviePilotText("确认执行来源分类"))
+                    } else Text(moviePilotText("目录无需调整"), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -349,17 +370,19 @@ private fun DownloadSettingsFields(
     }
 }
 
+/** 保留稳定的测试标识，并从当前语言读取可见组标题。 */
 @Composable
 private fun SettingsSection(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().testTag("download-settings-section-$title")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(moviePilotText(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         }
         content()
     }
 }
 
+/** 按可用宽度布置成对的数值输入。 */
 @Composable
 private fun SettingsPair(compact: Boolean, first: @Composable (Modifier) -> Unit, second: @Composable (Modifier) -> Unit) {
     if (compact) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -371,20 +394,23 @@ private fun SettingsPair(compact: Boolean, first: @Composable (Modifier) -> Unit
     }
 }
 
+/** 数值输入使用单行键盘和当前语言的校验提示。 */
 @Composable
 private fun SettingsNumber(label: String, value: String, supporting: String, enabled: Boolean, error: String?, modifier: Modifier = Modifier, onValue: (String) -> Unit) {
-    OutlinedTextField(value = value, onValueChange = onValue, enabled = enabled, label = { Text(label) },
-        supportingText = { Text(error ?: supporting) }, isError = error != null, singleLine = true,
+    OutlinedTextField(value = value, onValueChange = onValue, enabled = enabled, label = { Text(moviePilotText(label)) },
+        supportingText = { Text(moviePilotText(error ?: supporting)) }, isError = error != null, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = modifier.testTag("download-settings-$label"))
 }
 
+/** 文字输入根据字段长度选择行数，显示已翻译的说明。 */
 @Composable
 private fun SettingsText(label: String, value: String, enabled: Boolean, singleLine: Boolean, supporting: String, error: String? = null, onValue: (String) -> Unit) {
-    OutlinedTextField(value = value, onValueChange = onValue, enabled = enabled, label = { Text(label) },
-        supportingText = { Text(error ?: supporting) }, isError = error != null, singleLine = singleLine, minLines = if (singleLine) 1 else 3,
+    OutlinedTextField(value = value, onValueChange = onValue, enabled = enabled, label = { Text(moviePilotText(label)) },
+        supportingText = { Text(moviePilotText(error ?: supporting)) }, isError = error != null, singleLine = singleLine, minLines = if (singleLine) 1 else 3,
         modifier = Modifier.fillMaxWidth().testTag("download-settings-$label"))
 }
 
+/** 在原生设置表单中展示错误和提示。 */
 @Composable
 private fun SettingsMessage(message: String, error: Boolean) {
     Surface(shape = RoundedCornerShape(12.dp), color = (if (error) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer).copy(alpha = .7f),
@@ -393,11 +419,13 @@ private fun SettingsMessage(message: String, error: Boolean) {
     }
 }
 
+/** 只翻译已知操作的名称，服务端操作标识继续原样显示。 */
+@Composable
 private fun settingsOperationLabel(operation: String): String = when (operation) {
-    "tags" -> "标签"
+    "tags" -> moviePilotText("标签")
     "trackers" -> "Tracker"
-    "save_path" -> "保存路径"
-    "category" -> "分类"
-    "limits" -> "速度与做种"
+    "save_path" -> moviePilotText("保存路径")
+    "category" -> moviePilotText("分类")
+    "limits" -> moviePilotText("速度与做种")
     else -> operation
 }

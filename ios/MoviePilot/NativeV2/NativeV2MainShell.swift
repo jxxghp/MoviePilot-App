@@ -1603,7 +1603,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     case .subscribeCommunity:
       NativeSubscribeCommunityPage(session: session)
     case .downloads:
-      NativeDownloadsPage(session: session)
+      NativeDownloadsPage(session: session, currentLanguage: currentLanguage)
     case .calendar:
       NativeCalendarPage(session: session)
     case .resources:

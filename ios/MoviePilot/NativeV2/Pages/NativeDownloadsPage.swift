@@ -25,6 +25,7 @@ struct NativeDownloadsPage: View {
   }
 
   let session: NativeSession
+  let currentLanguage: AppLanguage
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.colorScheme) private var colorScheme
@@ -44,6 +45,9 @@ struct NativeDownloadsPage: View {
   @State private var containerWidth: CGFloat = 0
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Namespace private var detailZoomNamespace
+
+  /// 按当前实例选择的界面语言读取固定文案。
+  private func t(_ key: String) -> String { L10n.text(key, language: currentLanguage) }
 
   /// 连续紫玫瑰渐变背景、下载器筛选胶囊、16:9 缩略图进度玻璃卡与原生刷新工具栏。
   var body: some View {
@@ -93,34 +97,34 @@ struct NativeDownloadsPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-downloads-scroll")
     }
-    .navigationTitle("正在下载")
+    .navigationTitle(t("正在下载"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Section("任务状态") {
+          Section(t("任务状态")) {
             ForEach(StatusFilter.allCases) { option in
               Button {
                 statusFilter = option
               } label: {
                 if statusFilter == option {
-                  Label(option.rawValue, systemImage: "checkmark")
+                  Label(t(option.rawValue), systemImage: "checkmark")
                 } else {
-                  Text(option.rawValue)
+                  Text(t(option.rawValue))
                 }
               }
             }
           }
-          Section("排序方式") {
+          Section(t("排序方式")) {
             ForEach(SortMode.allCases) { option in
               Button {
                 sortMode = option
               } label: {
                 if sortMode == option {
-                  Label(option.rawValue, systemImage: "checkmark")
+                  Label(t(option.rawValue), systemImage: "checkmark")
                 } else {
-                  Text(option.rawValue)
+                  Text(t(option.rawValue))
                 }
               }
             }
@@ -129,7 +133,7 @@ struct NativeDownloadsPage: View {
           Image(systemName: "line.3.horizontal.decrease.circle")
         }
         .tint(.primary)
-        .accessibilityLabel("筛选与排序")
+        .accessibilityLabel(t("筛选与排序"))
         .accessibilityIdentifier("native-downloads-filter-menu")
       }
     }
@@ -143,25 +147,31 @@ struct NativeDownloadsPage: View {
     }
     .sheet(item: $editing, onDismiss: { attempt += 1 }) { task in
       if let target = task.settingsTarget {
-        NativeTaskSettingsSheet(session: session, target: target, title: task.displayTitle) {
+        NativeTaskSettingsSheet(
+          session: session, target: target, title: task.displayTitle(language: currentLanguage),
+          currentLanguage: currentLanguage
+        ) {
           feedback = NativeDownloadFeedback(isError: false, message: "已更新下载任务。")
         }
       }
     }
     .alert(
-      "删除下载任务",
+      t("删除下载任务"),
       isPresented: Binding(
         get: { pendingDelete != nil },
         set: { if !$0 { pendingDelete = nil } }
       ),
       presenting: pendingDelete
     ) { task in
-      Button("删除任务与文件", role: .destructive) {
+      Button(t("删除任务与文件"), role: .destructive) {
         Task { await deleteTask(task) }
       }
-      Button("取消", role: .cancel) {}
+      Button(t("取消"), role: .cancel) {}
     } message: { task in
-      Text("确认删除「\(task.displayTitle)」及其下载文件吗？此操作无法撤销。")
+      Text(
+        String(
+          format: t("确认删除「%@」及其下载文件吗？此操作无法撤销。"),
+          task.displayTitle(language: currentLanguage)))
     }
   }
 
@@ -183,7 +193,8 @@ struct NativeDownloadsPage: View {
       return filtered.sorted { ($0.size ?? 0) > ($1.size ?? 0) }
     case .titleAsc:
       return filtered.sorted {
-        $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
+        $0.displayTitle(language: currentLanguage).localizedStandardCompare(
+          $1.displayTitle(language: currentLanguage)) == .orderedAscending
       }
     }
   }
@@ -197,7 +208,7 @@ struct NativeDownloadsPage: View {
   private var clientFilterBar: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
-        filterChip(title: "全部下载器", selected: selectedClient == nil) {
+        filterChip(title: t("全部下载器"), selected: selectedClient == nil) {
           selectedClient = nil
         }
         ForEach(clients) { client in
@@ -263,7 +274,7 @@ struct NativeDownloadsPage: View {
                 NativeMediaDetailPage(session: session, identity: identity)
                   .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
               } label: {
-                Text(task.displayTitle)
+                Text(task.displayTitle(language: currentLanguage))
                   .font(.headline)
                   .foregroundStyle(.primary)
                   .lineLimit(2)
@@ -271,7 +282,7 @@ struct NativeDownloadsPage: View {
               }
               .buttonStyle(.plain)
             } else {
-              Text(task.displayTitle)
+              Text(task.displayTitle(language: currentLanguage))
                 .font(.headline)
                 .foregroundStyle(.primary)
                 .lineLimit(2)
@@ -298,7 +309,7 @@ struct NativeDownloadsPage: View {
                     }
                 }
               }
-              if let sourceLabel = task.sourceSummary {
+              if let sourceLabel = task.sourceSummary(language: currentLanguage) {
                 Text(sourceLabel)
                   .font(.caption)
                   .foregroundStyle(.primary.opacity(0.64))
@@ -316,7 +327,7 @@ struct NativeDownloadsPage: View {
               HStack(spacing: 4) {
                 Image(systemName: "pause.circle.fill")
                   .font(.caption)
-                Text("已暂停")
+                Text(t("已暂停"))
                   .font(.caption.weight(.medium))
               }
               .foregroundStyle(NativeTheme.badgeMutedText)
@@ -372,7 +383,7 @@ struct NativeDownloadsPage: View {
         }
 
         HStack(alignment: .center, spacing: 8) {
-          Text(task.footerMetaLine)
+          Text(task.footerMetaLine(language: currentLanguage))
             .font(.caption.monospacedDigit())
             .foregroundStyle(.primary.opacity(0.62))
             .lineLimit(1)
@@ -386,7 +397,7 @@ struct NativeDownloadsPage: View {
                 Image(systemName: "slider.horizontal.3").frame(width: 32, height: 32)
               }
               .buttonStyle(.plain).disabled(mutatingID != nil)
-              .accessibilityLabel("任务设置")
+              .accessibilityLabel(t("任务设置"))
               .accessibilityIdentifier("native-download-settings-\(task.hash)")
             }
             Button {
@@ -399,7 +410,7 @@ struct NativeDownloadsPage: View {
                   Image(systemName: task.isPaused ? "play.fill" : "pause.fill")
                     .font(.caption2.weight(.semibold))
                 }
-                Text(task.isPaused ? "继续" : "暂停")
+                Text(t(task.isPaused ? "继续" : "暂停"))
                   .font(.caption.weight(.semibold))
               }
               .foregroundStyle(.primary)
@@ -427,21 +438,21 @@ struct NativeDownloadsPage: View {
           Button {
             editing = task
           } label: {
-            Label("任务设置", systemImage: "slider.horizontal.3")
+            Label(t("任务设置"), systemImage: "slider.horizontal.3")
           }
         }
         Button {
           Task { await toggleTaskState(task) }
         } label: {
           Label(
-            task.isPaused ? "恢复下载" : "暂停下载",
+            t(task.isPaused ? "恢复下载" : "暂停下载"),
             systemImage: task.isPaused ? "play.fill" : "pause.fill"
           )
         }
         Button(role: .destructive) {
           pendingDelete = task
         } label: {
-          Label("删除任务", systemImage: "trash")
+          Label(t("删除任务"), systemImage: "trash")
         }
       }
     }
@@ -482,7 +493,7 @@ struct NativeDownloadsPage: View {
           systemName: feedback.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
         )
         .foregroundStyle(feedback.isError ? .orange : NativeTheme.success)
-        Text(feedback.message).font(.subheadline).foregroundStyle(.primary.opacity(0.92))
+        Text(t(feedback.message)).font(.subheadline).foregroundStyle(.primary.opacity(0.92))
         Spacer(minLength: 0)
         Button {
           self.feedback = nil
@@ -503,8 +514,8 @@ struct NativeDownloadsPage: View {
         Image(systemName: "arrow.down.circle")
           .font(.largeTitle)
           .foregroundStyle(.primary.opacity(0.55))
-        Text("当前没有正在下载的任务").font(.headline)
-        Text("新添加的种子或订阅下载会实时显示在这里。")
+        Text(t("当前没有正在下载的任务")).font(.headline)
+        Text(t("新添加的种子或订阅下载会实时显示在这里。"))
           .font(.footnote)
           .foregroundStyle(.primary.opacity(0.65))
       }
@@ -517,8 +528,8 @@ struct NativeDownloadsPage: View {
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
-        Label("暂时无法读取下载任务", systemImage: "exclamationmark.triangle").font(.headline)
-        Button("重试") { attempt += 1 }
+        Label(t("暂时无法读取下载任务"), systemImage: "exclamationmark.triangle").font(.headline)
+        Button(t("重试")) { attempt += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-downloads-retry")
       }
@@ -782,6 +793,7 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
     media = try? c.decodeIfPresent(Media.self, forKey: .media)
   }
 
+  /// 将旧版本数值速率和当前格式化速率统一为展示文本。
   private static func decodeSpeedString(
     _ container: KeyedDecodingContainer<CodingKeys>,
     forKey key: CodingKeys
@@ -813,12 +825,12 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
   }
 
   /// 优先展示识别后的作品名与季集。
-  var displayTitle: String {
+  func displayTitle(language: AppLanguage) -> String {
     let base =
       media?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
       ?? name?.trimmingCharacters(in: .whitespacesAndNewlines)
       ?? title?.trimmingCharacters(in: .whitespacesAndNewlines)
-      ?? "下载任务"
+      ?? L10n.text("未知任务", language: language)
     let suffix = [media?.season ?? seasonEpisode, media?.episode]
       .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
@@ -827,12 +839,12 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
   }
 
   /// 标题下方的站点与年份补充摘要。
-  var sourceSummary: String? {
+  func sourceSummary(language: AppLanguage) -> String? {
     var parts: [String] = []
     if let siteName, !siteName.isEmpty { parts.append(siteName) }
     if let year, !year.isEmpty { parts.append(year) }
     if parts.isEmpty, let rawTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines),
-      !rawTitle.isEmpty, rawTitle != displayTitle
+      !rawTitle.isEmpty, rawTitle != displayTitle(language: language)
     {
       return rawTitle
     }
@@ -845,17 +857,17 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
   }
 
   /// 底部体积与剩余时间汇总（展示已下 / 总大小及预计剩余时间）。
-  var footerMetaLine: String {
+  func footerMetaLine(language: AppLanguage) -> String {
     var parts: [String] = []
     if let size, size > 0 {
       let downloaded = size * clampedProgress
       parts.append("\(Self.formatBytes(downloaded)) / \(Self.formatBytes(size))")
     }
     if !isPaused, let leftTime, !leftTime.isEmpty {
-      parts.append("剩余 \(leftTime)")
+      parts.append(String(format: L10n.text("剩余时间 %@", language: language), leftTime))
     }
     if parts.isEmpty {
-      return isPaused ? "已暂停" : "队列中"
+      return L10n.text(isPaused ? "已暂停" : "队列中", language: language)
     }
     return parts.joined(separator: " · ")
   }
@@ -870,6 +882,7 @@ private struct NativeDownloadTask: Decodable, Sendable, Identifiable {
     Self.normalizeRate(upspeed)
   }
 
+  /// 仅在原始速率缺少单位时补上每秒后缀。
   private static func normalizeRate(_ raw: String?) -> String {
     let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return "0B/s" }
@@ -929,6 +942,7 @@ private struct NativeTaskSettingsSheet: View {
   let session: NativeSession
   let target: DownloadTaskTarget
   let title: String
+  let currentLanguage: AppLanguage
   let onSaved: () -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var model: DownloadTaskSettings?
@@ -939,6 +953,9 @@ private struct NativeTaskSettingsSheet: View {
   @State private var preview: DownloadSourcePlan?
   @State private var attempt = 0
   @FocusState private var focused: Bool
+
+  /// 设置弹窗实时消费与下载列表相同的语言选择。
+  private func t(_ key: String) -> String { L10n.text(key, language: currentLanguage) }
 
   /// 沿用设置页的标题栏、玻璃面板和原生表单，失败时保留当前输入。
   var body: some View {
@@ -957,12 +974,12 @@ private struct NativeTaskSettingsSheet: View {
               Text(target.downloader).font(.subheadline).foregroundStyle(.secondary)
               if let model {
                 if model.client == .unknown {
-                  Text("此下载器暂不支持高级设置").foregroundStyle(.secondary)
+                  Text(t("此下载器暂不支持高级设置")).foregroundStyle(.secondary)
                 } else {
                   fields(model)
                 }
               } else if !busy && !message.isEmpty {
-                Button("重新读取") { attempt += 1 }
+                Button(t("重新读取")) { attempt += 1 }
               }
             }
             .frame(maxWidth: 680, alignment: .leading).padding()
@@ -972,23 +989,23 @@ private struct NativeTaskSettingsSheet: View {
           .accessibilityIdentifier("native-task-editor")
         }
       }
-      .navigationTitle("任务设置").navigationBarTitleDisplayMode(.inline)
+      .navigationTitle(t("任务设置")).navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("关闭") { dismiss() }.disabled(busy).accessibilityIdentifier("native-task-close")
+          Button(t("关闭")) { dismiss() }.disabled(busy).accessibilityIdentifier("native-task-close")
         }
         ToolbarItem(placement: .topBarTrailing) {
           if busy {
             ProgressView()
           } else {
-            Button("保存") { Task { await save() } }
+            Button(t("保存")) { Task { await save() } }
               .disabled((try? model?.submission()) == nil)
               .accessibilityIdentifier("native-task-save")
           }
         }
         ToolbarItemGroup(placement: .keyboard) {
           Spacer()
-          Button("完成") { focused = false }
+          Button(t("完成")) { focused = false }
         }
       }
     }
@@ -999,7 +1016,7 @@ private struct NativeTaskSettingsSheet: View {
 
   /// 按公开下载器类型只展示可用选项，限速始终与服务端同单位。
   @ViewBuilder private func fields(_ current: DownloadTaskSettings) -> some View {
-    Text("速度与做种").font(.subheadline).foregroundStyle(.secondary)
+    Text(t("速度与做种")).font(.subheadline).foregroundStyle(.secondary)
     CinematicPanel(padding: 14) {
       VStack(spacing: 12) {
         input(.download, "下载限速", hint: "0 不限速")
@@ -1013,7 +1030,7 @@ private struct NativeTaskSettingsSheet: View {
         }
       }
     }
-    Text("保存位置与分类").font(.subheadline).foregroundStyle(.secondary)
+    Text(t("保存位置与分类")).font(.subheadline).foregroundStyle(.secondary)
     CinematicPanel(padding: 14) {
       VStack(alignment: .leading, spacing: 12) {
         input(.path, "保存路径", hint: "下载器路径")
@@ -1025,7 +1042,7 @@ private struct NativeTaskSettingsSheet: View {
         classification(current)
       }
     }
-    Text("追加内容").font(.subheadline).foregroundStyle(.secondary)
+    Text(t("追加内容")).font(.subheadline).foregroundStyle(.secondary)
     CinematicPanel(padding: 14) {
       VStack(spacing: 12) {
         input(.tags, "新增标签", hint: "逗号或换行分隔")
@@ -1051,48 +1068,55 @@ private struct NativeTaskSettingsSheet: View {
       })
     return VStack(alignment: .leading, spacing: 5) {
       HStack(alignment: .firstTextBaseline, spacing: 10) {
-        Text(label).fixedSize(horizontal: true, vertical: false)
-        TextField(hint, text: text, axis: multi ? .vertical : .horizontal)
+        Text(t(label)).fixedSize(horizontal: false, vertical: true)
+        TextField(t(hint), text: text, axis: multi ? .vertical : .horizontal)
           .lineLimit(multi ? 1...5 : 1...1).multilineTextAlignment(.trailing)
           .autocorrectionDisabled().textInputAutocapitalization(.never).focused($focused)
-          .accessibilityLabel(label).accessibilityIdentifier("native-task-\(field.rawValue)")
+          .accessibilityLabel(t(label)).accessibilityIdentifier("native-task-\(field.rawValue)")
         if field == .download || field == .upload || field == .minutes {
-          Text(field == .minutes ? "分钟" : "KB/s").font(.footnote).foregroundStyle(.secondary)
+          Text(field == .minutes ? t("分钟") : "KB/s").font(.footnote).foregroundStyle(.secondary)
             .fixedSize()
         }
       }
       if let problem = model?.problem(field) {
-        Text(problem).font(.caption).foregroundStyle(.red)
+        Text(t(problem)).font(.caption).foregroundStyle(.red)
       }
     }
   }
 
   /// 显式展示移动和重命名目标，用户再次确认后才执行。
   @ViewBuilder private func classification(_ current: DownloadTaskSettings) -> some View {
-    TextField("手动媒体分类（可选）", text: $category)
-      .focused($focused).onChange(of: category) { _ in preview = nil }
-      .accessibilityIdentifier("native-task-media-category")
-    if current.client == .qbittorrent {
-      Toggle("智能重命名根目录", isOn: $rename).onChange(of: rename) { _ in preview = nil }
+    HStack(spacing: 10) {
+      Text(t("媒体分类"))
+        .fixedSize(horizontal: false, vertical: true)
+      TextField(t("自动识别"), text: $category)
+        .multilineTextAlignment(.trailing)
+        .focused($focused).onChange(of: category) { _ in preview = nil }
+        .accessibilityLabel(t("手动媒体分类（可选）"))
+        .accessibilityIdentifier("native-task-media-category")
     }
-    Button("预览来源分类") { Task { await classify(nil) } }
+    if current.client == .qbittorrent {
+      Toggle(t("智能重命名根目录"), isOn: $rename).onChange(of: rename) { _ in preview = nil }
+    }
+    Button(t("预览来源分类")) { Task { await classify(nil) } }
       .disabled(current.pathEdited).accessibilityIdentifier("native-task-preview")
     if current.pathEdited {
-      Text("请先保存或撤销手动修改的路径").font(.caption).foregroundStyle(.secondary)
+      Text(t("请先保存或撤销手动修改的路径")).font(.caption).foregroundStyle(.secondary)
     }
     if let preview {
       let report = preview.report
       VStack(alignment: .leading, spacing: 6) {
-        if let value = report.category { Text("分类  \(value)") }
-        Text("当前  \(report.currentSavePath)")
-        Text("目标  \(report.targetSavePath)").accessibilityIdentifier("native-task-target")
-        if rename, let root = report.proposedRootName { Text("根目录  \(root)") }
+        if let value = report.category { Text(String(format: t("分类：%@"), value)) }
+        Text(String(format: t("当前：%@"), report.currentSavePath))
+        Text(String(format: t("目标：%@"), report.targetSavePath))
+          .accessibilityIdentifier("native-task-target")
+        if rename, let root = report.proposedRootName { Text(String(format: t("根目录：%@"), root)) }
       }.font(.footnote).textSelection(.enabled)
       if report.changed {
-        Button("确认执行来源分类") { Task { await classify(preview) } }
+        Button(t("确认执行来源分类")) { Task { await classify(preview) } }
           .accessibilityIdentifier("native-task-execute")
       } else {
-        Text("目录无需调整").font(.caption)
+        Text(t("目录无需调整")).font(.caption)
       }
     }
   }
@@ -1112,7 +1136,7 @@ private struct NativeTaskSettingsSheet: View {
         target.listEndpoint(), as: [[String: JSONValue]].self, requiring: downloadManagement
       ).value
       model = try DownloadTaskSettings(target: target, clients: clients, tasks: rows)
-    } catch { message = "无法确认任务设置，请刷新后重试" }
+    } catch { message = t("无法确认任务设置，请刷新后重试") }
   }
 
   /// 只重试未获成功回执的项目，整体业务失败时也处理已完成项。
@@ -1136,9 +1160,13 @@ private struct NativeTaskSettingsSheet: View {
           "tags": "标签", "trackers": "Tracker", "save_path": "保存路径", "category": "分类",
           "limits": "限速与做种",
         ]
-        message = failures.compactMap { names[$0] }.joined(separator: "、") + "未保存，请重试"
+        let operations = failures.compactMap { names[$0].map(t) }
+        let formatter = ListFormatter()
+        formatter.locale = Locale(identifier: currentLanguage.rawValue)
+        let list = formatter.string(from: operations) ?? operations.joined(separator: ", ")
+        message = String(format: t("%@ 未保存，请重试"), list)
       }
-    } catch { message = "未能确认保存结果，请检查任务后重试" }
+    } catch { message = t("未能确认保存结果，请检查任务后重试") }
   }
 
   /// 预览条件改变、保存路径冲突或执行失败后均需重新预览。
@@ -1170,6 +1198,6 @@ private struct NativeTaskSettingsSheet: View {
         preview = try DownloadSourcePlan(
           target: target, category: category, rename: rename, report: report)
       }
-    } catch { message = "未能确认归类结果，请检查任务后重新预览" }
+    } catch { message = t("未能确认归类结果，请检查任务后重新预览") }
   }
 }

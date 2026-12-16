@@ -27,7 +27,9 @@ import coil.fetch.Fetcher
 import coil.request.ErrorResult
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.moviepilot.designsystem.LocalNativeAppLanguage
 import com.moviepilot.designsystem.MoviePilotTheme
+import com.moviepilot.designsystem.NativeAppLanguage
 import com.moviepilot.designsystem.NativeAppearanceStore
 import com.moviepilot.rustbridge.DownloadTaskDto
 import com.moviepilot.rustbridge.DownloadTaskMediaDto
@@ -105,13 +107,17 @@ abstract class DownloadTaskCardTestHost {
         onSettings: () -> Unit = {},
         onDelete: () -> Unit = {},
         actionPending: Boolean = false,
+        language: NativeAppLanguage = NativeAppLanguage.SimplifiedChinese,
         onToggle: () -> Unit = {},
     ): MutableState<DownloadTaskDto> {
         val current = mutableStateOf(item)
         val appearance = NativeAppearanceStore(null)
         compose.setContent {
             val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale)) {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density.density, fontScale),
+                LocalNativeAppLanguage provides language,
+            ) {
                 MoviePilotTheme(appearance) {
                     Box(Modifier.widthIn(max = width).fillMaxWidth()) {
                         DownloadTaskCard(task = current.value, onToggle = onToggle,

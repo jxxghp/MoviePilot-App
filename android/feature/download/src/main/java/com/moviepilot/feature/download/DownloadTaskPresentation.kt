@@ -26,9 +26,9 @@ internal data class DownloadTaskPresentation(
 )
 
 /** 只消费后端已识别的信息，不重新猜测种子名，也不将 ETA 当成下载状态。 */
-internal fun DownloadTaskDto.cardPresentation(): DownloadTaskPresentation {
+internal fun DownloadTaskDto.cardPresentation(unknownTitle: String = "未知"): DownloadTaskPresentation {
     val mediaTitle = media?.title.orEmpty()
-    val title = mediaTitle.ifEmpty { name.ifEmpty { this.title.ifEmpty { "未知" } } }
+    val title = mediaTitle.ifEmpty { name.ifEmpty { this.title.ifEmpty { unknownTitle } } }
     val episode = listOf(
         media?.season.orEmpty() to (media?.seasonIsEmptyArray == true),
         media?.episode.orEmpty() to (media?.episodeIsEmptyArray == true),
@@ -64,7 +64,7 @@ internal fun DownloadTaskDto.cardPresentation(): DownloadTaskPresentation {
         progressText = "${floor(value).toInt()}%",
         isDownloading = downloading,
         stateText = if (downloading) "下载中" else "已暂停",
-        remainingTime = remaining?.let { "剩余 $it" },
+        remainingTime = remaining,
         downloadSpeed = downloadCardSpeed(dlspeed),
         uploadSpeed = downloadCardSpeed(upspeed),
         hasDownloadSpeed = downloadCardHasSpeed(dlspeed),

@@ -288,6 +288,7 @@ export struct NativeBackHeader {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 38;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @Prop title: string = '';
+  @Prop backAccessibility: string = '返回上一级';
   @Prop subtitle: string = '';
   @Prop trailingText: string = '';
   @Prop trailingPrimary: boolean = false;
@@ -322,7 +323,7 @@ export struct NativeBackHeader {
         this.dynamicLight
       ))
       .hoverEffect(HoverEffect.Highlight)
-      .accessibilityText('返回上一级')
+      .accessibilityText(this.backAccessibility)
       .onClick(() => this.onBack())
 
       Column({ space: 1 }) {
