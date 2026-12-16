@@ -812,6 +812,9 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.image_endpoint(name, endpoint)
                 return
         if name in self.server.profiles and self.command == "POST":
+            if endpoint in {"api/v1/transfer/manual", "api/v1/transfer/manual/target-path", "api/v1/transfer/manual/history"}:
+                self.manual_transfer_endpoint(name, endpoint, body)
+                return
             if endpoint == "api/v1/media/status":
                 self.media_status_endpoint(name, body)
                 return
@@ -1019,6 +1022,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/message/web",
             "api/v1/storage/catalog",
             "api/v1/storage/options",
+            "api/v1/storage/directories",
             "api/v1/system/env",
             "api/v1/system/module-settings",
             "api/v1/subscribe/calendar",
@@ -1359,6 +1363,8 @@ class NativeHandler(BaseHTTPRequestHandler):
             ]
         elif endpoint == "api/v1/storage/options":
             value = self.storage_options(mode)
+        elif endpoint == "api/v1/storage/directories":
+            value = []
         elif endpoint == "api/v1/workflow":
             with self.server.lock:
                 value = list(self.server.profiles[name]["workflows"])
@@ -1921,6 +1927,44 @@ class NativeHandler(BaseHTTPRequestHandler):
             self.reply(422, {"success": False})
             return
         self.reply(200, {"success": True, "message": "", "data": {"download_id": "syn-dl-9001"}})
+
+    def manual_transfer_endpoint(self, name, endpoint, body):
+        """验证实际请求的音乐枚举与预览/后台参数，绝不操作文件。"""
+        if name != "a" or self.headers.get("Authorization") != "Bearer synthetic-native-a":
+            self.reply(403, {"success": False})
+            return
+        payload = json.loads(body)
+        music = payload.get("music_type")
+        match = payload.get("music_track_match", "strict")
+        preview = payload.get("preview", False)
+        query = parse_qs(urlsplit(self.path).query)
+        valid = (
+            isinstance(payload.get("fileitem"), dict) or isinstance(payload.get("fileitems"), list)
+            or isinstance(payload.get("logid"), int)
+        ) and (
+            "overwrite_mode" not in payload and music in (None, "recording", "album")
+            and match in ("strict", "ignore_duration", "sequential")
+            and (match == "strict" or music == "album")
+            and (not preview or query.get("background") == ["false"])
+        )
+        with self.server.lock:
+            counts = self.server.profiles[name]["counts"]
+            counts[f"POST {endpoint}"] += 1
+            counts[f"manual:{'preview' if preview else 'submit'}:{music}:{match}"] += 1
+        if not valid:
+            self.reply(422, {"success": False, "message": "Invalid synthetic transfer request"})
+        elif endpoint.endswith("/target-path"):
+            self.reply(200, {"success": True, "data": {"target_storage": "local", "target_path": "/media/fixture"}})
+        elif endpoint.endswith("/history"):
+            self.reply(200, {"success": True, "data": {"history_count": 0}})
+        elif preview:
+            self.reply(200, {"success": True, "message": None, "data": {"items": [
+                {"source": "/downloads/synthetic.flac", "target": "/media/fixture/synthetic.flac",
+                 "success": True, "title": "原始预览标题", "type": "音乐"},
+                {"source": "/downloads/missing.flac", "success": False, "message": "Synthetic source is unavailable"},
+            ]}})
+        else:
+            self.reply(200, {"success": True, "message": None, "data": {"items": []}})
 
     def history_delete_endpoint(self, name, body):
         """单次删除合成整理历史记录。"""

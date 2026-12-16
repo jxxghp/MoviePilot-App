@@ -17,6 +17,10 @@
       "value": "已登录"
     },
     {
+      "name": "mp_011c7e01",
+      "value": "单曲"
+    },
+    {
       "name": "mp_014b4d16",
       "value": "保存密码"
     },
@@ -113,6 +117,10 @@
       "value": "暂无已安装插件"
     },
     {
+      "name": "mp_06793644",
+      "value": "留空自动按目录规则匹配"
+    },
+    {
       "name": "mp_06caf5dc",
       "value": "网页"
     },
@@ -183,6 +191,14 @@
     {
       "name": "mp_09fe2f71",
       "value": "无法连接此实例，请检查地址、网络和服务状态。"
+    },
+    {
+      "name": "mp_0_19b148c9",
+      "value": "0 表示不限制"
+    },
+    {
+      "name": "mp_0_30530bc1",
+      "value": "0 不限制"
     },
     {
       "name": "mp_0_3a5b2323",
@@ -373,12 +389,20 @@
       "value": "纪录"
     },
     {
+      "name": "mp_1434c1dc",
+      "value": "在线搜片指定"
+    },
+    {
       "name": "mp_1435bce4",
       "value": "无法读取所选字体。"
     },
     {
       "name": "mp_14b1137c",
       "value": "体积从大到小"
+    },
+    {
+      "name": "mp_14f4d5c3",
+      "value": "专辑"
     },
     {
       "name": "mp_14fa7995",
@@ -501,8 +525,24 @@
       "value": "字体设置暂不可用，请重试。"
     },
     {
+      "name": "mp_1_12_9f3386d4",
+      "value": "如 1-12"
+    },
+    {
+      "name": "mp_1_1_12_3544330d",
+      "value": "如 1 或 1-12"
+    },
+    {
       "name": "mp_1_1_d1d3a4ce",
       "value": "每年 1 月 1 日"
+    },
+    {
+      "name": "mp_1_996309ac",
+      "value": "如 1"
+    },
+    {
+      "name": "mp_1_c78c2a8f",
+      "value": "留空自动，如 1"
     },
     {
       "name": "mp_1_eea4bd1a",
@@ -515,6 +555,10 @@
     {
       "name": "mp_1a317b13",
       "value": "登录密码"
+    },
+    {
+      "name": "mp_1a5c2087",
+      "value": "正在整理…"
     },
     {
       "name": "mp_1ac7a893",
@@ -569,6 +613,10 @@
       "value": "确认删除下载任务及文件"
     },
     {
+      "name": "mp_1e0e129f",
+      "value": "输入片名、剧名或专辑名搜索"
+    },
+    {
       "name": "mp_1e1c4ea8",
       "value": "隐藏的模块不会在「发现」页中显示，可随时重新开启。"
     },
@@ -601,6 +649,10 @@
       "value": "输入新文件名"
     },
     {
+      "name": "mp_1f46b078",
+      "value": "后台异步执行"
+    },
+    {
       "name": "mp_1fc1afc5",
       "value": "继续"
     },
@@ -623,6 +675,10 @@
     {
       "name": "mp_21147016",
       "value": "搜索或输入自定义值"
+    },
+    {
+      "name": "mp_2124bf88",
+      "value": "正在检索匹配媒体"
     },
     {
       "name": "mp_21386c11",
@@ -715,6 +771,10 @@
     {
       "name": "mp_252720cc",
       "value": "删除字幕字体？"
+    },
+    {
+      "name": "mp_256783b7",
+      "value": "开启"
     },
     {
       "name": "mp_25e74dce",
@@ -829,6 +889,10 @@
       "value": "返回上级目录"
     },
     {
+      "name": "mp_2b18bf55",
+      "value": "剧集识别参数（可选）"
+    },
+    {
       "name": "mp_2b1a13e1",
       "value": "登录状态已变化，请重新打开设置。"
     },
@@ -929,6 +993,10 @@
       "value": "移除"
     },
     {
+      "name": "mp_2fb28563",
+      "value": "整理请求失败：%s"
+    },
+    {
       "name": "mp_2ff7d8aa",
       "value": "浏览与安装社区扩展"
     },
@@ -1025,6 +1093,10 @@
       "value": "服务暂时不可用，正在自动重试…"
     },
     {
+      "name": "mp_342c27e7",
+      "value": "添加到整理队列"
+    },
+    {
       "name": "mp_343b23e7",
       "value": "点击项目或长按可切换选中"
     },
@@ -1101,6 +1173,10 @@
       "value": "有效期至"
     },
     {
+      "name": "mp_37f7f64f",
+      "value": "搜索失败：%s"
+    },
+    {
       "name": "mp_37f86ac4",
       "value": "合并重复弹幕"
     },
@@ -1123,6 +1199,10 @@
     {
       "name": "mp_38ca9538",
       "value": "适用于全能增强内核，下次播放生效。"
+    },
+    {
+      "name": "mp_38da7eb7",
+      "value": "音乐实体类型"
     },
     {
       "name": "mp_390c0747",
@@ -1229,6 +1309,10 @@
       "value": "全选"
     },
     {
+      "name": "mp_3e7300bb",
+      "value": "清理旧目标并重新整理"
+    },
+    {
       "name": "mp_3ed4150b",
       "value": "已断开"
     },
@@ -1245,8 +1329,16 @@
       "value": "文件管理"
     },
     {
+      "name": "mp_3f33bc49",
+      "value": "忽略时长"
+    },
+    {
       "name": "mp_3f8d8bf6",
       "value": "普通成员"
+    },
+    {
+      "name": "mp_3fa69858",
+      "value": "媒体识别"
     },
     {
       "name": "mp_3fc467df",
@@ -1263,6 +1355,10 @@
     {
       "name": "mp_4095efa1",
       "value": "暂停任务"
+    },
+    {
+      "name": "mp_40bbd75c",
+      "value": "集数偏移"
     },
     {
       "name": "mp_40fc30c6",
@@ -1313,6 +1409,10 @@
       "value": "自动化流程与节点画布"
     },
     {
+      "name": "mp_439a485d",
+      "value": "按类型分类子目录"
+    },
+    {
       "name": "mp_43d7f8ce",
       "value": "下载速度"
     },
@@ -1361,6 +1461,10 @@
       "value": "音频"
     },
     {
+      "name": "mp_4630dde5",
+      "value": "跳过已成功整理文件"
+    },
+    {
       "name": "mp_465d0b49",
       "value": "未获得相机或麦克风权限"
     },
@@ -1391,6 +1495,10 @@
     {
       "name": "mp_4771a689",
       "value": "删除记录、源文件和媒体库文件"
+    },
+    {
+      "name": "mp_48316b8e",
+      "value": "识别数据源"
     },
     {
       "name": "mp_483f2e6e",
@@ -1447,6 +1555,10 @@
     {
       "name": "mp_4b81846f",
       "value": "服务"
+    },
+    {
+      "name": "mp_4b86a8d3",
+      "value": "目标目录"
     },
     {
       "name": "mp_4ba33872",
@@ -1565,6 +1677,10 @@
       "value": "外观与本机"
     },
     {
+      "name": "mp_4fffa9e3",
+      "value": "未生成可预览的整理项。"
+    },
+    {
       "name": "mp_4k_strm_7f4048a7",
       "value": "大缓冲（4K / STRM）"
     },
@@ -1575,6 +1691,10 @@
     {
       "name": "mp_5020d33a",
       "value": "重新识别"
+    },
+    {
+      "name": "mp_5053e7a8",
+      "value": "未找到匹配的媒体结果，请简化关键词重试。"
     },
     {
       "name": "mp_507ec270",
@@ -1657,6 +1777,10 @@
       "value": "删除通行密钥"
     },
     {
+      "name": "mp_53e32830",
+      "value": "可选"
+    },
+    {
       "name": "mp_54a45c1f",
       "value": "下载器「%s」暂无活动种子，可右上角切换为全部下载器。"
     },
@@ -1681,8 +1805,16 @@
       "value": "快捷工具与系统诊断"
     },
     {
+      "name": "mp_56c841b2",
+      "value": "指定季号"
+    },
+    {
       "name": "mp_56e68f31",
       "value": "已复用订阅「%s」"
+    },
+    {
+      "name": "mp_5799d90a",
+      "value": "自动（跟随目录配置）"
     },
     {
       "name": "mp_57fce0c4",
@@ -1773,6 +1905,10 @@
       "value": "限速与做种"
     },
     {
+      "name": "mp_5ccb4684",
+      "value": "点击搜索片名"
+    },
+    {
       "name": "mp_5d581564",
       "value": "收起"
     },
@@ -1807,6 +1943,10 @@
     {
       "name": "mp_5f76edc5",
       "value": "未知错误"
+    },
+    {
+      "name": "mp_5f7ee267",
+      "value": "刮削元数据"
     },
     {
       "name": "mp_5f83e7f6",
@@ -1847,6 +1987,10 @@
     {
       "name": "mp_613305fc",
       "value": "字号大小"
+    },
+    {
+      "name": "mp_6158ff4d",
+      "value": "搜索并选择媒体"
     },
     {
       "name": "mp_6229debc",
@@ -1905,6 +2049,10 @@
       "value": "订阅历史"
     },
     {
+      "name": "mp_64ddae31",
+      "value": "自动 · %s"
+    },
+    {
       "name": "mp_64f2b4a7",
       "value": "字幕读取失败，请选择其他字幕或检查后台连接。"
     },
@@ -1915,6 +2063,10 @@
     {
       "name": "mp_64fc3a81",
       "value": "关闭后密码只在本次运行内有效"
+    },
+    {
+      "name": "mp_653bdf7d",
+      "value": "目标存储与方式"
     },
     {
       "name": "mp_65a876f5",
@@ -1973,6 +2125,10 @@
       "value": "地址"
     },
     {
+      "name": "mp_6826859a",
+      "value": "手动整理"
+    },
+    {
       "name": "mp_687d3b0a",
       "value": "选择界面语言"
     },
@@ -2019,6 +2175,10 @@
     {
       "name": "mp_6a24738f",
       "value": "未确认保存结果，请检查输入或重新读取任务"
+    },
+    {
+      "name": "mp_6a283e04",
+      "value": "覆盖历史记录对应的目标文件"
     },
     {
       "name": "mp_6a5829e8",
@@ -2073,6 +2233,14 @@
       "value": "插件中心"
     },
     {
+      "name": "mp_6d1ef961",
+      "value": "音乐整理模式"
+    },
+    {
+      "name": "mp_6d941b90",
+      "value": "留空使用 %s"
+    },
+    {
       "name": "mp_6da021f2",
       "value": "硬链接"
     },
@@ -2105,12 +2273,20 @@
       "value": "插件图标已加载"
     },
     {
+      "name": "mp_70459b0d",
+      "value": "源：%s"
+    },
+    {
       "name": "mp_70b20820",
       "value": "选择"
     },
     {
       "name": "mp_7185bdf9",
       "value": "已向系统申请推送令牌，稍后刷新查看绑定状态。"
+    },
+    {
+      "name": "mp_71c28929",
+      "value": "自定义集数格式"
     },
     {
       "name": "mp_71f86583",
@@ -2145,6 +2321,10 @@
       "value": "关闭设置"
     },
     {
+      "name": "mp_73660eda",
+      "value": "收起搜索"
+    },
+    {
       "name": "mp_73f8f537",
       "value": "每小时"
     },
@@ -2159,6 +2339,10 @@
     {
       "name": "mp_743aaf95",
       "value": "已选择"
+    },
+    {
+      "name": "mp_74b154be",
+      "value": "自定义路径"
     },
     {
       "name": "mp_74cebe19",
@@ -2313,6 +2497,10 @@
       "value": "家庭"
     },
     {
+      "name": "mp_7cce5660",
+      "value": "自动源"
+    },
+    {
       "name": "mp_7d126146",
       "value": "删除服务？"
     },
@@ -2357,6 +2545,14 @@
       "value": "实例认证选项无效，请检查实例入口配置。"
     },
     {
+      "name": "mp_7f7ff784",
+      "value": "留空按目录规则自动匹配"
+    },
+    {
+      "name": "mp_7fe40c57",
+      "value": "音轨匹配策略"
+    },
+    {
       "name": "mp_80ccbe80",
       "value": "查看更多%s"
     },
@@ -2377,8 +2573,16 @@
       "value": "网络缓冲"
     },
     {
+      "name": "mp_81e25794",
+      "value": "提交至后台异步执行"
+    },
+    {
       "name": "mp_823f4d1e",
       "value": "追剧日历"
+    },
+    {
+      "name": "mp_8319661c",
+      "value": "复用历史识别信息"
     },
     {
       "name": "mp_834a629f",
@@ -2429,12 +2633,20 @@
       "value": "音乐订阅"
     },
     {
+      "name": "mp_84fcd70d",
+      "value": "清空"
+    },
+    {
       "name": "mp_850ce2d8",
       "value": "时间偏移"
     },
     {
       "name": "mp_854a9a88",
       "value": "彩色弹幕"
+    },
+    {
+      "name": "mp_85f5a413",
+      "value": "豆瓣"
     },
     {
       "name": "mp_8616e254",
@@ -2465,6 +2677,10 @@
       "value": "儿童"
     },
     {
+      "name": "mp_875b23e9",
+      "value": "媒体识别与定位（可选）"
+    },
+    {
       "name": "mp_878af01d",
       "value": "底部弹幕"
     },
@@ -2491,6 +2707,10 @@
     {
       "name": "mp_892fa44d",
       "value": "批量智能重命名"
+    },
+    {
+      "name": "mp_8944627c",
+      "value": "自动刮削元数据"
     },
     {
       "name": "mp_89752c1f",
@@ -2533,12 +2753,20 @@
       "value": "操作失败，请检查网络后重试"
     },
     {
+      "name": "mp_8bdb724c",
+      "value": "自定义剧集格式"
+    },
+    {
       "name": "mp_8bfbb87b",
       "value": "返回中的当前页面"
     },
     {
       "name": "mp_8c4d505e",
       "value": "暂无内容"
+    },
+    {
+      "name": "mp_8c9f5788",
+      "value": "开始整理"
     },
     {
       "name": "mp_8ca4a7b3",
@@ -2669,6 +2897,10 @@
       "value": "弹幕服务配置"
     },
     {
+      "name": "mp_97594bf3",
+      "value": "更多高级参数"
+    },
+    {
       "name": "mp_9803e76e",
       "value": "已重命名为「%s」。"
     },
@@ -2727,6 +2959,10 @@
     {
       "name": "mp_9b64b185",
       "value": "弹幕已开启"
+    },
+    {
+      "name": "mp_9bc7d84c",
+      "value": "至：%s"
     },
     {
       "name": "mp_9c15ac62",
@@ -2873,6 +3109,10 @@
       "value": "身份验证器验证码"
     },
     {
+      "name": "mp_a40a7b7f",
+      "value": "已指定媒体：%s"
+    },
+    {
       "name": "mp_a4261d49",
       "value": "缓冲中…"
     },
@@ -2887,6 +3127,10 @@
     {
       "name": "mp_a4474dd6",
       "value": "账号与服务"
+    },
+    {
+      "name": "mp_a4575ef9",
+      "value": "清除指定媒体"
     },
     {
       "name": "mp_a4640958",
@@ -2919,6 +3163,10 @@
     {
       "name": "mp_a5d9fdec",
       "value": "欢迎回来"
+    },
+    {
+      "name": "mp_a5ed50dd",
+      "value": "指定媒体"
     },
     {
       "name": "mp_a5f8c930",
@@ -3057,6 +3305,10 @@
       "value": "进度"
     },
     {
+      "name": "mp_acfee250",
+      "value": "已自动匹配目录：%s"
+    },
+    {
       "name": "mp_ad672a46",
       "value": "查看影视详情"
     },
@@ -3075,6 +3327,10 @@
     {
       "name": "mp_ae3d026a",
       "value": "%s 海报"
+    },
+    {
+      "name": "mp_ae55450b",
+      "value": "更多高级参数（刮削 / 分类子目录 / 历史策略）"
     },
     {
       "name": "mp_ae740598",
@@ -3103,6 +3359,10 @@
     {
       "name": "mp_ai_741c6d7e",
       "value": "AI 对话与自动化操控"
+    },
+    {
+      "name": "mp_album_30062d00",
+      "value": "专辑 (album)"
     },
     {
       "name": "mp_api_key_10faa9d8",
@@ -3305,8 +3565,16 @@
       "value": "暂时无法连接"
     },
     {
+      "name": "mp_b4dd8deb",
+      "value": "默认数据源"
+    },
+    {
       "name": "mp_b4efb6cd",
       "value": "不透明度"
+    },
+    {
+      "name": "mp_b5003380",
+      "value": "曲目对齐方式"
     },
     {
       "name": "mp_b5025e10",
@@ -3473,6 +3741,10 @@
       "value": "预览来源分类"
     },
     {
+      "name": "mp_bc1decaa",
+      "value": "预览中…"
+    },
+    {
       "name": "mp_bc2b8f51",
       "value": "正在启动本地插件运行时…"
     },
@@ -3561,12 +3833,20 @@
       "value": "同时清理下载目录中的源文件"
     },
     {
+      "name": "mp_bf5faf0b",
+      "value": "自定义剧集识别格式"
+    },
+    {
       "name": "mp_bfc04721",
       "value": "密码仅用于一次性换取访问令牌，不会保存明文密码。"
     },
     {
       "name": "mp_bfc2d3fd",
       "value": "同时移除目标媒体库已整理文件"
+    },
+    {
+      "name": "mp_c0080635",
+      "value": "未知媒体"
     },
     {
       "name": "mp_c023e8d2",
@@ -3617,6 +3897,10 @@
       "value": "删除服务 %s"
     },
     {
+      "name": "mp_c3206229",
+      "value": "手动输入目标目录"
+    },
+    {
       "name": "mp_c352e4df",
       "value": "全部项目"
     },
@@ -3631,6 +3915,10 @@
     {
       "name": "mp_c493338e",
       "value": "自定义"
+    },
+    {
+      "name": "mp_c49b2b4a",
+      "value": "整理方式"
     },
     {
       "name": "mp_c4ad2079",
@@ -3757,6 +4045,10 @@
       "value": "下载器分类"
     },
     {
+      "name": "mp_ca8a6342",
+      "value": "选择识别媒体"
+    },
+    {
       "name": "mp_cb042c78",
       "value": "匹配此字段的全部值"
     },
@@ -3771,6 +4063,14 @@
     {
       "name": "mp_cb6be3e5",
       "value": "通行密钥"
+    },
+    {
+      "name": "mp_cb6ea0bb",
+      "value": "搜片"
+    },
+    {
+      "name": "mp_cbc0196e",
+      "value": "目标存储"
     },
     {
       "name": "mp_cbd05864",
@@ -3799,6 +4099,14 @@
     {
       "name": "mp_cc4403d0",
       "value": "请稍候"
+    },
+    {
+      "name": "mp_cc857632",
+      "value": "预览失败：%s"
+    },
+    {
+      "name": "mp_cc91836a",
+      "value": "可选正则或模板"
     },
     {
       "name": "mp_cc9aa20a",
@@ -3925,8 +4233,16 @@
       "value": "当前账号没有此操作权限。"
     },
     {
+      "name": "mp_d285886c",
+      "value": "预览失败"
+    },
+    {
       "name": "mp_d2ee63ce",
       "value": "两次输入的密码不一致。"
+    },
+    {
+      "name": "mp_d30fb518",
+      "value": "跳过已成功记录"
     },
     {
       "name": "mp_d30fc804",
@@ -3945,8 +4261,16 @@
       "value": "犯罪"
     },
     {
+      "name": "mp_d3ab568b",
+      "value": "覆盖历史记录重新整理"
+    },
+    {
       "name": "mp_d3d59c09",
       "value": "通知中心"
+    },
+    {
+      "name": "mp_d3ee3a2b",
+      "value": "指定集数"
     },
     {
       "name": "mp_d3fe9d44",
@@ -4049,12 +4373,20 @@
       "value": "强制刷新弹幕"
     },
     {
+      "name": "mp_d9185108",
+      "value": "存储选项加载失败，请关闭后重试。"
+    },
+    {
       "name": "mp_d91f9f56",
       "value": "选中项过多"
     },
     {
       "name": "mp_d949ea44",
       "value": "弹窗操作"
+    },
+    {
+      "name": "mp_d96ad3a8",
+      "value": "按二级分类子目录"
     },
     {
       "name": "mp_d996d7ab",
@@ -4133,6 +4465,14 @@
       "value": "%d 项内容"
     },
     {
+      "name": "mp_d_76097f4e",
+      "value": "整理预览（%d 项）"
+    },
+    {
+      "name": "mp_d_906f7546",
+      "value": "历史记录 #%d"
+    },
+    {
       "name": "mp_d_a16898b7",
       "value": "整理 (%d)"
     },
@@ -4193,6 +4533,10 @@
       "value": "重新智能识别（仅失败 %d 项）"
     },
     {
+      "name": "mp_d_e855d3a4",
+      "value": "检测到 %d 条已成功的整理历史"
+    },
+    {
       "name": "mp_d_ee8eb624",
       "value": "批量手动整理（%d 项）"
     },
@@ -4211,6 +4555,10 @@
     {
       "name": "mp_da065648",
       "value": "从头开始"
+    },
+    {
+      "name": "mp_db1dab7b",
+      "value": "留空使用默认"
     },
     {
       "name": "mp_db66c715",
@@ -4429,6 +4777,10 @@
       "value": "肥皂剧"
     },
     {
+      "name": "mp_e749788b",
+      "value": "正在匹配目标目录配置…"
+    },
+    {
       "name": "mp_e77643fa",
       "value": "重试连接"
     },
@@ -4439,6 +4791,14 @@
     {
       "name": "mp_e7cb4599",
       "value": "未认证"
+    },
+    {
+      "name": "mp_e7f4f46f",
+      "value": "整理提交失败，请检查参数后重试。"
+    },
+    {
+      "name": "mp_e83d40ee",
+      "value": "跟随目录设置"
     },
     {
       "name": "mp_e8666c37",
@@ -4541,6 +4901,10 @@
       "value": "系统阻止了此连接，请检查服务地址及设备的网络访问限制。"
     },
     {
+      "name": "mp_ed15662d",
+      "value": "严格校验"
+    },
+    {
       "name": "mp_ed340e9b",
       "value": "账号未启用，请联系管理员。"
     },
@@ -4551,6 +4915,10 @@
     {
       "name": "mp_ed5e4c3e",
       "value": "搜索“%s”"
+    },
+    {
+      "name": "mp_ed8d91c1",
+      "value": "预览整理"
     },
     {
       "name": "mp_ed917b08",
@@ -4621,6 +4989,22 @@
       "value": "Emby · Jellyfin · Plex 个人同步"
     },
     {
+      "name": "mp_ep_12_262b5466",
+      "value": "如 EP-12"
+    },
+    {
+      "name": "mp_ep_12_4fdc676d",
+      "value": "如 EP+12"
+    },
+    {
+      "name": "mp_ep_7220264f",
+      "value": "如 {ep}（可选）"
+    },
+    {
+      "name": "mp_f036bced",
+      "value": "目标路径"
+    },
+    {
       "name": "mp_f0409080",
       "value": "搜索"
     },
@@ -4635,6 +5019,10 @@
     {
       "name": "mp_f082afa3",
       "value": "目录无需调整"
+    },
+    {
+      "name": "mp_f1145038",
+      "value": "提交至服务端队列运行，无需等待完成"
     },
     {
       "name": "mp_f12849f1",
@@ -4675,6 +5063,14 @@
     {
       "name": "mp_f2f55d74",
       "value": "检测中…"
+    },
+    {
+      "name": "mp_f3128075",
+      "value": "整理请求失败，请重试"
+    },
+    {
+      "name": "mp_f3543ee2",
+      "value": "按路径顺序"
     },
     {
       "name": "mp_f3931487",
@@ -4757,6 +5153,14 @@
       "value": "个"
     },
     {
+      "name": "mp_f7e92045",
+      "value": "自动按目录规则匹配"
+    },
+    {
+      "name": "mp_f81f24e0",
+      "value": "媒体类型"
+    },
+    {
       "name": "mp_f84589c8",
       "value": "此设备未能安全保存部分登录信息，下次可能需要重新输入。"
     },
@@ -4797,6 +5201,10 @@
       "value": "顶部弹幕"
     },
     {
+      "name": "mp_f99b01ef",
+      "value": "执行选项"
+    },
+    {
       "name": "mp_f9e28a4f",
       "value": "目标：%s"
     },
@@ -4805,12 +5213,20 @@
       "value": "通知服务中心"
     },
     {
+      "name": "mp_fa3d2783",
+      "value": "自动匹配"
+    },
+    {
       "name": "mp_fa4b0700",
       "value": "输入目录名"
     },
     {
       "name": "mp_fa4e33b6",
       "value": "视频"
+    },
+    {
+      "name": "mp_fa59817e",
+      "value": "媒体项"
     },
     {
       "name": "mp_fa6968d9",
@@ -4855,6 +5271,14 @@
     {
       "name": "mp_fc2d686b",
       "value": "已安装管理与插件商店"
+    },
+    {
+      "name": "mp_fc31e478",
+      "value": "手动输入目录路径…"
+    },
+    {
+      "name": "mp_fc50b1bc",
+      "value": "选用"
     },
     {
       "name": "mp_fc58bba4",
@@ -4957,6 +5381,10 @@
       "value": "原生通知需要系统授权"
     },
     {
+      "name": "mp_ff2e17ec",
+      "value": "避免重复整理已经成功入库的文件"
+    },
+    {
       "name": "mp_ff5acbda",
       "value": "操作失败，请重试。"
     },
@@ -5041,6 +5469,42 @@
       "value": "无法建立安全的 HTTPS 连接，请检查服务器的 TLS 配置。"
     },
     {
+      "name": "mp_id_2aa14b0f",
+      "value": "搜索片名匹配 ID"
+    },
+    {
+      "name": "mp_id_58463f5d",
+      "value": "剧集组 ID"
+    },
+    {
+      "name": "mp_id_5ea1e394",
+      "value": "输入关键词搜索并点选目标媒体以自动填入 ID"
+    },
+    {
+      "name": "mp_id_6132533c",
+      "value": "手动输入媒体 ID…"
+    },
+    {
+      "name": "mp_id_6cedeaee",
+      "value": "指定媒体 ID"
+    },
+    {
+      "name": "mp_id_77a2e16a",
+      "value": "直接输入媒体 ID"
+    },
+    {
+      "name": "mp_id_8a62d97b",
+      "value": "填 ID"
+    },
+    {
+      "name": "mp_id_8f5517e1",
+      "value": "手动输入媒体 ID"
+    },
+    {
+      "name": "mp_ignore_duration_ebb4c43b",
+      "value": "忽略时长 (ignore_duration)"
+    },
+    {
       "name": "mp_ijk_dda147c6",
       "value": "IJK 增强"
     },
@@ -5087,6 +5551,10 @@
     {
       "name": "mp_media3_f7911ba3",
       "value": "Media3 原生"
+    },
+    {
+      "name": "mp_mib_82530aba",
+      "value": "最低文件大小阈值 (MiB)"
     },
     {
       "name": "mp_mkv_d2679df8",
@@ -5253,6 +5721,26 @@
       "value": "请填写 NAS 地址（内网 IP 或设备名）"
     },
     {
+      "name": "mp_part1_07da17d8",
+      "value": "如 part1（可选）"
+    },
+    {
+      "name": "mp_part1_19837cc7",
+      "value": "如 part1"
+    },
+    {
+      "name": "mp_part_1f38d1df",
+      "value": "指定 PART"
+    },
+    {
+      "name": "mp_part_457f9cf5",
+      "value": "Part 分段"
+    },
+    {
+      "name": "mp_part_9e3bfe69",
+      "value": "指定 PART 分段"
+    },
+    {
       "name": "mp_play_api_972d0fcb",
       "value": "自定义弹弹play 兼容 API 地址"
     },
@@ -5289,8 +5777,16 @@
       "value": "Rclone 移动"
     },
     {
+      "name": "mp_recording_82623f93",
+      "value": "单曲 (recording)"
+    },
+    {
       "name": "mp_safari_app_24c9c662",
       "value": "在 Safari 打开通知网页，添加到主屏幕，再从主屏幕打开并输入绑定码。通知由主屏幕网页接收，点击后可返回 App。"
+    },
+    {
+      "name": "mp_sequential_3f9922b7",
+      "value": "按路径顺序 (sequential)"
     },
     {
       "name": "mp_smb_0bfd0082",
@@ -5325,6 +5821,10 @@
       "value": "无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。"
     },
     {
+      "name": "mp_strict_b8e2c049",
+      "value": "严格校验 (strict)"
+    },
+    {
       "name": "mp_strm_0b2d2ba1",
       "value": "无法解析 STRM 文件中的有效播放直链"
     },
@@ -5349,8 +5849,24 @@
       "value": "TMDB 剧集"
     },
     {
+      "name": "mp_tmdb_bangumi_id_41643359",
+      "value": "输入片名检索 TMDB / 豆瓣 / Bangumi ID…"
+    },
+    {
+      "name": "mp_tmdb_bangumi_musicbrainz_5f339388",
+      "value": "TMDB / 豆瓣 / Bangumi / MusicBrainz ID"
+    },
+    {
       "name": "mp_tmdb_f56d5670",
       "value": "TMDB 电影"
+    },
+    {
+      "name": "mp_tmdb_id_69243c2e",
+      "value": "TMDB 剧集组 ID（可选）"
+    },
+    {
+      "name": "mp_tmdb_id_9cf7e9f2",
+      "value": "TMDB 剧集组 ID"
     },
     {
       "name": "mp_top250_494fdc91",

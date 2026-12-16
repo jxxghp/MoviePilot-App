@@ -116,6 +116,7 @@ function library(repo, musicEnabled = true) {
     RustCoreBridge: { detectPlayableMediaKind: () => 'video', isStrmPath: value => value.endsWith('.strm') },
     formatByteSize: String, buildPlaybackRequestFromStreamInfo: stream => stream,
   }, true)
+  page.t = (key, ...args) => key.replace(/%[@d]/g, () => String(args.shift()))
   page.pageActive = true
   page.musicEnabled = musicEnabled
   return page
@@ -562,7 +563,7 @@ test('关闭重开和用户改变目标后迟到匹配/预览不覆盖当前整�
   await tick()
   page.setTransferTarget(work)
   page.mtTargetPath = '/chosen'
-  hint.resolve({ targetStorage: home, targetPath: '/late', transferType: 'link', overwriteMode: 'always' })
+  hint.resolve({ targetStorage: home, targetPath: '/late', transferType: 'link' })
   await open
   assert.equal(page.mtTargetStorage, work)
   assert.equal(page.mtTargetPath, '/chosen')
@@ -576,6 +577,22 @@ test('关闭重开和用户改变目标后迟到匹配/预览不覆盖当前整�
   page.mtOptionsReady = false
   await page.runManualTransfer(false)
   assert.equal(page.mtSubmitting, false)
+})
+
+test('手动整理只在音乐专辑请求传递曲目对齐方式，原始媒体类型保持稳定', () => {
+  const page = library({})
+  Object.assign(page, { storages: catalog, mtFile: file(), mtSrcStorage: home, mtTargetStorage: home,
+    mtMediaType: '音乐', mtMusicType: 'album', mtMusicMatch: 'sequential' })
+  const album = parseNative(page.buildManualPayload(true))
+  assert.equal(album.type_name, '音乐')
+  assert.equal(album.music_type, 'album')
+  assert.equal(album.music_track_match, 'sequential')
+  assert.equal(album.overwrite_mode, undefined)
+
+  page.mtMusicType = 'recording'
+  const recording = parseNative(page.buildManualPayload(true))
+  assert.equal(recording.music_type, 'recording')
+  assert.equal(recording.music_track_match, undefined)
 })
 
 test('预览过程中修改目标时不展示旧目标结果，失败与重复点击仍正确释放状态', async () => {

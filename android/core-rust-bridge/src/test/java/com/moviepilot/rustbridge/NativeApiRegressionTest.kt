@@ -3914,6 +3914,31 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 整理预览保留逐项失败，HTTP 失败或畸形回执不能当成已提交。 */
+    @Test fun manualTransferReportsMixedPreviewAndRejectsFailedResponse() = runBlocking {
+        ApiFixture().use { api ->
+            var status = 200
+            var payload = """{"success":true,"data":{"items":[{"source":"/ok","target":"/target","success":true},{"source":"/failed","success":false,"message":"source unavailable"}]}}"""
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/transfer/manual"))
+                assertEquals("background=false", exchange.requestURI.query)
+                exchange.reply(status, payload)
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val (ok, message, rows) = repo.executeManualTransfer("{}", preview = true, background = true)
+            assertTrue(ok)
+            assertEquals("", message)
+            assertEquals(listOf(true, false), rows.map { it.success })
+            assertEquals("source unavailable", rows.last().message)
+            status = 500
+            assertFalse(repo.executeManualTransfer("{}", preview = true, background = true).first)
+            status = 200
+            payload = "invalid json"
+            assertFalse(repo.executeManualTransfer("{}", preview = true, background = true).first)
+        }
+    }
+
     /** 实例能力取交集，同品牌大小写不同的账号也不允许跨账号链接。 */
     @Test fun directoryTransferModesRequireBothInstancesAndCurrentOwner() = runBlocking {
         ApiFixture().use { api ->

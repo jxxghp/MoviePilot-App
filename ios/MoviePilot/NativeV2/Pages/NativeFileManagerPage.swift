@@ -221,6 +221,7 @@ struct NativeFileManagerPage: View {
     .sheet(item: $pendingTransfer, onDismiss: { presentQueuedSubmitNotice() }) { item in
       NativeManualTransferSheet(
         session: session,
+        language: t.language,
         fileItem: item,
         initialStorages: storages
       ) { message, _ in
@@ -254,6 +255,7 @@ struct NativeFileManagerPage: View {
     .sheet(item: $batchTransferRequest, onDismiss: { presentQueuedSubmitNotice() }) { request in
       NativeManualTransferSheet(
         session: session,
+        language: t.language,
         fileItems: request.items,
         initialStorages: storages
       ) { message, _ in
@@ -413,7 +415,7 @@ struct NativeFileManagerPage: View {
   }
 
   /// 将协议中的已知媒体类型归一到共享文案键。
-  private static func mediaTypeKey(_ raw: String) -> String? {
+  fileprivate static func mediaTypeKey(_ raw: String) -> String? {
     let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     switch value.lowercased() {
     case "movie", "film", "电影": return "电影"
@@ -1934,6 +1936,7 @@ struct NativeManualTransferSheet: View {
     case enabled = "开启"
     case disabled = "关闭"
     var id: String { rawValue }
+    /// 继承目录设置时省略对应请求值。
     var boolValue: Bool? {
       switch self {
       case .auto: nil
@@ -1944,6 +1947,7 @@ struct NativeManualTransferSheet: View {
   }
 
   let session: NativeSession
+  private let t: NativeFileStrings
   let fileItem: NativeFileItem?
   let fileItems: [NativeFileItem]
   let historyLogID: Int?
@@ -1966,7 +1970,6 @@ struct NativeManualTransferSheet: View {
   @State private var reorganize = false
 
   @State private var transferType: String = ""
-  @State private var overwriteMode: String = "never"
   @State private var mediaType: String = ""
   @State private var mediaSource: String = ""
   @State private var mediaID: String = ""
@@ -2012,13 +2015,6 @@ struct NativeManualTransferSheet: View {
     ("Rclone 移动", "rclone_move"),
   ]
 
-  private let overwriteModes: [(label: String, value: String)] = [
-    ("从不覆盖", "never"),
-    ("按文件大小覆盖", "size"),
-    ("总是覆盖", "always"),
-    ("仅保留最新版本", "latest"),
-  ]
-
   private let mediaTypes: [(label: String, value: String)] = [
     ("自动识别", ""),
     ("电影", "电影"),
@@ -2037,11 +2033,14 @@ struct NativeManualTransferSheet: View {
   /// 从文件管理页拉起手动整理。
   init(
     session: NativeSession,
+    language: AppLanguage,
     fileItem: NativeFileItem,
     initialStorages: [NativeStorageOption] = [],
     onCompleted: @escaping (String, Bool) -> Void
   ) {
+    let strings = NativeFileStrings(language: language)
     self.session = session
+    self.t = strings
     self.fileItem = fileItem
     self.fileItems = []
     self.historyLogID = nil
@@ -2051,7 +2050,7 @@ struct NativeManualTransferSheet: View {
     self.onCompleted = onCompleted
     _storages = State(
       initialValue: initialStorages.isEmpty
-        ? [NativeStorageOption(value: "local", title: "本地")] : initialStorages)
+        ? [NativeStorageOption(value: "local", title: strings("本地"))] : initialStorages)
     _targetStorage = State(initialValue: fileItem.storage)
     _fromHistory = State(initialValue: false)
   }
@@ -2059,24 +2058,27 @@ struct NativeManualTransferSheet: View {
   /// 从文件管理多选批量整理。
   init(
     session: NativeSession,
+    language: AppLanguage,
     fileItems: [NativeFileItem],
     initialStorages: [NativeStorageOption] = [],
     onCompleted: @escaping (String, Bool) -> Void
   ) {
+    let strings = NativeFileStrings(language: language)
     self.session = session
+    self.t = strings
     self.fileItem = fileItems.count == 1 ? fileItems.first : nil
     self.fileItems = fileItems
     self.historyLogID = nil
     self.sourceTitleHint =
-      fileItems.count == 1 ? (fileItems.first?.displayName ?? "") : "已选 \(fileItems.count) 项"
+      fileItems.count == 1 ? (fileItems.first?.displayName ?? "") : strings("已选 %d 项", fileItems.count)
     self.sourcePathHint =
       fileItems.count == 1
-      ? (fileItems.first?.path ?? "") : "批量手动整理（\(fileItems.count) 项）"
+      ? (fileItems.first?.path ?? "") : strings("批量手动整理（%d 项）", fileItems.count)
     self.sourceStorageHint = fileItems.first?.storage ?? "local"
     self.onCompleted = onCompleted
     _storages = State(
       initialValue: initialStorages.isEmpty
-        ? [NativeStorageOption(value: "local", title: "本地")] : initialStorages)
+        ? [NativeStorageOption(value: "local", title: strings("本地"))] : initialStorages)
     _targetStorage = State(initialValue: fileItems.first?.storage ?? "local")
     _fromHistory = State(initialValue: false)
   }
@@ -2084,6 +2086,7 @@ struct NativeManualTransferSheet: View {
   /// 从整理历史页拉起重新整理。
   init(
     session: NativeSession,
+    language: AppLanguage,
     historyLogID: Int,
     sourceHint: String?,
     titleHint: String,
@@ -2093,15 +2096,17 @@ struct NativeManualTransferSheet: View {
     defaultMediaID: String?,
     onCompleted: @escaping (String, Bool) -> Void
   ) {
+    let strings = NativeFileStrings(language: language)
     self.session = session
+    self.t = strings
     self.fileItem = nil
     self.fileItems = []
     self.historyLogID = historyLogID
     self.sourceTitleHint = titleHint
-    self.sourcePathHint = sourceHint ?? "历史记录 #\(historyLogID)"
+    self.sourcePathHint = sourceHint ?? strings("历史记录 #%d", historyLogID)
     self.sourceStorageHint = defaultTargetStorage ?? "local"
     self.onCompleted = onCompleted
-    _storages = State(initialValue: [NativeStorageOption(value: "local", title: "本地")])
+    _storages = State(initialValue: [NativeStorageOption(value: "local", title: strings("本地"))])
     _targetStorage = State(initialValue: defaultTargetStorage ?? "local")
     _mediaType = State(initialValue: defaultMediaType ?? "")
     _mediaSource = State(initialValue: defaultMediaSource ?? "")
@@ -2153,12 +2158,12 @@ struct NativeManualTransferSheet: View {
         }
         .scrollIndicators(.hidden)
       }
-      .navigationTitle(historyLogID != nil ? "重新整理" : "手动整理")
+      .navigationTitle(t(historyLogID != nil ? "重新整理" : "手动整理"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("关闭") {
+          Button(t("关闭")) {
             dismiss()
           }
           .tint(.primary)
@@ -2174,31 +2179,32 @@ struct NativeManualTransferSheet: View {
           transferType = ""
         }
       }
-      .alert("手动输入目标目录", isPresented: $showingCustomPathAlert) {
-        TextField("留空自动按目录规则匹配", text: $customPathDraft)
+      .alert(t("手动输入目标目录"), isPresented: $showingCustomPathAlert) {
+        TextField(t("留空自动按目录规则匹配"), text: $customPathDraft)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
-        Button("确定") {
+        Button(t("确定")) {
           targetPath = customPathDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        Button("取消", role: .cancel) {}
+        Button(t("取消"), role: .cancel) {}
       }
-      .alert("手动输入媒体 ID", isPresented: $showingManualMediaIDAlert) {
-        TextField("TMDB / 豆瓣 / Bangumi / MusicBrainz ID", text: $manualMediaIDDraft)
+      .alert(t("手动输入媒体 ID"), isPresented: $showingManualMediaIDAlert) {
+        TextField(t("TMDB / 豆瓣 / Bangumi / MusicBrainz ID"), text: $manualMediaIDDraft)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
-        Button("确定") {
+        Button(t("确定")) {
           let cleaned = manualMediaIDDraft.trimmingCharacters(in: .whitespacesAndNewlines)
           if cleaned != mediaID {
             selectedMediaTitle = nil
           }
           mediaID = cleaned
         }
-        Button("取消", role: .cancel) {}
+        Button(t("取消"), role: .cancel) {}
       }
       .sheet(isPresented: $showingMediaPicker) {
         NativeManualTransferMediaPickerSheet(
           session: session,
+          t: t,
           initialKeyword: sourceTitleHint,
           preferMusic: mediaType == "音乐",
           onEnterManualID: { enteredID in
@@ -2254,7 +2260,7 @@ struct NativeManualTransferSheet: View {
             Image(systemName: "checkmark.circle.fill")
               .font(.caption2)
               .foregroundStyle(NativeTheme.success)
-            Text("已自动匹配目录：\(matchedTargetHint)")
+            Text(t("已自动匹配目录：%@", matchedTargetHint))
               .font(.caption2.weight(.medium))
               .foregroundStyle(NativeTheme.success)
               .lineLimit(1)
@@ -2263,7 +2269,7 @@ struct NativeManualTransferSheet: View {
         } else if isLoadingMetadata {
           HStack(spacing: 6) {
             ProgressView().controlSize(.mini)
-            Text("正在匹配目标目录配置…")
+            Text(t("正在匹配目标目录配置…"))
               .font(.caption2)
               .foregroundStyle(.secondary)
           }
@@ -2279,21 +2285,21 @@ struct NativeManualTransferSheet: View {
         HStack(spacing: 8) {
           Image(systemName: "clock.badge.checkmark")
             .foregroundStyle(NativeTheme.warning)
-          Text("检测到 \(matchedHistoryCount) 条已成功的整理历史")
+          Text(t("检测到 %d 条已成功的整理历史", matchedHistoryCount))
             .font(.caption.weight(.semibold))
             .foregroundStyle(.primary)
           Spacer()
         }
         .padding(.horizontal, 15).padding(.vertical, 10)
         CinematicFormDivider()
-        Toggle("跳过已成功记录", isOn: $skipSuccess)
+        Toggle(t("跳过已成功记录"), isOn: $skipSuccess)
           .font(.subheadline)
           .foregroundStyle(.primary)
           .tint(appearance.accentColor)
           .padding(.horizontal, 15).padding(.vertical, 10)
         if !skipSuccess {
           CinematicFormDivider()
-          Toggle("清理旧目标并重新整理", isOn: $reorganize)
+          Toggle(t("清理旧目标并重新整理"), isOn: $reorganize)
             .font(.subheadline)
             .foregroundStyle(.primary)
             .tint(appearance.accentColor)
@@ -2303,10 +2309,10 @@ struct NativeManualTransferSheet: View {
     }
   }
 
-  /// 分组 1：目标存储、目标目录（对齐设置页无内边框单行选择）、整理方式与覆盖模式。
+  /// 使用原生设置行选择目标存储、目录及整理方式。
   private var targetSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      sectionHeader("目标存储与方式")
+      sectionHeader(t("目标存储与方式"))
       CinematicPanel(padding: 0) {
         VStack(spacing: 0) {
           Menu {
@@ -2324,7 +2330,7 @@ struct NativeManualTransferSheet: View {
             }
           } label: {
             settingsMenuRowContent(
-              title: "目标存储",
+              title: t("目标存储"),
               value: storages.first(where: { $0.value == targetStorage })?.title ?? targetStorage
             )
           }
@@ -2338,9 +2344,9 @@ struct NativeManualTransferSheet: View {
                 targetPath = ""
               } label: {
                 if targetPath.isEmpty {
-                  Label("自动按目录规则匹配", systemImage: "checkmark")
+                  Label(t("自动按目录规则匹配"), systemImage: "checkmark")
                 } else {
-                  Text("自动按目录规则匹配")
+                  Text(t("自动按目录规则匹配"))
                 }
               }
               if !filteredLibraryDirectories.isEmpty {
@@ -2367,17 +2373,17 @@ struct NativeManualTransferSheet: View {
                 customPathDraft = targetPath
                 showingCustomPathAlert = true
               } label: {
-                Label("手动输入目录路径…", systemImage: "pencil")
+                Label(t("手动输入目录路径…"), systemImage: "pencil")
               }
             } label: {
               let displayValue: String = {
                 let trimmed = targetPath.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { return trimmed }
-                if let hint = matchedTargetHint, !hint.isEmpty { return "自动 · \(hint)" }
-                return "自动匹配"
+                if let hint = matchedTargetHint, !hint.isEmpty { return t("自动 · %@", hint) }
+                return t("自动匹配")
               }()
               HStack(spacing: 10) {
-                Text("目标目录")
+                Text(t("目标目录"))
                   .font(.body)
                   .foregroundStyle(.primary)
                 Spacer(minLength: 8)
@@ -2412,38 +2418,16 @@ struct NativeManualTransferSheet: View {
                 transferType = option.value
               } label: {
                 if transferType == option.value {
-                  Label(option.label, systemImage: "checkmark")
+                  Label(t(option.label), systemImage: "checkmark")
                 } else {
-                  Text(option.label)
+                  Text(t(option.label))
                 }
               }
             }
           } label: {
             settingsMenuRowContent(
-              title: "整理方式",
-              value: transferTypes.first(where: { $0.value == transferType })?.label ?? "自动"
-            )
-          }
-          .buttonStyle(.plain)
-
-          CinematicFormDivider()
-
-          Menu {
-            ForEach(overwriteModes, id: \.value) { option in
-              Button {
-                overwriteMode = option.value
-              } label: {
-                if overwriteMode == option.value {
-                  Label(option.label, systemImage: "checkmark")
-                } else {
-                  Text(option.label)
-                }
-              }
-            }
-          } label: {
-            settingsMenuRowContent(
-              title: "覆盖模式",
-              value: overwriteModes.first(where: { $0.value == overwriteMode })?.label ?? "从不覆盖"
+              title: t("整理方式"),
+              value: t(transferTypes.first(where: { $0.value == transferType })?.label ?? "自动")
             )
           }
           .buttonStyle(.plain)
@@ -2455,7 +2439,7 @@ struct NativeManualTransferSheet: View {
   /// 分组 2：媒体识别覆写（类型、数据源、无边框单行媒体搜索与回显、季集/音乐参数）。
   private var mediaOverrideSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      sectionHeader("媒体识别与定位（可选）")
+      sectionHeader(t("媒体识别与定位（可选）"))
       CinematicPanel(padding: 0) {
         VStack(spacing: 0) {
           Menu {
@@ -2465,16 +2449,16 @@ struct NativeManualTransferSheet: View {
                 mediaType = option.value
               } label: {
                 if mediaType == option.value {
-                  Label(option.label, systemImage: "checkmark")
+                  Label(t(option.label), systemImage: "checkmark")
                 } else {
-                  Text(option.label)
+                  Text(t(option.label))
                 }
               }
             }
           } label: {
             settingsMenuRowContent(
-              title: "媒体类型",
-              value: mediaTypes.first(where: { $0.value == mediaType })?.label ?? "自动识别"
+              title: t("媒体类型"),
+              value: t(mediaTypes.first(where: { $0.value == mediaType })?.label ?? "自动识别")
             )
           }
           .buttonStyle(.plain)
@@ -2489,16 +2473,16 @@ struct NativeManualTransferSheet: View {
                 mediaSource = option.value
               } label: {
                 if mediaSource == option.value {
-                  Label(option.label, systemImage: "checkmark")
+                  Label(t(option.label), systemImage: "checkmark")
                 } else {
-                  Text(option.label)
+                  Text(t(option.label))
                 }
               }
             }
           } label: {
             settingsMenuRowContent(
-              title: "识别数据源",
-              value: mediaSources.first(where: { $0.value == mediaSource })?.label ?? "自动"
+              title: t("识别数据源"),
+              value: t(mediaSources.first(where: { $0.value == mediaSource })?.label ?? "自动")
             )
           }
           .buttonStyle(.plain)
@@ -2511,14 +2495,14 @@ struct NativeManualTransferSheet: View {
             } label: {
               let trimmedID = mediaID.trimmingCharacters(in: .whitespacesAndNewlines)
               let labelText: String = {
-                guard !trimmedID.isEmpty else { return "自动识别" }
+                guard !trimmedID.isEmpty else { return t("自动识别") }
                 if let selectedMediaTitle, !selectedMediaTitle.isEmpty {
                   return "\(selectedMediaTitle) (\(trimmedID))"
                 }
                 return "ID · \(trimmedID)"
               }()
               HStack(spacing: 10) {
-                Text("指定媒体")
+                Text(t("指定媒体"))
                   .font(.body)
                   .foregroundStyle(.primary)
                 Spacer(minLength: 8)
@@ -2539,20 +2523,20 @@ struct NativeManualTransferSheet: View {
               Button {
                 showingMediaPicker = true
               } label: {
-                Label("搜索并选择媒体", systemImage: "magnifyingglass")
+                Label(t("搜索并选择媒体"), systemImage: "magnifyingglass")
               }
               Button {
                 manualMediaIDDraft = mediaID
                 showingManualMediaIDAlert = true
               } label: {
-                Label("手动输入媒体 ID…", systemImage: "number")
+                Label(t("手动输入媒体 ID…"), systemImage: "number")
               }
               if !mediaID.isEmpty {
                 Button(role: .destructive) {
                   mediaID = ""
                   selectedMediaTitle = nil
                 } label: {
-                  Label("清除指定媒体", systemImage: "xmark.circle")
+                  Label(t("清除指定媒体"), systemImage: "xmark.circle")
                 }
               }
             }
@@ -2573,11 +2557,11 @@ struct NativeManualTransferSheet: View {
             || !episodeOffset.isEmpty
           {
             CinematicFormDivider()
-            compactField(title: "指定季号", placeholder: "留空自动，如 1", text: $seasonText, numeric: true)
+            compactField(title: t("指定季号"), placeholder: t("留空自动，如 1"), text: $seasonText, numeric: true)
             CinematicFormDivider()
-            compactField(title: "指定集数", placeholder: "如 1 或 1-12", text: $episodeDetail)
+            compactField(title: t("指定集数"), placeholder: t("如 1 或 1-12"), text: $episodeDetail)
             CinematicFormDivider()
-            compactField(title: "集数偏移", placeholder: "如 EP+12", text: $episodeOffset)
+            compactField(title: t("集数偏移"), placeholder: t("如 EP+12"), text: $episodeOffset)
           }
 
           if policyStore.isMusicEnabled && mediaType == "音乐" {
@@ -2587,49 +2571,48 @@ struct NativeManualTransferSheet: View {
                 musicType = ""
               } label: {
                 if musicType.isEmpty {
-                  Label("自动", systemImage: "checkmark")
+                  Label(t("自动"), systemImage: "checkmark")
                 } else {
-                  Text("自动")
+                  Text(t("自动"))
                 }
               }
               Button {
                 musicType = "album"
               } label: {
                 if musicType == "album" {
-                  Label("专辑 (album)", systemImage: "checkmark")
+                  Label(t("专辑 (album)"), systemImage: "checkmark")
                 } else {
-                  Text("专辑 (album)")
+                  Text(t("专辑 (album)"))
                 }
               }
               Button {
                 musicType = "recording"
               } label: {
                 if musicType == "recording" {
-                  Label("单曲 (recording)", systemImage: "checkmark")
+                  Label(t("单曲 (recording)"), systemImage: "checkmark")
                 } else {
-                  Text("单曲 (recording)")
+                  Text(t("单曲 (recording)"))
                 }
               }
             } label: {
               settingsMenuRowContent(
-                title: "音乐实体类型",
-                value: musicType == "album"
-                  ? "专辑" : (musicType == "recording" ? "单曲" : "自动")
+                title: t("音乐实体类型"),
+                value: t(musicType == "album" ? "专辑" : (musicType == "recording" ? "单曲" : "自动"))
               )
             }
             .buttonStyle(.plain)
             if musicType == "album" {
               CinematicFormDivider()
               Menu {
-                Button("严格校验 (strict)") { musicTrackMatch = "strict" }
-                Button("忽略时长 (ignore_duration)") { musicTrackMatch = "ignore_duration" }
-                Button("按路径顺序 (sequential)") { musicTrackMatch = "sequential" }
+                Button(t("严格校验 (strict)")) { musicTrackMatch = "strict" }
+                Button(t("忽略时长 (ignore_duration)")) { musicTrackMatch = "ignore_duration" }
+                Button(t("按路径顺序 (sequential)")) { musicTrackMatch = "sequential" }
               } label: {
                 settingsMenuRowContent(
-                  title: "曲目对齐方式",
-                  value: musicTrackMatch == "ignore_duration"
+                  title: t("曲目对齐方式"),
+                  value: t(musicTrackMatch == "ignore_duration"
                     ? "忽略时长"
-                    : (musicTrackMatch == "sequential" ? "按路径顺序" : "严格校验")
+                    : (musicTrackMatch == "sequential" ? "按路径顺序" : "严格校验"))
                 )
               }
               .buttonStyle(.plain)
@@ -2643,10 +2626,10 @@ struct NativeManualTransferSheet: View {
   /// 分组 3：整理行为与高级开关。
   private var behaviorSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      sectionHeader("执行选项")
+      sectionHeader(t("执行选项"))
       CinematicPanel(padding: 0) {
         VStack(spacing: 0) {
-          Toggle("后台异步执行", isOn: $runInBackground)
+          Toggle(t("后台异步执行"), isOn: $runInBackground)
             .font(.body)
             .foregroundStyle(.primary)
             .tint(appearance.accentColor)
@@ -2655,7 +2638,7 @@ struct NativeManualTransferSheet: View {
 
           if historyLogID != nil {
             CinematicFormDivider()
-            Toggle("复用历史识别信息", isOn: $fromHistory)
+            Toggle(t("复用历史识别信息"), isOn: $fromHistory)
               .font(.body)
               .foregroundStyle(.primary)
               .tint(appearance.accentColor)
@@ -2670,7 +2653,7 @@ struct NativeManualTransferSheet: View {
             }
           } label: {
             HStack {
-              Text("更多高级参数")
+              Text(t("更多高级参数"))
                 .font(.body)
                 .foregroundStyle(.primary)
               Spacer()
@@ -2687,23 +2670,23 @@ struct NativeManualTransferSheet: View {
 
           if showingAdvancedOptions {
             CinematicFormDivider()
-            triStatePicker(title: "刮削元数据", selection: $scrapeChoice)
+            triStatePicker(title: t("刮削元数据"), selection: $scrapeChoice)
             CinematicFormDivider()
-            triStatePicker(title: "按类型分类子目录", selection: $typeFolderChoice)
+            triStatePicker(title: t("按类型分类子目录"), selection: $typeFolderChoice)
             CinematicFormDivider()
-            triStatePicker(title: "按二级分类子目录", selection: $categoryFolderChoice)
+            triStatePicker(title: t("按二级分类子目录"), selection: $categoryFolderChoice)
             CinematicFormDivider()
             compactField(
-              title: "最低文件大小阈值 (MiB)", placeholder: "0 表示不限制",
+              title: t("最低文件大小阈值 (MiB)"), placeholder: t("0 表示不限制"),
               text: $minFilesizeText, numeric: true)
             if mediaType != "音乐" {
               CinematicFormDivider()
               compactField(
-                title: "自定义剧集识别格式", placeholder: "留空使用默认", text: $episodeFormat)
+                title: t("自定义剧集识别格式"), placeholder: t("留空使用默认"), text: $episodeFormat)
               CinematicFormDivider()
-              compactField(title: "指定 PART", placeholder: "如 part1", text: $episodePart)
+              compactField(title: t("指定 PART"), placeholder: t("如 part1"), text: $episodePart)
               CinematicFormDivider()
-              compactField(title: "剧集组 ID", placeholder: "可选", text: $episodeGroup)
+              compactField(title: t("剧集组 ID"), placeholder: t("可选"), text: $episodeGroup)
             }
           }
         }
@@ -2714,7 +2697,7 @@ struct NativeManualTransferSheet: View {
   /// 手动整理预览结果展示区。
   private var previewSection: some View {
     VStack(alignment: .leading, spacing: 8) {
-      sectionHeader("整理预览（\(previewItems.count) 项）")
+      sectionHeader(t("整理预览（%d 项）", previewItems.count))
       CinematicPanel(padding: 13) {
         VStack(alignment: .leading, spacing: 10) {
           if let previewError {
@@ -2737,31 +2720,31 @@ struct NativeManualTransferSheet: View {
                 .font(.caption)
                 .foregroundStyle(
                   entry.success == false ? NativeTheme.danger : NativeTheme.success)
-                Text(entry.displayTitle)
+                Text(entry.displayTitle(fallback: t("媒体项")))
                   .font(.caption.weight(.semibold))
                   .foregroundStyle(.primary)
                   .lineLimit(1)
                 Spacer(minLength: 4)
                 if let type = entry.type, !type.isEmpty {
-                  Text(type)
+                  Text(NativeFileManagerPage.mediaTypeKey(type).map { t($0) } ?? type)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 }
               }
               if let src = entry.source, !src.isEmpty {
-                Text("源：\((src as NSString).lastPathComponent)")
+                Text(t("源：%@", (src as NSString).lastPathComponent))
                   .font(.caption2.monospaced())
                   .foregroundStyle(.secondary)
                   .lineLimit(1)
               }
               if let target = entry.target, !target.isEmpty {
-                Text("至：\(target)")
+                Text(t("至：%@", target))
                   .font(.caption2.monospaced())
                   .foregroundStyle(NativeTheme.brand)
                   .lineLimit(2)
               }
-              if let message = entry.message, !message.isEmpty, entry.success == false {
-                Text(message)
+              if entry.success == false {
+                Text(nonEmptyResultMessage(entry.message) ?? t("预览失败"))
                   .font(.caption2)
                   .foregroundStyle(NativeTheme.warning)
               }
@@ -2784,7 +2767,7 @@ struct NativeManualTransferSheet: View {
           } else {
             Image(systemName: "eye")
           }
-          Text(isPreviewing ? "预览中…" : "预览整理")
+          Text(t(isPreviewing ? "预览中…" : "预览整理"))
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(Color.primary.opacity(0.94))
@@ -2811,7 +2794,8 @@ struct NativeManualTransferSheet: View {
           } else {
             Image(systemName: "tray.and.arrow.down")
           }
-          Text(isSubmitting ? "正在整理…" : "添加到整理队列")
+          let action = runInBackground ? "添加到整理队列" : "开始整理"
+          Text(t(isSubmitting ? "正在整理…" : action))
         }
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(NativeTheme.primaryButtonForeground)
@@ -2885,9 +2869,10 @@ struct NativeManualTransferSheet: View {
         .foregroundStyle(Color.secondary.opacity(0.85))
     }
     .buttonStyle(.plain)
-    .accessibilityLabel("清空")
+    .accessibilityLabel(t("清空"))
   }
 
+  /// 构建支持继承与显式开关的右侧选单。
   private func triStatePicker(title: String, selection: Binding<TriStateChoice>) -> some View {
     Menu {
       ForEach(TriStateChoice.allCases) { option in
@@ -2895,18 +2880,19 @@ struct NativeManualTransferSheet: View {
           selection.wrappedValue = option
         } label: {
           if selection.wrappedValue == option {
-            Label(option.rawValue, systemImage: "checkmark")
+            Label(t(option.rawValue), systemImage: "checkmark")
           } else {
-            Text(option.rawValue)
+            Text(t(option.rawValue))
           }
         }
       }
     } label: {
-      settingsMenuRowContent(title: title, value: selection.wrappedValue.rawValue)
+      settingsMenuRowContent(title: title, value: t(selection.wrappedValue.rawValue))
     }
     .buttonStyle(.plain)
   }
 
+  /// 使用与同组选择行一致的左侧标签和右侧输入。
   private func compactField(
     title: String,
     placeholder: String,
@@ -2942,7 +2928,7 @@ struct NativeManualTransferSheet: View {
     isLoadingMetadata = true
     defer { isLoadingMetadata = false }
     guard await loadStoragesIfNeeded() else {
-      previewError = "存储选项加载失败，请关闭后重试。"
+      previewError = t("存储选项加载失败，请关闭后重试。")
       return
     }
     guard !Task.isCancelled else { return }
@@ -3100,6 +3086,14 @@ struct NativeManualTransferSheet: View {
       skipSuccess: skipSuccess)
   }
 
+  /// 过滤空白回执，保留有内容的服务端提示原文。
+  private func nonEmptyResultMessage(_ message: String?) -> String? {
+    guard let message, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return nil
+    }
+    return message
+  }
+
   /// 执行整理预览或正式整理提交（`POST /api/v1/transfer/manual?background=...`）。
   private func executeTransfer(preview: Bool) async {
     guard storageOptionsReady, !isLoadingMetadata else { return }
@@ -3129,30 +3123,19 @@ struct NativeManualTransferSheet: View {
       let resp = try await session.request(
         endpoint, as: NativeManualTransferEnvelope<NativeManualTransferResultPayload>.self
       ).value
+      let serverMessage = nonEmptyResultMessage(resp.message) ?? nonEmptyResultMessage(resp.data?.message)
       if preview {
         previewItems = resp.data?.items ?? []
         if resp.success == false || previewItems.isEmpty {
-          previewError =
-            resp.message?.isEmpty == false
-            ? resp.message! : (resp.data?.message ?? "未生成可预览的整理项。")
+          previewError = serverMessage ?? t(resp.success == false ? "预览失败" : "未生成可预览的整理项。")
         }
       } else {
         if resp.success == false {
           submitIsError = true
-          submitFeedback =
-            resp.message?.isEmpty == false
-            ? resp.message! : (resp.data?.message ?? "整理提交失败，请检查参数后重试。")
+          submitFeedback = serverMessage ?? t("整理提交失败，请检查参数后重试。")
           return
         }
-        let message: String
-        if runInBackground {
-          message = "已提交服务器"
-        } else {
-          message =
-            resp.message?.isEmpty == false
-            ? resp.message!
-            : (resp.data?.message ?? "整理已完成「\(sourceTitleHint)」。")
-        }
+        let message = serverMessage ?? t("已提交服务器")
         if let item = payload.fileitem {
           invalidateNativeFileDirectory(
             storage: item.storage,
@@ -3167,10 +3150,10 @@ struct NativeManualTransferSheet: View {
       }
     } catch {
       if preview {
-        previewError = "预览失败：\(error.localizedDescription)"
+        previewError = t("预览失败：%@", error.localizedDescription)
       } else {
         submitIsError = true
-        submitFeedback = "整理请求失败：\(error.localizedDescription)"
+        submitFeedback = t("整理请求失败：%@", error.localizedDescription)
       }
     }
   }
@@ -3180,6 +3163,7 @@ struct NativeManualTransferSheet: View {
 @MainActor
 private struct NativeManualTransferMediaPickerSheet: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  /// 传回已选择的显示标题与服务端媒体身份。
   struct PickedMedia {
     let source: String
     let mediaID: String
@@ -3189,6 +3173,7 @@ private struct NativeManualTransferMediaPickerSheet: View {
   }
 
   let session: NativeSession
+  let t: NativeFileStrings
   let preferMusic: Bool
   let onEnterManualID: ((String) -> Void)?
   let onPicked: (PickedMedia) -> Void
@@ -3202,14 +3187,17 @@ private struct NativeManualTransferMediaPickerSheet: View {
   @State private var showsDirectIDAlert = false
   @State private var directIDInput = ""
 
+  /// 保留入口的实例语言及初始搜索范围。
   init(
     session: NativeSession,
+    t: NativeFileStrings,
     initialKeyword: String,
     preferMusic: Bool,
     onEnterManualID: ((String) -> Void)? = nil,
     onPicked: @escaping (PickedMedia) -> Void
   ) {
     self.session = session
+    self.t = t
     self.preferMusic = preferMusic
     self.onEnterManualID = onEnterManualID
     self.onPicked = onPicked
@@ -3226,7 +3214,7 @@ private struct NativeManualTransferMediaPickerSheet: View {
             Image(systemName: "magnifyingglass")
               .font(.subheadline)
               .foregroundStyle(.secondary)
-            TextField("输入片名、剧名或专辑名搜索", text: $keyword)
+            TextField(t("输入片名、剧名或专辑名搜索"), text: $keyword)
               .textFieldStyle(.plain)
               .font(.subheadline)
               .foregroundStyle(.primary)
@@ -3244,7 +3232,7 @@ private struct NativeManualTransferMediaPickerSheet: View {
             Button {
               Task { await runSearch() }
             } label: {
-              Text("搜索")
+              Text(t("搜索"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(NativeTheme.primaryButtonForeground)
                 .padding(.horizontal, 12)
@@ -3265,9 +3253,9 @@ private struct NativeManualTransferMediaPickerSheet: View {
           }
           .padding(.horizontal, CinematicStyle.margin)
 
-          Picker("范围", selection: $searchScope) {
-            Text("影视").tag("media")
-            if policyStore.isMusicEnabled { Text("音乐").tag("music") }
+          Picker(t("范围"), selection: $searchScope) {
+            Text(t("影视")).tag("media")
+            if policyStore.isMusicEnabled { Text(t("音乐")).tag("music") }
           }
           .pickerStyle(.segmented)
           .padding(.horizontal, CinematicStyle.margin)
@@ -3309,7 +3297,7 @@ private struct NativeManualTransferMediaPickerSheet: View {
               .padding()
               .frame(maxWidth: .infinity, maxHeight: .infinity)
           } else if results.isEmpty {
-            Text("输入关键词搜索并点选目标媒体以自动填入 ID")
+            Text(t("输入关键词搜索并点选目标媒体以自动填入 ID"))
               .font(.subheadline)
               .foregroundStyle(.secondary)
               .padding()
@@ -3323,7 +3311,7 @@ private struct NativeManualTransferMediaPickerSheet: View {
                       PickedMedia(
                         source: item.resolvedSource,
                         mediaID: item.resolvedMediaID,
-                        displayTitle: item.displayTitle,
+                        displayTitle: item.displayTitle(fallback: t("未知媒体")),
                         mediaType: item.type,
                         musicType: item.musicType))
                     dismiss()
@@ -3340,14 +3328,14 @@ private struct NativeManualTransferMediaPickerSheet: View {
                         .frame(width: 44, height: 64)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         VStack(alignment: .leading, spacing: 4) {
-                          Text(item.displayTitle)
+                          Text(item.displayTitle(fallback: t("未知媒体")))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                           HStack(spacing: 6) {
                             if let type = item.type, !type.isEmpty {
-                              Text(type)
+                              Text(NativeFileManagerPage.mediaTypeKey(type).map { t($0) } ?? type)
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(NativeTheme.brand)
                             }
@@ -3374,19 +3362,19 @@ private struct NativeManualTransferMediaPickerSheet: View {
         }
         .padding(.top, 10)
       }
-      .navigationTitle("选择识别媒体")
+      .navigationTitle(t("选择识别媒体"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("取消") {
+          Button(t("取消")) {
             dismiss()
           }
           .tint(.primary)
         }
         if let onEnterManualID {
           ToolbarItem(placement: .topBarTrailing) {
-            Button("填 ID") {
+            Button(t("填 ID")) {
               showsDirectIDAlert = true
             }
             .tint(.primary)
@@ -3399,18 +3387,18 @@ private struct NativeManualTransferMediaPickerSheet: View {
           results = []
         }
       }
-      .alert("直接输入媒体 ID", isPresented: $showsDirectIDAlert) {
-        TextField("TMDB / 豆瓣 / Bangumi / MusicBrainz ID", text: $directIDInput)
+      .alert(t("直接输入媒体 ID"), isPresented: $showsDirectIDAlert) {
+        TextField(t("TMDB / 豆瓣 / Bangumi / MusicBrainz ID"), text: $directIDInput)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
-        Button("确定") {
+        Button(t("确定")) {
           let cleaned = directIDInput.trimmingCharacters(in: .whitespacesAndNewlines)
           if !cleaned.isEmpty {
             onEnterManualID?(cleaned)
             dismiss()
           }
         }
-        Button("取消", role: .cancel) {}
+        Button(t("取消"), role: .cancel) {}
       }
       .task {
         if !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -3446,10 +3434,10 @@ private struct NativeManualTransferMediaPickerSheet: View {
           && policyStore.policy.allowsMediaSource($0.resolvedSource)
       }
       if results.isEmpty {
-        errorMessage = "未找到匹配的媒体结果，请简化关键词重试。"
+        errorMessage = t("未找到匹配的媒体结果，请简化关键词重试。")
       }
     } catch {
-      errorMessage = "搜索失败：\(error.localizedDescription)"
+      errorMessage = t("搜索失败：%@", error.localizedDescription)
     }
   }
 }
@@ -3958,9 +3946,10 @@ private struct NativeManualTransferPreviewItem: Decodable, Sendable {
   let season: Int?
   let episode: Int?
 
-  var displayTitle: String {
+  /// 预览缺少标题和文件名时使用调用方提供的译文。
+  func displayTitle(fallback: String) -> String {
     let base =
-      (title?.isEmpty == false) ? title! : ((source as NSString?)?.lastPathComponent ?? "媒体项")
+      (title?.isEmpty == false) ? title! : ((source as NSString?)?.lastPathComponent ?? fallback)
     if let season, let episode {
       return String(format: "%@ S%02dE%02d", base, season, episode)
     } else if let season {
@@ -3991,8 +3980,10 @@ private struct NativeManualMediaCandidate: Decodable, Sendable, Identifiable {
     mediaID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
   }
 
-  var displayTitle: String {
-    let base = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "未知媒体"
+  /// 候选结果保留原始标题和年份，空标题使用调用方译文。
+  func displayTitle(fallback: String) -> String {
+    let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let base = trimmed.isEmpty ? fallback : trimmed
     if let year, !year.isEmpty { return "\(base) (\(year))" }
     return base
   }

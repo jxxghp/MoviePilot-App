@@ -908,28 +908,30 @@ sealed interface AgentPetSelection {
     data class Plugin(val pluginId: String, val key: String) : AgentPetSelection
 }
 
-/** 手动整理预览条目与目标路径/历史匹配提示。 */
+/** 手动整理预览中的文件、路径和单条结果。 */
 @Serializable
 data class ManualTransferPreviewItemDto(
     val src: String = "",
     val dest: String = "",
     val title: String = "",
     val seasonEpisode: String = "",
+    val success: Boolean? = null,
     val status: String = "",
     val message: String = "",
 )
 
+/** 后端计算的目标路径、整理方式和目录策略。 */
 @Serializable
 data class ManualTransferTargetHintDto(
     val targetStorage: String = "",
     val targetPath: String = "",
     val transferType: String = "",
-    val overwriteMode: String = "",
     val scrape: Boolean? = null,
     val libraryTypeFolder: Boolean? = null,
     val libraryCategoryFolder: Boolean? = null,
 )
 
+/** 手动整理的历史匹配数量与重整建议。 */
 @Serializable
 data class ManualTransferHistoryHintDto(
     val historyCount: Int = 0,

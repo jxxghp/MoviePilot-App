@@ -91,10 +91,20 @@
       "zh-Hant": "%d 項內容",
       "en": "%d items"
     },
+    "0 不限制": {
+      "zh-Hans": "0 不限制",
+      "zh-Hant": "0 表示不限",
+      "en": "0 means no limit"
+    },
     "0 不限速": {
       "zh-Hans": "0 不限速",
       "zh-Hant": "0 表示不限速",
       "en": "0 for unlimited"
+    },
+    "0 表示不限制": {
+      "zh-Hans": "0 表示不限制",
+      "zh-Hant": "0 表示不限",
+      "en": "0 means no limit"
     },
     "115网盘": {
       "zh-Hans": "115网盘",
@@ -226,6 +236,11 @@
       "zh-Hant": "NAS 設定已刪除，請重新新增",
       "en": "The NAS configuration was removed. Add it again."
     },
+    "Part 分段": {
+      "zh-Hans": "Part 分段",
+      "zh-Hant": "Part 分段",
+      "en": "Part suffix"
+    },
     "Plex 访问令牌 (X-Plex-Token)": {
       "zh-Hans": "Plex 访问令牌 (X-Plex-Token)",
       "zh-Hant": "Plex 存取權杖 (X-Plex-Token)",
@@ -251,10 +266,25 @@
       "zh-Hant": "STRM 直連",
       "en": "STRM Direct"
     },
+    "TMDB / 豆瓣 / Bangumi / MusicBrainz ID": {
+      "zh-Hans": "TMDB / 豆瓣 / Bangumi / MusicBrainz ID",
+      "zh-Hant": "TMDB / 豆瓣 / Bangumi / MusicBrainz ID",
+      "en": "TMDB / Douban / Bangumi / MusicBrainz ID"
+    },
     "TMDB 剧集": {
       "zh-Hans": "TMDB 剧集",
       "zh-Hant": "TMDB 劇集",
       "en": "TMDB series"
+    },
+    "TMDB 剧集组 ID": {
+      "zh-Hans": "TMDB 剧集组 ID",
+      "zh-Hant": "TMDB 劇集群組 ID",
+      "en": "TMDB episode group ID"
+    },
+    "TMDB 剧集组 ID（可选）": {
+      "zh-Hans": "TMDB 剧集组 ID（可选）",
+      "zh-Hant": "TMDB 劇集群組 ID（選填）",
+      "en": "Optional TMDB episode group ID"
     },
     "TMDB 电影": {
       "zh-Hans": "TMDB 电影",
@@ -446,6 +476,16 @@
       "zh-Hant": "不限評分",
       "en": "Any rating"
     },
+    "专辑": {
+      "zh-Hans": "专辑",
+      "zh-Hant": "專輯",
+      "en": "Album"
+    },
+    "专辑 (album)": {
+      "zh-Hans": "专辑 (album)",
+      "zh-Hant": "專輯 (album)",
+      "en": "Album"
+    },
     "专辑封面": {
       "zh-Hans": "专辑封面",
       "zh-Hant": "專輯封面",
@@ -460,6 +500,16 @@
       "zh-Hans": "两次输入的密码不一致。",
       "zh-Hant": "兩次輸入的密碼不一致。",
       "en": "The passwords do not match."
+    },
+    "严格校验": {
+      "zh-Hans": "严格校验",
+      "zh-Hant": "嚴格驗證",
+      "en": "Strict matching"
+    },
+    "严格校验 (strict)": {
+      "zh-Hans": "严格校验 (strict)",
+      "zh-Hant": "嚴格驗證 (strict)",
+      "en": "Strict matching"
     },
     "个": {
       "zh-Hans": "个",
@@ -1186,6 +1236,11 @@
       "zh-Hant": "刮削 (%d)",
       "en": "Scrape metadata (%d)"
     },
+    "刮削元数据": {
+      "zh-Hans": "刮削元数据",
+      "zh-Hant": "刮削中繼資料",
+      "en": "Scrape metadata"
+    },
     "刮削失败": {
       "zh-Hans": "刮削失败",
       "zh-Hant": "刮削失敗",
@@ -1231,10 +1286,20 @@
       "zh-Hant": "劇情",
       "en": "Drama"
     },
+    "剧集组 ID": {
+      "zh-Hans": "剧集组 ID",
+      "zh-Hant": "劇集群組 ID",
+      "en": "Episode group ID"
+    },
     "剧集订阅": {
       "zh-Hans": "剧集订阅",
       "zh-Hant": "劇集訂閱",
       "en": "TV subscriptions"
+    },
+    "剧集识别参数（可选）": {
+      "zh-Hans": "剧集识别参数（可选）",
+      "zh-Hant": "劇集辨識參數（選填）",
+      "en": "Episode recognition (optional)"
     },
     "剩余 %@": {
       "zh-Hans": "剩余 %@",
@@ -1281,10 +1346,25 @@
       "zh-Hant": "符合此欄位的全部值",
       "en": "Match every value in this field"
     },
+    "单曲": {
+      "zh-Hans": "单曲",
+      "zh-Hant": "單曲",
+      "en": "Recording"
+    },
+    "单曲 (recording)": {
+      "zh-Hans": "单曲 (recording)",
+      "zh-Hant": "單曲 (recording)",
+      "en": "Recording"
+    },
     "历史": {
       "zh-Hans": "历史",
       "zh-Hant": "歷史",
       "en": "History"
+    },
+    "历史记录 #%d": {
+      "zh-Hans": "历史记录 #%d",
+      "zh-Hant": "歷史記錄 #%d",
+      "en": "History record #%d"
     },
     "原名": {
       "zh-Hans": "原名",
@@ -1360,6 +1440,16 @@
       "zh-Hans": "可留空；特殊值由下载器解释",
       "zh-Hant": "可留空；特殊值由下載器處理",
       "en": "Optional. Special values are handled by the download client."
+    },
+    "可选": {
+      "zh-Hans": "可选",
+      "zh-Hant": "選填",
+      "en": "Optional"
+    },
+    "可选正则或模板": {
+      "zh-Hans": "可选正则或模板",
+      "zh-Hant": "選填正規表示式或範本",
+      "en": "Optional regex or template"
     },
     "合并重复弹幕": {
       "zh-Hans": "合并重复弹幕",
@@ -1461,6 +1551,11 @@
       "zh-Hant": "背景重新整理",
       "en": "Background refresh"
     },
+    "后台异步执行": {
+      "zh-Hans": "后台异步执行",
+      "zh-Hant": "在背景執行",
+      "en": "Run in background"
+    },
     "后退 10 秒": {
       "zh-Hans": "后退 10 秒",
       "zh-Hant": "後退 10 秒",
@@ -1526,6 +1621,11 @@
       "zh-Hant": "在 Safari 開啟通知網頁，加入主畫面，再從主畫面開啟並輸入綁定碼。通知由主畫面網頁接收，點擊後可返回 App。",
       "en": "Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App."
     },
+    "在线搜片指定": {
+      "zh-Hans": "在线搜片指定",
+      "zh-Hant": "搜尋並指定媒體",
+      "en": "Find a media match"
+    },
     "在锁屏查看下载、上传速度及只读状态。": {
       "zh-Hans": "在锁屏查看下载、上传速度及只读状态。",
       "zh-Hant": "在鎖屏查看下載、上傳速度及只讀狀態。",
@@ -1555,6 +1655,11 @@
       "zh-Hans": "基础",
       "zh-Hant": "基礎",
       "en": "Basic"
+    },
+    "填 ID": {
+      "zh-Hans": "填 ID",
+      "zh-Hant": "填寫 ID",
+      "en": "Enter ID"
     },
     "填写便于区分服务的名称。": {
       "zh-Hans": "填写便于区分服务的名称。",
@@ -1600,6 +1705,11 @@
       "zh-Hans": "复用中…",
       "zh-Hant": "正在沿用…",
       "en": "Adding…"
+    },
+    "复用历史识别信息": {
+      "zh-Hans": "复用历史识别信息",
+      "zh-Hant": "沿用歷史辨識資訊",
+      "en": "Reuse previous match"
     },
     "复用次数": {
       "zh-Hans": "复用次数",
@@ -1716,6 +1826,46 @@
       "zh-Hant": "好",
       "en": "OK"
     },
+    "如 1": {
+      "zh-Hans": "如 1",
+      "zh-Hant": "例如 1",
+      "en": "e.g. 1"
+    },
+    "如 1 或 1-12": {
+      "zh-Hans": "如 1 或 1-12",
+      "zh-Hant": "例如 1 或 1-12",
+      "en": "e.g. 1 or 1–12"
+    },
+    "如 1-12": {
+      "zh-Hans": "如 1-12",
+      "zh-Hant": "例如 1-12",
+      "en": "e.g. 1–12"
+    },
+    "如 EP+12": {
+      "zh-Hans": "如 EP+12",
+      "zh-Hant": "例如 EP+12",
+      "en": "e.g. EP+12"
+    },
+    "如 EP-12": {
+      "zh-Hans": "如 EP-12",
+      "zh-Hant": "例如 EP-12",
+      "en": "e.g. EP-12"
+    },
+    "如 part1": {
+      "zh-Hans": "如 part1",
+      "zh-Hant": "例如 part1",
+      "en": "e.g. part1"
+    },
+    "如 part1（可选）": {
+      "zh-Hans": "如 part1（可选）",
+      "zh-Hant": "例如 part1（選填）",
+      "en": "e.g. part1 (optional)"
+    },
+    "如 {ep}（可选）": {
+      "zh-Hans": "如 {ep}（可选）",
+      "zh-Hant": "例如 {ep}（選填）",
+      "en": "e.g. {ep} (optional)"
+    },
     "媒体": {
       "zh-Hans": "媒体",
       "zh-Hant": "媒體",
@@ -1750,6 +1900,26 @@
       "zh-Hans": "媒体服务器进度同步与账号绑定",
       "zh-Hant": "媒體伺服器進度同步與賬號綁定",
       "en": "Media Server Progress Sync & Account Binding"
+    },
+    "媒体类型": {
+      "zh-Hans": "媒体类型",
+      "zh-Hant": "媒體類型",
+      "en": "Media type"
+    },
+    "媒体识别": {
+      "zh-Hans": "媒体识别",
+      "zh-Hant": "媒體辨識",
+      "en": "Media recognition"
+    },
+    "媒体识别与定位（可选）": {
+      "zh-Hans": "媒体识别与定位（可选）",
+      "zh-Hant": "媒體辨識與定位（選填）",
+      "en": "Media recognition (optional)"
+    },
+    "媒体项": {
+      "zh-Hans": "媒体项",
+      "zh-Hant": "媒體項目",
+      "en": "Media item"
     },
     "字体文件或字库超过容量上限。": {
       "zh-Hans": "字体文件或字库超过容量上限。",
@@ -1800,6 +1970,11 @@
       "zh-Hans": "存储媒体",
       "zh-Hant": "儲存空間媒體",
       "en": "Media from storage"
+    },
+    "存储选项加载失败，请关闭后重试。": {
+      "zh-Hans": "存储选项加载失败，请关闭后重试。",
+      "zh-Hant": "無法載入儲存選項，請關閉後重試。",
+      "en": "Could not load storage options. Close and try again."
     },
     "季集": {
       "zh-Hans": "季集",
@@ -2211,6 +2386,11 @@
       "zh-Hant": "已執行「%@」",
       "en": "Completed “%@”"
     },
+    "已指定媒体：%@": {
+      "zh-Hans": "已指定媒体：%@",
+      "zh-Hant": "已指定媒體：%@",
+      "en": "Selected media: %@"
+    },
     "已授": {
       "zh-Hans": "已授",
       "zh-Hant": "已授權",
@@ -2315,6 +2495,11 @@
       "zh-Hans": "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转",
       "zh-Hant": "已綁定個人帳號的 Emby / Jellyfin / Plex 在直連可達時優先直連播放，不可達或失敗時自動回退背景中轉",
       "en": "Stream directly from bound Emby / Jellyfin / Plex servers when reachable, falling back to MoviePilot proxy automatically"
+    },
+    "已自动匹配目录：%@": {
+      "zh-Hans": "已自动匹配目录：%@",
+      "zh-Hant": "已自動比對目錄：%@",
+      "en": "Matched directory: %@"
     },
     "已获取同源网关凭据，不影响 MoviePilot 账号令牌": {
       "zh-Hans": "已获取同源网关凭据，不影响 MoviePilot 账号令牌",
@@ -2421,6 +2606,11 @@
       "zh-Hant": "切換顯示並調整首頁模組順序",
       "en": "Show, hide, and reorder Discover modules"
     },
+    "开启": {
+      "zh-Hans": "开启",
+      "zh-Hant": "開啟",
+      "en": "On"
+    },
     "开启或拖动调整模块顺序": {
       "zh-Hans": "开启或拖动调整模块顺序",
       "zh-Hant": "開啟或拖曳調整模組順序",
@@ -2435,6 +2625,11 @@
       "zh-Hans": "开始",
       "zh-Hant": "開始",
       "en": "Start"
+    },
+    "开始整理": {
+      "zh-Hans": "开始整理",
+      "zh-Hant": "開始整理",
+      "en": "Organize now"
     },
     "弹幕": {
       "zh-Hans": "弹幕",
@@ -2776,6 +2971,16 @@
       "zh-Hant": "忽略 ASS 字幕特效樣式",
       "en": "Ignore ASS Subtitle Styles"
     },
+    "忽略时长": {
+      "zh-Hans": "忽略时长",
+      "zh-Hant": "忽略時長",
+      "en": "Ignore duration"
+    },
+    "忽略时长 (ignore_duration)": {
+      "zh-Hans": "忽略时长 (ignore_duration)",
+      "zh-Hant": "忽略時長 (ignore_duration)",
+      "en": "Ignore duration"
+    },
     "总入库": {
       "zh-Hans": "总入库",
       "zh-Hant": "總入庫",
@@ -2876,6 +3081,31 @@
       "zh-Hant": "手動媒體分類（選填）",
       "en": "Media category (optional)"
     },
+    "手动整理": {
+      "zh-Hans": "手动整理",
+      "zh-Hant": "手動整理",
+      "en": "Manual organization"
+    },
+    "手动输入媒体 ID": {
+      "zh-Hans": "手动输入媒体 ID",
+      "zh-Hant": "手動輸入媒體 ID",
+      "en": "Enter media ID manually"
+    },
+    "手动输入媒体 ID…": {
+      "zh-Hans": "手动输入媒体 ID…",
+      "zh-Hant": "手動輸入媒體 ID…",
+      "en": "Enter media ID manually…"
+    },
+    "手动输入目录路径…": {
+      "zh-Hans": "手动输入目录路径…",
+      "zh-Hant": "手動輸入目錄路徑…",
+      "en": "Enter directory path…"
+    },
+    "手动输入目标目录": {
+      "zh-Hans": "手动输入目标目录",
+      "zh-Hant": "手動輸入目標目錄",
+      "en": "Enter destination directory"
+    },
     "打开 App": {
       "zh-Hans": "打开 App",
       "zh-Hant": "打開 App",
@@ -2900,6 +3130,11 @@
       "zh-Hans": "执行时间以服务器和插件的时区为准。",
       "zh-Hant": "執行時間以伺服器和外掛的時區為準。",
       "en": "Execution uses the server and plugin time zones."
+    },
+    "执行选项": {
+      "zh-Hans": "执行选项",
+      "zh-Hant": "執行選項",
+      "en": "Execution options"
     },
     "批量手动整理（%d 项）": {
       "zh-Hans": "批量手动整理（%d 项）",
@@ -2926,15 +3161,45 @@
       "zh-Hant": "拍照或錄影",
       "en": "Take Photo or Video"
     },
+    "指定 PART": {
+      "zh-Hans": "指定 PART",
+      "zh-Hant": "指定 PART",
+      "en": "Part suffix"
+    },
+    "指定 PART 分段": {
+      "zh-Hans": "指定 PART 分段",
+      "zh-Hant": "指定 PART 分段",
+      "en": "Part suffix"
+    },
     "指定值": {
       "zh-Hans": "指定值",
       "zh-Hant": "指定值",
       "en": "Specific values"
     },
+    "指定媒体": {
+      "zh-Hans": "指定媒体",
+      "zh-Hant": "指定媒體",
+      "en": "Select media"
+    },
+    "指定媒体 ID": {
+      "zh-Hans": "指定媒体 ID",
+      "zh-Hant": "指定媒體 ID",
+      "en": "Media ID"
+    },
+    "指定季号": {
+      "zh-Hans": "指定季号",
+      "zh-Hant": "指定季號",
+      "en": "Season number"
+    },
     "指定起点": {
       "zh-Hans": "指定起点",
       "zh-Hant": "指定起點",
       "en": "Set a starting value"
+    },
+    "指定集数": {
+      "zh-Hans": "指定集数",
+      "zh-Hant": "指定集數",
+      "en": "Episode numbers"
     },
     "按下载历史与当前目录规则计算目标位置；预览不会执行移动。": {
       "zh-Hans": "按下载历史与当前目录规则计算目标位置；预览不会执行移动。",
@@ -2946,6 +3211,11 @@
       "zh-Hant": "依下載器篩選",
       "en": "Filter by download client"
     },
+    "按二级分类子目录": {
+      "zh-Hans": "按二级分类子目录",
+      "zh-Hant": "依次分類建立子目錄",
+      "en": "Subfolders by category"
+    },
     "按当前命名规则同步识别并重命名目录内音视频与字幕文件": {
       "zh-Hans": "按当前命名规则同步识别并重命名目录内音视频与字幕文件",
       "zh-Hant": "依目前的命名規則辨識並重新命名資料夾內的影音和字幕檔案",
@@ -2955,6 +3225,21 @@
       "zh-Hans": "按来源分类",
       "zh-Hant": "依來源分類",
       "en": "Classify by source"
+    },
+    "按类型分类子目录": {
+      "zh-Hans": "按类型分类子目录",
+      "zh-Hant": "依類型建立子目錄",
+      "en": "Subfolders by media type"
+    },
+    "按路径顺序": {
+      "zh-Hans": "按路径顺序",
+      "zh-Hant": "依路徑順序",
+      "en": "Match by path order"
+    },
+    "按路径顺序 (sequential)": {
+      "zh-Hans": "按路径顺序 (sequential)",
+      "zh-Hant": "依路徑順序 (sequential)",
+      "en": "Match by path order"
     },
     "排列顺序": {
       "zh-Hans": "排列顺序",
@@ -2985,6 +3270,16 @@
       "zh-Hans": "提交结果",
       "zh-Hant": "提交結果",
       "en": "Submission result"
+    },
+    "提交至后台异步执行": {
+      "zh-Hans": "提交至后台异步执行",
+      "zh-Hant": "提交至背景執行",
+      "en": "Run in background"
+    },
+    "提交至服务端队列运行，无需等待完成": {
+      "zh-Hans": "提交至服务端队列运行，无需等待完成",
+      "zh-Hant": "提交至伺服器佇列，無須等待完成",
+      "en": "Queue on the server and return immediately"
     },
     "插件": {
       "zh-Hans": "插件",
@@ -3031,6 +3326,11 @@
       "zh-Hant": "插件面板",
       "en": "Plugin panel"
     },
+    "搜片": {
+      "zh-Hans": "搜片",
+      "zh-Hant": "搜尋",
+      "en": "Search"
+    },
     "搜索": {
       "zh-Hans": "搜索",
       "zh-Hant": "搜尋",
@@ -3046,10 +3346,20 @@
       "zh-Hant": "搜尋與中繼資料來源",
       "en": "Search & Metadata Sources"
     },
+    "搜索失败：%@": {
+      "zh-Hans": "搜索失败：%@",
+      "zh-Hant": "搜尋失敗：%@",
+      "en": "Search failed: %@"
+    },
     "搜索媒体": {
       "zh-Hans": "搜索媒体",
       "zh-Hant": "搜尋媒體",
       "en": "Search media"
+    },
+    "搜索并选择媒体": {
+      "zh-Hans": "搜索并选择媒体",
+      "zh-Hant": "搜尋並選取媒體",
+      "en": "Find and select media"
     },
     "搜索弹幕剧集": {
       "zh-Hans": "搜索弹幕剧集",
@@ -3060,6 +3370,11 @@
       "zh-Hans": "搜索或输入自定义值",
       "zh-Hant": "搜尋或輸入自訂值",
       "en": "Search or enter a custom value"
+    },
+    "搜索片名匹配 ID": {
+      "zh-Hans": "搜索片名匹配 ID",
+      "zh-Hant": "搜尋片名以比對 ID",
+      "en": "Search titles to find an ID"
     },
     "搜索片名或路径": {
       "zh-Hans": "搜索片名或路径",
@@ -3201,6 +3516,11 @@
       "zh-Hant": "收合完整路徑",
       "en": "Hide full paths"
     },
+    "收起搜索": {
+      "zh-Hans": "收起搜索",
+      "zh-Hant": "收合搜尋",
+      "en": "Hide search"
+    },
     "放弃修改": {
       "zh-Hans": "放弃修改",
       "zh-Hant": "放棄修改",
@@ -3276,10 +3596,30 @@
       "zh-Hant": "整理記錄 (%d)",
       "en": "Transfer History (%d)"
     },
+    "整理提交失败，请检查参数后重试。": {
+      "zh-Hans": "整理提交失败，请检查参数后重试。",
+      "zh-Hant": "整理提交失敗，請檢查參數後重試。",
+      "en": "Could not submit. Check the options and try again."
+    },
+    "整理方式": {
+      "zh-Hans": "整理方式",
+      "zh-Hant": "整理方式",
+      "en": "Organization method"
+    },
     "整理状态": {
       "zh-Hans": "整理状态",
       "zh-Hant": "整理狀態",
       "en": "Organization status"
+    },
+    "整理请求失败，请重试": {
+      "zh-Hans": "整理请求失败，请重试",
+      "zh-Hant": "整理請求失敗，請重試",
+      "en": "Organization request failed. Try again."
+    },
+    "整理请求失败：%@": {
+      "zh-Hans": "整理请求失败：%@",
+      "zh-Hant": "整理請求失敗：%@",
+      "en": "Organization request failed: %@"
     },
     "整理队列": {
       "zh-Hans": "整理队列",
@@ -3290,6 +3630,11 @@
       "zh-Hans": "整理队列 (%d)",
       "zh-Hant": "整理佇列 (%d)",
       "en": "Organization queue (%d)"
+    },
+    "整理预览（%d 项）": {
+      "zh-Hans": "整理预览（%d 项）",
+      "zh-Hant": "整理預覽（%d 項）",
+      "en": "Organization preview (%d)"
     },
     "文件入口参数无效": {
       "zh-Hans": "文件入口参数无效",
@@ -3896,6 +4241,11 @@
       "zh-Hant": "暫時無法連接",
       "en": "Unable to connect"
     },
+    "曲目对齐方式": {
+      "zh-Hans": "曲目对齐方式",
+      "zh-Hant": "曲目對齊方式",
+      "en": "Track matching"
+    },
     "更多": {
       "zh-Hans": "更多",
       "zh-Hant": "更多",
@@ -3910,6 +4260,16 @@
       "zh-Hans": "更多操作",
       "zh-Hant": "更多操作",
       "en": "More actions"
+    },
+    "更多高级参数": {
+      "zh-Hans": "更多高级参数",
+      "zh-Hant": "更多進階參數",
+      "en": "Advanced options"
+    },
+    "更多高级参数（刮削 / 分类子目录 / 历史策略）": {
+      "zh-Hans": "更多高级参数（刮削 / 分类子目录 / 历史策略）",
+      "zh-Hant": "更多進階參數（刮削／分類子目錄／歷史策略）",
+      "en": "Advanced options"
     },
     "更换匹配": {
       "zh-Hans": "更换匹配",
@@ -3930,6 +4290,11 @@
       "zh-Hans": "更新任务状态失败，请稍后重试。",
       "zh-Hant": "無法更新工作狀態，請稍後再試。",
       "en": "Couldn’t update the task. Try again later."
+    },
+    "最低文件大小阈值 (MiB)": {
+      "zh-Hans": "最低文件大小阈值 (MiB)",
+      "zh-Hant": "最小檔案大小 (MiB)",
+      "en": "Minimum file size (MiB)"
     },
     "最新优先": {
       "zh-Hans": "最新优先",
@@ -4046,6 +4411,16 @@
       "zh-Hant": "未成功",
       "en": "Failed"
     },
+    "未找到匹配的媒体结果，请简化关键词重试。": {
+      "zh-Hans": "未找到匹配的媒体结果，请简化关键词重试。",
+      "zh-Hant": "找不到符合的媒體，請簡化關鍵字後重試。",
+      "en": "No matching media. Try a shorter query."
+    },
+    "未生成可预览的整理项。": {
+      "zh-Hans": "未生成可预览的整理项。",
+      "zh-Hant": "未產生可預覽的整理項目。",
+      "en": "There are no organization items to preview."
+    },
     "未知": {
       "zh-Hans": "未知",
       "zh-Hant": "未知",
@@ -4055,6 +4430,11 @@
       "zh-Hans": "未知任务",
       "zh-Hant": "未知工作",
       "en": "Unknown task"
+    },
+    "未知媒体": {
+      "zh-Hans": "未知媒体",
+      "zh-Hant": "未知媒體",
+      "en": "Unknown media"
     },
     "未知文件": {
       "zh-Hans": "未知文件",
@@ -4291,6 +4671,11 @@
       "zh-Hant": "偵測中…",
       "en": "Checking…"
     },
+    "检测到 %d 条已成功的整理历史": {
+      "zh-Hans": "检测到 %d 条已成功的整理历史",
+      "zh-Hant": "找到 %d 條已成功的整理記錄",
+      "en": "Found %d successful history records"
+    },
     "检测到 Cloudflare Access 验证要求": {
       "zh-Hans": "检测到 Cloudflare Access 验证要求",
       "zh-Hant": "偵測到 Cloudflare Access 驗證要求",
@@ -4341,6 +4726,11 @@
       "zh-Hant": "正在比對彈幕…",
       "en": "Matching danmaku…"
     },
+    "正在匹配目标目录配置…": {
+      "zh-Hans": "正在匹配目标目录配置…",
+      "zh-Hant": "正在比對目標目錄設定…",
+      "en": "Matching destination directory…"
+    },
     "正在启动本地插件运行时…": {
       "zh-Hans": "正在启动本地插件运行时…",
       "zh-Hant": "正在啟動本地外掛執行期…",
@@ -4360,6 +4750,11 @@
       "zh-Hans": "正在打开 MoviePilot",
       "zh-Hant": "正在打開 MoviePilot",
       "en": "Opening MoviePilot"
+    },
+    "正在整理…": {
+      "zh-Hans": "正在整理…",
+      "zh-Hant": "正在整理…",
+      "en": "Organizing…"
     },
     "正在智能识别…": {
       "zh-Hans": "正在智能识别…",
@@ -4385,6 +4780,11 @@
       "zh-Hans": "正在检测服务连接…",
       "zh-Hant": "正在檢測服務連接…",
       "en": "Checking server connection…"
+    },
+    "正在检索匹配媒体": {
+      "zh-Hans": "正在检索匹配媒体",
+      "zh-Hant": "正在搜尋符合的媒體",
+      "en": "Searching for matches"
     },
     "正在登录...": {
       "zh-Hans": "正在登录...",
@@ -4621,6 +5021,11 @@
       "zh-Hant": "新增共享",
       "en": "Add Share"
     },
+    "添加到整理队列": {
+      "zh-Hans": "添加到整理队列",
+      "zh-Hant": "加入整理佇列",
+      "en": "Add to queue"
+    },
     "添加失败，请检查实例配置和 App 的域名关联后重试。": {
       "zh-Hans": "添加失败，请检查实例配置和 App 的域名关联后重试。",
       "zh-Hant": "加入失敗，請檢查實例設定和 App 的網域關聯後重試。",
@@ -4656,10 +5061,20 @@
       "zh-Hant": "清理 Vue 外掛本地快取",
       "en": "Clear Vue Plugin Cache"
     },
+    "清理旧目标并重新整理": {
+      "zh-Hans": "清理旧目标并重新整理",
+      "zh-Hant": "清理舊目標並重新整理",
+      "en": "Remove previous destination and reorganize"
+    },
     "清理本地缓存": {
       "zh-Hans": "清理本地缓存",
       "zh-Hant": "清除本機快取",
       "en": "Clear Local Cache"
+    },
+    "清空": {
+      "zh-Hans": "清空",
+      "zh-Hant": "清空",
+      "en": "Clear"
     },
     "清空弹幕缓存": {
       "zh-Hans": "清空弹幕缓存",
@@ -4686,6 +5101,11 @@
       "zh-Hant": "清除位址",
       "en": "Clear Address"
     },
+    "清除指定媒体": {
+      "zh-Hans": "清除指定媒体",
+      "zh-Hant": "清除指定媒體",
+      "en": "Clear media selection"
+    },
     "清除筛选": {
       "zh-Hans": "清除筛选",
       "zh-Hant": "清除篩選",
@@ -4711,6 +5131,11 @@
       "zh-Hant": "渲染檢視",
       "en": "Video Surface"
     },
+    "源：%@": {
+      "zh-Hans": "源：%@",
+      "zh-Hant": "來源：%@",
+      "en": "Source: %@"
+    },
     "滚动弹幕": {
       "zh-Hans": "滚动弹幕",
       "zh-Hant": "捲動彈幕",
@@ -4725,6 +5150,11 @@
       "zh-Hans": "点击失败项左侧的叉号可单独重试。",
       "zh-Hant": "點按失敗項目左側的叉號可個別重試。",
       "en": "Tap the cross beside a failed item to retry it."
+    },
+    "点击搜索片名": {
+      "zh-Hans": "点击搜索片名",
+      "zh-Hant": "點選以搜尋片名",
+      "en": "Search titles"
     },
     "点击项目切换选中": {
       "zh-Hans": "点击项目切换选中",
@@ -4861,10 +5291,35 @@
       "zh-Hant": "留空即可保留原值",
       "en": "Leave blank to keep current"
     },
+    "留空使用 %@": {
+      "zh-Hans": "留空使用 %@",
+      "zh-Hant": "留空以使用 %@",
+      "en": "Leave blank to use %@"
+    },
+    "留空使用默认": {
+      "zh-Hans": "留空使用默认",
+      "zh-Hant": "留空以使用預設值",
+      "en": "Leave blank for default"
+    },
+    "留空按目录规则自动匹配": {
+      "zh-Hans": "留空按目录规则自动匹配",
+      "zh-Hant": "留空以依目錄規則自動比對",
+      "en": "Leave blank to match directory rules"
+    },
     "留空时由插件决定执行规则。": {
       "zh-Hans": "留空时由插件决定执行规则。",
       "zh-Hant": "留空時由外掛決定執行規則。",
       "en": "Leave blank to use the plugin’s rules."
+    },
+    "留空自动按目录规则匹配": {
+      "zh-Hans": "留空自动按目录规则匹配",
+      "zh-Hant": "留空以依目錄規則自動比對",
+      "en": "Leave blank to match directory rules"
+    },
+    "留空自动，如 1": {
+      "zh-Hans": "留空自动，如 1",
+      "zh-Hant": "留空為自動，例如 1",
+      "en": "Auto if blank, e.g. 1"
     },
     "登录": {
       "zh-Hans": "登录",
@@ -4931,6 +5386,26 @@
       "zh-Hant": "目錄對應與刮削",
       "en": "Directories & Scraping"
     },
+    "目标存储": {
+      "zh-Hans": "目标存储",
+      "zh-Hant": "目標儲存",
+      "en": "Destination storage"
+    },
+    "目标存储与方式": {
+      "zh-Hans": "目标存储与方式",
+      "zh-Hant": "目標儲存與方式",
+      "en": "Destination and method"
+    },
+    "目标目录": {
+      "zh-Hans": "目标目录",
+      "zh-Hant": "目標目錄",
+      "en": "Destination directory"
+    },
+    "目标路径": {
+      "zh-Hans": "目标路径",
+      "zh-Hant": "目標路徑",
+      "en": "Destination path"
+    },
     "目标：%@": {
       "zh-Hans": "目标：%@",
       "zh-Hant": "目標：%@",
@@ -4940,6 +5415,11 @@
       "zh-Hans": "直接播放正片",
       "zh-Hant": "直接播放正片",
       "en": "Play main feature"
+    },
+    "直接输入媒体 ID": {
+      "zh-Hans": "直接输入媒体 ID",
+      "zh-Hant": "直接輸入媒體 ID",
+      "en": "Enter media ID"
     },
     "直流播放": {
       "zh-Hans": "直流播放",
@@ -5436,15 +5916,40 @@
       "zh-Hant": "自動",
       "en": "Automatic"
     },
+    "自动 · %@": {
+      "zh-Hans": "自动 · %@",
+      "zh-Hant": "自動 · %@",
+      "en": "Auto · %@"
+    },
+    "自动刮削元数据": {
+      "zh-Hans": "自动刮削元数据",
+      "zh-Hant": "自動刮削中繼資料",
+      "en": "Scrape metadata"
+    },
     "自动化流程与节点画布": {
       "zh-Hans": "自动化流程与节点画布",
       "zh-Hant": "自動化流程與節點畫布",
       "en": "Visual automation workflows"
     },
+    "自动匹配": {
+      "zh-Hans": "自动匹配",
+      "zh-Hant": "自動比對",
+      "en": "Auto match"
+    },
+    "自动按目录规则匹配": {
+      "zh-Hans": "自动按目录规则匹配",
+      "zh-Hant": "依目錄規則自動比對",
+      "en": "Match directory rules"
+    },
     "自动测速与连通检测": {
       "zh-Hans": "自动测速与连通检测",
       "zh-Hant": "自動測速與連通檢測",
       "en": "Connectivity & speed test"
+    },
+    "自动源": {
+      "zh-Hans": "自动源",
+      "zh-Hant": "自動資料來源",
+      "en": "Automatic source"
     },
     "自动识别": {
       "zh-Hans": "自动识别",
@@ -5456,6 +5961,11 @@
       "zh-Hant": "自動選擇（推薦）",
       "en": "Auto (Recommended)"
     },
+    "自动（跟随目录配置）": {
+      "zh-Hans": "自动（跟随目录配置）",
+      "zh-Hant": "自動（依目錄設定）",
+      "en": "Auto (directory settings)"
+    },
     "自定义": {
       "zh-Hans": "自定义",
       "zh-Hant": "自訂",
@@ -5465,6 +5975,16 @@
       "zh-Hans": "自定义值会原样交给插件处理。",
       "zh-Hant": "自訂值會原樣交給外掛處理。",
       "en": "Custom values are passed to the plugin unchanged."
+    },
+    "自定义剧集格式": {
+      "zh-Hans": "自定义剧集格式",
+      "zh-Hant": "自訂劇集格式",
+      "en": "Custom episode format"
+    },
+    "自定义剧集识别格式": {
+      "zh-Hans": "自定义剧集识别格式",
+      "zh-Hant": "自訂劇集辨識格式",
+      "en": "Custom episode format"
     },
     "自定义发现模块": {
       "zh-Hans": "自定义发现模块",
@@ -5491,10 +6011,25 @@
       "zh-Hant": "自訂標頭權杖",
       "en": "Custom Header Token"
     },
+    "自定义路径": {
+      "zh-Hans": "自定义路径",
+      "zh-Hant": "自訂路徑",
+      "en": "Custom path"
+    },
+    "自定义集数格式": {
+      "zh-Hans": "自定义集数格式",
+      "zh-Hant": "自訂集數格式",
+      "en": "Custom episode format"
+    },
     "自适应": {
       "zh-Hans": "自适应",
       "zh-Hant": "自適應",
       "en": "Fit"
+    },
+    "至：%@": {
+      "zh-Hans": "至：%@",
+      "zh-Hant": "至：%@",
+      "en": "To: %@"
     },
     "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权": {
       "zh-Hans": "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权",
@@ -5545,6 +6080,16 @@
       "zh-Hans": "西部",
       "zh-Hant": "西部",
       "en": "Western"
+    },
+    "覆盖历史记录对应的目标文件": {
+      "zh-Hans": "覆盖历史记录对应的目标文件",
+      "zh-Hant": "覆寫歷史記錄對應的目標檔案",
+      "en": "Replace the destination files from history"
+    },
+    "覆盖历史记录重新整理": {
+      "zh-Hans": "覆盖历史记录重新整理",
+      "zh-Hant": "覆寫歷史記錄並重新整理",
+      "en": "Replace previous destination and reorganize"
     },
     "视频": {
       "zh-Hans": "视频",
@@ -5660,6 +6205,11 @@
       "zh-Hans": "识别成功",
       "zh-Hant": "辨識成功",
       "en": "Identified"
+    },
+    "识别数据源": {
+      "zh-Hans": "识别数据源",
+      "zh-Hant": "辨識資料來源",
+      "en": "Recognition source"
     },
     "识别词、屏蔽词与规则": {
       "zh-Hans": "识别词、屏蔽词与规则",
@@ -5896,6 +6446,11 @@
       "zh-Hant": "讀取通行密鑰失敗，請稍後重試。",
       "en": "Could not load passkeys. Try again later."
     },
+    "豆瓣": {
+      "zh-Hans": "豆瓣",
+      "zh-Hant": "豆瓣",
+      "en": "Douban"
+    },
     "豆瓣 Top250": {
       "zh-Hans": "豆瓣 Top250",
       "zh-Hant": "豆瓣 Top250",
@@ -5961,6 +6516,21 @@
       "zh-Hant": "超級管理員",
       "en": "Administrator"
     },
+    "跟随目录设置": {
+      "zh-Hans": "跟随目录设置",
+      "zh-Hant": "依目錄設定",
+      "en": "Follow directory settings"
+    },
+    "跳过已成功整理文件": {
+      "zh-Hans": "跳过已成功整理文件",
+      "zh-Hant": "略過已成功整理的檔案",
+      "en": "Skip files already organized"
+    },
+    "跳过已成功记录": {
+      "zh-Hans": "跳过已成功记录",
+      "zh-Hant": "略過成功記錄",
+      "en": "Skip successful records"
+    },
     "身份验证器验证码": {
       "zh-Hans": "身份验证器验证码",
       "zh-Hant": "身份驗證器驗證碼",
@@ -5986,6 +6556,11 @@
       "zh-Hant": "輸入作品名搜尋彈幕",
       "en": "Search by title"
     },
+    "输入关键词搜索并点选目标媒体以自动填入 ID": {
+      "zh-Hans": "输入关键词搜索并点选目标媒体以自动填入 ID",
+      "zh-Hant": "輸入關鍵字並選取媒體即可自動填入 ID",
+      "en": "Search and select media to fill in its ID."
+    },
     "输入屏蔽词（支持 /正则/）": {
       "zh-Hans": "输入屏蔽词（支持 /正则/）",
       "zh-Hant": "輸入封鎖詞（支援 /正則/）",
@@ -6005,6 +6580,16 @@
       "zh-Hans": "输入新的文件名或目录名",
       "zh-Hant": "輸入新的檔名或資料夾名稱",
       "en": "Enter a new file or folder name"
+    },
+    "输入片名、剧名或专辑名搜索": {
+      "zh-Hans": "输入片名、剧名或专辑名搜索",
+      "zh-Hant": "輸入片名、劇名或專輯名稱",
+      "en": "Search movies, series, or albums"
+    },
+    "输入片名检索 TMDB / 豆瓣 / Bangumi ID…": {
+      "zh-Hans": "输入片名检索 TMDB / 豆瓣 / Bangumi ID…",
+      "zh-Hant": "輸入片名以搜尋 TMDB／豆瓣／Bangumi ID…",
+      "en": "Search titles for a TMDB, Douban, or Bangumi ID…"
     },
     "输入目录名": {
       "zh-Hans": "输入目录名",
@@ -6266,10 +6851,20 @@
       "zh-Hant": "選擇藍光資料夾",
       "en": "Choose Blu-ray Folder"
     },
+    "选择识别媒体": {
+      "zh-Hans": "选择识别媒体",
+      "zh-Hant": "選擇辨識媒體",
+      "en": "Select media match"
+    },
     "选择音轨": {
       "zh-Hans": "选择音轨",
       "zh-Hant": "選擇音軌",
       "en": "Select audio track"
+    },
+    "选用": {
+      "zh-Hans": "选用",
+      "zh-Hant": "使用",
+      "en": "Use"
     },
     "逐项执行结果": {
       "zh-Hans": "逐项执行结果",
@@ -6375,6 +6970,11 @@
       "zh-Hans": "速度与做种",
       "zh-Hant": "速度與做種",
       "en": "Speed and seeding"
+    },
+    "避免重复整理已经成功入库的文件": {
+      "zh-Hans": "避免重复整理已经成功入库的文件",
+      "zh-Hant": "避免重複整理已成功入庫的檔案",
+      "en": "Keep already organized files as they are"
     },
     "部分配置暂不支持原生编辑，保存已停用。": {
       "zh-Hans": "部分配置暂不支持原生编辑，保存已停用。",
@@ -6581,6 +7181,11 @@
       "zh-Hant": "隱藏的模組不會在「發現」頁顯示，可隨時重新開啟。",
       "en": "You can turn hidden modules back on at any time."
     },
+    "集数偏移": {
+      "zh-Hans": "集数偏移",
+      "zh-Hant": "集數偏移",
+      "en": "Episode offset"
+    },
     "需在服务端启用 AppPush 渠道。": {
       "zh-Hans": "需在服务端启用 AppPush 渠道。",
       "zh-Hant": "需在伺服器端啟用 AppPush 頻道。",
@@ -6606,10 +7211,20 @@
       "zh-Hant": "音樂中心",
       "en": "Music"
     },
+    "音乐实体类型": {
+      "zh-Hans": "音乐实体类型",
+      "zh-Hant": "音樂實體類型",
+      "en": "Music entity type"
+    },
     "音乐探索": {
       "zh-Hans": "音乐探索",
       "zh-Hant": "音樂探索",
       "en": "Explore music"
+    },
+    "音乐整理模式": {
+      "zh-Hans": "音乐整理模式",
+      "zh-Hant": "音樂整理模式",
+      "en": "Music entity type"
     },
     "音乐订阅": {
       "zh-Hans": "音乐订阅",
@@ -6630,6 +7245,11 @@
       "zh-Hans": "音轨",
       "zh-Hant": "音軌",
       "en": "Audio tracks"
+    },
+    "音轨匹配策略": {
+      "zh-Hans": "音轨匹配策略",
+      "zh-Hant": "音軌比對方式",
+      "en": "Track matching"
     },
     "音频": {
       "zh-Hans": "音频",
@@ -6686,10 +7306,30 @@
       "zh-Hant": "項目篩選",
       "en": "Item filter"
     },
+    "预览中…": {
+      "zh-Hans": "预览中…",
+      "zh-Hant": "預覽中…",
+      "en": "Generating preview…"
+    },
+    "预览失败": {
+      "zh-Hans": "预览失败",
+      "zh-Hant": "預覽失敗",
+      "en": "Preview failed"
+    },
+    "预览失败：%@": {
+      "zh-Hans": "预览失败：%@",
+      "zh-Hant": "預覽失敗：%@",
+      "en": "Preview failed: %@"
+    },
     "预览数据": {
       "zh-Hans": "预览数据",
       "zh-Hant": "預覽資料",
       "en": "Preview data"
+    },
+    "预览整理": {
+      "zh-Hans": "预览整理",
+      "zh-Hant": "預覽整理",
+      "en": "Preview"
     },
     "预览来源分类": {
       "zh-Hans": "预览来源分类",
@@ -6750,6 +7390,11 @@
       "zh-Hans": "默认字体",
       "zh-Hant": "預設字型",
       "en": "Default Font"
+    },
+    "默认数据源": {
+      "zh-Hans": "默认数据源",
+      "zh-Hant": "預設資料來源",
+      "en": "Default source"
     },
     "默认调用外部播放器": {
       "zh-Hans": "默认调用外部播放器",

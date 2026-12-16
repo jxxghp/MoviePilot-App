@@ -3655,6 +3655,7 @@ fun ManualTransferSheet(
     onCompleted: (String) -> Unit,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val strings = rememberMoviePilotStrings()
     val colors = LocalMoviePilotColors.current
     val scope = rememberCoroutineScope()
 
@@ -3676,7 +3677,6 @@ fun ManualTransferSheet(
     var reorganize by remember { mutableStateOf(false) }
 
     var transferType by remember { mutableStateOf("") }
-    var overwriteMode by remember { mutableStateOf("never") }
     var mediaType by remember { mutableStateOf("") }
     var mediaSource by remember { mutableStateOf("") }
     var mediaId by remember { mutableStateOf("") }
@@ -3731,7 +3731,6 @@ fun ManualTransferSheet(
         if (transferType.isNotBlank() && (transferType !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage))) {
             map["transfer_type"] = JsonPrimitive(transferType)
         }
-        if (overwriteMode.isNotBlank()) map["overwrite_mode"] = JsonPrimitive(overwriteMode)
         if (episodeFormat.trim().isNotBlank()) map["episode_format"] = JsonPrimitive(episodeFormat.trim())
         if (episodeDetail.trim().isNotBlank()) map["episode_detail"] = JsonPrimitive(episodeDetail.trim())
         if (episodePart.trim().isNotBlank()) map["episode_part"] = JsonPrimitive(episodePart.trim())
@@ -3753,7 +3752,7 @@ fun ManualTransferSheet(
         currentCoroutineContext().ensureActive()
         if (storages.isEmpty()) {
             feedbackIsError = true
-            feedbackText = "无法加载存储选项，请关闭后重试"
+            feedbackText = strings.text("存储选项加载失败，请关闭后重试。")
             return@LaunchedEffect
         }
         sourceStorage = StorageIdentity.resolve(storages, sourceStorage.ifBlank { "local" })
@@ -3774,7 +3773,6 @@ fun ManualTransferSheet(
                 }
                 if (hint.transferType.isNotBlank() && transferType == requestedMode && transferType.isBlank()
                     && (hint.transferType !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage))) transferType = hint.transferType
-                if (hint.overwriteMode.isNotBlank()) overwriteMode = hint.overwriteMode
             }
         }
         currentCoroutineContext().ensureActive()
@@ -3800,6 +3798,10 @@ fun ManualTransferSheet(
         if (transferType in setOf("link", "softlink", "reflink") && !StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage)) transferType = ""
     }
 
+    /** 显示实例名称，只翻译内置存储的回退名称。 */
+    fun localizedStorageLabel(raw: String): String =
+        StorageIdentity.find(storages, raw)?.name ?: storageFallbackKey(raw)?.let { strings.text(it) } ?: raw
+
     val storageNames = remember(storages, targetStorage) { (storages.map { it.reference } + targetStorage).distinct() }
 
     NativeGlassSheet(onDismissRequest = onDismiss) {
@@ -3810,26 +3812,26 @@ fun ManualTransferSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("手动识别整理", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(strings.text(if (historyLogId != null) "重新整理" else "手动整理"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             CinematicPanel(padding = 12.dp, showsShadow = false) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(sourceTitleHint, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         NativeEntityLogo("storage", StorageIdentity.find(storages, sourceStorage)?.type ?: sourceStorage, size = 16.dp, cornerRadius = 4.dp)
-                        Text("${storageLabel(sourceStorage, storages)} · $sourcePathHint", color = colors.textMuted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${localizedStorageLabel(sourceStorage)} · $sourcePathHint", color = colors.textMuted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (matchedHistoryCount > 0) {
-                        NativeAdaptiveBadge("已匹配历史整理 $matchedHistoryCount 条", tint = colors.warning)
+                        NativeAdaptiveBadge(strings.text("检测到 %d 条已成功的整理历史", matchedHistoryCount), tint = colors.warning)
                     }
                 }
             }
 
             // 1. 目标存储与路径（带 SMB / 115 / 阿里云盘 / Rclone / 本地 品牌图标）
-            Text("目标存储", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(strings.text("目标存储"), color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 storageNames.forEach { st ->
                     NativeAdaptivePill(
-                        title = storageLabel(st, storages),
+                        title = localizedStorageLabel(st),
                         leadingContent = {
                             NativeEntityLogo("storage", StorageIdentity.find(storages, st)?.type ?: st, size = 16.dp, cornerRadius = 4.dp)
                         },
@@ -3842,7 +3844,7 @@ fun ManualTransferSheet(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     libraryDirs.filter { repository.allowsDirectory(it) && it.libraryPath.isNotBlank() && StorageIdentity.resolve(storages, it.libraryStorage) == targetStorage }.take(6).forEach { dir ->
                         NativeAdaptivePill(
-                            title = "${dir.name} · ${storageLabel(dir.libraryStorage, storages)}",
+                            title = "${dir.name} · ${localizedStorageLabel(dir.libraryStorage)}",
                             leadingContent = {
                                 NativeEntityLogo("storage", StorageIdentity.find(storages, dir.libraryStorage)?.type ?: dir.libraryStorage, size = 15.dp, cornerRadius = 4.dp)
                             },
@@ -3856,19 +3858,19 @@ fun ManualTransferSheet(
                 }
             }
             NativeFormSection(
-                footer = matchedTargetHint?.let { "自动匹配目标：$it（留空即使用此目录）" },
+                footer = matchedTargetHint?.let { strings.text("已自动匹配目录：%@", it) },
             ) {
                 NativeFormInputRow(
-                    label = "目标路径",
+                    label = strings.text("目标路径"),
                     value = targetPath,
                     onValueChange = { targetPath = it },
-                    placeholder = "留空按目录规则自动匹配",
+                    placeholder = strings.text("留空按目录规则自动匹配"),
                     monospace = true,
                 )
             }
 
-            // 2. 整理方式 & 覆盖模式
-            Text("整理方式", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            // 2. 整理方式
+            Text(strings.text("整理方式"), color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     "" to "自动",
@@ -3879,27 +3881,16 @@ fun ManualTransferSheet(
                     "rclone_copy" to "Rclone 复制",
                     "rclone_move" to "Rclone 移动",
                 ).filter { (mode, _) -> mode !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage) }.forEach { (k, lbl) ->
-                    NativeAdaptivePill(lbl, selected = transferType == k, onClick = { transferType = k })
-                }
-            }
-            Text("覆盖模式", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    "never" to "从不覆盖",
-                    "size" to "按大小覆盖",
-                    "always" to "总是覆盖",
-                    "latest" to "仅保留最新",
-                ).forEach { (k, lbl) ->
-                    NativeAdaptivePill(lbl, selected = overwriteMode == k, onClick = { overwriteMode = k })
+                    NativeAdaptivePill(strings.text(lbl), selected = transferType == k, onClick = { transferType = k })
                 }
             }
 
             // 3. 媒体识别与指定
             HorizontalDivider(color = colors.divider)
-            Text("媒体识别", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(strings.text("媒体识别"), color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("" to "自动识别", "电影" to "电影", "电视剧" to "电视剧", "音乐" to "音乐").filter { repository.allowsMediaType(it.first) }.forEach { (k, lbl) ->
-                    NativeAdaptivePill(lbl, selected = mediaType == k, onClick = { mediaType = k })
+                    NativeAdaptivePill(strings.text(lbl), selected = mediaType == k, onClick = { mediaType = k })
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3911,7 +3902,7 @@ fun ManualTransferSheet(
                     "musicbrainz" to "MusicBrainz",
                 ).filter { repository.allowsMediaSource(it.first) }.forEach { (k, lbl) ->
                     NativeAdaptivePill(
-                        title = lbl,
+                        title = strings.text(lbl),
                         leadingContent = if (k.isNotBlank()) {
                             {
                                 NativeEntityLogo("datasource", k, size = 16.dp, cornerRadius = 4.dp)
@@ -3923,17 +3914,17 @@ fun ManualTransferSheet(
                 }
             }
             NativeFormSection(
-                footer = selectedMediaTitle?.let { "已指定媒体：$it" },
+                footer = selectedMediaTitle?.let { strings.text("已指定媒体：%@", it) },
             ) {
                 NativeFormInputRow(
-                    label = "指定媒体 ID",
+                    label = strings.text("指定媒体 ID"),
                     value = mediaId,
                     onValueChange = { mediaId = it },
-                    placeholder = "TMDB / 豆瓣 / Bangumi（可选）",
+                    placeholder = strings.text("TMDB / 豆瓣 / Bangumi / MusicBrainz ID"),
                     monospace = true,
                     trailing = {
                         NativeAdaptivePill(
-                            title = "搜片",
+                            title = strings.text("搜片"),
                             selected = showMediaSearch,
                             icon = Icons.Rounded.Search,
                             onClick = { showMediaSearch = !showMediaSearch },
@@ -3948,7 +3939,7 @@ fun ManualTransferSheet(
                             NativeFormSearchBar(
                                 value = mediaSearchQuery,
                                 onValueChange = { mediaSearchQuery = it },
-                                placeholder = "搜索片名匹配 ID",
+                                placeholder = strings.text("搜索片名匹配 ID"),
                                 modifier = Modifier.weight(1f),
                             )
                             Button(
@@ -3961,7 +3952,7 @@ fun ManualTransferSheet(
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
                                 shape = CircleShape,
-                            ) { Text("搜索", fontWeight = FontWeight.Bold) }
+                            ) { Text(strings.text("搜索"), fontWeight = FontWeight.Bold) }
                         }
                         if (isSearchingMedia) {
                             NativeCardListSkeleton(
@@ -3989,7 +3980,10 @@ fun ManualTransferSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text("${m.title} (${m.year})", color = colors.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    NativeAdaptiveBadge(m.type.ifBlank { m.source }, tint = colors.accent)
+                                    NativeAdaptiveBadge(
+                                        storageMediaTypeKey(m.type)?.let { strings.text(it) } ?: m.type.ifBlank { m.source },
+                                        tint = colors.accent,
+                                    )
                                 }
                             }
                         }
@@ -3999,33 +3993,37 @@ fun ManualTransferSheet(
 
             // 电视剧专属参数
             if (mediaType == "电视剧" || mediaType.isBlank()) {
-                NativeFormSection(title = "剧集识别参数（可选）") {
-                    NativeFormInputRow(label = "指定季号", value = seasonText, onValueChange = { seasonText = it.filter(Char::isDigit) }, placeholder = "如 1", monospace = true)
+                NativeFormSection(title = strings.text("剧集识别参数（可选）")) {
+                    NativeFormInputRow(label = strings.text("指定季号"), value = seasonText, onValueChange = { seasonText = it.filter(Char::isDigit) }, placeholder = strings.text("如 1"), monospace = true)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "指定集数", value = episodeDetail, onValueChange = { episodeDetail = it }, placeholder = "如 1-12", monospace = true)
+                    NativeFormInputRow(label = strings.text("指定集数"), value = episodeDetail, onValueChange = { episodeDetail = it }, placeholder = strings.text("如 1-12"), monospace = true)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "集数偏移", value = episodeOffset, onValueChange = { episodeOffset = it }, placeholder = "如 EP-12", monospace = true)
+                    NativeFormInputRow(label = strings.text("集数偏移"), value = episodeOffset, onValueChange = { episodeOffset = it }, placeholder = strings.text("如 EP-12"), monospace = true)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "Part 分段", value = episodePart, onValueChange = { episodePart = it }, placeholder = "如 part1", monospace = true)
+                    NativeFormInputRow(label = strings.text("Part 分段"), value = episodePart, onValueChange = { episodePart = it }, placeholder = strings.text("如 part1"), monospace = true)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "自定义集数格式", value = episodeFormat, onValueChange = { episodeFormat = it }, placeholder = "可选正则或模板", monospace = true)
+                    NativeFormInputRow(label = strings.text("自定义集数格式"), value = episodeFormat, onValueChange = { episodeFormat = it }, placeholder = strings.text("可选正则或模板"), monospace = true)
                     NativeFormDivider()
-                    NativeFormInputRow(label = "剧集组 ID", value = episodeGroup, onValueChange = { episodeGroup = it }, placeholder = "TMDB 剧集组 ID", monospace = true)
+                    NativeFormInputRow(label = strings.text("剧集组 ID"), value = episodeGroup, onValueChange = { episodeGroup = it }, placeholder = strings.text("TMDB 剧集组 ID"), monospace = true)
                 }
             }
 
             // 音乐专属参数
             if (musicFeatureEnabled && mediaType == "音乐") {
-                Text("音乐整理模式", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text(strings.text("音乐整理模式"), color = colors.textSecondary, fontSize = 12.5.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("" to "自动", "album" to "按专辑", "track" to "按单曲").forEach { (k, lbl) ->
-                        NativeAdaptivePill(lbl, selected = musicType == k, onClick = { musicType = k })
+                    listOf("" to "自动", "album" to "专辑", "recording" to "单曲").forEach { (k, lbl) ->
+                        NativeAdaptivePill(strings.text(lbl), selected = musicType == k, onClick = { musicType = k })
                     }
                 }
                 if (musicType == "album") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("strict" to "严格音轨匹配", "loose" to "宽松音轨匹配").forEach { (k, lbl) ->
-                            NativeAdaptivePill(lbl, selected = musicTrackMatch == k, onClick = { musicTrackMatch = k })
+                        listOf(
+                            "strict" to "严格校验",
+                            "ignore_duration" to "忽略时长",
+                            "sequential" to "按路径顺序",
+                        ).forEach { (k, lbl) ->
+                            NativeAdaptivePill(strings.text(lbl), selected = musicTrackMatch == k, onClick = { musicTrackMatch = k })
                         }
                     }
                 }
@@ -4042,31 +4040,39 @@ fun ManualTransferSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("更多高级参数（刮削 / 分类子目录 / 历史策略）", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(strings.text("更多高级参数（刮削 / 分类子目录 / 历史策略）"), color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 Icon(if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = colors.textSecondary)
             }
             if (showAdvanced) {
                 CinematicPanel(padding = 14.dp, showsShadow = false) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TriStateRow("刮削元数据", scrapeChoice) { scrapeChoice = it }
-                        TriStateRow("按类型分类子目录", typeFolderChoice) { typeFolderChoice = it }
-                        TriStateRow("按二级分类子目录", categoryFolderChoice) { categoryFolderChoice = it }
+                        TriStateRow(strings.text("刮削元数据"), scrapeChoice) { scrapeChoice = it }
+                        TriStateRow(strings.text("按类型分类子目录"), typeFolderChoice) { typeFolderChoice = it }
+                        TriStateRow(strings.text("按二级分类子目录"), categoryFolderChoice) { categoryFolderChoice = it }
                         NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
                         NativeFormInputRow(
-                            label = "最小文件大小 (MB)",
+                            label = strings.text("最低文件大小阈值 (MiB)"),
                             value = minFilesizeText,
                             onValueChange = { minFilesizeText = it.filter(Char::isDigit) },
-                            placeholder = "0 不限制",
+                            placeholder = strings.text("0 不限制"),
                             monospace = true,
                         )
                         NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
-                        NativeFormToggleRow(label = "跳过已成功整理文件", checked = skipSuccess, onCheckedChange = { skipSuccess = it })
+                        NativeFormToggleRow(label = strings.text("跳过已成功整理文件"), checked = skipSuccess, onCheckedChange = { skipSuccess = it })
                         if (!skipSuccess) {
                             NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
-                            NativeFormToggleRow(label = "覆盖历史记录重新整理", checked = reorganize, onCheckedChange = { reorganize = it })
+                            NativeFormToggleRow(label = strings.text("覆盖历史记录重新整理"), checked = reorganize, onCheckedChange = { reorganize = it })
                         }
                         NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
-                        NativeFormToggleRow(label = "提交至后台异步执行", checked = runInBackground, onCheckedChange = { runInBackground = it })
+                        NativeFormToggleRow(label = strings.text("提交至后台异步执行"), checked = runInBackground, onCheckedChange = { runInBackground = it })
+                        if (historyLogId != null) {
+                            NativeFormDivider(startIndent = 0.dp, endIndent = 0.dp)
+                            NativeFormToggleRow(
+                                label = strings.text("复用历史识别信息"),
+                                checked = fromHistory,
+                                onCheckedChange = { fromHistory = it },
+                            )
+                        }
                     }
                 }
             }
@@ -4075,14 +4081,16 @@ fun ManualTransferSheet(
             if (previewItems.isNotEmpty()) {
                 CinematicPanel(padding = 12.dp, showsShadow = false) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("整理预览（共 ${previewItems.size} 项）", color = colors.accent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(strings.text("整理预览（%d 项）", previewItems.size), color = colors.accent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                         previewItems.take(8).forEach { pv ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(pv.title.ifBlank { pv.src.substringAfterLast('/') }, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(pv.title.ifBlank { pv.src.substringAfterLast('/').ifBlank { strings.text("媒体项") } }, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (pv.dest.isNotBlank()) {
                                     Text("→ ${pv.dest}", color = colors.success, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                } else if (pv.message.isNotBlank()) {
-                                    Text(pv.message, color = colors.warning, fontSize = 11.5.sp)
+                                }
+                                if (pv.success == false || pv.status in setOf("failed", "error") || pv.dest.isBlank()) {
+                                    val details = pv.message.ifBlank { strings.text("预览失败") }
+                                    Text(details, color = colors.warning, fontSize = 11.5.sp)
                                 }
                             }
                         }
@@ -4106,7 +4114,9 @@ fun ManualTransferSheet(
                             previewItems = items
                             if (!ok || items.isEmpty()) {
                                 feedbackIsError = !ok
-                                feedbackText = msg
+                                feedbackText = msg.ifBlank {
+                                    strings.text(if (ok) "未生成可预览的整理项。" else "预览失败")
+                                }
                             }
                             isPreviewing = false
                         }
@@ -4116,7 +4126,7 @@ fun ManualTransferSheet(
                 ) {
                     Icon(Icons.Rounded.Preview, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isPreviewing) "预览中..." else "预览整理", fontWeight = FontWeight.SemiBold)
+                    Text(strings.text(if (isPreviewing) "预览中…" else "预览整理"), fontWeight = FontWeight.SemiBold)
                 }
                 Button(
                     enabled = storageOptionsReady && !isSubmitting && !isPreviewing,
@@ -4127,10 +4137,10 @@ fun ManualTransferSheet(
                             val (ok, msg, _) = repository.executeManualTransfer(buildPayloadJson(preview = false), preview = false, background = runInBackground)
                             isSubmitting = false
                             if (ok) {
-                                onCompleted(if (runInBackground) "已提交服务器" else msg.ifBlank { "整理完成" })
+                                onCompleted(msg.ifBlank { strings.text("已提交服务器") })
                             } else {
                                 feedbackIsError = true
-                                feedbackText = msg
+                                feedbackText = msg.ifBlank { strings.text("整理请求失败，请重试") }
                             }
                         }
                     },
@@ -4140,7 +4150,8 @@ fun ManualTransferSheet(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isSubmitting) "提交中..." else "添加到整理队列", fontWeight = FontWeight.Bold)
+                    val action = if (runInBackground) "添加到整理队列" else "开始整理"
+                    Text(strings.text(if (isSubmitting) "提交中…" else action), fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(Modifier.height(18.dp))
@@ -4148,8 +4159,10 @@ fun ManualTransferSheet(
     }
 }
 
+/** 在左侧显示参数名，右侧提供继承和两种显式状态。 */
 @Composable
 private fun TriStateRow(label: String, value: Boolean?, onChange: (Boolean?) -> Unit) {
+    val strings = rememberMoviePilotStrings()
     val colors = LocalMoviePilotColors.current
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -4158,9 +4171,9 @@ private fun TriStateRow(label: String, value: Boolean?, onChange: (Boolean?) -> 
     ) {
         Text(label, color = colors.textPrimary, fontSize = 13.5.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            NativeAdaptivePill("自动", selected = value == null, onClick = { onChange(null) })
-            NativeAdaptivePill("开启", selected = value == true, onClick = { onChange(true) })
-            NativeAdaptivePill("关闭", selected = value == false, onClick = { onChange(false) })
+            NativeAdaptivePill(strings.text("自动"), selected = value == null, onClick = { onChange(null) })
+            NativeAdaptivePill(strings.text("开启"), selected = value == true, onClick = { onChange(true) })
+            NativeAdaptivePill(strings.text("关闭"), selected = value == false, onClick = { onChange(false) })
         }
     }
 }

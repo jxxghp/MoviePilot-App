@@ -17,6 +17,10 @@
       "value": "已登錄"
     },
     {
+      "name": "mp_011c7e01",
+      "value": "單曲"
+    },
+    {
       "name": "mp_014b4d16",
       "value": "儲存密碼"
     },
@@ -113,6 +117,10 @@
       "value": "暫無已安裝外掛"
     },
     {
+      "name": "mp_06793644",
+      "value": "留空以依目錄規則自動比對"
+    },
+    {
       "name": "mp_06caf5dc",
       "value": "網頁"
     },
@@ -183,6 +191,14 @@
     {
       "name": "mp_09fe2f71",
       "value": "無法連接此實例，請檢查地址、網路和服務狀態。"
+    },
+    {
+      "name": "mp_0_19b148c9",
+      "value": "0 表示不限"
+    },
+    {
+      "name": "mp_0_30530bc1",
+      "value": "0 表示不限"
     },
     {
       "name": "mp_0_3a5b2323",
@@ -373,12 +389,20 @@
       "value": "紀錄"
     },
     {
+      "name": "mp_1434c1dc",
+      "value": "搜尋並指定媒體"
+    },
+    {
       "name": "mp_1435bce4",
       "value": "無法讀取所選字型。"
     },
     {
       "name": "mp_14b1137c",
       "value": "大小由大至小"
+    },
+    {
+      "name": "mp_14f4d5c3",
+      "value": "專輯"
     },
     {
       "name": "mp_14fa7995",
@@ -501,8 +525,24 @@
       "value": "字型設定暫時無法使用，請重試。"
     },
     {
+      "name": "mp_1_12_9f3386d4",
+      "value": "例如 1-12"
+    },
+    {
+      "name": "mp_1_1_12_3544330d",
+      "value": "例如 1 或 1-12"
+    },
+    {
       "name": "mp_1_1_d1d3a4ce",
       "value": "每年 1 月 1 日"
+    },
+    {
+      "name": "mp_1_996309ac",
+      "value": "例如 1"
+    },
+    {
+      "name": "mp_1_c78c2a8f",
+      "value": "留空為自動，例如 1"
     },
     {
       "name": "mp_1_eea4bd1a",
@@ -515,6 +555,10 @@
     {
       "name": "mp_1a317b13",
       "value": "登入密碼"
+    },
+    {
+      "name": "mp_1a5c2087",
+      "value": "正在整理…"
     },
     {
       "name": "mp_1ac7a893",
@@ -569,6 +613,10 @@
       "value": "確認刪除下載工作與檔案"
     },
     {
+      "name": "mp_1e0e129f",
+      "value": "輸入片名、劇名或專輯名稱"
+    },
+    {
       "name": "mp_1e1c4ea8",
       "value": "隱藏的模組不會在「發現」頁顯示，可隨時重新開啟。"
     },
@@ -601,6 +649,10 @@
       "value": "輸入新檔名"
     },
     {
+      "name": "mp_1f46b078",
+      "value": "在背景執行"
+    },
+    {
       "name": "mp_1fc1afc5",
       "value": "繼續"
     },
@@ -623,6 +675,10 @@
     {
       "name": "mp_21147016",
       "value": "搜尋或輸入自訂值"
+    },
+    {
+      "name": "mp_2124bf88",
+      "value": "正在搜尋符合的媒體"
     },
     {
       "name": "mp_21386c11",
@@ -715,6 +771,10 @@
     {
       "name": "mp_252720cc",
       "value": "刪除字幕字型？"
+    },
+    {
+      "name": "mp_256783b7",
+      "value": "開啟"
     },
     {
       "name": "mp_25e74dce",
@@ -829,6 +889,10 @@
       "value": "返回上層目錄"
     },
     {
+      "name": "mp_2b18bf55",
+      "value": "劇集辨識參數（選填）"
+    },
+    {
       "name": "mp_2b1a13e1",
       "value": "登錄狀態已變化，請重新打開設置。"
     },
@@ -929,6 +993,10 @@
       "value": "移除"
     },
     {
+      "name": "mp_2fb28563",
+      "value": "整理請求失敗：%s"
+    },
+    {
       "name": "mp_2ff7d8aa",
       "value": "瀏覽與安裝社群擴充"
     },
@@ -1025,6 +1093,10 @@
       "value": "服務暫時不可用，正在自動重試…"
     },
     {
+      "name": "mp_342c27e7",
+      "value": "加入整理佇列"
+    },
+    {
       "name": "mp_343b23e7",
       "value": "點按或長按項目以切換選取狀態"
     },
@@ -1101,6 +1173,10 @@
       "value": "有效期至"
     },
     {
+      "name": "mp_37f7f64f",
+      "value": "搜尋失敗：%s"
+    },
+    {
       "name": "mp_37f86ac4",
       "value": "合併重複彈幕"
     },
@@ -1123,6 +1199,10 @@
     {
       "name": "mp_38ca9538",
       "value": "適用於全能增強核心，下次播放生效。"
+    },
+    {
+      "name": "mp_38da7eb7",
+      "value": "音樂實體類型"
     },
     {
       "name": "mp_390c0747",
@@ -1229,6 +1309,10 @@
       "value": "全選"
     },
     {
+      "name": "mp_3e7300bb",
+      "value": "清理舊目標並重新整理"
+    },
+    {
       "name": "mp_3ed4150b",
       "value": "已中斷連線"
     },
@@ -1245,8 +1329,16 @@
       "value": "檔案管理"
     },
     {
+      "name": "mp_3f33bc49",
+      "value": "忽略時長"
+    },
+    {
       "name": "mp_3f8d8bf6",
       "value": "一般成員"
+    },
+    {
+      "name": "mp_3fa69858",
+      "value": "媒體辨識"
     },
     {
       "name": "mp_3fc467df",
@@ -1263,6 +1355,10 @@
     {
       "name": "mp_4095efa1",
       "value": "暫停工作"
+    },
+    {
+      "name": "mp_40bbd75c",
+      "value": "集數偏移"
     },
     {
       "name": "mp_40fc30c6",
@@ -1313,6 +1409,10 @@
       "value": "自動化流程與節點畫布"
     },
     {
+      "name": "mp_439a485d",
+      "value": "依類型建立子目錄"
+    },
+    {
       "name": "mp_43d7f8ce",
       "value": "下載速度"
     },
@@ -1361,6 +1461,10 @@
       "value": "音訊"
     },
     {
+      "name": "mp_4630dde5",
+      "value": "略過已成功整理的檔案"
+    },
+    {
       "name": "mp_465d0b49",
       "value": "未獲得相機或麥克風權限"
     },
@@ -1391,6 +1495,10 @@
     {
       "name": "mp_4771a689",
       "value": "刪除記錄、來源檔案和媒體庫檔案"
+    },
+    {
+      "name": "mp_48316b8e",
+      "value": "辨識資料來源"
     },
     {
       "name": "mp_483f2e6e",
@@ -1447,6 +1555,10 @@
     {
       "name": "mp_4b81846f",
       "value": "服務"
+    },
+    {
+      "name": "mp_4b86a8d3",
+      "value": "目標目錄"
     },
     {
       "name": "mp_4ba33872",
@@ -1565,6 +1677,10 @@
       "value": "外觀與本機"
     },
     {
+      "name": "mp_4fffa9e3",
+      "value": "未產生可預覽的整理項目。"
+    },
+    {
       "name": "mp_4k_strm_7f4048a7",
       "value": "大緩衝（4K / STRM）"
     },
@@ -1575,6 +1691,10 @@
     {
       "name": "mp_5020d33a",
       "value": "重新辨識"
+    },
+    {
+      "name": "mp_5053e7a8",
+      "value": "找不到符合的媒體，請簡化關鍵字後重試。"
     },
     {
       "name": "mp_507ec270",
@@ -1657,6 +1777,10 @@
       "value": "刪除通行密鑰"
     },
     {
+      "name": "mp_53e32830",
+      "value": "選填"
+    },
+    {
       "name": "mp_54a45c1f",
       "value": "下載器「%s」目前沒有作用中的種子，可從右上角切換至全部下載器。"
     },
@@ -1681,8 +1805,16 @@
       "value": "快捷工具與系統診斷"
     },
     {
+      "name": "mp_56c841b2",
+      "value": "指定季號"
+    },
+    {
       "name": "mp_56e68f31",
       "value": "已重用訂閱「%s」"
+    },
+    {
+      "name": "mp_5799d90a",
+      "value": "自動（依目錄設定）"
     },
     {
       "name": "mp_57fce0c4",
@@ -1773,6 +1905,10 @@
       "value": "速限與做種"
     },
     {
+      "name": "mp_5ccb4684",
+      "value": "點選以搜尋片名"
+    },
+    {
       "name": "mp_5d581564",
       "value": "收合"
     },
@@ -1807,6 +1943,10 @@
     {
       "name": "mp_5f76edc5",
       "value": "未知錯誤"
+    },
+    {
+      "name": "mp_5f7ee267",
+      "value": "刮削中繼資料"
     },
     {
       "name": "mp_5f83e7f6",
@@ -1847,6 +1987,10 @@
     {
       "name": "mp_613305fc",
       "value": "字號大小"
+    },
+    {
+      "name": "mp_6158ff4d",
+      "value": "搜尋並選取媒體"
     },
     {
       "name": "mp_6229debc",
@@ -1905,6 +2049,10 @@
       "value": "訂閱歷史"
     },
     {
+      "name": "mp_64ddae31",
+      "value": "自動 · %s"
+    },
+    {
       "name": "mp_64f2b4a7",
       "value": "字幕讀取失敗，請選擇其他字幕或檢查後台連接。"
     },
@@ -1915,6 +2063,10 @@
     {
       "name": "mp_64fc3a81",
       "value": "關閉後密碼只在本次執行期間有效"
+    },
+    {
+      "name": "mp_653bdf7d",
+      "value": "目標儲存與方式"
     },
     {
       "name": "mp_65a876f5",
@@ -1973,6 +2125,10 @@
       "value": "位址"
     },
     {
+      "name": "mp_6826859a",
+      "value": "手動整理"
+    },
+    {
       "name": "mp_687d3b0a",
       "value": "選擇介面語言"
     },
@@ -2019,6 +2175,10 @@
     {
       "name": "mp_6a24738f",
       "value": "無法確認是否已儲存，請檢查輸入或重新讀取工作。"
+    },
+    {
+      "name": "mp_6a283e04",
+      "value": "覆寫歷史記錄對應的目標檔案"
     },
     {
       "name": "mp_6a5829e8",
@@ -2073,6 +2233,14 @@
       "value": "插件中心"
     },
     {
+      "name": "mp_6d1ef961",
+      "value": "音樂整理模式"
+    },
+    {
+      "name": "mp_6d941b90",
+      "value": "留空以使用 %s"
+    },
+    {
       "name": "mp_6da021f2",
       "value": "硬連結"
     },
@@ -2105,12 +2273,20 @@
       "value": "插件圖標已加載"
     },
     {
+      "name": "mp_70459b0d",
+      "value": "來源：%s"
+    },
+    {
       "name": "mp_70b20820",
       "value": "選擇"
     },
     {
       "name": "mp_7185bdf9",
       "value": "已向系統申請推送令牌，稍後刷新查看綁定狀態。"
+    },
+    {
+      "name": "mp_71c28929",
+      "value": "自訂集數格式"
     },
     {
       "name": "mp_71f86583",
@@ -2145,6 +2321,10 @@
       "value": "關閉設定"
     },
     {
+      "name": "mp_73660eda",
+      "value": "收合搜尋"
+    },
+    {
       "name": "mp_73f8f537",
       "value": "每小時"
     },
@@ -2159,6 +2339,10 @@
     {
       "name": "mp_743aaf95",
       "value": "已選擇"
+    },
+    {
+      "name": "mp_74b154be",
+      "value": "自訂路徑"
     },
     {
       "name": "mp_74cebe19",
@@ -2313,6 +2497,10 @@
       "value": "家庭"
     },
     {
+      "name": "mp_7cce5660",
+      "value": "自動資料來源"
+    },
+    {
       "name": "mp_7d126146",
       "value": "刪除服務？"
     },
@@ -2357,6 +2545,14 @@
       "value": "實例認證選項無效，請檢查實例入口設定。"
     },
     {
+      "name": "mp_7f7ff784",
+      "value": "留空以依目錄規則自動比對"
+    },
+    {
+      "name": "mp_7fe40c57",
+      "value": "音軌比對方式"
+    },
+    {
       "name": "mp_80ccbe80",
       "value": "查看更多%s"
     },
@@ -2377,8 +2573,16 @@
       "value": "網路緩衝"
     },
     {
+      "name": "mp_81e25794",
+      "value": "提交至背景執行"
+    },
+    {
       "name": "mp_823f4d1e",
       "value": "追劇行事曆"
+    },
+    {
+      "name": "mp_8319661c",
+      "value": "沿用歷史辨識資訊"
     },
     {
       "name": "mp_834a629f",
@@ -2429,12 +2633,20 @@
       "value": "音樂訂閱"
     },
     {
+      "name": "mp_84fcd70d",
+      "value": "清空"
+    },
+    {
       "name": "mp_850ce2d8",
       "value": "時間偏移"
     },
     {
       "name": "mp_854a9a88",
       "value": "彩色彈幕"
+    },
+    {
+      "name": "mp_85f5a413",
+      "value": "豆瓣"
     },
     {
       "name": "mp_8616e254",
@@ -2465,6 +2677,10 @@
       "value": "兒童"
     },
     {
+      "name": "mp_875b23e9",
+      "value": "媒體辨識與定位（選填）"
+    },
+    {
       "name": "mp_878af01d",
       "value": "底部彈幕"
     },
@@ -2491,6 +2707,10 @@
     {
       "name": "mp_892fa44d",
       "value": "批次智慧重新命名"
+    },
+    {
+      "name": "mp_8944627c",
+      "value": "自動刮削中繼資料"
     },
     {
       "name": "mp_89752c1f",
@@ -2533,12 +2753,20 @@
       "value": "操作失敗，請檢查網路後再試。"
     },
     {
+      "name": "mp_8bdb724c",
+      "value": "自訂劇集格式"
+    },
+    {
       "name": "mp_8bfbb87b",
       "value": "返回中的當前頁面"
     },
     {
       "name": "mp_8c4d505e",
       "value": "暫無內容"
+    },
+    {
+      "name": "mp_8c9f5788",
+      "value": "開始整理"
     },
     {
       "name": "mp_8ca4a7b3",
@@ -2669,6 +2897,10 @@
       "value": "彈幕服務設定"
     },
     {
+      "name": "mp_97594bf3",
+      "value": "更多進階參數"
+    },
+    {
       "name": "mp_9803e76e",
       "value": "已重新命名為「%s」。"
     },
@@ -2727,6 +2959,10 @@
     {
       "name": "mp_9b64b185",
       "value": "彈幕已開啟"
+    },
+    {
+      "name": "mp_9bc7d84c",
+      "value": "至：%s"
     },
     {
       "name": "mp_9c15ac62",
@@ -2873,6 +3109,10 @@
       "value": "身份驗證器驗證碼"
     },
     {
+      "name": "mp_a40a7b7f",
+      "value": "已指定媒體：%s"
+    },
+    {
       "name": "mp_a4261d49",
       "value": "緩衝中…"
     },
@@ -2887,6 +3127,10 @@
     {
       "name": "mp_a4474dd6",
       "value": "帳號與服務"
+    },
+    {
+      "name": "mp_a4575ef9",
+      "value": "清除指定媒體"
     },
     {
       "name": "mp_a4640958",
@@ -2919,6 +3163,10 @@
     {
       "name": "mp_a5d9fdec",
       "value": "歡迎回來"
+    },
+    {
+      "name": "mp_a5ed50dd",
+      "value": "指定媒體"
     },
     {
       "name": "mp_a5f8c930",
@@ -3057,6 +3305,10 @@
       "value": "進度"
     },
     {
+      "name": "mp_acfee250",
+      "value": "已自動比對目錄：%s"
+    },
+    {
       "name": "mp_ad672a46",
       "value": "查看影視詳情"
     },
@@ -3075,6 +3327,10 @@
     {
       "name": "mp_ae3d026a",
       "value": "%s 海報"
+    },
+    {
+      "name": "mp_ae55450b",
+      "value": "更多進階參數（刮削／分類子目錄／歷史策略）"
     },
     {
       "name": "mp_ae740598",
@@ -3103,6 +3359,10 @@
     {
       "name": "mp_ai_741c6d7e",
       "value": "AI 對話與自動化操控"
+    },
+    {
+      "name": "mp_album_30062d00",
+      "value": "專輯 (album)"
     },
     {
       "name": "mp_api_key_10faa9d8",
@@ -3305,8 +3565,16 @@
       "value": "暫時無法連接"
     },
     {
+      "name": "mp_b4dd8deb",
+      "value": "預設資料來源"
+    },
+    {
       "name": "mp_b4efb6cd",
       "value": "不透明度"
+    },
+    {
+      "name": "mp_b5003380",
+      "value": "曲目對齊方式"
     },
     {
       "name": "mp_b5025e10",
@@ -3473,6 +3741,10 @@
       "value": "預覽來源分類"
     },
     {
+      "name": "mp_bc1decaa",
+      "value": "預覽中…"
+    },
+    {
       "name": "mp_bc2b8f51",
       "value": "正在啟動本地外掛執行期…"
     },
@@ -3561,12 +3833,20 @@
       "value": "同時清理下載目錄中的來源檔案"
     },
     {
+      "name": "mp_bf5faf0b",
+      "value": "自訂劇集辨識格式"
+    },
+    {
       "name": "mp_bfc04721",
       "value": "密碼僅用於一次性換取存取權杖，不會儲存明文密碼。"
     },
     {
       "name": "mp_bfc2d3fd",
       "value": "同時移除目標媒體庫中的已整理檔案"
+    },
+    {
+      "name": "mp_c0080635",
+      "value": "未知媒體"
     },
     {
       "name": "mp_c023e8d2",
@@ -3617,6 +3897,10 @@
       "value": "刪除服務 %s"
     },
     {
+      "name": "mp_c3206229",
+      "value": "手動輸入目標目錄"
+    },
+    {
       "name": "mp_c352e4df",
       "value": "全部項目"
     },
@@ -3631,6 +3915,10 @@
     {
       "name": "mp_c493338e",
       "value": "自訂"
+    },
+    {
+      "name": "mp_c49b2b4a",
+      "value": "整理方式"
     },
     {
       "name": "mp_c4ad2079",
@@ -3757,6 +4045,10 @@
       "value": "下載器分類"
     },
     {
+      "name": "mp_ca8a6342",
+      "value": "選擇辨識媒體"
+    },
+    {
       "name": "mp_cb042c78",
       "value": "符合此欄位的全部值"
     },
@@ -3771,6 +4063,14 @@
     {
       "name": "mp_cb6be3e5",
       "value": "通行密鑰"
+    },
+    {
+      "name": "mp_cb6ea0bb",
+      "value": "搜尋"
+    },
+    {
+      "name": "mp_cbc0196e",
+      "value": "目標儲存"
     },
     {
       "name": "mp_cbd05864",
@@ -3799,6 +4099,14 @@
     {
       "name": "mp_cc4403d0",
       "value": "請稍候"
+    },
+    {
+      "name": "mp_cc857632",
+      "value": "預覽失敗：%s"
+    },
+    {
+      "name": "mp_cc91836a",
+      "value": "選填正規表示式或範本"
     },
     {
       "name": "mp_cc9aa20a",
@@ -3925,8 +4233,16 @@
       "value": "目前帳號沒有此操作權限。"
     },
     {
+      "name": "mp_d285886c",
+      "value": "預覽失敗"
+    },
+    {
       "name": "mp_d2ee63ce",
       "value": "兩次輸入的密碼不一致。"
+    },
+    {
+      "name": "mp_d30fb518",
+      "value": "略過成功記錄"
     },
     {
       "name": "mp_d30fc804",
@@ -3945,8 +4261,16 @@
       "value": "犯罪"
     },
     {
+      "name": "mp_d3ab568b",
+      "value": "覆寫歷史記錄並重新整理"
+    },
+    {
       "name": "mp_d3d59c09",
       "value": "通知中心"
+    },
+    {
+      "name": "mp_d3ee3a2b",
+      "value": "指定集數"
     },
     {
       "name": "mp_d3fe9d44",
@@ -4049,12 +4373,20 @@
       "value": "強制重新整理彈幕"
     },
     {
+      "name": "mp_d9185108",
+      "value": "無法載入儲存選項，請關閉後重試。"
+    },
+    {
       "name": "mp_d91f9f56",
       "value": "選取項目過多"
     },
     {
       "name": "mp_d949ea44",
       "value": "彈窗操作"
+    },
+    {
+      "name": "mp_d96ad3a8",
+      "value": "依次分類建立子目錄"
     },
     {
       "name": "mp_d996d7ab",
@@ -4133,6 +4465,14 @@
       "value": "%d 項內容"
     },
     {
+      "name": "mp_d_76097f4e",
+      "value": "整理預覽（%d 項）"
+    },
+    {
+      "name": "mp_d_906f7546",
+      "value": "歷史記錄 #%d"
+    },
+    {
       "name": "mp_d_a16898b7",
       "value": "整理 (%d)"
     },
@@ -4193,6 +4533,10 @@
       "value": "重新智慧辨識（僅失敗 %d 項）"
     },
     {
+      "name": "mp_d_e855d3a4",
+      "value": "找到 %d 條已成功的整理記錄"
+    },
+    {
       "name": "mp_d_ee8eb624",
       "value": "批次手動整理（%d 項）"
     },
@@ -4211,6 +4555,10 @@
     {
       "name": "mp_da065648",
       "value": "從頭開始"
+    },
+    {
+      "name": "mp_db1dab7b",
+      "value": "留空以使用預設值"
     },
     {
       "name": "mp_db66c715",
@@ -4429,6 +4777,10 @@
       "value": "肥皂劇"
     },
     {
+      "name": "mp_e749788b",
+      "value": "正在比對目標目錄設定…"
+    },
+    {
       "name": "mp_e77643fa",
       "value": "重試連線"
     },
@@ -4439,6 +4791,14 @@
     {
       "name": "mp_e7cb4599",
       "value": "未認證"
+    },
+    {
+      "name": "mp_e7f4f46f",
+      "value": "整理提交失敗，請檢查參數後重試。"
+    },
+    {
+      "name": "mp_e83d40ee",
+      "value": "依目錄設定"
     },
     {
       "name": "mp_e8666c37",
@@ -4541,6 +4901,10 @@
       "value": "系統阻止了此連接，請檢查服務地址及設備的網路訪問限制。"
     },
     {
+      "name": "mp_ed15662d",
+      "value": "嚴格驗證"
+    },
+    {
       "name": "mp_ed340e9b",
       "value": "帳號未啟用，請聯絡管理員。"
     },
@@ -4551,6 +4915,10 @@
     {
       "name": "mp_ed5e4c3e",
       "value": "搜索“%s”"
+    },
+    {
+      "name": "mp_ed8d91c1",
+      "value": "預覽整理"
     },
     {
       "name": "mp_ed917b08",
@@ -4621,6 +4989,22 @@
       "value": "Emby · Jellyfin · Plex 個人同步"
     },
     {
+      "name": "mp_ep_12_262b5466",
+      "value": "例如 EP-12"
+    },
+    {
+      "name": "mp_ep_12_4fdc676d",
+      "value": "例如 EP+12"
+    },
+    {
+      "name": "mp_ep_7220264f",
+      "value": "例如 {ep}（選填）"
+    },
+    {
+      "name": "mp_f036bced",
+      "value": "目標路徑"
+    },
+    {
       "name": "mp_f0409080",
       "value": "搜尋"
     },
@@ -4635,6 +5019,10 @@
     {
       "name": "mp_f082afa3",
       "value": "無需調整目錄"
+    },
+    {
+      "name": "mp_f1145038",
+      "value": "提交至伺服器佇列，無須等待完成"
     },
     {
       "name": "mp_f12849f1",
@@ -4675,6 +5063,14 @@
     {
       "name": "mp_f2f55d74",
       "value": "偵測中…"
+    },
+    {
+      "name": "mp_f3128075",
+      "value": "整理請求失敗，請重試"
+    },
+    {
+      "name": "mp_f3543ee2",
+      "value": "依路徑順序"
     },
     {
       "name": "mp_f3931487",
@@ -4757,6 +5153,14 @@
       "value": "個"
     },
     {
+      "name": "mp_f7e92045",
+      "value": "依目錄規則自動比對"
+    },
+    {
+      "name": "mp_f81f24e0",
+      "value": "媒體類型"
+    },
+    {
       "name": "mp_f84589c8",
       "value": "此設備未能安全保存部分登錄資訊，下次可能需要重新輸入。"
     },
@@ -4797,6 +5201,10 @@
       "value": "頂部彈幕"
     },
     {
+      "name": "mp_f99b01ef",
+      "value": "執行選項"
+    },
+    {
       "name": "mp_f9e28a4f",
       "value": "目標：%s"
     },
@@ -4805,12 +5213,20 @@
       "value": "通知服務中心"
     },
     {
+      "name": "mp_fa3d2783",
+      "value": "自動比對"
+    },
+    {
       "name": "mp_fa4b0700",
       "value": "輸入資料夾名稱"
     },
     {
       "name": "mp_fa4e33b6",
       "value": "影片"
+    },
+    {
+      "name": "mp_fa59817e",
+      "value": "媒體項目"
     },
     {
       "name": "mp_fa6968d9",
@@ -4855,6 +5271,14 @@
     {
       "name": "mp_fc2d686b",
       "value": "已安裝管理與插件商店"
+    },
+    {
+      "name": "mp_fc31e478",
+      "value": "手動輸入目錄路徑…"
+    },
+    {
+      "name": "mp_fc50b1bc",
+      "value": "使用"
     },
     {
       "name": "mp_fc58bba4",
@@ -4957,6 +5381,10 @@
       "value": "原生通知需要系統授權"
     },
     {
+      "name": "mp_ff2e17ec",
+      "value": "避免重複整理已成功入庫的檔案"
+    },
+    {
       "name": "mp_ff5acbda",
       "value": "操作失敗，請重試。"
     },
@@ -5041,6 +5469,42 @@
       "value": "無法建立安全的 HTTPS 連接，請檢查伺服器的 TLS 配置。"
     },
     {
+      "name": "mp_id_2aa14b0f",
+      "value": "搜尋片名以比對 ID"
+    },
+    {
+      "name": "mp_id_58463f5d",
+      "value": "劇集群組 ID"
+    },
+    {
+      "name": "mp_id_5ea1e394",
+      "value": "輸入關鍵字並選取媒體即可自動填入 ID"
+    },
+    {
+      "name": "mp_id_6132533c",
+      "value": "手動輸入媒體 ID…"
+    },
+    {
+      "name": "mp_id_6cedeaee",
+      "value": "指定媒體 ID"
+    },
+    {
+      "name": "mp_id_77a2e16a",
+      "value": "直接輸入媒體 ID"
+    },
+    {
+      "name": "mp_id_8a62d97b",
+      "value": "填寫 ID"
+    },
+    {
+      "name": "mp_id_8f5517e1",
+      "value": "手動輸入媒體 ID"
+    },
+    {
+      "name": "mp_ignore_duration_ebb4c43b",
+      "value": "忽略時長 (ignore_duration)"
+    },
+    {
       "name": "mp_ijk_dda147c6",
       "value": "IJK 增強"
     },
@@ -5087,6 +5551,10 @@
     {
       "name": "mp_media3_f7911ba3",
       "value": "Media3 原生"
+    },
+    {
+      "name": "mp_mib_82530aba",
+      "value": "最小檔案大小 (MiB)"
     },
     {
       "name": "mp_mkv_d2679df8",
@@ -5253,6 +5721,26 @@
       "value": "請輸入 NAS 位址（區域網路 IP 或裝置名稱）"
     },
     {
+      "name": "mp_part1_07da17d8",
+      "value": "例如 part1（選填）"
+    },
+    {
+      "name": "mp_part1_19837cc7",
+      "value": "例如 part1"
+    },
+    {
+      "name": "mp_part_1f38d1df",
+      "value": "指定 PART"
+    },
+    {
+      "name": "mp_part_457f9cf5",
+      "value": "Part 分段"
+    },
+    {
+      "name": "mp_part_9e3bfe69",
+      "value": "指定 PART 分段"
+    },
+    {
       "name": "mp_play_api_972d0fcb",
       "value": "自訂彈彈play 相容 API 位址"
     },
@@ -5289,8 +5777,16 @@
       "value": "Rclone 移動"
     },
     {
+      "name": "mp_recording_82623f93",
+      "value": "單曲 (recording)"
+    },
+    {
       "name": "mp_safari_app_24c9c662",
       "value": "在 Safari 開啟通知網頁，加入主畫面，再從主畫面開啟並輸入綁定碼。通知由主畫面網頁接收，點擊後可返回 App。"
+    },
+    {
+      "name": "mp_sequential_3f9922b7",
+      "value": "依路徑順序 (sequential)"
     },
     {
       "name": "mp_smb_0bfd0082",
@@ -5325,6 +5821,10 @@
       "value": "無法讀取部分字幕，請選擇 SRT、ASS、SSA 或 VTT 檔案。"
     },
     {
+      "name": "mp_strict_b8e2c049",
+      "value": "嚴格驗證 (strict)"
+    },
+    {
       "name": "mp_strm_0b2d2ba1",
       "value": "無法解析 STRM 檔案中的有效播放連結"
     },
@@ -5349,8 +5849,24 @@
       "value": "TMDB 劇集"
     },
     {
+      "name": "mp_tmdb_bangumi_id_41643359",
+      "value": "輸入片名以搜尋 TMDB／豆瓣／Bangumi ID…"
+    },
+    {
+      "name": "mp_tmdb_bangumi_musicbrainz_5f339388",
+      "value": "TMDB / 豆瓣 / Bangumi / MusicBrainz ID"
+    },
+    {
       "name": "mp_tmdb_f56d5670",
       "value": "TMDB 電影"
+    },
+    {
+      "name": "mp_tmdb_id_69243c2e",
+      "value": "TMDB 劇集群組 ID（選填）"
+    },
+    {
+      "name": "mp_tmdb_id_9cf7e9f2",
+      "value": "TMDB 劇集群組 ID"
     },
     {
       "name": "mp_top250_494fdc91",

@@ -181,6 +181,7 @@ struct NativeTransferHistoryPage: View {
     .sheet(item: $pendingReorganize) { record in
       NativeManualTransferSheet(
         session: session,
+        language: t.language,
         historyLogID: record.id,
         sourceHint: record.src,
         titleHint: record.displayTitle(t),
