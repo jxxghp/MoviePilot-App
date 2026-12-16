@@ -5047,17 +5047,6 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return root.getValue("data") as JsonObject
     }
 
-    /** 限定在当前管理员身份读取整理配置，未知来源保留原值。 */
-    suspend fun readDirectoryPolicy(owner: Any): Result<DirectoryPolicy> = runCatching {
-        val env = systemObject(owner, "env")
-        val cleanup = systemObject(owner, "setting", DirectoryPolicy.CLEANUP).getValue("value")
-        val sources = fetchMediaSearchSources(owner).filter {
-            allowsMediaSource(it.id) && it.mediaTypes.any(::allowsMediaType)
-        }.associate { it.id to it.displayName }
-        require(canConfigureSystem(owner))
-        DirectoryPolicy(owner, env, cleanup, sources)
-    }
-
     /** 两个接口共享严格的业务回执判断，任何一次失败都保留原草稿。 */
     private suspend fun writeSystemValue(owner: Any, path: List<String>, value: JsonElement) {
         require(canConfigureSystem(owner))
@@ -5065,28 +5054,6 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             expectedSettingsOwner = owner).getOrThrow()
         require(canConfigureSystem(owner) && reply.status in 200..299)
         require(json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true)
-    }
-
-    /** 恢复默认前取得当前服务端的模板描述，按环境项和挂载盘开关分别提交并回读。 */
-    suspend fun saveDirectoryPolicy(policy: DirectoryPolicy, draft: Map<String, String>): Result<DirectoryPolicy> = runCatching {
-        val owner = policy.owner
-        val defaults = policy.resets(draft, musicEnabled.value).associateWith { key ->
-            val description = systemObject(owner, "settings", "describe", key)
-            require(description.str("setting_key") == key)
-            val default = description.getValue("definition").asObj()?.get("default")
-            require(default is JsonPrimitive && default.isString)
-            default.content
-        }
-        val latest = readDirectoryPolicy(owner).getOrThrow()
-        val music = musicEnabled.value
-        val changes = policy.changes(draft, latest, defaults, music).toMutableMap()
-        if (changes.isEmpty()) return@runCatching latest
-        val cleanup = changes.remove(DirectoryPolicy.CLEANUP)
-        if (changes.isNotEmpty()) writeSystemValue(owner, listOf("env"), JsonObject(changes))
-        if (cleanup != null) writeSystemValue(owner, listOf("setting", DirectoryPolicy.CLEANUP), cleanup)
-        val saved = readDirectoryPolicy(owner).getOrThrow()
-        check(policy.changes(draft, saved, defaults, music).isEmpty())
-        saved
     }
 
     /** 解包显式空值和真实策略表，缺少 value 或损坏响应时禁止写入。 */

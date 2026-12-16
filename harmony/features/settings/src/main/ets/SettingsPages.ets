@@ -1,7 +1,6 @@
 import { PlaybackInfoSheet } from './PlaybackInfoSheet';
 import { SubtitleFontsSheet } from './SubtitleFontsSheet';
 import { WidgetBackgroundSheet } from './WidgetBackgroundSheet';
-import { ClassificationSheet } from './ClassificationSheet';
 import { LengthMetrics } from '@kit.ArkUI';
 import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
 import { StorageEditorSheet } from './StorageEditorSheet';
@@ -39,7 +38,6 @@ import {
   MoviePilotRepository,
   HarmonyBusinessNotifications,
   HarmonyBusinessNotificationStatus,
-  DirectoryPolicy,
   ScrapingField,
   ScrapingPolicy,
   scrapingFields,
@@ -2664,16 +2662,6 @@ export struct HarmonySettingsHubPage {
   @State private mediaSourcesCatalog: MpMediaSearchSource[] = [];
   @State private searchSourcesList: string[] = ['themoviedb'];
   @State private mediaSourcesNotice: string = '';
-  @State private showDirectoryOptions: boolean = false;
-  @State private directoryPolicy: DirectoryPolicy | null = null;
-  @State private optionDraft: Record<string, string> = {};
-  @State private optionNotice: string = '';
-  @State private optionBusy: boolean = false;
-  private optionSequence: number = 0;
-  @State private showClassification: boolean = false;
-  @State private policyBusy: boolean = false;
-  @State private policyChanged: boolean = false;
-  @State private policyOwner: number = -1;
   @State private showScrapingSheet: boolean = false;
   @State private scrapingDraft: Record<string, string> = {};
   @State private scrapingPolicy: ScrapingPolicy | null = null;
@@ -2780,9 +2768,7 @@ export struct HarmonySettingsHubPage {
   aboutToDisappear(): void {
     this.businessNotificationGeneration++;
     this.closeSystemEnvSheet();
-    this.showClassification = false;
     this.closeScrapingSheet();
-    this.closeDirectoryOptions();
     this.stopServerUpdatePolling();
   }
 
@@ -3845,90 +3831,6 @@ export struct HarmonySettingsHubPage {
       } else { this.mediaSourcesNotice = '部分媒体数据源保存失败，请重试'; }
     } catch { this.mediaSourcesNotice = '保存媒体数据源失败，请稍后重试'; }
     finally { this.savingMediaSources = false; }
-  }
-
-  /** 延迟到点击整理选项才读取环境与挂载盘配置，独立于目录列表与存储编辑。 */
-  private async openDirectoryOptions(): Promise<void> {
-    const repo = MoviePilotRepository.shared();
-    const owner = repo.settingsSessionGeneration();
-    if (!repo.canConfigureSystem(owner) || this.optionBusy) { return; }
-    const sequence = ++this.optionSequence;
-    this.showDirectoriesSheet = false;
-    this.showDirectoryOptions = true;
-    this.optionNotice = '';
-    this.optionBusy = true;
-    this.directoryPolicy = null;
-    this.optionDraft = {};
-    try {
-      const snapshot = await repo.readDirectoryPolicy(owner);
-      if (sequence !== this.optionSequence || !this.showDirectoryOptions || !repo.canConfigureSystem(owner)) { return; }
-      this.directoryPolicy = snapshot;
-      this.optionDraft = snapshot.initial;
-    } catch {
-      if (sequence === this.optionSequence) { this.optionNotice = '读取整理选项失败，请重试'; }
-    } finally {
-      if (sequence === this.optionSequence) { this.optionBusy = false; }
-    }
-  }
-
-  /** 退出编辑器后不再处理旧实例回执。 */
-  private closeDirectoryOptions(): void {
-    this.optionSequence++;
-    this.showDirectoryOptions = false;
-    this.directoryPolicy = null;
-    this.optionDraft = {};
-    this.optionBusy = false;
-  }
-
-  /** 后端未公开或当前功能隐藏的模板不生成编辑控件。 */
-  private directoryTemplates(): string[] {
-    return DirectoryPolicy.templates.filter((key: string) => this.optionDraft[key] !== undefined &&
-      (this.musicEnabled || key !== DirectoryPolicy.music));
-  }
-
-  /** 只允许选择本实例已启用的来源。 */
-  private directorySources(): string[] {
-    if (!this.directoryPolicy) { return []; }
-    return Object.keys(this.directoryPolicy.sources).filter((id: string) => MoviePilotRepository.allowsMediaSource(id));
-  }
-
-  /** 可见修改才启用保存，基线不随草稿编辑变化。 */
-  private optionsChanged(): boolean {
-    const policy = this.directoryPolicy;
-    if (!policy) { return false; }
-    return Object.keys(this.optionDraft).some((key: string) => (this.musicEnabled || key !== DirectoryPolicy.music) &&
-      this.optionDraft[key] !== policy.initial[key]);
-  }
-
-  /** 使用新副本触发表单更新，保留未修改字段。 */
-  private editOption(key: string, value: string): void {
-    if (this.optionBusy || !this.directoryPolicy || this.optionDraft[key] === undefined) { return; }
-    const next: Record<string, string> = {};
-    for (const name of Object.keys(this.optionDraft)) { next[name] = this.optionDraft[name]; }
-    next[key] = value;
-    this.optionDraft = next;
-    this.optionNotice = '';
-  }
-
-  /** 写入后采用实例回读的模板与开关，失败保留原草稿。 */
-  private async saveDirectoryOptions(): Promise<void> {
-    const repo = MoviePilotRepository.shared();
-    const policy = this.directoryPolicy;
-    if (this.optionBusy || !policy || !this.showDirectoryOptions || !this.optionsChanged()) { return; }
-    const sequence = this.optionSequence;
-    this.optionBusy = true;
-    this.optionNotice = '';
-    try {
-      const saved = await repo.saveDirectoryPolicy(policy, this.optionDraft);
-      if (sequence !== this.optionSequence || !this.showDirectoryOptions || !repo.canConfigureSystem(policy.owner)) { return; }
-      this.directoryPolicy = saved;
-      this.optionDraft = saved.initial;
-      this.optionNotice = '整理选项已保存';
-    } catch {
-      if (sequence === this.optionSequence) { this.optionNotice = '保存失败，请核对服务端变化后重试'; }
-    } finally {
-      if (sequence === this.optionSequence) { this.optionBusy = false; }
-    }
   }
 
   /** 每次按当前实例和管理员权限从目录进入，旧弹层的请求不能更新新草稿。 */
@@ -5245,92 +5147,6 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
-  /** 整理选项使用原生半模态、多行模板编辑器与来源选择行。 */
-  @Builder
-  directoryOptionsBuilder() {
-    Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: '整理选项', cancelText: '关闭', actionText: this.optionBusy && this.directoryPolicy ? '保存中' : '保存',
-        actionEnabled: !this.optionBusy && this.optionsChanged(),
-        onCancel: () => { this.closeDirectoryOptions(); },
-        onAction: () => { this.saveDirectoryOptions(); }
-      })
-      if (this.optionNotice.length > 0) {
-        Text(this.optionNotice).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-      }
-      if (this.directoryPolicy) {
-        Scroll() {
-          Column({ space: 14 }) {
-            CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-              Column() {
-                if (this.optionDraft[DirectoryPolicy.source] !== undefined) {
-                  Column({ space: 8 }) {
-                    Text('刮削来源').fontSize(16).fontColor(mpPrimaryText(this.isDark)).width('100%')
-                    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-                      if (!this.directorySources().includes(this.optionDraft[DirectoryPolicy.source])) {
-                        NativeAdaptivePill({ title: this.optionDraft[DirectoryPolicy.source], selected: true })
-                      }
-                      ForEach(this.directorySources(), (source: string) => {
-                        NativeAdaptivePill({ title: this.directoryPolicy?.sources[source] ?? source,
-                          selected: this.optionDraft[DirectoryPolicy.source] === source,
-                          onTap: () => { this.editOption(DirectoryPolicy.source, source); } })
-                      }, (source: string) => source)
-                    }.width('100%')
-                  }.padding(14).width('100%')
-                  HarmonyFormDivider()
-                }
-                HarmonyFormToggleRow({ label: '清理挂载盘空目录', checked: this.optionDraft[DirectoryPolicy.cleanup] === 'true',
-                  onChange: (value: boolean) => { this.editOption(DirectoryPolicy.cleanup, String(value)); } })
-              }.width('100%')
-            }
-            ForEach(this.directoryTemplates(), (key: string) => {
-              CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-                HarmonyFormMultilineRow({
-                  label: (key === DirectoryPolicy.music ? '音乐' : (key === 'TV_RENAME_FORMAT' ? '电视剧' : '电影')) + '重命名格式',
-                  value: this.optionDraft[key], placeholder: '保存后使用服务端默认模板', minAreaHeight: 108,
-                  onChange: (value: string) => { this.editOption(key, value); }
-                })
-              }
-            }, (key: string) => key)
-          }.enabled(!this.optionBusy).width('100%').padding({ bottom: 24 })
-        }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
-      } else if (this.optionBusy) {
-        LoadingProgress().width(24).height(24).color(this.accentHex)
-      } else {
-        NativeAdaptivePill({ title: '重新加载', onTap: () => { this.openDirectoryOptions(); } })
-      }
-    }.padding(20).width('100%').height('100%')
-  }
-
-  /** 分类策略编辑期间锁定原实例，避免回退或刷新切换到其他账号。 */
-  private openClassification(): void {
-    const repo = MoviePilotRepository.shared();
-    const owner = repo.settingsSessionGeneration();
-    if (!repo.canConfigureSystem(owner)) { return; }
-    this.policyOwner = owner;
-    this.policyBusy = false;
-    this.policyChanged = false;
-    this.showDirectoriesSheet = false;
-    this.showClassification = true;
-  }
-
-  /** 手势关闭和标题栏关闭使用相同的草稿确认。 */
-  private dismissClassification(close: () => void): void {
-    if (this.policyBusy) { return; }
-    if (!this.policyChanged) { close(); return; }
-    this.getUIContext().showAlertDialog({
-      title: '丢弃未发布的草稿？', message: '关闭后将失去本次修改。',
-      primaryButton: { value: '继续编辑', action: () => {} }, secondaryButton: { value: '丢弃', action: close }
-    });
-  }
-
-  /** 复用目录页样式和系统原生弹层。 */
-  @Builder
-  classificationSheetBuilder() {
-    ClassificationSheet({ owner: this.policyOwner, music: this.musicEnabled, busy: $policyBusy, changed: $policyChanged,
-      onClose: () => { this.dismissClassification(() => { this.showClassification = false; }); } })
-  }
-
   /** 用原生半模态和统一设置选项块编辑策略，保存操作固定在标题栏。 */
   @Builder
   scrapingSheetBuilder() {
@@ -5396,15 +5212,8 @@ export struct HarmonySettingsHubPage {
       Scroll() {
         Column({ space: 12 }) {
           CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
-            Column() {
-              HarmonyFormValueRow({ label: '整理选项', value: '来源、空目录与重命名',
-                onTap: () => { this.openDirectoryOptions(); } })
-              HarmonyFormDivider()
-              HarmonyFormValueRow({ label: '刮削策略', value: this.musicEnabled ? '元数据、图片和歌词' : '元数据与图片',
-                onTap: () => { this.loadScrapingSettings(); } })
-              HarmonyFormDivider()
-              HarmonyFormValueRow({ label: '分类策略', value: '分类、规则与预览', onTap: () => { this.openClassification(); } })
-            }.width('100%')
+            HarmonyFormValueRow({ label: '刮削策略', value: this.musicEnabled ? '元数据、图片和歌词' : '元数据与图片',
+              onTap: () => { this.loadScrapingSettings(); } })
           }
           Text('下载与媒体库整理目录').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           if (this.directoryReadFailed) {
@@ -6260,7 +6069,7 @@ export struct HarmonySettingsHubPage {
   @Builder
   notificationsSheetBuilder() {
     ChannelSettingsSheet({
-      owner: this.noticeOwner, music: this.musicEnabled, noticeBusy: $noticeBusy, noticeChanged: $noticeChanged,
+      owner: this.noticeOwner, noticeBusy: $noticeBusy, noticeChanged: $noticeChanged,
       resourceSearchEnable: this.resourceSearchEnable,
       onClose: () => { this.showNotificationsSheet = false; },
       onChanged: (next: MpChannelSettings) => {
@@ -9233,21 +9042,6 @@ export struct HarmonySettingsHubPage {
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
-        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDirectoryOptions, this.directoryOptionsBuilder(), {
-        detents: [SheetSize.LARGE],
-        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
-        blurStyle: BlurStyle.COMPONENT_REGULAR,
-        dragBar: true,
-        showClose: false,
-        onDisappear: () => { this.closeDirectoryOptions(); },
-        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showClassification, this.classificationSheetBuilder(), {
-        detents: [SheetSize.LARGE], preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
-        blurStyle: BlurStyle.COMPONENT_REGULAR, dragBar: true, showClose: false,
-        onWillDismiss: (action: DismissSheetAction) => { this.dismissClassification(() => { action.dismiss(); }); },
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showScrapingSheet, this.scrapingSheetBuilder(), {

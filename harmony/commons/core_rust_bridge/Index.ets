@@ -322,7 +322,6 @@ export { userChannels, userCategories, userFeatures } from './src/main/ets/api/U
 export { SiteDraft, SiteEditor } from './src/main/ets/api/SiteEditor';
 export { DownloadClient, DownloadTarget, DownloadTaskSettings, DownloadSourcePlan, editableDownload }
   from './src/main/ets/api/DownloadTaskSettings';
-export { DirectoryPolicy } from './src/main/ets/api/DirectoryPolicy';
 export { ScrapingPolicy } from './src/main/ets/api/ScrapingPolicy';
 export { ScrapingField } from './src/main/ets/api/ScrapingField';
 export { scrapingFields } from './src/main/ets/api/ScrapingForm';

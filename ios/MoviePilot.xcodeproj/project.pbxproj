@@ -109,10 +109,6 @@
 		D2F28E40B4CA7F797613B2BD /* NativeMediaSearchPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 018FA9D54CDFDB2AC49D2983 /* NativeMediaSearchPage.swift */; };
 		D35DF2F50FBE16CFA6562C23 /* MoviePilotSession in Frameworks */ = {isa = PBXBuildFile; productRef = 8915619545F91FF4CB349474 /* MoviePilotSession */; };
 		D3F8AFBC464110DB485BC873 /* NativeSystemModulesPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82505BCAA1DF4DB8495B8348 /* NativeSystemModulesPage.swift */; };
-		99C0EF0B464110DB485BC870 /* NativeClassificationPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99C15BCAA1DF4DB8495B8340 /* NativeClassificationPage.swift */; };
-		BF18995DE36BFC94B512E0A3 /* NativeNoticeTemplates.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA41B0219BDC62C4EAB6D431 /* NativeNoticeTemplates.swift */; };
-		99C0EF0B464110DB485BC871 /* NativeClassificationEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99C15BCAA1DF4DB8495B8341 /* NativeClassificationEditors.swift */; };
-		99C0EF0B464110DB485BC872 /* NativeClassificationPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99C15BCAA1DF4DB8495B8342 /* NativeClassificationPreview.swift */; };
 		D4CAB04ABD4D7D707666ABAF /* VlcPlaybackEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A214F452230E5D4805759D1F /* VlcPlaybackEngine.swift */; };
 		D7EDEDB0DE9835F49D973665 /* NativePluginFormView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B27822CB5BB7D354B979B834 /* NativePluginFormView.swift */; };
 		D9DD60CF7154BD6A1589FE6C /* LanguageSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = D109BBC337EDBA3CAD6FCC0E /* LanguageSettings.swift */; };
@@ -256,10 +252,6 @@
 		7E0A361DAFEEE9F51B4F91B7 /* TokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TokenStore.swift; sourceTree = "<group>"; };
 		800433E6B69542DBF4C24A8B /* MpvPlaybackEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MpvPlaybackEngine.swift; sourceTree = "<group>"; };
 		82505BCAA1DF4DB8495B8348 /* NativeSystemModulesPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSystemModulesPage.swift; sourceTree = "<group>"; };
-		99C15BCAA1DF4DB8495B8340 /* NativeClassificationPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeClassificationPage.swift; sourceTree = "<group>"; };
-		CA41B0219BDC62C4EAB6D431 /* NativeNoticeTemplates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeNoticeTemplates.swift; sourceTree = "<group>"; };
-		99C15BCAA1DF4DB8495B8341 /* NativeClassificationEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeClassificationEditors.swift; sourceTree = "<group>"; };
-		99C15BCAA1DF4DB8495B8342 /* NativeClassificationPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeClassificationPreview.swift; sourceTree = "<group>"; };
 		87FA9E46584D4776F3809815 /* NativeMediaPlaybackLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMediaPlaybackLauncher.swift; sourceTree = "<group>"; };
 		894C43E166ED37461CBC2171 /* DanmakuPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DanmakuPreferences.swift; sourceTree = "<group>"; };
 		92FC46BA3B51393FE1CBD566 /* NativeUsersPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeUsersPage.swift; sourceTree = "<group>"; };
@@ -461,10 +453,6 @@
 				DA6542A83716C651A9A5510B /* NativeSubscriptionsPage.swift */,
 				4A47B559552B90D83BE13166 /* NativeSystemIntegrationSheets.swift */,
 				82505BCAA1DF4DB8495B8348 /* NativeSystemModulesPage.swift */,
-				99C15BCAA1DF4DB8495B8340 /* NativeClassificationPage.swift */,
-				CA41B0219BDC62C4EAB6D431 /* NativeNoticeTemplates.swift */,
-				99C15BCAA1DF4DB8495B8341 /* NativeClassificationEditors.swift */,
-				99C15BCAA1DF4DB8495B8342 /* NativeClassificationPreview.swift */,
 				68C6FA6CA18037E7B4A18B47 /* NativeSystemSettingsPage.swift */,
 				DD83F9ADCEC4810F8AB5FA50 /* NativeTransferHistoryPage.swift */,
 				92FC46BA3B51393FE1CBD566 /* NativeUsersPage.swift */,
@@ -945,10 +933,6 @@
 				FFBF4A25C55AF8B92FC3E416 /* NativeSubscriptionsPage.swift in Sources */,
 				2BA2E297A78BF7DB111DB06C /* NativeSystemIntegrationSheets.swift in Sources */,
 				D3F8AFBC464110DB485BC873 /* NativeSystemModulesPage.swift in Sources */,
-				99C0EF0B464110DB485BC870 /* NativeClassificationPage.swift in Sources */,
-				BF18995DE36BFC94B512E0A3 /* NativeNoticeTemplates.swift in Sources */,
-				99C0EF0B464110DB485BC871 /* NativeClassificationEditors.swift in Sources */,
-				99C0EF0B464110DB485BC872 /* NativeClassificationPreview.swift in Sources */,
 				A7450D804DFEC7AA7069C158 /* NativeSystemRouteHub.swift in Sources */,
 				29D3DF44DA14967EB9C79979 /* NativeSystemSettingsPage.swift in Sources */,
 				C38CDC369F7BE7AB52EF08E5 /* NativeTransferHistoryPage.swift in Sources */,

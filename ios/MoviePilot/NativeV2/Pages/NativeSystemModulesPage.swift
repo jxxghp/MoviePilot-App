@@ -96,7 +96,6 @@ struct NativeSystemModulesPage: View {
   @State private var feedbackIsError = false
   @State private var editingChannelTarget: ChannelEditorTarget?
   @State private var showsChannelCreate = false
-  @State private var showsTemplates = false
   @State private var showsGlobalNotificationSettings = false
   @State private var pendingDeleteChannel: ChannelDeleteTarget?
   @State private var showsStorageCreate = false
@@ -162,9 +161,6 @@ struct NativeSystemModulesPage: View {
           }
           Task { await reloadChannelSettings() }
         }
-      }
-      .sheet(isPresented: $showsTemplates) {
-        NativeNoticeTemplates(session: session)
       }
       .sheet(isPresented: $showsGlobalNotificationSettings) {
         NativeGlobalNotificationSettingsSheet(session: session) { message in
@@ -785,24 +781,12 @@ struct NativeSystemModulesPage: View {
       CinematicPanel(padding: 0) {
         VStack(spacing: 0) {
           NavigationLink {
-            NativeDirectoryOptionsPage(session: session)
-          } label: {
-            directoryAction("整理选项", symbol: "slider.horizontal.3", subtitle: "刮削来源、空目录与重命名格式")
-          }.accessibilityIdentifier("native-directory-options")
-          Divider().padding(.leading, 54)
-          NavigationLink {
             NativeSystemModulesPage(session: session, initialDomain: .scraping)
           } label: {
             directoryAction(
               "刮削策略", symbol: "text.below.photo",
               subtitle: policyStore.isMusicEnabled ? "元数据、图片和歌词" : "元数据与图片")
           }.accessibilityIdentifier("native-directory-scraping")
-          Divider().padding(.leading, 54)
-          NavigationLink {
-            NativeClassificationPage(session: session)
-          } label: {
-            directoryAction("分类策略", symbol: "folder.badge.plus", subtitle: "分类、规则与效果预览")
-          }.accessibilityIdentifier("native-directory-classification")
         }.buttonStyle(.plain)
       }
 
@@ -1115,28 +1099,10 @@ struct NativeSystemModulesPage: View {
     }
   }
 
-  /// 新版通知渠道设置视图（消费 `/api/v1/notification/channels*`，全局通知设置统一由右上角入口打开，主列表提供模板与渠道编辑）。
+  /// 展示按顺序排列的渠道连接，全局通知设置由右上角入口打开。
   private var notificationsContent: some View {
     let orderedConnections = channelSettings.orderedConnections
     return VStack(alignment: .leading, spacing: 14) {
-      if session.user.isSuperuser {
-        Button {
-          showsTemplates = true
-        } label: {
-          CinematicPanel(padding: 12) {
-            HStack(spacing: 8) {
-              Image(systemName: "doc.text").foregroundStyle(NativeTheme.brand)
-              Text("通知模板").font(.subheadline.weight(.semibold))
-              Spacer(minLength: 0)
-              Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary.opacity(0.55))
-            }
-          }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("native-notice-templates")
-      }
-
       sectionHeader("消息渠道连接", count: orderedConnections.count)
       if orderedConnections.isEmpty {
         emptyCard("暂无共享消息渠道连接，点击右上角「+」新建连接。")
@@ -2737,225 +2703,5 @@ private struct NativeDirectoryEditorSheet: View {
       libraryCategoryFolder: libraryCategoryFolder
     )
     if await onSave(record) { dismiss() } else { saveFailed = true }
-  }
-}
-
-/// 整理选项独立于目录列表保存，避免覆盖尚未编辑的目录记录。
-@MainActor
-private struct NativeDirectoryOptionsPage: View {
-  let session: NativeSession
-  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
-  @State private var policy: DirectoryPolicy?
-  @State private var draft: [String: String] = [:]
-  @State private var loading = true
-  @State private var saving = false
-  @State private var notice = ""
-  @State private var attempt = 0
-
-  /// 仅展示当前实例已公布的模板。
-  private var templates: [String] {
-    DirectoryPolicy.templates.filter {
-      draft[$0] != nil && (policyStore.isMusicEnabled || $0 != DirectoryPolicy.music)
-    }
-  }
-
-  /// 来源按服务端目录展示，隐藏项不影响保存。
-  private var sources: [String] {
-    (policy?.sources.keys.map { $0 } ?? []).filter { policyStore.policy.allowsMediaSource($0) }
-      .sorted()
-  }
-
-  /// 只允许保存可见变化。
-  private var changed: Bool {
-    guard let policy else { return false }
-    return (templates + [DirectoryPolicy.cleanup, DirectoryPolicy.source]).contains {
-      draft[$0] != policy.initial[$0]
-    }
-  }
-
-  /// 原生多行编辑器保留模板内部换行与缩进。
-  var body: some View {
-    ZStack {
-      CinematicBackground()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          if !notice.isEmpty { Text(notice).font(.subheadline) }
-          if loading {
-            ProgressView()
-          } else if let policy {
-            CinematicPanel {
-              VStack(spacing: 12) {
-                if let selected = draft[DirectoryPolicy.source] {
-                  HStack {
-                    Text("刮削来源")
-                    Spacer()
-                    Menu {
-                      ForEach(sources, id: \.self) { id in
-                        Button(policy.sources[id] ?? id) {
-                          draft[DirectoryPolicy.source] = id
-                          notice = ""
-                        }
-                      }
-                    } label: {
-                      HStack {
-                        Text(policy.sources[selected] ?? selected)
-                        Image(systemName: "chevron.up.chevron.down").font(.caption)
-                      }
-                    }.disabled(sources.isEmpty).accessibilityIdentifier("directory-source")
-                  }
-                  Divider()
-                }
-                Toggle(
-                  "清理挂载盘空目录",
-                  isOn: Binding(
-                    get: { draft[DirectoryPolicy.cleanup] == "true" },
-                    set: {
-                      draft[DirectoryPolicy.cleanup] = String($0)
-                      notice = ""
-                    }
-                  )
-                ).accessibilityIdentifier("directory-cleanup")
-              }
-            }
-            ForEach(templates, id: \.self) { key in
-              let title =
-                key == DirectoryPolicy.music ? "音乐" : (key == "TV_RENAME_FORMAT" ? "电视剧" : "电影")
-              CinematicPanel {
-                VStack(alignment: .leading, spacing: 8) {
-                  HStack {
-                    Text(title + "重命名格式").font(.headline)
-                    Spacer()
-                    Button("恢复默认") {
-                      draft[key] = ""
-                      notice = ""
-                    }.font(.caption).accessibilityIdentifier("directory-reset-" + key)
-                  }
-                  TextEditor(
-                    text: Binding(
-                      get: { draft[key] ?? "" },
-                      set: {
-                        draft[key] = $0
-                        notice = ""
-                      })
-                  )
-                  .autocorrectionDisabled().textInputAutocapitalization(.never)
-                  .scrollContentBackground(.hidden).font(.system(.footnote, design: .monospaced))
-                  .frame(minHeight: 118).accessibilityIdentifier("directory-template-" + key)
-                  if draft[key]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
-                    Text("保存后使用服务端默认模板").font(.caption).foregroundStyle(.secondary)
-                  }
-                }
-              }
-            }
-          } else {
-            Button("重新加载") { attempt += 1 }
-          }
-        }
-        .disabled(saving).frame(maxWidth: 840).padding(.horizontal, CinematicStyle.margin).padding(
-          .vertical, 16)
-      }.scrollDismissesKeyboard(.interactively).modifier(NativeSoftTopScrollEdge())
-    }
-    .navigationTitle("整理选项").navigationBarTitleDisplayMode(.inline).nativeTopNavigationBar()
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button(saving ? "保存中" : "保存") { Task { await save() } }
-          .disabled(!changed || saving || loading).accessibilityIdentifier("directory-options-save")
-      }
-    }
-    .task(id: attempt) {
-      guard policy == nil else { return }
-      loading = true
-      notice = ""
-      defer { loading = false }
-      do {
-        let loaded = try await read()
-        policy = loaded
-        draft = loaded.initial
-      } catch { notice = "读取整理选项失败，请重试" }
-    }
-  }
-
-  /// 仅保留界面所需字段，服务端目录没有返回的旧来源可以保留。
-  private func read() async throws -> DirectoryPolicy {
-    let env = try await session.request(
-      APIEndpoint(path: ["system", "env"]), as: [String: JSONValue].self,
-      requiring: .init(category: .admin)
-    ).value
-    let cleanup = try await session.request(
-      APIEndpoint(path: ["system", "setting", DirectoryPolicy.cleanup]),
-      as: NativeSettingValue<Bool>.self, requiring: .init(category: .admin)
-    ).value.value
-    let rows = try await session.request(
-      APIEndpoint(path: ["media", "source"]),
-      as: [NativeMediaSourceSettingsPage.BackendMediaSourceRecord].self,
-      requiring: .init(category: .admin)
-    ).value
-    var sources: [String: String] = [:]
-    for row in rows where !row.mediaSource.isEmpty {
-      let types = row.mediaTypes ?? []
-      if !types.isEmpty && !types.contains(where: { policyStore.policy.allowsMediaType($0) }) {
-        continue
-      }
-      sources[row.mediaSource] = row.name ?? row.mediaSource
-    }
-    return try DirectoryPolicy(environment: env, cleanup: cleanup, sources: sources)
-  }
-
-  /// 只在明确清空时读取服务端声明的默认模板，避免固化特定版本的模板内容。
-  private func defaultTemplate(_ key: String) async throws -> String {
-    let endpoint = try APIEndpoint(
-      path: ["system", "settings", "describe", key],
-      query: [.init(name: "include_value", value: "false")])
-    let result = try await session.request(
-      endpoint, as: [String: JSONValue].self, requiring: .init(category: .admin)
-    ).value
-    guard result["setting_key"] == .string(key),
-      case .object(let definition) = result["definition"],
-      case .string(let value) = definition["default"]
-    else { throw SystemPolicy.Failure.invalid }
-    return value
-  }
-
-  /// 两个接口分开确认，部分保存失败时保留输入并跳过已生效的写入。
-  private func save() async {
-    guard let policy, changed, !saving else { return }
-    saving = true
-    notice = ""
-    defer { saving = false }
-    do {
-      var defaults: [String: String] = [:]
-      for key in policy.resets(draft, music: policyStore.isMusicEnabled) {
-        defaults[key] = try await defaultTemplate(key)
-      }
-      let latest = try await read()
-      let music = policyStore.isMusicEnabled
-      if let selected = draft[DirectoryPolicy.source],
-        selected != policy.initial[DirectoryPolicy.source],
-        !policyStore.policy.allowsMediaSource(selected)
-      {
-        throw SystemPolicy.Failure.invalid
-      }
-      var changes = try policy.changes(draft, latest: latest, defaults: defaults, music: music)
-      let flag = changes.removeValue(forKey: DirectoryPolicy.cleanup)
-      if !changes.isEmpty {
-        let ep = try APIEndpoint(
-          path: ["system", "env"], method: .post, body: JSONEncoder().encode(changes))
-        try await session.perform(ep, requiring: .init(category: .admin))
-      }
-      if let flag {
-        let ep = try APIEndpoint(
-          path: ["system", "setting", DirectoryPolicy.cleanup], method: .post,
-          body: JSONEncoder().encode(flag))
-        try await session.perform(ep, requiring: .init(category: .admin))
-      }
-      let saved = try await read()
-      guard try policy.changes(draft, latest: saved, defaults: defaults, music: music).isEmpty
-      else { throw SystemPolicy.Failure.invalid }
-      self.policy = saved
-      draft = saved.initial
-      notice = "整理选项已保存"
-    } catch SystemPolicy.Failure.conflict { notice = "选项已在其他位置修改，请重新打开核对" } catch {
-      notice = "无法确认全部设置，请检查后重试"
-    }
   }
 }

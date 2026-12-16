@@ -1,4 +1,3 @@
-import { NoticeTemplatesSheet } from './NoticeTemplatesSheet';
 import { NoticeSettings } from './NoticeSettings';
 import {
   MoviePilotRepository,
@@ -77,14 +76,13 @@ export struct ChannelSettingsSheet {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop owner: number = -1;
-  @Prop music: boolean = false;
   @Link noticeBusy: boolean;
   @Link noticeChanged: boolean;
   @Prop resourceSearchEnable: boolean = true;
   onClose: () => void = () => {};
   onChanged: (settings: MpChannelSettings) => void = () => {};
 
-  // 顶层视图状态 'list' | 'create' | 'editor' | 'global' | 'templates'
+  // 顶层视图状态 'list' | 'create' | 'editor' | 'global'
   @State private viewMode: string = 'list';
   @State private loading: boolean = false;
   @State private busy: boolean = false;
@@ -1189,17 +1187,8 @@ export struct ChannelSettingsSheet {
       : ['连接配置', '通知管理'];
   }
 
-  /** 通知模板与其他视图共用单层弹窗。 */
-  build() {
-    if (this.viewMode === 'templates') {
-      NoticeTemplatesSheet({ owner: this.owner, music: this.music, busy: $noticeBusy, changed: $noticeChanged,
-        onBack: () => { this.viewMode = 'list'; } })
-    } else { this.channels() }
-  }
-
   /** 渠道与全局设置标题栏保持固定，标签独立保存。 */
-  @Builder
-  private channels() {
+  build() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
         title: this.headerTitle(),
@@ -1287,16 +1276,9 @@ export struct ChannelSettingsSheet {
     .height('100%')
   }
 
-  /** 展示模板、全局设置和共享连接。 */
+  /** 展示全局通知设置和共享连接。 */
   @Builder
   private buildListView() {
-    if (MoviePilotRepository.shared().canConfigureSystem(this.owner)) {
-      Button('通知模板')
-        .width('100%').height(38).borderRadius(19)
-        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '18'))
-        .fontColor(this.accentHex).fontSize(13).fontWeight(FontWeight.Medium)
-        .onClick(() => { this.feedback = ''; this.viewMode = 'templates'; })
-    }
     Button('全局通知设置')
       .width('100%').height(38).borderRadius(19)
       .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '18'))
