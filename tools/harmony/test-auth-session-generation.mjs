@@ -1,5 +1,6 @@
 /** 执行真实仓库、HUKS 队列和认证/根页方法，控制网络、加密和 Preferences 挂起顺序。 */
 import assert from 'node:assert/strict'
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -45,7 +46,10 @@ function compile(code, mocks = {}, globals = {}, pureModules = new Map()) {
 const harmonyPermissionContract = compile(source(api + 'api/HarmonyPermissions.ets'))
 
 /** 偏好存储保留 staged/flush 区别，可将旧 put 挂起到撤销或新登录之后。 */
-async function storageHarness({ putHook, deleteHook, disk = new Map(), journalDisk = new Map(), syncJournalHook, journalWriteLimit } = {}) {
+async function storageHarness({
+  putHook, deleteHook, disk = new Map(), journalDisk = new Map(), syncJournalHook, journalWriteLimit,
+  huks, cryptoFramework, deferInitialization = false,
+} = {}) {
   const journal = createAuthJournalFileIo(journalDisk, { finalSyncHook: syncJournalHook, writeLimit: journalWriteLimit })
   const staged = new Map(disk)
   const pref = {
@@ -55,12 +59,12 @@ async function storageHarness({ putHook, deleteHook, disk = new Map(), journalDi
     async get(key, fallback) { return disk.get(key) ?? fallback },
   }
   const { NativeHuksStore } = compile(source(api + 'security/NativeHuksStore.ets'), {
-    '@kit.UniversalKeystoreKit': { huks: {
+    '@kit.UniversalKeystoreKit': { huks: huks ?? {
       HuksKeyPurpose: { HUKS_KEY_PURPOSE_ENCRYPT: 1, HUKS_KEY_PURPOSE_DECRYPT: 2 },
       HuksTag: {}, HuksKeyAlg: {}, HuksKeySize: {}, HuksCipherMode: {}, HuksKeyPadding: {},
-      isKeyItemExist: async () => { throw new Error('synthetic unavailable HUKS') },
+      hasKeyItem: async () => { throw new Error('synthetic unavailable HUKS') },
     } },
-    '@kit.CryptoArchitectureKit': {}, '@kit.AbilityKit': {}, '@kit.BasicServicesKit': {},
+    '@kit.CryptoArchitectureKit': { cryptoFramework }, '@kit.AbilityKit': {}, '@kit.BasicServicesKit': {},
     '@kit.CoreFileKit': { fileIo: journal.fileIo },
     '@kit.ArkData': { preferences: { getPreferences: async () => pref } },
     '@kit.ArkTS': { util: {
@@ -68,9 +72,96 @@ async function storageHarness({ putHook, deleteHook, disk = new Map(), journalDi
       TextDecoder: { create: () => ({ decodeToString: value => new TextDecoder().decode(value) }) },
     } },
   })
-  const store = NativeHuksStore.shared(); await store.init({ filesDir: '/synthetic-private-files' })
-  return { store, disk, pref, journalDisk, journal }
+  const store = NativeHuksStore.shared()
+  const context = { filesDir: '/synthetic-private-files' }
+  if (!deferInitialization) await store.init(context)
+  return { store, context, disk, pref, journalDisk, journal }
 }
+
+/** 让生产存储按系统 AES-GCM 参数协议读写，密钥与 Preferences 独立保存。 */
+function aesGcmKeystore() {
+  let key
+  let nextHandle = 0
+  const calls = { generated: 0 }
+  const operations = new Map()
+  const tags = {
+    HUKS_TAG_ALGORITHM: 'algorithm', HUKS_TAG_KEY_SIZE: 'length', HUKS_TAG_PURPOSE: 'purpose',
+    HUKS_TAG_BLOCK_MODE: 'block', HUKS_TAG_PADDING: 'padding', HUKS_TAG_NONCE: 'nonce',
+    HUKS_TAG_ASSOCIATED_DATA: 'aad', HUKS_TAG_AE_TAG: 'authTag',
+  }
+  const huks = {
+    HuksTag: tags, HuksKeyAlg: { HUKS_ALG_AES: 1 }, HuksKeySize: { HUKS_AES_KEY_SIZE_256: 256 },
+    HuksKeyPurpose: { HUKS_KEY_PURPOSE_ENCRYPT: 1, HUKS_KEY_PURPOSE_DECRYPT: 2 },
+    HuksCipherMode: { HUKS_MODE_GCM: 1 }, HuksKeyPadding: { HUKS_PADDING_NONE: 0 },
+    async hasKeyItem(_alias, { properties }) {
+      assert.equal(properties.length, 0)
+      return key !== undefined
+    },
+    async generateKeyItem() {
+      calls.generated++
+      assert.equal(key, undefined, '已有密钥不能重新生成')
+      key = randomBytes(32)
+    },
+    async initSession(_alias, { properties }) {
+      assert.ok(key)
+      const config = new Map(properties.map(({ tag, value }) => [tag, value]))
+      const encrypt = config.get('purpose') === 1
+      assert.equal(config.has('authTag'), !encrypt)
+      assert.equal(config.get('nonce').length, 12)
+      const handler = (encrypt ? createCipheriv : createDecipheriv)('aes-256-gcm', key, config.get('nonce'))
+      handler.setAAD(config.get('aad'))
+      if (!encrypt) handler.setAuthTag(config.get('authTag'))
+      const handle = ++nextHandle
+      operations.set(handle, { handler, encrypt })
+      return { handle }
+    },
+    async finishSession(handle, { inData }) {
+      const { handler, encrypt } = operations.get(handle)
+      operations.delete(handle)
+      const output = [handler.update(inData), handler.final()]
+      if (encrypt) output.push(handler.getAuthTag())
+      return { outData: Buffer.concat(output) }
+    },
+    async abortSession(handle) { operations.delete(handle) },
+  }
+  const cryptoFramework = { createRandom: () => ({ generateRandomSync: size => ({ data: randomBytes(size) }) }) }
+  return { huks, cryptoFramework, calls }
+}
+
+test('HUKS 首次初始化合并并发写入，重启后可读取同一密钥保存的 SMB 和卡片授权', async () => {
+  const security = aesGcmKeystore()
+  const { store, disk, context } = await storageHarness({ ...security, deferInitialization: true })
+  const [, grant] = await Promise.all([
+    store.init(context),
+    store.sealWidgetGrant('synthetic-widget-grant'),
+  ])
+  const saved = '[{"id":"fixture","password":"合成凭据"}]'
+  assert.equal(await store.updateDeviceSmbSources(() => saved), saved)
+  const envelope = disk.get('mp_device_smb_v1')
+  assert.match(envelope, /^huks1:[\da-f]{24}:[\da-f]+$/)
+  assert.equal(envelope.includes(Buffer.from('合成凭据').toString('hex')), false)
+
+  const { store: restarted } = await storageHarness({ ...security, disk })
+  assert.equal(await restarted.updateDeviceSmbSources(), saved)
+  assert.equal(await restarted.openWidgetGrant(grant), 'synthetic-widget-grant')
+  assert.equal(security.calls.generated, 1)
+})
+
+test('密钥查询异常时保留已存储的 SMB 及卡片密文，拒绝用明文替代', async () => {
+  const security = aesGcmKeystore()
+  const { store, disk } = await storageHarness(security)
+  const saved = '[{"id":"original"}]'
+  await store.updateDeviceSmbSources(() => saved)
+  const grant = await store.sealWidgetGrant('original-grant')
+  const before = disk.get('mp_device_smb_v1')
+  security.huks.hasKeyItem = async () => { throw Object.assign(new Error('temporary error'), { code: 12000005 }) }
+
+  await assert.rejects(store.updateDeviceSmbSources(() => '[]'), /安全存储不可用/)
+  assert.equal(disk.get('mp_device_smb_v1'), before)
+  assert.equal(await store.openWidgetGrant(grant), 'original-grant')
+  assert.equal(await store.updateDeviceSmbSources(), saved)
+  assert.equal(security.calls.generated, 1)
+})
 
 /** 仓库网络夹具允许候选身份与活动身份分别受控。 */
 function repositoryHarness(store, execute = async url => ({ status: 200, body: url.endsWith('/current')

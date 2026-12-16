@@ -117,7 +117,7 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
             HuksKeySize: { HUKS_AES_KEY_SIZE_256: 256 },
             HuksCipherMode: { HUKS_MODE_GCM: 32 },
             HuksKeyPadding: { HUKS_PADDING_NONE: 0 },
-            isKeyItemExist: async () => false,
+            hasKeyItem: async () => false,
             generateKeyItem: async () => {},
           },
         }
