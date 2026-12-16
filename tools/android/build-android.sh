@@ -86,7 +86,7 @@ build_variant_apk() {
       :widget:testDebugUnitTest
     )
     if [[ "${SKIP_ANDROID_LINT:-0}" != "1" ]]; then
-      gradle_tasks+=(:app:lintDebug)
+      gradle_tasks+=(:app:lintDebug :core-plugin-host:lintDebug :widget:lintDebug)
     fi
     gradle_tasks+=(:app:assembleRelease)
     ./gradlew "${gradle_tasks[@]}" -PMOVIEPILOT_ABI_FILTERS="$csv_abis" --no-daemon

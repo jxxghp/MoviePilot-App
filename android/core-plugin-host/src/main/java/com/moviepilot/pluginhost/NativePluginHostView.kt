@@ -2140,7 +2140,9 @@ private class AndroidVuePluginChromeHost(
     private var fallbackRunnable: Runnable? = null
     private var configSwitchRunnable: Runnable? = null
 
-    fun attach(view: WebView) {
+    /** 安装旧版页面的原生桥，并接管该 WebView 的弹窗操作。 */
+    fun attach(view: WebView, bridgeEnabled: Boolean) {
+        if (bridgeEnabled) view.addJavascriptInterface(this, "__mpAndroidChromeHost")
         webView = view
         controller?.invokeActionHandler = { id -> invokeSheetAction(id) }
         controller?.requestCloseHandler = { requestCloseCurrentSheet() }
@@ -2170,6 +2172,7 @@ private class AndroidVuePluginChromeHost(
         mainHandler.postDelayed(r, delayMs)
     }
 
+    /** 接收前端协议消息，统一在主线程核对来源和会话后分发。 */
     @JavascriptInterface
     fun postMessage(rawJson: String) {
         mainHandler.post { handleRawMessage(rawJson) }
@@ -2870,10 +2873,7 @@ private fun LegacyIsolatedVuePluginWebView(
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.useWideViewPort = false
                     settings.loadWithOverviewMode = false
-                    if (waitForChromeReady) {
-                        addJavascriptInterface(chromeHost, "__mpAndroidChromeHost")
-                    }
-                    chromeHost.attach(this)
+                    chromeHost.attach(this, bridgeEnabled = waitForChromeReady)
                     val cm = CookieManager.getInstance()
                     cm.setAcceptCookie(true)
                     cm.setAcceptThirdPartyCookies(this, false)

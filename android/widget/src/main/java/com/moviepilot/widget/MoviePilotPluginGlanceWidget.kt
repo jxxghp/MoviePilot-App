@@ -42,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -110,9 +111,10 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.NativeWidgetSessionStore
 import com.moviepilot.rustbridge.PluginItemDto
 import com.moviepilot.rustbridge.PluginWidgetMetaDto
-import com.moviepilot.rustbridge.SessionState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -1786,50 +1788,69 @@ private fun PluginWidgetConfigureScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val colors = LocalMoviePilotColors.current
     val scope = rememberCoroutineScope()
+    val owner = repository.pluginFormSession.collectAsState().value
 
     var selectedTab by remember { mutableIntStateOf(0) } // 0: 插件小组件, 1: 插件快捷直达, 2: 实例概览
     var searchQuery by remember { mutableStateOf("") }
     var launchSurface by remember { mutableStateOf("data") } // "data" | "config"
-    var isLoading by remember { mutableStateOf(true) }
-    var isSaving by remember { mutableStateOf(false) }
-    var widgetMetas by remember { mutableStateOf<List<PluginWidgetMetaDto>>(emptyList()) }
-    var installedPlugins by remember { mutableStateOf<List<PluginItemDto>>(emptyList()) }
+    var isLoading by remember(owner) { mutableStateOf(true) }
+    var isSaving by remember(owner) { mutableStateOf(false) }
+    var widgetMetas by remember(owner) { mutableStateOf<List<PluginWidgetMetaDto>>(emptyList()) }
+    var installedPlugins by remember(owner) { mutableStateOf<List<PluginItemDto>>(emptyList()) }
+    var catalogGeneration by remember(owner) { mutableStateOf<String?>(null) }
 
-    val authed = repository.session.value is SessionState.Authenticated
-
-    LaunchedEffect(Unit) {
-        val localRuntime = PluginDesktopWidgetStore.listRuntimeCatalog(context)
-        if (authed) {
-            val loadedPlugins = runCatching { repository.fetchPlugins(true) }.getOrDefault(emptyList())
-            val remoteMetas = runCatching { repository.fetchPluginWidgetMetas() }.getOrDefault(emptyList())
-            val mergedMap = LinkedHashMap<String, PluginWidgetMetaDto>()
-            remoteMetas.forEach { m -> mergedMap["${m.pluginId.lowercase()}::${m.widgetKey}"] = m }
-            localRuntime.forEach { m -> mergedMap["${m.pluginId.lowercase()}::${m.widgetKey}"] = m }
-            installedPlugins = loadedPlugins
-            widgetMetas = mergedMap.values.toList()
-            if (widgetMetas.isEmpty() && loadedPlugins.isNotEmpty()) {
-                selectedTab = 1
-            }
-        } else {
-            widgetMetas = localRuntime
+    LaunchedEffect(owner) {
+        val generation = NativeWidgetSessionStore.currentGeneration(context)
+        if (generation == null) {
+            isLoading = false
+            return@LaunchedEffect
         }
+        val localRuntime = PluginDesktopWidgetStore.listRuntimeCatalog(context)
+        val loadedPlugins = if (owner != null && repository.isPluginFormSessionCurrent(owner)) {
+            runCatching { repository.fetchPlugins(true) }.getOrDefault(emptyList())
+        } else emptyList()
+        currentCoroutineContext().ensureActive()
+        val remoteMetas = if (owner != null && repository.isPluginFormSessionCurrent(owner)) {
+            runCatching { repository.fetchPluginWidgetMetas() }.getOrDefault(emptyList())
+        } else emptyList()
+        currentCoroutineContext().ensureActive()
+        if (generation != NativeWidgetSessionStore.currentGeneration(context) ||
+            owner != null && !repository.isPluginFormSessionCurrent(owner)
+        ) {
+            isLoading = false
+            return@LaunchedEffect
+        }
+        installedPlugins = loadedPlugins
+        widgetMetas = (remoteMetas + localRuntime).associateBy { "${it.pluginId.lowercase()}::${it.widgetKey}" }.values.toList()
+        if (widgetMetas.isEmpty() && loadedPlugins.isNotEmpty()) {
+            selectedTab = 1
+        }
+        catalogGeneration = generation
         isLoading = false
     }
 
-    /** 持久化选择并完成首次同步，通知 Glance 刷新后返回配置成功。 */
+    /** 按目录所属账号保存选择，换号后忽略旧目录与刷新结果。 */
     fun commitSelection(initialConfig: PluginDesktopWidgetConfig) {
+        val generation = catalogGeneration ?: return
         if (isSaving) return
         isSaving = true
         scope.launch {
-            PluginDesktopWidgetStore.saveConfig(context, initialConfig)
-            PluginDesktopWidgetStore.syncWidgetData(context, appWidgetId)
-            runCatching {
-                val manager = GlanceAppWidgetManager(context)
-                val glanceId = manager.getGlanceIdBy(appWidgetId)
-                updatePluginWidget(context, glanceId)
+            try {
+                val saved = NativeWidgetSessionStore.commitIfCurrent(context, generation) {
+                    PluginDesktopWidgetStore.saveConfig(context, initialConfig)
+                }
+                if (!saved) return@launch
+                PluginDesktopWidgetStore.syncWidgetData(context, appWidgetId)
+                runCatching {
+                    val manager = GlanceAppWidgetManager(context)
+                    val glanceId = manager.getGlanceIdBy(appWidgetId)
+                    updatePluginWidget(context, glanceId)
+                }
+                currentCoroutineContext().ensureActive()
+                if (NativeWidgetSessionStore.currentGeneration(context) == generation) onSaved()
+            } finally {
+                isSaving = false
             }
-            isSaving = false
-            onSaved()
         }
     }
 
@@ -1876,7 +1897,7 @@ private fun PluginWidgetConfigureScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            if (!authed && widgetMetas.isEmpty()) {
+            if (!isLoading && (catalogGeneration == null || (owner == null && widgetMetas.isEmpty()))) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
