@@ -201,6 +201,24 @@ test('文件列表和子目录/整理请求保留完整远端 FileItem，仅覆�
   assert.equal(bodies[1].storage, 'smb')
 })
 
+/** 目录列表读取失败应交给页面重试，支持既有正确的空列表格式。 */
+test('目录列表区分空目录、HTTP 失败、业务失败和畸形响应', async () => {
+  const { repo } = repository()
+  for (const body of ['[]', '{"data":{"items":[]}}']) {
+    repo.postJson = async () => ({ status: 200, body })
+    assert.equal((await repo.fetchStorageFiles()).length, 0)
+  }
+  for (const [status, body] of [
+    [503, '[]'],
+    [200, '{"success":false,"data":[]}'],
+    [200, '{"unexpected":[]}'],
+    [200, '{'],
+  ]) {
+    repo.postJson = async () => ({ status, body })
+    await assert.rejects(() => repo.fetchStorageFiles(), /读取目录失败/)
+  }
+})
+
 /** 执行真实存储操作方法，验证 ArkTS 显式查询字典和源文件身份没有互相覆盖。 */
 test('重命名、新建目录和识别请求使用明确的查询字段并保留原始存储身份', async () => {
   const { repo } = repository()
@@ -387,9 +405,15 @@ test('文件入口等待目录选项并保留旧深链路径，未知 ID 不回�
   await page.initAndLoad()
   assert.equal(calls.length, before)
   assert.equal(page.loading, false)
+  assert.equal(page.fileReadErrorKey, '无法加载存储选项，请刷新重试')
   repo.fetchStorages = async () => catalog
   await page.loadData()
   assert.equal(calls.length, before + 1)
+  assert.equal(page.fileReadErrorKey, '')
+  repo.fetchStorageFiles = async () => { throw new Error('storage unavailable') }
+  await page.loadData()
+  assert.equal(page.fileReadErrorKey, '暂时无法读取目录列表')
+  assert.equal(page.loading, false)
 })
 
 test('同路径兄弟账号、重复刷新、离页及元数据迟到均不能覆盖当前列表', async () => {

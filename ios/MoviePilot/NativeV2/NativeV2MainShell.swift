@@ -1622,9 +1622,11 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     case .agent:
       NativeAgentChatPage(session: session)
     case .files:
-      NativeFileManagerPage(session: session)
+      NativeFileManagerPage(session: session, currentLanguage: currentLanguage)
     case .filesTarget(let storage, let path):
-      NativeFileManagerPage(session: session, initialStorage: storage, initialPath: path)
+      NativeFileManagerPage(
+        session: session, currentLanguage: currentLanguage, initialStorage: storage,
+        initialPath: path)
     case .workflows:
       NativeWorkflowsPage(session: session)
     case .settingsHub:

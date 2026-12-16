@@ -271,7 +271,8 @@ export struct HarmonyMoreHubPage {
                       'sys.symbol.arrow_down_circle', '#5B8DF9')
                   }
                   if (this.canManage) {
-                    this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+                    this.compactHorizontalBentoCard('files', harmonyText(this.locale, this.getUIContext(), '文件管理'),
+                      'sys.symbol.folder', '#5AC8FA')
                   }
                 }
                 .layoutWeight(1)
@@ -280,7 +281,8 @@ export struct HarmonyMoreHubPage {
 
               if (this.canManage) { this.historyStripBentoCard() }
             } else if (this.canManage) {
-              this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
+              this.compactHorizontalBentoCard('files', harmonyText(this.locale, this.getUIContext(), '文件管理'),
+                'sys.symbol.folder', '#5AC8FA')
               this.historyStripBentoCard()
             }
           }

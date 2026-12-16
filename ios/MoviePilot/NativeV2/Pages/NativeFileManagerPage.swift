@@ -5,6 +5,24 @@ import MoviePilotSession
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// 文件页面和弹窗共用当前实例的固定文案及格式参数。
+private struct NativeFileStrings {
+  let language: AppLanguage
+
+  /// 从共享词条获取译文，文件名和路径仅作为格式参数传入。
+  func callAsFunction(_ key: String, _ arguments: CVarArg...) -> String {
+    let value = L10n.text(key, language: language)
+    guard !arguments.isEmpty else { return value }
+    return String(format: value, locale: Locale(identifier: language.rawValue), arguments: arguments)
+  }
+
+  /// 为操作结果附上服务端原始错误。
+  func withDetail(_ summary: String, _ detail: String?) -> String {
+    guard let detail, !detail.isEmpty else { return summary }
+    return self("%@：%@", summary, detail)
+  }
+}
+
 /// 原生多存储文件浏览器：支持存储切换、目录钻取、面包屑返回、新建文件夹、长按整理/智能重命名与二次确认删除。
 @MainActor
 struct NativeFileManagerPage: View {
@@ -42,6 +60,7 @@ struct NativeFileManagerPage: View {
   }
 
   let session: NativeSession
+  private let t: NativeFileStrings
 
   @State private var storages: [NativeStorageOption] = [
     NativeStorageOption(value: "local", title: "本地")
@@ -78,8 +97,12 @@ struct NativeFileManagerPage: View {
   @State private var queuedSubmitNotice: NativeFileSubmitNotice?
 
   /// 初始化文件管理器，支持通过 `moviepilot://files?storage=...&path=...` 直接落位至指定存储与目录。
-  init(session: NativeSession, initialStorage: String? = nil, initialPath: String? = nil) {
+  init(
+    session: NativeSession, currentLanguage: AppLanguage, initialStorage: String? = nil,
+    initialPath: String? = nil
+  ) {
     self.session = session
+    t = NativeFileStrings(language: currentLanguage)
     let storage =
       initialStorage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
       ? initialStorage!.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -137,13 +160,13 @@ struct NativeFileManagerPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-files-scroll")
     }
-    .navigationTitle(isSelecting ? "已选 \(selectedItems.count) 项" : "文件管理")
+    .navigationTitle(isSelecting ? t("已选 %d 项", selectedItems.count) : t("文件管理"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
       if isSelecting {
         ToolbarItem(placement: .topBarTrailing) {
-          Button(allDisplayedSelected ? "取消全选" : "全选") {
+          Button(t(allDisplayedSelected ? "取消全选" : "全选")) {
             if allDisplayedSelected {
               selectedIDs = []
             } else {
@@ -161,7 +184,7 @@ struct NativeFileManagerPage: View {
             Image(systemName: "xmark.circle.fill")
           }
           .tint(NativeTheme.brand)
-          .accessibilityLabel("退出多选")
+          .accessibilityLabel(t("退出多选"))
           .accessibilityIdentifier("native-files-exit-selection")
         }
       } else if canManage {
@@ -173,7 +196,7 @@ struct NativeFileManagerPage: View {
             Image(systemName: "folder.badge.plus")
           }
           .tint(.primary)
-          .accessibilityLabel("添加文件夹")
+          .accessibilityLabel(t("添加文件夹"))
           .accessibilityIdentifier("native-files-add-folder")
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -184,7 +207,7 @@ struct NativeFileManagerPage: View {
             Image(systemName: "checklist")
           }
           .tint(.primary)
-          .accessibilityLabel("多选")
+          .accessibilityLabel(t("多选"))
           .accessibilityIdentifier("native-files-enter-selection")
         }
       }
@@ -207,7 +230,7 @@ struct NativeFileManagerPage: View {
       }
     }
     .sheet(item: $batchRenameRequest) { request in
-      NativeFileBatchRenameSheet(session: session, targets: request.items) { message in
+      NativeFileBatchRenameSheet(session: session, targets: request.items, t: t) { message in
         guard let first = request.items.first else { return }
         let parent = URL(fileURLWithPath: first.path).deletingLastPathComponent().path
         invalidateNativeFileDirectory(storage: first.storage, path: parent, session: session)
@@ -218,7 +241,7 @@ struct NativeFileManagerPage: View {
       }
     }
     .sheet(item: $pendingRename) { item in
-      NativeFileRenameSheet(session: session, item: item) { message in
+      NativeFileRenameSheet(session: session, item: item, t: t) { message in
         invalidateNativeFileDirectory(
           storage: item.storage,
           path: URL(fileURLWithPath: item.path).deletingLastPathComponent().path, session: session)
@@ -240,7 +263,7 @@ struct NativeFileManagerPage: View {
       }
     }
     .sheet(item: $recognition) { result in
-      NativeFileRecognitionSheet(result: result)
+      NativeFileRecognitionSheet(result: result, t: t)
     }
     .sheet(isPresented: $showsDeviceSmb) { NativeDeviceSmbPage() }
     .sheet(isPresented: $showsBluRaySheet) { NativeBluRaySheet() }
@@ -255,7 +278,7 @@ struct NativeFileManagerPage: View {
           let kind = PlayableMediaFormat.kind(
             forExtension: url.pathExtension, includeStreaming: false)
         else {
-          feedback = NativeFileFeedback(isError: true, message: "无法识别所选本地媒体格式。")
+          feedback = NativeFileFeedback(isError: true, message: t("无法识别所选本地媒体格式。"))
           return
         }
         let lease = SecurityScopedResourceLease(url: url)
@@ -265,11 +288,11 @@ struct NativeFileManagerPage: View {
             securityScopeLease: lease, deleteAfterClose: false)
         }
       case .failure:
-        feedback = NativeFileFeedback(isError: true, message: "无法读取所选本地媒体文件。")
+        feedback = NativeFileFeedback(isError: true, message: t("无法读取所选本地媒体文件。"))
       }
     }
     .confirmationDialog(
-      "删除选中项目",
+      t("删除选中项目"),
       isPresented: Binding(
         get: { batchDeleteItems != nil },
         set: { if !$0 { batchDeleteItems = nil } }
@@ -277,49 +300,49 @@ struct NativeFileManagerPage: View {
       titleVisibility: .visible
     ) {
       if let targets = batchDeleteItems {
-        Button("确认删除 \(targets.count) 项", role: .destructive) {
+        Button(t("确认删除 %d 项", targets.count), role: .destructive) {
           Task { await deleteItems(targets) }
         }
       }
-      Button("取消", role: .cancel) {}
+      Button(t("取消"), role: .cancel) {}
     } message: {
-      Text("此操作无法撤销。")
+      Text(t("此操作无法撤销。"))
     }
     .overlay { busyOverlay }
-    .alert("新建文件夹", isPresented: $showingNewFolder) {
-      TextField("文件夹名称", text: $newFolderName)
-      Button("创建") {
+    .alert(t("新建文件夹"), isPresented: $showingNewFolder) {
+      TextField(t("文件夹名称"), text: $newFolderName)
+      Button(t("创建")) {
         let name = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         Task { await createFolder(named: name) }
       }
-      Button("取消", role: .cancel) {}
+      Button(t("取消"), role: .cancel) {}
     } message: {
-      Text("将在 \(currentDirectory.path) 下创建新目录。")
+      Text(t("将在 %@ 下创建新目录。", currentDirectory.path))
     }
     .alert(
-      "删除项目",
+      t("删除项目"),
       isPresented: Binding(
         get: { pendingDelete != nil },
         set: { if !$0 { pendingDelete = nil } }
       ),
       presenting: pendingDelete
     ) { item in
-      Button("确认删除", role: .destructive) {
+      Button(t("确认删除"), role: .destructive) {
         Task { await deleteItem(item) }
       }
-      Button("取消", role: .cancel) {}
+      Button(t("取消"), role: .cancel) {}
     } message: { item in
-      Text("确认删除「\(item.displayName)」吗？此操作无法撤销。")
+      Text(t("确认删除「%@」吗？此操作无法撤销。", item.displayName))
     }
     .alert(
-      submitNotice?.title ?? "提交结果",
+      submitNotice?.title ?? t("提交结果"),
       isPresented: Binding(
         get: { submitNotice != nil },
         set: { if !$0 { submitNotice = nil } }
       )
     ) {
-      Button("知道了") { submitNotice = nil }
+      Button(t("知道了")) { submitNotice = nil }
     } message: {
       Text(submitNotice?.message ?? "")
     }
@@ -389,10 +412,9 @@ struct NativeFileManagerPage: View {
     return (supported, targets.count - supported.count)
   }
 
-  /// 把服务端返回的媒体类型归一成中文标签，兼容 movie / tv 等英文枚举。
-  private static func mediaTypeLabel(_ raw: String) -> String {
+  /// 将协议中的已知媒体类型归一到共享文案键。
+  private static func mediaTypeKey(_ raw: String) -> String? {
     let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if value.isEmpty { return "" }
     switch value.lowercased() {
     case "movie", "film", "电影": return "电影"
     case "tv", "series", "电视剧", "剧集": return "电视剧"
@@ -400,15 +422,17 @@ struct NativeFileManagerPage: View {
     case "music", "音乐": return "音乐"
     case "variety", "综艺": return "综艺"
     case "documentary", "纪录片": return "纪录片"
-    default: return value
+    default: return nil
     }
   }
 
+  /// 报告不能用于本次操作的所选文件数。
   private func reportIgnored(_ count: Int) {
     guard count > 0 else { return }
-    feedback = NativeFileFeedback(isError: false, message: "已忽略 \(count) 个不支持的项目。")
+    feedback = NativeFileFeedback(isError: false, message: t("已忽略 %d 个不支持的项目。", count))
   }
 
+  /// 修剪服务端或输入框的文案，把空白值留给调用者处理。
   private func nonEmpty(_ value: String?) -> String? {
     let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     return trimmed.isEmpty ? nil : trimmed
@@ -429,7 +453,7 @@ struct NativeFileManagerPage: View {
     guard !item.isDirectory else { return }
     guard recognizingItem == nil, busyMessage == nil else { return }
     recognizingItem = item
-    busyMessage = "正在识别「\(item.displayName)」…"
+    busyMessage = t("正在识别「%@」…", item.displayName)
     Task {
       defer {
         recognizingItem = nil
@@ -441,7 +465,7 @@ struct NativeFileManagerPage: View {
         recognition = makeRecognition(item: item, context: context)
       } catch {
         recognition = NativeFileRecognition(
-          fileName: item.displayName, error: "识别失败：\(error.localizedDescription)")
+          fileName: item.displayName, error: t("识别失败：%@", error.localizedDescription))
       }
     }
   }
@@ -457,15 +481,15 @@ struct NativeFileManagerPage: View {
         ?? nonEmpty(meta?.title)
     else {
       return NativeFileRecognition(
-        fileName: item.displayName, error: "未识别到媒体信息，请检查文件命名或稍后重试。")
+        fileName: item.displayName, error: t("未识别到媒体信息，请检查文件命名或稍后重试。"))
     }
     let mediaTypeRaw = nonEmpty(media?.type) ?? nonEmpty(meta?.type) ?? ""
-    let typeLabel = Self.mediaTypeLabel(mediaTypeRaw)
+    let typeKey = Self.mediaTypeKey(mediaTypeRaw)
     let rawCategory =
       nonEmpty(media?.libraryCategory) ?? nonEmpty(media?.category) ?? nonEmpty(meta?.category)
-    let category = nonEmpty(Self.mediaTypeLabel(rawCategory ?? "")) ?? typeLabel
-    let isMovie =
-      ["movie", "film", "电影"].contains(mediaTypeRaw.lowercased()) || category == "电影"
+    let categoryKey = Self.mediaTypeKey(rawCategory ?? "")
+    let category = categoryKey.map { t($0) } ?? rawCategory ?? typeKey.map { t($0) } ?? mediaTypeRaw
+    let isMovie = typeKey == "电影" || categoryKey == "电影"
     let episodeText: String? = {
       if let season = meta?.beginSeason, let episode = meta?.beginEpisode {
         return String(format: "S%02dE%02d", season, episode)
@@ -495,9 +519,9 @@ struct NativeFileManagerPage: View {
   private func makeSubmitNotice(_ message: String) -> NativeFileSubmitNotice {
     if message == "已提交服务器" {
       return NativeFileSubmitNotice(
-        title: "已提交服务器", message: "任务已提交到服务器，完成后由 MoviePilot 通知。")
+        title: t("已提交服务器"), message: t("任务已提交到服务器，完成后由 MoviePilot 通知。"))
     }
-    return NativeFileSubmitNotice(title: "提交结果", message: message)
+    return NativeFileSubmitNotice(title: t("提交结果"), message: message)
   }
 
   private func presentSubmitNotice(_ message: String) {
@@ -515,6 +539,7 @@ struct NativeFileManagerPage: View {
     submitNotice = notice
   }
 
+  /// 筛出可提交刮削的项目，并提示被跳过的数量。
   private func beginScrape(_ targets: [NativeFileItem]) {
     let (supported, ignored) = splitTargets(targets, allowed: Self.scrapeCategories)
     reportIgnored(ignored)
@@ -523,6 +548,7 @@ struct NativeFileManagerPage: View {
     Task { await scrape(supported) }
   }
 
+  /// 请求刮削并反馈部分失败的数量及第一条错误。
   private func scrape(_ targets: [NativeFileItem]) async {
     var failed = 0
     var firstError: String?
@@ -550,9 +576,8 @@ struct NativeFileManagerPage: View {
       presentSubmitNotice("已提交服务器")
     } else {
       submitNotice = NativeFileSubmitNotice(
-        title: "提交结果",
-        message:
-          "已提交 \(targets.count - failed) 项，失败 \(failed) 项\(firstError.map { "：\($0)" } ?? "")")
+        title: t("提交结果"),
+        message: t.withDetail(t("已提交 %d 项，失败 %d 项", targets.count - failed, failed), firstError))
     }
   }
 
@@ -576,6 +601,7 @@ struct NativeFileManagerPage: View {
     }
   }
 
+  /// 删除确认过的项目并刷新当前目录，保留批量操作的失败反馈。
   private func deleteItems(_ targets: [NativeFileItem]) async {
     guard !targets.isEmpty else { return }
     batchDeleteItems = nil
@@ -598,8 +624,8 @@ struct NativeFileManagerPage: View {
     feedback = NativeFileFeedback(
       isError: failed > 0,
       message: failed == 0
-        ? "已删除 \(targets.count) 项。"
-        : "已删除 \(targets.count - failed) 项，失败 \(failed) 项\(firstError.map { "：\($0)" } ?? "")")
+        ? t("已删除 %d 项。", targets.count)
+        : t.withDetail(t("已删除 %d 项，失败 %d 项", targets.count - failed, failed), firstError))
   }
 
   @ViewBuilder
@@ -673,14 +699,22 @@ struct NativeFileManagerPage: View {
 
   /// 当前选中存储器的展示名称。
   private var activeStorageTitle: String {
-    storages.first(where: { $0.value == activeStorage })?.title ?? activeStorage
+    if let storage = storages.first(where: { $0.value == activeStorage }) {
+      return storageDisplayTitle(storage)
+    }
+    return activeStorage
+  }
+
+  /// 仅翻译客户端在存储选项载入前显示的默认本地名称。
+  private func storageDisplayTitle(_ storage: NativeStorageOption) -> String {
+    storageOptionsReady ? storage.title : t("本地存储")
   }
 
   /// 复用整目录响应，清空输入即时恢复原列表，保留当前排序和类型筛选。
   private var directorySearchBar: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-      TextField("筛选当前目录（支持 * ?）", text: $fileQuery)
+      TextField(t("筛选当前目录（支持 * ?）"), text: $fileQuery)
         .textFieldStyle(.plain)
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
@@ -693,7 +727,7 @@ struct NativeFileManagerPage: View {
           Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("清空搜索")
+        .accessibilityLabel(t("清空搜索"))
       }
     }
     .font(.subheadline)
@@ -721,17 +755,17 @@ struct NativeFileManagerPage: View {
                 Button {
                   showsLocalMediaImporter = true
                 } label: {
-                  Label("本机媒体", systemImage: "iphone")
+                  Label(t("本机媒体"), systemImage: "iphone")
                 }
                 Button {
                   showsDeviceSmb = true
                 } label: {
-                  Label(L10n.text("设备 SMB"), systemImage: "externaldrive.connected.to.line.below")
+                  Label(t("设备 SMB"), systemImage: "externaldrive.connected.to.line.below")
                 }
                 Button {
                   showsBluRaySheet = true
                 } label: {
-                  Label(L10n.text("蓝光光盘"), systemImage: "opticaldisc")
+                  Label(t("蓝光光盘"), systemImage: "opticaldisc")
                 }
                 let otherStorages = storages.filter { $0.value != localStorage?.value }
                 if !otherStorages.isEmpty {
@@ -766,13 +800,13 @@ struct NativeFileManagerPage: View {
                     }
                 }
               }
-              .accessibilityLabel("切换存储器 \(activeStorageTitle)")
+              .accessibilityLabel(t("切换存储器 %@", activeStorageTitle))
               .accessibilityIdentifier("native-files-storage-menu")
 
               ForEach(Array(pathStack.enumerated()), id: \.offset) { index, segment in
                 let isLast = index == pathStack.count - 1
                 let isImmediateParent = pathStack.count > 1 && index == pathStack.count - 2
-                let title = index == 0 ? "根目录" : segment.displayName
+                let title = index == 0 ? t("根目录") : segment.displayName
 
                 Image(systemName: "chevron.right")
                   .font(.system(size: 9.5, weight: .semibold))
@@ -823,35 +857,35 @@ struct NativeFileManagerPage: View {
         }
 
         Menu {
-          Section("排列顺序") {
+          Section(t("排列顺序")) {
             ForEach(FileSort.allCases) { option in
               Button {
                 fileSort = option
               } label: {
                 if fileSort == option {
-                  Label(option.rawValue, systemImage: "checkmark")
+                  Label(t(option.rawValue), systemImage: "checkmark")
                 } else {
-                  Text(option.rawValue)
+                  Text(t(option.rawValue))
                 }
               }
             }
           }
-          Section("筛选") {
+          Section(t("筛选")) {
             ForEach(FileFilter.allCases) { option in
               Button {
                 fileFilter = option
               } label: {
                 if fileFilter == option {
-                  Label(option.rawValue, systemImage: "checkmark")
+                  Label(t(option.rawValue), systemImage: "checkmark")
                 } else {
-                  Text(option.rawValue)
+                  Text(t(option.rawValue))
                 }
               }
             }
           }
         } label: {
           HStack(spacing: 3) {
-            Text(fileSort.shortLabel)
+            Text(t(fileSort.shortLabel))
               .font(.caption2.weight(.medium))
               .foregroundStyle(.primary)
             Image(systemName: "chevron.down")
@@ -865,10 +899,10 @@ struct NativeFileManagerPage: View {
               .fill(NativeTheme.chipFill)
           }
         }
-        .accessibilityLabel("文件排列顺序 \(fileSort.rawValue)")
+        .accessibilityLabel(t("文件排列顺序 %@", t(fileSort.rawValue)))
         .accessibilityIdentifier("native-files-sort-menu")
 
-        Text("\(sortedItems.count) 项")
+        Text(t("%d 项", sortedItems.count))
           .font(.caption2.monospacedDigit())
           .foregroundStyle(.secondary)
           .padding(.trailing, 4)
@@ -891,9 +925,9 @@ struct NativeFileManagerPage: View {
       }
     } label: {
       if storage.value == activeStorage {
-        Label(storage.title, systemImage: "checkmark")
+        Label(storageDisplayTitle(storage), systemImage: "checkmark")
       } else {
-        Text(storage.title)
+        Text(storageDisplayTitle(storage))
       }
     }
   }
@@ -911,7 +945,7 @@ struct NativeFileManagerPage: View {
           Image(systemName: selected ? "checkmark.circle.fill" : "circle")
             .font(.title3)
             .foregroundStyle(selected ? NativeTheme.brand : Color.secondary)
-            .accessibilityLabel(selected ? "已选中" : "未选中")
+            .accessibilityLabel(t(selected ? "已选中" : "未选中"))
         }
         Button {
           handleRowTap(item)
@@ -933,7 +967,7 @@ struct NativeFileManagerPage: View {
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-              if let meta = item.metadataSummary {
+              if let meta = item.isDirectory ? t("文件夹") : item.metadataSummary {
                 Text(meta)
                   .font(.caption2)
                   .foregroundStyle(.secondary)
@@ -966,7 +1000,7 @@ struct NativeFileManagerPage: View {
             .frame(width: 36, height: 36)
             .contentShape(Rectangle())
         }
-        .accessibilityLabel("更多操作")
+        .accessibilityLabel(t("更多操作"))
         .accessibilityIdentifier("native-file-actions-\(item.safeIdentifier)")
       }
     }
@@ -991,13 +1025,13 @@ struct NativeFileManagerPage: View {
         Button {
           beginScrape(targets)
         } label: {
-          Label("刮削 (\(targets.count))", systemImage: "wand.and.stars")
+          Label(t("刮削 (%d)", targets.count), systemImage: "wand.and.stars")
         }
       }
       Button {
         beginTransfer(targets)
       } label: {
-        Label("整理 (\(targets.count))", systemImage: "tray.and.arrow.down")
+        Label(t("整理 (%d)", targets.count), systemImage: "tray.and.arrow.down")
       }
       if canManage && targets.allSatisfy({ !$0.isDirectory })
         && targets.allSatisfy({ Self.recognizeCategories.contains(category(of: $0)) })
@@ -1005,7 +1039,7 @@ struct NativeFileManagerPage: View {
         Button {
           batchRenameRequest = NativeFileBatchRenameRequest(items: targets)
         } label: {
-          Label("智能重命名 (\(targets.count))", systemImage: "wand.and.stars")
+          Label(t("智能重命名 (%d)", targets.count), systemImage: "wand.and.stars")
         }
       }
       if canManage {
@@ -1013,7 +1047,7 @@ struct NativeFileManagerPage: View {
         Button(role: .destructive) {
           beginDelete(targets)
         } label: {
-          Label("删除 (\(targets.count))", systemImage: "trash")
+          Label(t("删除 (%d)", targets.count), systemImage: "trash")
         }
       }
     } else if let target = targets.first {
@@ -1022,28 +1056,28 @@ struct NativeFileManagerPage: View {
         Button {
           beginRecognize(target)
         } label: {
-          Label("识别", systemImage: "wand.and.stars")
+          Label(t("识别"), systemImage: "wand.and.stars")
         }
       }
       if canManage && Self.scrapeCategories.contains(targetCategory) {
         Button {
           beginScrape([target])
         } label: {
-          Label("刮削", systemImage: "magnifyingglass")
+          Label(t("刮削"), systemImage: "magnifyingglass")
         }
       }
       if canManage {
         Button {
           pendingRename = target
         } label: {
-          Label("重命名", systemImage: "pencil")
+          Label(t("重命名"), systemImage: "pencil")
         }
       }
       if Self.transferCategories.contains(targetCategory) {
         Button {
           beginTransfer([target])
         } label: {
-          Label("整理", systemImage: "tray.and.arrow.down")
+          Label(t("整理"), systemImage: "tray.and.arrow.down")
         }
       }
       if canManage {
@@ -1051,7 +1085,7 @@ struct NativeFileManagerPage: View {
         Button(role: .destructive) {
           beginDelete([target])
         } label: {
-          Label("删除", systemImage: "trash")
+          Label(t("删除"), systemImage: "trash")
         }
       }
     }
@@ -1101,7 +1135,7 @@ struct NativeFileManagerPage: View {
         Image(systemName: "folder")
           .font(.largeTitle)
           .foregroundStyle(.secondary)
-        Text(items.isEmpty ? "当前目录为空" : "无符合筛选条件的项目").font(.headline)
+        Text(t(items.isEmpty ? "当前目录为空" : "无符合筛选条件的项目")).font(.headline)
       }
       .frame(maxWidth: .infinity, minHeight: 150)
     }
@@ -1111,8 +1145,8 @@ struct NativeFileManagerPage: View {
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
-        Label("暂时无法读取目录列表", systemImage: "exclamationmark.triangle").font(.headline)
-        Button("重试") { attempt += 1 }
+        Label(t("暂时无法读取目录列表"), systemImage: "exclamationmark.triangle").font(.headline)
+        Button(t("重试")) { attempt += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-files-retry")
       }
@@ -1206,7 +1240,7 @@ struct NativeFileManagerPage: View {
       invalidateNativeFileDirectory(
         storage: directory.storage, path: directory.path, session: session)
       guard activeStorage == directory.storage, currentDirectory.id == directory.id else { return }
-      feedback = NativeFileFeedback(isError: false, message: "已创建文件夹「\(name)」。")
+      feedback = NativeFileFeedback(isError: false, message: t("已创建文件夹「%@」。", name))
       await loadCurrentDirectory(forceRefresh: true)
     } catch is CancellationError {
       return
@@ -1214,7 +1248,7 @@ struct NativeFileManagerPage: View {
       guard !Task.isCancelled, activeStorage == directory.storage,
         currentDirectory.id == directory.id
       else { return }
-      feedback = NativeFileFeedback(isError: true, message: "创建文件夹失败，请检查权限或路径。")
+      feedback = NativeFileFeedback(isError: true, message: t("创建文件夹失败，请检查权限或路径。"))
     }
   }
 
@@ -1236,14 +1270,14 @@ struct NativeFileManagerPage: View {
       NativePageDataCache.shared.set(
         items, for: "files|\(activeStorage)|\(currentDirectory.path)", session: session)
       exitSelectionMode()
-      feedback = NativeFileFeedback(isError: false, message: "已删除「\(item.displayName)」。")
+      feedback = NativeFileFeedback(isError: false, message: t("已删除「%@」。", item.displayName))
     } catch is CancellationError {
       return
     } catch {
       guard !Task.isCancelled, activeStorage == item.storage,
         currentDirectory.id == directory.id, directory.storage == item.storage
       else { return }
-      feedback = NativeFileFeedback(isError: true, message: "删除失败，请稍后重试。")
+      feedback = NativeFileFeedback(isError: true, message: t("删除失败，请稍后重试。"))
     }
   }
 }
@@ -1253,6 +1287,7 @@ struct NativeFileManagerPage: View {
 private struct NativeFileRenameSheet: View {
   let session: NativeSession
   let item: NativeFileItem
+  let t: NativeFileStrings
   let onRenamed: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
@@ -1265,13 +1300,19 @@ private struct NativeFileRenameSheet: View {
   @State private var renameProgress: Double?
   @State private var renameProgressText: String?
 
-  init(session: NativeSession, item: NativeFileItem, onRenamed: @escaping (String) -> Void) {
+  /// 使用实际文件名初始化右侧输入，并继承文件管理页的实例语言。
+  init(
+    session: NativeSession, item: NativeFileItem, t: NativeFileStrings,
+    onRenamed: @escaping (String) -> Void
+  ) {
     self.session = session
     self.item = item
+    self.t = t
     self.onRenamed = onRenamed
     _newName = State(initialValue: item.displayName)
   }
 
+  /// 沿用文件操作半模态及单行输入布局。
   var body: some View {
     NavigationStack {
       ZStack {
@@ -1294,17 +1335,18 @@ private struct NativeFileRenameSheet: View {
                 CinematicFormDivider()
 
                 HStack(spacing: 12) {
-                  Text("新名称")
+                  Text(t("新名称"))
                     .font(.body)
                     .foregroundStyle(.primary)
                   Spacer(minLength: 8)
-                  TextField("输入新的文件名或目录名", text: $newName)
+                  TextField(t("输入新的文件名或目录名"), text: $newName)
                     .textFieldStyle(.plain)
                     .font(.subheadline)
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                    .accessibilityIdentifier("native-files-rename-name")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -1322,7 +1364,7 @@ private struct NativeFileRenameSheet: View {
                       Image(systemName: "text.viewfinder")
                         .foregroundStyle(NativeTheme.brand)
                     }
-                    Text(isRecommending ? "正在智能识别命名…" : "智能识别推荐命名")
+                    Text(t(isRecommending ? "正在智能识别命名…" : "智能识别推荐命名"))
                       .font(.body)
                       .foregroundStyle(NativeTheme.brand)
                     Spacer()
@@ -1339,10 +1381,10 @@ private struct NativeFileRenameSheet: View {
                   CinematicFormDivider()
                   Toggle(isOn: $recursive) {
                     VStack(alignment: .leading, spacing: 2) {
-                      Text("递归智能重命名目录内媒体")
+                      Text(t("递归智能重命名目录内媒体"))
                         .font(.body)
                         .foregroundStyle(.primary)
-                      Text("按当前命名规则同步识别并重命名目录内音视频与字幕文件")
+                      Text(t("按当前命名规则同步识别并重命名目录内音视频与字幕文件"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     }
@@ -1358,7 +1400,7 @@ private struct NativeFileRenameSheet: View {
               CinematicPanel(padding: 11) {
                 VStack(alignment: .leading, spacing: 6) {
                   ProgressView(value: min(max(renameProgress, 0), 100), total: 100)
-                  Text(renameProgressText ?? "正在准备批量重命名…")
+                  Text(renameProgressText ?? t("正在准备批量重命名…"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -1387,12 +1429,12 @@ private struct NativeFileRenameSheet: View {
           .padding(.vertical, 14)
         }
       }
-      .navigationTitle("重命名")
+      .navigationTitle(t("重命名"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("取消") { dismiss() }
+          Button(t("取消")) { dismiss() }
             .tint(.primary)
         }
         ToolbarItem(placement: .confirmationAction) {
@@ -1402,7 +1444,7 @@ private struct NativeFileRenameSheet: View {
             if isSubmitting {
               ProgressView().controlSize(.small).tint(.primary)
             } else {
-              Text("确认")
+              Text(t("确认"))
                 .fontWeight(.semibold)
             }
           }
@@ -1415,6 +1457,7 @@ private struct NativeFileRenameSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 请求文件的推荐名称，并保留用户可继续编辑的草稿。
   private func recommendName() async {
     isRecommending = true
     statusMessage = nil
@@ -1434,17 +1477,18 @@ private struct NativeFileRenameSheet: View {
       if resp.success == true, let recommended = resp.data?.name, !recommended.isEmpty {
         newName = recommended
         statusIsError = false
-        statusMessage = "已填充智能识别命名。"
+        statusMessage = t("已填充智能识别命名。")
       } else {
         statusIsError = true
-        statusMessage = resp.message?.isEmpty == false ? resp.message! : "未识别到可用推荐名称。"
+        statusMessage = resp.message?.isEmpty == false ? resp.message! : t("未识别到可用推荐名称。")
       }
     } catch {
       statusIsError = true
-      statusMessage = "智能识别命名失败：\(error.localizedDescription)"
+      statusMessage = t("智能识别失败：%@", error.localizedDescription)
     }
   }
 
+  /// 依据文件类型提交普通重命名或目录内媒体批量重命名。
   private func submitRename() async {
     let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
@@ -1455,7 +1499,7 @@ private struct NativeFileRenameSheet: View {
     var progressTask: Task<Void, Never>?
     if item.isDirectory && recursive {
       renameProgress = 0
-      renameProgressText = "正在准备批量重命名…"
+      renameProgressText = t("正在准备批量重命名…")
       if let endpoint = try? APIEndpoint(
         path: ["system", "progress", "batchrename"],
         responseContract: .eventStream,
@@ -1508,14 +1552,14 @@ private struct NativeFileRenameSheet: View {
       ).value
       if resp.success == false {
         statusIsError = true
-        statusMessage = resp.message?.isEmpty == false ? resp.message! : "重命名失败。"
+        statusMessage = resp.message?.isEmpty == false ? resp.message! : t("重命名失败。")
         return
       }
-      onRenamed("已重命名为「\(trimmed)」。")
+      onRenamed(t("已重命名为「%@」。", trimmed))
       dismiss()
     } catch {
       statusIsError = true
-      statusMessage = "重命名失败：\(error.localizedDescription)"
+      statusMessage = t("重命名失败：%@", error.localizedDescription)
     }
   }
 }
@@ -1538,6 +1582,7 @@ private struct NativeFileBatchRenameSheet: View {
 
   let session: NativeSession
   let targets: [NativeFileItem]
+  let t: NativeFileStrings
   let onCompleted: (String) -> Void
 
   @Environment(\.dismiss) private var dismiss
@@ -1546,9 +1591,14 @@ private struct NativeFileBatchRenameSheet: View {
   @State private var errorMessage: String?
   @State private var statusMessage: String?
 
-  init(session: NativeSession, targets: [NativeFileItem], onCompleted: @escaping (String) -> Void) {
+  /// 每个选中文件各有独立草稿，提示沿用文件管理页的实例语言。
+  init(
+    session: NativeSession, targets: [NativeFileItem], t: NativeFileStrings,
+    onCompleted: @escaping (String) -> Void
+  ) {
     self.session = session
     self.targets = targets
+    self.t = t
     self.onCompleted = onCompleted
     _rows = State(
       initialValue: targets.map { item in
@@ -1557,13 +1607,14 @@ private struct NativeFileBatchRenameSheet: View {
       })
   }
 
+  /// 显示逐项识别状态、文件名草稿和提交操作。
   var body: some View {
     NavigationStack {
       ZStack {
         CinematicBackground()
         ScrollView {
           VStack(alignment: .leading, spacing: 12) {
-            Text("已选 \(targets.count) 个文件")
+            Text(t("已选 %d 个文件", targets.count))
               .font(.caption)
               .foregroundStyle(.secondary)
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -1598,7 +1649,7 @@ private struct NativeFileBatchRenameSheet: View {
             }
             .buttonStyle(.plain)
             .disabled(isBusy || rows.isEmpty)
-            Text("成功项不会重复识别；失败项可单独点左侧叉重试。")
+            Text(t("点击失败项左侧的叉号可单独重试。"))
               .font(.caption2)
               .foregroundStyle(.secondary)
             if let statusMessage {
@@ -1616,7 +1667,7 @@ private struct NativeFileBatchRenameSheet: View {
               Button {
                 dismiss()
               } label: {
-                Text("取消")
+                Text(t("取消"))
                   .font(.subheadline.weight(.semibold))
                   .foregroundStyle(Color.primary.opacity(0.94))
                   .frame(maxWidth: .infinity)
@@ -1639,7 +1690,7 @@ private struct NativeFileBatchRenameSheet: View {
                   if isBusy {
                     ProgressView().controlSize(.small).tint(NativeTheme.primaryButtonForeground)
                   }
-                  Text(isBusy ? "提交中…" : "确认重命名 (\(submittableIndices.count))")
+                  Text(isBusy ? t("提交中…") : t("确认重命名 (%d)", submittableIndices.count))
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(NativeTheme.primaryButtonForeground)
@@ -1663,12 +1714,12 @@ private struct NativeFileBatchRenameSheet: View {
         .scrollDismissesKeyboard(.interactively)
         .scrollIndicators(.hidden)
       }
-      .navigationTitle("批量智能重命名")
+      .navigationTitle(t("批量智能重命名"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
-          Button("关闭") { dismiss() }
+          Button(t("关闭")) { dismiss() }
             .tint(.primary)
             .disabled(isBusy)
         }
@@ -1698,13 +1749,14 @@ private struct NativeFileBatchRenameSheet: View {
   }
 
   private var recommendationButtonTitle: String {
-    if isBusy { return "正在智能识别…" }
+    if isBusy { return t("正在智能识别…") }
     if !failedIndices.isEmpty {
-      return "重新智能识别（仅失败 \(failedIndices.count) 项）"
+      return t("重新智能识别（仅失败 %d 项）", failedIndices.count)
     }
-    return "智能识别推荐命名"
+    return t("智能识别推荐命名")
   }
 
+  /// 展示单项识别和重试状态，并绑定该文件的名称草稿。
   @ViewBuilder
   private func batchRenameRow(index: Int, row: Row) -> some View {
     HStack(alignment: .top, spacing: 10) {
@@ -1726,6 +1778,7 @@ private struct NativeFileBatchRenameSheet: View {
           }
           .buttonStyle(.plain)
           .disabled(isBusy)
+          .accessibilityLabel(t("重新识别"))
         case .idle:
           Image(systemName: "circle")
             .font(.title3)
@@ -1740,7 +1793,7 @@ private struct NativeFileBatchRenameSheet: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
         TextField(
-          "新文件名",
+          t("新文件名"),
           text: Binding(
             get: { rows[index].newName },
             set: {
@@ -1766,7 +1819,7 @@ private struct NativeFileBatchRenameSheet: View {
         }
         .disabled(isBusy || row.state == .recognizing)
         if row.state == .failure {
-          Text("未识别到媒体信息 · 点击左侧叉重新识别")
+          Text(t("未识别到媒体信息 · 点击左侧叉重新识别"))
             .font(.caption2)
             .foregroundStyle(NativeTheme.danger)
         }
@@ -1774,6 +1827,7 @@ private struct NativeFileBatchRenameSheet: View {
     }
   }
 
+  /// 逐项识别指定文件，更新对应行的名称及可重试状态。
   private func recognizeRows(indices: [Int]) async {
     guard !isBusy, !indices.isEmpty else { return }
     isBusy = true
@@ -1804,18 +1858,19 @@ private struct NativeFileBatchRenameSheet: View {
           rows[index].state = .failure
           if statusMessage == nil {
             statusMessage =
-              resp.message?.isEmpty == false ? resp.message! : "未识别到可用推荐名称。"
+              resp.message?.isEmpty == false ? resp.message! : t("未识别到可用推荐名称。")
           }
         }
       } catch {
         rows[index].state = .failure
         if statusMessage == nil {
-          statusMessage = "智能识别命名失败：\(error.localizedDescription)"
+          statusMessage = t("智能识别失败：%@", error.localizedDescription)
         }
       }
     }
   }
 
+  /// 提交有改动的名称并反馈成功和失败的数量。
   private func submitRename() async {
     let pending = submittableIndices.map { index in
       (
@@ -1846,7 +1901,7 @@ private struct NativeFileBatchRenameSheet: View {
         if resp.success == false {
           failed += 1
           if firstError == nil {
-            firstError = resp.message?.isEmpty == false ? resp.message! : "重命名失败。"
+            firstError = resp.message?.isEmpty == false ? resp.message! : t("重命名失败。")
           }
         }
       } catch {
@@ -1858,12 +1913,12 @@ private struct NativeFileBatchRenameSheet: View {
     if success > 0 {
       let summary =
         failed == 0
-        ? "已重命名 \(success) 项。"
-        : "已重命名 \(success) 项，失败 \(failed) 项\(firstError.map { "：\($0)" } ?? "")"
+        ? t("已重命名 %d 项。", success)
+        : t.withDetail(t("已重命名 %d 项，失败 %d 项", success, failed), firstError)
       onCompleted(summary)
       dismiss()
     } else {
-      errorMessage = firstError ?? "重命名失败。"
+      errorMessage = firstError ?? t("重命名失败。")
     }
   }
 }
@@ -3650,9 +3705,11 @@ private struct NativeFileRecognition: Identifiable {
 /// 识别结果半屏弹窗：按信息列表展示名称、原名、类别、季集、编码与来源，简介可展开滚动查看。
 private struct NativeFileRecognitionSheet: View {
   let result: NativeFileRecognition
+  let t: NativeFileStrings
   @Environment(\.dismiss) private var dismiss
   @State private var overviewExpanded = false
 
+  /// 呈现识别信息或识别失败原因，详细简介可展开。
   var body: some View {
     NavigationStack {
       ScrollView {
@@ -3682,7 +3739,7 @@ private struct NativeFileRecognitionSheet: View {
             if let overview = result.overview, !overview.isEmpty {
               Divider().overlay(NativeTheme.chipBorder)
               HStack {
-                Text("简介")
+                Text(t("简介"))
                   .font(.caption)
                   .foregroundStyle(.secondary)
                 Spacer(minLength: 8)
@@ -3691,7 +3748,7 @@ private struct NativeFileRecognitionSheet: View {
                     overviewExpanded.toggle()
                   }
                 } label: {
-                  Text(overviewExpanded ? "收起" : "展开")
+                  Text(t(overviewExpanded ? "收起" : "展开"))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(NativeTheme.brand)
                 }
@@ -3723,22 +3780,23 @@ private struct NativeFileRecognitionSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(20)
       }
-      .navigationTitle("识别媒体信息")
+      .navigationTitle(t("识别媒体信息"))
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("关闭") { dismiss() }
+          Button(t("关闭")) { dismiss() }
         }
       }
     }
     .presentationDetents([.medium, .large])
   }
 
+  /// 仅在有结果时显示一行，固定字段从当前实例语言读取。
   @ViewBuilder
   private func infoRow(_ label: String, _ value: String?) -> some View {
     if let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       HStack(alignment: .top, spacing: 10) {
-        Text(label)
+        Text(t(label))
           .font(.caption)
           .foregroundStyle(.secondary)
           .frame(width: 92, alignment: .leading)
@@ -3750,6 +3808,7 @@ private struct NativeFileRecognitionSheet: View {
     }
   }
 
+  /// 拼接服务端的非空编码或来源名。
   private func joined(_ values: [String?], separator: String) -> String? {
     let parts = values.compactMap { value -> String? in
       let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
