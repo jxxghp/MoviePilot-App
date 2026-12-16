@@ -120,6 +120,7 @@ fun WorkspaceHubScreen(
     val canShowResources = canSearch && resourceSearchEnabled
     val canShowDownloads = canManage && resourceSearchEnabled
     val downloadsTitle = moviePilotText("下载管理")
+    val filesTitle = moviePilotText("文件管理")
 
     val featureItems = buildList {
         if (isAdmin) {
@@ -206,7 +207,7 @@ fun WorkspaceHubScreen(
                                     modifier = Modifier.fillMaxWidth().height(68.dp),
                                 )
                                 CompactHorizontalBentoCard(
-                                    title = "文件管理",
+                                    title = filesTitle,
                                     icon = Icons.Rounded.Folder,
                                     tint = Color(0xFF5CB8FA),
                                     onClick = onOpenFiles,
@@ -236,7 +237,7 @@ fun WorkspaceHubScreen(
                                 modifier = Modifier.weight(1f).height(68.dp),
                             )
                             CompactHorizontalBentoCard(
-                                title = "文件管理",
+                                title = filesTitle,
                                 icon = Icons.Rounded.Folder,
                                 tint = Color(0xFF5CB8FA),
                                 onClick = onOpenFiles,
@@ -253,7 +254,7 @@ fun WorkspaceHubScreen(
                 item(key = "bento_files_only") {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         CompactHorizontalBentoCard(
-                            title = "文件管理",
+                            title = filesTitle,
                             icon = Icons.Rounded.Folder,
                             tint = Color(0xFF5CB8FA),
                             onClick = onOpenFiles,

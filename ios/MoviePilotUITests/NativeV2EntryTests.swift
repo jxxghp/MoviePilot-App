@@ -2430,6 +2430,71 @@ final class NativeV2EntryTests: XCTestCase {
     }
   }
 
+  /// 经设置切换实例语言，验证文件操作译文和服务端原始文件名。
+  func testNativeFileManagerUsesInstanceLanguage() async throws {
+    let app = try await signInToNativeBusiness(mode: "file-recognition")
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let languageMenu = app.buttons["native-v2-language"]
+    reveal(languageMenu, app: app)
+    tap(languageMenu, app: app)
+    tap(app.buttons["English"], app: app)
+
+    let more = tabButton("More", app: app)
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    tap(more, app: app)
+    if !app.scrollViews["native-more-scroll"].waitForExistence(timeout: 2.5) {
+      tap(more, app: app)
+    }
+    let entry = app.buttons["native-workspace-files"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+    XCTAssertTrue(app.navigationBars["File Manager"].waitForExistence(timeout: 10))
+
+    let sort = app.buttons["native-files-sort-menu"]
+    XCTAssertEqual(sort.label, "File sort order, Name (A to Z)")
+    tap(sort, app: app)
+    let foldersOnly = app.buttons["Folders only"]
+    tap(foldersOnly, app: app)
+    let sample = app.buttons["native-file-open-samplemkv"]
+    XCTAssertFalse(sample.exists)
+    tap(sort, app: app)
+    tap(app.buttons["All items"], app: app)
+    XCTAssertTrue(sample.waitForExistence(timeout: 8))
+
+    tap(app.buttons["native-files-add-folder"], app: app)
+    let newFolder = app.alerts["New folder"]
+    XCTAssertTrue(newFolder.waitForExistence(timeout: 8))
+    XCTAssertEqual(newFolder.textFields.firstMatch.placeholderValue, "Folder name")
+    tap(newFolder.buttons["Cancel"], app: app)
+
+    let actions = app.buttons["native-file-actions-samplemkv"]
+    tap(actions, app: app)
+    tap(app.buttons["Identify"], app: app)
+    let identification = app.navigationBars["Identify media"]
+    XCTAssertTrue(identification.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.staticTexts["Current episode"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["S01E08"].exists)
+    XCTAssertTrue(app.staticTexts["Resolution"].exists)
+    XCTAssertTrue(app.staticTexts["2160p"].exists)
+    let closeIdentification = identification.buttons["Close"]
+    XCTAssertTrue(closeIdentification.waitForExistence(timeout: 8))
+    closeIdentification.tap()
+
+    tap(actions, app: app)
+    tap(app.buttons["Rename"], app: app)
+    XCTAssertTrue(app.navigationBars["Rename"].waitForExistence(timeout: 8))
+    let name = app.textFields["native-files-rename-name"]
+    XCTAssertEqual(name.value as? String, "sample.mkv")
+    XCTAssertTrue(app.staticTexts["New name"].exists)
+    capture("files-english-rename")
+
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/media/recognize_file"], 1)
+    XCTAssertNil(counts["a"]?["POST api/v1/storage/rename"])
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 验证原有文件和工作流操作在不带实例 ID 的旧响应下继续可用。
   func testNativeFileManagerAndWorkflowFlows() async throws {
     let app = try await signInToNativeBusiness()
@@ -2447,7 +2512,7 @@ final class NativeV2EntryTests: XCTestCase {
     let sampleFile = app.buttons["native-file-open-samplemkv"]
     XCTAssertTrue(sampleFile.waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["native-file-delete-samplemkv"].exists)
-    sampleFile.press(forDuration: 1.0)
+    tap(app.buttons["native-file-actions-samplemkv"], app: app)
     let delMenu = app.buttons["删除"]
     XCTAssertTrue(delMenu.waitForExistence(timeout: 8))
     delMenu.tap()

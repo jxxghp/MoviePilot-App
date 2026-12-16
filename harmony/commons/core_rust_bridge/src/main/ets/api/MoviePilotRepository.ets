@@ -5691,7 +5691,7 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 浏览指定存储目录（使用 `JSON.stringify` 安全序列化特殊字符与引号路径）。 */
+  /** 浏览指定存储目录，并将不可读取的响应与合法空目录区分。 */
   async fetchStorageFiles(storage: string = 'local', path: string = '/', directory?: MpStorageFile): Promise<MpStorageFile[]> {
     const reqObj: Record<string, string> = {};
     reqObj['storage'] = storage;
@@ -5700,8 +5700,11 @@ export class MoviePilotRepository {
     reqObj['name'] = '';
     const payload = directory ? stringifyStorageRequest(storageFileRequestItem(directory, storage)) : JSON.stringify(reqObj);
     const resp = await this.postJson(['storage', 'list'], payload);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseStorageJson(resp.body));
+    const parsed = parseStorageJson(resp.body);
+    if (resp.status !== 200 || !hasArrayPayload(parsed) || asRec(parsed)?.['success'] === false) {
+      throw new Error('读取目录失败');
+    }
+    const arr = unwrapArray(parsed);
     const out: MpStorageFile[] = [];
     for (let i = 0; i < arr.length; i++) {
       const r = asRec(arr[i]);

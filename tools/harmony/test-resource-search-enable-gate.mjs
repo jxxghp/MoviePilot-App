@@ -382,7 +382,7 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
 
   // 2. MoreHubPage.ets 隐藏站点资源与下载管理，保留文件管理与整理历史
   assert.match(moreSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(moreSrc, /if \(this\.resourceSearchEnable && this\.canSearch\)\s*\{[\s\S]*?this\.resourcesHeroBentoCard\(\)[\s\S]*?compactHorizontalBentoCard\('downloads',\s*harmonyText\(this\.locale, this\.getUIContext\(\), '下载管理'\)[\s\S]*?\}\s*else if \(this\.canManage\)\s*\{[\s\S]*?compactHorizontalBentoCard\('files',\s*'文件管理'[\s\S]*?this\.historyStripBentoCard\(\)/)
+  assert.match(moreSrc, /if \(this\.resourceSearchEnable && this\.canSearch\)\s*\{[\s\S]*?this\.resourcesHeroBentoCard\(\)[\s\S]*?compactHorizontalBentoCard\('downloads',\s*harmonyText\(this\.locale, this\.getUIContext\(\), '下载管理'\)[\s\S]*?\}\s*else if \(this\.canManage\)\s*\{[\s\S]*?compactHorizontalBentoCard\('files',\s*harmonyText\(this\.locale, this\.getUIContext\(\), '文件管理'\)[\s\S]*?this\.historyStripBentoCard\(\)/)
 
   // 3. MediaDetailPage.ets 隐藏搜索资源、搜索本季、搜本集
   assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)

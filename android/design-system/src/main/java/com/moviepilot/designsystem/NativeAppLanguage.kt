@@ -118,20 +118,32 @@ fun nativeSystemLanguage(): NativeAppLanguage {
     return remember(locales) { NativeAppLanguage.preferredIn(List(locales.size()) { locales[it].toLanguageTag() }) }
 }
 
+/** 使用当前界面语言读取固定词条，供界面和异步操作反馈共用。 */
+class MoviePilotStrings internal constructor(private val localized: Context) {
+    /** 根据共享文案键查找译文，并用当前位置参数填充动态内容。 */
+    fun text(key: String, vararg arguments: Any): String {
+        val resource = moviePilotStringResources[key] ?: return key
+        return if (arguments.isEmpty()) localized.getString(resource) else localized.getString(resource, *arguments)
+    }
+}
+
 /** 只给资源查找应用语言覆盖，保持 LocalContext 仍为真实 Activity。 */
 @Composable
-fun moviePilotText(key: String, vararg arguments: Any): String {
-    val resource = moviePilotStringResources[key] ?: return key
+fun rememberMoviePilotStrings(): MoviePilotStrings {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val language = LocalNativeAppLanguage.current ?: nativeSystemLanguage()
-    val localized = remember(context, configuration, language) {
+    return remember(context, configuration, language) {
         val override = Configuration()
         override.setLocales(LocaleList(Locale.forLanguageTag(language.tag)))
-        context.createConfigurationContext(override)
+        MoviePilotStrings(context.createConfigurationContext(override))
     }
-    return if (arguments.isEmpty()) localized.getString(resource) else localized.getString(resource, *arguments)
 }
+
+/** 直接读取当前界面语言的共享词条。 */
+@Composable
+fun moviePilotText(key: String, vararg arguments: Any): String =
+    rememberMoviePilotStrings().text(key, *arguments)
 
 /** 连接、登录和设置共用系统菜单，并显示当前选项勾选。 */
 @Composable

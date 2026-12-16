@@ -51,12 +51,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.rememberMoviePilotStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
+/** 整理手动输入的共享名并去重。 */
 private fun parseShares(raw: String): List<String> =
     raw.split(',', ';', '\n')
         .map { it.trim() }
@@ -76,6 +78,7 @@ internal fun LocalSmbSourceDialog(
     onSaved: (LocalSmbSource) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
+    val strings = rememberMoviePilotStrings()
     val scope = rememberCoroutineScope()
     var name by remember(initial?.id) { mutableStateOf(initial?.name.orEmpty()) }
     var host by remember(initial?.id) { mutableStateOf(initial?.host.orEmpty()) }
@@ -101,6 +104,7 @@ internal fun LocalSmbSourceDialog(
     )
     val busy = testing || saving
 
+    /** 组装可用于试连或保存的当前草稿。 */
     fun buildSource(): LocalSmbSource {
         val incomingPassword = password
         val effectivePassword = when {
@@ -121,19 +125,20 @@ internal fun LocalSmbSourceDialog(
         )
     }
 
-    // 测试连接只要求地址；共享名允许连接成功后再勾选或手填。
+    /** 试连只要求地址，可在连接后再选择共享。 */
     fun connectionError(source: LocalSmbSource): String? = when {
-        source.host.isBlank() -> "请填写 NAS 地址（内网 IP 或设备名）"
+        source.host.isBlank() -> strings.text("请填写 NAS 地址（内网 IP 或设备名）")
         else -> null
     }
 
+    /** 保存前检查地址和已选共享。 */
     fun saveError(source: LocalSmbSource): String? =
         connectionError(source)
-            ?: if (source.shares.isEmpty()) "请至少选择一个共享，或手动填写共享名" else null
+            ?: if (source.shares.isEmpty()) strings.text("请至少选择一个共享，或手动填写共享名") else null
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(if (initial == null) "添加 SMB" else "编辑 SMB") },
+        title = { Text(strings.text(if (initial == null) "添加 SMB" else "编辑 SMB")) },
         text = {
             Column(
                 modifier = Modifier
@@ -144,8 +149,8 @@ internal fun LocalSmbSourceDialog(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("名称") },
-                    placeholder = { Text("例如：书房 NAS") },
+                    label = { Text(strings.text("名称")) },
+                    placeholder = { Text(strings.text("例如：书房 NAS")) },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -153,8 +158,8 @@ internal fun LocalSmbSourceDialog(
                 OutlinedTextField(
                     value = host,
                     onValueChange = { host = it.trim() },
-                    label = { Text("地址") },
-                    placeholder = { Text("192.168.1.10 或 NAS 设备名") },
+                    label = { Text(strings.text("地址")) },
+                    placeholder = { Text(strings.text("192.168.1.10 或 NAS 设备名")) },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -162,7 +167,7 @@ internal fun LocalSmbSourceDialog(
                 OutlinedTextField(
                     value = portText,
                     onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                    label = { Text("端口") },
+                    label = { Text(strings.text("端口")) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = fieldColors,
@@ -171,7 +176,7 @@ internal fun LocalSmbSourceDialog(
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
-                    label = { Text("用户名（留空为匿名）") },
+                    label = { Text(strings.text("用户名（留空为匿名）")) },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -179,7 +184,7 @@ internal fun LocalSmbSourceDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("密码") },
+                    label = { Text(strings.text("密码")) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     colors = fieldColors,
@@ -188,7 +193,7 @@ internal fun LocalSmbSourceDialog(
                 OutlinedTextField(
                     value = domain,
                     onValueChange = { domain = it },
-                    label = { Text("域（可选）") },
+                    label = { Text(strings.text("域（可选）")) },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -199,9 +204,9 @@ internal fun LocalSmbSourceDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("保存密码", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(strings.text("保存密码"), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            "关闭后密码只在本次运行内有效",
+                            strings.text("关闭后密码只在本次运行内有效"),
                             color = colors.textMuted,
                             fontSize = 11.sp,
                         )
@@ -237,7 +242,7 @@ internal fun LocalSmbSourceDialog(
                                     onSuccess = { shares ->
                                         discoveredShares = shares
                                         if (shares.isEmpty()) {
-                                            statusText = "连接成功，但该账号没有返回共享列表，请手动填写共享名"
+                                            statusText = strings.text("连接成功，但该账号没有返回共享列表，请手动填写共享名")
                                             statusIsError = true
                                         } else {
                                             val existing = parseShares(sharesText).map { it.lowercase() }.toSet()
@@ -246,12 +251,12 @@ internal fun LocalSmbSourceDialog(
                                                 val merged = parseShares(sharesText) + missing
                                                 sharesText = merged.joinToString(", ")
                                             }
-                                            statusText = "连接成功，发现 ${shares.size} 个共享"
+                                            statusText = strings.text("连接成功，共享 (%d)", shares.size)
                                             statusIsError = false
                                         }
                                     },
                                     onFailure = { error ->
-                                        statusText = error.localizedMessage ?: "连接失败"
+                                        statusText = error.localizedMessage ?: strings.text("连接失败")
                                         statusIsError = true
                                     },
                                 )
@@ -271,7 +276,7 @@ internal fun LocalSmbSourceDialog(
                             )
                             Spacer(Modifier.size(6.dp))
                         }
-                        Text(if (testing) "连接中…" else "测试连接", fontSize = 13.sp)
+                        Text(strings.text(if (testing) "连接中…" else "测试连接"), fontSize = 13.sp)
                     }
                     if (statusText != null) {
                         Text(
@@ -285,7 +290,7 @@ internal fun LocalSmbSourceDialog(
                     }
                 }
                 if (discoveredShares.isNotEmpty()) {
-                    Text("选择共享", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(strings.text("选择共享"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     discoveredShares.forEach { share ->
                         val checked = parseShares(sharesText).any { it.equals(share, ignoreCase = true) }
                         Row(
@@ -311,7 +316,7 @@ internal fun LocalSmbSourceDialog(
                 OutlinedTextField(
                     value = sharesText,
                     onValueChange = { sharesText = it },
-                    label = { Text("共享名（多个用逗号分隔）") },
+                    label = { Text(strings.text("共享名（多个用逗号分隔）")) },
                     placeholder = { Text("video, movies") },
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
@@ -340,11 +345,11 @@ internal fun LocalSmbSourceDialog(
                     }
                 },
             ) {
-                Text(if (saving) "保存中…" else "保存")
+                Text(strings.text(if (saving) "保存中…" else "保存"))
             }
         },
         dismissButton = {
-            TextButton(enabled = !busy, onClick = onDismiss) { Text("取消") }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(strings.text("取消")) }
         },
     )
 }
@@ -364,6 +369,7 @@ internal fun LocalSmbManagerDialog(
     onDelete: (LocalSmbSource) -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
+    val strings = rememberMoviePilotStrings()
     var deleteTarget by remember { mutableStateOf<LocalSmbSource?>(null) }
     // 管理页展示实时连通性：会话存在不代表可达（外网/断网时旧会话可能残留）。
     val reachableStates = remember { mutableStateMapOf<String, Boolean?>() }
@@ -382,7 +388,7 @@ internal fun LocalSmbManagerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("管理 SMB") },
+        title = { Text(strings.text("管理 SMB")) },
         text = {
             Column(
                 modifier = Modifier
@@ -392,7 +398,7 @@ internal fun LocalSmbManagerDialog(
             ) {
                 if (sources.isEmpty()) {
                     Text(
-                        "还没有添加 SMB 共享。添加后可以在存储下拉里直接切换。",
+                        strings.text("还没有添加 SMB 共享。添加后可以在存储下拉里直接切换。"),
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                     )
@@ -417,7 +423,7 @@ internal fun LocalSmbManagerDialog(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    "${source.displayHost} · ${source.shares.size} 个共享",
+                                    strings.text("%@ · 共享 (%d)", source.displayHost, source.shares.size),
                                     color = colors.textMuted,
                                     fontSize = 11.5.sp,
                                     maxLines = 1,
@@ -428,10 +434,10 @@ internal fun LocalSmbManagerDialog(
                             val reachable = reachableStates[source.id]
                             Text(
                                 text = when {
-                                    reachable == null -> "检测中…"
-                                    reachable -> "已连接"
-                                    connected -> "已断开"
-                                    else -> "未连接"
+                                    reachable == null -> strings.text("检测中…")
+                                    reachable -> strings.text("已连接")
+                                    connected -> strings.text("已断开")
+                                    else -> strings.text("未连接")
                                 },
                                 color = when {
                                     reachable == true -> colors.success
@@ -448,15 +454,15 @@ internal fun LocalSmbManagerDialog(
                             TextButton(
                                 enabled = source.reference != activeReference,
                                 onClick = { onSwitch(source) },
-                            ) { Text("切换", fontSize = 12.5.sp) }
-                            TextButton(onClick = { onEdit(source) }) { Text("编辑", fontSize = 12.5.sp) }
-                            TextButton(onClick = { onForgetPassword(source) }) { Text("忘记密码", fontSize = 12.5.sp) }
+                            ) { Text(strings.text("切换"), fontSize = 12.5.sp) }
+                            TextButton(onClick = { onEdit(source) }) { Text(strings.text("编辑"), fontSize = 12.5.sp) }
+                            TextButton(onClick = { onForgetPassword(source) }) { Text(strings.text("忘记密码"), fontSize = 12.5.sp) }
                             TextButton(enabled = LocalSmbRuntime.isConnected(source.id), onClick = { onDisconnect(source) }) {
-                                Text("断开", fontSize = 12.5.sp)
+                                Text(strings.text("断开"), fontSize = 12.5.sp)
                             }
                             TextButton(onClick = { deleteTarget = source }) {
                                 Icon(Icons.Rounded.Delete, contentDescription = null, tint = Color(0xFFE84855), modifier = Modifier.size(16.dp))
-                                Text("删除", color = Color(0xFFE84855), fontSize = 12.5.sp)
+                                Text(strings.text("删除"), color = Color(0xFFE84855), fontSize = 12.5.sp)
                             }
                         }
                     }
@@ -470,20 +476,23 @@ internal fun LocalSmbManagerDialog(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text("添加 SMB", fontWeight = FontWeight.SemiBold)
+                    Text(strings.text("添加 SMB"), fontWeight = FontWeight.SemiBold)
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.text("关闭")) } },
     )
 
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("删除 NAS") },
+            title = { Text(strings.text("删除 NAS")) },
             text = {
                 Text(
-                    "将删除「${target.name.ifBlank { target.host }}」的地址、凭据和本机缓存；NAS 上的文件不会被删除。",
+                    strings.text(
+                        "将删除「%@」的地址、凭据和本机缓存；NAS 上的文件不会被删除。",
+                        target.name.ifBlank { target.host },
+                    ),
                     color = colors.textPrimary,
                     fontSize = 13.sp,
                 )
@@ -494,9 +503,9 @@ internal fun LocalSmbManagerDialog(
                         deleteTarget = null
                         onDelete(target)
                     },
-                ) { Text("删除", color = Color(0xFFE84855)) }
+                ) { Text(strings.text("删除"), color = Color(0xFFE84855)) }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(strings.text("取消")) } },
         )
     }
 }

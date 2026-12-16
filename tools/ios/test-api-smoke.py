@@ -75,7 +75,7 @@ def main():
                              "testNativeEmbyQuality", "testNativePlaybackInformation", "testNativeAetherPlayback", "testNativeVideoChapterSeekKeepsCurrentMarker",
                              "testNativeMultipartSelectionAndAutomaticPlayback",
                              "testNativeLibraryWatchBadgesRefresh", "testNativeStorageInstancesAndLegacyDeepLink",
-                             "testNativeFileManagerAndWorkflowFlows",
+                             "testNativeFileManagerAndWorkflowFlows", "testNativeFileManagerUsesInstanceLanguage",
                              "testNativeDirectoryClassificationReadback", "testNativeStorageDirectoryInstances", "testNativeScrapingPolicyReadback",
                              "testNativeWorkflowCanvasEditSaveAndCommunityFork",
                              "testNativeWorkflowCommunitySearchPages",
