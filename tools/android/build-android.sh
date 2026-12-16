@@ -68,23 +68,8 @@ build_variant_apk() {
   cd "$ROOT/android"
   local csv_abis="${abis// /,}"
   if [[ "$run_tests" == "true" ]]; then
-    local gradle_tasks=(
-      :app:testDebugUnitTest
-      :design-system:testDebugUnitTest
-      :core-media:testDebugUnitTest
-      :core-rust-bridge:testDebugUnitTest
-      :feature:auth:testDebugUnitTest
-      :feature:agent:testDebugUnitTest
-      :feature:dashboard:testDebugUnitTest
-      :feature:discover:testDebugUnitTest
-      :feature:download:testDebugUnitTest
-      :feature:library:testDebugUnitTest
-      :feature:media:testDebugUnitTest
-      :feature:settings:testDebugUnitTest
-      :feature:subscribe:testDebugUnitTest
-      :core-plugin-host:testDebugUnitTest
-      :widget:testDebugUnitTest
-    )
+    # 从 Gradle 根工程选择各模块的 Debug 单测任务，新增模块会自动纳入。
+    local gradle_tasks=(testDebugUnitTest)
     if [[ "${SKIP_ANDROID_LINT:-0}" != "1" ]]; then
       gradle_tasks+=(:app:lintDebug :core-plugin-host:lintDebug :widget:lintDebug)
     fi
