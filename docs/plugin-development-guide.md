@@ -2,7 +2,7 @@
 
 本文面向 MoviePilot 插件开发者，说明现有插件如何接入 App，以及如何调用 App 为插件提供的原生交互、导航、最小化、音视频与设备扩展。
 
-本文对应本仓库 `v2` 分支、App `2.0.7` 代码中的实现：本地桥接协议为 `moviepilot.pluginHost` major `2`，注入的 `hostSdk.apiVersion` 为 `1`。这两个版本属于不同层次。旧版 App、浏览器和远程网页兼容容器可能缺少部分方法，接入时必须检测能力并处理调用失败；不要仅凭版本号放行。
+本文跟踪本仓库 `v2` 分支。原生桥接协议是 `moviepilot.pluginHost` major `2`，注入的 `hostSdk.apiVersion` 是 `1`。请在调用时读取能力并处理失败，以适配不同安装包、浏览器和远程网页容器。
 
 ## 目录
 
@@ -412,7 +412,7 @@ if (recording.truncated || !recording.base64) {
 | `pickMedia({ source?, mediaType?, multiple?, maxCount?, includeBase64? })` | 媒体选择；`source: 'library' \| 'camera'`，`mediaType: 'image' \| 'video' \| 'any'`，具体支持见下表 |
 | `pickFile({ accept?, multiple?, includeBase64? })` | 文件选择；`accept` 支持精确 MIME、类别通配、扩展名，多项 OR、忽略大小写和首尾空白 |
 | `saveMedia({ base64? , apiPath?, url?, mimeType?, fileName? })` | 来源任选一种。成功返回 `{ saved: true, mimeType, destination }`，鸿蒙关闭选择器时返回 `{ saved: false, cancelled: true }` |
-| `scanCode({ prompt? })` | 扫码，返回 `{ cancelled, value?, format? }`；Android 当前不支持 |
+| `scanCode({ prompt? })` | 扫码，返回 `{ cancelled, value?, format? }`。可用性与格式见 [三端差异](#compatibility) |
 | `authenticate({ reason? })` | 系统身份验证，返回 `{ authenticated, biometryType }`；`false` 不能继续受保护操作 |
 | `openExternal(url)` | 打开 HTTP / HTTPS 外链 |
 
@@ -470,12 +470,12 @@ App 沿用后端的导航声明（`sidebar_nav`），读取 `plugin_id`、`nav_k
 
 插件仪表盘通过 `GET /api/v1/plugin/dashboard/meta` 发现，按物理 ID 与 `key` 读取 `GET /api/v1/plugin/dashboard/{pluginId}/{key}`；空 `key` 使用不带末尾 key 的路径。原生面板消费 `elements` 与 `attrs`（如 `title`、`subtitle`、`border`）。
 
-自 App `2.0.7` 与 MoviePilot `v3.2.15` 起，**iOS、Android 与 HarmonyOS 三端统一提供三类桌面小组件**：
+App `2.0.7` 和 MoviePilot `v3.2.15` 起提供以下三类桌面小组件。各端安装与刷新条件见 [三端能力与设备要求](platform-capabilities.md#系统集成与分发)。
 
 1. **MoviePilot 主体小组件**：展示系统概览、下载状态、近期入库与订阅进度（无需插件接入）。
 2. **MoviePilot 正在播放小组件**：固定音频播控形态，插件只需按[音频指南](plugin-audio-and-status-bar-guide.md)调用 `native.audio.setNowPlaying()` 即可自动联动展示封面、曲目、同步歌词及「喜欢 / 上一首 / 播放暂停 / 下一首」控制按钮。
 3. **MoviePilot 插件小组件（支持预设模板与自定义布局树 DSL）**：同时支持**后端静态 / 定时拉取**与**前端运行态实时推送**双通道：
-   - **后端协议（推荐提供，App 未运行时系统也能后台静默刷新）**：插件继承 `_PluginBase` 后可实现可选方法 `get_widgets() -> list[dict]` 与 `get_widget_data(key: str = "default") -> dict | None`；未实现该方法的旧插件，后端会自动提取其 Vuetify `get_dashboard()` 结构作为桌面小组件兜底。
+   - **后端协议（由宿主按平台调度获取）**。插件继承 `_PluginBase` 后可实现可选方法 `get_widgets() -> list[dict]` 与 `get_widget_data(key: str = "default") -> dict | None`；未实现该方法的旧插件，后端会自动提取其 Vuetify `get_dashboard()` 结构作为桌面小组件兜底。
    - **前端运行态推送（`hostSdk.native.widget`）**：Vue 插件可在运行期间通过 `sdk.supports('native.widget')` 检测并调用 `native.widget.update(payload)`、`native.widget.remove(widgetKey?)`、`native.widget.list()`，以及通过 `native.widget.onEvent`（或 `native.onEvent` 的 `'widget.action'` 事件）响应桌面自定义按钮点击：
 
 ```js
@@ -522,7 +522,7 @@ if (sdk?.supports('native.widget')) {
 | 原生音频、录音、系统播控、单行悬浮胶囊 | 已接入，仍受设备权限与系统限制 | 同左 | 同左 |
 | `audio.getSystemVolume()` / `setSystemVolume()` | 支持读取、监听物理音量键与离屏滑块调节 | 支持 `STREAM_MUSIC` 读写与系统广播监听 | 支持读取与音量变化监听；写入受系统权限约束时自动降级 |
 | `audio.play({ spectrum })` / `setSpectrum()` | 基于 `MTAudioProcessingTap` / 电平实时推送 `fft` + `left` / `right` | 基于系统 `Visualizer` 实时推送（需已获 `RECORD_AUDIO` 权限，未授权平缓返回 `spectrumActive: false`） | 当前返回 `spectrumActive: false` |
-| `scanCode()` | 相机可用时上报能力 | 当前返回 `UNSUPPORTED`，能力列表不含扫码 | 调用系统扫码；可取消 |
+| `scanCode()` | 相机可用时上报能力 | CameraX 与本机条码解码。需要相机权限，格式见运行时报告 | 调用系统扫码，可按运行时报告处理取消和各格式支持 |
 | `pickMedia({ source: 'camera' })` | 原生拍照 / 录像 / 二者可选，单次最多一份 | 同左；any 先显示拍摄方式 | 系统 CameraPicker 按 PHOTO / VIDEO / 双模式；不写入用户相册，完成后回收临时文件 |
 | 录音格式 | M4A，另支持 WAV | AAC / M4A | AAC / M4A |
 | 选择器 `maxCount` / 文件 `accept` | 媒体数量与精确类型校验；UTType 预过滤 | 数量在读取前裁剪；系统 MIME 预过滤及实际结果校验 | 媒体数量、后缀预过滤及实际类型校验；部分 MIME 无 UI 预过滤、文件最多 500 项，报告限制 |
@@ -531,7 +531,7 @@ if (sdk?.supports('native.widget')) {
 | `notify({ delaySec })` | 系统安排延时通知；零延迟立即提交 | App 进程内延时后发送，返回非持久机制；异步提交失败显式回报 | 系统代理安排正整数秒延时；零延迟立即提交，小数秒及系统额度限制明确报错 |
 | `keepOutsideApp` / `overlay` | 无 Android 系统悬浮窗能力 | 授权后提供系统单行悬浮胶囊 | 无此系统悬浮窗能力 |
 | 歌词 / 自定义媒体动作 | 逐行歌词，首个自定义动作映射到系统书签 | 逐行歌词及媒体通知的自定义按钮 | 逐行歌词和已登记的自定义动作转发，系统播控中心使用系统按钮 |
-| 桌面小组件（主体 / 正在播放 / 插件预设与自定义 DSL） | WidgetKit（iOS 17+，需在 App 内启用只读凭据并保持 App Groups 一致） | Jetpack Glance（支持重配置、实时广播刷新与后台 WorkManager 同步） | FormExtensionAbility 服务卡片（支持多尺寸与主应用联动刷新） |
+| 桌面小组件（主体 / 正在播放 / 插件预设与自定义 DSL） | WidgetKit（iOS 17+，需在 App 内启用只读凭据并保持 App Groups 一致） | Jetpack Glance（重配置、实时广播和 WorkManager 触发同步） | FormExtensionAbility（多尺寸与主 App 联动。主体卡片在单独授权后可通过系统回调联网刷新） |
 
 插件发布前建议至少检查：
 
