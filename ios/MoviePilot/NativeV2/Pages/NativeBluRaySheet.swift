@@ -6,12 +6,22 @@ import UniformTypeIdentifiers
 /// 从系统文件提供者选择光盘目录或 ISO，并提供原生播放列表入口。
 @MainActor
 struct NativeBluRaySheet: View {
+  /// 光盘与外挂字幕按各自的系统选择范围申请访问。
+  private enum ImportTarget {
+    case iso
+    case folder
+    case subtitles
+  }
+
   @Environment(\.dismiss) private var dismiss
   @State private var showsImporter = false
-  @State private var selectingFolder = false
+  @State private var importTarget: ImportTarget = .iso
   @State private var selection: URL?
+  @State private var selectionRevision = 0
   @State private var disc: NativeBluRayDisc?
   @State private var lease: SecurityScopedResourceLease?
+  @State private var discoveredSubtitles: [URL] = []
+  @State private var selectedSubtitles: [URL: SecurityScopedResourceLease] = [:]
   @State private var loading = false
   @State private var errorMessage: String?
 
@@ -24,7 +34,7 @@ struct NativeBluRaySheet: View {
           CinematicFormSection {
             CinematicFormRow {
               Button {
-                selectingFolder = false
+                importTarget = .iso
                 showsImporter = true
               } label: {
                 Label(L10n.text("选择 ISO 镜像"), systemImage: "opticaldisc")
@@ -35,12 +45,16 @@ struct NativeBluRaySheet: View {
             }
             CinematicFormRow {
               Button {
-                selectingFolder = true
+                importTarget = .folder
                 showsImporter = true
               } label: {
                 Label(L10n.text("选择蓝光文件夹"), systemImage: "folder")
               }
               .accessibilityIdentifier("native-bluray-select-folder")
+            }
+            if disc != nil {
+              CinematicFormDivider()
+              subtitlePickerRow
             }
           }
           if let errorMessage {
@@ -94,22 +108,74 @@ struct NativeBluRaySheet: View {
     .fileImporter(
       isPresented: $showsImporter,
       // 文件提供者可能将 ISO 标为通用文件，返回后再按文件后缀与盘结构确认。
-      allowedContentTypes: selectingFolder ? [.folder] : [.item]
-    ) { result in
-      switch result {
-      case .success(let url):
-        guard selectingFolder || url.pathExtension.caseInsensitiveCompare("iso") == .orderedSame
-        else {
-          errorMessage = L10n.text("无法读取蓝光光盘，请检查文件或文件夹。")
-          return
-        }
-        selection = url
-      case .failure:
-        errorMessage = L10n.text("无法读取蓝光光盘，请检查文件或文件夹。")
-      }
-    }
-    .task(id: selection) {
+      allowedContentTypes: importTarget == .folder ? [.folder] : [.item],
+      allowsMultipleSelection: importTarget == .subtitles,
+      onCompletion: finishImport
+    )
+    .task(id: selectionRevision) {
       if let selection { await read(selection) }
+    }
+  }
+
+  /// 字幕选择沿用同一组表单行，右侧显示已带入的文件。
+  private var subtitlePickerRow: some View {
+    Button {
+      importTarget = .subtitles
+      showsImporter = true
+    } label: {
+      CinematicFormRow {
+        Label(L10n.text("选择字幕"), systemImage: "captions.bubble")
+        Spacer()
+        let subtitles = subtitleURLs
+        if subtitles.count == 1, let subtitle = subtitles.first {
+          Text(subtitle.lastPathComponent).lineLimit(1).foregroundStyle(.secondary)
+        } else if subtitles.count > 1 {
+          Text(L10n.format("%d 项内容", subtitles.count)).foregroundStyle(.secondary)
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .accessibilityIdentifier("native-bluray-select-subtitles")
+  }
+
+  /// 优先保留明确选取的字幕，同一路径的授权只使用一次。
+  private var subtitleURLs: [URL] {
+    let selected = selectedSubtitles.keys.sorted {
+      $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+    }
+    let chosenPaths = Set(selected.map(\.standardizedFileURL.path))
+    return Array(
+      (selected + discoveredSubtitles.filter { !chosenPaths.contains($0.standardizedFileURL.path) })
+        .prefix(NativeBluRayDisc.subtitleLimit))
+  }
+
+  /// 光盘选取成功后才替换当前来源，字幕权限不写入磁盘。
+  private func finishImport(_ result: Result<[URL], Error>) {
+    guard case .success(let urls) = result else {
+      errorMessage =
+        importTarget == .subtitles
+        ? L10n.text("无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。")
+        : L10n.text("无法读取蓝光光盘，请检查文件或文件夹。")
+      return
+    }
+    guard !urls.isEmpty else { return }
+    if importTarget == .subtitles {
+      var accepted: [URL: SecurityScopedResourceLease] = [:]
+      for url in urls where accepted.count < NativeBluRayDisc.subtitleLimit {
+        let fileLease = SecurityScopedResourceLease(url: url)
+        if NativeBluRayDisc.isReadableSubtitle(url) { accepted[url] = fileLease }
+      }
+      if !accepted.isEmpty { selectedSubtitles = accepted }
+      errorMessage =
+        accepted.count == urls.count
+        ? nil : L10n.text("无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。")
+    } else if let url = urls.first,
+      importTarget == .folder || url.pathExtension.caseInsensitiveCompare("iso") == .orderedSame
+    {
+      selection = url
+      selectionRevision += 1
+    } else {
+      errorMessage = L10n.text("无法读取蓝光光盘，请检查文件或文件夹。")
     }
   }
 
@@ -120,16 +186,22 @@ struct NativeBluRaySheet: View {
     errorMessage = nil
     disc = nil
     lease = nil
+    discoveredSubtitles = []
+    selectedSubtitles = [:]
     let outcome = await Task.detached(priority: .userInitiated) {
       withExtendedLifetime(currentLease) {
-        Result { try NativeBluRayDisc.read(url) }
+        Result {
+          let disc = try NativeBluRayDisc.read(url)
+          return (disc, NativeBluRayDisc.sidecarSubtitles(in: url))
+        }
       }
     }.value
     guard !Task.isCancelled else { return }
     loading = false
     switch outcome {
-    case .success(let result):
+    case .success(let (result, subtitles)):
       disc = result
+      discoveredSubtitles = subtitles
       lease = currentLease
     case .failure(let error):
       selection = nil
@@ -143,7 +215,10 @@ struct NativeBluRaySheet: View {
     let playbackLease = SecurityScopedResourceLease(url: selection)
     errorMessage = withExtendedLifetime(lease) {
       NativeMediaPlaybackLauncher.shared.playLocalBluRay(
-        disc, playlist: playlist, securityScopeLease: playbackLease)
+        disc, playlist: playlist, subtitles: subtitleURLs,
+        preferredSubtitle: selectedSubtitles.count == 1 ? selectedSubtitles.keys.first : nil,
+        securityScopeLease: playbackLease,
+        subtitleLeases: selectedSubtitles.keys.map { SecurityScopedResourceLease(url: $0) })
     }
   }
 }

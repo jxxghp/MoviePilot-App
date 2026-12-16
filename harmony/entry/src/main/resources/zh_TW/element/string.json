@@ -3421,6 +3421,10 @@
       "value": "尚未新增裝置 SMB"
     },
     {
+      "name": "mp_srt_ass_ssa_vtt_ca02eec5",
+      "value": "無法讀取部分字幕，請選擇 SRT、ASS、SSA 或 VTT 檔案。"
+    },
+    {
       "name": "mp_strm_895f2616",
       "value": "STRM 直連"
     },

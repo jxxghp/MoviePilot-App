@@ -856,6 +856,7 @@
     <string name="mp_safari_app_24c9c662" formatted="false">Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App.</string>
     <string name="mp_smb_996673d7" formatted="false">Device SMB</string>
     <string name="mp_smb_e7c19a38" formatted="false">No device SMB shares added</string>
+    <string name="mp_srt_ass_ssa_vtt_ca02eec5" formatted="false">Some subtitles could not be read. Select SRT, ASS, SSA or VTT files.</string>
     <string name="mp_strm_895f2616" formatted="false">STRM Direct</string>
     <string name="mp_themoviedb_57342832" formatted="false">TheMovieDB series</string>
     <string name="mp_themoviedb_95d6828b" formatted="false">TheMovieDB movies</string>

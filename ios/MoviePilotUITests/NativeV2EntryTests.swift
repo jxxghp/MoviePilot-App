@@ -2322,9 +2322,60 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertFalse(playlist.exists)
   }
 
+  /// 经系统文件选择为 ISO 关联外挂字幕，并在实际播放器中核对当前字幕轨道。
+  func testNativeBluRayDiscOpensExplicitSubtitle() async throws {
+    guard ProcessInfo.processInfo.environment["MOVIEPILOT_BLURAY_FIXTURE"] == "1" else {
+      throw XCTSkip("需要安装含字幕的 Disc Fixture 专用模拟器。")
+    }
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openOverflowItem("native-workspace-files", viaTab: "发现", app: app)
+    tap(app.buttons["native-files-storage-menu"], app: app)
+    tap(app.buttons["蓝光光盘"].firstMatch, app: app)
+    let isoPicker = app.buttons["native-bluray-select-iso"]
+    XCTAssertTrue(isoPicker.waitForExistence(timeout: 10))
+    pickTestFile("Native-Disc.iso", pickerButton: isoPicker, app: app)
+    let subtitlePicker = app.buttons["native-bluray-select-subtitles"]
+    XCTAssertTrue(subtitlePicker.waitForExistence(timeout: 10))
+    pickTestFile(
+      "Native-Disc-字幕.srt", pickerButton: subtitlePicker, app: app, confirmSelection: true)
+    let selected = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label CONTAINS %@", "Native-Disc-字幕.srt"),
+      object: subtitlePicker)
+    let selectionResult = await XCTWaiter.fulfillment(of: [selected], timeout: 10)
+    XCTAssertEqual(selectionResult, .completed, app.debugDescription)
+    capture("disc-sidecar-selected")
+    let playlist = app.buttons["native-bluray-playlist-0"]
+    tap(playlist, app: app)
+    let close = app.buttons["video-playback-close"].firstMatch
+    XCTAssertTrue(close.waitForExistence(timeout: 12))
+    let backdrop = app.windows.firstMatch.coordinate(
+      withNormalizedOffset: CGVector(dx: 0.46, dy: 0.35))
+    let elapsed = app.staticTexts["playback-elapsed"].firstMatch
+    let advances = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label MATCHES %@", "00:(0[1-9]|1[01])"), object: elapsed)
+    let clockResult = await XCTWaiter.fulfillment(of: [advances], timeout: 35)
+    XCTAssertEqual(clockResult, .completed, app.debugDescription)
+    let subtitles = app.buttons["video-playback-subtitles"].firstMatch
+    if !subtitles.isHittable { backdrop.tap() }
+    tap(subtitles, app: app)
+    let track = app.buttons.matching(
+      NSPredicate(
+        format: "label BEGINSWITH %@ AND label CONTAINS %@", "外挂", "Native-Disc-字幕.srt")
+    ).firstMatch
+    XCTAssertTrue(track.waitForExistence(timeout: 10), app.debugDescription)
+    XCTAssertFalse(app.buttons.matching(
+      NSPredicate(
+        format: "label BEGINSWITH %@ AND label CONTAINS %@", "内嵌", "Native-Disc-字幕.srt")
+    ).firstMatch.exists)
+    capture("disc-sidecar-playback")
+  }
+
   /// 通过系统文件选择器打开夹具 App 公开的原始文件。
   private func pickTestFile(
-    _ name: String, pickerButton: XCUIElement, app: XCUIApplication
+    _ name: String, pickerButton: XCUIElement, app: XCUIApplication,
+    confirmSelection: Bool = false
   ) {
     pickerButton.tap()
     let file = app.cells.matching(
@@ -2356,6 +2407,10 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(file.waitForExistence(timeout: 8), app.debugDescription)
     XCTAssertTrue(file.isEnabled, file.debugDescription)
     file.tap()
+    if confirmSelection {
+      let open = app.buttons.matching(NSPredicate(format: "label IN %@", ["打开", "Open"])).firstMatch
+      if open.waitForExistence(timeout: 3) { open.tap() }
+    }
   }
 
   /// 验证原有文件和工作流操作在不带实例 ID 的旧响应下继续可用。

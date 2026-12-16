@@ -336,7 +336,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
   /// 播放授权光盘中的一个列表，直到解码结束才释放系统文件权限。
   func playLocalBluRay(
     _ disc: NativeBluRayDisc, playlist: NativeBluRayDisc.Playlist,
-    securityScopeLease: SecurityScopedResourceLease
+    subtitles: [URL], preferredSubtitle: URL?, securityScopeLease: SecurityScopedResourceLease,
+    subtitleLeases: [SecurityScopedResourceLease]
   ) -> String? {
     let version = (try? disc.location.resourceValues(forKeys: [
       .fileSizeKey, .contentModificationDateKey,
@@ -344,16 +345,24 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     let modified = version?.contentModificationDate?.timeIntervalSince1970 ?? 0
     let name = disc.location.lastPathComponent
     let itemID = "disc:\(name):\(version?.fileSize ?? 0):\(modified):\(playlist.id)"
+    let subtitleTracks = subtitles.enumerated().map { index, url in
+      MediaPlaybackSubtitle(
+        subtitleId: "disc-subtitle-\(index)", title: url.lastPathComponent, language: nil, url: url)
+    }
     let manifest = MediaPlaybackManifest(
       itemId: itemID, server: nil, title: name, contentUrl: disc.location, mediaType: "video",
-      artist: nil, album: nil, subtitles: [],
+      artist: nil, album: nil, subtitles: subtitleTracks,
       chapters: playlist.chapterPositionsMs.map {
         PlaybackChapter(startMs: $0, title: "", imageUrl: nil)
       }, lyricsUrl: nil, durationMs: playlist.durationMs, bluRayPlaylistID: playlist.id)
+    let trackSelection = subtitleTracks.first { $0.url == preferredSubtitle }.map {
+      MediaPlaybackTrackSelection(subtitleExternalID: $0.subtitleId)
+    }
     return present(
       manifest: manifest, client: nil, instanceID: MediaPlaybackViewController.externalPlaybackNamespace,
       itemID: itemID, title: name, artworkURL: nil, queue: [], queueIndex: 0,
-      securityScopeLease: securityScopeLease)
+      initialTrackSelection: trackSelection,
+      securityScopeLease: securityScopeLease, subtitleLeases: subtitleLeases)
   }
 
   /// 接收 `moviepilot://play?url=...` 外部直链流；无需登录 MoviePilot 且不附带任何账号凭据。
@@ -684,6 +693,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     resumeAutomatically: Bool = false,
     deleteContentFileOnClose: Bool = false,
     securityScopeLease: SecurityScopedResourceLease? = nil,
+    subtitleLeases: [SecurityScopedResourceLease] = [],
     onFinish: (@MainActor () -> Void)? = nil
   ) -> String? {
     dismissActivePlayer(animated: false)
@@ -704,6 +714,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       resumeAutomatically: resumeAutomatically,
       deleteContentFileOnClose: deleteContentFileOnClose,
       securityScopeLease: securityScopeLease,
+      subtitleLeases: subtitleLeases,
       onMinimize: { [weak self] vc in
         guard let self else { return }
         self.minimizedPlayer = vc

@@ -8,6 +8,31 @@ import zlib
 /// 使用两段无保护的合成原盘验收元数据与实际增强内核。
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 只聚合已授权文件夹内的可用字幕，单个镜像不能隐式读取同目录的文件。
+  func testSidecarDiscoveryUsesAuthorizedFolderOnly() throws {
+    let files = FileManager.default
+    let sandbox = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let disc = sandbox.appendingPathComponent("Disc")
+    let subs = disc.appendingPathComponent("字幕")
+    defer { try? files.removeItem(at: sandbox) }
+    try files.createDirectory(at: subs, withIntermediateDirectories: true)
+    let rootSubtitle = disc.appendingPathComponent("Original.srt")
+    let nestedSubtitle = subs.appendingPathComponent("繁體.ass")
+    let outside = sandbox.appendingPathComponent("Unrelated.srt")
+    let bytes = Data("测试字幕".utf8)
+    for file in [rootSubtitle, nestedSubtitle, outside] {
+      try bytes.write(to: file)
+    }
+    try files.createSymbolicLink(
+      at: subs.appendingPathComponent("外链.srt"), withDestinationURL: outside)
+    try files.createSymbolicLink(
+      at: disc.appendingPathComponent("subs"), withDestinationURL: sandbox)
+    let iso = sandbox.appendingPathComponent("single.iso")
+    try bytes.write(to: iso)
+    XCTAssertEqual(NativeBluRayDisc.sidecarSubtitles(in: disc), [rootSubtitle, nestedSubtitle])
+    XCTAssertTrue(NativeBluRayDisc.sidecarSubtitles(in: iso).isEmpty)
+  }
+
   /// 原盘列表含 4 秒和 8 秒章节，第二章在第二段视频内。
   func testMultiClipDiscPlaysAndSeeksPastTheClipBoundary() async throws {
     continueAfterFailure = false

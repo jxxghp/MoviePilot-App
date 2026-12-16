@@ -3421,6 +3421,10 @@
       "value": "尚未添加设备 SMB"
     },
     {
+      "name": "mp_srt_ass_ssa_vtt_ca02eec5",
+      "value": "无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。"
+    },
+    {
       "name": "mp_strm_895f2616",
       "value": "STRM 直链"
     },

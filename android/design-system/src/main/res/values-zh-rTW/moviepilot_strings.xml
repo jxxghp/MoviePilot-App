@@ -856,6 +856,7 @@
     <string name="mp_safari_app_24c9c662" formatted="false">在 Safari 開啟通知網頁，加入主畫面，再從主畫面開啟並輸入綁定碼。通知由主畫面網頁接收，點擊後可返回 App。</string>
     <string name="mp_smb_996673d7" formatted="false">裝置 SMB</string>
     <string name="mp_smb_e7c19a38" formatted="false">尚未新增裝置 SMB</string>
+    <string name="mp_srt_ass_ssa_vtt_ca02eec5" formatted="false">無法讀取部分字幕，請選擇 SRT、ASS、SSA 或 VTT 檔案。</string>
     <string name="mp_strm_895f2616" formatted="false">STRM 直連</string>
     <string name="mp_themoviedb_57342832" formatted="false">TheMovieDB 劇集</string>
     <string name="mp_themoviedb_95d6828b" formatted="false">TheMovieDB 電影</string>

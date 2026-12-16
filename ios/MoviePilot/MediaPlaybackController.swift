@@ -351,7 +351,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
   }
 }
 
-/// 后端发现的一条同名外挂字幕；内嵌字幕由 VLCKit 读取。
+/// 播放清单中的外挂字幕，来源为服务端流或用户授权的蓝光字幕文件。
 struct MediaPlaybackSubtitle: Decodable, Sendable {
   let subtitleId: String
   let title: String
@@ -1376,6 +1376,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let initialArtwork: UIImage?
   private let deleteContentFileOnClose: Bool
   private let securityScopeLease: SecurityScopedResourceLease?
+  private let subtitleLeases: [SecurityScopedResourceLease]
   /// 当前播放是否绑定 MoviePilot 服务会话；本地文件与外部直链不随服务切换或登出而中断。
   let isSessionBound: Bool
   private var queue: [MediaPlaybackQueueItem]
@@ -1655,6 +1656,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     resumeAutomatically: Bool = false,
     deleteContentFileOnClose: Bool = false,
     securityScopeLease: SecurityScopedResourceLease? = nil,
+    subtitleLeases: [SecurityScopedResourceLease] = [],
     onMinimize: @escaping (MediaPlaybackViewController) -> Void,
     onExpand: @escaping (MediaPlaybackViewController) -> Void,
     onClosePlayback: @escaping (MediaPlaybackViewController) -> Void
@@ -1672,6 +1674,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     self.initialArtwork = initialArtwork
     self.deleteContentFileOnClose = deleteContentFileOnClose
     self.securityScopeLease = securityScopeLease
+    self.subtitleLeases = subtitleLeases
     self.queue = queue
     self.queueIndex = queue.indices.contains(queueIndex) ? queueIndex : 0
     self.pendingTrackSelection = initialTrackSelection
@@ -6444,15 +6447,26 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 通过当前授权下载用户所选外挂字幕并挂载到当前内核；加载期间显示非阻塞提示，失败时标记可重试状态。
+  /// 挂载授权的本地光盘字幕或下载服务端字幕，失败时保留重试入口。
   private func loadSubtitle(_ subtitle: MediaPlaybackSubtitle, isAutoSelection: Bool = false) {
-    guard let client else { return }
     if activeExternalSubtitleID == subtitle.subtitleId && loadingExternalSubtitleID == nil {
       return
     }
     if loadingExternalSubtitleID == subtitle.subtitleId {
       return
     }
+    if subtitle.url.isFileURL && manifest.bluRayPlaylistID != nil && client == nil {
+      cancelPendingExternalSubtitleLoad()
+      guard NativeBluRayDisc.isReadableSubtitle(subtitle.url) else {
+        failedExternalSubtitleIDs.insert(subtitle.subtitleId)
+        videoMoreButton.menu = makePlaybackMenu()
+        presentSeekHud(L10n.text("加载失败，点击重试"), holdMilliseconds: 2_000)
+        return
+      }
+      attachDownloadedSubtitleFile(subtitle.url, for: subtitle)
+      return
+    }
+    guard let client else { return }
     if let cachedURL = downloadedSubtitleCache[subtitle.subtitleId],
       FileManager.default.fileExists(atPath: cachedURL.path)
     {
@@ -6614,6 +6628,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
     let filesSnapshot = filesToClean
     let leaseToRelease = securityScopeLease
+    let subtitleLeasesToRelease = subtitleLeases
     subtitleFiles.removeAll()
     downloadedSubtitleCache.removeAll()
     loadingExternalSubtitleID = nil
@@ -6629,6 +6644,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         try? FileManager.default.removeItem(at: file)
       }
       leaseToRelease?.release()
+      for subtitleLease in subtitleLeasesToRelease { subtitleLease.release() }
     }
     if let engineToStop {
       engineToStop.stopAndReleaseAsync(on: Self.teardownQueue, completion: finalizeResources)

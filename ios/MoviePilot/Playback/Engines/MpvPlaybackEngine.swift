@@ -421,7 +421,8 @@ private final class MpvSession: @unchecked Sendable {
       let targetString: String
       if let playlist = source.bluRayPlaylistID {
         guard source.url.isFileURL,
-          mpv_set_option_string(mpv, "bluray-device", source.url.path) >= 0
+          mpv_set_option_string(mpv, "bluray-device", source.url.path) >= 0,
+          mpv_set_option_string(mpv, "sub-auto", "no") >= 0
         else {
           mpv_terminate_destroy(mpv)
           self.activeFlag.withLock { $0 = false }
@@ -1032,6 +1033,7 @@ private enum MpvDispatchedEvent: Sendable {
   case osdDimensionsChanged(width: Int, height: Int)
 }
 
+/// 把 MPV 打开的外部字幕和容器内嵌轨道区分开。
 private struct MpvTrackJSON: Decodable {
   let id: Int
   let type: String
@@ -1039,6 +1041,7 @@ private struct MpvTrackJSON: Decodable {
   let lang: String?
   let codec: String?
   let selected: Bool?
+  let external: Bool?
 }
 
 /// 全能增强播放引擎（基于 `MPVKit-GPL` / `libmpv` + MoltenVK / `libplacebo` / `libass` / `libdovi`）：
@@ -1486,6 +1489,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
     }
   }
 
+  /// 解析内核轨道，蓝光外部字幕由播放清单枚举并统一显示为外挂。
   private func updateTracksFromJSON(_ json: String) {
     guard let data = json.data(using: .utf8),
       let decoded = try? JSONDecoder().decode([MpvTrackJSON].self, from: data)
@@ -1505,7 +1509,7 @@ final class MpvPlaybackEngine: PlaybackEngine {
       )
       if item.type == "audio" {
         audios.append(track)
-      } else if item.type == "sub" {
+      } else if item.type == "sub", bluRayDurationMs == nil || item.external != true {
         subs.append(track)
       }
     }

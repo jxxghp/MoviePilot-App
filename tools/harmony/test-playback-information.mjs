@@ -22,7 +22,10 @@ const player = fs.readFileSync(path.join(root, 'harmony/commons/media_player/src
 const engine = fs.readFileSync(path.join(root, 'harmony/commons/media_player/src/main/ets/engine/HarmonyEnhancedPlayerController.ets'), 'utf8')
 const controls = player.slice(player.indexOf('  private clearPlaybackInfo('), player.indexOf('  private openSheet('))
 const enhanced = engine.slice(engine.indexOf('  samplePlaybackInfo('), engine.indexOf('  private teardownIjkInstance('))
-const compiled = ts.transpileModule([model, 'export class Player {', controls, '}', 'export class Enhanced {', enhanced, '}'].join('\n'), {
+const retryDisc = player.slice(player.indexOf('  private retryBluRayUsingSoftwareDecode('), player.indexOf('  /** 标记失败直连'))
+const rendered = engine.slice(engine.indexOf('  hasRenderedVideo('), engine.indexOf('  private startPollTimer('))
+const compiled = ts.transpileModule([model, 'export class Player {', controls, retryDisc, '}', 'export class Enhanced {',
+  enhanced, rendered, '}'].join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
 })
 assert.equal(compiled.diagnostics?.length ?? 0, 0)
@@ -153,4 +156,26 @@ test('IJK 释放后停止读取，保留可用轨道并隐藏无效实时值', (
   player.released = true
   player.samplePlaybackInfo(info)
   assert.equal(info.rows.length, 4)
+})
+
+test('光盘有音频时钟但未输出首帧时从同一断点改用软解', () => {
+  const { host, Enhanced } = harness()
+  let fps = 0
+  host.enhancedPlayer = Object.assign(new Enhanced(), {
+    prepared: true, videoRendered: false, ijk: { getVideoOutputFramesPerSecond: () => fps },
+  })
+  const calls = []
+  host.initVideoPlayer = async (...args) => { calls.push(args) }
+  const disc = { bluRayDurationMs: 12000, url: 'http://127.0.0.1/disc.m2ts' }
+  assert.equal(host.retryBluRayUsingSoftwareDecode({}, 0, 2000), false)
+  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 1000, 2000), false)
+  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 0, 11600), false)
+  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 200, 2000), true)
+  assert.equal(host.suppressStopForEngineSwitch, true)
+  assert.deepEqual(calls, [[disc, 2000, 'enhanced', true, true, true]])
+  fps = 24
+  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 0, 2000), false)
+  fps = 0
+  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 0, 4000), false)
+  assert.equal(calls.length, 1)
 })
