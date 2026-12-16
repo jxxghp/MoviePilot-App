@@ -164,6 +164,7 @@
     <string name="mp_245a6285" formatted="false">Generate pairing code</string>
     <string name="mp_2478069f" formatted="false">Plugins &amp; Workflows</string>
     <string name="mp_2484f5fd" formatted="false">Fit</string>
+    <string name="mp_24a8a57e" formatted="false">Release / subtitle group</string>
     <string name="mp_24c380e3" formatted="false">Couldn’t load storage locations. Refresh and try again.</string>
     <string name="mp_24e1b9a7" formatted="false">Five fields: minute, hour, day, month, weekday.</string>
     <string name="mp_24ebb954" formatted="false">Playback Preferences</string>
@@ -222,6 +223,7 @@
     <string name="mp_2ff7d8aa" formatted="false">Discover community extensions</string>
     <string name="mp_30196140" formatted="false">Confirm</string>
     <string name="mp_307161a0" formatted="false">Show actions menu</string>
+    <string name="mp_3079f231" formatted="false">%1$s: %2$s</string>
     <string name="mp_30_app_ios_21c19d2f" formatted="false">Each server uses a read-only profile for the current account. Profiles expire after 30 days and must be renewed in the App. Signing out removes them. iOS controls update frequency.</string>
     <string name="mp_30a71d31" formatted="false">View download and upload speeds and status on the Lock Screen.</string>
     <string name="mp_31666400" formatted="false">Do not include a username or password in the address. Sign in securely after connecting.</string>
@@ -262,6 +264,7 @@
     <string name="mp_38108eaa" formatted="false">Refresh</string>
     <string name="mp_38175011" formatted="false">%1$s\nValid for ten minutes and one use. Paste only into your own notification page.</string>
     <string name="mp_381cf593" formatted="false">Connection timed out. Choose a reachable server address or try again later.</string>
+    <string name="mp_3837a0be" formatted="false">Original title</string>
     <string name="mp_38ca9538" formatted="false">Applies to enhanced playback and takes effect the next time you play a video.</string>
     <string name="mp_390c0747" formatted="false">By name</string>
     <string name="mp_394d4c33" formatted="false">Enter your authenticator verification code.</string>
@@ -624,6 +627,7 @@
     <string name="mp_9803e76e" formatted="false">Renamed to “%1$s”.</string>
     <string name="mp_98939191" formatted="false">Structured log stream</string>
     <string name="mp_989d92f2" formatted="false">Not selected</string>
+    <string name="mp_992e823e" formatted="false">Video / audio codec</string>
     <string name="mp_999d7122" formatted="false">Quick Tools</string>
     <string name="mp_99f6904f" formatted="false">Hour</string>
     <string name="mp_9a051ee2" formatted="false">Checking server connection…</string>
@@ -694,6 +698,7 @@
     <string name="mp_a7f814c0" formatted="false">Edit</string>
     <string name="mp_a827abed" formatted="false">The HarmonyOS notification binding record is damaged.</string>
     <string name="mp_a82c993d" formatted="false">Mine</string>
+    <string name="mp_a8516d82" formatted="false">Source / platform</string>
     <string name="mp_a858e8aa" formatted="false">Discard unsaved changes?</string>
     <string name="mp_a8a0e7bb" formatted="false">Rebind</string>
     <string name="mp_a95436c3" formatted="false">Last played at %1$s.</string>
@@ -762,6 +767,7 @@
     <string name="mp_b2d4bcee" formatted="false">Playback unavailable</string>
     <string name="mp_b2e23403" formatted="false">Current page</string>
     <string name="mp_b30a6fdf" formatted="false">Add server</string>
+    <string name="mp_b3542290" formatted="false">Release group</string>
     <string name="mp_b36a738e" formatted="false">Unable to load shared subscriptions</string>
     <string name="mp_b3a9a877" formatted="false">Couldn’t rename: %1$s</string>
     <string name="mp_b3bd0804" formatted="false">No matching items</string>
@@ -852,6 +858,7 @@
     <string name="mp_c5ca3950" formatted="false">Torrents</string>
     <string name="mp_c6215495" formatted="false">Unbind &amp; Restore Auto-Match</string>
     <string name="mp_c65efbc1" formatted="false">Comma or newline separated</string>
+    <string name="mp_c668c7a2" formatted="false">Year</string>
     <string name="mp_c6750b4c" formatted="false">Changes apply when you tap Save.</string>
     <string name="mp_c6947e05" formatted="false">Check the host, port, share name and folder.</string>
     <string name="mp_c69b1af9" formatted="false">Identifying the movie…</string>
@@ -867,6 +874,7 @@
     <string name="mp_c8a1058f" formatted="false">%1$s · %2$s\nDownloaded files will also be deleted. This cannot be undone.</string>
     <string name="mp_c8bea479" formatted="false">Checking for updates…</string>
     <string name="mp_c9104150" formatted="false">Share or folder not found.</string>
+    <string name="mp_c94faa71" formatted="false">Codec</string>
     <string name="mp_c9704212" formatted="false">Hide password</string>
     <string name="mp_c9b5fa38" formatted="false">Background refresh</string>
     <string name="mp_c9ca330f" formatted="false">Library</string>
@@ -888,6 +896,7 @@
     <string name="mp_cc9bbd8c" formatted="false">Show Danmaku</string>
     <string name="mp_ccc3a7ae" formatted="false">Finding the main feature…</string>
     <string name="mp_cd99b225" formatted="false">Language</string>
+    <string name="mp_cde9b52b" formatted="false">Resolution</string>
     <string name="mp_ce16e223" formatted="false">Music torrents</string>
     <string name="mp_ce20a22a" formatted="false">Loading notification pairing…</string>
     <string name="mp_ce52b3cf" formatted="false">Recent imports</string>
@@ -920,6 +929,7 @@
     <string name="mp_d39a51b8" formatted="false">Crime</string>
     <string name="mp_d3d59c09" formatted="false">Notification center</string>
     <string name="mp_d3fe9d44" formatted="false">The selected content is unavailable for this account</string>
+    <string name="mp_d40736bd" formatted="false">Season / episode</string>
     <string name="mp_d42da9e2" formatted="false">Server status</string>
     <string name="mp_d438f926" formatted="false">Select audio track</string>
     <string name="mp_d470d7bb" formatted="false">Your sign-in status changed. Reopen notification settings.</string>
@@ -1057,6 +1067,7 @@
     <string name="mp_ed41aa6c" formatted="false">Resume playback</string>
     <string name="mp_ed5e4c3e" formatted="false">Search “%1$s”</string>
     <string name="mp_ed917b08" formatted="false">Open in External Player by Default</string>
+    <string name="mp_ed9f6d4d" formatted="false">Category</string>
     <string name="mp_edaa51e3" formatted="false">Switched to %1$s</string>
     <string name="mp_eddba291" formatted="false">Couldn’t delete. Try again later.</string>
     <string name="mp_ede7ece4" formatted="false">Local runtime failed to load plugin</string>
@@ -1152,6 +1163,7 @@
     <string name="mp_fea82dd2" formatted="false">Clear expression</string>
     <string name="mp_ff2340b2" formatted="false">Native notifications require permission</string>
     <string name="mp_ff5acbda" formatted="false">The action failed. Try again.</string>
+    <string name="mp_ff7bb20d" formatted="false">Current episode</string>
     <string name="mp_ff8cad73" formatted="false">Incorrect username, password or verification code.</string>
     <string name="mp_ffbc3e9f" formatted="false">Create Administrator</string>
     <string name="mp_ffd10865" formatted="false">Night Mode / Vocal Boost</string>
@@ -1220,6 +1232,7 @@
     <string name="mp_nas_c49746d8" formatted="false">Compatibility option for a local NAS with a self-signed certificate</string>
     <string name="mp_nas_d357e523" formatted="false">Couldn’t connect to “%1$s”. Check its power, network, and credentials before trying again.</string>
     <string name="mp_nas_d63b91a1" formatted="false">For a local NAS or private certificates</string>
+    <string name="mp_nas_d84204ae" formatted="false">This removes the address, credentials, and local cache for “%1$s”. Files on the NAS are kept.</string>
     <string name="mp_nas_ip_473607b8" formatted="false">Enter the NAS address (local IP or device name)</string>
     <string name="mp_play_api_972d0fcb" formatted="false">Custom DandanPlay-Compatible API URL</string>
     <string name="mp_play_v2_62532af2" formatted="false">DandanPlay v2 Signature</string>

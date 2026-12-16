@@ -164,6 +164,7 @@
     <string name="mp_245a6285" formatted="false">生成绑定码</string>
     <string name="mp_2478069f" formatted="false">插件与工作流</string>
     <string name="mp_2484f5fd" formatted="false">自适应</string>
+    <string name="mp_24a8a57e" formatted="false">制作组/字幕组</string>
     <string name="mp_24c380e3" formatted="false">无法加载存储选项，请刷新重试</string>
     <string name="mp_24e1b9a7" formatted="false">五段顺序：分、时、日、月、周。</string>
     <string name="mp_24ebb954" formatted="false">播放偏好</string>
@@ -222,6 +223,7 @@
     <string name="mp_2ff7d8aa" formatted="false">浏览与安装社区扩展</string>
     <string name="mp_30196140" formatted="false">确认复用</string>
     <string name="mp_307161a0" formatted="false">显示操作菜单</string>
+    <string name="mp_3079f231" formatted="false">%1$s：%2$s</string>
     <string name="mp_30_app_ios_21c19d2f" formatted="false">每个服务使用当前账号的只读资料。有效期为 30 天，届时需在 App 内续期；退出账号会移除资料。更新频率由 iOS 决定。</string>
     <string name="mp_30a71d31" formatted="false">在锁屏查看下载、上传速度及只读状态。</string>
     <string name="mp_31666400" formatted="false">地址中不要包含账号或密码。连接后再安全登录。</string>
@@ -262,6 +264,7 @@
     <string name="mp_38108eaa" formatted="false">刷新</string>
     <string name="mp_38175011" formatted="false">%1$s\n十分钟内有效，仅可使用一次。请只粘贴到你自己的通知网页。</string>
     <string name="mp_381cf593" formatted="false">连接超时，请选择当前网络可用的服务地址，或稍后重试。</string>
+    <string name="mp_3837a0be" formatted="false">原名</string>
     <string name="mp_38ca9538" formatted="false">适用于全能增强内核，下次播放生效。</string>
     <string name="mp_390c0747" formatted="false">名称排序</string>
     <string name="mp_394d4c33" formatted="false">请输入身份验证器验证码。</string>
@@ -624,6 +627,7 @@
     <string name="mp_9803e76e" formatted="false">已重命名为「%1$s」。</string>
     <string name="mp_98939191" formatted="false">结构化查看与级别过滤</string>
     <string name="mp_989d92f2" formatted="false">未选中</string>
+    <string name="mp_992e823e" formatted="false">视频/音频编码</string>
     <string name="mp_999d7122" formatted="false">快捷工具</string>
     <string name="mp_99f6904f" formatted="false">小时</string>
     <string name="mp_9a051ee2" formatted="false">正在检测服务连接…</string>
@@ -694,6 +698,7 @@
     <string name="mp_a7f814c0" formatted="false">编辑</string>
     <string name="mp_a827abed" formatted="false">鸿蒙通知绑定记录损坏</string>
     <string name="mp_a82c993d" formatted="false">我的</string>
+    <string name="mp_a8516d82" formatted="false">数据源/平台</string>
     <string name="mp_a858e8aa" formatted="false">放弃未保存的修改？</string>
     <string name="mp_a8a0e7bb" formatted="false">重新绑定</string>
     <string name="mp_a95436c3" formatted="false">上次播放到 %1$s。</string>
@@ -762,6 +767,7 @@
     <string name="mp_b2d4bcee" formatted="false">播放暂不可用</string>
     <string name="mp_b2e23403" formatted="false">当前页面</string>
     <string name="mp_b30a6fdf" formatted="false">添加服务</string>
+    <string name="mp_b3542290" formatted="false">制作组</string>
     <string name="mp_b36a738e" formatted="false">暂时无法载入订阅分享</string>
     <string name="mp_b3a9a877" formatted="false">重命名失败：%1$s</string>
     <string name="mp_b3bd0804" formatted="false">无符合筛选条件的项目</string>
@@ -852,6 +858,7 @@
     <string name="mp_c5ca3950" formatted="false">资源</string>
     <string name="mp_c6215495" formatted="false">解绑恢复自动匹配</string>
     <string name="mp_c65efbc1" formatted="false">逗号或换行分隔</string>
+    <string name="mp_c668c7a2" formatted="false">年份</string>
     <string name="mp_c6750b4c" formatted="false">只在点击“保存”后提交</string>
     <string name="mp_c6947e05" formatted="false">请检查主机、端口、共享名和目录。</string>
     <string name="mp_c69b1af9" formatted="false">正在识别影片信息…</string>
@@ -867,6 +874,7 @@
     <string name="mp_c8a1058f" formatted="false">%1$s · %2$s\n源文件将一并删除，此操作无法撤销。</string>
     <string name="mp_c8bea479" formatted="false">正在检查更新…</string>
     <string name="mp_c9104150" formatted="false">共享名称或目录不存在。</string>
+    <string name="mp_c94faa71" formatted="false">编码</string>
     <string name="mp_c9704212" formatted="false">隐藏密码</string>
     <string name="mp_c9b5fa38" formatted="false">后台刷新</string>
     <string name="mp_c9ca330f" formatted="false">媒体库</string>
@@ -888,6 +896,7 @@
     <string name="mp_cc9bbd8c" formatted="false">显示弹幕</string>
     <string name="mp_ccc3a7ae" formatted="false">正在查找蓝光主文件…</string>
     <string name="mp_cd99b225" formatted="false">语言</string>
+    <string name="mp_cde9b52b" formatted="false">分辨率</string>
     <string name="mp_ce16e223" formatted="false">音乐资源</string>
     <string name="mp_ce20a22a" formatted="false">正在读取通知绑定…</string>
     <string name="mp_ce52b3cf" formatted="false">近期入库</string>
@@ -920,6 +929,7 @@
     <string name="mp_d39a51b8" formatted="false">犯罪</string>
     <string name="mp_d3d59c09" formatted="false">通知中心</string>
     <string name="mp_d3fe9d44" formatted="false">此账号暂不可显示所选内容</string>
+    <string name="mp_d40736bd" formatted="false">季集</string>
     <string name="mp_d42da9e2" formatted="false">服务状态</string>
     <string name="mp_d438f926" formatted="false">选择音轨</string>
     <string name="mp_d470d7bb" formatted="false">登录状态已改变，请重新打开通知设置。</string>
@@ -1057,6 +1067,7 @@
     <string name="mp_ed41aa6c" formatted="false">继续播放</string>
     <string name="mp_ed5e4c3e" formatted="false">搜索“%1$s”</string>
     <string name="mp_ed917b08" formatted="false">默认调用外部播放器</string>
+    <string name="mp_ed9f6d4d" formatted="false">类别</string>
     <string name="mp_edaa51e3" formatted="false">已切换至 %1$s</string>
     <string name="mp_eddba291" formatted="false">删除失败，请稍后重试。</string>
     <string name="mp_ede7ece4" formatted="false">本地运行时加载插件失败</string>
@@ -1152,6 +1163,7 @@
     <string name="mp_fea82dd2" formatted="false">清空表达式</string>
     <string name="mp_ff2340b2" formatted="false">原生通知需要系统授权</string>
     <string name="mp_ff5acbda" formatted="false">操作失败，请重试。</string>
+    <string name="mp_ff7bb20d" formatted="false">当前季集</string>
     <string name="mp_ff8cad73" formatted="false">用户名、密码或验证码不正确。</string>
     <string name="mp_ffbc3e9f" formatted="false">创建管理员</string>
     <string name="mp_ffd10865" formatted="false">夜间模式 / 人声增强</string>
@@ -1220,6 +1232,7 @@
     <string name="mp_nas_c49746d8" formatted="false">局域网 NAS 自签证书的兼容选项</string>
     <string name="mp_nas_d357e523" formatted="false">无法连接「%1$s」，请检查 NAS 电源、局域网和账号密码后重试。</string>
     <string name="mp_nas_d63b91a1" formatted="false">内网 NAS 或私有证书环境可开启</string>
+    <string name="mp_nas_d84204ae" formatted="false">将删除「%1$s」的地址、凭据和本机缓存；NAS 上的文件不会被删除。</string>
     <string name="mp_nas_ip_473607b8" formatted="false">请填写 NAS 地址（内网 IP 或设备名）</string>
     <string name="mp_play_api_972d0fcb" formatted="false">自定义弹弹play 兼容 API 地址</string>
     <string name="mp_play_v2_62532af2" formatted="false">弹弹play v2 签名</string>

@@ -12,6 +12,7 @@
 "%@ 海报" = "%@ poster";
 "%@，已选中" = "%@, selected";
 "%@，页内分类" = "%@, page categories";
+"%@：%@" = "%@: %@";
 "%d 部" = "%d titles";
 "%d 项" = "Items (%d)";
 "%d 项内容" = "%d items";
@@ -169,6 +170,7 @@
 "分类探索" = "Explore Categories";
 "分类浏览" = "Browse by source";
 "分类：%@" = "Category: %@";
+"分辨率" = "Resolution";
 "分钟" = "Minute";
 "切换" = "Switch";
 "切换存储器 %@" = "Switch storage, %@";
@@ -209,6 +211,8 @@
 "刮削" = "Scrape metadata";
 "刮削 (%d)" = "Scrape metadata (%d)";
 "刮削失败" = "Couldn’t scrape metadata";
+"制作组" = "Release group";
+"制作组/字幕组" = "Release / subtitle group";
 "刷新" = "Refresh";
 "刷新下载任务" = "Refresh downloads";
 "刷新中…" = "Refreshing…";
@@ -226,6 +230,7 @@
 "助手" = "Assistant";
 "匹配此字段的全部值" = "Match every value in this field";
 "历史" = "History";
+"原名" = "Original title";
 "原生通知需要系统授权" = "Native notifications require permission";
 "原盘路径不可访问，已直接继续播放" = "Disc path unavailable. Playback resumed.";
 "去授权" = "Allow";
@@ -318,6 +323,7 @@
 "字段" = "Fields";
 "字段表达式" = "Field expression";
 "存储媒体" = "Media from storage";
+"季集" = "Season / episode";
 "完成" = "Done";
 "完成的订阅会显示在这里" = "Completed subscription history will be displayed here";
 "完整表达式" = "Full expression";
@@ -337,6 +343,7 @@
 "密钥名称" = "Passkey name";
 "导入字体" = "Import Font";
 "将「%@」的过滤规则添加到我的订阅列表吗？" = "Add the filters from “%@” to your subscriptions?";
+"将删除「%@」的地址、凭据和本机缓存；NAS 上的文件不会被删除。" = "This removes the address, credentials, and local cache for “%@”. Files on the NAS are kept.";
 "将在 %@ 下创建新目录。" = "A new folder will be created in %@.";
 "将清空本机已缓存的海报图片与页面快照，不会影响服务器数据。" = "Clears cached posters and page snapshots on this device without affecting server data.";
 "将移除此服务的本机登录信息和缓存。" = "This removes saved sign-in information and cached data for this service on this device.";
@@ -421,6 +428,7 @@
 "常用入口" = "Quick access";
 "常用计划" = "Presets";
 "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核" = "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles";
+"年份" = "Year";
 "应用" = "Apps";
 "应用市场有可用更新" = "An update is available in AppGallery";
 "底层代理、并发与高级系统参数请在 Web 管理台配置。" = "Configure proxy, concurrency and advanced system settings in Web UI.";
@@ -448,6 +456,7 @@
 "当前存储不支持 ISO 随机读取" = "This storage location does not support random reads from ISO images";
 "当前存储或后端版本不支持在线流式播放「%@」，请升级后端或检查存储配置" = "Couldn’t stream “%@”. Update the server or check the storage configuration.";
 "当前存储或后端版本暂不支持在线流式播放，请升级 MoviePilot 后端或检查存储配置" = "Streaming is unavailable. Update MoviePilot or check the storage configuration.";
+"当前季集" = "Current episode";
 "当前安装" = "This installation";
 "当前安装使用主屏幕通知。" = "This installation uses Home Screen notifications.";
 "当前安装已解除绑定。" = "This installation is unpaired.";
@@ -578,6 +587,7 @@
 "数据已过期，请打开 App 刷新" = "Data has expired. Open the App to refresh";
 "数据待更新" = "Update pending";
 "数据源" = "Source";
+"数据源/平台" = "Source / platform";
 "整数分钟" = "Whole minutes";
 "整理" = "Transfer";
 "整理 (%d)" = "Transfer (%d)";
@@ -952,6 +962,7 @@
 "管理员" = "Administrator";
 "管理员已创建，请登录。" = "Administrator created. Please sign in.";
 "管理当前账号的登录密钥" = "Manage sign-in keys for this account";
+"类别" = "Category";
 "类型" = "Type";
 "类型过滤" = "Danmaku Types";
 "类型（按扩展名）" = "Type (by extension)";
@@ -983,6 +994,7 @@
 "继续观看？" = "Resume watching?";
 "续期" = "Renew";
 "综艺" = "Variety";
+"编码" = "Codec";
 "编辑" = "Edit";
 "编辑 SMB" = "Edit SMB";
 "编辑发现模块" = "Edit Discover modules";
@@ -1017,6 +1029,7 @@
 "表达式" = "Expression";
 "西部" = "Western";
 "视频" = "Video";
+"视频/音频编码" = "Video / audio codec";
 "视频画面" = "Video";
 "解码模式" = "Decode Mode";
 "解绑恢复自动匹配" = "Unbind & Restore Auto-Match";

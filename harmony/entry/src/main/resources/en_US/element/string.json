@@ -653,6 +653,10 @@
       "value": "Fit"
     },
     {
+      "name": "mp_24a8a57e",
+      "value": "Release / subtitle group"
+    },
+    {
       "name": "mp_24c380e3",
       "value": "Couldn’t load storage locations. Refresh and try again."
     },
@@ -885,6 +889,10 @@
       "value": "Show actions menu"
     },
     {
+      "name": "mp_3079f231",
+      "value": "%s: %s"
+    },
+    {
       "name": "mp_30_app_ios_21c19d2f",
       "value": "Each server uses a read-only profile for the current account. Profiles expire after 30 days and must be renewed in the App. Signing out removes them. iOS controls update frequency."
     },
@@ -1043,6 +1051,10 @@
     {
       "name": "mp_381cf593",
       "value": "Connection timed out. Choose a reachable server address or try again later."
+    },
+    {
+      "name": "mp_3837a0be",
+      "value": "Original title"
     },
     {
       "name": "mp_38ca9538",
@@ -2493,6 +2505,10 @@
       "value": "Not selected"
     },
     {
+      "name": "mp_992e823e",
+      "value": "Video / audio codec"
+    },
+    {
       "name": "mp_999d7122",
       "value": "Quick Tools"
     },
@@ -2773,6 +2789,10 @@
       "value": "Mine"
     },
     {
+      "name": "mp_a8516d82",
+      "value": "Source / platform"
+    },
+    {
       "name": "mp_a858e8aa",
       "value": "Discard unsaved changes?"
     },
@@ -3043,6 +3063,10 @@
     {
       "name": "mp_b30a6fdf",
       "value": "Add server"
+    },
+    {
+      "name": "mp_b3542290",
+      "value": "Release group"
     },
     {
       "name": "mp_b36a738e",
@@ -3405,6 +3429,10 @@
       "value": "Comma or newline separated"
     },
     {
+      "name": "mp_c668c7a2",
+      "value": "Year"
+    },
+    {
       "name": "mp_c6750b4c",
       "value": "Changes apply when you tap Save."
     },
@@ -3463,6 +3491,10 @@
     {
       "name": "mp_c9104150",
       "value": "Share or folder not found."
+    },
+    {
+      "name": "mp_c94faa71",
+      "value": "Codec"
     },
     {
       "name": "mp_c9704212",
@@ -3547,6 +3579,10 @@
     {
       "name": "mp_cd99b225",
       "value": "Language"
+    },
+    {
+      "name": "mp_cde9b52b",
+      "value": "Resolution"
     },
     {
       "name": "mp_ce16e223",
@@ -3675,6 +3711,10 @@
     {
       "name": "mp_d3fe9d44",
       "value": "The selected content is unavailable for this account"
+    },
+    {
+      "name": "mp_d40736bd",
+      "value": "Season / episode"
     },
     {
       "name": "mp_d42da9e2",
@@ -4225,6 +4265,10 @@
       "value": "Open in External Player by Default"
     },
     {
+      "name": "mp_ed9f6d4d",
+      "value": "Category"
+    },
+    {
       "name": "mp_edaa51e3",
       "value": "Switched to %s"
     },
@@ -4605,6 +4649,10 @@
       "value": "The action failed. Try again."
     },
     {
+      "name": "mp_ff7bb20d",
+      "value": "Current episode"
+    },
+    {
       "name": "mp_ff8cad73",
       "value": "Incorrect username, password or verification code."
     },
@@ -4875,6 +4923,10 @@
     {
       "name": "mp_nas_d63b91a1",
       "value": "For a local NAS or private certificates"
+    },
+    {
+      "name": "mp_nas_d84204ae",
+      "value": "This removes the address, credentials, and local cache for “%s”. Files on the NAS are kept."
     },
     {
       "name": "mp_nas_ip_473607b8",

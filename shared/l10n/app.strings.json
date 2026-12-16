@@ -66,6 +66,11 @@
       "zh-Hant": "%@，頁內分類",
       "en": "%@, page categories"
     },
+    "%@：%@": {
+      "zh-Hans": "%@：%@",
+      "zh-Hant": "%@：%@",
+      "en": "%@: %@"
+    },
     "%d 部": {
       "zh-Hans": "%d 部",
       "zh-Hant": "%d 部",
@@ -851,6 +856,11 @@
       "zh-Hant": "分類：%@",
       "en": "Category: %@"
     },
+    "分辨率": {
+      "zh-Hans": "分辨率",
+      "zh-Hant": "解析度",
+      "en": "Resolution"
+    },
     "分钟": {
       "zh-Hans": "分钟",
       "zh-Hant": "分鐘",
@@ -1051,6 +1061,16 @@
       "zh-Hant": "刮削失敗",
       "en": "Couldn’t scrape metadata"
     },
+    "制作组": {
+      "zh-Hans": "制作组",
+      "zh-Hant": "製作組",
+      "en": "Release group"
+    },
+    "制作组/字幕组": {
+      "zh-Hans": "制作组/字幕组",
+      "zh-Hant": "製作組／字幕組",
+      "en": "Release / subtitle group"
+    },
     "刷新": {
       "zh-Hans": "刷新",
       "zh-Hant": "刷新",
@@ -1135,6 +1155,11 @@
       "zh-Hans": "历史",
       "zh-Hant": "歷史",
       "en": "History"
+    },
+    "原名": {
+      "zh-Hans": "原名",
+      "zh-Hant": "原名",
+      "en": "Original title"
     },
     "原生通知需要系统授权": {
       "zh-Hans": "原生通知需要系统授权",
@@ -1596,6 +1621,11 @@
       "zh-Hant": "儲存空間媒體",
       "en": "Media from storage"
     },
+    "季集": {
+      "zh-Hans": "季集",
+      "zh-Hant": "季集",
+      "en": "Season / episode"
+    },
     "完成": {
       "zh-Hans": "完成",
       "zh-Hant": "完成",
@@ -1690,6 +1720,11 @@
       "zh-Hans": "将「%@」的过滤规则添加到我的订阅列表吗？",
       "zh-Hant": "要將「%@」的篩選規則加入我的訂閱嗎？",
       "en": "Add the filters from “%@” to your subscriptions?"
+    },
+    "将删除「%@」的地址、凭据和本机缓存；NAS 上的文件不会被删除。": {
+      "zh-Hans": "将删除「%@」的地址、凭据和本机缓存；NAS 上的文件不会被删除。",
+      "zh-Hant": "將刪除「%@」的位址、憑證和本機快取，NAS 上的檔案會保留。",
+      "en": "This removes the address, credentials, and local cache for “%@”. Files on the NAS are kept."
     },
     "将在 %@ 下创建新目录。": {
       "zh-Hans": "将在 %@ 下创建新目录。",
@@ -2111,6 +2146,11 @@
       "zh-Hant": "一般影片與音樂走系統原生核心省電秒開；MKV、多聲道原盤或特效字幕自動切至全能核心",
       "en": "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles"
     },
+    "年份": {
+      "zh-Hans": "年份",
+      "zh-Hant": "年份",
+      "en": "Year"
+    },
     "应用": {
       "zh-Hans": "应用",
       "zh-Hant": "應用",
@@ -2245,6 +2285,11 @@
       "zh-Hans": "当前存储或后端版本暂不支持在线流式播放，请升级 MoviePilot 后端或检查存储配置",
       "zh-Hant": "目前的儲存空間或後端版本不支援串流播放，請更新 MoviePilot 後端或檢查儲存設定",
       "en": "Streaming is unavailable. Update MoviePilot or check the storage configuration."
+    },
+    "当前季集": {
+      "zh-Hans": "当前季集",
+      "zh-Hant": "目前季集",
+      "en": "Current episode"
     },
     "当前安装": {
       "zh-Hans": "当前安装",
@@ -2895,6 +2940,11 @@
       "zh-Hans": "数据源",
       "zh-Hant": "資料源",
       "en": "Source"
+    },
+    "数据源/平台": {
+      "zh-Hans": "数据源/平台",
+      "zh-Hant": "資料來源／平台",
+      "en": "Source / platform"
     },
     "整数分钟": {
       "zh-Hans": "整数分钟",
@@ -4766,6 +4816,11 @@
       "zh-Hant": "管理目前帳號的登入密鑰",
       "en": "Manage sign-in keys for this account"
     },
+    "类别": {
+      "zh-Hans": "类别",
+      "zh-Hant": "類別",
+      "en": "Category"
+    },
     "类型": {
       "zh-Hans": "类型",
       "zh-Hant": "類型",
@@ -4920,6 +4975,11 @@
       "zh-Hans": "综艺",
       "zh-Hant": "綜藝",
       "en": "Variety"
+    },
+    "编码": {
+      "zh-Hans": "编码",
+      "zh-Hant": "編碼",
+      "en": "Codec"
     },
     "编辑": {
       "zh-Hans": "编辑",
@@ -5090,6 +5150,11 @@
       "zh-Hans": "视频",
       "zh-Hant": "影片",
       "en": "Video"
+    },
+    "视频/音频编码": {
+      "zh-Hans": "视频/音频编码",
+      "zh-Hant": "影片／音訊編碼",
+      "en": "Video / audio codec"
     },
     "视频画面": {
       "zh-Hans": "视频画面",

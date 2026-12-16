@@ -164,6 +164,7 @@
     <string name="mp_245a6285" formatted="false">生成綁定碼</string>
     <string name="mp_2478069f" formatted="false">插件與工作流</string>
     <string name="mp_2484f5fd" formatted="false">自適應</string>
+    <string name="mp_24a8a57e" formatted="false">製作組／字幕組</string>
     <string name="mp_24c380e3" formatted="false">無法載入儲存空間選項，請重新整理</string>
     <string name="mp_24e1b9a7" formatted="false">五段順序：分、時、日、月、週。</string>
     <string name="mp_24ebb954" formatted="false">播放偏好</string>
@@ -222,6 +223,7 @@
     <string name="mp_2ff7d8aa" formatted="false">瀏覽與安裝社群擴充</string>
     <string name="mp_30196140" formatted="false">確認沿用</string>
     <string name="mp_307161a0" formatted="false">顯示操作菜單</string>
+    <string name="mp_3079f231" formatted="false">%1$s：%2$s</string>
     <string name="mp_30_app_ios_21c19d2f" formatted="false">每個服務使用當前帳號的只讀資料。有效期為 30 天，屆時需在 App 內續期；退出帳號會移除資料。更新頻率由 iOS 決定。</string>
     <string name="mp_30a71d31" formatted="false">在鎖屏查看下載、上傳速度及只讀狀態。</string>
     <string name="mp_31666400" formatted="false">地址中不要包含帳號或密碼。連接後再安全登錄。</string>
@@ -262,6 +264,7 @@
     <string name="mp_38108eaa" formatted="false">刷新</string>
     <string name="mp_38175011" formatted="false">%1$s\n十分鐘內有效，僅可使用一次。請只粘貼到你自己的通知網頁。</string>
     <string name="mp_381cf593" formatted="false">連接超時，請選擇當前網路可用的服務地址，或稍後重試。</string>
+    <string name="mp_3837a0be" formatted="false">原名</string>
     <string name="mp_38ca9538" formatted="false">適用於全能增強核心，下次播放生效。</string>
     <string name="mp_390c0747" formatted="false">依名稱排序</string>
     <string name="mp_394d4c33" formatted="false">請輸入驗證器驗證碼。</string>
@@ -624,6 +627,7 @@
     <string name="mp_9803e76e" formatted="false">已重新命名為「%1$s」。</string>
     <string name="mp_98939191" formatted="false">結構化檢視與級別過濾</string>
     <string name="mp_989d92f2" formatted="false">未選取</string>
+    <string name="mp_992e823e" formatted="false">影片／音訊編碼</string>
     <string name="mp_999d7122" formatted="false">快捷工具</string>
     <string name="mp_99f6904f" formatted="false">小時</string>
     <string name="mp_9a051ee2" formatted="false">正在檢測服務連接…</string>
@@ -694,6 +698,7 @@
     <string name="mp_a7f814c0" formatted="false">編輯</string>
     <string name="mp_a827abed" formatted="false">鴻蒙通知綁定記錄已損毀</string>
     <string name="mp_a82c993d" formatted="false">我的</string>
+    <string name="mp_a8516d82" formatted="false">資料來源／平台</string>
     <string name="mp_a858e8aa" formatted="false">放棄未儲存的修改？</string>
     <string name="mp_a8a0e7bb" formatted="false">重新綁定</string>
     <string name="mp_a95436c3" formatted="false">上次播放到 %1$s。</string>
@@ -762,6 +767,7 @@
     <string name="mp_b2d4bcee" formatted="false">播放暫不可用</string>
     <string name="mp_b2e23403" formatted="false">當前頁面</string>
     <string name="mp_b30a6fdf" formatted="false">添加服務</string>
+    <string name="mp_b3542290" formatted="false">製作組</string>
     <string name="mp_b36a738e" formatted="false">暫時無法載入訂閱分享</string>
     <string name="mp_b3a9a877" formatted="false">重新命名失敗：%1$s</string>
     <string name="mp_b3bd0804" formatted="false">沒有符合篩選條件的項目</string>
@@ -852,6 +858,7 @@
     <string name="mp_c5ca3950" formatted="false">資源</string>
     <string name="mp_c6215495" formatted="false">解除綁定恢復自動比對</string>
     <string name="mp_c65efbc1" formatted="false">以逗號或換行分隔</string>
+    <string name="mp_c668c7a2" formatted="false">年份</string>
     <string name="mp_c6750b4c" formatted="false">點選「儲存」後才會送出</string>
     <string name="mp_c6947e05" formatted="false">請檢查主機、連接埠、共享名稱和目錄。</string>
     <string name="mp_c69b1af9" formatted="false">正在辨識影片資訊…</string>
@@ -867,6 +874,7 @@
     <string name="mp_c8a1058f" formatted="false">%1$s · %2$s\n來源檔案也會一併刪除，這項操作無法復原。</string>
     <string name="mp_c8bea479" formatted="false">正在檢查更新…</string>
     <string name="mp_c9104150" formatted="false">共享名稱或目錄不存在。</string>
+    <string name="mp_c94faa71" formatted="false">編碼</string>
     <string name="mp_c9704212" formatted="false">隱藏密碼</string>
     <string name="mp_c9b5fa38" formatted="false">背景重新整理</string>
     <string name="mp_c9ca330f" formatted="false">媒體庫</string>
@@ -888,6 +896,7 @@
     <string name="mp_cc9bbd8c" formatted="false">顯示彈幕</string>
     <string name="mp_ccc3a7ae" formatted="false">正在尋找藍光正片…</string>
     <string name="mp_cd99b225" formatted="false">語言</string>
+    <string name="mp_cde9b52b" formatted="false">解析度</string>
     <string name="mp_ce16e223" formatted="false">音樂資源</string>
     <string name="mp_ce20a22a" formatted="false">正在讀取通知綁定…</string>
     <string name="mp_ce52b3cf" formatted="false">近期入庫</string>
@@ -920,6 +929,7 @@
     <string name="mp_d39a51b8" formatted="false">犯罪</string>
     <string name="mp_d3d59c09" formatted="false">通知中心</string>
     <string name="mp_d3fe9d44" formatted="false">此帳號暫不可顯示所選內容</string>
+    <string name="mp_d40736bd" formatted="false">季集</string>
     <string name="mp_d42da9e2" formatted="false">服務狀態</string>
     <string name="mp_d438f926" formatted="false">選擇音軌</string>
     <string name="mp_d470d7bb" formatted="false">登錄狀態已改變，請重新打開通知設置。</string>
@@ -1057,6 +1067,7 @@
     <string name="mp_ed41aa6c" formatted="false">繼續播放</string>
     <string name="mp_ed5e4c3e" formatted="false">搜索“%1$s”</string>
     <string name="mp_ed917b08" formatted="false">預設呼叫外部播放器</string>
+    <string name="mp_ed9f6d4d" formatted="false">類別</string>
     <string name="mp_edaa51e3" formatted="false">已切換至 %1$s</string>
     <string name="mp_eddba291" formatted="false">刪除失敗，請稍後重試。</string>
     <string name="mp_ede7ece4" formatted="false">本地執行期載入外掛失敗</string>
@@ -1152,6 +1163,7 @@
     <string name="mp_fea82dd2" formatted="false">清空運算式</string>
     <string name="mp_ff2340b2" formatted="false">原生通知需要系統授權</string>
     <string name="mp_ff5acbda" formatted="false">操作失敗，請重試。</string>
+    <string name="mp_ff7bb20d" formatted="false">目前季集</string>
     <string name="mp_ff8cad73" formatted="false">用戶名、密碼或驗證碼不正確。</string>
     <string name="mp_ffbc3e9f" formatted="false">建立管理員</string>
     <string name="mp_ffd10865" formatted="false">夜間模式 / 人聲增強</string>
@@ -1220,6 +1232,7 @@
     <string name="mp_nas_c49746d8" formatted="false">區域網路 NAS 自簽憑證的相容性選項</string>
     <string name="mp_nas_d357e523" formatted="false">無法連線至「%1$s」，請檢查 NAS 電源、區域網路和帳號密碼後重試。</string>
     <string name="mp_nas_d63b91a1" formatted="false">內網 NAS 或使用私人憑證時可開啟</string>
+    <string name="mp_nas_d84204ae" formatted="false">將刪除「%1$s」的位址、憑證和本機快取，NAS 上的檔案會保留。</string>
     <string name="mp_nas_ip_473607b8" formatted="false">請輸入 NAS 位址（區域網路 IP 或裝置名稱）</string>
     <string name="mp_play_api_972d0fcb" formatted="false">自訂彈彈play 相容 API 位址</string>
     <string name="mp_play_v2_62532af2" formatted="false">彈彈play v2 簽章</string>

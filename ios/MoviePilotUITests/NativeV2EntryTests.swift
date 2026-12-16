@@ -2432,7 +2432,7 @@ final class NativeV2EntryTests: XCTestCase {
 
   /// 经设置切换实例语言，验证文件操作译文和服务端原始文件名。
   func testNativeFileManagerUsesInstanceLanguage() async throws {
-    let app = try await signInToNativeBusiness()
+    let app = try await signInToNativeBusiness(mode: "file-recognition")
     defer { app.terminate() }
     openSettingsHub(app: app)
     let languageMenu = app.buttons["native-v2-language"]
@@ -2468,7 +2468,20 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(newFolder.textFields.firstMatch.placeholderValue, "Folder name")
     tap(newFolder.buttons["Cancel"], app: app)
 
-    tap(app.buttons["native-file-actions-samplemkv"], app: app)
+    let actions = app.buttons["native-file-actions-samplemkv"]
+    tap(actions, app: app)
+    tap(app.buttons["Identify"], app: app)
+    let identification = app.navigationBars["Identify media"]
+    XCTAssertTrue(identification.waitForExistence(timeout: 15))
+    XCTAssertTrue(app.staticTexts["Current episode"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["S01E08"].exists)
+    XCTAssertTrue(app.staticTexts["Resolution"].exists)
+    XCTAssertTrue(app.staticTexts["2160p"].exists)
+    let closeIdentification = identification.buttons["Close"]
+    XCTAssertTrue(closeIdentification.waitForExistence(timeout: 8))
+    closeIdentification.tap()
+
+    tap(actions, app: app)
     tap(app.buttons["Rename"], app: app)
     XCTAssertTrue(app.navigationBars["Rename"].waitForExistence(timeout: 8))
     let name = app.textFields["native-files-rename-name"]
@@ -2477,6 +2490,7 @@ final class NativeV2EntryTests: XCTestCase {
     capture("files-english-rename")
 
     let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["GET api/v1/media/recognize_file"], 1)
     XCTAssertNil(counts["a"]?["POST api/v1/storage/rename"])
     XCTAssertEqual(counts["unexpected"], [:])
   }
