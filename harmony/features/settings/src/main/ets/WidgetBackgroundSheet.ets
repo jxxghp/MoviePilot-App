@@ -28,8 +28,16 @@ export struct WidgetBackgroundSheet {
     this.generation++;
   }
 
+  /** 忽略开关同步已提交状态时的回调，避免加载中撤销正在创建的授权。 */
+  private changeToggle(enabled: boolean): void {
+    if (enabled !== (this.status !== 'off')) {
+      this.update(enabled).catch(() => {});
+    }
+  }
+
   /** 切换开关完成后复读持久状态，失败保留实际开关值。 */
   private async update(enabled?: boolean): Promise<void> {
+    if (enabled !== undefined && this.busy) { return; }
     const context = this.getUIContext().getHostContext();
     if (!context) { return; }
     const generation = ++this.generation;
@@ -75,13 +83,13 @@ export struct WidgetBackgroundSheet {
             label: harmonyText(this.locale, this.getUIContext(), '后台刷新'),
             checked: this.status !== 'off',
             enabledToggle: !this.busy,
-            onChange: (enabled: boolean) => { this.update(enabled); }
+            onChange: (enabled: boolean) => { this.changeToggle(enabled); }
           })
           if (this.status === 'expired') {
             HarmonyFormDivider()
             HarmonyFormValueRow({
               label: harmonyText(this.locale, this.getUIContext(), '请在 App 中重新启用'),
-              onTap: () => { if (!this.busy) { this.update(true); } }
+              onTap: () => { this.update(true).catch(() => {}); }
             })
           }
         }.width('100%')

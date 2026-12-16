@@ -6,11 +6,12 @@ import path from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
 import vm from 'node:vm'
-import { compileArkts, cryptoFramework, historyUtil, plain, root } from './agent-conversation-test-runtime.mjs'
+import { compileArkts, compileArktsSource, cryptoFramework, historyUtil, plain, root } from './agent-conversation-test-runtime.mjs'
 
 const backgroundPath = 'harmony/commons/core_rust_bridge/src/main/ets/api/NativeWidgetBackground.ets'
 const sessionPath = 'harmony/commons/core_rust_bridge/src/main/ets/api/NativeWidgetSession.ets'
 const formPath = 'harmony/entry/src/main/ets/widget/MoviePilotFormAbility.ets'
+const sheetPath = 'harmony/features/settings/src/main/ets/WidgetBackgroundSheet.ets'
 const registrationId = '11111111-1111-1111-1111-111111111111'
 const owner = '1'.repeat(32)
 const bearer = 'mpw_' + registrationId + '.' + 'a'.repeat(43)
@@ -126,13 +127,13 @@ function harness(t) {
     './NativeWidgetSession': { NATIVE_WIDGET_SNAPSHOT_TTL_MS: ttl },
   }
   /** 冷启动从磁盘重读授权，不携带主进程模块或主登录。 */
-  function load(file, extra = {}) {
+  function load(file, extra = {}, code = compileArkts(path.join(root, file))) {
     const exports = {}
     class Clock extends Date {
       /** 测试可以推动凭据和采样时间到期。 */
       static now() { return state.now }
     }
-    vm.runInNewContext(compileArkts(path.join(root, file)), { exports, Date: Clock, JSON, Object, Array, Uint8Array,
+    vm.runInNewContext(code, { exports, Date: Clock, JSON, Object, Array, Uint8Array,
       require(name) {
         assert.ok(sdk[name] || extra[name], 'Unexpected system dependency ' + name)
         return sdk[name] ?? extra[name]
@@ -167,7 +168,26 @@ function harness(t) {
     } })
     return form
   }
-  return { api: createBackground(), createBackground, createCard, client, activeFile, state, context, snapshot }
+  const api = createBackground()
+  /** 保留设置面板的生产状态与回调，只略去不能在宿主运行的 ArkUI 渲染。 */
+  function createSheet() {
+    const source = fs.readFileSync(path.join(root, sheetPath), 'utf8')
+    const end = source.indexOf('  /** 右侧开关')
+    assert.ok(end > 0)
+    const logic = source.slice(0, end)
+      .replace('@Component\nexport struct', 'export class')
+      .replace(/@StorageLink\([^)]*\) |@State /g, '') + '}'
+    const { WidgetBackgroundSheet } = load(sheetPath, {
+      '@moviepilot/core_rust_bridge': { NativeWidgetBackground: api, MoviePilotRepository: { shared: () => ({
+        baseUrl: base, accountStorageScope: client.accountStorageScope,
+        settingsSessionGeneration: client.settingsSessionGeneration, get: client.get, postJson: client.postJson,
+      }) } },
+    }, compileArktsSource(logic, sheetPath))
+    const sheet = new WidgetBackgroundSheet()
+    sheet.getUIContext = () => ({ getHostContext: () => context })
+    return sheet
+  }
+  return { api, createBackground, createCard, createSheet, client, activeFile, state, context, snapshot }
 }
 
 /** 将宿主机文件错误映射到 SDK 返回值。 */
@@ -187,6 +207,42 @@ function deferred() {
   const promise = new Promise(complete => { resolve = complete })
   return { promise, resolve }
 }
+
+test('设置开关同步旧状态时不撤销正在登记的授权，完成后可正常停用', async t => {
+  const h = harness(t)
+  const sheet = h.createSheet()
+  const gate = deferred()
+  const requested = deferred()
+  const get = h.client.get
+  h.client.get = async segments => {
+    requested.resolve()
+    await gate.promise
+    return get(segments)
+  }
+  const persisted = deferred()
+  sheet.onChange = persisted.resolve
+  sheet.aboutToAppear()
+  await setImmediate()
+
+  sheet.changeToggle(true)
+  await requested.promise
+  // 系统开关在界面禁用或同步状态时回送旧值和重复值。
+  sheet.changeToggle(false)
+  sheet.changeToggle(true)
+  gate.resolve()
+  await setImmediate()
+  assert.equal(await h.api.status(h.context, base, h.state.account), 'enabled')
+  await persisted.promise
+  assert.equal(sheet.status, 'enabled')
+  assert.equal(h.state.registrations.length, 1)
+  assert.deepEqual(h.state.requests.map(({ method }) => method), ['GET'])
+
+  sheet.changeToggle(false)
+  await setImmediate()
+  assert.equal(sheet.status, 'off')
+  assert.equal(await h.api.status(h.context, base, h.state.account), 'off')
+  assert.deepEqual(h.state.requests.map(({ method }) => method), ['GET', 'DELETE'])
+})
 
 test('前台显式登记后冷表单定时请求新快照，实际采样时刻及隐私开关生效', async t => {
   const h = harness(t)
