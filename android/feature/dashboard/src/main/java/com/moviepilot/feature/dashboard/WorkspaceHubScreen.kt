@@ -61,6 +61,7 @@ import com.moviepilot.designsystem.ExpressiveHeaderActionButton
 import com.moviepilot.designsystem.ExpressiveTintedScaffold
 import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalMoviePilotColors
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.petCardEdge
 import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
@@ -118,6 +119,7 @@ fun WorkspaceHubScreen(
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val canShowResources = canSearch && resourceSearchEnabled
     val canShowDownloads = canManage && resourceSearchEnabled
+    val downloadsTitle = moviePilotText("下载管理")
 
     val featureItems = buildList {
         if (isAdmin) {
@@ -197,7 +199,7 @@ fun WorkspaceHubScreen(
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 CompactHorizontalBentoCard(
-                                    title = "下载管理",
+                                    title = downloadsTitle,
                                     icon = Icons.Rounded.Download,
                                     tint = colors.info,
                                     onClick = onOpenDownloads,
@@ -227,7 +229,7 @@ fun WorkspaceHubScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             CompactHorizontalBentoCard(
-                                title = "下载管理",
+                                title = downloadsTitle,
                                 icon = Icons.Rounded.Download,
                                 tint = colors.info,
                                 onClick = onOpenDownloads,

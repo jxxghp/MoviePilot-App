@@ -106,6 +106,7 @@ import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
 import com.moviepilot.designsystem.NativeNetworkEntityLogo
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.DirectoryConfigDto
 import com.moviepilot.rustbridge.DownloadTaskDto
 import com.moviepilot.rustbridge.MoviePilotRepository
@@ -1409,7 +1410,9 @@ fun DownloadsScreen(
     var settingsTask by remember { mutableStateOf<DownloadTaskDto?>(null) }
     // 同一下载器的 hash 才构成任务身份；忙碌状态同步写入，防止下一次重组前重复点按。
     val pendingTaskActions = remember { mutableStateMapOf<Pair<String, String>, String>() }
+    /** 轮询更新不会改变同一实例中的任务身份。 */
     fun taskKey(task: DownloadTaskDto) = task.downloader to task.hash
+    /** 对当前快照发一次启停请求，读取回执后更新卡片。 */
     fun toggleTask(target: DownloadTaskDto) {
         val key = taskKey(target)
         if (pendingTaskActions.containsKey(key)) return
@@ -1432,6 +1435,7 @@ fun DownloadsScreen(
     var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
 
+    /** 首次加载和用户刷新复用同一下载器筛选。 */
     suspend fun reloadTasks(showSpinner: Boolean = false) {
         if (showSpinner) isLoading = true
         tasks = repository.fetchDownloads(selectedDownloaderFilter)
@@ -1454,13 +1458,13 @@ fun DownloadsScreen(
     }
 
     ExpressiveTintedScaffold(
-        title = if (tasks.isEmpty()) "正在下载" else "正在下载 (${tasks.size})",
-        subtitle = selectedDownloaderFilter?.let { "当前筛选：$it" },
+        title = if (tasks.isEmpty()) moviePilotText("正在下载") else moviePilotText("正在下载 (%d)", tasks.size),
+        subtitle = selectedDownloaderFilter?.let { moviePilotText("当前筛选：%@", it) },
         onBack = onBack,
         actions = {
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.FilterList,
-                contentDescription = "筛选下载器",
+                contentDescription = moviePilotText("筛选下载器"),
                 onClick = { showFilterSheet = true },
             )
         },
@@ -1501,10 +1505,11 @@ fun DownloadsScreen(
                                 ) {
                                     Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(26.dp))
                                 }
-                                Text("当前没有正在下载的任务", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                Text(moviePilotText("当前没有正在下载的任务"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 Text(
-                                    if (selectedDownloaderFilter != null) "下载器「$selectedDownloaderFilter」暂无活动种子，可右上角切换为全部下载器。"
-                                    else "新添加的种子或订阅下载会实时显示在这里（每 3 秒自动刷新）。",
+                                    selectedDownloaderFilter?.let {
+                                        moviePilotText("下载器「%@」暂无活动种子，可右上角切换为全部下载器。", it)
+                                    } ?: moviePilotText("新添加的种子或订阅下载会实时显示在这里（每 3 秒自动刷新）。"),
                                     color = colors.textSecondary,
                                     fontSize = 13.sp,
                                     textAlign = TextAlign.Center,
@@ -1554,10 +1559,10 @@ fun DownloadsScreen(
                     .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text("按下载器筛选", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(moviePilotText("按下载器筛选"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     NativeAdaptivePill(
-                        title = "全部下载器",
+                        title = moviePilotText("全部下载器"),
                         leadingContent = {
                             NativeEntityLogo("downloader", "default", size = 18.dp, cornerRadius = 5.dp)
                         },
@@ -1592,6 +1597,7 @@ fun DownloadsScreen(
         val paused = target.state != "downloading"
         val actionPending = pendingTaskActions.containsKey(taskKey(target))
         val displayTitle = target.name.ifBlank { target.title }
+        val copiedTitleMessage = moviePilotText("已复制任务标题")
         NativeGlassSheet(onDismissRequest = { actionSheetTask = null }) {
             Column(
                 modifier = Modifier
@@ -1620,7 +1626,7 @@ fun DownloadsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
-                            Text(if (paused) "恢复下载任务" else "暂停下载任务", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(moviePilotText(if (paused) "恢复下载任务" else "暂停下载任务"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         }
                         HorizontalDivider(color = colors.divider)
                         Row(
@@ -1635,7 +1641,7 @@ fun DownloadsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(DownloadTaskIcons.Settings, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                            Text("任务设置", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(moviePilotText("任务设置"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         }
                         HorizontalDivider(color = colors.divider)
                         Row(
@@ -1647,14 +1653,14 @@ fun DownloadsScreen(
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                         cm?.setPrimaryClip(ClipData.newPlainText("torrent_title", displayTitle))
                                     }
-                                    scope.launch { snackbar?.showSnackbar("已复制任务标题") }
+                                    scope.launch { snackbar?.showSnackbar(copiedTitleMessage) }
                                 }
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                            Text("复制任务名称", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(moviePilotText("复制任务名称"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         }
                         HorizontalDivider(color = colors.divider)
                         Row(
@@ -1669,7 +1675,7 @@ fun DownloadsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger, modifier = Modifier.size(20.dp))
-                            Text("删除下载任务", color = colors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(moviePilotText("删除下载任务"), color = colors.danger, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1694,10 +1700,13 @@ fun DownloadsScreen(
     confirmDeleteTask?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmDeleteTask = null },
-            title = { Text("确认删除下载任务及文件") },
-            text = { Text("确定要从下载器「${target.downloader}」中删除任务「${target.name.ifBlank { target.title }}」及其源文件吗？此操作不可撤销。") },
+            title = { Text(moviePilotText("确认删除下载任务及文件")) },
+            text = { Text(moviePilotText(
+                "确定要从下载器「%@」中删除任务「%@」及其源文件吗？此操作不可撤销。",
+                target.downloader, target.name.ifBlank { target.title },
+            )) },
             dismissButton = {
-                TextButton(onClick = { confirmDeleteTask = null }) { Text("取消") }
+                TextButton(onClick = { confirmDeleteTask = null }) { Text(moviePilotText("取消")) }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -1717,7 +1726,7 @@ fun DownloadsScreen(
                         snackbar?.showSnackbar(message)
                     }
                 }) {
-                    Text("确认删除", color = colors.danger)
+                    Text(moviePilotText("确认删除"), color = colors.danger)
                 }
             },
         )

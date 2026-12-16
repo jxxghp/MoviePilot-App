@@ -96,7 +96,7 @@ def main():
                              "testNativeDashboardHidesUnsupportedVueWidgets", "testNativeSystemSettingsAndUsersFlows",
                              "testNativeMediaSourceFailurePreservesSelection",
                              "testNativeSubscriptionsPullDownSearchAndFilterBar",
-                             "testNativeDownloadSettingsPartialRetryAndClassification",
+                             "testNativeDownloadSettingsPartialRetryAndClassification", "testNativeDownloadsUsesInstanceLanguage",
                              "testNativeDownloadsSubscriptionsAndCalendarFlows",
                              "testNativeCalendarCompletesWeekPaginationAfterRetry",
                              "testNativeSubscriptionAirTimeAndLongPressMenu",

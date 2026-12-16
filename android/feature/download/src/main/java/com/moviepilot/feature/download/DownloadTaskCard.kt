@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAsyncImage
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.rustbridge.DownloadTaskDto
 
 /** 原生 Compose 复现固定 Web v3 下载卡片：通栏左海报、右侧完整信息与三枚内联操作。 */
@@ -67,7 +68,7 @@ internal fun DownloadTaskCard(
     deletePending: Boolean = false,
 ) {
     val palette = downloadTaskCardPalette(LocalMoviePilotColors.current.isDark)
-    val info = task.cardPresentation()
+    val info = task.cardPresentation(unknownTitle = moviePilotText("未知"))
     val stateColor = if (info.isDownloading) palette.info else palette.warning
     val typeIcon = when (task.media?.type.orEmpty().trim().lowercase(java.util.Locale.ROOT)) {
         "电影", "movie" -> DownloadTaskIcons.Movie
@@ -146,7 +147,7 @@ internal fun DownloadTaskCard(
             poster = {
                 Box(Modifier.background(palette.muted).testTag("download-poster")) {
                     NativeAsyncImage(
-                        model = info.poster, contentDescription = "${info.title} 海报", contentScale = ContentScale.Crop,
+                        model = info.poster, contentDescription = moviePilotText("%@ 海报", info.title), contentScale = ContentScale.Crop,
                         onError = { imageFailed = true }, modifier = Modifier.matchParentSize(),
                     )
                     Box(Modifier.matchParentSize().background(Brush.horizontalGradient(
@@ -197,6 +198,7 @@ private fun DownloadTaskAction(
     }
 }
 
+/** 朗读速率方向并显示下载器返回的原始速率。 */
 @Composable
 private fun DownloadTaskSpeed(
     text: String, down: Boolean, active: Boolean, palette: DownloadTaskCardPalette, modifier: Modifier = Modifier,
@@ -204,7 +206,7 @@ private fun DownloadTaskSpeed(
     Row(modifier.alpha(if (active) 1f else .48f), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.4.dp)) {
         Icon(if (down) DownloadTaskIcons.ArrowDown else DownloadTaskIcons.ArrowUp,
-            if (down) "下载速度" else "上传速度", tint = if (down) palette.infoForeground else palette.successForeground,
+            moviePilotText(if (down) "下载速度" else "上传速度"), tint = if (down) palette.infoForeground else palette.successForeground,
             modifier = Modifier.size(14.dp))
         Text(text, color = if (down) palette.foreground else palette.mutedForeground, fontSize = 12.sp,
             fontWeight = if (down) FontWeight.SemiBold else FontWeight.Medium,
@@ -266,6 +268,7 @@ private fun DownloadTaskCardColumns(
     }
 }
 
+/** 只翻译已识别的媒体类别，保留站点与其它来源文本。 */
 @Composable
 private fun DownloadTaskMeta(info: DownloadTaskPresentation, typeIcon: ImageVector, palette: DownloadTaskCardPalette) {
     Row(
@@ -275,7 +278,11 @@ private fun DownloadTaskMeta(info: DownloadTaskPresentation, typeIcon: ImageVect
         if (info.mediaType.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.2.dp)) {
                 Icon(typeIcon, null, tint = palette.foreground, modifier = Modifier.size(14.dp))
-                Text(info.mediaType, color = palette.foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                Text(
+                    when (info.mediaType) {
+                        "电影", "电视剧", "音乐" -> moviePilotText(info.mediaType)
+                        else -> info.mediaType
+                    }, color = palette.foreground, fontSize = 12.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, style = downloadTaskTextStyle(16.2f))
             }
             Text("·", color = palette.faint, fontSize = 12.sp, style = downloadTaskTextStyle(16.2f))
@@ -290,6 +297,7 @@ private fun DownloadTaskMeta(info: DownloadTaskPresentation, typeIcon: ImageVect
     }
 }
 
+/** 展示当前进度、状态和可用的任务操作及其无障碍名称。 */
 @Composable
 private fun DownloadTaskProgress(
     info: DownloadTaskPresentation, palette: DownloadTaskCardPalette, stateColor: Color, compact: Boolean,
@@ -323,11 +331,11 @@ private fun DownloadTaskProgress(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.2.dp)) {
                         Icon(if (info.isDownloading) DownloadTaskIcons.Download else DownloadTaskIcons.Pause,
                             null, tint = stateColor, modifier = Modifier.size(14.dp))
-                        Text(info.stateText, color = stateColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        Text(moviePilotText(info.stateText), color = stateColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             style = downloadTaskTextStyle(15.6f))
                     }
                     info.remainingTime?.let {
-                        Text(it, color = palette.mutedForeground, fontSize = 12.sp,
+                        Text(moviePilotText("剩余时间 %@", it), color = palette.mutedForeground, fontSize = 12.sp,
                             style = downloadTaskTextStyle(15.6f), modifier = Modifier.fillMaxWidth())
                     }
                 }
@@ -336,14 +344,14 @@ private fun DownloadTaskProgress(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     DownloadTaskAction(
                         icon = if (info.isDownloading) DownloadTaskIcons.Pause else DownloadTaskIcons.Play,
-                        label = if (info.isDownloading) "暂停下载" else "恢复下载",
+                        label = moviePilotText(if (info.isDownloading) "暂停下载" else "恢复下载"),
                         tint = if (info.isDownloading) palette.infoForeground else palette.warningForeground,
                         background = stateColor.copy(alpha = if (palette.dark) .16f else .13f), enabled = !actionPending, busy = togglePending,
                         onClick = onToggle,
                     )
-                    DownloadTaskAction(DownloadTaskIcons.Settings, "任务设置", palette.mutedForeground,
+                    DownloadTaskAction(DownloadTaskIcons.Settings, moviePilotText("任务设置"), palette.mutedForeground,
                         enabled = !actionPending && settingsEnabled, onClick = onSettings)
-                    DownloadTaskAction(DownloadTaskIcons.Delete, "删除下载任务", palette.mutedForeground,
+                    DownloadTaskAction(DownloadTaskIcons.Delete, moviePilotText("删除下载任务"), palette.mutedForeground,
                         enabled = !actionPending, busy = deletePending, onClick = onDelete)
                 }
             },

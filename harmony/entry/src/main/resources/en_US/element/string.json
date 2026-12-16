@@ -5,6 +5,14 @@
       "value": "MoviePilot"
     },
     {
+      "name": "mp_003e8f35",
+      "value": "Couldn’t verify the classification. Check the task and preview again."
+    },
+    {
+      "name": "mp_00888f60",
+      "value": "Couldn’t load downloads"
+    },
+    {
       "name": "mp_00e69bd1",
       "value": "Signed in"
     },
@@ -45,6 +53,10 @@
       "value": "Enter keyword or /pattern/"
     },
     {
+      "name": "mp_02dacf40",
+      "value": "Couldn’t complete the operation. Refresh and try again."
+    },
+    {
       "name": "mp_02e6ffb1",
       "value": "Hardware Preferred"
     },
@@ -53,8 +65,16 @@
       "value": "Embedded · %s"
     },
     {
+      "name": "mp_0437116b",
+      "value": "Delete download task and files?"
+    },
+    {
       "name": "mp_04758171",
       "value": "Business Notifications"
+    },
+    {
+      "name": "mp_04aec625",
+      "value": "Whole minutes"
     },
     {
       "name": "mp_04c2d3ae",
@@ -85,6 +105,10 @@
       "value": "Web"
     },
     {
+      "name": "mp_0705816c",
+      "value": "Delete task"
+    },
+    {
       "name": "mp_07c1bdfb",
       "value": "Refresh Account"
     },
@@ -109,6 +133,10 @@
       "value": "Loading Discover…"
     },
     {
+      "name": "mp_08dce40f",
+      "value": "Enter whole minutes."
+    },
+    {
       "name": "mp_0933cd7f",
       "value": "Open notification page"
     },
@@ -131,6 +159,14 @@
     {
       "name": "mp_09fe2f71",
       "value": "Unable to connect to this instance. Check the address, network and server status."
+    },
+    {
+      "name": "mp_0_3a5b2323",
+      "value": "Enter a non-negative speed limit. Use 0 for unlimited."
+    },
+    {
+      "name": "mp_0_46251d3a",
+      "value": "0 for unlimited"
     },
     {
       "name": "mp_0a12f2eb",
@@ -175,6 +211,18 @@
     {
       "name": "mp_0df05ba1",
       "value": "Unable to resume audio. Resume playback manually."
+    },
+    {
+      "name": "mp_0ec8cb19",
+      "value": "Media category (optional)"
+    },
+    {
+      "name": "mp_0f27fb22",
+      "value": "Filter by download client"
+    },
+    {
+      "name": "mp_0fa15e0a",
+      "value": "Couldn’t load the task’s current settings. Try again."
     },
     {
       "name": "mp_0fecb1ba",
@@ -255,6 +303,10 @@
     {
       "name": "mp_1435bce4",
       "value": "Unable to read the selected font."
+    },
+    {
+      "name": "mp_14b1137c",
+      "value": "Largest first"
     },
     {
       "name": "mp_14fa7995",
@@ -345,6 +397,10 @@
       "value": "First day of each month"
     },
     {
+      "name": "mp_1a04fd43",
+      "value": "Downloads from sites and subscriptions will appear here."
+    },
+    {
       "name": "mp_1a317b13",
       "value": "Sign-in password"
     },
@@ -355,6 +411,10 @@
     {
       "name": "mp_1ad8497c",
       "value": "Test title parsing & rules"
+    },
+    {
+      "name": "mp_1b036ebe",
+      "value": "No active downloads"
     },
     {
       "name": "mp_1ba3846c",
@@ -385,6 +445,10 @@
       "value": "Loading…"
     },
     {
+      "name": "mp_1dee9a73",
+      "value": "Delete download task and files?"
+    },
+    {
       "name": "mp_1e1c4ea8",
       "value": "You can turn hidden modules back on at any time."
     },
@@ -407,6 +471,10 @@
     {
       "name": "mp_1ee4fe04",
       "value": "Local profile"
+    },
+    {
+      "name": "mp_1fc1afc5",
+      "value": "Resume"
     },
     {
       "name": "mp_2054d3a5",
@@ -445,6 +513,14 @@
       "value": "Plugin panel"
     },
     {
+      "name": "mp_23ade9d8",
+      "value": "Task and files deleted"
+    },
+    {
+      "name": "mp_23e6e6d1",
+      "value": "Download task updated."
+    },
+    {
       "name": "mp_2418e8f9",
       "value": "Reality"
     },
@@ -481,6 +557,10 @@
       "value": "Plugin recommendation · %s"
     },
     {
+      "name": "mp_26d6bbe5",
+      "value": "Retry loading settings"
+    },
+    {
       "name": "mp_2734d825",
       "value": "Take Photo or Video"
     },
@@ -495,6 +575,10 @@
     {
       "name": "mp_27e4fe4c",
       "value": "OK"
+    },
+    {
+      "name": "mp_28499d5f",
+      "value": "Highest progress first"
     },
     {
       "name": "mp_284e67d9",
@@ -529,6 +613,10 @@
       "value": "Popularity"
     },
     {
+      "name": "mp_2af06d6a",
+      "value": "Apply source classification"
+    },
+    {
       "name": "mp_2b0dc614",
       "value": "Parent folder"
     },
@@ -549,6 +637,10 @@
       "value": "User avatar"
     },
     {
+      "name": "mp_2b7a5e3d",
+      "value": "Save path"
+    },
+    {
       "name": "mp_2b8d85e4",
       "value": "The service state has changed. Retry to check its current state."
     },
@@ -559,6 +651,10 @@
     {
       "name": "mp_2bac3354",
       "value": "Unable to start audio. Check your device's sound settings."
+    },
+    {
+      "name": "mp_2c788eb0",
+      "value": "Enter a finite number."
     },
     {
       "name": "mp_2ca6432c",
@@ -579,6 +675,10 @@
     {
       "name": "mp_2e728a38",
       "value": "Subtitle Size"
+    },
+    {
+      "name": "mp_2e8274d4",
+      "value": "Automatically rename root folder"
     },
     {
       "name": "mp_2e8a0cf7",
@@ -637,8 +737,20 @@
       "value": "Blu-ray Disc"
     },
     {
+      "name": "mp_327d59b5",
+      "value": "Downloading"
+    },
+    {
+      "name": "mp_32_bae478a7",
+      "value": "Enter whole minutes within the 32-bit integer range."
+    },
+    {
       "name": "mp_32bc332f",
       "value": "LAN Direct"
+    },
+    {
+      "name": "mp_33236a45",
+      "value": "Leave blank to keep current"
     },
     {
       "name": "mp_33246f6a",
@@ -665,6 +777,10 @@
       "value": "%s free"
     },
     {
+      "name": "mp_34f7dc93",
+      "value": "Auto-detect"
+    },
+    {
       "name": "mp_3505ff21",
       "value": "Mystery"
     },
@@ -683,6 +799,10 @@
     {
       "name": "mp_363fa37e",
       "value": "Add widgets"
+    },
+    {
+      "name": "mp_365b0a07",
+      "value": "Filtered by: %s"
     },
     {
       "name": "mp_368edb50",
@@ -737,12 +857,24 @@
       "value": "Applies to enhanced playback and takes effect the next time you play a video."
     },
     {
+      "name": "mp_390c0747",
+      "value": "By name"
+    },
+    {
       "name": "mp_394d4c33",
       "value": "Enter your authenticator verification code."
     },
     {
+      "name": "mp_398aa996",
+      "value": "Couldn’t verify the classification. Preview again."
+    },
+    {
       "name": "mp_39ac7fcd",
       "value": "Added"
+    },
+    {
+      "name": "mp_3_3eb12c9a",
+      "value": "New torrents and subscription downloads will appear here. Refreshes every 3 seconds."
     },
     {
       "name": "mp_3a0fab49",
@@ -753,8 +885,20 @@
       "value": "Authorized"
     },
     {
+      "name": "mp_3a81536e",
+      "value": "Retry applying classification"
+    },
+    {
       "name": "mp_3aa6248d",
       "value": "Check the network, then select the download again on the original page."
+    },
+    {
+      "name": "mp_3bf3689a",
+      "value": "Sort by"
+    },
+    {
+      "name": "mp_3c06abe1",
+      "value": "Delete"
     },
     {
       "name": "mp_3c606c95",
@@ -785,6 +929,10 @@
       "value": "Allowed"
     },
     {
+      "name": "mp_3df462f4",
+      "value": "Speed and seeding"
+    },
+    {
       "name": "mp_3e14ba36",
       "value": "Open AppGallery"
     },
@@ -811,6 +959,10 @@
     {
       "name": "mp_3fc78f9b",
       "value": "Enable system notifications"
+    },
+    {
+      "name": "mp_4095efa1",
+      "value": "Pause task"
     },
     {
       "name": "mp_40fc30c6",
@@ -841,8 +993,16 @@
       "value": "Execution uses the server and plugin time zones."
     },
     {
+      "name": "mp_435c5259",
+      "value": "Category"
+    },
+    {
       "name": "mp_4390fcc0",
       "value": "Visual automation workflows"
+    },
+    {
+      "name": "mp_43d7f8ce",
+      "value": "Download speed"
     },
     {
       "name": "mp_43f6c2de",
@@ -851,6 +1011,10 @@
     {
       "name": "mp_44da0872",
       "value": "Native passkeys are not yet enabled on this server for this platform."
+    },
+    {
+      "name": "mp_45561b8a",
+      "value": "Save location"
     },
     {
       "name": "mp_4562024d",
@@ -867,6 +1031,10 @@
     {
       "name": "mp_465d0b49",
       "value": "Camera or microphone access was not granted"
+    },
+    {
+      "name": "mp_46602a26",
+      "value": "In “%s”, delete the task “%s” and its files? This cannot be undone."
     },
     {
       "name": "mp_46e63764",
@@ -897,6 +1065,10 @@
       "value": "Search & Metadata Sources"
     },
     {
+      "name": "mp_49c9780b",
+      "value": "Couldn’t verify task settings. Refresh and try again."
+    },
+    {
       "name": "mp_4a9676ba",
       "value": "Import Font"
     },
@@ -907,6 +1079,14 @@
     {
       "name": "mp_4ae7f129",
       "value": "Your session has expired. Please sign in again."
+    },
+    {
+      "name": "mp_4b3acb8e",
+      "value": "Applied"
+    },
+    {
+      "name": "mp_4b4b927d",
+      "value": "Task title copied"
     },
     {
       "name": "mp_4b81846f",
@@ -961,12 +1141,20 @@
       "value": "Cancel"
     },
     {
+      "name": "mp_4d27ac92",
+      "value": "All download clients"
+    },
+    {
       "name": "mp_4d5c89f2",
       "value": "Widgets using this profile will stop displaying content."
     },
     {
       "name": "mp_4d87e771",
       "value": "Change interface language"
+    },
+    {
+      "name": "mp_4e9e7c57",
+      "value": "Location and category"
     },
     {
       "name": "mp_4ecb9664",
@@ -1021,6 +1209,10 @@
       "value": "Delete Share?"
     },
     {
+      "name": "mp_51833e3c",
+      "value": "Upload speed"
+    },
+    {
       "name": "mp_51d3cb57",
       "value": "Could not complete the action. Try again."
     },
@@ -1047,6 +1239,10 @@
     {
       "name": "mp_53d248e4",
       "value": "Delete passkey"
+    },
+    {
+      "name": "mp_54a45c1f",
+      "value": "No active torrents in “%s”. To check other clients, choose All download clients."
     },
     {
       "name": "mp_55a8b99f",
@@ -1117,6 +1313,10 @@
       "value": "Resume listening?"
     },
     {
+      "name": "mp_5b18abd0",
+      "value": "Retry classification preview"
+    },
+    {
       "name": "mp_5b6bd8b2",
       "value": "Secure storage is unavailable. Unlock your device and try again."
     },
@@ -1127,6 +1327,14 @@
     {
       "name": "mp_5c8a9476",
       "value": "This installation"
+    },
+    {
+      "name": "mp_5c9ae271",
+      "value": "Limits and seeding"
+    },
+    {
+      "name": "mp_5d9fd0a8",
+      "value": "Download task settings"
     },
     {
       "name": "mp_5e5103e0",
@@ -1157,8 +1365,16 @@
       "value": "Completed subscription history will be displayed here"
     },
     {
+      "name": "mp_60e1e91d",
+      "value": "Seeding time (min)"
+    },
+    {
       "name": "mp_6113c5ff",
       "value": "Resubscribe"
+    },
+    {
+      "name": "mp_611dc14f",
+      "value": "Result by operation"
     },
     {
       "name": "mp_613305fc",
@@ -1189,6 +1405,10 @@
       "value": "Sign in with a passkey"
     },
     {
+      "name": "mp_64525310",
+      "value": "Task resumed"
+    },
+    {
       "name": "mp_64b9a5e8",
       "value": "Search by title"
     },
@@ -1211,6 +1431,10 @@
     {
       "name": "mp_65fe35c4",
       "value": "Connected"
+    },
+    {
+      "name": "mp_664276c7",
+      "value": "One address per line"
     },
     {
       "name": "mp_6644f061",
@@ -1281,12 +1505,20 @@
       "value": "6-digit verification code (OTP)"
     },
     {
+      "name": "mp_6a24738f",
+      "value": "Couldn’t verify the save. Check your input or reload the task."
+    },
+    {
       "name": "mp_6a5829e8",
       "value": "This disc has no playable playlists."
     },
     {
       "name": "mp_6ab2e222",
       "value": "Authentication Mode"
+    },
+    {
+      "name": "mp_6b0f70c0",
+      "value": "Pause command sent."
     },
     {
       "name": "mp_6b576e0f",
@@ -1325,8 +1557,16 @@
       "value": "Any rating"
     },
     {
+      "name": "mp_6e44ab3a",
+      "value": "Delete download task"
+    },
+    {
       "name": "mp_6ed2d0f9",
       "value": "Unbind Account"
+    },
+    {
+      "name": "mp_6f1972e4",
+      "value": "In progress"
     },
     {
       "name": "mp_6f22a707",
@@ -1349,6 +1589,10 @@
       "value": "Push registration requested. Refresh shortly to check pairing status."
     },
     {
+      "name": "mp_71f86583",
+      "value": "Add tags"
+    },
+    {
       "name": "mp_7262b781",
       "value": "The page will open when ready. You can also retry now or change the server address."
     },
@@ -1365,6 +1609,10 @@
       "value": "Edit Discover modules"
     },
     {
+      "name": "mp_7346c035",
+      "value": "Close settings"
+    },
+    {
       "name": "mp_73f8f537",
       "value": "Every hour"
     },
@@ -1375,6 +1623,10 @@
     {
       "name": "mp_743aaf95",
       "value": "Selected"
+    },
+    {
+      "name": "mp_751a4284",
+      "value": "Resume download"
     },
     {
       "name": "mp_75930b7d",
@@ -1393,6 +1645,10 @@
       "value": "Allow"
     },
     {
+      "name": "mp_7630a430",
+      "value": "%s %s: %s"
+    },
+    {
       "name": "mp_76484b3b",
       "value": "News"
     },
@@ -1405,6 +1661,10 @@
       "value": "Plugins"
     },
     {
+      "name": "mp_7784972f",
+      "value": "Reload"
+    },
+    {
       "name": "mp_778fc8f9",
       "value": "All"
     },
@@ -1413,12 +1673,24 @@
       "value": "Fields"
     },
     {
+      "name": "mp_77d30939",
+      "value": "Category: %s"
+    },
+    {
       "name": "mp_785b52eb",
       "value": "Range"
     },
     {
+      "name": "mp_7877a7d4",
+      "value": "Classify by source"
+    },
+    {
       "name": "mp_7957835e",
       "value": "Connect to a saved server"
+    },
+    {
+      "name": "mp_79748ca1",
+      "value": "Resume"
     },
     {
       "name": "mp_79b4a5df",
@@ -1439,6 +1711,10 @@
     {
       "name": "mp_7ac618b8",
       "value": "Recommendations"
+    },
+    {
+      "name": "mp_7b189487",
+      "value": "Pause download task"
     },
     {
       "name": "mp_7b36766b",
@@ -1467,6 +1743,10 @@
     {
       "name": "mp_7d34369f",
       "value": "Media Server Progress Sync & Account Binding"
+    },
+    {
+      "name": "mp_7db3bc0d",
+      "value": "Enter a valid number."
     },
     {
       "name": "mp_7debf9cb",
@@ -1515,6 +1795,10 @@
     {
       "name": "mp_83689796",
       "value": "Select at least one value within the range."
+    },
+    {
+      "name": "mp_837ce675",
+      "value": "Downloading"
     },
     {
       "name": "mp_838c3aed",
@@ -1585,6 +1869,10 @@
       "value": "Western"
     },
     {
+      "name": "mp_88f1fef7",
+      "value": "Seeding time limit"
+    },
+    {
       "name": "mp_89121f40",
       "value": "Remove saved server"
     },
@@ -1617,6 +1905,14 @@
       "value": "First-time Setup"
     },
     {
+      "name": "mp_8b867a6b",
+      "value": "This download client doesn’t support advanced settings."
+    },
+    {
+      "name": "mp_8b86ab2c",
+      "value": "Couldn’t complete the operation. Check your connection and try again."
+    },
+    {
       "name": "mp_8bfbb87b",
       "value": "Current page while going back"
     },
@@ -1637,8 +1933,16 @@
       "value": "Saved servers"
     },
     {
+      "name": "mp_8f468b9f",
+      "value": "Copy task name"
+    },
+    {
       "name": "mp_8feb9308",
       "value": "Sci-Fi & Fantasy"
+    },
+    {
+      "name": "mp_8ff09352",
+      "value": "Media category"
     },
     {
       "name": "mp_8ff8cd71",
@@ -1705,8 +2009,16 @@
       "value": "Interval"
     },
     {
+      "name": "mp_945d4823",
+      "value": "No changes to save"
+    },
+    {
       "name": "mp_94d1041d",
       "value": "Select sites"
+    },
+    {
+      "name": "mp_952e3d7c",
+      "value": "Download client path"
     },
     {
       "name": "mp_96e646e3",
@@ -1741,6 +2053,10 @@
       "value": "More"
     },
     {
+      "name": "mp_9b58b045",
+      "value": "Ratio limit"
+    },
+    {
       "name": "mp_9b5d7644",
       "value": "Your media world, always connected."
     },
@@ -1769,6 +2085,14 @@
       "value": "Site setup & traffic stats"
     },
     {
+      "name": "mp_9cdaff92",
+      "value": "Separate with commas or new lines. Existing tags are kept."
+    },
+    {
+      "name": "mp_9d6444b2",
+      "value": "Couldn’t verify: %s. Check the task and try again."
+    },
+    {
       "name": "mp_9d745525",
       "value": "Unable to restore the page. Check the connection and reopen. Unconfirmed actions will not be retried automatically."
     },
@@ -1785,12 +2109,24 @@
       "value": "Recognize & Rules"
     },
     {
+      "name": "mp_9ea1ca66",
+      "value": "Resume download task"
+    },
+    {
       "name": "mp_9f206633",
       "value": "Update to a compatible frontend, then view this message in the notification center."
     },
     {
       "name": "mp_9ff1f078",
       "value": "Stay signed in"
+    },
+    {
+      "name": "mp_9ff40ff7",
+      "value": "Queued"
+    },
+    {
+      "name": "mp_a01d8209",
+      "value": "Task paused"
     },
     {
       "name": "mp_a05cd5bf",
@@ -1813,6 +2149,10 @@
       "value": "Username"
     },
     {
+      "name": "mp_a210a9b6",
+      "value": "Couldn’t save %s. Try again."
+    },
+    {
       "name": "mp_a26790d4",
       "value": "Inspect & run background jobs"
     },
@@ -1823,6 +2163,10 @@
     {
       "name": "mp_a336277e",
       "value": "Bind Media Server Account"
+    },
+    {
+      "name": "mp_a352332e",
+      "value": "Pause download"
     },
     {
       "name": "mp_a368e87b",
@@ -1845,6 +2189,10 @@
       "value": "Watched"
     },
     {
+      "name": "mp_a43f23c3",
+      "value": "Default order"
+    },
+    {
       "name": "mp_a4474dd6",
       "value": "Account & Service"
     },
@@ -1857,8 +2205,16 @@
       "value": "Search community shares"
     },
     {
+      "name": "mp_a4d7e920",
+      "value": "Preview source classification"
+    },
+    {
       "name": "mp_a4eceb6a",
       "value": "Enter a host, a valid port and a share name."
+    },
+    {
+      "name": "mp_a5462cf0",
+      "value": "Couldn’t delete the task. Try again later."
     },
     {
       "name": "mp_a54d1159",
@@ -1867,6 +2223,10 @@
     {
       "name": "mp_a5d9fdec",
       "value": "Welcome back"
+    },
+    {
+      "name": "mp_a5f8c930",
+      "value": "%s remaining"
     },
     {
       "name": "mp_a61b00ed",
@@ -1889,12 +2249,20 @@
       "value": "Show, hide, and reorder built-in and plugin modules"
     },
     {
+      "name": "mp_a7150bcd",
+      "value": "Delete “%s” and its downloaded files? This cannot be undone."
+    },
+    {
       "name": "mp_a721506c",
       "value": "Token Expired"
     },
     {
       "name": "mp_a7786512",
       "value": "Specific values"
+    },
+    {
+      "name": "mp_a7db207f",
+      "value": "TV show"
     },
     {
       "name": "mp_a7f814c0",
@@ -1971,6 +2339,18 @@
     {
       "name": "mp_adf03240",
       "value": "Not enabled"
+    },
+    {
+      "name": "mp_ae0a7afe",
+      "value": "Tags"
+    },
+    {
+      "name": "mp_ae1109f3",
+      "value": "Apply"
+    },
+    {
+      "name": "mp_ae3d026a",
+      "value": "%s poster"
     },
     {
       "name": "mp_ae740598",
@@ -2117,6 +2497,10 @@
       "value": "AVPlayer Native"
     },
     {
+      "name": "mp_b10aa223",
+      "value": "Apply source classification?"
+    },
+    {
       "name": "mp_b14f0fab",
       "value": "Go back"
     },
@@ -2169,6 +2553,10 @@
       "value": "Credentials are sent only to this server. Saved credentials stay on this device. Verification codes are never saved."
     },
     {
+      "name": "mp_b56af86f",
+      "value": "Used in the source classification preview. Confirm the preview to move the folder."
+    },
+    {
       "name": "mp_b5862923",
       "value": "Quick subscribe"
     },
@@ -2197,6 +2585,10 @@
       "value": "Day"
     },
     {
+      "name": "mp_b7121816",
+      "value": "Root folder: %s"
+    },
+    {
       "name": "mp_b74b22e5",
       "value": "Presets"
     },
@@ -2207,6 +2599,14 @@
     {
       "name": "mp_b7575d6f",
       "value": "System notifications"
+    },
+    {
+      "name": "mp_b7cf9908",
+      "value": "Preview the destination based on download history and folder rules before moving anything."
+    },
+    {
+      "name": "mp_b7d4128d",
+      "value": "Task status"
     },
     {
       "name": "mp_b819becc",
@@ -2237,12 +2637,20 @@
       "value": "Use subscription"
     },
     {
+      "name": "mp_b9ebbc86",
+      "value": "Loading task settings…"
+    },
+    {
       "name": "mp_b9efdd4c",
       "value": "No notification devices are paired with this account."
     },
     {
       "name": "mp_ba3e98d2",
       "value": "Unable to load. Unlock your device, check the connection and retry."
+    },
+    {
+      "name": "mp_ba723f5f",
+      "value": "Movie"
     },
     {
       "name": "mp_bac95e1e",
@@ -2261,8 +2669,16 @@
       "value": "Unable to load local lyrics."
     },
     {
+      "name": "mp_bb642034",
+      "value": "Current: %s"
+    },
+    {
       "name": "mp_bbc7d362",
       "value": "Connect to server"
+    },
+    {
+      "name": "mp_bbe0eff7",
+      "value": "Preview source classification"
     },
     {
       "name": "mp_bc2b8f51",
@@ -2297,6 +2713,14 @@
       "value": "Used %s times"
     },
     {
+      "name": "mp_bd8ba02a",
+      "value": "Download task deleted."
+    },
+    {
+      "name": "mp_bd973a61",
+      "value": "Filter and sort"
+    },
+    {
       "name": "mp_bde0b46a",
       "value": "Passwords are stored securely on this device only. Verification codes are never saved."
     },
@@ -2329,6 +2753,10 @@
       "value": "To Traditional"
     },
     {
+      "name": "mp_c0f1bd7a",
+      "value": "New torrents and subscription downloads will appear here."
+    },
+    {
       "name": "mp_c15ac3ec",
       "value": "Select subtitles"
     },
@@ -2341,6 +2769,10 @@
       "value": "Calendar"
     },
     {
+      "name": "mp_c2868a12",
+      "value": "Filter download clients"
+    },
+    {
       "name": "mp_c2e7e96e",
       "value": "Edit schedule"
     },
@@ -2351,6 +2783,10 @@
     {
       "name": "mp_c303690c",
       "value": "Remove server %s"
+    },
+    {
+      "name": "mp_c4575785",
+      "value": "Retry failed changes"
     },
     {
       "name": "mp_c46b84fe",
@@ -2385,8 +2821,20 @@
       "value": "Unbind & Restore Auto-Match"
     },
     {
+      "name": "mp_c65efbc1",
+      "value": "Comma or newline separated"
+    },
+    {
+      "name": "mp_c6750b4c",
+      "value": "Changes apply when you tap Save."
+    },
+    {
       "name": "mp_c6947e05",
       "value": "Check the host, port, share name and folder."
+    },
+    {
+      "name": "mp_c6c4880a",
+      "value": "Resume task"
     },
     {
       "name": "mp_c753c38b",
@@ -2411,6 +2859,14 @@
     {
       "name": "mp_c839a8ff",
       "value": "Password"
+    },
+    {
+      "name": "mp_c871a5c6",
+      "value": "Couldn’t update the task. Try again later."
+    },
+    {
+      "name": "mp_c8a1058f",
+      "value": "%s · %s\nDownloaded files will also be deleted. This cannot be undone."
     },
     {
       "name": "mp_c8bea479",
@@ -2439,6 +2895,10 @@
     {
       "name": "mp_ca00c78d",
       "value": "Changing language reloads the current page and shares the setting with the web interface."
+    },
+    {
+      "name": "mp_ca7a714a",
+      "value": "Download client category"
     },
     {
       "name": "mp_cb042c78",
@@ -2629,6 +3089,10 @@
       "value": "Full expression"
     },
     {
+      "name": "mp_d552fc46",
+      "value": "Couldn’t verify the save. Check the task and try again."
+    },
+    {
       "name": "mp_d59f45e8",
       "value": "Module health & status"
     },
@@ -2673,6 +3137,10 @@
       "value": "Passwords are encrypted on this device. Verification codes are never saved."
     },
     {
+      "name": "mp_d9c32a4c",
+      "value": "Unknown"
+    },
+    {
       "name": "mp_d9d98278",
       "value": "Action"
     },
@@ -2693,8 +3161,16 @@
       "value": "Item %d"
     },
     {
+      "name": "mp_d_47257e7b",
+      "value": "Downloads (%d)"
+    },
+    {
       "name": "mp_d_6d6fc3d0",
       "value": "%d items"
+    },
+    {
+      "name": "mp_d_b4562694",
+      "value": "Downloading (%d)"
     },
     {
       "name": "mp_d_b9a40087",
@@ -2717,8 +3193,20 @@
       "value": "Start over"
     },
     {
+      "name": "mp_db66c715",
+      "value": "The speed limit can’t be negative."
+    },
+    {
       "name": "mp_db8dd246",
       "value": "Preview data"
+    },
+    {
+      "name": "mp_db9ec328",
+      "value": "Download limit"
+    },
+    {
+      "name": "mp_dc366956",
+      "value": "Failed"
     },
     {
       "name": "mp_dcc20da0",
@@ -2733,6 +3221,22 @@
       "value": "Actions menu"
     },
     {
+      "name": "mp_dde633c1",
+      "value": "Refresh downloads"
+    },
+    {
+      "name": "mp_ddf77dbb",
+      "value": "The session or server changed. Close and reopen settings to continue."
+    },
+    {
+      "name": "mp_de0ce7ec",
+      "value": "Settings for this download client are read-only. Update the app or server and try again."
+    },
+    {
+      "name": "mp_de82a284",
+      "value": "Additions"
+    },
+    {
       "name": "mp_df16deba",
       "value": "Transfer History"
     },
@@ -2743,6 +3247,10 @@
     {
       "name": "mp_e0508b9a",
       "value": "The installed version is up to date"
+    },
+    {
+      "name": "mp_e050dc31",
+      "value": "Save location confirmed"
     },
     {
       "name": "mp_e07d0a41",
@@ -2757,12 +3265,20 @@
       "value": "Resources & Media"
     },
     {
+      "name": "mp_e12f5f8e",
+      "value": "All tasks"
+    },
+    {
       "name": "mp_e16e03cb",
       "value": "Passkey name"
     },
     {
       "name": "mp_e188ebca",
       "value": "Starting value"
+    },
+    {
+      "name": "mp_e18e1a16",
+      "value": "Seeding time"
     },
     {
       "name": "mp_e27c25f0",
@@ -2787,6 +3303,10 @@
     {
       "name": "mp_e3a58614",
       "value": "Blocked Keywords"
+    },
+    {
+      "name": "mp_e3d18d12",
+      "value": "Couldn’t load downloads. Tap to retry."
     },
     {
       "name": "mp_e41d3674",
@@ -2861,6 +3381,14 @@
       "value": "Roles"
     },
     {
+      "name": "mp_e9aa7aca",
+      "value": "Delete task and files"
+    },
+    {
+      "name": "mp_e9d45d52",
+      "value": "Task settings saved"
+    },
+    {
       "name": "mp_ea09a58c",
       "value": "Remove local profile"
     },
@@ -2895,6 +3423,10 @@
     {
       "name": "mp_ec37c5dd",
       "value": "Could not load Discover"
+    },
+    {
+      "name": "mp_ec7d9afe",
+      "value": "Couldn’t load task settings. Check download client support, refresh, and try again."
     },
     {
       "name": "mp_ec86bf74",
@@ -2981,6 +3513,10 @@
       "value": "This instance requires a client certificate. Sign in with a browser."
     },
     {
+      "name": "mp_f082afa3",
+      "value": "No folder changes needed."
+    },
+    {
       "name": "mp_f12849f1",
       "value": "Switch Server"
     },
@@ -3005,12 +3541,24 @@
       "value": "Share Name"
     },
     {
+      "name": "mp_f27bd72c",
+      "value": "Optional. Special values are handled by the download client."
+    },
+    {
       "name": "mp_f28c38e5",
       "value": "Unable to connect. Check the address, port and server status, then retry."
     },
     {
       "name": "mp_f3940ada",
       "value": "Switch server"
+    },
+    {
+      "name": "mp_f3ba9caa",
+      "value": "Back"
+    },
+    {
+      "name": "mp_f3dc35a4",
+      "value": "No active downloads"
     },
     {
       "name": "mp_f3ea6d34",
@@ -3045,6 +3593,10 @@
       "value": "%s, selected"
     },
     {
+      "name": "mp_f6d211c8",
+      "value": "Resume command sent."
+    },
+    {
       "name": "mp_f74efb4f",
       "value": "Widgets"
     },
@@ -3061,12 +3613,20 @@
       "value": "Some sign-in information could not be saved securely. You may need to enter it again next time."
     },
     {
+      "name": "mp_f85641b1",
+      "value": "Save or revert the edited path first."
+    },
+    {
       "name": "mp_f85e0eca",
       "value": "Reuse count"
     },
     {
       "name": "mp_f87d24fe",
       "value": "No content to show yet"
+    },
+    {
+      "name": "mp_f898a624",
+      "value": "Task settings"
     },
     {
       "name": "mp_f8d2d907",
@@ -3089,6 +3649,10 @@
       "value": "Top Fixed"
     },
     {
+      "name": "mp_f9e28a4f",
+      "value": "Destination: %s"
+    },
+    {
       "name": "mp_f9e6afb1",
       "value": "Notification server"
     },
@@ -3099,6 +3663,10 @@
     {
       "name": "mp_fabc141f",
       "value": "Search community shares…"
+    },
+    {
+      "name": "mp_face982a",
+      "value": "Unknown"
     },
     {
       "name": "mp_fadf24db",
@@ -3117,6 +3685,10 @@
       "value": "Main navigation"
     },
     {
+      "name": "mp_fbc9e2d0",
+      "value": "Unknown task"
+    },
+    {
       "name": "mp_fc2d686b",
       "value": "Installed Plugins & Store"
     },
@@ -3131,6 +3703,10 @@
     {
       "name": "mp_fcabadb2",
       "value": "Loading…"
+    },
+    {
+      "name": "mp_fcbae46b",
+      "value": "Paused"
     },
     {
       "name": "mp_fd099e4d",
@@ -3175,6 +3751,10 @@
     {
       "name": "mp_fdc1bfa5",
       "value": "Playback Mode"
+    },
+    {
+      "name": "mp_fe18c805",
+      "value": "Upload limit"
     },
     {
       "name": "mp_fe20133d",
@@ -3237,6 +3817,14 @@
       "value": "Enter the full server address, including http:// or https://."
     },
     {
+      "name": "mp_http_https_udp_8c8fbc63",
+      "value": "One HTTP, HTTPS, or UDP address per line. Existing trackers are kept."
+    },
+    {
+      "name": "mp_http_https_udp_ef769d5b",
+      "value": "Enter one HTTP, HTTPS, or UDP address per line."
+    },
+    {
       "name": "mp_https_20eb3ae5",
       "value": "Allow self-signed HTTPS certificates"
     },
@@ -3279,6 +3867,18 @@
     {
       "name": "mp_iso_015079fb",
       "value": "Choose ISO Image"
+    },
+    {
+      "name": "mp_kb_s_0_33fbe8cb",
+      "value": "KB/s (0 for unlimited)"
+    },
+    {
+      "name": "mp_kb_s_6c4fb937",
+      "value": "Download limit (KB/s)"
+    },
+    {
+      "name": "mp_kb_s_ef08fd4c",
+      "value": "Upload limit (KB/s)"
     },
     {
       "name": "mp_lrc_d90270cd",
@@ -3409,6 +4009,14 @@
       "value": "Enable after signing with Push Notifications capability and configuring the Server."
     },
     {
+      "name": "mp_qbittorrent_079099ae",
+      "value": "qBittorrent category"
+    },
+    {
+      "name": "mp_qbittorrent_84ec263f",
+      "value": "qBittorrent only"
+    },
+    {
       "name": "mp_safari_app_24c9c662",
       "value": "Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App."
     },
@@ -3447,6 +4055,18 @@
     {
       "name": "mp_top250_494fdc91",
       "value": "Douban Top 250"
+    },
+    {
+      "name": "mp_tracker_36001283",
+      "value": "Tags and trackers"
+    },
+    {
+      "name": "mp_tracker_a129f428",
+      "value": "Add trackers"
+    },
+    {
+      "name": "mp_tracker_http_https_udp_882663fc",
+      "value": "Enter one valid HTTP, HTTPS, or UDP tracker address per line."
     },
     {
       "name": "mp_url_d8340907",

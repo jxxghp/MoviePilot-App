@@ -1661,6 +1661,52 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 通过正常界面切换实例语言，核对下载列表、设置弹窗和长按删除确认的文案。
+  func testNativeDownloadsUsesInstanceLanguage() async throws {
+    let app = try await signInToNativeBusiness(mode: "task-settings")
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let languageMenu = app.buttons["native-v2-language"]
+    reveal(languageMenu, app: app)
+    tap(languageMenu, app: app)
+    tap(app.buttons["English"], app: app)
+
+    let more = tabButton("More", app: app)
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    tap(more, app: app)
+    if !app.scrollViews["native-more-scroll"].waitForExistence(timeout: 2.5) {
+      tap(more, app: app)
+    }
+    let entry = app.buttons["native-workspace-downloads"]
+    reveal(entry, app: app)
+    tap(entry, app: app)
+    XCTAssertTrue(app.navigationBars["Downloading"].waitForExistence(timeout: 10))
+    XCTAssertEqual(app.buttons["native-downloads-filter-menu"].label, "Filter and sort")
+
+    let hash = String(repeating: "a", count: 40)
+    let settings = app.buttons["native-download-settings-" + hash]
+    tap(settings, app: app)
+    XCTAssertTrue(app.navigationBars["Task settings"].waitForExistence(timeout: 8))
+    let upload = app.textFields["native-task-upload_limit"]
+    XCTAssertTrue(upload.waitForExistence(timeout: 8))
+    XCTAssertEqual(upload.label, "Upload limit")
+    XCTAssertEqual(app.buttons["native-task-save"].label, "Save")
+    capture("downloads-english-editor")
+    tap(app.buttons["native-task-close"], app: app)
+
+    let card = app.descendants(matching: .any)["native-download-card-" + hash].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    card.press(forDuration: 0.8)
+    tap(app.buttons["Delete task"], app: app)
+    let dialog = app.alerts["Delete download task"]
+    XCTAssertTrue(dialog.waitForExistence(timeout: 8))
+    XCTAssertTrue(dialog.buttons["Delete task and files"].exists)
+    XCTAssertTrue(dialog.buttons["Cancel"].exists)
+    dialog.buttons["Cancel"].tap()
+    let counts = try await stats()
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// P5.1 / P4.1 / P4.4：验证原生下载启停/确认删除、订阅筛选/暂停/确认删除与追剧日历切周，零 WebView。
   func testNativeDownloadsSubscriptionsAndCalendarFlows() async throws {
     let app = try await signInToNativeBusiness()

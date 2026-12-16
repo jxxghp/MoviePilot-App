@@ -11,10 +11,30 @@
       "zh-Hant": "%@\n將清除此服務保存的帳號密碼、登錄狀態和網頁資料。",
       "en": "%@\nSaved credentials, sign-in status and web data for this server will be removed."
     },
+    "%@ %@：%@": {
+      "zh-Hans": "%@ %@：%@",
+      "zh-Hant": "%@ %@：%@",
+      "en": "%@ %@: %@"
+    },
+    "%@ · %@\n源文件将一并删除，此操作无法撤销。": {
+      "zh-Hans": "%@ · %@\n源文件将一并删除，此操作无法撤销。",
+      "zh-Hant": "%@ · %@\n來源檔案也會一併刪除，這項操作無法復原。",
+      "en": "%@ · %@\nDownloaded files will also be deleted. This cannot be undone."
+    },
     "%@ 倍": {
       "zh-Hans": "%@ 倍",
       "zh-Hant": "%@ 倍",
       "en": "%@ times"
+    },
+    "%@ 未保存，请重试": {
+      "zh-Hans": "%@ 未保存，请重试",
+      "zh-Hant": "%@ 未儲存，請重試。",
+      "en": "Couldn’t save %@. Try again."
+    },
+    "%@ 海报": {
+      "zh-Hans": "%@ 海报",
+      "zh-Hant": "%@ 海報",
+      "en": "%@ poster"
     },
     "%@，已选中": {
       "zh-Hans": "%@，已选中",
@@ -35,6 +55,11 @@
       "zh-Hans": "%d 项内容",
       "zh-Hant": "%d 項內容",
       "en": "%d items"
+    },
+    "0 不限速": {
+      "zh-Hans": "0 不限速",
+      "zh-Hant": "0 表示不限速",
+      "en": "0 for unlimited"
     },
     "6 位动态验证码 (OTP)": {
       "zh-Hans": "6 位动态验证码 (OTP)",
@@ -96,6 +121,11 @@
       "zh-Hant": "IJK 增強",
       "en": "IJK Enhanced"
     },
+    "KB/s（0 表示不限速）": {
+      "zh-Hans": "KB/s（0 表示不限速）",
+      "zh-Hant": "KB/s（0 表示不限速）",
+      "en": "KB/s (0 for unlimited)"
+    },
     "MPV 全能": {
       "zh-Hans": "MPV 全能",
       "zh-Hant": "MPV 全能",
@@ -156,6 +186,11 @@
       "zh-Hant": "TheMovieDB 電影",
       "en": "TheMovieDB movies"
     },
+    "Tracker 必须是有效的 HTTP、HTTPS 或 UDP 地址，每行一个": {
+      "zh-Hans": "Tracker 必须是有效的 HTTP、HTTPS 或 UDP 地址，每行一个",
+      "zh-Hant": "Tracker 必須為有效的 HTTP、HTTPS 或 UDP 位址，每行一個。",
+      "en": "Enter one valid HTTP, HTTPS, or UDP tracker address per line."
+    },
     "VLCKit 兼容": {
       "zh-Hans": "VLCKit 兼容",
       "zh-Hant": "VLCKit 相容",
@@ -171,10 +206,30 @@
       "zh-Hant": "Vue 外掛執行容器",
       "en": "Vue Plugin Runtime"
     },
+    "qBittorrent 分类": {
+      "zh-Hans": "qBittorrent 分类",
+      "zh-Hant": "qBittorrent 分類",
+      "en": "qBittorrent category"
+    },
     "上一页预览": {
       "zh-Hans": "上一页预览",
       "zh-Hant": "上一頁預覽",
       "en": "Previous page preview"
+    },
+    "上传速度": {
+      "zh-Hans": "上传速度",
+      "zh-Hant": "上傳速度",
+      "en": "Upload speed"
+    },
+    "上传限速": {
+      "zh-Hans": "上传限速",
+      "zh-Hant": "上傳速限",
+      "en": "Upload limit"
+    },
+    "上传限速 (KB/s)": {
+      "zh-Hans": "上传限速 (KB/s)",
+      "zh-Hant": "上傳速限 (KB/s)",
+      "en": "Upload limit (KB/s)"
     },
     "上次播放到 %@。": {
       "zh-Hans": "上次播放到 %@。",
@@ -206,15 +261,40 @@
       "zh-Hant": "下載",
       "en": "Downloads"
     },
+    "下载中": {
+      "zh-Hans": "下载中",
+      "zh-Hant": "下載中",
+      "en": "Downloading"
+    },
     "下载任务": {
       "zh-Hans": "下载任务",
       "zh-Hant": "下載任務",
       "en": "Downloads"
     },
+    "下载任务设置": {
+      "zh-Hans": "下载任务设置",
+      "zh-Hant": "下載工作設定",
+      "en": "Download task settings"
+    },
     "下载器": {
       "zh-Hans": "下载器",
       "zh-Hant": "下載器",
       "en": "Downloaders"
+    },
+    "下载器「%@」暂无活动种子，可右上角切换为全部下载器。": {
+      "zh-Hans": "下载器「%@」暂无活动种子，可右上角切换为全部下载器。",
+      "zh-Hant": "下載器「%@」目前沒有作用中的種子，可從右上角切換至全部下載器。",
+      "en": "No active torrents in “%@”. To check other clients, choose All download clients."
+    },
+    "下载器分类": {
+      "zh-Hans": "下载器分类",
+      "zh-Hant": "下載器分類",
+      "en": "Download client category"
+    },
+    "下载器路径": {
+      "zh-Hans": "下载器路径",
+      "zh-Hant": "下載器路徑",
+      "en": "Download client path"
     },
     "下载未完成": {
       "zh-Hans": "下载未完成",
@@ -231,10 +311,30 @@
       "zh-Hant": "下載管理",
       "en": "Downloads"
     },
+    "下载管理 (%d)": {
+      "zh-Hans": "下载管理 (%d)",
+      "zh-Hant": "下載管理 (%d)",
+      "en": "Downloads (%d)"
+    },
+    "下载速度": {
+      "zh-Hans": "下载速度",
+      "zh-Hant": "下載速度",
+      "en": "Download speed"
+    },
     "下载速度 %@，上传速度 %@": {
       "zh-Hans": "下载速度 %@，上传速度 %@",
       "zh-Hant": "下載速度 %@，上傳速度 %@",
       "en": "Download %@, upload %@"
+    },
+    "下载限速": {
+      "zh-Hans": "下载限速",
+      "zh-Hant": "下載速限",
+      "en": "Download limit"
+    },
+    "下载限速 (KB/s)": {
+      "zh-Hans": "下载限速 (KB/s)",
+      "zh-Hant": "下載速限 (KB/s)",
+      "en": "Download limit (KB/s)"
     },
     "不转换": {
       "zh-Hans": "不转换",
@@ -301,6 +401,11 @@
       "zh-Hant": "人物",
       "en": "People"
     },
+    "仅 qBittorrent 支持": {
+      "zh-Hans": "仅 qBittorrent 支持",
+      "zh-Hant": "僅 qBittorrent 支援",
+      "en": "qBittorrent only"
+    },
     "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解": {
       "zh-Hans": "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解",
       "zh-Hant": "僅全能增強核心支援視訊強制軟解，系統原生核心僅支援硬解或音訊軟解",
@@ -316,10 +421,35 @@
       "zh-Hant": "從頭開始",
       "en": "Start over"
     },
+    "从站点资源或订阅命中推送后将在此实时显示进度。": {
+      "zh-Hans": "从站点资源或订阅命中推送后将在此实时显示进度。",
+      "zh-Hant": "從站點資源或訂閱下載後，這裡會即時顯示進度。",
+      "en": "Downloads from sites and subscriptions will appear here."
+    },
+    "任务状态": {
+      "zh-Hans": "任务状态",
+      "zh-Hant": "工作狀態",
+      "en": "Task status"
+    },
+    "任务设置": {
+      "zh-Hans": "任务设置",
+      "zh-Hant": "工作設定",
+      "en": "Task settings"
+    },
+    "任务设置已保存": {
+      "zh-Hans": "任务设置已保存",
+      "zh-Hant": "工作設定已儲存",
+      "en": "Task settings saved"
+    },
     "位成员": {
       "zh-Hans": "位成员",
       "zh-Hant": "位成員",
       "en": "Members"
+    },
+    "体积从大到小": {
+      "zh-Hans": "体积从大到小",
+      "zh-Hant": "大小由大至小",
+      "en": "Largest first"
     },
     "你的媒体世界，随时连接。": {
       "zh-Hans": "你的媒体世界，随时连接。",
@@ -371,6 +501,16 @@
       "zh-Hant": "儲存中…",
       "en": "Saving…"
     },
+    "保存位置": {
+      "zh-Hans": "保存位置",
+      "zh-Hant": "儲存位置",
+      "en": "Save location"
+    },
+    "保存位置与分类": {
+      "zh-Hans": "保存位置与分类",
+      "zh-Hant": "儲存位置與分類",
+      "en": "Location and category"
+    },
     "保存偏移到服务端": {
       "zh-Hans": "保存偏移到服务端",
       "zh-Hant": "儲存偏移到伺服器",
@@ -385,6 +525,11 @@
       "zh-Hans": "保存结果未确认，修改已保留。",
       "zh-Hant": "儲存結果未確認，修改已保留。",
       "en": "Save wasn’t confirmed. Your changes are kept."
+    },
+    "保存路径": {
+      "zh-Hans": "保存路径",
+      "zh-Hant": "儲存路徑",
+      "en": "Save path"
     },
     "保持登录": {
       "zh-Hans": "保持登录",
@@ -401,10 +546,30 @@
       "zh-Hant": "修改顯示名稱",
       "en": "Rename"
     },
+    "做种时长": {
+      "zh-Hans": "做种时长",
+      "zh-Hant": "做種時間",
+      "en": "Seeding time"
+    },
+    "做种时长 (分钟)": {
+      "zh-Hans": "做种时长 (分钟)",
+      "zh-Hant": "做種時間（分鐘）",
+      "en": "Seeding time (min)"
+    },
+    "做种时间上限": {
+      "zh-Hans": "做种时间上限",
+      "zh-Hant": "做種時間上限",
+      "en": "Seeding time limit"
+    },
     "儿童": {
       "zh-Hans": "儿童",
       "zh-Hant": "兒童",
       "en": "Kids"
+    },
+    "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。": {
+      "zh-Hans": "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。",
+      "zh-Hant": "允許 MoviePilot 主卡片在 App 關閉時重新整理目前帳號的資料。",
+      "en": "Let the main MoviePilot widget refresh this account’s data when the app is closed."
     },
     "允许自签名 HTTPS 证书": {
       "zh-Hans": "允许自签名 HTTPS 证书",
@@ -440,6 +605,16 @@
       "zh-Hans": "全部",
       "zh-Hant": "全部",
       "en": "All"
+    },
+    "全部下载器": {
+      "zh-Hans": "全部下载器",
+      "zh-Hant": "全部下載器",
+      "en": "All download clients"
+    },
+    "全部任务": {
+      "zh-Hans": "全部任务",
+      "zh-Hant": "全部工作",
+      "en": "All tasks"
     },
     "全部类型": {
       "zh-Hans": "全部类型",
@@ -481,6 +656,11 @@
       "zh-Hant": "關閉播放器",
       "en": "Close player"
     },
+    "关闭设置": {
+      "zh-Hans": "关闭设置",
+      "zh-Hant": "關閉設定",
+      "en": "Close settings"
+    },
     "兼容内核（VLCKit）": {
       "zh-Hans": "兼容内核（VLCKit）",
       "zh-Hant": "相容核心（VLCKit）",
@@ -521,10 +701,20 @@
       "zh-Hant": "憑證已失效",
       "en": "Token Expired"
     },
+    "分享率上限": {
+      "zh-Hans": "分享率上限",
+      "zh-Hant": "分享率上限",
+      "en": "Ratio limit"
+    },
     "分享者：%@": {
       "zh-Hans": "分享者：%@",
       "zh-Hant": "分享者：%@",
       "en": "Shared by %@"
+    },
+    "分类": {
+      "zh-Hans": "分类",
+      "zh-Hant": "分類",
+      "en": "Category"
     },
     "分类探索": {
       "zh-Hans": "分类探索",
@@ -535,6 +725,11 @@
       "zh-Hans": "分类浏览",
       "zh-Hant": "分類瀏覽",
       "en": "Browse by source"
+    },
+    "分类：%@": {
+      "zh-Hans": "分类：%@",
+      "zh-Hant": "分類：%@",
+      "en": "Category: %@"
     },
     "分钟": {
       "zh-Hans": "分钟",
@@ -580,6 +775,31 @@
       "zh-Hans": "删除",
       "zh-Hant": "刪除",
       "en": "Delete"
+    },
+    "删除下载任务": {
+      "zh-Hans": "删除下载任务",
+      "zh-Hant": "刪除下載工作",
+      "en": "Delete download task"
+    },
+    "删除下载任务和源文件？": {
+      "zh-Hans": "删除下载任务和源文件？",
+      "zh-Hant": "刪除下載工作與來源檔案？",
+      "en": "Delete download task and files?"
+    },
+    "删除下载任务失败，请稍后重试。": {
+      "zh-Hans": "删除下载任务失败，请稍后重试。",
+      "zh-Hant": "無法刪除下載工作，請稍後再試。",
+      "en": "Couldn’t delete the task. Try again later."
+    },
+    "删除任务": {
+      "zh-Hans": "删除任务",
+      "zh-Hant": "刪除工作",
+      "en": "Delete task"
+    },
+    "删除任务与文件": {
+      "zh-Hans": "删除任务与文件",
+      "zh-Hant": "刪除工作與檔案",
+      "en": "Delete task and files"
     },
     "删除共享？": {
       "zh-Hans": "删除共享？",
@@ -636,6 +856,11 @@
       "zh-Hant": "刷新",
       "en": "Refresh"
     },
+    "刷新下载任务": {
+      "zh-Hans": "刷新下载任务",
+      "zh-Hant": "重新整理下載工作",
+      "en": "Refresh downloads"
+    },
     "刷新中…": {
       "zh-Hans": "刷新中…",
       "zh-Hant": "重新整理中…",
@@ -665,6 +890,11 @@
       "zh-Hans": "剩余 %@",
       "zh-Hant": "剩餘 %@",
       "en": "%@ free"
+    },
+    "剩余时间 %@": {
+      "zh-Hans": "剩余 %@",
+      "zh-Hant": "剩餘 %@",
+      "en": "%@ remaining"
     },
     "加载更多": {
       "zh-Hans": "加载更多",
@@ -736,10 +966,20 @@
       "zh-Hant": "取消",
       "en": "Cancel"
     },
+    "只在点击“保存”后提交": {
+      "zh-Hans": "只在点击“保存”后提交",
+      "zh-Hant": "點選「儲存」後才會送出",
+      "en": "Changes apply when you tap Save."
+    },
     "可用": {
       "zh-Hans": "可用",
       "zh-Hant": "可用",
       "en": "Free"
+    },
+    "可留空；特殊值由下载器解释": {
+      "zh-Hans": "可留空；特殊值由下载器解释",
+      "zh-Hant": "可留空；特殊值由下載器處理",
+      "en": "Optional. Special values are handled by the download client."
     },
     "合并重复弹幕": {
       "zh-Hans": "合并重复弹幕",
@@ -761,6 +1001,11 @@
       "zh-Hant": "名稱",
       "en": "Name"
     },
+    "名称排序": {
+      "zh-Hans": "名称排序",
+      "zh-Hant": "依名稱排序",
+      "en": "By name"
+    },
     "名称识别与规则验证": {
       "zh-Hans": "名称识别与规则验证",
       "zh-Hant": "名稱識別與規則驗證",
@@ -775,6 +1020,11 @@
       "zh-Hans": "后台任务查看与触发",
       "zh-Hant": "背景任務檢視與觸發",
       "en": "Inspect & run background jobs"
+    },
+    "后台刷新": {
+      "zh-Hans": "后台刷新",
+      "zh-Hant": "背景重新整理",
+      "en": "Background refresh"
     },
     "后退 10 秒": {
       "zh-Hans": "后退 10 秒",
@@ -795,16 +1045,6 @@
       "zh-Hans": "启用后可在系统小组件中选择此服务。",
       "zh-Hant": "啓用後可在系統小組件中選擇此服務。",
       "en": "Enable to select this server in system widgets."
-    },
-    "后台刷新": {
-      "zh-Hans": "后台刷新",
-      "zh-Hant": "背景重新整理",
-      "en": "Background refresh"
-    },
-    "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。": {
-      "zh-Hans": "允许 MoviePilot 主卡片在应用关闭时刷新当前账号的数据。",
-      "zh-Hant": "允許 MoviePilot 主卡片在 App 關閉時重新整理目前帳號的資料。",
-      "en": "Let the main MoviePilot widget refresh this account’s data when the app is closed."
     },
     "启用小组件": {
       "zh-Hans": "启用小组件",
@@ -875,6 +1115,11 @@
       "zh-Hans": "复制 API Key",
       "zh-Hant": "複製 API Key",
       "en": "Copy API Key"
+    },
+    "复制任务名称": {
+      "zh-Hans": "复制任务名称",
+      "zh-Hant": "複製工作名稱",
+      "en": "Copy task name"
     },
     "复制绑定码": {
       "zh-Hans": "复制绑定码",
@@ -975,6 +1220,11 @@
       "zh-Hans": "媒体",
       "zh-Hant": "媒體",
       "en": "Media"
+    },
+    "媒体分类": {
+      "zh-Hans": "媒体分类",
+      "zh-Hant": "媒體分類",
+      "en": "Media category"
     },
     "媒体库": {
       "zh-Hans": "媒体库",
@@ -1261,6 +1511,26 @@
       "zh-Hant": "已切換至 %@",
       "en": "Switched to %@"
     },
+    "已删除下载任务。": {
+      "zh-Hans": "已删除下载任务。",
+      "zh-Hant": "已刪除下載工作。",
+      "en": "Download task deleted."
+    },
+    "已删除任务和源文件": {
+      "zh-Hans": "已删除任务和源文件",
+      "zh-Hant": "已刪除工作與來源檔案",
+      "en": "Task and files deleted"
+    },
+    "已发送暂停下载指令。": {
+      "zh-Hans": "已发送暂停下载指令。",
+      "zh-Hant": "已送出暫停下載指令。",
+      "en": "Pause command sent."
+    },
+    "已发送继续下载指令。": {
+      "zh-Hans": "已发送继续下载指令。",
+      "zh-Hant": "已送出繼續下載指令。",
+      "en": "Resume command sent."
+    },
     "已向系统申请推送令牌，稍后刷新查看绑定状态。": {
       "zh-Hans": "已向系统申请推送令牌，稍后刷新查看绑定状态。",
       "zh-Hant": "已向系統申請推送令牌，稍後刷新查看綁定狀態。",
@@ -1270,6 +1540,11 @@
       "zh-Hans": "已启用，只读显示当前账号允许的内容。",
       "zh-Hant": "已啓用，只讀顯示當前帳號允許的內容。",
       "en": "Enabled. Only content allowed for the current account is displayed."
+    },
+    "已复制任务标题": {
+      "zh-Hans": "已复制任务标题",
+      "zh-Hant": "已複製工作標題",
+      "en": "Task title copied"
     },
     "已复用": {
       "zh-Hans": "已复用",
@@ -1306,6 +1581,11 @@
       "zh-Hant": "已匯入字型",
       "en": "Imported Fonts"
     },
+    "已恢复任务": {
+      "zh-Hans": "已恢复任务",
+      "zh-Hant": "已繼續工作",
+      "en": "Task resumed"
+    },
     "已授": {
       "zh-Hans": "已授",
       "zh-Hant": "已授權",
@@ -1326,6 +1606,21 @@
       "zh-Hant": "已顯示全部內容",
       "en": "All content displayed"
     },
+    "已暂停": {
+      "zh-Hans": "已暂停",
+      "zh-Hant": "已暫停",
+      "en": "Paused"
+    },
+    "已暂停任务": {
+      "zh-Hans": "已暂停任务",
+      "zh-Hant": "已暫停工作",
+      "en": "Task paused"
+    },
+    "已更新下载任务。": {
+      "zh-Hans": "已更新下载任务。",
+      "zh-Hant": "已更新下載工作。",
+      "en": "Download task updated."
+    },
     "已清理": {
       "zh-Hans": "已清理",
       "zh-Hant": "已清除",
@@ -1335,6 +1630,11 @@
       "zh-Hans": "已清理 Vue 插件本地缓存",
       "zh-Hant": "已清理 Vue 外掛本地快取",
       "en": "Cleared local Vue plugin cache"
+    },
+    "已生效": {
+      "zh-Hans": "已生效",
+      "zh-Hant": "已生效",
+      "en": "Applied"
     },
     "已用": {
       "zh-Hans": "已用",
@@ -1350,6 +1650,11 @@
       "zh-Hans": "已看完",
       "zh-Hant": "已看完",
       "en": "Watched"
+    },
+    "已确认保存位置": {
+      "zh-Hans": "已确认保存位置",
+      "zh-Hant": "已確認儲存位置",
+      "en": "Save location confirmed"
     },
     "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转": {
       "zh-Hans": "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转",
@@ -1491,6 +1796,11 @@
       "zh-Hant": "強制軟體解碼",
       "en": "Force Software"
     },
+    "归类未确认，请重新预览": {
+      "zh-Hans": "归类未确认，请重新预览",
+      "zh-Hant": "未能確認分類，請重新預覽。",
+      "en": "Couldn’t verify the classification. Preview again."
+    },
     "当前": {
       "zh-Hans": "当前",
       "zh-Hant": "目前",
@@ -1500,6 +1810,11 @@
       "zh-Hans": "当前 App 尚不支持此实例要求的验证方式，请检查账户验证设置。",
       "zh-Hant": "當前 App 尚不支持此實例要求的驗證方式，請檢查賬戶驗證設置。",
       "en": "This App does not support the verification required by this instance. Check your account settings."
+    },
+    "当前下载器类型尚未支持安全编辑；所有字段均为只读。请更新应用或服务器后重试。": {
+      "zh-Hans": "当前下载器类型尚未支持安全编辑；所有字段均为只读。请更新应用或服务器后重试。",
+      "zh-Hant": "目前的下載器類型僅支援唯讀。請更新 App 或伺服器後再試。",
+      "en": "Settings for this download client are read-only. Update the app or server and try again."
     },
     "当前值（不在选项中）": {
       "zh-Hans": "当前值（不在选项中）",
@@ -1561,6 +1876,16 @@
       "zh-Hant": "目前格式不相容，已自動切換至 %@",
       "en": "Incompatible format, automatically switched to %@"
     },
+    "当前没有正在下载的任务": {
+      "zh-Hans": "当前没有正在下载的任务",
+      "zh-Hant": "目前沒有正在下載的工作",
+      "en": "No active downloads"
+    },
+    "当前没有正在进行的下载任务": {
+      "zh-Hans": "当前没有正在进行的下载任务",
+      "zh-Hant": "目前沒有進行中的下載工作",
+      "en": "No active downloads"
+    },
     "当前版本": {
       "zh-Hans": "当前版本",
       "zh-Hant": "目前版本",
@@ -1570,6 +1895,11 @@
       "zh-Hans": "当前版本已是最新",
       "zh-Hant": "目前已是最新版本",
       "en": "The installed version is up to date"
+    },
+    "当前筛选：%@": {
+      "zh-Hans": "当前筛选：%@",
+      "zh-Hant": "目前篩選：%@",
+      "en": "Filtered by: %@"
     },
     "当前签名使用主屏幕通知": {
       "zh-Hans": "当前签名使用主屏幕通知",
@@ -1641,6 +1971,11 @@
       "zh-Hant": "當前頁面暫不支持，請更新 MoviePilot 後重試。",
       "en": "This page is not supported yet. Update MoviePilot and retry."
     },
+    "当前：%@": {
+      "zh-Hans": "当前：%@",
+      "zh-Hant": "目前：%@",
+      "en": "Current: %@"
+    },
     "彩色弹幕": {
       "zh-Hans": "彩色弹幕",
       "zh-Hant": "彩色彈幕",
@@ -1701,6 +2036,26 @@
       "zh-Hant": "恐怖",
       "en": "Horror"
     },
+    "恢复": {
+      "zh-Hans": "恢复",
+      "zh-Hant": "繼續",
+      "en": "Resume"
+    },
+    "恢复下载": {
+      "zh-Hans": "恢复下载",
+      "zh-Hant": "繼續下載",
+      "en": "Resume download"
+    },
+    "恢复下载任务": {
+      "zh-Hans": "恢复下载任务",
+      "zh-Hant": "繼續下載工作",
+      "en": "Resume download task"
+    },
+    "恢复任务": {
+      "zh-Hans": "恢复任务",
+      "zh-Hant": "繼續工作",
+      "en": "Resume task"
+    },
     "恢复默认": {
       "zh-Hans": "恢复默认",
       "zh-Hant": "恢復預設",
@@ -1746,6 +2101,11 @@
       "zh-Hant": "戰爭政治",
       "en": "War & Politics"
     },
+    "手动媒体分类（可选）": {
+      "zh-Hans": "手动媒体分类（可选）",
+      "zh-Hant": "手動媒體分類（選填）",
+      "en": "Media category (optional)"
+    },
     "打开 App": {
       "zh-Hans": "打开 App",
       "zh-Hant": "打開 App",
@@ -1785,6 +2145,26 @@
       "zh-Hans": "指定起点",
       "zh-Hant": "指定起點",
       "en": "Set a starting value"
+    },
+    "按下载历史与当前目录规则计算目标位置；预览不会执行移动。": {
+      "zh-Hans": "按下载历史与当前目录规则计算目标位置；预览不会执行移动。",
+      "zh-Hant": "依下載歷史與目前的目錄規則計算目標位置；預覽時不會移動目錄。",
+      "en": "Preview the destination based on download history and folder rules before moving anything."
+    },
+    "按下载器筛选": {
+      "zh-Hans": "按下载器筛选",
+      "zh-Hant": "依下載器篩選",
+      "en": "Filter by download client"
+    },
+    "按来源分类": {
+      "zh-Hans": "按来源分类",
+      "zh-Hant": "依來源分類",
+      "en": "Classify by source"
+    },
+    "排序方式": {
+      "zh-Hans": "排序方式",
+      "zh-Hant": "排序方式",
+      "en": "Sort by"
     },
     "探索": {
       "zh-Hans": "探索",
@@ -1936,6 +2316,16 @@
       "zh-Hant": "操作",
       "en": "Actions"
     },
+    "操作失败，请刷新后重试": {
+      "zh-Hans": "操作失败，请刷新后重试",
+      "zh-Hant": "操作失敗，請重新整理後再試。",
+      "en": "Couldn’t complete the operation. Refresh and try again."
+    },
+    "操作失败，请检查网络后重试": {
+      "zh-Hans": "操作失败，请检查网络后重试",
+      "zh-Hant": "操作失敗，請檢查網路後再試。",
+      "en": "Couldn’t complete the operation. Check your connection and try again."
+    },
     "操作失败，请重试": {
       "zh-Hans": "操作失败，请重试",
       "zh-Hant": "操作失敗，請重試",
@@ -1991,6 +2381,11 @@
       "zh-Hant": "資料源",
       "en": "Source"
     },
+    "整数分钟": {
+      "zh-Hans": "整数分钟",
+      "zh-Hant": "整數分鐘",
+      "en": "Whole minutes"
+    },
     "整理与目录": {
       "zh-Hans": "整理与目录",
       "zh-Hant": "整理與目錄",
@@ -2011,10 +2406,30 @@
       "zh-Hant": "文字字幕依清單順序使用字型，缺字時使用系統字型。",
       "en": "Text subtitles use the fonts in order, with system fonts as a fallback."
     },
+    "新增 Tracker": {
+      "zh-Hans": "新增 Tracker",
+      "zh-Hant": "新增 Tracker",
+      "en": "Add trackers"
+    },
     "新增与管理": {
       "zh-Hans": "新增与管理",
       "zh-Hant": "新增與管理",
       "en": "Add & Manage"
+    },
+    "新增标签": {
+      "zh-Hans": "新增标签",
+      "zh-Hant": "新增標籤",
+      "en": "Add tags"
+    },
+    "新添加的种子或订阅下载会实时显示在这里。": {
+      "zh-Hans": "新添加的种子或订阅下载会实时显示在这里。",
+      "zh-Hant": "新加入的種子或訂閱下載會即時顯示在這裡。",
+      "en": "New torrents and subscription downloads will appear here."
+    },
+    "新添加的种子或订阅下载会实时显示在这里（每 3 秒自动刷新）。": {
+      "zh-Hans": "新添加的种子或订阅下载会实时显示在这里（每 3 秒自动刷新）。",
+      "zh-Hant": "新加入的種子或訂閱下載會顯示在這裡（每 3 秒自動更新）。",
+      "en": "New torrents and subscription downloads will appear here. Refreshes every 3 seconds."
     },
     "新闻": {
       "zh-Hans": "新闻",
@@ -2101,6 +2516,11 @@
       "zh-Hant": "無法登入共享，請檢查帳號、密碼及共享權限。",
       "en": "Could not sign in to the share. Check your account, password and share permissions."
     },
+    "无法确认任务设置，请刷新后重试": {
+      "zh-Hans": "无法确认任务设置，请刷新后重试",
+      "zh-Hant": "無法確認工作設定，請重新整理後再試。",
+      "en": "Couldn’t verify task settings. Refresh and try again."
+    },
     "无法确认当前实例账号身份，请重新登录。": {
       "zh-Hans": "无法确认当前实例账号身份，请重新登录。",
       "zh-Hant": "無法確認目前實例帳號身分，請重新登入。",
@@ -2116,6 +2536,11 @@
       "zh-Hant": "無法存取安全儲存，請解鎖裝置後重試。",
       "en": "Secure storage is unavailable. Unlock your device and try again."
     },
+    "无法读取任务设置，请确认下载器支持并刷新后重试": {
+      "zh-Hans": "无法读取任务设置，请确认下载器支持并刷新后重试",
+      "zh-Hant": "無法讀取工作設定，請確認下載器支援此功能，重新整理後再試。",
+      "en": "Couldn’t load task settings. Check download client support, refresh, and try again."
+    },
     "无法读取所选字体。": {
       "zh-Hans": "无法读取所选字体。",
       "zh-Hant": "無法讀取所選字型。",
@@ -2130,6 +2555,11 @@
       "zh-Hans": "无法读取本地歌词。",
       "zh-Hant": "無法讀取本地歌詞。",
       "en": "Unable to load local lyrics."
+    },
+    "无法读取真实任务设置，请重试": {
+      "zh-Hans": "无法读取真实任务设置，请重试",
+      "zh-Hant": "無法讀取工作目前的設定，請重試。",
+      "en": "Couldn’t load the task’s current settings. Try again."
     },
     "无法读取蓝光光盘，请检查文件或文件夹。": {
       "zh-Hans": "无法读取蓝光光盘，请检查文件或文件夹。",
@@ -2241,6 +2671,11 @@
       "zh-Hant": "智慧助手",
       "en": "AI Assistant"
     },
+    "智能重命名根目录": {
+      "zh-Hans": "智能重命名根目录",
+      "zh-Hant": "智慧重新命名根目錄",
+      "en": "Automatically rename root folder"
+    },
     "暂不支持的配置组件": {
       "zh-Hans": "暂不支持的配置组件",
       "zh-Hant": "暫不支援的設定元件",
@@ -2250,6 +2685,21 @@
       "zh-Hans": "暂停",
       "zh-Hant": "暫停",
       "en": "Pause"
+    },
+    "暂停下载": {
+      "zh-Hans": "暂停下载",
+      "zh-Hant": "暫停下載",
+      "en": "Pause download"
+    },
+    "暂停下载任务": {
+      "zh-Hans": "暂停下载任务",
+      "zh-Hant": "暫停下載工作",
+      "en": "Pause download task"
+    },
+    "暂停任务": {
+      "zh-Hans": "暂停任务",
+      "zh-Hant": "暫停工作",
+      "en": "Pause task"
     },
     "暂无内容": {
       "zh-Hans": "暂无内容",
@@ -2310,6 +2760,11 @@
       "zh-Hans": "暂时无法读取",
       "zh-Hant": "暫時無法讀取",
       "en": "Unable to load"
+    },
+    "暂时无法读取下载任务": {
+      "zh-Hans": "暂时无法读取下载任务",
+      "zh-Hant": "暫時無法讀取下載工作",
+      "en": "Couldn’t load downloads"
     },
     "暂时无法读取小组件资料，请在 App 中检查": {
       "zh-Hans": "暂时无法读取小组件资料，请在 App 中检查",
@@ -2375,6 +2830,11 @@
       "zh-Hans": "更改服务地址",
       "zh-Hant": "更改服務地址",
       "en": "Change server address"
+    },
+    "更新任务状态失败，请稍后重试。": {
+      "zh-Hans": "更新任务状态失败，请稍后重试。",
+      "zh-Hant": "無法更新工作狀態，請稍後再試。",
+      "en": "Couldn’t update the task. Try again later."
     },
     "最新入库": {
       "zh-Hans": "最新入库",
@@ -2476,10 +2936,35 @@
       "zh-Hant": "未開啟",
       "en": "Off"
     },
+    "未成功": {
+      "zh-Hans": "未成功",
+      "zh-Hant": "未成功",
+      "en": "Failed"
+    },
+    "未知": {
+      "zh-Hans": "未知",
+      "zh-Hant": "未知",
+      "en": "Unknown"
+    },
+    "未知任务": {
+      "zh-Hans": "未知任务",
+      "zh-Hant": "未知工作",
+      "en": "Unknown task"
+    },
     "未知艺人": {
       "zh-Hans": "未知艺人",
       "zh-Hant": "未知藝人",
       "en": "Unknown artist"
+    },
+    "未确认保存结果，请检查输入或重新读取任务": {
+      "zh-Hans": "未确认保存结果，请检查输入或重新读取任务",
+      "zh-Hant": "無法確認是否已儲存，請檢查輸入或重新讀取工作。",
+      "en": "Couldn’t verify the save. Check your input or reload the task."
+    },
+    "未确认：%@。请检查后重试": {
+      "zh-Hans": "未确认：%@。请检查后重试",
+      "zh-Hant": "未確認：%@。請檢查後再試。",
+      "en": "Couldn’t verify: %@. Check the task and try again."
     },
     "未能完成通行密钥验证，请重新尝试。": {
       "zh-Hans": "未能完成通行密钥验证，请重新尝试。",
@@ -2496,6 +2981,16 @@
       "zh-Hant": "未能清除已保存的帳號密碼，請重試。",
       "en": "Unable to remove saved credentials. Try again."
     },
+    "未能确认保存结果，请检查任务后重试": {
+      "zh-Hans": "未能确认保存结果，请检查任务后重试",
+      "zh-Hant": "無法確認是否已儲存，請檢查工作後再試。",
+      "en": "Couldn’t verify the save. Check the task and try again."
+    },
+    "未能确认归类结果，请检查任务后重新预览": {
+      "zh-Hans": "未能确认归类结果，请检查任务后重新预览",
+      "zh-Hant": "無法確認分類結果，請檢查工作後重新預覽。",
+      "en": "Couldn’t verify the classification. Check the task and preview again."
+    },
     "未获得相机或麦克风权限": {
       "zh-Hans": "未获得相机或麦克风权限",
       "zh-Hant": "未獲得相機或麥克風權限",
@@ -2505,6 +3000,11 @@
       "zh-Hans": "未认证",
       "zh-Hant": "未認證",
       "en": "Unverified"
+    },
+    "未识别": {
+      "zh-Hans": "未识别",
+      "zh-Hant": "未辨識",
+      "en": "Unknown"
     },
     "本周趋势": {
       "zh-Hans": "本周趋势",
@@ -2576,6 +3076,21 @@
       "zh-Hant": "標準緩衝",
       "en": "Standard"
     },
+    "标签": {
+      "zh-Hans": "标签",
+      "zh-Hant": "標籤",
+      "en": "Tags"
+    },
+    "标签与 Tracker": {
+      "zh-Hans": "标签与 Tracker",
+      "zh-Hant": "標籤與 Tracker",
+      "en": "Tags and trackers"
+    },
+    "根目录：%@": {
+      "zh-Hans": "根目录：%@",
+      "zh-Hant": "根目錄：%@",
+      "en": "Root folder: %@"
+    },
     "桌面、锁屏与今天视图": {
       "zh-Hans": "桌面、锁屏与今天视图",
       "zh-Hant": "桌面、鎖屏與今天視圖",
@@ -2605,6 +3120,16 @@
       "zh-Hans": "欢迎回来",
       "zh-Hant": "歡迎回來",
       "en": "Welcome back"
+    },
+    "正在下载": {
+      "zh-Hans": "正在下载",
+      "zh-Hant": "正在下載",
+      "en": "Downloading"
+    },
+    "正在下载 (%d)": {
+      "zh-Hans": "正在下载 (%d)",
+      "zh-Hant": "正在下載 (%d)",
+      "en": "Downloading (%d)"
     },
     "正在保存…": {
       "zh-Hans": "正在保存…",
@@ -2661,6 +3186,11 @@
       "zh-Hant": "正在讀取…",
       "en": "Loading…"
     },
+    "正在读取当前任务设置…": {
+      "zh-Hans": "正在读取当前任务设置…",
+      "zh-Hant": "正在讀取目前的工作設定…",
+      "en": "Loading task settings…"
+    },
     "正在读取歌词…": {
       "zh-Hans": "正在读取歌词…",
       "zh-Hant": "正在讀取歌詞…",
@@ -2695,6 +3225,11 @@
       "zh-Hans": "此 IPv6 地址包含网卡标识，网页无法使用。请改用 .local 主机名或其他可访问的地址。",
       "zh-Hant": "此 IPv6 地址包含網卡標識，網頁無法使用。請改用 .local 主機名或其他可訪問的地址。",
       "en": "This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address."
+    },
+    "此下载器暂不支持高级设置": {
+      "zh-Hans": "此下载器暂不支持高级设置",
+      "zh-Hant": "此下載器暫不支援進階設定",
+      "en": "This download client doesn’t support advanced settings."
     },
     "此光盘受保护，无法播放。": {
       "zh-Hans": "此光盘受保护，无法播放。",
@@ -2781,6 +3316,21 @@
       "zh-Hant": "每月最後一天",
       "en": "Last day of each month"
     },
+    "每行一个地址": {
+      "zh-Hans": "每行一个地址",
+      "zh-Hant": "每行一個位址",
+      "en": "One address per line"
+    },
+    "每行一个，仅支持 HTTP、HTTPS 或 UDP；只增量添加": {
+      "zh-Hans": "每行一个，仅支持 HTTP、HTTPS 或 UDP；只增量添加",
+      "zh-Hant": "每行一個，僅支援 HTTP、HTTPS 或 UDP；會保留現有 Tracker。",
+      "en": "One HTTP, HTTPS, or UDP address per line. Existing trackers are kept."
+    },
+    "每行填写一个 HTTP、HTTPS 或 UDP 地址": {
+      "zh-Hans": "每行填写一个 HTTP、HTTPS 或 UDP 地址",
+      "zh-Hant": "每行填入一個 HTTP、HTTPS 或 UDP 位址",
+      "en": "Enter one HTTP, HTTPS, or UDP address per line."
+    },
     "没有匹配项，可直接添加输入值。": {
       "zh-Hans": "没有匹配项，可直接添加输入值。",
       "zh-Hant": "沒有符合項目，可直接新增輸入值。",
@@ -2790,6 +3340,11 @@
       "zh-Hans": "没有已完成的订阅",
       "zh-Hant": "沒有已完成的訂閱",
       "en": "No completed subscriptions"
+    },
+    "没有需要保存的修改": {
+      "zh-Hans": "没有需要保存的修改",
+      "zh-Hant": "沒有需要儲存的變更",
+      "en": "No changes to save"
     },
     "测试连接": {
       "zh-Hans": "测试连接",
@@ -2971,6 +3526,11 @@
       "zh-Hant": "生成綁定碼",
       "en": "Generate pairing code"
     },
+    "用于来源分类预览；预览后还需再次点击执行才会移动目录": {
+      "zh-Hans": "用于来源分类预览；预览后还需再次点击执行才会移动目录",
+      "zh-Hant": "用於預覽來源分類；預覽後需確認才會移動目錄。",
+      "en": "Used in the source classification preview. Confirm the preview to move the folder."
+    },
     "用兼容网页容器打开": {
       "zh-Hans": "用兼容网页容器打开",
       "zh-Hant": "使用相容網頁容器開啟",
@@ -2996,10 +3556,20 @@
       "zh-Hant": "使用者管理",
       "en": "Users"
     },
+    "电影": {
+      "zh-Hans": "电影",
+      "zh-Hant": "電影",
+      "en": "Movie"
+    },
     "电影订阅": {
       "zh-Hans": "电影订阅",
       "zh-Hant": "電影訂閱",
       "en": "Movie subscriptions"
+    },
+    "电视剧": {
+      "zh-Hans": "电视剧",
+      "zh-Hant": "電視劇",
+      "en": "TV show"
     },
     "电视电影": {
       "zh-Hans": "电视电影",
@@ -3010,6 +3580,11 @@
       "zh-Hans": "界面语言",
       "zh-Hant": "介面語言",
       "en": "Language"
+    },
+    "留空不修改": {
+      "zh-Hans": "留空不修改",
+      "zh-Hant": "留空即可保留原值",
+      "en": "Leave blank to keep current"
     },
     "留空时由插件决定执行规则。": {
       "zh-Hans": "留空时由插件决定执行规则。",
@@ -3041,6 +3616,11 @@
       "zh-Hant": "登入已過期，請重新登入。",
       "en": "Your session has expired. Please sign in again."
     },
+    "登录或服务器已切换。为防止修改其他实例，请关闭并重新打开设置。": {
+      "zh-Hans": "登录或服务器已切换。为防止修改其他实例，请关闭并重新打开设置。",
+      "zh-Hant": "登入狀態或伺服器已變更。請關閉後重新開啟設定，以免修改其他執行個體。",
+      "en": "The session or server changed. Close and reopen settings to continue."
+    },
     "登录状态已变化，请重新打开设置。": {
       "zh-Hans": "登录状态已变化，请重新打开设置。",
       "zh-Hant": "登錄狀態已變化，請重新打開設置。",
@@ -3056,10 +3636,20 @@
       "zh-Hant": "目錄為空",
       "en": "Folder is empty"
     },
+    "目录无需调整": {
+      "zh-Hans": "目录无需调整",
+      "zh-Hant": "無需調整目錄",
+      "en": "No folder changes needed."
+    },
     "目录映射与刮削": {
       "zh-Hans": "目录映射与刮削",
       "zh-Hant": "目錄對應與刮削",
       "en": "Directories & Scraping"
+    },
+    "目标：%@": {
+      "zh-Hans": "目标：%@",
+      "zh-Hant": "目標：%@",
+      "en": "Destination: %@"
     },
     "直流播放": {
       "zh-Hans": "直流播放",
@@ -3086,6 +3676,26 @@
       "zh-Hant": "確定",
       "en": "Confirm"
     },
+    "确定要从下载器「%@」中删除任务「%@」及其源文件吗？此操作不可撤销。": {
+      "zh-Hans": "确定要从下载器「%@」中删除任务「%@」及其源文件吗？此操作不可撤销。",
+      "zh-Hant": "確定從下載器「%@」刪除工作「%@」及其來源檔案嗎？這項操作無法復原。",
+      "en": "In “%@”, delete the task “%@” and its files? This cannot be undone."
+    },
+    "确认删除": {
+      "zh-Hans": "确认删除",
+      "zh-Hant": "確認刪除",
+      "en": "Delete"
+    },
+    "确认删除「%@」及其下载文件吗？此操作无法撤销。": {
+      "zh-Hans": "确认删除「%@」及其下载文件吗？此操作无法撤销。",
+      "zh-Hant": "確定刪除「%@」及其下載檔案嗎？這項操作無法復原。",
+      "en": "Delete “%@” and its downloaded files? This cannot be undone."
+    },
+    "确认删除下载任务及文件": {
+      "zh-Hans": "确认删除下载任务及文件",
+      "zh-Hant": "確認刪除下載工作與檔案",
+      "en": "Delete download task and files?"
+    },
     "确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。": {
       "zh-Hans": "确认后仅删除当前实例中的记录，系统密码管理器中的密钥可另行移除。",
       "zh-Hant": "確認後只刪除目前實例中的記錄，系統密碼管理器中的密鑰可另行移除。",
@@ -3100,6 +3710,21 @@
       "zh-Hans": "确认密码",
       "zh-Hant": "確認密碼",
       "en": "Confirm Password"
+    },
+    "确认执行": {
+      "zh-Hans": "确认执行",
+      "zh-Hant": "確認執行",
+      "en": "Apply"
+    },
+    "确认执行来源分类": {
+      "zh-Hans": "确认执行来源分类",
+      "zh-Hant": "確認執行來源分類",
+      "en": "Apply source classification"
+    },
+    "确认执行来源归类？": {
+      "zh-Hans": "确认执行来源归类？",
+      "zh-Hant": "確認執行來源分類？",
+      "en": "Apply source classification?"
     },
     "社区分享": {
       "zh-Hans": "社区分享",
@@ -3175,6 +3800,16 @@
       "zh-Hans": "端口",
       "zh-Hant": "連接埠",
       "en": "Port"
+    },
+    "筛选下载器": {
+      "zh-Hans": "筛选下载器",
+      "zh-Hant": "篩選下載器",
+      "en": "Filter download clients"
+    },
+    "筛选与排序": {
+      "zh-Hans": "筛选与排序",
+      "zh-Hant": "篩選與排序",
+      "en": "Filter and sort"
     },
     "简繁转换": {
       "zh-Hans": "简繁转换",
@@ -3296,6 +3931,11 @@
       "zh-Hant": "結構化檢視與級別過濾",
       "en": "Structured log stream"
     },
+    "继续": {
+      "zh-Hans": "继续",
+      "zh-Hant": "繼續",
+      "en": "Resume"
+    },
     "继续播放": {
       "zh-Hans": "继续播放",
       "zh-Hant": "繼續播放",
@@ -3390,6 +4030,11 @@
       "zh-Hans": "自动测速与连通检测",
       "zh-Hant": "自動測速與連通檢測",
       "en": "Connectivity & speed test"
+    },
+    "自动识别": {
+      "zh-Hans": "自动识别",
+      "zh-Hant": "自動辨識",
+      "en": "Auto-detect"
     },
     "自动选择（推荐）": {
       "zh-Hans": "自动选择（推荐）",
@@ -3566,6 +4211,11 @@
       "zh-Hant": "語言切換後會重新加載當前頁面，並與網頁共享設置。",
       "en": "Changing language reloads the current page and shares the setting with the web interface."
     },
+    "请先保存或撤销手动修改的路径": {
+      "zh-Hans": "请先保存或撤销手动修改的路径",
+      "zh-Hant": "請先儲存或復原手動修改的路徑",
+      "en": "Save or revert the edited path first."
+    },
     "请先关闭正在使用的相机或文件选择窗口": {
       "zh-Hans": "请先关闭正在使用的相机或文件选择窗口",
       "zh-Hant": "請先關閉正在使用的相機或檔案選擇視窗",
@@ -3676,6 +4326,26 @@
       "zh-Hant": "請輸入包含 http:// 或 https:// 的完整服務地址。",
       "en": "Enter the full server address, including http:// or https://."
     },
+    "请输入整数分钟": {
+      "zh-Hans": "请输入整数分钟",
+      "zh-Hant": "請輸入整數分鐘",
+      "en": "Enter whole minutes."
+    },
+    "请输入整数分钟（32 位整数范围）": {
+      "zh-Hans": "请输入整数分钟（32 位整数范围）",
+      "zh-Hant": "請輸入整數分鐘（32 位元整數範圍）。",
+      "en": "Enter whole minutes within the 32-bit integer range."
+    },
+    "请输入有效数字": {
+      "zh-Hans": "请输入有效数字",
+      "zh-Hant": "請輸入有效數字",
+      "en": "Enter a valid number."
+    },
+    "请输入有限数字": {
+      "zh-Hans": "请输入有限数字",
+      "zh-Hant": "請輸入有限數字",
+      "en": "Enter a finite number."
+    },
     "请输入服务根地址，不要包含查询参数或 # 后的页面路径。": {
       "zh-Hans": "请输入服务根地址，不要包含查询参数或 # 后的页面路径。",
       "zh-Hant": "請輸入服務根地址，不要包含查詢參數或 # 後的頁面路徑。",
@@ -3715,6 +4385,11 @@
       "zh-Hans": "请重新加载页面后再试。",
       "zh-Hant": "請重新加載頁面後再試。",
       "en": "Reload the page and try again."
+    },
+    "读取失败，点击重试": {
+      "zh-Hans": "读取失败，点击重试",
+      "zh-Hant": "讀取失敗，點選以重試",
+      "en": "Couldn’t load downloads. Tap to retry."
     },
     "读取失败，重试": {
       "zh-Hans": "读取失败，重试",
@@ -3831,6 +4506,11 @@
       "zh-Hant": "返回",
       "en": "Back"
     },
+    "返回上一级": {
+      "zh-Hans": "返回上一级",
+      "zh-Hant": "返回上一層",
+      "en": "Back"
+    },
     "返回上一级菜单": {
       "zh-Hans": "返回上一级菜单",
       "zh-Hant": "返回上一級菜單",
@@ -3875,6 +4555,16 @@
       "zh-Hans": "进度",
       "zh-Hant": "進度",
       "en": "Progress"
+    },
+    "进度从高到低": {
+      "zh-Hans": "进度从高到低",
+      "zh-Hant": "進度由高至低",
+      "en": "Highest progress first"
+    },
+    "进行中": {
+      "zh-Hans": "进行中",
+      "zh-Hant": "進行中",
+      "en": "In progress"
     },
     "连接": {
       "zh-Hans": "连接",
@@ -3930,6 +4620,11 @@
       "zh-Hans": "追剧日历",
       "zh-Hant": "追劇行事曆",
       "en": "Airing Calendar"
+    },
+    "追加内容": {
+      "zh-Hans": "追加内容",
+      "zh-Hant": "新增項目",
+      "en": "Additions"
     },
     "退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。": {
       "zh-Hans": "退出后需要重新输入账号密码或凭据登录当前 MoviePilot 服务。",
@@ -4011,6 +4706,21 @@
       "zh-Hant": "選擇音軌",
       "en": "Select audio track"
     },
+    "逐项执行结果": {
+      "zh-Hans": "逐项执行结果",
+      "zh-Hant": "各項執行結果",
+      "en": "Result by operation"
+    },
+    "逗号或换行分隔": {
+      "zh-Hans": "逗号或换行分隔",
+      "zh-Hant": "以逗號或換行分隔",
+      "en": "Comma or newline separated"
+    },
+    "逗号或换行分隔；只增量添加，不会覆盖现有标签": {
+      "zh-Hans": "逗号或换行分隔；只增量添加，不会覆盖现有标签",
+      "zh-Hant": "以逗號或換行分隔；新增項目會保留現有標籤。",
+      "en": "Separate with commas or new lines. Existing tags are kept."
+    },
     "通知": {
       "zh-Hans": "通知",
       "zh-Hant": "通知",
@@ -4091,6 +4801,11 @@
       "zh-Hant": "透過 Cloudflare Access 驗證",
       "en": "Authenticate with Cloudflare Access"
     },
+    "速度与做种": {
+      "zh-Hans": "速度与做种",
+      "zh-Hant": "速度與做種",
+      "en": "Speed and seeding"
+    },
     "部分配置暂不支持原生编辑，保存已停用。": {
       "zh-Hans": "部分配置暂不支持原生编辑，保存已停用。",
       "zh-Hant": "部分設定暫不支援原生編輯，儲存已停用。",
@@ -4131,6 +4846,11 @@
       "zh-Hant": "重新訂閱",
       "en": "Resubscribe"
     },
+    "重新读取": {
+      "zh-Hans": "重新读取",
+      "zh-Hant": "重新讀取",
+      "en": "Reload"
+    },
     "重新载入": {
       "zh-Hans": "重新载入",
       "zh-Hant": "重新載入",
@@ -4150,6 +4870,26 @@
       "zh-Hans": "重试",
       "zh-Hant": "重試",
       "en": "Retry"
+    },
+    "重试分类预览": {
+      "zh-Hans": "重试分类预览",
+      "zh-Hant": "重試分類預覽",
+      "en": "Retry classification preview"
+    },
+    "重试执行分类": {
+      "zh-Hans": "重试执行分类",
+      "zh-Hant": "重試執行分類",
+      "en": "Retry applying classification"
+    },
+    "重试未成功的设置": {
+      "zh-Hans": "重试未成功的设置",
+      "zh-Hant": "重試未成功的設定",
+      "en": "Retry failed changes"
+    },
+    "重试读取设置": {
+      "zh-Hans": "重试读取设置",
+      "zh-Hant": "重試讀取設定",
+      "en": "Retry loading settings"
     },
     "重试连接": {
       "zh-Hans": "重试连接",
@@ -4181,10 +4921,30 @@
       "zh-Hant": "間隔",
       "en": "Interval"
     },
+    "队列中": {
+      "zh-Hans": "队列中",
+      "zh-Hant": "佇列中",
+      "en": "Queued"
+    },
     "队列监控与限速控制": {
       "zh-Hans": "队列监控与限速控制",
       "zh-Hant": "佇列監控與限速控制",
       "en": "Queue & speed controls"
+    },
+    "限速不能为负数": {
+      "zh-Hans": "限速不能为负数",
+      "zh-Hant": "速限不可為負數",
+      "en": "The speed limit can’t be negative."
+    },
+    "限速不能为负数；0 表示不限速": {
+      "zh-Hans": "限速不能为负数；0 表示不限速",
+      "zh-Hant": "速限不可為負數；0 表示不限速。",
+      "en": "Enter a non-negative speed limit. Use 0 for unlimited."
+    },
+    "限速与做种": {
+      "zh-Hans": "限速与做种",
+      "zh-Hant": "速限與做種",
+      "en": "Limits and seeding"
     },
     "隐藏 API Key": {
       "zh-Hans": "隐藏 API Key",
@@ -4301,6 +5061,16 @@
       "zh-Hant": "預覽資料",
       "en": "Preview data"
     },
+    "预览来源分类": {
+      "zh-Hans": "预览来源分类",
+      "zh-Hant": "預覽來源分類",
+      "en": "Preview source classification"
+    },
+    "预览来源归类": {
+      "zh-Hans": "预览来源归类",
+      "zh-Hant": "預覽來源分類",
+      "en": "Preview source classification"
+    },
     "预设选项": {
       "zh-Hans": "预设选项",
       "zh-Hant": "預設選項",
@@ -4355,6 +5125,11 @@
       "zh-Hans": "默认调用外部播放器",
       "zh-Hant": "預設呼叫外部播放器",
       "en": "Open in External Player by Default"
+    },
+    "默认顺序": {
+      "zh-Hans": "默认顺序",
+      "zh-Hant": "預設順序",
+      "en": "Default order"
     }
   }
 }

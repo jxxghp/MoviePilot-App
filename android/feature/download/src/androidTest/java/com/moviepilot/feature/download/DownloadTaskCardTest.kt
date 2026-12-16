@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.moviepilot.designsystem.NativeAppLanguage
 import com.moviepilot.rustbridge.DownloadTaskDto
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,6 +39,17 @@ class DownloadTaskCardTest : DownloadTaskCardTestHost() {
         ).forEach { text -> compose.onNodeWithText(text, substring = true).assertIsDisplayed() }
         assertEquals(listOf(posterUrl), attempts.toList())
         assertEquals(listOf(posterUrl), successes.toList())
+    }
+
+    /** 英语覆盖卡片状态和操作名称，任务名和后端提供的剩余时间保持原样。 */
+    @Test fun selectedLanguageTranslatesCardBeyondDeviceLocale() {
+        show(task().copy(leftTime = "1小时20分"), language = NativeAppLanguage.English, width = 360.dp)
+        compose.onNodeWithText("离线剧集", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("TV show").assertIsDisplayed()
+        compose.onNodeWithText("Downloading").assertIsDisplayed()
+        compose.onNodeWithText("1小时20分 remaining").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Pause download").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Task settings").assertIsDisplayed()
     }
 
     /** 未识别任务显示“未知”一次；同值种子标题不能制造重复标题节点。 */

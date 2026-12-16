@@ -2,6 +2,7 @@ import { MoviePilotRepository } from '@moviepilot/core_rust_bridge';
 import {
   HarmonyAppearanceStore,
   HarmonyPageHeader,
+  harmonyText,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
@@ -28,6 +29,7 @@ const HARMONY_SYSTEM_TOOL_ITEMS: HarmonyToolDockItem[] = [
  */
 @Component
 export struct HarmonyMoreHubPage {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -245,6 +247,7 @@ export struct HarmonyMoreHubPage {
     .onClick(() => this.onSelectRoute(routeId))
   }
 
+  /** 以当前会话权限与界面语言展示可用的工作台入口。 */
   build() {
     Column() {
       HarmonyPageHeader({
@@ -264,7 +267,8 @@ export struct HarmonyMoreHubPage {
 
                 Column({ space: 12 }) {
                   if (this.canManage) {
-                    this.compactHorizontalBentoCard('downloads', '下载管理', 'sys.symbol.arrow_down_circle', '#5B8DF9')
+                    this.compactHorizontalBentoCard('downloads', harmonyText(this.locale, this.getUIContext(), '下载管理'),
+                      'sys.symbol.arrow_down_circle', '#5B8DF9')
                   }
                   if (this.canManage) {
                     this.compactHorizontalBentoCard('files', '文件管理', 'sys.symbol.folder', '#5AC8FA')
