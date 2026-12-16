@@ -71,10 +71,22 @@ final class PluginNativeCapabilitiesService: NSObject {
   private var isRecordingPaused: Bool = false
 
   // MARK: - Inline Audio Playback & Real-Time Spectrum State (#79 / #89)
+  /// 保留同一曲目的来源和原有鉴权，供断点续读时重新打开。
+  private struct AudioStreamSource {
+    let url: URL
+    let headers: [String: String]?
+  }
+
   private var avAudioPlayer: AVAudioPlayer?
   private var avPlayer: AVPlayer?
-  private var avPlayerEndObserver: NSObjectProtocol?
+  private var avPlayerTerminalObservers: [NSObjectProtocol] = []
+  private var avPlayerItemStatusObservation: NSKeyValueObservation?
   private var avPlayerStatusObservation: NSKeyValueObservation?
+  private var audioStreamSource: AudioStreamSource?
+  private var expectedPlaybackDurationMs = 0
+  private var recoveredAudioStream = false
+  private var recoveringAudioStream = false
+  private var audioStreamInterrupted = false
   private var playbackID: String?
   private var playbackLoop: Bool = false
   private var playbackRate: Float = 1.0
@@ -921,6 +933,7 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - Inline Audio Playback (`audio.*`)
 
+  /// 启动独立的插件音频请求，记录曲目时长供流结束时校验。
   private func handleAudioPlay(requestId: String, payload: [String: Any]) {
     let loop = (payload["loop"] as? Bool) ?? false
     let volume = Float(min(max((payload["volume"] as? Double) ?? 1.0, 0.0), 1.0))
@@ -934,6 +947,11 @@ final class PluginNativeCapabilitiesService: NSObject {
     stopInlinePlayback(emitEvent: false)
     let playID = "play_\(UUID().uuidString.prefix(12))"
     playbackID = playID
+    let declaredDuration = (payload["durationMs"] as? NSNumber)?.doubleValue ?? 0
+    if declaredDuration.isFinite, declaredDuration > 0, declaredDuration < Double(Int.max) {
+      expectedPlaybackDurationMs = Int(declaredDuration)
+    }
+    playbackDesiredPlaying = true
     playbackLoop = loop
     playbackVolume = volume
     playbackRate = rate
@@ -1009,9 +1027,9 @@ final class PluginNativeCapabilitiesService: NSObject {
         album: playAlbum,
         artworkUrl: playArtworkUrl,
         durationMs: nil,
-        positionMs: Int(startPosMs),
-        isPlaying: true,
-        rate: rate
+        positionMs: self.currentPlaybackPositionMs(),
+        isPlaying: self.playbackDesiredPlaying,
+        rate: self.playbackRate
       )
     }
 
@@ -1029,8 +1047,8 @@ final class PluginNativeCapabilitiesService: NSObject {
           let (streamURL, headers) = try await self.resolveStorageStreamURL(
             context: context, storage: storage, path: path)
           let specActive = try await self.startAVPlayer(
-            playID: playID, url: streamURL, headers: headers,
-            volume: volume, rate: rate, startPosMs: startPosMs)
+            playID: playID, source: AudioStreamSource(url: streamURL, headers: headers),
+            startPosMs: Int(startPosMs))
           maybeApplyNowPlaying()
           self.sendSuccess(
             requestId: requestId,
@@ -1039,7 +1057,7 @@ final class PluginNativeCapabilitiesService: NSObject {
             ]
           )
         } catch {
-          self.stopInlinePlayback(emitEvent: false)
+          if self.playbackID == playID { self.stopInlinePlayback(emitEvent: false) }
           self.sendError(
             requestId: requestId, code: "AUDIO_PLAY_FAILED", status: 500,
             message: error.localizedDescription)
@@ -1082,8 +1100,8 @@ final class PluginNativeCapabilitiesService: NSObject {
         guard let self else { return }
         do {
           let specActive = try await self.startAVPlayer(
-            playID: playID, url: targetURL, headers: headers,
-            volume: volume, rate: rate, startPosMs: startPosMs)
+            playID: playID, source: AudioStreamSource(url: targetURL, headers: headers),
+            startPosMs: Int(startPosMs))
           maybeApplyNowPlaying()
           self.sendSuccess(
             requestId: requestId,
@@ -1092,7 +1110,7 @@ final class PluginNativeCapabilitiesService: NSObject {
             ]
           )
         } catch {
-          self.stopInlinePlayback(emitEvent: false)
+          if self.playbackID == playID { self.stopInlinePlayback(emitEvent: false) }
           self.sendError(
             requestId: requestId, code: "AUDIO_PLAY_FAILED", status: 500,
             message: error.localizedDescription)
@@ -1111,8 +1129,8 @@ final class PluginNativeCapabilitiesService: NSObject {
         guard let self else { return }
         do {
           let specActive = try await self.startAVPlayer(
-            playID: playID, url: url, headers: nil,
-            volume: volume, rate: rate, startPosMs: startPosMs)
+            playID: playID, source: AudioStreamSource(url: url, headers: nil),
+            startPosMs: Int(startPosMs))
           maybeApplyNowPlaying()
           self.sendSuccess(
             requestId: requestId,
@@ -1121,7 +1139,7 @@ final class PluginNativeCapabilitiesService: NSObject {
             ]
           )
         } catch {
-          self.stopInlinePlayback(emitEvent: false)
+          if self.playbackID == playID { self.stopInlinePlayback(emitEvent: false) }
           self.sendError(
             requestId: requestId, code: "AUDIO_PLAY_FAILED", status: 500,
             message: error.localizedDescription)
@@ -1141,49 +1159,60 @@ final class PluginNativeCapabilitiesService: NSObject {
     try session.setActive(true)
   }
 
+  /// 装载网络播放器，恢复时等到断点定位后再替换解码器。
   private func startAVPlayer(
-    playID: String,
-    url: URL,
-    headers: [String: String]?,
-    volume: Float,
-    rate: Float,
-    startPosMs: Double
+    playID: String, source: AudioStreamSource, startPosMs: Int
   ) async throws -> Bool {
+    guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
     try configurePlaybackAudioSession()
     let asset: AVURLAsset
-    if let headers, !headers.isEmpty {
-      asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    if let headers = source.headers, !headers.isEmpty {
+      asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     } else {
-      asset = AVURLAsset(url: url)
+      asset = AVURLAsset(url: source.url)
     }
     let item = AVPlayerItem(asset: asset)
     item.preferredForwardBufferDuration = 3.0
 
     var specActive = false
     if spectrumEnabled {
-      specActive = await attachSpectrumTapIfPossible(to: item, asset: asset, url: url)
+      specActive = await attachSpectrumTapIfPossible(to: item, asset: asset, url: source.url)
     }
+    guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
 
     let player = AVPlayer(playerItem: item)
     player.automaticallyWaitsToMinimizeStalling = true
-    player.defaultRate = rate
-    player.volume = volume
-    if startPosMs > 0 {
-      await player.seek(to: CMTime(seconds: startPosMs / 1000.0, preferredTimescale: 1000))
+    var target = recoveringAudioStream ? pinnedBufferingPositionMs : startPosMs
+    while target > 0 {
+      await player.seek(
+        to: CMTime(value: Int64(target), timescale: 1000),
+        toleranceBefore: .zero, toleranceAfter: .zero)
+      guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
+      guard recoveringAudioStream, target != pinnedBufferingPositionMs else { break }
+      target = pinnedBufferingPositionMs
+      if target == 0 { await player.seek(to: .zero) }
     }
+    guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
 
+    clearAVPlayerObservers()
+    avPlayer?.pause()
+    avPlayer?.replaceCurrentItem(with: nil)
     avPlayer = player
-    playbackID = playID
-    playbackDesiredPlaying = true
-    pinnedBufferingPositionMs = Int(startPosMs)
-    playbackState = "buffering"
+    audioStreamSource = source
+    audioStreamInterrupted = false
+    recoveringAudioStream = false
+    pinnedBufferingPositionMs = target
+    playbackState = playbackDesiredPlaying ? "buffering" : "paused"
+    player.defaultRate = playbackRate
+    player.volume = playbackVolume
 
-    avPlayerStatusObservation?.invalidate()
     avPlayerStatusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) {
       [weak self] observedPlayer, _ in
       let status = observedPlayer.timeControlStatus
       Task { @MainActor [weak self] in
-        guard let self, self.avPlayer === observedPlayer else { return }
+        guard let self, self.avPlayer === observedPlayer, !self.recoveringAudioStream,
+          !self.audioStreamInterrupted, self.playbackState != "ended"
+        else { return }
         switch status {
         case .playing:
           guard self.playbackDesiredPlaying else { return }
@@ -1215,48 +1244,110 @@ final class PluginNativeCapabilitiesService: NSObject {
       }
     }
 
-    player.play()
-    if rate != 1.0 {
-      player.rate = rate
-    }
-    if specActive && player.timeControlStatus == .playing {
-      playbackState = "playing"
-      _ = syncSpectrumTimerState()
-    }
-    avPlayerEndObserver = NotificationCenter.default.addObserver(
-      forName: .AVPlayerItemDidPlayToEndTime,
-      object: item,
-      queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor [weak self] in
-        guard let self, self.avPlayer === player else { return }
-        if self.playbackLoop {
-          self.pinnedBufferingPositionMs = 0
-          player.seek(to: .zero)
-          player.play()
-          if self.playbackRate != 1.0 {
-            player.rate = self.playbackRate
-          }
-        } else {
-          let dur = self.currentPlaybackDurationMs()
-          self.playbackDesiredPlaying = false
-          self.playbackState = "ended"
-          self.playbackProgressTimer?.invalidate()
-          self.playbackProgressTimer = nil
-          self.stopSpectrumTimerOnly()
-          self.sendDeviceEvent(
-            "audio.play.ended",
-            ["playbackId": self.playbackID ?? "", "durationMs": dur]
-          )
-          self.emitPlaybackState()
+    let terminalNotifications: [NSNotification.Name] = [
+      .AVPlayerItemDidPlayToEndTime, .AVPlayerItemFailedToPlayToEndTime,
+    ]
+    avPlayerTerminalObservers = terminalNotifications.map { name in
+      NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) {
+        [weak self, weak player] _ in
+        Task { @MainActor [weak self, weak player] in
+          guard let player else { return }
+          self?.handleAudioStreamTerminal(
+            player, failed: name == .AVPlayerItemFailedToPlayToEndTime)
         }
       }
     }
+    avPlayerItemStatusObservation = item.observe(\.status, options: [.initial, .new]) {
+      [weak self, weak player] observed, _ in
+      guard observed.status == .failed else { return }
+      Task { @MainActor [weak self] in
+        guard let player else { return }
+        self?.handleAudioStreamTerminal(player, failed: true)
+      }
+    }
+    if playbackDesiredPlaying { player.play() }
     startPlaybackProgressTimer()
     emitPlaybackState()
     return specActive
   }
 
+  /// 实际进度达到曲尾才发送结束。中断时先从断点重新读取一次。
+  private func handleAudioStreamTerminal(_ player: AVPlayer, failed: Bool) {
+    guard avPlayer === player, let id = playbackID, !recoveringAudioStream,
+      !audioStreamInterrupted, playbackState != "ended", playbackState != "error"
+    else { return }
+    let seconds = player.currentTime().seconds
+    let livePosition = seconds.isFinite && seconds > 0 ? Int(seconds * 1000) : 0
+    let position = max(livePosition, pinnedBufferingPositionMs)
+    let duration = currentPlaybackDurationMs()
+    let tolerance = min(1_500, max(100, duration / 20))
+    if failed || (duration > 0 && duration - position > tolerance) {
+      pinnedBufferingPositionMs = position
+      if playbackDesiredPlaying, position > 0, !recoveredAudioStream, let source = audioStreamSource
+      {
+        recoveredAudioStream = true
+        restartAudioStream(id: id, source: source)
+      } else {
+        pauseInterruptedAudio(id: id)
+      }
+      return
+    }
+    if playbackLoop {
+      pinnedBufferingPositionMs = 0
+      player.seek(to: .zero)
+      if playbackDesiredPlaying { player.play() }
+      return
+    }
+    playbackDesiredPlaying = false
+    playbackState = "ended"
+    playbackProgressTimer?.invalidate()
+    playbackProgressTimer = nil
+    stopSpectrumTimerOnly()
+    sendDeviceEvent("audio.play.ended", ["playbackId": id, "durationMs": duration])
+    emitPlaybackState()
+  }
+
+  /// 用原地址、播放 ID 和用户当前控制状态重新读取。旧曲目的异步结果会被丢弃。
+  private func restartAudioStream(id: String, source: AudioStreamSource) {
+    guard !recoveringAudioStream else { return }
+    recoveringAudioStream = true
+    playbackState = "buffering"
+    stopSpectrumTimerOnly()
+    emitPlaybackState()
+    runManagedTask { [weak self] in
+      guard let self, self.playbackID == id else { return }
+      do {
+        _ = try await self.startAVPlayer(
+          playID: id, source: source, startPosMs: self.pinnedBufferingPositionMs)
+      } catch {
+        guard self.playbackID == id else { return }
+        self.pauseInterruptedAudio(id: id)
+      }
+    }
+  }
+
+  /// 保留发生中断的曲目和位置，插件可继续读取或自行处理错误通知。
+  private func pauseInterruptedAudio(id: String) {
+    let started = pinnedBufferingPositionMs > 0
+    recoveringAudioStream = false
+    audioStreamInterrupted = true
+    playbackDesiredPlaying = false
+    avPlayer?.pause()
+    playbackState = started ? "paused" : "error"
+    playbackProgressTimer?.invalidate()
+    playbackProgressTimer = nil
+    stopSpectrumTimerOnly()
+    sendDeviceEvent(
+      "audio.play.error",
+      [
+        "playbackId": id,
+        "code": started ? "AUDIO_INTERRUPTED" : "AUDIO_PLAY_FAILED",
+        "message": started ? "音频流读取中断，可继续播放" : "音频播放异常",
+      ])
+    emitPlaybackState()
+  }
+
+  /// 暂停当前曲目，也更新正在恢复的流的播放意图。
   private func handleAudioPause(requestId: String) {
     playbackDesiredPlaying = false
     pinnedBufferingPositionMs = currentPlaybackPositionMs()
@@ -1272,6 +1363,7 @@ final class PluginNativeCapabilitiesService: NSObject {
     sendSuccess(requestId: requestId, data: currentPlaybackStatusDict())
   }
 
+  /// 播放中断后用保留的曲目位置继续读取。
   private func handleAudioResume(requestId: String) {
     playbackDesiredPlaying = true
     if let p = avAudioPlayer {
@@ -1280,7 +1372,10 @@ final class PluginNativeCapabilitiesService: NSObject {
       playbackState = "playing"
       startPlaybackProgressTimer()
       _ = syncSpectrumTimerState()
-    } else if let p = avPlayer {
+    } else if audioStreamInterrupted, let id = playbackID, let source = audioStreamSource {
+      recoveredAudioStream = false
+      restartAudioStream(id: id, source: source)
+    } else if let p = avPlayer, !recoveringAudioStream {
       p.defaultRate = playbackRate
       p.play()
       if playbackRate != 1.0 {
@@ -1294,12 +1389,13 @@ final class PluginNativeCapabilitiesService: NSObject {
     sendSuccess(requestId: requestId, data: currentPlaybackStatusDict())
   }
 
+  /// 若重新读取正在进行，只更新其起播位置。
   private func handleAudioSeek(requestId: String, payload: [String: Any]) {
-    let posMs = max((payload["positionMs"] as? Double) ?? 0, 0)
+    let posMs = max((payload["positionMs"] as? NSNumber)?.doubleValue ?? 0, 0)
     pinnedBufferingPositionMs = Int(posMs)
     if let p = avAudioPlayer {
       p.currentTime = min(posMs / 1000.0, p.duration)
-    } else if let p = avPlayer {
+    } else if let p = avPlayer, !recoveringAudioStream, !audioStreamInterrupted {
       if playbackDesiredPlaying {
         playbackState = "buffering"
         stopSpectrumTimerOnly()
@@ -1344,6 +1440,19 @@ final class PluginNativeCapabilitiesService: NSObject {
     )
   }
 
+  /// 移除旧流观察，避免播放器替换时转发已到达的终态。
+  private func clearAVPlayerObservers() {
+    avPlayerStatusObservation?.invalidate()
+    avPlayerStatusObservation = nil
+    avPlayerItemStatusObservation?.invalidate()
+    avPlayerItemStatusObservation = nil
+    for observer in avPlayerTerminalObservers {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    avPlayerTerminalObservers.removeAll()
+  }
+
+  /// 停止插件音频并清除该曲目的流恢复状态。
   private func stopInlinePlayback(emitEvent: Bool) {
     let oldId = playbackID
     playbackProgressTimer?.invalidate()
@@ -1353,17 +1462,17 @@ final class PluginNativeCapabilitiesService: NSObject {
     playbackDesiredPlaying = false
     pinnedBufferingPositionMs = 0
     nowPlayingExplicitBuffering = false
-    avPlayerStatusObservation?.invalidate()
-    avPlayerStatusObservation = nil
-    if let obs = avPlayerEndObserver {
-      NotificationCenter.default.removeObserver(obs)
-      avPlayerEndObserver = nil
-    }
+    clearAVPlayerObservers()
     avAudioPlayer?.stop()
     avAudioPlayer = nil
     avPlayer?.pause()
     avPlayer?.replaceCurrentItem(with: nil)
     avPlayer = nil
+    audioStreamSource = nil
+    expectedPlaybackDurationMs = 0
+    recoveredAudioStream = false
+    recoveringAudioStream = false
+    audioStreamInterrupted = false
     playbackID = nil
     playbackState = "idle"
     PluginCapsuleManager.shared.syncAudioPlaybackState(
@@ -1459,13 +1568,14 @@ final class PluginNativeCapabilitiesService: NSObject {
     if url.pathExtension.lowercased() == "m3u8" {
       return false
     }
+    let owner = playbackID
     let tracks: [AVAssetTrack]
     if let loaded = try? await asset.loadTracks(withMediaType: .audio), !loaded.isEmpty {
       tracks = loaded
     } else {
       tracks = item.tracks.compactMap(\.assetTrack).filter { $0.mediaType == .audio }
     }
-    guard let audioTrack = tracks.first else {
+    guard owner == playbackID, !Task.isCancelled, let audioTrack = tracks.first else {
       return false
     }
     let buffer = PluginAudioSpectrumBuffer()
@@ -1717,6 +1827,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       Task { @MainActor [weak self] in
         guard let self, self.playbackState == "playing", let pid = self.playbackID else { return }
         let posMs = self.currentPlaybackPositionMs()
+        self.pinnedBufferingPositionMs = posMs
         self.sendDeviceEvent(
           "audio.play.progress",
           [
@@ -1737,7 +1848,9 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
   }
 
+  /// 中断和重读期间以可恢复的播放位置为准。
   private func currentPlaybackPositionMs() -> Int {
+    if recoveringAudioStream || audioStreamInterrupted { return pinnedBufferingPositionMs }
     if playbackState == "buffering" || playbackState == "loading" {
       if let p = avPlayer {
         let sec = p.currentTime().seconds
@@ -1757,14 +1870,15 @@ final class PluginNativeCapabilitiesService: NSObject {
     return 0
   }
 
+  /// 早期 EOF 可能缩小解码器的时长读数，保留已知整曲时长。
   private func currentPlaybackDurationMs() -> Int {
     if let p = avAudioPlayer {
       return max(0, Int(p.duration * 1000))
     }
     if let sec = avPlayer?.currentItem?.duration.seconds, sec.isFinite, sec > 0 {
-      return Int(sec * 1000)
+      expectedPlaybackDurationMs = max(expectedPlaybackDurationMs, Int(sec * 1000))
     }
-    return 0
+    return expectedPlaybackDurationMs
   }
 
   private func currentPlaybackBufferedMs() -> Int {
@@ -2086,19 +2200,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       Task { @MainActor [weak self] in
         guard let self else { return }
         if self.avAudioPlayer != nil || self.avPlayer != nil {
-          self.playbackDesiredPlaying = true
-          if let p = self.avAudioPlayer {
-            p.rate = self.playbackRate
-            p.play()
-            self.playbackState = "playing"
-          } else if let p = self.avPlayer {
-            p.defaultRate = self.playbackRate
-            p.play()
-            if self.playbackRate != 1.0 { p.rate = self.playbackRate }
-            self.playbackState = p.timeControlStatus == .playing ? "playing" : "buffering"
-          }
-          self.startPlaybackProgressTimer()
-          self.emitPlaybackState()
+          self.handleAudioResume(requestId: "")
         }
         self.sendDeviceEvent("audio.remoteCommand", ["command": "play"])
       }
@@ -2108,12 +2210,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       Task { @MainActor [weak self] in
         guard let self else { return }
         if self.avAudioPlayer != nil || self.avPlayer != nil {
-          self.playbackDesiredPlaying = false
-          self.pinnedBufferingPositionMs = self.currentPlaybackPositionMs()
-          self.avAudioPlayer?.pause()
-          self.avPlayer?.pause()
-          self.playbackState = "paused"
-          self.emitPlaybackState()
+          self.handleAudioPause(requestId: "")
         }
         self.sendDeviceEvent("audio.remoteCommand", ["command": "pause"])
       }
@@ -2125,26 +2222,9 @@ final class PluginNativeCapabilitiesService: NSObject {
         if self.playbackState == "playing"
           || (self.playbackDesiredPlaying && self.playbackState == "buffering")
         {
-          self.playbackDesiredPlaying = false
-          self.pinnedBufferingPositionMs = self.currentPlaybackPositionMs()
-          self.avAudioPlayer?.pause()
-          self.avPlayer?.pause()
-          self.playbackState = "paused"
-          self.emitPlaybackState()
+          self.handleAudioPause(requestId: "")
         } else if self.avAudioPlayer != nil || self.avPlayer != nil {
-          self.playbackDesiredPlaying = true
-          if let p = self.avAudioPlayer {
-            p.rate = self.playbackRate
-            p.play()
-            self.playbackState = "playing"
-          } else if let p = self.avPlayer {
-            p.defaultRate = self.playbackRate
-            p.play()
-            if self.playbackRate != 1.0 { p.rate = self.playbackRate }
-            self.playbackState = p.timeControlStatus == .playing ? "playing" : "buffering"
-          }
-          self.startPlaybackProgressTimer()
-          self.emitPlaybackState()
+          self.handleAudioResume(requestId: "")
         }
         self.sendDeviceEvent("audio.remoteCommand", ["command": "togglePlayPause"])
       }
@@ -2177,26 +2257,8 @@ final class PluginNativeCapabilitiesService: NSObject {
       let targetMs = max(0, Int(posEvent.positionTime * 1000))
       Task { @MainActor [weak self] in
         guard let self else { return }
-        self.pinnedBufferingPositionMs = targetMs
-        if let p = self.avAudioPlayer {
-          p.currentTime = min(posEvent.positionTime, p.duration)
-          self.refreshNowPlayingPlaybackState()
-        } else if let p = self.avPlayer {
-          if self.playbackDesiredPlaying {
-            self.playbackState = "buffering"
-            self.emitPlaybackState()
-          }
-          p.seek(to: CMTime(seconds: posEvent.positionTime, preferredTimescale: 1000)) {
-            [weak self] _ in
-            Task { @MainActor [weak self] in
-              guard let self, let activePlayer = self.avPlayer, activePlayer === p else { return }
-              if self.playbackDesiredPlaying && activePlayer.timeControlStatus == .playing {
-                self.playbackState = "playing"
-                self.emitPlaybackState()
-              }
-            }
-          }
-        }
+        self.handleAudioSeek(requestId: "", payload: ["positionMs": Double(targetMs)])
+        self.refreshNowPlayingPlaybackState()
         self.sendDeviceEvent("audio.remoteCommand", ["command": "seek", "positionMs": targetMs])
       }
       return .success
@@ -2393,50 +2455,17 @@ final class PluginNativeCapabilitiesService: NSObject {
         in: .whitespacesAndNewlines)
       switch command {
       case "togglePlayPause":
-        if playbackState == "playing" {
-          avAudioPlayer?.pause()
-          avPlayer?.pause()
-          playbackState = "paused"
-          stopSpectrumTimerOnly()
-          emitPlaybackState()
+        if playbackState == "playing" || (playbackDesiredPlaying && playbackState == "buffering") {
+          handleAudioPause(requestId: "")
         } else if avAudioPlayer != nil || avPlayer != nil {
-          if let p = avAudioPlayer {
-            p.rate = playbackRate
-            p.play()
-            playbackState = "playing"
-          } else if let p = avPlayer {
-            p.playImmediately(atRate: playbackRate)
-            playbackState = "playing"
-          }
-          startPlaybackProgressTimer()
-          _ = syncSpectrumTimerState()
-          emitPlaybackState()
+          handleAudioResume(requestId: "")
         }
         sendDeviceEvent("audio.remoteCommand", ["command": "togglePlayPause"])
       case "play":
-        if let p = avAudioPlayer {
-          p.rate = playbackRate
-          p.play()
-          playbackState = "playing"
-          startPlaybackProgressTimer()
-          _ = syncSpectrumTimerState()
-          emitPlaybackState()
-        } else if let p = avPlayer {
-          p.playImmediately(atRate: playbackRate)
-          playbackState = "playing"
-          startPlaybackProgressTimer()
-          _ = syncSpectrumTimerState()
-          emitPlaybackState()
-        }
+        if avAudioPlayer != nil || avPlayer != nil { handleAudioResume(requestId: "") }
         sendDeviceEvent("audio.remoteCommand", ["command": "play"])
       case "pause":
-        avAudioPlayer?.pause()
-        avPlayer?.pause()
-        if avAudioPlayer != nil || avPlayer != nil {
-          playbackState = "paused"
-          stopSpectrumTimerOnly()
-          emitPlaybackState()
-        }
+        if avAudioPlayer != nil || avPlayer != nil { handleAudioPause(requestId: "") }
         sendDeviceEvent("audio.remoteCommand", ["command": "pause"])
       case "next":
         sendDeviceEvent("audio.remoteCommand", ["command": "next"])

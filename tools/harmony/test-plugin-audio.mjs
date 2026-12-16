@@ -34,6 +34,7 @@ function audioBridge({ context = {}, sdkVersion = 26, available = true, createGa
   const playback = []
   const widgets = []
   const sessions = []
+  const players = []
   const callbacks = new Map()
   const state = { failMetadata: false, imageMime: 'image/png', choice: [], saveGate: null, shortWrite: false }
   const storage = { requests: [], bytes: [], closes: 0 }
@@ -86,7 +87,31 @@ function audioBridge({ context = {}, sdkVersion = 26, available = true, createGa
       getImageInfo: async () => ({ mimeType: state.imageMime }),
       release: async () => {},
     }) } },
-    '@kit.MediaKit': { media: { async createAVMetadataExtractor() {
+    '@kit.MediaKit': { media: {
+      BufferingInfoType: { BUFFERING_START: 1, BUFFERING_END: 2 },
+      PlaybackSpeed: { SPEED_FORWARD_1_00_X: 1 },
+      async createAVPlayer() {
+        const handlers = new Map()
+        const player = {
+          currentTime: 0, duration: 0, seeks: [],
+          on(name, callback) { handlers.set(name, callback) },
+          fire(name, ...args) {
+            if (name === 'stateChange') this.state = args[0]
+            handlers.get(name)?.(...args)
+          },
+          async prepare() { this.fire('stateChange', 'prepared') },
+          async play() { this.fire('stateChange', 'playing') },
+          async pause() { this.fire('stateChange', 'paused') },
+          async release() { this.released = true },
+          seek(position) { this.seeks.push(position) },
+          setVolume() {},
+          setSpeed() {},
+          set url(value) { this.source = value; this.fire('stateChange', 'initialized') },
+        }
+        players.push(player)
+        return player
+      },
+      async createAVMetadataExtractor() {
       return {
         async fetchMetadata() {
           const data = new ArrayBuffer(this.dataSrc.fileSize)
@@ -135,8 +160,59 @@ function audioBridge({ context = {}, sdkVersion = 26, available = true, createGa
     for (const callback of timers.values()) callback()
   }
 
-  return { bridge, send, tick, timers, metadata, playback, widgets, sessions, callbacks, responses, events, state, storage, repo }
+  return { bridge, send, tick, timers, metadata, playback, widgets, sessions, callbacks, responses, events, state, storage, repo, players }
 }
+
+test('短流从同一曲目的中断点重读，实际达到末尾后只发送一次完成', async () => {
+  const { send, events, players } = audioBridge()
+  const src = 'https://example.test/fixture.wav'
+  const start = await send('audio.play', { url: src, durationMs: 9000 })
+  assert.equal(start.durationMs, 9000)
+  const first = players[0]
+  first.duration = 3000
+  first.fire('durationUpdate', 3000)
+  first.fire('timeUpdate', 2900)
+  first.fire('stateChange', 'completed')
+  await new Promise(resolve => setImmediate(resolve))
+  const replacement = players[1]
+  assert.equal(first.released, true)
+  assert.equal(replacement.source, src)
+  assert.deepEqual(replacement.seeks, [2900])
+  assert.notEqual(replacement.state, 'playing')
+  first.fire('error', new Error('旧流错误'))
+  replacement.fire('seekDone', 2900)
+  assert.equal(replacement.state, 'playing')
+  replacement.duration = 9000
+  replacement.currentTime = 9000
+  replacement.fire('stateChange', 'completed')
+  replacement.fire('stateChange', 'completed')
+  assert.deepEqual(events.filter(event => event.name === 'audio.play.ended').map(event => event.value),
+    [{ playbackId: start.playbackId, durationMs: 9000 }])
+  assert.equal(events.filter(event => event.name === 'audio.play.error').length, 0)
+})
+
+test('第二次提前结束暂停在原曲，手动继续仍用原播放身份', async () => {
+  const { send, events, players } = audioBridge()
+  const start = await send('audio.play', { url: 'https://example.test/fixture.wav', durationMs: 9000 })
+  players[0].currentTime = 2950
+  players[0].fire('stateChange', 'completed')
+  await new Promise(resolve => setImmediate(resolve))
+  players[1].fire('seekDone', 2950)
+  players[1].currentTime = 3000
+  players[1].fire('stateChange', 'completed')
+  const status = await send('audio.status')
+  assert.equal(status.state, 'paused')
+  assert.equal(status.positionMs, 3000)
+  assert.equal(status.durationMs, 9000)
+  assert.equal(status.playbackId, start.playbackId)
+  assert.equal(events.filter(event => event.name === 'audio.play.ended').length, 0)
+  assert.equal(events.find(event => event.name === 'audio.play.error').value.code, 'AUDIO_INTERRUPTED')
+  assert.equal((await send('audio.resume')).playbackId, start.playbackId)
+  assert.deepEqual(players[2].seeks, [3000])
+  await send('audio.stop')
+  players[2].fire('seekDone', 3000)
+  assert.equal(events.at(-1).value.state, 'stopped')
+})
 
 test('插件自播按位置和速度推进行歌词，暂停、拖动和换曲同步卡片', async () => {
   const { send, tick, metadata, playback, widgets, timers, sessions } = audioBridge()

@@ -2229,6 +2229,11 @@
           "type": "number",
           "minimum": 0
         },
+        "durationMs": {
+          "type": "number",
+          "minimum": 0,
+          "description": "可选整曲时长，用于识别网络音频提前结束。0 表示未知。"
+        },
         "spectrum": {
           "$ref": "#/$defs/SpectrumOptions"
         }

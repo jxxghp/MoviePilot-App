@@ -70,6 +70,8 @@ await audio?.play({ url: 'https://cdn.example.com/audio.mp3', title: '播客单�
 
 `play()` 还接受 `startPositionMs`、`volume`（0–1，播放器内部增益）、`rate`（0.5–2.0）、`loop` 以及 `spectrum`。倍速档位、容器格式和编码能力受平台限制。调用成功表示已受理播放，后续加载错误、进度、频谱和结束通过事件获知；新一次 `play()` 会替换当前插件音频。
 
+已知整曲时长时，可在 `play()` 传入 `durationMs`。流在曲尾前中断时，App 会用同一播放 ID 从断点重读一次。重读仍失败时，已开始播放的曲目进入暂停态，并发送 `audio.play.error` 事件，错误码为 `AUDIO_INTERRUPTED`。调用 `resume()` 可继续读取同一曲目。
+
 #### 常用播放控制、系统媒体音量与频谱动态开关
 
 ```js

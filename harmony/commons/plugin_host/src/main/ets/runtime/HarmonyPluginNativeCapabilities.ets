@@ -168,6 +168,12 @@ export class HarmonyPluginNativeCapabilities {
   private playbackDurationMs: number = 0;
   private playbackPositionMs: number = 0;
   private playbackProgressTimer: number = -1;
+  private playbackSequence: number = 0;
+  private audioStream: ResolvedStreamSource | null = null;
+  private audioWantsPlayback: boolean = false;
+  private audioPreparing: boolean = false;
+  private audioInterrupted: boolean = false;
+  private audioRetried: boolean = false;
 
   // Keep-awake state
   private keepAwakeEnabled: boolean = false;
@@ -417,7 +423,9 @@ export class HarmonyPluginNativeCapabilities {
         });
         return true;
       case 'audio.seek':
-        this.handleAudioSeek(requestId, payload);
+        this.performInlineSeek(typeof payload['positionMs'] === 'number' ?
+          Math.max(0, Math.floor(payload['positionMs'] as number)) : 0);
+        this.sendOk(requestId, JSON.stringify(this.currentPlaybackStatusObj()));
         return true;
       case 'audio.setRate':
         this.handleAudioSetRate(requestId, payload);
@@ -1277,13 +1285,21 @@ export class HarmonyPluginNativeCapabilities {
 
   // MARK: - Inline Audio Playback (`audio.*`)
 
+  /** 启动插件音频，异步切源时只允许最新请求提交播放器。 */
   private async handleAudioPlay(requestId: string, payload: Record<string, Object>): Promise<void> {
-    await this.stopInlinePlayback(false);
+    const stopping = this.stopInlinePlayback(false);
+    const generation = this.playbackSequence;
+    await stopping;
+    if (generation !== this.playbackSequence) {
+      this.sendErr(requestId, 'AUDIO_PLAY_FAILED', 409, '播放请求已替换');
+      return;
+    }
 
     const loop = typeof payload['loop'] === 'boolean' ? (payload['loop'] as boolean) : false;
     const volume = typeof payload['volume'] === 'number' ? Math.max(0, Math.min(1, payload['volume'] as number)) : 1.0;
     const rate = typeof payload['rate'] === 'number' ? Math.max(0.5, Math.min(2.0, payload['rate'] as number)) : 1.0;
     const startPosMs = typeof payload['startPositionMs'] === 'number' ? Math.max(0, Math.floor(payload['startPositionMs'] as number)) : 0;
+    const expectedDuration = typeof payload['durationMs'] === 'number' ? payload['durationMs'] as number : 0;
     const showInStatusBar = typeof payload['showInStatusBar'] === 'boolean' ? (payload['showInStatusBar'] as boolean) : true;
     const playTitle = typeof payload['title'] === 'string' ? (payload['title'] as string).trim() : '';
     const playArtist = typeof payload['artist'] === 'string' ? (payload['artist'] as string).trim() : '';
@@ -1296,13 +1312,15 @@ export class HarmonyPluginNativeCapabilities {
     const rawApi = typeof payload['apiPath'] === 'string' ? (payload['apiPath'] as string) : '';
     const rawUrl = typeof payload['url'] === 'string' ? (payload['url'] as string) : '';
 
-    const playId = `play_${Date.now()}`;
+    const playId = `play_${Date.now()}_${generation}`;
     this.playbackId = playId;
     this.playbackLoop = loop;
     this.playbackVolume = volume;
     this.playbackRate = rate;
     this.playbackState = 'buffering';
-    this.playbackDurationMs = 0;
+    this.audioWantsPlayback = true;
+    this.audioPreparing = true;
+    this.playbackDurationMs = Number.isFinite(expectedDuration) && expectedDuration > 0 ? Math.floor(expectedDuration) : 0;
     this.playbackPositionMs = startPosMs;
     if (showInStatusBar && playTitle.length > 0) {
       this.applyNowPlayingSession(
@@ -1310,7 +1328,7 @@ export class HarmonyPluginNativeCapabilities {
         playArtist,
         playAlbum,
         playArtworkUrl,
-        0,
+        this.playbackDurationMs,
         startPosMs,
         true,
         rate
@@ -1319,98 +1337,6 @@ export class HarmonyPluginNativeCapabilities {
     this.emitPlaybackState();
 
     try {
-      const player = await media.createAVPlayer();
-      this.avPlayer = player;
-      let responded = false;
-
-      player.on('bufferingUpdate', (infoType: media.BufferingInfoType, _val: number) => {
-        if (this.playbackId !== playId) { return; }
-        if (infoType === media.BufferingInfoType.BUFFERING_START) {
-          if (this.playbackState === 'playing') {
-            this.playbackState = 'buffering';
-            this.emitPlaybackState();
-          }
-        } else if (infoType === media.BufferingInfoType.BUFFERING_END) {
-          if (this.playbackState === 'buffering' && player.state === 'playing') {
-            this.playbackState = 'playing';
-            this.emitPlaybackState();
-          }
-        }
-      });
-      player.on('timeUpdate', (ms: number) => {
-        if (this.playbackId === playId && Number.isFinite(ms) && ms >= 0) {
-          this.playbackPositionMs = Math.floor(ms);
-          if (this.nowPlayingPlaybackId === playId) {
-            this.nowPlayingAnchorMs = this.playbackPositionMs;
-            this.refreshNowPlayingLyric(this.playbackPositionMs, this.playbackState === 'playing');
-          }
-        }
-      });
-      player.on('durationUpdate', (ms: number) => {
-        if (this.playbackId === playId && Number.isFinite(ms) && ms > 0) {
-          this.playbackDurationMs = Math.floor(ms);
-        }
-      });
-      player.on('error', (err) => {
-        if (this.playbackId !== playId) { return; }
-        const msg = err ? String(err.message ?? err) : '音频播放失败';
-        this.playbackState = 'error';
-        this.stopPlaybackProgressTimer();
-        this.emitPlaybackState();
-        this.sendDeviceEvent('audio.play.error', `{"playbackId":${JSON.stringify(playId)},"code":"AVPLAYER_ERROR","message":${JSON.stringify(msg)}}`);
-        if (!responded) {
-          responded = true;
-          this.sendErr(requestId, 'AUDIO_PLAY_FAILED', 500, msg);
-        }
-      });
-      player.on('stateChange', (state: string) => {
-        if (this.playbackId !== playId) { return; }
-        if (state === 'initialized') {
-          player.prepare().catch(() => {});
-        } else if (state === 'prepared') {
-          player.loop = loop;
-          player.setVolume(volume);
-          if (startPosMs > 0) {
-            player.seek(startPosMs);
-          }
-          player.play().catch(() => {});
-        } else if (state === 'playing') {
-          this.playbackState = 'playing';
-          this.applyPlaybackRate(player, rate);
-          this.startPlaybackProgressTimer();
-          if (showInStatusBar && playTitle.length > 0 && !responded) {
-            this.applyNowPlayingSession(
-              playTitle,
-              playArtist,
-              playAlbum,
-              playArtworkUrl,
-              this.playbackDurationMs,
-              startPosMs,
-              true,
-              rate
-            ).catch(() => {});
-          }
-          this.emitPlaybackState();
-          if (!responded) {
-            responded = true;
-            this.sendOk(
-              requestId,
-              `{"playbackId":${JSON.stringify(playId)},"state":"playing","durationMs":${this.playbackDurationMs},"spectrumActive":false}`
-            );
-          }
-        } else if (state === 'paused') {
-          this.playbackState = 'paused';
-          this.emitPlaybackState();
-        } else if (state === 'completed') {
-          if (!this.playbackLoop) {
-            this.playbackState = 'ended';
-            this.stopPlaybackProgressTimer();
-            this.sendDeviceEvent('audio.play.ended', `{"playbackId":${JSON.stringify(playId)},"durationMs":${this.playbackDurationMs}}`);
-            this.emitPlaybackState();
-          }
-        }
-      });
-
       if (rawB64.length > 0) {
         const ctx = this.getContext();
         if (!ctx) {
@@ -1426,15 +1352,10 @@ export class HarmonyPluginNativeCapabilities {
         const rf = fileIo.openSync(tempPath, fileIo.OpenMode.READ_ONLY);
         this.playbackTempPath = tempPath;
         this.playbackFd = rf.fd;
-        player.fdSrc = { fd: rf.fd };
       } else if (storage.length > 0 && path.length > 0) {
         const resolved = await this.resolveStorageStreamSource(storage, path);
-        if (resolved.authHeader.length > 0) {
-          const src = media.createMediaSourceWithUrl(resolved.url, { 'Authorization': resolved.authHeader });
-          await player.setMediaSource(src, { preferredBufferDuration: 8 });
-        } else {
-          player.url = resolved.url;
-        }
+        if (this.playbackId !== playId) { throw new Error('播放请求已替换'); }
+        this.audioStream = resolved;
       } else if (rawApi.length > 0 || rawUrl.startsWith('/')) {
         const candidatePath = rawApi.length > 0 ? rawApi : rawUrl;
         const normalized = RustCoreBridge.validatePluginApiPath(candidatePath);
@@ -1443,50 +1364,237 @@ export class HarmonyPluginNativeCapabilities {
         if (!normalized || origin.length === 0 || token.length === 0) {
           throw new Error('非法或未认证的 API 路径');
         }
-        const src = media.createMediaSourceWithUrl(`${origin}${normalized}`, {
-          'Authorization': `Bearer ${token}`,
-          'X-MoviePilot-Locale': 'zh-CN'
-        });
-        await player.setMediaSource(src, { preferredBufferDuration: 8 });
+        this.audioStream = { url: `${origin}${normalized}`, authHeader: `Bearer ${token}`, locale: 'zh-CN' };
       } else if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-        player.url = rawUrl;
+        this.audioStream = { url: rawUrl, authHeader: '' };
       } else {
         throw new Error('请提供 url、base64、apiPath 或 storage+path 音频源');
       }
+      await this.openInlineAudio(playId, requestId);
     } catch (err) {
-      await this.stopInlinePlayback(false);
+      if (this.playbackId === playId) { await this.stopInlinePlayback(false); }
       this.sendErr(requestId, 'AUDIO_PLAY_FAILED', 500, err ? String(err) : '无法启动原生音频播放');
     }
   }
 
+  /** 从当前授权的地址或文件描述符建连，保留播放身份和系统播控。 */
+  private async openInlineAudio(playId: string, requestId: string = ''): Promise<void> {
+    const player = await media.createAVPlayer();
+    if (this.playbackId !== playId) {
+      await player.release();
+      throw new Error('播放请求已替换');
+    }
+    this.avPlayer = player;
+    const isCurrent = (): boolean => this.avPlayer === player && this.playbackId === playId && !this.audioInterrupted;
+    let responded = requestId.length === 0;
+    let seekingToStart = false;
+    const failed = (message: string): void => {
+      if (!isCurrent()) { return; }
+      if (!responded) {
+        responded = true;
+        this.sendErr(requestId, 'AUDIO_PLAY_FAILED', 500, message);
+      }
+      this.handleInlineAudioTerminal(playId, player, true);
+    };
+    const start = (): void => {
+      if (this.audioWantsPlayback) { player.play().catch(() => failed('无法继续播放')); }
+    };
+
+    player.on('bufferingUpdate', (infoType: media.BufferingInfoType) => {
+      if (!isCurrent() || !this.audioWantsPlayback) { return; }
+      if (infoType === media.BufferingInfoType.BUFFERING_START && this.playbackState === 'playing') {
+        this.playbackState = 'buffering';
+        this.emitPlaybackState();
+      } else if (infoType === media.BufferingInfoType.BUFFERING_END &&
+        this.playbackState === 'buffering' && player.state === 'playing') {
+        this.playbackState = 'playing';
+        this.emitPlaybackState();
+      }
+    });
+    player.on('timeUpdate', (ms: number) => {
+      if (!isCurrent() || this.audioPreparing || !Number.isFinite(ms) || ms < 0) { return; }
+      this.playbackPositionMs = Math.floor(ms);
+      if (this.nowPlayingPlaybackId === playId) {
+        this.nowPlayingAnchorMs = this.playbackPositionMs;
+        this.refreshNowPlayingLyric(this.playbackPositionMs, this.playbackState === 'playing');
+      }
+    });
+    player.on('durationUpdate', (ms: number) => {
+      if (isCurrent() && Number.isFinite(ms) && ms > 0) {
+        this.playbackDurationMs = Math.max(this.playbackDurationMs, Math.floor(ms));
+      }
+    });
+    player.on('seekDone', () => {
+      if (!isCurrent() || !seekingToStart) { return; }
+      seekingToStart = false;
+      this.audioPreparing = false;
+      start();
+    });
+    player.on('error', () => failed('原生音频播放异常'));
+    player.on('stateChange', (state: string) => {
+      if (!isCurrent()) { return; }
+      if (state === 'initialized') {
+        player.prepare().catch(() => failed('无法准备音频流'));
+      } else if (state === 'prepared') {
+        try {
+          player.loop = this.playbackLoop && this.audioStream === null;
+          player.setVolume(this.playbackVolume);
+          if (this.playbackPositionMs > 0) {
+            seekingToStart = true;
+            player.seek(this.playbackPositionMs);
+          } else {
+            this.audioPreparing = false;
+            start();
+          }
+        } catch {
+          failed('无法设置音频播放位置');
+        }
+      } else if (state === 'playing') {
+        if (!this.audioWantsPlayback) {
+          player.pause().catch(() => {});
+          return;
+        }
+        this.playbackState = 'playing';
+        this.applyPlaybackRate(player, this.playbackRate);
+        this.startPlaybackProgressTimer();
+        this.emitPlaybackState();
+        if (!responded) {
+          responded = true;
+          this.sendOk(requestId,
+            `{"playbackId":${JSON.stringify(playId)},"state":"playing","durationMs":${this.playbackDurationMs},"spectrumActive":false}`);
+        }
+      } else if (state === 'paused' && !this.audioWantsPlayback) {
+        this.playbackState = 'paused';
+        this.emitPlaybackState();
+      } else if (state === 'completed') {
+        this.handleInlineAudioTerminal(playId, player, false);
+      }
+    });
+
+    const source = this.audioStream;
+    if (this.playbackFd >= 0) {
+      player.fdSrc = { fd: this.playbackFd };
+    } else if (source && source.authHeader.length > 0) {
+      const headers: Record<string, string> = { 'Authorization': source.authHeader };
+      if (source.locale) { headers['X-MoviePilot-Locale'] = source.locale; }
+      const src = media.createMediaSourceWithUrl(source.url, headers);
+      await player.setMediaSource(src, { preferredBufferDuration: 8 });
+    } else if (source) {
+      player.url = source.url;
+    } else {
+      throw new Error('缺少音频来源');
+    }
+  }
+
+  /** 区分真实曲尾和提前断流，重读一次后仍失败则保留断点。 */
+  private handleInlineAudioTerminal(playId: string, player: media.AVPlayer, failed: boolean): void {
+    if (this.playbackState === 'ended' || this.playbackState === 'error') { return; }
+    if (Number.isFinite(player.currentTime) && player.currentTime > this.playbackPositionMs) {
+      this.playbackPositionMs = Math.floor(player.currentTime);
+    }
+    if (Number.isFinite(player.duration) && player.duration > this.playbackDurationMs) {
+      this.playbackDurationMs = Math.floor(player.duration);
+    }
+    const duration = this.playbackDurationMs;
+    const tolerance = Math.min(1500, Math.max(100, Math.floor(duration / 20)));
+    const early = this.audioStream !== null && duration > 0 && duration - this.playbackPositionMs > tolerance;
+    if (failed || early) {
+      if (this.audioStream && this.audioWantsPlayback && !this.audioPreparing &&
+        !this.audioRetried && this.playbackPositionMs > 0) {
+        this.audioRetried = true;
+        this.restartInlineAudio(playId).catch(() => {});
+      } else {
+        this.pauseInterruptedAudio(playId);
+      }
+      return;
+    }
+    if (this.playbackLoop) {
+      if (this.audioStream && this.audioWantsPlayback) {
+        this.playbackPositionMs = 0;
+        this.audioRetried = false;
+        this.restartInlineAudio(playId).catch(() => {});
+      }
+      return;
+    }
+    this.audioWantsPlayback = false;
+    this.playbackState = 'ended';
+    this.stopPlaybackProgressTimer();
+    this.sendDeviceEvent('audio.play.ended', `{"playbackId":${JSON.stringify(playId)},"durationMs":${duration}}`);
+    this.emitPlaybackState();
+  }
+
+  /** 解除旧解码器的归属后，从同一曲目的断点重新加载。 */
+  private async restartInlineAudio(playId: string): Promise<void> {
+    if (this.audioPreparing) { return; }
+    const old = this.avPlayer;
+    this.avPlayer = null;
+    this.audioPreparing = true;
+    this.audioInterrupted = false;
+    this.playbackState = 'buffering';
+    this.stopPlaybackProgressTimer();
+    this.emitPlaybackState();
+    try {
+      if (old) { await old.release().catch(() => {}); }
+      if (this.playbackId !== playId) { return; }
+      await this.openInlineAudio(playId);
+    } catch {
+      if (this.playbackId === playId) { this.pauseInterruptedAudio(playId); }
+    }
+  }
+
+  /** 通知插件中断原因，播放中断点仍可手动继续。 */
+  private pauseInterruptedAudio(playId: string): void {
+    this.audioPreparing = false;
+    this.audioInterrupted = true;
+    this.audioWantsPlayback = false;
+    const started = this.audioStream !== null && this.playbackPositionMs > 0;
+    this.playbackState = started ? 'paused' : 'error';
+    this.stopPlaybackProgressTimer();
+    this.sendDeviceEvent('audio.play.error', JSON.stringify({
+      playbackId: playId,
+      code: started ? 'AUDIO_INTERRUPTED' : 'AVPLAYER_ERROR',
+      message: started ? '音频流读取中断，可继续播放' : '音频播放异常'
+    }));
+    this.emitPlaybackState();
+  }
+
+  /** 暂停当前音频，正在重读的播放器也保留暂停意图。 */
   private async handleAudioPause(requestId: string): Promise<void> {
-    if (this.avPlayer) {
+    const playId = this.playbackId;
+    this.audioWantsPlayback = false;
+    if (!this.audioPreparing && !this.audioInterrupted && this.avPlayer?.state === 'playing') {
       try { await this.avPlayer.pause(); } catch { /* ignore */ }
+    }
+    if (playId.length > 0 && playId === this.playbackId && !this.audioWantsPlayback) {
       this.playbackState = 'paused';
     }
     this.emitPlaybackState();
     this.sendOk(requestId, JSON.stringify(this.currentPlaybackStatusObj()));
   }
 
+  /** 原流中断后继续请求同一首曲目。 */
   private async handleAudioResume(requestId: string): Promise<void> {
-    if (this.avPlayer) {
+    const playId = this.playbackId;
+    this.audioWantsPlayback = true;
+    if (this.audioInterrupted && this.audioStream && playId.length > 0) {
+      this.audioRetried = false;
+      await this.restartInlineAudio(playId);
+    } else if (this.avPlayer && !this.audioPreparing) {
       try { await this.avPlayer.play(); } catch { /* ignore */ }
-      this.playbackState = 'playing';
-      this.startPlaybackProgressTimer();
     }
     this.emitPlaybackState();
     this.sendOk(requestId, JSON.stringify(this.currentPlaybackStatusObj()));
   }
 
   /** 拖动原生播放器后立即刷新播控位置和当前歌词。 */
-  private handleAudioSeek(requestId: string, payload: Record<string, Object>): void {
-    const posMs = typeof payload['positionMs'] === 'number' ? Math.max(0, Math.floor(payload['positionMs'] as number)) : 0;
-    if (this.avPlayer) {
-      try { this.avPlayer.seek(posMs); } catch { /* ignore */ }
+  private performInlineSeek(posMs: number): void {
+    if (this.playbackId.length > 0) {
+      if (this.avPlayer && !this.audioPreparing && !this.audioInterrupted) {
+        try { this.avPlayer.seek(posMs); } catch { /* ignore */ }
+      }
       this.playbackPositionMs = posMs;
       this.syncPluginAvSessionState();
     }
-    this.sendOk(requestId, JSON.stringify(this.currentPlaybackStatusObj()));
   }
 
   /** 将原生播放速度同步到系统进度。 */
@@ -1530,20 +1638,19 @@ export class HarmonyPluginNativeCapabilities {
   /** 停止原生播放器并冻结对应系统会话的播放位置。 */
   private async stopInlinePlayback(emitEvent: boolean): Promise<void> {
     const oldId = this.playbackId;
+    const oldPlayer = this.avPlayer;
+    const oldFd = this.playbackFd;
+    const oldPath = this.playbackTempPath;
+    this.playbackSequence++;
     this.stopPlaybackProgressTimer();
-    if (this.avPlayer) {
-      try { await this.avPlayer.stop(); } catch { /* ignore */ }
-      try { await this.avPlayer.release(); } catch { /* ignore */ }
-      this.avPlayer = null;
-    }
-    if (this.playbackFd >= 0) {
-      try { fileIo.closeSync(this.playbackFd); } catch { /* ignore */ }
-      this.playbackFd = -1;
-    }
-    if (this.playbackTempPath.length > 0) {
-      try { fileIo.unlinkSync(this.playbackTempPath); } catch { /* ignore */ }
-      this.playbackTempPath = '';
-    }
+    this.avPlayer = null;
+    this.playbackFd = -1;
+    this.playbackTempPath = '';
+    this.audioStream = null;
+    this.audioWantsPlayback = false;
+    this.audioPreparing = false;
+    this.audioInterrupted = false;
+    this.audioRetried = false;
     this.playbackId = '';
     this.playbackState = 'idle';
     if (oldId.length > 0 && this.nowPlayingPlaybackId === oldId) {
@@ -1557,6 +1664,15 @@ export class HarmonyPluginNativeCapabilities {
         'audio.play.state',
         `{"playbackId":${JSON.stringify(oldId)},"state":"stopped","positionMs":0,"durationMs":0,"rate":${this.playbackRate},"volume":${this.playbackVolume}}`
       );
+    }
+    if (oldPlayer) {
+      try { await oldPlayer.release(); } catch { /* ignore */ }
+    }
+    if (oldFd >= 0) {
+      try { fileIo.closeSync(oldFd); } catch { /* ignore */ }
+    }
+    if (oldPath.length > 0) {
+      try { fileIo.unlinkSync(oldPath); } catch { /* ignore */ }
     }
   }
 
@@ -1823,21 +1939,12 @@ export class HarmonyPluginNativeCapabilities {
     try {
       s.on('play', () => {
         if (!active()) { return; }
-        if (this.avPlayer) {
-          this.avPlayer.play().catch(() => {});
-          this.playbackState = 'playing';
-          this.startPlaybackProgressTimer();
-          this.emitPlaybackState();
-        }
+        if (this.playbackId.length > 0) { this.handleAudioResume('').catch(() => {}); }
         this.sendDeviceEvent('audio.remoteCommand', '{"command":"play"}');
       });
       s.on('pause', () => {
         if (!active()) { return; }
-        if (this.avPlayer) {
-          this.avPlayer.pause().catch(() => {});
-          this.playbackState = 'paused';
-          this.emitPlaybackState();
-        }
+        if (this.playbackId.length > 0) { this.handleAudioPause('').catch(() => {}); }
         this.sendDeviceEvent('audio.remoteCommand', '{"command":"pause"}');
       });
       s.on('stop', () => {
@@ -1855,10 +1962,8 @@ export class HarmonyPluginNativeCapabilities {
       s.on('seek', (timeMs: number) => {
         if (!active() || !this.nowPlayingRemoteSeek || !Number.isFinite(timeMs)) { return; }
         const target = Math.max(0, Math.floor(timeMs));
-        if (this.avPlayer && this.nowPlayingPlaybackId === this.playbackId) {
-          try { this.avPlayer.seek(target); } catch { /* ignore */ }
-          this.playbackPositionMs = target;
-          this.syncPluginAvSessionState();
+        if (this.playbackId.length > 0 && this.nowPlayingPlaybackId === this.playbackId) {
+          this.performInlineSeek(target);
         }
         this.sendDeviceEvent('audio.remoteCommand', `{"command":"seek","positionMs":${target}}`);
       });
@@ -2854,17 +2959,12 @@ export class HarmonyPluginNativeCapabilities {
       if (rawKind === 'audio' || rawKind === 'nowplaying') {
         const command = typeof cmd['command'] === 'string' ? (cmd['command'] as string).trim() : '';
         if (command === 'togglePlayPause') {
-          if (this.playbackState === 'playing') {
-            if (this.avPlayer) {
-              this.avPlayer.pause().catch(() => {});
+          if (this.playbackId.length > 0) {
+            if (this.audioWantsPlayback) {
+              this.handleAudioPause('').catch(() => {});
+            } else {
+              this.handleAudioResume('').catch(() => {});
             }
-            this.playbackState = 'paused';
-            this.emitPlaybackState();
-          } else if (this.avPlayer) {
-            this.avPlayer.play().catch(() => {});
-            this.playbackState = 'playing';
-            this.startPlaybackProgressTimer();
-            this.emitPlaybackState();
           }
           this.sendDeviceEvent('audio.remoteCommand', '{"command":"togglePlayPause"}');
         } else if (command === 'toggleLike') {
@@ -3085,4 +3185,5 @@ export class HarmonyPluginNativeCapabilities {
 interface ResolvedStreamSource {
   url: string;
   authHeader: string;
+  locale?: string;
 }
