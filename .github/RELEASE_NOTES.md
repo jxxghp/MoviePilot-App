@@ -11,7 +11,8 @@ MoviePilot 现已全面提供 **iOS / iPadOS**、**Android** 与 **HarmonyOS NEX
 
 | 平台 | 版本 | 产物文件 | 适用设备与安装说明 |
 | :--- | :--- | :--- | :--- |
-| **iOS / iPadOS** | `2.1.3` | `MoviePilot-2.1.3-ios-unsigned.ipa` | 需要 **iOS 16+**（小组件需 iOS 17+），下载后使用个人或企业证书重签安装（重签小组件请保持一致的 App Groups）。 |
+| **iOS / iPadOS 标准包** | `2.1.3` | `MoviePilot-2.1.3-ios-unsigned.ipa` | iOS / iPadOS 17.4+，使用 AetherEngine 7.83.1。下载后重签安装。 |
+| **iOS / iPadOS 兼容包** | `2.1.3` | `MoviePilot-2.1.3-ios-legacy-unsigned.ipa` | iOS / iPadOS 16–17.3，使用 AetherEngine 6.89.1。小组件需 iOS 17，重签时保持 App Groups 一致。 |
 | **Android（推荐）** | `2.1.3` | `MoviePilot-2.1.3-android-arm64-v8a.apk` | 适用于绝大多数现代 64 位 ARM 手机与平板（**Android 10 / API 29+**），体积更小，可直接安装。 |
 | **Android（通用）** | `2.1.3` | `MoviePilot-2.1.3-android-universal.apk` | 同时包含 `arm64-v8a`、`armeabi-v7a` 与 `x86_64` 架构，兼容 32 位旧设备、电视盒子与桌面模拟器。 |
 | **HarmonyOS NEXT** | `2.1.3` | `MoviePilot-2.1.3-harmony-unsigned.hap` | 适用于 **HarmonyOS NEXT（API 12+）**，供开发者使用 DevEco Studio / 签名工具配置证书后安装至真机或模拟器。 |

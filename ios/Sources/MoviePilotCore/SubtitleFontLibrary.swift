@@ -100,7 +100,7 @@ public final class SubtitleFontLibrary: Sendable {
     return try result.get()
   }
 
-  /// 把一个字体上移或下移一行，首项会成为增强内核默认字体。
+  /// 把一个字体上移或下移一行，首项会成为播放时文本字幕的默认字体。
   public func move(_ id: UUID, offset: Int) throws -> State {
     try lock.withLock {
       var state = try readState()
@@ -137,7 +137,7 @@ public final class SubtitleFontLibrary: Sendable {
     }
   }
 
-  /// 只把当前启用且完整的字体交给 libass，优先顺序与设置中的列表一致。
+  /// 只把当前启用且完整的字体交给字幕渲染层，优先顺序与设置中的列表一致。
   public func preparePlayback() throws -> Playback? {
     try lock.withLock {
       let files = FileManager.default

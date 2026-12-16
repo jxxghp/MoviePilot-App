@@ -18,6 +18,17 @@ struct ClientReleaseTests {
     #expect(!release.isNewer(than: "2.1.11"))
   }
 
+  /// 旧系统只接受明确包含兼容包的发行。
+  @Test func requiresLegacyAssetOnOlderIOS() throws {
+    let release = try ClientRelease.fromMetadata(
+      metadata(asset: "MoviePilot-2.1.10-ios-legacy-unsigned.ipa"), needsLegacyPackage: true)
+    #expect(release.version == "2.1.10")
+    #expect(throws: URLError.self) {
+      try ClientRelease.fromMetadata(
+        metadata(asset: "MoviePilot-2.1.10-ios-unsigned.ipa"), needsLegacyPackage: true)
+    }
+  }
+
   /// 末尾版本不一致、只有其他端产物或预发布时不给出升级结果。
   @Test func rejectsUnusableReleases() throws {
     for asset in ["MoviePilot-2.1.9-ios-unsigned.ipa", "MoviePilot-2.1.10-harmony-unsigned.hap"] {

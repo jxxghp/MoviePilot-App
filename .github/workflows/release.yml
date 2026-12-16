@@ -102,19 +102,32 @@ jobs:
 
   build-ios:
     needs: prepare
-    runs-on: macos-26
+    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            suffix: ios-unsigned
+          - variant: legacy
+            lockfile: ios/Package.legacy.resolved
+            suffix: ios-legacy-unsigned
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Install XcodeGen
+        if: matrix.variant == 'legacy'
+        run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Cache Xcode SwiftPM dependencies
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/SourcePackages
-          key: spm-packages-${{ runner.os }}-${{ hashFiles('ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          key: spm-packages-${{ runner.os }}-${{ matrix.variant }}-${{ hashFiles(matrix.lockfile) }}
           restore-keys: |
-            spm-packages-${{ runner.os }}-
+            spm-packages-${{ runner.os }}-${{ matrix.variant }}-
       - name: Cache SwiftPM core build
         uses: actions/cache@v6
         with:
@@ -123,16 +136,18 @@ jobs:
           restore-keys: |
             swiftpm-core-${{ runner.os }}-
       - name: Run Swift core tests
+        if: matrix.variant == 'standard'
         run: zsh tools/ios/test-core.sh
       - name: Build and verify unsigned iOS IPA
         env:
           CLONED_SOURCE_PACKAGES_DIR: ${{ runner.temp }}/SourcePackages
           MOVIEPILOT_IOS_NATIVE_PASSKEYS: "1"
+          MOVIEPILOT_IOS_VARIANT: ${{ matrix.variant }}
         run: bash tools/ios/build-ipa.sh "${{ needs.prepare.outputs.version }}" artifacts
       - uses: actions/upload-artifact@v7
         with:
-          name: ios-release-assets
-          path: artifacts/MoviePilot-${{ needs.prepare.outputs.version }}-ios-unsigned.ipa
+          name: ios-release-assets-${{ matrix.variant }}
+          path: artifacts/MoviePilot-${{ needs.prepare.outputs.version }}-${{ matrix.suffix }}.ipa
           if-no-files-found: error
           retention-days: 7
 
@@ -256,6 +271,7 @@ jobs:
         run: |
           ls -lh
           test -f "MoviePilot-${RELEASE_VERSION}-ios-unsigned.ipa"
+          test -f "MoviePilot-${RELEASE_VERSION}-ios-legacy-unsigned.ipa"
           test -f "MoviePilot-${ANDROID_VERSION}-android-arm64-v8a.apk"
           test -f "MoviePilot-${ANDROID_VERSION}-android-universal.apk"
           test -f "MoviePilot-${HARMONY_VERSION}-harmony-unsigned.hap"

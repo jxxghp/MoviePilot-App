@@ -35,7 +35,7 @@ enum ExternalPlayerLauncher {
     let template = PlaybackEnginePreferences.externalPlayerTemplate
     if !template.isEmpty,
       !url.isFileURL,
-      let customURL = PlaybackEngineRouter.buildExternalPlayerURL(
+      let customURL = buildExternalPlayerURL(
         template: template,
         mediaURL: url.absoluteString,
         title: title
@@ -54,5 +54,57 @@ enum ExternalPlayerLauncher {
     }
     presenter.present(activity, animated: true)
     return true
+  }
+
+  /// 安全校验并渲染自定义外部播放器 URL 模板（拒绝危险协议与内嵌凭据链接）。
+  private static func buildExternalPlayerURL(
+    template: String,
+    mediaURL: String,
+    title: String
+  ) -> URL? {
+    let cleanTpl = template.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanMedia = mediaURL.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !cleanTpl.isEmpty,
+      let mediaComps = URLComponents(string: cleanMedia),
+      let mediaScheme = mediaComps.scheme?.lowercased(),
+      mediaScheme == "http" || mediaScheme == "https",
+      let host = mediaComps.host, !host.isEmpty,
+      mediaComps.user == nil, mediaComps.password == nil,
+      let schemeRange = cleanTpl.range(of: "://")
+    else {
+      return nil
+    }
+    let scheme = cleanTpl[..<schemeRange.lowerBound]
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .lowercased()
+    let blockedSchemes: Set<String> = [
+      "javascript", "vbscript", "data", "file", "about", "blob", "tel", "sms",
+    ]
+    guard !scheme.isEmpty,
+      !blockedSchemes.contains(scheme),
+      scheme.first?.isLetter == true,
+      scheme.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+-.".contains($0)) })
+    else {
+      return nil
+    }
+
+    var allowed = CharacterSet.alphanumerics
+    allowed.insert(charactersIn: "-_.~")
+    let encodedURL = cleanMedia.addingPercentEncoding(withAllowedCharacters: allowed) ?? cleanMedia
+    let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let encodedTitle =
+      cleanTitle.addingPercentEncoding(withAllowedCharacters: allowed) ?? cleanTitle
+
+    let rendered: String
+    if cleanTpl.contains("{url}") || cleanTpl.contains("{raw_url}") {
+      rendered =
+        cleanTpl
+        .replacingOccurrences(of: "{url}", with: encodedURL)
+        .replacingOccurrences(of: "{raw_url}", with: cleanMedia)
+        .replacingOccurrences(of: "{title}", with: encodedTitle)
+    } else {
+      rendered = cleanTpl + encodedURL
+    }
+    return URL(string: rendered)
   }
 }

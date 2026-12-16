@@ -1,5 +1,5 @@
+import AetherEngine
 import Foundation
-import Libbluray
 import MoviePilotCore
 
 /// 由当前设备授权的无保护蓝光光盘及其可播放列表。
@@ -36,57 +36,58 @@ struct NativeBluRayDisc: Sendable {
   let location: URL
   let playlists: [Playlist]
 
-  /// 优先展示 libbluray 识别的正片，列表按时长排序。
+  /// 引擎识别的正片标题 ID。
   let mainPlaylistID: UInt32
 
-  /// 仅允许系统选择的本地镜像或含 BDMV 的文件夹。
+  /// 使用 AetherEngine 的光盘标题顺序与章节轴，确保选择和载入使用同一个 ID。
   static func read(_ selected: URL) throws -> Self {
     guard selected.isFileURL else { throw ReadError.unreadable }
-    let isDirectory = (try? selected.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-    let location: URL
-    if isDirectory {
-      location =
-        selected.lastPathComponent.caseInsensitiveCompare("BDMV") == .orderedSame
-        ? selected.deletingLastPathComponent() : selected
-    } else {
-      guard selected.pathExtension.caseInsensitiveCompare("iso") == .orderedSame else {
-        throw ReadError.unreadable
+    #if !AETHER_ENGINE_LEGACY
+      if (try? selected.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+        let reader = try LocalBluRayDirectory(selected)
+        let result = try AetherEngine.probe(source: .custom(reader))
+        let mainID = result.selectedDiscTitleID ?? 0
+        let playlists = result.discTitles.compactMap { title in
+          guard title.playlist != nil, let id = UInt32(exactly: title.id) else {
+            return nil as Playlist?
+          }
+          return Playlist(
+            id: id, durationMs: milliseconds(title.durationSeconds),
+            chapterPositionsMs: title.id == mainID
+              ? result.discChapters.map { milliseconds($0.startSeconds) } : [])
+        }
+        guard let first = playlists.first else { throw ReadError.noTitles }
+        return Self(
+          location: selected, playlists: playlists,
+          mainPlaylistID: UInt32(exactly: mainID) ?? first.id)
       }
-      location = selected
-    }
-    guard let disc = location.path.withCString({ bd_open($0, nil) }) else {
+    #endif
+    guard selected.pathExtension.caseInsensitiveCompare("iso") == .orderedSame else {
       throw ReadError.unreadable
     }
-    defer { bd_close(disc) }
-    guard let info = bd_get_disc_info(disc)?.pointee, info.bluray_detected != 0 else {
-      throw ReadError.unreadable
+    let inspection = AetherEngine.inspectDisc(url: selected)
+    guard inspection.bdmvPresent else { throw ReadError.unreadable }
+    if inspection.rootEntries.contains(where: {
+      $0.uppercased() == "[D] AACS" || $0.uppercased() == "[D] BDSVM"
+    }) {
+      throw ReadError.protected
     }
-    guard info.aacs_detected == 0, info.bdplus_detected == 0 else { throw ReadError.protected }
-    let count = bd_get_titles(disc, UInt8(TITLES_FILTER_DUP_TITLE), 0)
-    let mainIndex = bd_get_main_title(disc)
-    var mainID: UInt32?
-    var playlists: [Playlist] = []
-    for index in 0..<count {
-      guard let title = bd_get_title_info(disc, index, 0) else { continue }
-      defer { bd_free_title_info(title) }
-      let info = title.pointee
-      guard info.duration > 0, info.clip_count > 0 else { continue }
-      let chapters = UnsafeBufferPointer(
-        start: info.chapters, count: info.chapters == nil ? 0 : Int(info.chapter_count))
-      let duration = Int(info.duration / 90)
-      let positions = Set(
-        chapters.lazy.map { Int($0.start / 90) }
-          .filter { $0 >= 0 && $0 < duration }
-      ).sorted()
-      playlists.append(
-        Playlist(id: info.playlist, durationMs: duration, chapterPositionsMs: positions))
-      if Int(index) == Int(mainIndex) { mainID = info.playlist }
+    let playlists = inspection.titles.compactMap { title -> Playlist? in
+      guard let id = UInt32(exactly: title.id) else { return nil }
+      let duration = milliseconds(title.durationSeconds)
+      let positions = Set(title.chapterStartsSeconds.map(milliseconds).filter { $0 < duration })
+      return Playlist(id: id, durationMs: duration, chapterPositionsMs: positions.sorted())
     }
-    playlists.sort {
-      $0.durationMs == $1.durationMs ? $0.id < $1.id : $0.durationMs > $1.durationMs
-    }
-    guard let longest = playlists.first else { throw ReadError.noTitles }
-    return Self(location: location, playlists: playlists, mainPlaylistID: mainID ?? longest.id)
+    guard let first = playlists.first else { throw ReadError.noTitles }
+    let main =
+      playlists.indices.contains(inspection.selectedTitleIndex)
+      ? playlists[inspection.selectedTitleIndex].id : first.id
+    return Self(location: selected, playlists: playlists, mainPlaylistID: main)
+  }
+
+  /// 将引擎提供的光盘时标转成播放器所用的毫秒。
+  private static func milliseconds(_ seconds: Double) -> Int {
+    Int(exactly: (seconds * 1_000).rounded()) ?? 0
   }
 
   /// 在用户授权的原盘目录及常见字幕子目录内查找外挂字幕。

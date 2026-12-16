@@ -3922,24 +3922,16 @@ struct NativePlaybackPreferencesPage: View {
   @AppStorage("nativeV2.playback.directPlay") private var directPlay = true
   @AppStorage("nativeV2.playback.cellularWarn") private var cellularWarn = false
   @AppStorage("nativeV2.playback.keepMusicMiniBar") private var keepMusicMiniBar = true
-  @AppStorage("nativeV2.playback.videoEngine") private var videoEngine = "auto"
   @AppStorage("nativeV2.playback.decodeMode") private var decodeMode = "hw_auto"
   @AppStorage("nativeV2.playback.bufferProfile") private var bufferProfile = "standard"
-  @AppStorage("nativeV2.playback.audioNightMode") private var audioNightMode = false
+  #if !AETHER_ENGINE_LEGACY
+    @AppStorage("nativeV2.playback.audioNightMode") private var audioNightMode = false
+  #endif
   @AppStorage("nativeV2.playback.ignoreAssStyle") private var ignoreAssStyle = false
   @AppStorage("nativeV2.playback.subtitleScale") private var subtitleScale = 1.0
   @AppStorage("nativeV2.playback.externalPlayerTemplate") private var externalPlayerTemplate = ""
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var showsSubtitleFonts = false
-
-  private var videoEngineLabel: String {
-    switch videoEngine {
-    case "native": return "系统原生内核"
-    case "enhanced": return "全能增强内核"
-    case "legacy": return "兼容内核（VLCKit）"
-    default: return "自动选择（推荐）"
-    }
-  }
 
   private var decodeModeLabel: String {
     decodeMode == "sw_force" ? "强制软件解码" : "硬件解码优先"
@@ -3982,51 +3974,10 @@ struct NativePlaybackPreferencesPage: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 22) {
           VStack(alignment: .leading, spacing: 10) {
-            Text("播放内核与解码").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text("解码与缓冲").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
               .padding(.horizontal, 8)
             CinematicPanel(padding: 0) {
               VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
-                  HStack(alignment: .center, spacing: 12) {
-                    Text("播放内核")
-                      .font(.body)
-                      .foregroundStyle(.primary)
-                      .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Menu {
-                      ForEach(
-                        [
-                          ("auto", "自动选择（推荐）"),
-                          ("native", "系统原生内核"),
-                          ("enhanced", "全能增强内核"),
-                          ("legacy", "兼容内核（VLCKit）"),
-                        ], id: \.0
-                      ) { key, title in
-                        Button {
-                          videoEngine = key
-                        } label: {
-                          if videoEngine == key {
-                            Label(title, systemImage: "checkmark")
-                          } else {
-                            Text(title)
-                          }
-                        }
-                      }
-                    } label: {
-                      menuOptionLabel(videoEngineLabel)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("native-playback-video-engine")
-                  }
-                  Text("常规媒体走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, 16).padding(.vertical, 12)
-                .frame(minHeight: 54)
-                CinematicFormDivider()
                 VStack(alignment: .leading, spacing: 6) {
                   HStack(spacing: 12) {
                     Text("解码模式").font(.body).foregroundStyle(.primary)
@@ -4050,12 +4001,6 @@ struct NativePlaybackPreferencesPage: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("native-playback-decode-mode")
-                  }
-                  if videoEngine == "native" && decodeMode == "sw_force" {
-                    Text("仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解")
-                      .font(.caption)
-                      .foregroundStyle(.orange)
-                      .multilineTextAlignment(.leading)
                   }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -4087,12 +4032,14 @@ struct NativePlaybackPreferencesPage: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(minHeight: 54)
                 CinematicFormDivider()
-                Toggle("夜间模式 / 人声增强", isOn: $audioNightMode)
-                  .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
-                  .padding(.horizontal, 16).padding(.vertical, 12)
-                  .frame(minHeight: 54)
-                  .accessibilityIdentifier("native-playback-audio-night-mode")
-                CinematicFormDivider()
+                #if !AETHER_ENGINE_LEGACY
+                  Toggle("夜间模式 / 人声增强", isOn: $audioNightMode)
+                    .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .frame(minHeight: 54)
+                    .accessibilityIdentifier("native-playback-audio-night-mode")
+                  CinematicFormDivider()
+                #endif
                 Toggle("忽略 ASS 字幕特效样式", isOn: $ignoreAssStyle)
                   .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
                   .padding(.horizontal, 16).padding(.vertical, 12)

@@ -11,8 +11,8 @@ public enum LoopbackAuthProxyError: Error, Equatable, Sendable {
   case closed
 }
 
-/// 面向 `libmpv` 的单会话一次性令牌本地环回代理（仅绑定 `127.0.0.1` 随机端口），与 Android 端 `LoopbackAuthProxy` 对称：
-/// 1. 上游请求统一走 `URLSession`，复用系统根证书与用户安装的受信 CA，`libmpv` 自带的 TLS 栈不再直接出网；
+/// 为内置播放器转发带认证的流，仅绑定本机环回地址和随机端口。
+/// 1. 上游请求统一走 `URLSession`，复用系统根证书与用户安装的受信 CA；
 /// 2. 强制要求路径携带 128-bit 随机一次性会话令牌，拒绝任何未登记路径，杜绝被当作开放代理；
 /// 3. 仅对与初始目标同源的请求附加实例凭据，跨源 302 与跨源 HLS 分片一律剥离 Cookie / Authorization 等敏感请求头；
 /// 4. 主媒体流支持 `GET` / `HEAD` 与 `Range` 字节区间透传；HLS 播放列表会被改写，使变体、分片、密钥地址同样经由本代理拉取；
@@ -86,7 +86,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
     super.init()
   }
 
-  /// 启动监听并返回供 `libmpv` 加载的本机环回地址（含单会话随机令牌，不含任何实例凭据）。
+  /// 启动监听并返回供播放器加载的本机环回地址（含单会话随机令牌，不含任何实例凭据）。
   /// 会阻塞当前线程直至端口就绪，禁止在主线程调用。
   public func start(timeout: TimeInterval = 5) throws -> URL {
     let ready = DispatchSemaphore(value: 0)
@@ -284,7 +284,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
     watchClientClose(exchange)
   }
 
-  /// 响应期间持续监听客户端半关闭/断开（`libmpv` 拖动进度时会直接断开旧连接），及时取消上游请求。
+  /// 响应期间持续监听客户端半关闭/断开，及时取消上游请求。
   private func watchClientClose(_ exchange: Exchange) {
     exchange.connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) {
       [weak self, weak exchange] _, _, isComplete, error in

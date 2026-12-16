@@ -28,19 +28,26 @@ public struct ClientRelease: Sendable {
     guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2 * 1024 * 1024 else {
       throw URLError(.badServerResponse)
     }
-    return try fromMetadata(data)
+    let needsLegacyPackage: Bool
+    if #available(iOS 17.4, *) {
+      needsLegacyPackage = false
+    } else {
+      needsLegacyPackage = true
+    }
+    return try fromMetadata(data, needsLegacyPackage: needsLegacyPackage)
   }
 
   /// 稳定标签必须与当前平台文件匹配。固定仓库生成发行页地址，避免将远端字段用作跳转目标。
-  static func fromMetadata(_ data: Data) throws -> Self {
+  static func fromMetadata(_ data: Data, needsLegacyPackage: Bool = false) throws -> Self {
     let decoder = JSONDecoder()
     decoder.keyDecodingStrategy = .convertFromSnakeCase
     let release = try decoder.decode(PublishedRelease.self, from: data)
     guard !release.draft, !release.prerelease, release.tagName.hasPrefix("v")
     else { throw URLError(.cannotParseResponse) }
     let version = String(release.tagName.dropFirst())
+    let suffix = needsLegacyPackage ? "ios-legacy-unsigned.ipa" : "ios-unsigned.ipa"
     guard versionParts(version) != nil,
-      release.assets.contains(where: { $0.name == "MoviePilot-\(version)-ios-unsigned.ipa" })
+      release.assets.contains(where: { $0.name == "MoviePilot-\(version)-\(suffix)" })
     else { throw URLError(.cannotParseResponse) }
     return Self(
       version: version, page: releasesPage.appendingPathComponent("tag/\(release.tagName)"))

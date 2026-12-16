@@ -72,7 +72,7 @@ def main():
              "testPluginLogSnapshotLoadsRefreshesAndRetries", "testNativeDiagnosticsAndShortcutsTools"]
     if args.only_test:
         supported = tests + ["testNativeChannelDraftOwnership", "testNativeGlobalNoticeRecovery", "testNativeMusicDiscoveryAlbumArtistAndSubscribe", "testNativeMusicDisabledHidesDiscoverySearchAndSettings",
-                             "testNativeEmbyQuality", "testNativePlaybackInformation", "testNativePlaybackEngineSettingsAndMultiEngineSwitch", "testNativeVideoChapterSeekKeepsCurrentMarker",
+                             "testNativeEmbyQuality", "testNativePlaybackInformation", "testNativeAetherPlayback", "testNativeVideoChapterSeekKeepsCurrentMarker",
                              "testNativeMultipartSelectionAndAutomaticPlayback",
                              "testNativeLibraryWatchBadgesRefresh", "testNativeStorageInstancesAndLegacyDeepLink",
                              "testNativeFileManagerAndWorkflowFlows",

@@ -43,15 +43,17 @@ struct NativeBluRaySheet: View {
               Spacer()
               if loading { ProgressView() }
             }
-            CinematicFormRow {
-              Button {
-                importTarget = .folder
-                showsImporter = true
-              } label: {
-                Label(L10n.text("选择蓝光文件夹"), systemImage: "folder")
+            #if !AETHER_ENGINE_LEGACY
+              CinematicFormRow {
+                Button {
+                  importTarget = .folder
+                  showsImporter = true
+                } label: {
+                  Label(L10n.text("选择蓝光文件夹"), systemImage: "folder")
+                }
+                .accessibilityIdentifier("native-bluray-select-folder")
               }
-              .accessibilityIdentifier("native-bluray-select-folder")
-            }
+            #endif
             if disc != nil {
               CinematicFormDivider()
               subtitlePickerRow

@@ -31,7 +31,7 @@ MoviePilot-App/
 │   ├── fixtures/                      # 三端共享插件 UI、表单、DeepLink 与 Markdown 黄金测试夹具
 │   ├── contracts/                     # MoviePilot V3 API 端点、moviepilot:// 路由与动态插件 Schema
 │   └── core-rust/                     # Rust 共享业务内核（UniFFI -> iOS/Android，ohos-rs NAPI -> HarmonyOS）
-├── ios/                               # iOS 16+ / iPadOS / iOS 26+ 全原生 SwiftUI 客户端与 WidgetKit
+├── ios/                               # iOS / iPadOS 全原生 SwiftUI 客户端与 WidgetKit
 ├── android/                           # Android 10+（API 29~35）17 模块 Jetpack Compose 客户端与 Glance 微件
 ├── harmony/                           # HarmonyOS NEXT（API 12~26）16 模块纯血 ArkTS/ArkUI 客户端与服务卡片
 ├── docs/                              # 面向插件开发者的接入文档
@@ -43,7 +43,7 @@ MoviePilot-App/
 ## 核心特性与三端原生设计
 
 - **地道原生视觉与交互**：
-  - **iOS / iPadOS**：默认「深色 · 极简石墨」原生色板、iOS 26+ Liquid Glass 4+1 悬浮导航（发现、订阅、我的、更多 + 独立搜索）、iPad `sidebarAdaptable` 工作台与多列 Bento 栅格、SceneKit 3D 挤压社区勋章与背面三遍凹雕、AVPlayer、MPVKit 与 VLC 播放内核及画中画、WidgetKit 多尺寸小组件与 APNs 推送。
+  - **iOS / iPadOS**：默认「深色 · 极简石墨」原生色板、iOS 26+ Liquid Glass 4+1 悬浮导航（发现、订阅、我的、更多 + 独立搜索）、iPad `sidebarAdaptable` 工作台与多列 Bento 栅格、SceneKit 3D 挤压社区勋章与背面三遍凹雕、AetherEngine 内置播放及画中画、WidgetKit 多尺寸小组件与 APNs 推送。
   - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、Media3 与 MPV 音视频播放、`MediaSessionService` 锁屏播控与自动画中画、Jetpack Glance 桌面微件。
   - **HarmonyOS NEXT**：HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）与 4+1 分体式悬浮导航、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 多档半模态、一多自适应侧栏、3D 透视勋章与背面凹雕、`AVPlayer` 与增强播放内核、`PiPWindow` 画中画、`AVSession` 后台播控、`FormExtensionAbility` 桌面卡片。
 - **Rust 共享核心（`shared/core-rust/`）**：
@@ -75,14 +75,17 @@ cargo test --workspace
 
 ### 2. iOS（SwiftUI + Xcode）
 
-构建客户端需要 Rust 1.90 或以上。Xcode 构建脚本随当前 iOS 架构编译设备 SMB 库，使用 rustup 时会补装对应的交叉编译目标。
+iOS 标准包使用 AetherEngine 7.83.1，支持 iOS / iPadOS 17.4 及以上。iOS / iPadOS 16 到 17.3 请安装使用 AetherEngine 6.89.1 的兼容包。两包使用相同的 App 标识，更新时保持相同的签名与 App Group。
+
+构建客户端需要 Xcode 27、Rust 1.90 或以上。兼容包需要 XcodeGen 2.46 或以上，用于生成工程和复制独立的 SwiftPM 锁文件。
 
 ```zsh
 # 运行 Swift 核心单元测试
 zsh tools/ios/test-core.sh
 
-# 构建并校验无签名真机 IPA 安装包
+# 构建并校验标准包和兼容包
 bash tools/ios/build-ipa.sh "$(cat VERSION)" artifacts
+MOVIEPILOT_IOS_VARIANT=legacy bash tools/ios/build-ipa.sh "$(cat VERSION)" artifacts
 ```
 
 ### 3. Android（Jetpack Compose + Rust UniFFI）
