@@ -1,5 +1,6 @@
 import Foundation
 import MoviePilotAPI
+import MoviePilotCore
 import SwiftUI
 
 /// 发现页可编排模块的受控标识：兼容内置 10 大发现区块与插件通过 `RecommendSource` 动态注册的推荐榜单模块。
@@ -128,12 +129,12 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
     self.customCategory = customCategory
   }
 
-  /// 用于「管理发现模块」列表展示的标题。
-  var displayTitle: String {
+  /// 保留插件和旧配置中的自定义名称，按当前语言展示内置模块。
+  func displayTitle(language: AppLanguage) -> String {
     if let customTitle, !customTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return customTitle
     }
-    return id.title
+    return L10n.text(id.title, language: language)
   }
 
   enum CodingKeys: String, CodingKey {
@@ -232,6 +233,7 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
 struct NativeDiscoverModulesSheet: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let initialModules: [NativeDiscoverModuleItem]
+  let currentLanguage: AppLanguage
   let onSave: ([NativeDiscoverModuleItem]) async -> Bool
 
   @State private var modules: [NativeDiscoverModuleItem]
@@ -244,12 +246,17 @@ struct NativeDiscoverModulesSheet: View {
   /// 以当前已载入的模块顺序初始化可编辑草稿。
   init(
     initialModules: [NativeDiscoverModuleItem],
+    currentLanguage: AppLanguage,
     onSave: @escaping ([NativeDiscoverModuleItem]) async -> Bool
   ) {
     self.initialModules = initialModules
+    self.currentLanguage = currentLanguage
     self.onSave = onSave
     _modules = State(initialValue: initialModules)
   }
+
+  /// 弹层随实例当前语言解析固定标题和状态。
+  private func t(_ key: String) -> String { L10n.text(key, language: currentLanguage) }
 
   /// 与「编辑仪表盘组件」完全统一的原生列表编排弹层：主题色图标与开关、无框透明行与充裕右侧留白，避免拖拽手柄溢出。
   var body: some View {
@@ -262,7 +269,7 @@ struct NativeDiscoverModulesSheet: View {
               HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
                   .foregroundStyle(NativeTheme.warning)
-                Text("保存模块顺序失败，请稍后重试。")
+                Text(t("保存模块顺序失败，请稍后重试。"))
                   .font(.subheadline)
                   .foregroundStyle(.primary)
                 Spacer(minLength: 0)
@@ -286,21 +293,25 @@ struct NativeDiscoverModulesSheet: View {
                   .foregroundStyle(appearance.accentColor)
                   .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
-                  Text(item.displayTitle)
+                  Text(item.displayTitle(language: currentLanguage))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)
                   if item.id.isPluginRecommend {
                     Text(
-                      (item.customCategory?.isEmpty == false)
-                        ? "插件推荐 · \(item.customCategory!)"
-                        : "插件推荐榜单"
+                      item.customCategory.flatMap { category in
+                        category.isEmpty
+                          ? nil
+                          : String(
+                            format: t("插件推荐 · %@"),
+                            L10n.text(category, language: currentLanguage))
+                      } ?? t("插件推荐榜单")
                     )
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                   }
                 }
                 Spacer(minLength: 8)
-                Toggle("", isOn: $item.enabled)
+                Toggle(item.displayTitle(language: currentLanguage), isOn: $item.enabled)
                   .labelsHidden()
                   .tint(appearance.accentColor)
                   .accessibilityIdentifier("native-module-toggle-\(item.id.rawValue)")
@@ -319,11 +330,11 @@ struct NativeDiscoverModulesSheet: View {
               for (index, item) in zip(visible, reordered) { modules[index] = item }
             }
           } header: {
-            Text("开启或拖动调整模块顺序")
+            Text(t("开启或拖动调整模块顺序"))
               .font(.footnote)
               .foregroundStyle(.secondary)
           } footer: {
-            Text("隐藏的模块不会在「发现」页中显示，可随时重新开启。")
+            Text(t("隐藏的模块不会在「发现」页中显示，可随时重新开启。"))
               .font(.caption)
               .foregroundStyle(.secondary)
           }
@@ -332,12 +343,12 @@ struct NativeDiscoverModulesSheet: View {
         .environment(\.editMode, $editMode)
         .accessibilityIdentifier("native-modules-list")
       }
-      .navigationTitle("编辑发现模块")
+      .navigationTitle(t("编辑发现模块"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarLeading) {
-          Button("取消") {
+          Button(t("取消")) {
             editMode = .inactive
             dismiss()
           }
@@ -359,7 +370,7 @@ struct NativeDiscoverModulesSheet: View {
               }
             }
           } label: {
-            Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
+            Text(t(isSaving ? "保存中…" : "保存")).fontWeight(.semibold)
           }
           .tint(.primary)
           .disabled(isSaving)

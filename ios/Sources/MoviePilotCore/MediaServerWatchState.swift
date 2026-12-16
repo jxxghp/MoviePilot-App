@@ -1,3 +1,5 @@
+import Foundation
+
 /// 最新入库与媒体库海报的观看状态；仅使用媒体服务器返回的当前用户、当前条目数据。
 public struct MediaServerWatchState: Hashable, Sendable {
   public let itemType: String?
@@ -24,7 +26,14 @@ public struct MediaServerWatchState: Hashable, Sendable {
 
   /// 无障碍阅读保留未知状态，不把入库与看完混用。
   public var accessibilityLabel: String? {
-    if let count = unplayedEpisodeCount, count > 0 { return "还有 \(count) 集未看" }
-    return showsWatchedBadge ? "已看完" : nil
+    accessibilityLabel(language: .simplifiedChinese)
+  }
+
+  /// 随显式选择的界面语言阅读同样的观看状态。
+  public func accessibilityLabel(language: AppLanguage) -> String? {
+    if let count = unplayedEpisodeCount, count > 0 {
+      return String(format: L10n.text("还有 %d 集未看", language: language), count)
+    }
+    return showsWatchedBadge ? L10n.text("已看完", language: language) : nil
   }
 }

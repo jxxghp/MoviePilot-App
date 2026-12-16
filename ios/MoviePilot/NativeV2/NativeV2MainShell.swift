@@ -430,7 +430,9 @@ struct NativeV2MainShell<PluginDestination: View>: View {
         }
       }
     ) {
-      NativeDiscoverModulesSheet(initialModules: discoverModules) { updated in
+      NativeDiscoverModulesSheet(
+        initialModules: discoverModules, currentLanguage: currentLanguage
+      ) { updated in
         await saveDiscoverModules(updated)
       }
       .nativeAdaptiveSheetSizing()
@@ -1394,6 +1396,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       NativeDiscoverPage(
         session: session,
         content: discovery,
+        currentLanguage: currentLanguage,
         artwork: { reference, role, useCookies in
           AnyView(
             NativeMediaArtwork(
@@ -1515,7 +1518,9 @@ struct NativeV2MainShell<PluginDestination: View>: View {
           case .music(let seed):
             NativeMusicAlbumDetailPage(session: session, seed: seed)
           case .rail(let rail):
-            NativeDiscoverRailGrid(session: session, rail: rail) { page in
+            NativeDiscoverRailGrid(
+              session: session, rail: rail, currentLanguage: currentLanguage
+            ) { page in
               try await loadRailPage(rail.id, page: page)
             } destination: { identity in
               if identity.type == "音乐",
@@ -3161,9 +3166,6 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)
     let rawPercent = item.percent ?? 0
     let normalized = rawPercent > 1 ? rawPercent / 100.0 : rawPercent
-    let label =
-      rawPercent > 0
-      ? "看到 \(Int(min(max(normalized * 100, 0), 100).rounded()))%" : (item.subtitle ?? "继续观看")
     let media = NativeDiscoverMedia(
       id: "playing|\(identifier)",
       title: title,
@@ -3176,7 +3178,7 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       mediaServerItemType: item.type
     )
     return NativeDiscoverProgress(
-      media: media, progress: normalized, progressLabel: label,
+      media: media, progress: normalized,
       itemID: rawItemID, server: resolvedServer)
   }
 

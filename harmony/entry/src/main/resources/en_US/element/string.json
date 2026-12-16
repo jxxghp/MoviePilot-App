@@ -105,6 +105,10 @@
       "value": "Save wasn’t confirmed. Your changes are kept."
     },
     {
+      "name": "mp_086ff60e",
+      "value": "Loading Discover…"
+    },
+    {
       "name": "mp_0933cd7f",
       "value": "Open notification page"
     },
@@ -127,6 +131,10 @@
     {
       "name": "mp_09fe2f71",
       "value": "Unable to connect to this instance. Check the address, network and server status."
+    },
+    {
+      "name": "mp_0a12f2eb",
+      "value": "Reload"
     },
     {
       "name": "mp_0a302015",
@@ -197,6 +205,10 @@
       "value": "Enhanced Engine"
     },
     {
+      "name": "mp_1135a57a",
+      "value": "Now showing on Douban"
+    },
+    {
       "name": "mp_11a5bd46",
       "value": "Appearance & Theme"
     },
@@ -231,6 +243,10 @@
     {
       "name": "mp_135f634f",
       "value": "Animation"
+    },
+    {
+      "name": "mp_13a0b222",
+      "value": "Subscribed. The rules could not be loaded. Edit them in My subscriptions."
     },
     {
       "name": "mp_13a1e043",
@@ -369,12 +385,20 @@
       "value": "Loading…"
     },
     {
+      "name": "mp_1e1c4ea8",
+      "value": "You can turn hidden modules back on at any time."
+    },
+    {
       "name": "mp_1ead6e5d",
       "value": "Change server address"
     },
     {
       "name": "mp_1ec79a32",
       "value": "This removes saved sign-in information and cached data for this service on this device."
+    },
+    {
+      "name": "mp_1ed1c29a",
+      "value": "Blu-ray disc"
     },
     {
       "name": "mp_1ed8c078",
@@ -451,6 +475,10 @@
     {
       "name": "mp_25e74dce",
       "value": "Current"
+    },
+    {
+      "name": "mp_2607c920",
+      "value": "Plugin recommendation · %s"
     },
     {
       "name": "mp_2734d825",
@@ -561,6 +589,10 @@
       "value": "Switch"
     },
     {
+      "name": "mp_2f319001",
+      "value": "Popular music"
+    },
+    {
       "name": "mp_2f3a6a3e",
       "value": "Could not load passkeys. Try again later."
     },
@@ -645,6 +677,10 @@
       "value": "Unable to open this widget. Check account permissions or enable the profile again."
     },
     {
+      "name": "mp_35bb5d18",
+      "value": "See all discovery sources"
+    },
+    {
       "name": "mp_363fa37e",
       "value": "Add widgets"
     },
@@ -671,6 +707,10 @@
     {
       "name": "mp_37dea08b",
       "value": "Custom values are passed to the plugin unchanged."
+    },
+    {
+      "name": "mp_37e462b8",
+      "value": "Trending this week"
     },
     {
       "name": "mp_37eb4700",
@@ -735,6 +775,10 @@
     {
       "name": "mp_3d313870",
       "value": "Index & Traffic"
+    },
+    {
+      "name": "mp_3d41b23b",
+      "value": "Continue watching"
     },
     {
       "name": "mp_3dec7f67",
@@ -925,6 +969,10 @@
       "value": "Change interface language"
     },
     {
+      "name": "mp_4ecb9664",
+      "value": "My libraries"
+    },
+    {
       "name": "mp_4f4e3344",
       "value": "Back to parent menu"
     },
@@ -1023,6 +1071,10 @@
     {
       "name": "mp_57fce0c4",
       "value": "Pending"
+    },
+    {
+      "name": "mp_5815c2ca",
+      "value": "Douban movies"
     },
     {
       "name": "mp_58421bd3",
@@ -1161,6 +1213,10 @@
       "value": "Connected"
     },
     {
+      "name": "mp_6644f061",
+      "value": "Saving…"
+    },
+    {
       "name": "mp_66b4e346",
       "value": "Thriller"
     },
@@ -1195,6 +1251,10 @@
     {
       "name": "mp_690dc083",
       "value": "Invalid passkey verification result. Try again."
+    },
+    {
+      "name": "mp_69521d02",
+      "value": "Explore music"
     },
     {
       "name": "mp_69aa66cc",
@@ -1301,6 +1361,10 @@
       "value": "Connect"
     },
     {
+      "name": "mp_73394ea6",
+      "value": "Edit Discover modules"
+    },
+    {
       "name": "mp_73f8f537",
       "value": "Every hour"
     },
@@ -1373,6 +1437,10 @@
       "value": "Notifications"
     },
     {
+      "name": "mp_7ac618b8",
+      "value": "Recommendations"
+    },
+    {
       "name": "mp_7b36766b",
       "value": "Scroll Speed"
     },
@@ -1423,6 +1491,10 @@
     {
       "name": "mp_7f045b4b",
       "value": "Invalid authentication options. Check the configured instance address."
+    },
+    {
+      "name": "mp_80ccbe80",
+      "value": "See more %s"
     },
     {
       "name": "mp_8150b51b",
@@ -1569,6 +1641,10 @@
       "value": "Sci-Fi & Fantasy"
     },
     {
+      "name": "mp_8ff8cd71",
+      "value": "Douban series"
+    },
+    {
       "name": "mp_901ea0e2",
       "value": "Use default notification server"
     },
@@ -1603,6 +1679,10 @@
     {
       "name": "mp_924b8c1d",
       "value": "Optional"
+    },
+    {
+      "name": "mp_926bbca1",
+      "value": "Disc path unavailable. Playback resumed."
     },
     {
       "name": "mp_92de9b27",
@@ -1677,6 +1757,10 @@
       "value": "Scheduler"
     },
     {
+      "name": "mp_9c8c3048",
+      "value": "Could not save the module order. Try again later."
+    },
+    {
       "name": "mp_9ca32f98",
       "value": "Saving…"
     },
@@ -1687,6 +1771,10 @@
     {
       "name": "mp_9d745525",
       "value": "Unable to restore the page. Check the connection and reopen. Unconfirmed actions will not be retried automatically."
+    },
+    {
+      "name": "mp_9ddee32f",
+      "value": "Enable or drag to reorder modules"
     },
     {
       "name": "mp_9e04f2f9",
@@ -1715,6 +1803,10 @@
     {
       "name": "mp_a0fb96d8",
       "value": "Delete saved server?"
+    },
+    {
+      "name": "mp_a191935b",
+      "value": "Restore defaults"
     },
     {
       "name": "mp_a1aaf352",
@@ -1747,6 +1839,10 @@
     {
       "name": "mp_a3ed811e",
       "value": "Authenticator code"
+    },
+    {
+      "name": "mp_a42639de",
+      "value": "Watched"
     },
     {
       "name": "mp_a4474dd6",
@@ -1789,6 +1885,10 @@
       "value": "Check for updates"
     },
     {
+      "name": "mp_a6e4cf57",
+      "value": "Show, hide, and reorder built-in and plugin modules"
+    },
+    {
       "name": "mp_a721506c",
       "value": "Token Expired"
     },
@@ -1829,12 +1929,24 @@
       "value": "Subtitles"
     },
     {
+      "name": "mp_aac2733b",
+      "value": "No recommendations yet"
+    },
+    {
       "name": "mp_ab324996",
       "value": "Unable to enable system notifications. Check the notification server and system settings."
     },
     {
       "name": "mp_ab5b27de",
       "value": "Remove local profile?"
+    },
+    {
+      "name": "mp_ab701696",
+      "value": "Music album"
+    },
+    {
+      "name": "mp_ab860470",
+      "value": "Play now"
     },
     {
       "name": "mp_abc99b34",
@@ -1851,6 +1963,10 @@
     {
       "name": "mp_acf014bf",
       "value": "Progress"
+    },
+    {
+      "name": "mp_ad672a46",
+      "value": "View details"
     },
     {
       "name": "mp_adf03240",
@@ -2053,8 +2169,20 @@
       "value": "Credentials are sent only to this server. Saved credentials stay on this device. Verification codes are never saved."
     },
     {
+      "name": "mp_b5862923",
+      "value": "Quick subscribe"
+    },
+    {
+      "name": "mp_b60a5de0",
+      "value": "Continue watching, %s, %s"
+    },
+    {
       "name": "mp_b64804ba",
       "value": "Signing in…"
+    },
+    {
+      "name": "mp_b651c4d8",
+      "value": "Plugin recommendations"
     },
     {
       "name": "mp_b68b59e8",
@@ -2125,6 +2253,10 @@
       "value": "Users"
     },
     {
+      "name": "mp_bangumi_5a7f6f01",
+      "value": "Bangumi anime"
+    },
+    {
       "name": "mp_bb370d56",
       "value": "Unable to load local lyrics."
     },
@@ -2141,8 +2273,16 @@
       "value": "The system did not provide a valid local file"
     },
     {
+      "name": "mp_bc728216",
+      "value": "In library"
+    },
+    {
       "name": "mp_bc7e9790",
       "value": "Installed Plugins"
+    },
+    {
+      "name": "mp_bc7fec36",
+      "value": "Could not load more titles"
     },
     {
       "name": "mp_bcc3a869",
@@ -2553,12 +2693,32 @@
       "value": "Item %d"
     },
     {
+      "name": "mp_d_6d6fc3d0",
+      "value": "%d items"
+    },
+    {
+      "name": "mp_d_b9a40087",
+      "value": "%d%% watched"
+    },
+    {
+      "name": "mp_d_c7fdff6e",
+      "value": "%d titles"
+    },
+    {
       "name": "mp_d_d_88b091f2",
       "value": "Submitted to %d/%d devices. Check system notifications."
     },
     {
+      "name": "mp_d_e646f1c9",
+      "value": "Unwatched episodes: %d"
+    },
+    {
       "name": "mp_da065648",
       "value": "Start over"
+    },
+    {
+      "name": "mp_db8dd246",
+      "value": "Preview data"
     },
     {
       "name": "mp_dcc20da0",
@@ -2605,6 +2765,10 @@
       "value": "Starting value"
     },
     {
+      "name": "mp_e27c25f0",
+      "value": "See all %s"
+    },
+    {
       "name": "mp_e2a97512",
       "value": "Direct Stream"
     },
@@ -2627,6 +2791,10 @@
     {
       "name": "mp_e41d3674",
       "value": "Fill"
+    },
+    {
+      "name": "mp_e46c3100",
+      "value": "Search media"
     },
     {
       "name": "mp_e487d5ce",
@@ -2697,6 +2865,10 @@
       "value": "Remove local profile"
     },
     {
+      "name": "mp_ea0ab149",
+      "value": "Refreshing…"
+    },
+    {
       "name": "mp_ea3281a4",
       "value": "The page has not finished restoring. Reopen it. Unconfirmed actions will not be retried automatically."
     },
@@ -2719,6 +2891,14 @@
     {
       "name": "mp_ebf0f69d",
       "value": "Video Surface"
+    },
+    {
+      "name": "mp_ec37c5dd",
+      "value": "Could not load Discover"
+    },
+    {
+      "name": "mp_ec86bf74",
+      "value": "Recently added"
     },
     {
       "name": "mp_ecdf2bcf",
@@ -2813,6 +2993,10 @@
       "value": "Community Hub"
     },
     {
+      "name": "mp_f1f14f8c",
+      "value": "Customize Discover modules"
+    },
+    {
       "name": "mp_f1fb214b",
       "value": "Notification Permission"
     },
@@ -2881,6 +3065,10 @@
       "value": "Reuse count"
     },
     {
+      "name": "mp_f87d24fe",
+      "value": "No content to show yet"
+    },
+    {
       "name": "mp_f8d2d907",
       "value": "Danmaku Types"
     },
@@ -2915,6 +3103,14 @@
     {
       "name": "mp_fadf24db",
       "value": "Save"
+    },
+    {
+      "name": "mp_faea8c1d",
+      "value": "View details"
+    },
+    {
+      "name": "mp_faf3401b",
+      "value": "Browse by source"
     },
     {
       "name": "mp_fb1c7dc7",
@@ -2953,6 +3149,10 @@
       "value": "Unable to generate a secure key. Please try again."
     },
     {
+      "name": "mp_fd56eb68",
+      "value": "Manage Discover modules"
+    },
+    {
       "name": "mp_fd60ff58",
       "value": "Notification Channels"
     },
@@ -2983,6 +3183,10 @@
     {
       "name": "mp_fe33307a",
       "value": "Media"
+    },
+    {
+      "name": "mp_fe5633a8",
+      "value": "Show, hide, and reorder Discover modules"
     },
     {
       "name": "mp_fe84e2eb",
@@ -3219,6 +3423,26 @@
     {
       "name": "mp_strm_895f2616",
       "value": "STRM Direct"
+    },
+    {
+      "name": "mp_themoviedb_57342832",
+      "value": "TheMovieDB series"
+    },
+    {
+      "name": "mp_themoviedb_95d6828b",
+      "value": "TheMovieDB movies"
+    },
+    {
+      "name": "mp_tmdb_448619df",
+      "value": "TMDB series"
+    },
+    {
+      "name": "mp_tmdb_f56d5670",
+      "value": "TMDB movies"
+    },
+    {
+      "name": "mp_top250_494fdc91",
+      "value": "Douban Top 250"
     },
     {
       "name": "mp_url_d8340907",

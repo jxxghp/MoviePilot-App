@@ -45,6 +45,7 @@ import {
   HarmonyDiscoverSkeleton,
   HarmonyPosterGridSkeleton,
   HarmonyAlbumGridSkeleton,
+  harmonyText,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
@@ -170,6 +171,7 @@ struct DiscoverMediaShelf {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop title: string = '';
+  @Prop seeAll: string = '全部';
   @Prop items: MpMediaItem[] = [];
   @Prop exploreKey: string = '';
   @Prop showWatchState: boolean = false;
@@ -188,7 +190,7 @@ struct DiscoverMediaShelf {
             .layoutWeight(1)
           if (this.exploreKey.length > 0) {
             Row({ space: 2 }) {
-              Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+              Text(this.seeAll).fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
               SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
             }
             .onClick(() => this.onOpenExplore(this.exploreKey))
@@ -206,7 +208,7 @@ struct DiscoverMediaShelf {
                 showWatchState: this.showWatchState,
                 onTap: () => this.onOpenMedia(it)
               })
-            }, (it: MpMediaItem) => `${this.title}_${it.id}`)
+            }, (it: MpMediaItem) => it.id)
           }
           .padding({ left: 16, right: 16 })
         }
@@ -253,6 +255,7 @@ function formatCommaInt(n: number): string {
 struct PosterCard {
   private petEdge: PetCardEdge = new PetCardEdge();
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @Prop item: MpMediaItem = {
     id: '', mediaId: '', tmdbId: '', doubanId: '', title: '', enTitle: '', year: '', type: '电影',
     overview: '', vote: 0, posterUrl: '', backdropUrl: '', logoUrl: '', source: 'themoviedb',
@@ -277,17 +280,22 @@ struct PosterCard {
     return mediaServerShowsWatchedBadge(this.item);
   }
 
+  /** 读取当前语言的海报操作与无障碍文案。 */
+  private label(key: string, ...args: (string | number)[]): string {
+    return harmonyText(this.locale, this.getUIContext(), key, ...args);
+  }
+
   /** 海报快捷订阅成功后仅允许编辑已读回的规则。 */
   @Builder
   private posterContextMenuBuilder() {
     Menu() {
-      MenuItem({ content: '查看影视详情' })
+      MenuItem({ content: this.label('查看影视详情') })
         .onClick(() => {
           HarmonyMediaZoomStore.captureById(this.getUIContext(), this.zoomAnchorId, 14);
           this.onTap();
         })
       if (!this.item.inLibrary && this.item.source !== 'mediaserver' && this.item.source !== 'library') {
-        MenuItem({ content: '快捷添加订阅' })
+        MenuItem({ content: this.label('快捷添加订阅') })
           .onClick(async () => {
             const repo = MoviePilotRepository.shared();
             const res = await repo.quickSubscribeMediaWithId(this.item);
@@ -298,7 +306,7 @@ struct PosterCard {
                 this.activeQuickEditor = loadedSub;
                 this.showQuickEditorSheet = true;
               } else {
-                try { promptAction.showToast({ message: '已订阅，规则读取失败，请到我的订阅中编辑', duration: 2500 }); } catch { /* 页面已离开 */ }
+                try { promptAction.showToast({ message: this.label('已订阅，规则读取失败，请到我的订阅中编辑'), duration: 2500 }); } catch { /* 页面已离开 */ }
               }
             }
           })
@@ -365,7 +373,7 @@ struct PosterCard {
             .backgroundColor('#E034C759')
             .border({ width: 1.2, color: Color.White, radius: 11 })
             .margin(6)
-            .accessibilityText(`还有 ${this.unplayedEpisodeCount()} 集未看`)
+            .accessibilityText(this.label('还有 %d 集未看', this.unplayedEpisodeCount() ?? 0))
         } else if (this.showWatchState ? this.showsWatchedBadge() : this.item.inLibrary) {
           Stack() {
             SymbolGlyph($r('sys.symbol.checkmark')).fontSize(12).fontColor([Color.White])
@@ -376,7 +384,7 @@ struct PosterCard {
           .backgroundColor('#E034C759')
           .border({ width: 1.2, color: Color.White, radius: 11 })
           .margin(6)
-          .accessibilityText(this.showWatchState ? '已看完' : '已入库')
+          .accessibilityText(this.label(this.showWatchState ? '已看完' : '已入库'))
         } else if (!this.showWatchState && this.item.vote > 0) {
           Text(this.item.vote.toFixed(1))
             .fontSize(10.5)
@@ -462,6 +470,7 @@ export struct HarmonyDiscoverPage {
   @StorageLink(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) @Watch('onModulesRawChanged') modulesRaw: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @State private loading: boolean = true;
   @State private scrollOffsetY: number = 0;
   @State private heroItems: MpMediaItem[] = [];
@@ -802,13 +811,19 @@ export struct HarmonyDiscoverPage {
     return entries.filter((item: CategoryEntryDef) => this.musicEnabled || item.sourceKey !== 'music');
   }
 
+  /** 将内置模块文案按账号语言投影，保留资料原始内容。 */
+  private label(key: string, ...args: (string | number)[]): string {
+    return harmonyText(this.locale, this.getUIContext(), key, ...args);
+  }
+
+  /** 显示模块名称并保留独立拖动顺序。 */
   @Builder
   modulesSheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: '编辑发现模块',
-        cancelText: '完成',
-        actionText: '恢复默认',
+        title: this.label('编辑发现模块'),
+        cancelText: this.label('完成'),
+        actionText: this.label('恢复默认'),
         onCancel: () => {
           this.flushModulesToDisk();
           this.showModulesSheet = false;
@@ -819,7 +834,7 @@ export struct HarmonyDiscoverPage {
           );
         }
       })
-      Text('开关显隐并调整发现页内置与插件推荐模块的展示顺序')
+      Text(this.label('开关显隐并调整发现页内置与插件推荐模块的展示顺序'))
         .fontSize(12)
         .fontColor(mpSecondaryText(this.isDark))
         .width('100%')
@@ -831,14 +846,15 @@ export struct HarmonyDiscoverPage {
               CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
                 Row({ space: 8 }) {
                   Column({ space: 2 }) {
-                    Text(mod.title)
+                    Text(mod.id.startsWith('plugin_recommend:') ? mod.title : this.label(mod.title))
                       .fontSize(15)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(mpPrimaryText(this.isDark))
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     if (mod.id.startsWith('plugin_recommend:')) {
-                      Text(mod.subtitle && mod.subtitle.length > 0 ? `插件推荐 · ${mod.subtitle}` : '插件推荐榜单')
+                      Text(mod.subtitle && mod.subtitle.length > 0
+                        ? this.label('插件推荐 · %@', this.label(mod.subtitle)) : this.label('插件推荐榜单'))
                         .fontSize(11)
                         .fontColor(mpSecondaryText(this.isDark))
                         .maxLines(1)
@@ -856,6 +872,7 @@ export struct HarmonyDiscoverPage {
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .enabled(idx > 0)
                   .opacity(idx > 0 ? 1 : 0.35)
+                  .accessibilityText(this.label('上移'))
                   .onClick(() => this.moveModule(idx, -1))
 
                   Button({ type: ButtonType.Circle }) {
@@ -867,10 +884,12 @@ export struct HarmonyDiscoverPage {
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .enabled(idx < this.modules.length - 1)
                   .opacity(idx < this.modules.length - 1 ? 1 : 0.35)
+                  .accessibilityText(this.label('下移'))
                   .onClick(() => this.moveModule(idx, 1))
 
                   Toggle({ type: ToggleType.Switch, isOn: mod.enabled })
                     .selectedColor(this.accentHex)
+                    .accessibilityText(mod.id.startsWith('plugin_recommend:') ? mod.title : this.label(mod.title))
                     .onChange((v: boolean) => this.toggleModule(idx, v))
                 }
                 .width('100%')
@@ -901,7 +920,7 @@ export struct HarmonyDiscoverPage {
             .layoutWeight(1)
           if (exploreKey.length > 0) {
             Row({ space: 2 }) {
-              Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+              Text(this.label('全部')).fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
               SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
             }
             .onClick(() => this.onOpenExplore(exploreKey))
@@ -933,13 +952,13 @@ export struct HarmonyDiscoverPage {
     if (this.trendingItems.length > 0) {
       Column({ space: 12 }) {
         Row() {
-          Text('本周趋势')
+          Text(this.label('本周趋势'))
             .fontSize(19)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
           Row({ space: 2 }) {
-            Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+            Text(this.label('全部')).fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
             SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
           }
           .onClick(() => this.onOpenExplore('tmdb_movies'))
@@ -1004,13 +1023,13 @@ export struct HarmonyDiscoverPage {
     if (this.musicEnabled && this.musicAlbums.length > 0) {
       Column({ space: 12 }) {
         Row() {
-          Text('热门音乐')
+          Text(this.label('热门音乐'))
             .fontSize(19)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
           Row({ space: 2 }) {
-            Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+            Text(this.label('全部')).fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
             SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
           }
           .onClick(() => this.onOpenExplore('music'))
@@ -1043,7 +1062,7 @@ export struct HarmonyDiscoverPage {
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .width(126)
-                Text(`${al.artist || '音乐专辑'}${al.year ? ' · ' + al.year : ''}`)
+                Text(`${al.artist || this.label('音乐专辑')}${al.year ? ' · ' + al.year : ''}`)
                   .fontSize(11)
                   .fontColor(mpSecondaryText(this.isDark))
                   .maxLines(1)
@@ -1071,7 +1090,7 @@ export struct HarmonyDiscoverPage {
     if (this.libraries.length > 0) {
       Column({ space: 12 }) {
         Row() {
-          Text('我的媒体库')
+          Text(this.label('我的媒体库'))
             .fontSize(19)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
@@ -1083,7 +1102,7 @@ export struct HarmonyDiscoverPage {
               logoSize: 18,
               cornerRadius: 5
             })
-            Text(this.libraries[0].serverName || '全部')
+            Text(this.libraries[0].serverName || this.label('全部'))
               .fontSize(13)
               .fontColor(this.accentHex)
               .fontWeight(FontWeight.Medium)
@@ -1170,16 +1189,16 @@ export struct HarmonyDiscoverPage {
   categoriesShelf() {
     Column({ space: 12 }) {
       Row() {
-        Text('分类浏览')
+        Text(this.label('分类浏览'))
           .fontSize(19)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
           .layoutWeight(1)
         Row({ space: 2 }) {
-          Text('全部').fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+          Text(this.label('全部')).fontSize(13).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
           SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(13).fontColor([this.accentHex])
         }
-        .accessibilityText('查看全部分类探索')
+        .accessibilityText(this.label('查看全部分类探索'))
         .onClick(() => this.onOpenExplore('tmdb_movies'))
       }
       .width('100%')
@@ -1214,7 +1233,7 @@ export struct HarmonyDiscoverPage {
                       })
                     }
                   }
-                  Text(cat.title)
+                  Text(this.label(cat.title))
                     .fontSize(13.5)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
@@ -1238,11 +1257,12 @@ export struct HarmonyDiscoverPage {
     .padding({ left: 16, right: 16 })
   }
 
+  /** 按稳定模块标识渲染当前语言对应的栏目。 */
   @Builder
   renderModuleById(modId: string) {
     if (modId === 'continue' && this.continueItems.length > 0) {
       Column({ space: 12 }) {
-        Text('继续观看')
+        Text(this.label('继续观看'))
           .fontSize(19)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
@@ -1268,7 +1288,7 @@ export struct HarmonyDiscoverPage {
                   Column({ space: 6 }) {
                     Row() {
                       if (entry.percent > 0) {
-                        Text(`看到 ${entry.percent}%`)
+                        Text(this.label('看到 %d%%', Math.round(entry.percent)))
                           .fontSize(11)
                           .fontWeight(FontWeight.Bold)
                           .fontColor(Color.White)
@@ -1349,7 +1369,8 @@ export struct HarmonyDiscoverPage {
       }
     } else if (modId === 'movies') {
       DiscoverMediaShelf({
-        title: '热门电影',
+        title: this.label('热门电影'),
+        seeAll: this.label('全部'),
         items: this.popularMovies,
         exploreKey: 'tmdb_movies',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
@@ -1357,7 +1378,8 @@ export struct HarmonyDiscoverPage {
       })
     } else if (modId === 'tvs') {
       DiscoverMediaShelf({
-        title: '热门剧集',
+        title: this.label('热门剧集'),
+        seeAll: this.label('全部'),
         items: this.popularTvs,
         exploreKey: 'tmdb_tvs',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
@@ -1369,7 +1391,8 @@ export struct HarmonyDiscoverPage {
       this.musicShelf()
     } else if (modId === 'douban_showing') {
       DiscoverMediaShelf({
-        title: '豆瓣热映',
+        title: this.label('豆瓣热映'),
+        seeAll: this.label('全部'),
         items: this.doubanShowing,
         exploreKey: 'douban_movies',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
@@ -1377,7 +1400,8 @@ export struct HarmonyDiscoverPage {
       })
     } else if (modId === 'douban_top250') {
       DiscoverMediaShelf({
-        title: '豆瓣 Top250',
+        title: this.label('豆瓣 Top250'),
+        seeAll: this.label('全部'),
         items: this.doubanTop250,
         exploreKey: 'douban_movies',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
@@ -1385,7 +1409,8 @@ export struct HarmonyDiscoverPage {
       })
     } else if (modId === 'latest') {
       DiscoverMediaShelf({
-        title: '最新入库',
+        title: this.label('最新入库'),
+        seeAll: this.label('全部'),
         items: this.recentItems,
         showWatchState: true,
         exploreKey: '',
@@ -1398,7 +1423,8 @@ export struct HarmonyDiscoverPage {
       this.categoriesShelf()
     } else if (modId.startsWith('plugin_recommend:')) {
       DiscoverMediaShelf({
-        title: this.modules.find((m: CustomModulePref) => m.id === modId)?.title ?? '推荐榜单',
+        title: this.modules.find((m: CustomModulePref) => m.id === modId)?.title ?? this.label('推荐榜单'),
+        seeAll: this.label('全部'),
         items: this.pluginRails[modId] ?? [],
         exploreKey: `${modId}|${this.modules.find((m: CustomModulePref) => m.id === modId)?.title ?? '推荐榜单'}`,
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
@@ -1506,7 +1532,7 @@ export struct HarmonyDiscoverPage {
                             compact: this.isShortLandscape()
                           })
                         } else {
-                          Text('查看详情 ›')
+                          Text(this.label('查看详情') + ' ›')
                             .fontSize(13)
                             .fontWeight(FontWeight.Medium)
                             .fontColor(this.isDark ? Color.White : mpPrimaryText(false))
@@ -1537,7 +1563,7 @@ export struct HarmonyDiscoverPage {
             } else {
               Column({ space: 10 }) {
                 SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(34).fontColor([mpSecondaryText(this.isDark)])
-                Text('暂无推荐内容')
+                Text(this.label('暂无推荐内容'))
                   .fontSize(13)
                   .fontColor(mpSecondaryText(this.isDark))
               }
@@ -1558,7 +1584,7 @@ export struct HarmonyDiscoverPage {
               SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
                 .fontSize(16)
                 .fontColor([mpPrimaryText(this.isDark)])
-              Text('自定义发现模块')
+              Text(this.label('自定义发现模块'))
                 .fontSize(13.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(mpPrimaryText(this.isDark))
