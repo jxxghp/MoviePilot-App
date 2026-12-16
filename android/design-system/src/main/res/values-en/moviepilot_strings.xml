@@ -103,6 +103,7 @@
     <string name="mp_14b1137c" formatted="false">Largest first</string>
     <string name="mp_14f4d5c3" formatted="false">Album</string>
     <string name="mp_14fa7995" formatted="false">Switch server</string>
+    <string name="mp_152d07be" formatted="false">The device code expired</string>
     <string name="mp_15_3e0c2a0a" formatted="false">Every 15 minutes</string>
     <string name="mp_15af8908" formatted="false">Couldn’t scrape metadata</string>
     <string name="mp_15cdd697" formatted="false">System Native</string>
@@ -176,6 +177,7 @@
     <string name="mp_21925350" formatted="false">Playback</string>
     <string name="mp_219f3f6b" formatted="false">Check the highlighted settings.</string>
     <string name="mp_21f1e882" formatted="false">Sign in</string>
+    <string name="mp_2229547e" formatted="false">Enter token</string>
     <string name="mp_223d8470" formatted="false">None</string>
     <string name="mp_22ef5dde" formatted="false">Plugin panel</string>
     <string name="mp_234f8ce8" formatted="false">Delete record and source file</string>
@@ -208,8 +210,10 @@
     <string name="mp_27bdd826" formatted="false">Enable widgets</string>
     <string name="mp_27e4fe4c" formatted="false">OK</string>
     <string name="mp_28499d5f" formatted="false">Highest progress first</string>
+    <string name="mp_284cc0ba" formatted="false">Authorized</string>
     <string name="mp_284e67d9" formatted="false">Could not read device shares</string>
     <string name="mp_28578098" formatted="false">Popular recommendations</string>
+    <string name="mp_287bcbe0" formatted="false">Enter token manually</string>
     <string name="mp_28846eb2" formatted="false">Shared storage is unavailable. Check the installation or renew its signature, then retry.</string>
     <string name="mp_289377c8" formatted="false">Delete record…</string>
     <string name="mp_28b8d417" formatted="false">Max On Screen</string>
@@ -373,6 +377,7 @@
     <string name="mp_46e66f63" formatted="false">Installed version</string>
     <string name="mp_46ecac29" formatted="false">Folder</string>
     <string name="mp_46fb4a2a" formatted="false">Site Resources</string>
+    <string name="mp_4729cfd3" formatted="false">Could not copy the device code</string>
     <string name="mp_47379809" formatted="false">Avatar loaded</string>
     <string name="mp_4771a689" formatted="false">Delete record, source and library files</string>
     <string name="mp_48316b8e" formatted="false">Recognition source</string>
@@ -448,6 +453,7 @@
     <string name="mp_53e32830" formatted="false">Optional</string>
     <string name="mp_54a45c1f" formatted="false">No active torrents in “%1$s”. To check other clients, choose All download clients.</string>
     <string name="mp_55a8b99f" formatted="false">The service response could not be read. Check the backend version and address.</string>
+    <string name="mp_55b41315" formatted="false">Device code</string>
     <string name="mp_55da9fd1" formatted="false">Play Main Feature</string>
     <string name="mp_564901bc" formatted="false">Created folder “%1$s”.</string>
     <string name="mp_567cb450" formatted="false">No danmaku matched</string>
@@ -511,6 +517,7 @@
     <string name="mp_6420ea66" formatted="false">Couldn’t read the selected media file.</string>
     <string name="mp_6438779d" formatted="false">Enter a new file or folder name</string>
     <string name="mp_64525310" formatted="false">Task resumed</string>
+    <string name="mp_6484b1da" formatted="false">Save token</string>
     <string name="mp_64b9a5e8" formatted="false">Search by title</string>
     <string name="mp_64cb8804" formatted="false">Subscription History</string>
     <string name="mp_64ddae31" formatted="false">Auto · %1$s</string>
@@ -667,6 +674,7 @@
     <string name="mp_862ec622" formatted="false">Names can’t contain path separators</string>
     <string name="mp_869d24d2" formatted="false">Multi-site torrent search</string>
     <string name="mp_86aea09d" formatted="false">Blu-ray detected</string>
+    <string name="mp_86bddceb" formatted="false">Not authorized</string>
     <string name="mp_86c6c2eb" formatted="false">Popular movies</string>
     <string name="mp_86e11829" formatted="false">Server address</string>
     <string name="mp_873fc984" formatted="false">Kids</string>
@@ -800,6 +808,7 @@
     <string name="mp_a690898d" formatted="false">This signature uses Home Screen notifications</string>
     <string name="mp_a6df3858" formatted="false">Check for updates</string>
     <string name="mp_a6e4cf57" formatted="false">Show, hide, and reorder built-in and plugin modules</string>
+    <string name="mp_a708baea" formatted="false">Reauthorization required</string>
     <string name="mp_a7150bcd" formatted="false">Delete “%1$s” and its downloaded files? This cannot be undone.</string>
     <string name="mp_a721506c" formatted="false">Token Expired</string>
     <string name="mp_a72388b7" formatted="false">Preparing batch rename…</string>
@@ -824,6 +833,7 @@
     <string name="mp_ab860470" formatted="false">Play now</string>
     <string name="mp_abc99b34" formatted="false">Display Area</string>
     <string name="mp_ac0b720f" formatted="false">Delete record and library file</string>
+    <string name="mp_ac3cc79f" formatted="false">Authorization status</string>
     <string name="mp_ac62bd0c" formatted="false">This installation uses Home Screen notifications.</string>
     <string name="mp_acc35bb4" formatted="false">Page resources failed to load. Check the connection and retry.</string>
     <string name="mp_acf014bf" formatted="false">Progress</string>
@@ -1018,6 +1028,7 @@
     <string name="mp_cb63c62e" formatted="false">OK</string>
     <string name="mp_cb6be3e5" formatted="false">Passkeys</string>
     <string name="mp_cb6ea0bb" formatted="false">Search</string>
+    <string name="mp_cbaa3cdf" formatted="false">Disconnect authorization</string>
     <string name="mp_cbc0196e" formatted="false">Destination storage</string>
     <string name="mp_cbd05864" formatted="false">Close player</string>
     <string name="mp_cbeffbe8" formatted="false">Drama</string>
@@ -1165,6 +1176,7 @@
     <string name="mp_e0508b9a" formatted="false">The installed version is up to date</string>
     <string name="mp_e050dc31" formatted="false">Save location confirmed</string>
     <string name="mp_e07d0a41" formatted="false">Could not save device shares</string>
+    <string name="mp_e09af564" formatted="false">Cancel authorization</string>
     <string name="mp_e10994d9" formatted="false">Unable to verify the passkey. Try again.</string>
     <string name="mp_e1119ef7" formatted="false">Resources &amp; Media</string>
     <string name="mp_e12f5f8e" formatted="false">All tasks</string>
@@ -1242,6 +1254,7 @@
     <string name="mp_ee56a53b" formatted="false">Media Servers</string>
     <string name="mp_ee87f6ec" formatted="false">Server Channels</string>
     <string name="mp_eecd16ee" formatted="false">Playlist %1$s</string>
+    <string name="mp_ef345058" formatted="false">Copy device code</string>
     <string name="mp_ef84e765" formatted="false">Administrator</string>
     <string name="mp_efd4d978" formatted="false">Could not use this subscription. It may already exist, or the network may be unavailable.</string>
     <string name="mp_efd9aa2e" formatted="false">Download status</string>
@@ -1353,6 +1366,14 @@
     <string name="mp_ffbc3e9f" formatted="false">Create Administrator</string>
     <string name="mp_ffbfd7bc" formatted="false">Import and reorganize</string>
     <string name="mp_ffd10865" formatted="false">Night Mode / Vocal Boost</string>
+    <string name="mp_github_09419830" formatted="false">Disconnect the current GitHub authorization?</string>
+    <string name="mp_github_0f76a994" formatted="false">Authorize with GitHub</string>
+    <string name="mp_github_2ab051c5" formatted="false">GitHub authorization failed. Try again.</string>
+    <string name="mp_github_3eecdfdf" formatted="false">Could not open GitHub</string>
+    <string name="mp_github_9a3d87aa" formatted="false">GitHub authorization</string>
+    <string name="mp_github_a4d99509" formatted="false">GitHub token</string>
+    <string name="mp_github_dd2d1c05" formatted="false">GitHub authorization was denied</string>
+    <string name="mp_github_e1321096" formatted="false">Open GitHub</string>
     <string name="mp_github_hap_5c9903e8" formatted="false">The GitHub HAP requires signing with a valid certificate before installation.</string>
     <string name="mp_github_ipa_9a9f50c4" formatted="false">The GitHub IPA requires a valid certificate and provisioning profile before installation.</string>
     <string name="mp_harmonyos_6_0_d857c546" formatted="false">This device OS does not support native passkeys (requires HarmonyOS 6.0 or later).</string>

@@ -103,6 +103,7 @@
     <string name="mp_14b1137c" formatted="false">体积从大到小</string>
     <string name="mp_14f4d5c3" formatted="false">专辑</string>
     <string name="mp_14fa7995" formatted="false">切换服务地址</string>
+    <string name="mp_152d07be" formatted="false">设备授权码已过期</string>
     <string name="mp_15_3e0c2a0a" formatted="false">每 15 分钟</string>
     <string name="mp_15af8908" formatted="false">刮削失败</string>
     <string name="mp_15cdd697" formatted="false">系统原生内核</string>
@@ -176,6 +177,7 @@
     <string name="mp_21925350" formatted="false">播放</string>
     <string name="mp_219f3f6b" formatted="false">请检查标记的配置项。</string>
     <string name="mp_21f1e882" formatted="false">登录</string>
+    <string name="mp_2229547e" formatted="false">输入令牌</string>
     <string name="mp_223d8470" formatted="false">不转换</string>
     <string name="mp_22ef5dde" formatted="false">插件面板</string>
     <string name="mp_234f8ce8" formatted="false">删除历史记录及源文件</string>
@@ -208,8 +210,10 @@
     <string name="mp_27bdd826" formatted="false">启用小组件</string>
     <string name="mp_27e4fe4c" formatted="false">好</string>
     <string name="mp_28499d5f" formatted="false">进度从高到低</string>
+    <string name="mp_284cc0ba" formatted="false">已授权</string>
     <string name="mp_284e67d9" formatted="false">无法读取设备共享</string>
     <string name="mp_28578098" formatted="false">热门推荐</string>
+    <string name="mp_287bcbe0" formatted="false">手动输入令牌</string>
     <string name="mp_28846eb2" formatted="false">当前安装的共享区域不可用，请检查安装或续签后重试。</string>
     <string name="mp_289377c8" formatted="false">删除记录…</string>
     <string name="mp_28b8d417" formatted="false">同屏上限</string>
@@ -373,6 +377,7 @@
     <string name="mp_46e66f63" formatted="false">当前版本</string>
     <string name="mp_46ecac29" formatted="false">文件夹</string>
     <string name="mp_46fb4a2a" formatted="false">站点资源</string>
+    <string name="mp_4729cfd3" formatted="false">复制授权码失败</string>
     <string name="mp_47379809" formatted="false">头像已加载</string>
     <string name="mp_4771a689" formatted="false">删除记录、源文件和媒体库文件</string>
     <string name="mp_48316b8e" formatted="false">识别数据源</string>
@@ -448,6 +453,7 @@
     <string name="mp_53e32830" formatted="false">可选</string>
     <string name="mp_54a45c1f" formatted="false">下载器「%1$s」暂无活动种子，可右上角切换为全部下载器。</string>
     <string name="mp_55a8b99f" formatted="false">服务响应无法解析，请检查后端版本和地址。</string>
+    <string name="mp_55b41315" formatted="false">设备授权码</string>
     <string name="mp_55da9fd1" formatted="false">播放正片</string>
     <string name="mp_564901bc" formatted="false">已创建文件夹「%1$s」。</string>
     <string name="mp_567cb450" formatted="false">未匹配到弹幕</string>
@@ -511,6 +517,7 @@
     <string name="mp_6420ea66" formatted="false">无法读取所选本地媒体文件。</string>
     <string name="mp_6438779d" formatted="false">输入新的文件名或目录名</string>
     <string name="mp_64525310" formatted="false">已恢复任务</string>
+    <string name="mp_6484b1da" formatted="false">保存令牌</string>
     <string name="mp_64b9a5e8" formatted="false">输入作品名搜索弹幕</string>
     <string name="mp_64cb8804" formatted="false">订阅历史</string>
     <string name="mp_64ddae31" formatted="false">自动 · %1$s</string>
@@ -667,6 +674,7 @@
     <string name="mp_862ec622" formatted="false">名称不能包含路径分隔符</string>
     <string name="mp_869d24d2" formatted="false">多站搜索与精细筛选</string>
     <string name="mp_86aea09d" formatted="false">检测到蓝光</string>
+    <string name="mp_86bddceb" formatted="false">未授权</string>
     <string name="mp_86c6c2eb" formatted="false">热门电影</string>
     <string name="mp_86e11829" formatted="false">服务地址</string>
     <string name="mp_873fc984" formatted="false">儿童</string>
@@ -800,6 +808,7 @@
     <string name="mp_a690898d" formatted="false">当前签名使用主屏幕通知</string>
     <string name="mp_a6df3858" formatted="false">检查更新</string>
     <string name="mp_a6e4cf57" formatted="false">开关显隐并调整发现页内置与插件推荐模块的展示顺序</string>
+    <string name="mp_a708baea" formatted="false">需要重新授权</string>
     <string name="mp_a7150bcd" formatted="false">确认删除「%1$s」及其下载文件吗？此操作无法撤销。</string>
     <string name="mp_a721506c" formatted="false">凭据已失效</string>
     <string name="mp_a72388b7" formatted="false">正在准备批量重命名…</string>
@@ -824,6 +833,7 @@
     <string name="mp_ab860470" formatted="false">立即播放</string>
     <string name="mp_abc99b34" formatted="false">显示区域</string>
     <string name="mp_ac0b720f" formatted="false">删除历史记录及媒体库文件</string>
+    <string name="mp_ac3cc79f" formatted="false">授权状态</string>
     <string name="mp_ac62bd0c" formatted="false">当前安装使用主屏幕通知。</string>
     <string name="mp_acc35bb4" formatted="false">页面资源未能完成加载，请检查连接后重试。</string>
     <string name="mp_acf014bf" formatted="false">进度</string>
@@ -1018,6 +1028,7 @@
     <string name="mp_cb63c62e" formatted="false">知道了</string>
     <string name="mp_cb6be3e5" formatted="false">通行密钥</string>
     <string name="mp_cb6ea0bb" formatted="false">搜片</string>
+    <string name="mp_cbaa3cdf" formatted="false">断开授权</string>
     <string name="mp_cbc0196e" formatted="false">目标存储</string>
     <string name="mp_cbd05864" formatted="false">关闭播放器</string>
     <string name="mp_cbeffbe8" formatted="false">剧情</string>
@@ -1165,6 +1176,7 @@
     <string name="mp_e0508b9a" formatted="false">当前版本已是最新</string>
     <string name="mp_e050dc31" formatted="false">已确认保存位置</string>
     <string name="mp_e07d0a41" formatted="false">无法保存设备共享</string>
+    <string name="mp_e09af564" formatted="false">取消授权</string>
     <string name="mp_e10994d9" formatted="false">未能完成通行密钥验证，请重新尝试。</string>
     <string name="mp_e1119ef7" formatted="false">资源与媒体流转</string>
     <string name="mp_e12f5f8e" formatted="false">全部任务</string>
@@ -1242,6 +1254,7 @@
     <string name="mp_ee56a53b" formatted="false">媒体服务器</string>
     <string name="mp_ee87f6ec" formatted="false">服务端通知渠道</string>
     <string name="mp_eecd16ee" formatted="false">播放列表 %1$s</string>
+    <string name="mp_ef345058" formatted="false">复制授权码</string>
     <string name="mp_ef84e765" formatted="false">管理员</string>
     <string name="mp_efd4d978" formatted="false">复用订阅失败，可能已存在相同订阅或网络异常。</string>
     <string name="mp_efd9aa2e" formatted="false">下载状态</string>
@@ -1353,6 +1366,14 @@
     <string name="mp_ffbc3e9f" formatted="false">创建管理员</string>
     <string name="mp_ffbfd7bc" formatted="false">入库与重整理</string>
     <string name="mp_ffd10865" formatted="false">夜间模式 / 人声增强</string>
+    <string name="mp_github_09419830" formatted="false">断开当前 GitHub 授权？</string>
+    <string name="mp_github_0f76a994" formatted="false">开始 GitHub 授权</string>
+    <string name="mp_github_2ab051c5" formatted="false">GitHub 授权请求失败，请重试</string>
+    <string name="mp_github_3eecdfdf" formatted="false">无法打开 GitHub</string>
+    <string name="mp_github_9a3d87aa" formatted="false">GitHub 授权</string>
+    <string name="mp_github_a4d99509" formatted="false">GitHub 令牌</string>
+    <string name="mp_github_dd2d1c05" formatted="false">GitHub 授权被拒绝</string>
+    <string name="mp_github_e1321096" formatted="false">打开 GitHub</string>
     <string name="mp_github_hap_5c9903e8" formatted="false">GitHub 提供未签名 HAP，安装前需使用适用的证书签名。</string>
     <string name="mp_github_ipa_9a9f50c4" formatted="false">GitHub 提供未签名 IPA，安装前需使用适用的证书与描述文件签名。</string>
     <string name="mp_harmonyos_6_0_d857c546" formatted="false">当前设备系统暂不支持原生通行密钥（需 HarmonyOS 6.0 及以上）。</string>

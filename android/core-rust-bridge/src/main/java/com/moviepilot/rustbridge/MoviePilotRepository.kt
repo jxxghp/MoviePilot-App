@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -5047,6 +5048,62 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 高级设置独立于资源搜索开关，要求当前实例的超级管理员身份。 */
     fun canConfigureSystem(owner: Any): Boolean = synchronized(sessionLock) {
         owner === _globalSearchSession.value && (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true
+    }
+
+    /** 重新读取当前超级管理员实例的脱敏 GitHub 授权。 */
+    suspend fun gitHubTokenStatus(owner: Any): GitHubTokenStatus =
+        json.decodeFromJsonElement(gitHubAuthorizationRequest(owner, "status").getValue("data"))
+
+    /** 开始设备授权，核验回执包含官方验证地址及有效的轮询时限。 */
+    suspend fun startGitHubDeviceAuthorization(owner: Any): GitHubDeviceCode {
+        val code = json.decodeFromJsonElement<GitHubDeviceCode>(
+            gitHubAuthorizationRequest(owner, "start", "POST").getValue("data"),
+        )
+        require(code.verificationUri == GitHubDeviceCode.VERIFICATION_PAGE &&
+            code.sessionId.isNotBlank() && code.sessionId.length <= 128 && code.userCode.isNotBlank() &&
+            code.expiresIn > 0 && code.intervalSeconds > 0)
+        return code
+    }
+
+    /** 使用当前设备授权会话编号换取一次后端轮询结果。 */
+    suspend fun pollGitHubDeviceAuthorization(owner: Any, sessionId: String): GitHubDevicePoll {
+        require(sessionId.isNotBlank() && sessionId.length <= 128)
+        val body = buildJsonObject { put("session_id", sessionId) }.toString()
+        return json.decodeFromJsonElement(gitHubAuthorizationRequest(owner, "poll", "POST", body).getValue("data"))
+    }
+
+    /** 通过当前实例的专用接口保存手动令牌，只交付脱敏回执。 */
+    suspend fun saveGitHubToken(owner: Any, token: String): GitHubTokenStatus {
+        val value = token.trim()
+        require(value.isNotEmpty() && value.length <= 512)
+        val body = buildJsonObject { put("token", value) }.toString()
+        return json.decodeFromJsonElement(gitHubAuthorizationRequest(owner, "manual", "POST", body).getValue("data"))
+    }
+
+    /** 撤销当前实例的授权并验证服务端业务回执。 */
+    suspend fun disconnectGitHubAuthorization(owner: Any) {
+        gitHubAuthorizationRequest(owner, "token", "DELETE")
+    }
+
+    /** 网络请求始终固定发起时的设置认证代次，失败信息不包含凭据。 */
+    private suspend fun gitHubAuthorizationRequest(
+        owner: Any,
+        endpoint: String,
+        method: String = "GET",
+        body: String? = null,
+    ): JsonObject {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(
+            listOf("github", "auth", endpoint),
+            method = method,
+            body = body,
+            cancellable = true,
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        require(envelope.strictBoolean("success") == true)
+        return envelope
     }
 
     /** 严格解包管理员配置，防止串用旧会话与失败信封。 */

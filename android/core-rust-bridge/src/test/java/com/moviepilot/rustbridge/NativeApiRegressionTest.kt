@@ -3853,6 +3853,54 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 授权接口按实例限定管理员，校验浏览器地址并验证撤销回执。 */
+    @Test fun gitHubAuthorizationUsesAdminInstanceAndOfficialVerificationPage() = runBlocking {
+        ApiFixture().use { api ->
+            var verificationPage = GitHubDeviceCode.VERIFICATION_PAGE
+            var fetchCount = 0
+            api.route = { exchange ->
+                if (!exchange.requestURI.path.startsWith("/a/api/v1/github/auth/")) {
+                    exchange.reply(404, "{}")
+                } else {
+                    fetchCount++
+                    when (exchange.requestURI.path.substringAfterLast('/')) {
+                        "status" -> exchange.reply(200, """{"success":true,"data":{"configured":false}}""")
+                        "start" -> exchange.reply(200, """{"success":true,"data":{"session_id":"case-device","verification_uri":"$verificationPage","user_code":"TEST-CODE","expires_in":900,"interval_seconds":5}}""")
+                        "poll" -> {
+                            assertEquals("""{"session_id":"case-device"}""", exchange.requestBody.bufferedReader().readText())
+                            exchange.reply(200, """{"success":true,"data":{"state":"slow_down","retry_after":17}}""")
+                        }
+                        "manual" -> {
+                            assertEquals("""{"token":"synthetic-input"}""", exchange.requestBody.bufferedReader().readText())
+                            exchange.reply(200, """{"success":true,"data":{"configured":true,"login":"fixture"}}""")
+                        }
+                        "token" -> {
+                            assertEquals("DELETE", exchange.requestMethod)
+                            exchange.reply(200, """{"success":true,"data":null}""")
+                        }
+                    }
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.captureGlobalSearchSession()
+            assertFalse(repo.gitHubTokenStatus(owner).configured)
+            val code = repo.startGitHubDeviceAuthorization(owner)
+            assertEquals("TEST-CODE", code.userCode)
+            assertEquals(17, repo.pollGitHubDeviceAuthorization(owner, code.sessionId).retryAfter)
+            assertEquals("fixture", repo.saveGitHubToken(owner, " synthetic-input ").login)
+            repo.disconnectGitHubAuthorization(owner)
+            verificationPage = "https://example.test/"
+            assertTrue(runCatching { repo.startGitHubDeviceAuthorization(owner) }.isFailure)
+
+            api.superuser = false
+            api.login(repo, "b", account = 8)
+            assertTrue(runCatching { repo.gitHubTokenStatus(owner) }.isFailure)
+            assertTrue(runCatching { repo.gitHubTokenStatus(repo.captureGlobalSearchSession()) }.isFailure)
+            assertEquals(6, fetchCount)
+        }
+    }
+
     /** 新旧存储目录都走公开脱敏选项，保留顺序、大小写身份和动态提供方。 */
     @Test fun storageOptionsUsePublicCatalogAndPreserveLegacyFirstMatch() = runBlocking {
         ApiFixture().use { api ->

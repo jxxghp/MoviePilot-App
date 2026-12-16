@@ -31,6 +31,7 @@ struct NativeSettingsHubPage: View {
   @State private var showsNotificationSettings = false
   @State private var showsWidgetSettings = false
   @State private var showsPasskeySettings = false
+  @State private var showsGitHubAuthorization = false
   @State private var showsServerUpdate = false
   @State private var showsClientUpdate = false
   @State private var serverUpdateStatus: NativeSystemUpdateStatus?
@@ -136,6 +137,10 @@ struct NativeSettingsHubPage: View {
     .nativeTopNavigationBar()
     .sheet(isPresented: $showsNotificationSettings) {
       NativeNotificationSettingsSheet(session: session)
+        .nativeAdaptiveSheetSizing()
+    }
+    .sheet(isPresented: $showsGitHubAuthorization) {
+      NativeGitHubAuthorizationSheet(session: session, language: currentLanguage)
         .nativeAdaptiveSheetSizing()
     }
     .sheet(isPresented: $showsPasskeySettings) {
@@ -533,6 +538,7 @@ struct NativeSettingsHubPage: View {
 
   // MARK: - 5. 分组四：服务与账号
 
+  /// 服务更新和授权入口按当前用户权限放在设置首页。
   private var accountAndServerSection: some View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("服务与账号")) {
@@ -557,6 +563,13 @@ struct NativeSettingsHubPage: View {
           title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",
           id: "native-settings-passkeys"
         ) { showsPasskeySettings = true }
+        settingsRowDivider
+      }
+      if snapshot.user.isSuperuser {
+        navRow(
+          title: t("GitHub 授权"), symbol: "person.badge.key",
+          id: "native-github-authorization"
+        ) { showsGitHubAuthorization = true }
         settingsRowDivider
       }
       navRow(
@@ -645,6 +658,7 @@ struct NativeSettingsHubPage: View {
       .frame(width: 24, height: 24)
   }
 
+  /// 在同一设置行展示标题和可选状态，右侧进入详情。
   private func navRow(
     title: String,
     subtitle: String? = nil,

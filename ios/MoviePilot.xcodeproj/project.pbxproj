@@ -71,6 +71,7 @@
 		713D9E91E655AFBD94513CE8 /* NativeCommunityMedal3D.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6175439779975CFCB2785F /* NativeCommunityMedal3D.swift */; };
 		74BB072F347838874E453BDA /* MoviePilotCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5EA1036A3B6223749CA83C56 /* MoviePilotCore */; };
 		776BA1FFFA59DFFC770FBB97 /* AetherSubtitleOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 653BEAB4EDFE9E01287C342B /* AetherSubtitleOverlayView.swift */; };
+		78C7E0B9AD5455804ECA6155 /* NativeGitHubAuthorizationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909DD99DA7B21207093320B1 /* NativeGitHubAuthorizationSheet.swift */; };
 		7AABB93D21AB8486474D8357 /* NativeAgentPetOverlayHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C16ED956F46719320197A4C /* NativeAgentPetOverlayHost.swift */; };
 		7FBA821442EE541ACD03F08E /* PlaybackInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED3EBFE25BA1DB75E7ED476 /* PlaybackInfoView.swift */; };
 		81225805767A9EA522F839C9 /* PluginShell in Resources */ = {isa = PBXBuildFile; fileRef = E0B1D45452F242A84DDE3942 /* PluginShell */; };
@@ -267,6 +268,7 @@
 		894C43E166ED37461CBC2171 /* DanmakuPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DanmakuPreferences.swift; sourceTree = "<group>"; };
 		8ED3EBFE25BA1DB75E7ED476 /* PlaybackInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackInfoView.swift; sourceTree = "<group>"; };
 		8EEF1F584DC7BF2A887021D3 /* Anime4K.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Anime4K.txt; sourceTree = "<group>"; };
+		909DD99DA7B21207093320B1 /* NativeGitHubAuthorizationSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeGitHubAuthorizationSheet.swift; sourceTree = "<group>"; };
 		92FC46BA3B51393FE1CBD566 /* NativeUsersPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeUsersPage.swift; sourceTree = "<group>"; };
 		937552AB1FC12F2CB12D3D13 /* PlaybackRouteResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackRouteResolver.swift; sourceTree = "<group>"; };
 		956812F9BDCA0C80A21A1D4D /* NativePluginCronEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePluginCronEditor.swift; sourceTree = "<group>"; };
@@ -449,6 +451,7 @@
 				EF6849CE05D1EC77AFA67129 /* NativeDownloadsPage.swift */,
 				77D6979872674A2654C34AE8 /* NativeExplorePage.swift */,
 				4560BBC8ECE63C86B8D993DF /* NativeFileManagerPage.swift */,
+				909DD99DA7B21207093320B1 /* NativeGitHubAuthorizationSheet.swift */,
 				E2CBAA3DC386BDCFF67D1137 /* NativeMediaDetailPage.swift */,
 				A8D947D97A101D7977471583 /* NativeMediaServerDetailPage.swift */,
 				3B862EABE429A361CC27AD33 /* NativeMediaServerLibraryPage.swift */,
@@ -954,6 +957,7 @@
 				1B6DCC76020A6EE81DA87E69 /* NativeEntityIcons.swift in Sources */,
 				DB471BEA03F64E92F0182C28 /* NativeExplorePage.swift in Sources */,
 				6051CDC21EA5C85DA1DD6D3E /* NativeFileManagerPage.swift in Sources */,
+				78C7E0B9AD5455804ECA6155 /* NativeGitHubAuthorizationSheet.swift in Sources */,
 				E6614181F752357720A889EB /* NativeMediaDetailPage.swift in Sources */,
 				823F9719D320A50E3E7ACBFF /* NativeMediaPlaybackLauncher.swift in Sources */,
 				D2F28E40B4CA7F797613B2BD /* NativeMediaSearchPage.swift in Sources */,

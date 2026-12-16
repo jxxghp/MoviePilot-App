@@ -139,6 +139,37 @@ function file(storage = home, type = 'dir', path = '/media') {
   return { storage, type, path, name: 'media', sizeBytes: 1, extension: '', fileId: 'remote-1', parentFileId: 'root-1', rawJson }
 }
 
+test('GitHub 授权读取脱敏状态，拒绝外部验证地址和已轮换认证的回执', async () => {
+  const { repo } = repository()
+  let generation = 10
+  let response = { status: 200, body: JSON.stringify({ success: true, data: { configured: false } }) }
+  repo.isSuperuser = true
+  repo.settingsSessionGeneration = () => generation
+  repo.get = async (segments) => {
+    assert.deepEqual(Array.from(segments), ['github', 'auth', 'status'])
+    return response
+  }
+  repo.postJson = async (segments, payload) => {
+    assert.deepEqual(Array.from(segments), ['github', 'auth', 'start'])
+    assert.equal(payload, '')
+    return response
+  }
+  const status = await repo.gitHubTokenStatus(10)
+  assert.equal(status.configured, false)
+  const code = { session_id: 'fixture-device', user_code: 'TEST-CODE', expires_in: 60, interval_seconds: 3 }
+  response = { status: 200, body: JSON.stringify({ success: true, data: {
+    ...code, verification_uri: 'https://example.test/'
+  } }) }
+  await assert.rejects(repo.startGitHubDeviceAuthorization(10))
+  response = { status: 200, body: JSON.stringify({ success: true, data: {
+    ...code, verification_uri: 'https://github.com/login/device'
+  } }) }
+  assert.equal((await repo.startGitHubDeviceAuthorization(10)).userCode, 'TEST-CODE')
+  const pending = repo.startGitHubDeviceAuthorization(10)
+  generation++
+  await assert.rejects(pending)
+})
+
 test('公开实例选项保留顺序、大小写、动态类型；旧 type-only/封装响应兼容且不读取凭据', async () => {
   const { repo, api } = repository()
   for (const payload of [catalog, { data: catalog }, [{ name: '旧 SMB', type: 'smb' }]]) {

@@ -275,6 +275,12 @@ fun SettingsHubScreen(
     val siteSession by repository.session.collectAsState()
     val showSites = resourceSearchEnabled && siteSession == repository.session.value && repository.canManageSites(siteOwner)
 
+    var showGitHubAuthorization by remember(siteOwner) { mutableStateOf(false) }
+    val canAuthorizeGitHub = isAdmin && repository.canConfigureSystem(siteOwner)
+    if (showGitHubAuthorization && canAuthorizeGitHub) {
+        GitHubAuthorizationSheet(repository, siteOwner) { showGitHubAuthorization = false }
+    }
+
     var showPasskeySettings by remember { mutableStateOf(false) }
     if (showPasskeySettings) {
         NativePasskeySettingsSheet(repository) { showPasskeySettings = false }
@@ -692,6 +698,15 @@ fun SettingsHubScreen(
                                     NativeSettingsDivider()
                                 }
                                 SettingsRow(Icons.Outlined.Key, "通行密钥", "管理当前账号的登录密钥", onClick = { showPasskeySettings = true })
+                                if (canAuthorizeGitHub) {
+                                    NativeSettingsDivider()
+                                    SettingsRow(
+                                        icon = Icons.Outlined.Key,
+                                        title = moviePilotText("GitHub 授权"),
+                                        value = "",
+                                        onClick = { showGitHubAuthorization = true },
+                                    )
+                                }
                                 if (onSwitchServer != null) {
                                     NativeSettingsDivider()
                                     SettingsRow(
@@ -757,6 +772,7 @@ private fun QuickTile(
     }
 }
 
+/** 设置首页使用同一行样式显示图标、标题、可选状态和入口箭头。 */
 @Composable
 private fun SettingsRow(
     icon: ImageVector,

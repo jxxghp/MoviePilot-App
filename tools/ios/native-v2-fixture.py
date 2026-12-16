@@ -508,6 +508,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     self.server.agent_phase_release[name] = {
                         phase: threading.Event() for phase in ("callback", "main", "protected", "ack", "parallel", "processing-check", "processing-done", "processing-stop", "processing-retry", "processing-final")
                     }
+                    profile.pop("github_configured", None)
                     profile.pop("storage_files", None)
                     profile.pop("setting_values", None)
                     profile.pop("setting_writes", None)
@@ -668,6 +669,9 @@ class NativeHandler(BaseHTTPRequestHandler):
         parts = [unquote(segment) for segment in path.strip("/").split("/") if segment]
         name = parts[0] if parts else ""
         endpoint = "/".join(parts[1:])
+        if name in self.server.profiles and endpoint.startswith("api/v1/github/auth/"):
+            self.github_authorization_endpoint(name, endpoint, body)
+            return
         if name in self.server.profiles and endpoint in {
             "api/v1/notification/channels", "api/v1/notification/channels/probe/connection",
             "api/v1/notification/channels/probe/notification",
@@ -1965,6 +1969,52 @@ class NativeHandler(BaseHTTPRequestHandler):
             ]}})
         else:
             self.reply(200, {"success": True, "message": None, "data": {"items": []}})
+
+    def github_authorization_endpoint(self, name, endpoint, body):
+        """合成授权服务只验证客户端合同与状态，没有外部 GitHub 请求。"""
+        if name != "a" or self.headers.get("Authorization") != "Bearer synthetic-native-a":
+            self.reply(403, {"success": False})
+            return
+        action = endpoint.rsplit("/", 1)[-1]
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            counts = profile["counts"]
+            counts[f"{self.command} {endpoint}"] += 1
+            configured = profile.get("github_configured", False)
+            if (self.command, action) == ("POST", "manual"):
+                payload = json.loads(body)
+                if payload != {"token": "synthetic-github-input"}:
+                    self.reply(400, {"success": False})
+                    return
+                configured = profile["github_configured"] = True
+            elif (self.command, action) == ("DELETE", "token"):
+                profile["github_configured"] = False
+                self.reply(200, {"success": True, "message": "", "data": None})
+                return
+            elif (self.command, action) == ("POST", "start"):
+                self.reply(200, {"success": True, "message": "", "data": {
+                    "session_id": "fixture-device-code", "verification_uri": "https://github.com/login/device",
+                    "user_code": "TEST-CODE", "expires_in": 60, "interval_seconds": 1,
+                }})
+                return
+            elif (self.command, action) == ("POST", "poll"):
+                if json.loads(body) != {"session_id": "fixture-device-code"}:
+                    self.reply(400, {"success": False})
+                    return
+                state = "slow_down" if counts[f"{self.command} {endpoint}"] == 1 else "authorized"
+                if state == "authorized":
+                    profile["github_configured"] = True
+                self.reply(200, {"success": True, "message": "", "data": {
+                    "state": state, "message": "", "retry_after": 2, "status": None,
+                }})
+                return
+            elif (self.command, action) != ("GET", "status"):
+                self.reply(404, {"success": False})
+                return
+        self.reply(200, {"success": True, "message": "", "data": {
+            "configured": configured, "valid": True if configured else None,
+            "login": "fixture-github-user" if configured else None, "needs_reauthorization": False,
+        }})
 
     def history_delete_endpoint(self, name, body):
         """单次删除合成整理历史记录。"""
