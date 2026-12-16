@@ -589,23 +589,48 @@ fun SettingsHubScreen(
                                     },
                                 )
                                 NativeSettingsDivider()
-                                SettingsRow(
-                                    icon = Icons.Outlined.NotificationsActive,
-                                    title = "锁屏后台保活",
-                                    value = if (keepAlivePrefs.backgroundKeepAliveEnabled) "已开启" else "已关闭",
-                                    onClick = {
-                                        keepAlivePrefs.updateEnabled(!keepAlivePrefs.backgroundKeepAliveEnabled)
-                                        scope.launch {
-                                            snackbar?.showSnackbar(
-                                                if (keepAlivePrefs.backgroundKeepAliveEnabled) {
-                                                    "已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制"
-                                                } else {
-                                                    "已关闭锁屏后台保活"
-                                                },
-                                            )
-                                        }
-                                    },
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(
+                                            text = "锁屏后台保活",
+                                            color = colors.textPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = if (keepAlivePrefs.backgroundKeepAliveEnabled) {
+                                                "锁屏或退后台时以常驻通知持续同步消息，尽力维持后台 30 秒轮询，仍受系统限制"
+                                            } else {
+                                                "退后台后不再常驻通知，消息同步由 WorkManager 低频兜底"
+                                            },
+                                            color = colors.textMuted,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = keepAlivePrefs.backgroundKeepAliveEnabled,
+                                        onCheckedChange = { enabled ->
+                                            keepAlivePrefs.updateEnabled(enabled)
+                                            scope.launch {
+                                                snackbar?.showSnackbar(
+                                                    if (enabled) {
+                                                        "已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制"
+                                                    } else {
+                                                        "已关闭锁屏后台保活"
+                                                    },
+                                                )
+                                            }
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedTrackColor = colors.accent,
+                                            checkedThumbColor = colors.primaryButtonFg,
+                                        ),
+                                    )
+                                }
                                 NativeSettingsDivider()
                                 if (isAdmin) {
                                     SettingsRow(Icons.Outlined.Notifications, "服务端通知渠道", "$notificationsCount 个已启用", onOpenNotifications, isLoadingValue = showInlineShimmer)
