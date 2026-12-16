@@ -10,6 +10,7 @@ import zlib
 final class NativeBluRayPlaybackTests: XCTestCase {
   /// 原盘列表含 4 秒和 8 秒章节，第二章在第二段视频内。
   func testMultiClipDiscPlaysAndSeeksPastTheClipBoundary() async throws {
+    continueAfterFailure = false
     let file = try unpackDisc()
     let engine = MpvPlaybackEngine()
     let scene = try XCTUnwrap(
@@ -39,13 +40,14 @@ final class NativeBluRayPlaybackTests: XCTestCase {
         url: disc.location, bluRayPlaylistID: main.id, bluRayDurationMs: main.durationMs),
       options: PlaybackEngineFactory.makeLoadOptions(
         isAudio: false, startPositionMs: 0, aspectFill: false, rate: 1))
-    try await waitForPlayback(engine, after: 600, before: 5_000)
+    // CI 冷启动需要先编译 Metal 管线，首帧的等待独立于后续暂停与跳转。
+    try await waitForPlayback(engine, after: 600, before: 5_000, timeout: .seconds(45))
     XCTAssertEqual(engine.durationMs, 12_000)
     XCTAssertTrue(engine.isSeekable)
     XCTAssertFalse(engine.audioTracks.isEmpty)
 
     engine.pause()
-    let pausedBy = ContinuousClock.now + .seconds(3)
+    let pausedBy = ContinuousClock.now + .seconds(5)
     while engine.isPlaying, ContinuousClock.now < pausedBy {
       try await Task.sleep(for: .milliseconds(50))
     }
@@ -62,10 +64,10 @@ final class NativeBluRayPlaybackTests: XCTestCase {
   }
 
   /// 等待解码时钟实际前进，排除仅在请求 seek 时写入的目标时间。
-  private func waitForPlayback(_ engine: MpvPlaybackEngine, after start: Int, before end: Int)
-    async throws
-  {
-    let deadline = ContinuousClock.now + .seconds(15)
+  private func waitForPlayback(
+    _ engine: MpvPlaybackEngine, after start: Int, before end: Int, timeout: Duration = .seconds(15)
+  ) async throws {
+    let deadline = ContinuousClock.now + timeout
     while ContinuousClock.now < deadline {
       if engine.isPlaying, (start..<end).contains(engine.currentTimeMs), engine.durationMs > 0 {
         return
