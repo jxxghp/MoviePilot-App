@@ -4133,20 +4133,32 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return ok to msg
     }
 
-    /** 读取正在排队的整理任务。 */
-    suspend fun fetchTransferQueue(): List<TransferQueueItemDto> {
-        val resp = authedRequest(listOf("transfer", "queue")).getOrNull() ?: return emptyList()
-        return extractArray(resp.body).mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val fileitem = obj["fileitem"].asObj()
-            val media = obj["media"].asObj()
-            TransferQueueItemDto(
-                title = media?.str("title") ?: fileitem?.str("name") ?: obj.str("title") ?: return@mapNotNull null,
-                src = fileitem?.str("path") ?: obj.str("src") ?: "",
-                dest = obj.str("target") ?: obj.str("dest") ?: "",
-                state = obj.str("state") ?: "等待整理",
-                size = fileitem?.lng("size") ?: 0L,
-            )
+    /** 读取当前会话的整理队列，保留分组的每项文件，也接受旧服务的单条任务。 */
+    suspend fun fetchTransferQueue(expectedSession: SessionState.Authenticated): List<TransferQueueItemDto> {
+        val response = authedRequest(
+            listOf("transfer", "queue"), expectedSession = expectedSession, cancellable = true,
+        ).getOrThrow()
+        currentCoroutineContext().ensureActive()
+        check(_session.value === expectedSession) { "请求所属会话已切换" }
+        val root = json.parseToJsonElement(response.body)
+        check(response.status in 200..299 && root.asObj()?.bool("success") != false) { "整理队列读取失败" }
+        val jobs = requireNotNull(extractArrayPayload(root)) { "整理队列响应格式无效" }
+        return jobs.flatMap { item ->
+            val job = item.asObj() ?: return@flatMap emptyList()
+            val media = job["media"].asObj()
+            val groupedTasks = job["tasks"].asArr()
+            val tasks = groupedTasks?.mapNotNull { it.asObj() } ?: listOf(job)
+            tasks.map { task ->
+                val file = task["fileitem"].asObj()
+                TransferQueueItemDto(
+                    title = media?.str("title_year") ?: media?.str("title") ?: file?.str("name")
+                        ?: task.str("title") ?: file?.str("path") ?: task.str("src").orEmpty(),
+                    src = file?.str("path") ?: task.str("src").orEmpty(),
+                    dest = task.str("target") ?: task.str("dest").orEmpty(),
+                    state = task.str("state") ?: "waiting",
+                    size = file?.lng("size") ?: 0L,
+                )
+            }
         }
     }
 

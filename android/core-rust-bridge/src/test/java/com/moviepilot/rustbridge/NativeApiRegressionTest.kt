@@ -6172,6 +6172,36 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 分组队列按文件展示状态，兼容单条旧任务，并区分服务失败与合法空队列。 */
+    @Test fun transferQueueDecodesGroupedTasksAndRejectsFailedRead() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "a")
+            val owner = repo.session.value as SessionState.Authenticated
+            var body = """{"success":true,"data":[
+                {"media":{"title_year":"示例剧集 (2026)"},"tasks":[
+                    {"fileitem":{"path":"/downloads/一.mkv","name":"一.mkv","size":512},"state":"running"},
+                    {"fileitem":{"path":"/downloads/二.mkv","name":"二.mkv"}}
+                ]},
+                {"title":"Legacy","src":"/old/file.mkv","state":"unknown-code"}
+            ]}"""
+            api.route = { exchange ->
+                assertEquals("GET", exchange.requestMethod)
+                assertTrue(exchange.requestURI.path.endsWith("/transfer/queue"))
+                exchange.reply(200, body)
+            }
+            val rows = repo.fetchTransferQueue(owner)
+            assertEquals(listOf("示例剧集 (2026)", "示例剧集 (2026)", "Legacy"), rows.map { it.title })
+            assertEquals(listOf("/downloads/一.mkv", "/downloads/二.mkv", "/old/file.mkv"), rows.map { it.src })
+            assertEquals(listOf("running", "waiting", "unknown-code"), rows.map { it.state })
+            assertEquals(512L, rows.first().size)
+            body = """{"success":false,"data":[],"message":"synthetic refused"}"""
+            assertTrue(runCatching { repo.fetchTransferQueue(owner) }.isFailure)
+            body = "[]"
+            assertTrue(repo.fetchTransferQueue(owner).isEmpty())
+        }
+    }
+
     /** 同源附件保留资源 Cookie；即使同主机不同端口，跨源公开附件也不得携带实例凭据。 */
     @Test fun agentDownloadKeepsCanonicalBytesAndSameOriginCredentials() = runBlocking {
         ApiFixture().use { api ->

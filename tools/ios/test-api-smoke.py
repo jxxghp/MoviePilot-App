@@ -162,6 +162,7 @@ def main():
         ]
         supported.append("testNativeMediaSearchOnlySubmitsOnActionAndRetries")
         supported.append("testNativeTransferHistoryServerPaging")
+        supported.append("testNativeTransferHistoryUsesInstanceLanguage")
         supported.append("testNativeInstalledPluginManualOrder")
         supported.append("testNativeMessageCategoryCanReadOlderPages")
         supported.append("testNativeAgentDirectoryOpensOlderSession")

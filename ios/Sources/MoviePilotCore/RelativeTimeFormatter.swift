@@ -1,17 +1,23 @@
 import Foundation
 
-/// 将后端时间戳字符串解析并格式化为中文相对时间（如 `35秒前`、`12分钟前`、`3小时前`、`5天前`、`2个月前`、`1年前`）。
+/// 解析后端时间戳，并按界面语言格式化相对时间。
 public enum RelativeTimeFormatter {
-  /// 将时间戳字符串格式化为相对当前时间的中文倒计文本；无法解析时原样返回清洗后的文本。
+  /// 按界面语言格式化后端时间戳；无法解析时保留服务端文本。
   public static func format(
     _ raw: String?,
     now: Date = Date(),
-    timeZone: TimeZone = .current
+    timeZone: TimeZone = .current,
+    language: AppLanguage = .simplifiedChinese
   ) -> String? {
     guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
     else { return nil }
     guard let date = parse(trimmed, timeZone: timeZone) else { return trimmed }
-    return format(date: date, now: now)
+    if language == .simplifiedChinese { return format(date: date, now: now) }
+    guard now.timeIntervalSince(date) >= 1 else { return L10n.text("刚刚", language: language) }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.locale = Locale(identifier: language.rawValue)
+    formatter.dateTimeStyle = .named
+    return formatter.localizedString(for: date, relativeTo: now)
   }
 
   /// 按经过秒数分段输出 `刚刚`、`xx秒前`、`xx分钟前`、`xx小时前`、`xx天前`、`xx个月前`、`xx年前`。

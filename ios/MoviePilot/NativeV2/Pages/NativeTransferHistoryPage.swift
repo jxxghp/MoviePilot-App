@@ -5,6 +5,18 @@ import MoviePilotSession
 import SwiftUI
 import UIKit
 
+/// 整理历史及其弹窗的文案随当前实例切换。
+private struct NativeTransferHistoryStrings {
+  let language: AppLanguage
+
+  /// 翻译固定文案，记录名称与路径仅作为格式值。
+  func callAsFunction(_ key: String, _ arguments: CVarArg...) -> String {
+    let text = L10n.text(key, language: language)
+    guard !arguments.isEmpty else { return text }
+    return String(format: text, locale: Locale(identifier: language.rawValue), arguments: arguments)
+  }
+}
+
 /// 原生整理历史页：分页查询整理记录、Web 风格源→目标紧凑路径卡片、长按重新整理与四选一安全删除弹窗。
 @MainActor
 struct NativeTransferHistoryPage: View {
@@ -14,6 +26,7 @@ struct NativeTransferHistoryPage: View {
     case success = "成功"
     case failed = "失败"
 
+    /// 保持既有筛选标识与无障碍 ID 跨语言稳定。
     var id: String { rawValue }
 
     /// 状态由服务端与关键词一起筛选。
@@ -33,6 +46,7 @@ struct NativeTransferHistoryPage: View {
   }
 
   let session: NativeSession
+  private let t: NativeTransferHistoryStrings
 
   @State private var records: [NativeTransferRecord] = []
   @State private var storageNames: [String: String] = [:]
@@ -59,11 +73,13 @@ struct NativeTransferHistoryPage: View {
   @Namespace private var detailZoomNamespace
 
   /// 初始化整理历史页，支持由 `moviepilot://history?search=...` 预填筛选关键词。
-  init(session: NativeSession, initialSearch: String = "") {
+  init(session: NativeSession, currentLanguage: AppLanguage, initialSearch: String = "") {
     self.session = session
+    t = NativeTransferHistoryStrings(language: currentLanguage)
     _searchText = State(initialValue: initialSearch)
   }
 
+  /// 使用当前实例语言渲染整理记录、操作和筛选。
   var body: some View {
     ZStack {
       CinematicBackground()
@@ -100,7 +116,9 @@ struct NativeTransferHistoryPage: View {
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-history-scroll")
     }
-    .navigationTitle(displayedQuery == historyQuery && total > 0 ? "整理历史 (\(total))" : "整理历史")
+    .navigationTitle(
+      displayedQuery == historyQuery && total > 0 ? t("整理历史 (%d)", total) : t("整理历史")
+    )
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
@@ -111,41 +129,41 @@ struct NativeTransferHistoryPage: View {
           Image(systemName: "tray.full")
         }
         .tint(.primary)
-        .accessibilityLabel("整理队列")
+        .accessibilityLabel(t("整理队列"))
         .accessibilityIdentifier("native-history-queue")
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Section("整理状态") {
+          Section(t("整理状态")) {
             ForEach(StatusFilter.allCases) { option in
               Button {
                 filter = option
               } label: {
                 if filter == option {
-                  Label(option.rawValue, systemImage: "checkmark")
+                  Label(t(option.rawValue), systemImage: "checkmark")
                 } else {
-                  Text(option.rawValue)
+                  Text(t(option.rawValue))
                 }
               }
             }
           }
-          Section("排序方式") {
+          Section(t("排序方式")) {
             Button {
               sortAscending = false
             } label: {
               if !sortAscending {
-                Label("最新优先", systemImage: "checkmark")
+                Label(t("最新优先"), systemImage: "checkmark")
               } else {
-                Text("最新优先")
+                Text(t("最新优先"))
               }
             }
             Button {
               sortAscending = true
             } label: {
               if sortAscending {
-                Label("最早优先", systemImage: "checkmark")
+                Label(t("最早优先"), systemImage: "checkmark")
               } else {
-                Text("最早优先")
+                Text(t("最早优先"))
               }
             }
           }
@@ -153,19 +171,19 @@ struct NativeTransferHistoryPage: View {
           Image(systemName: "line.3.horizontal.decrease.circle")
         }
         .tint(.primary)
-        .accessibilityLabel("筛选与排序")
+        .accessibilityLabel(t("筛选与排序"))
         .accessibilityIdentifier("native-history-filter-menu")
       }
     }
     .sheet(isPresented: $showsQueueSheet) {
-      NativeTransferQueueSheet(session: session, canManage: canManage)
+      NativeTransferQueueSheet(session: session, canManage: canManage, t: t)
     }
     .sheet(item: $pendingReorganize) { record in
       NativeManualTransferSheet(
         session: session,
         historyLogID: record.id,
         sourceHint: record.src,
-        titleHint: record.displayTitle,
+        titleHint: record.displayTitle(t),
         defaultTargetStorage: record.destStorage ?? record.srcStorage,
         defaultMediaType: record.type,
         defaultMediaSource: record.mediaSource,
@@ -179,7 +197,8 @@ struct NativeTransferHistoryPage: View {
     .sheet(item: $pendingDelete) { record in
       NativeTransferDeleteSheet(
         record: record,
-        isDeleting: isDeleting
+        isDeleting: isDeleting,
+        t: t
       ) { deleteSrc, deleteDest in
         Task { await deleteRecord(record, deleteSrc: deleteSrc, deleteDest: deleteDest) }
       }
@@ -220,7 +239,7 @@ struct NativeTransferHistoryPage: View {
       Image(systemName: "magnifyingglass")
         .font(.subheadline.weight(.medium))
         .foregroundStyle(.secondary)
-      TextField("搜索片名或路径", text: $searchText)
+      TextField(t("搜索片名或路径"), text: $searchText)
         .textFieldStyle(.plain)
         .font(.subheadline)
         .foregroundStyle(.primary)
@@ -237,7 +256,7 @@ struct NativeTransferHistoryPage: View {
             .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("清空搜索")
+        .accessibilityLabel(t("清空搜索"))
       }
     }
     .padding(.horizontal, 13)
@@ -260,7 +279,7 @@ struct NativeTransferHistoryPage: View {
         Button {
           filter = option
         } label: {
-          Text(option.rawValue)
+          Text(t(option.rawValue))
             .font(.subheadline.weight(selected ? .semibold : .regular))
             .foregroundStyle(selected ? NativeTheme.brand : .secondary)
             .padding(.horizontal, 13)
@@ -307,7 +326,7 @@ struct NativeTransferHistoryPage: View {
                   NativeMediaDetailPage(session: session, identity: identity)
                     .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
                 } label: {
-                  Text(record.displayTitle)
+                  Text(record.displayTitle(t))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
@@ -315,7 +334,7 @@ struct NativeTransferHistoryPage: View {
                 }
                 .buttonStyle(.plain)
               } else {
-                Text(record.displayTitle)
+                Text(record.displayTitle(t))
                   .font(.subheadline.weight(.semibold))
                   .foregroundStyle(.primary)
                   .lineLimit(2)
@@ -325,7 +344,7 @@ struct NativeTransferHistoryPage: View {
             }
 
             HStack(spacing: 6) {
-              if let mode = record.modeLabel {
+              if let mode = record.modeLabel(t) {
                 Text(mode)
                   .font(.caption2.weight(.semibold))
                   .foregroundStyle(NativeTheme.brand)
@@ -340,7 +359,9 @@ struct NativeTransferHistoryPage: View {
                   .font(.caption2.monospacedDigit())
                   .foregroundStyle(.secondary)
               }
-              if let relativeDate = record.formattedRelativeDate(now: referenceDate) {
+              if let relativeDate = record.formattedRelativeDate(
+                now: referenceDate, language: t.language)
+              {
                 if record.formattedSize != nil {
                   Text("·")
                     .font(.caption2)
@@ -405,7 +426,7 @@ struct NativeTransferHistoryPage: View {
               }
             }
           } label: {
-            Label("本地播放", systemImage: "play.fill")
+            Label(t("本地播放"), systemImage: "play.fill")
           }
         }
       }
@@ -413,7 +434,7 @@ struct NativeTransferHistoryPage: View {
         Button {
           pendingReorganize = record
         } label: {
-          Label("重新整理", systemImage: "tray.and.arrow.down")
+          Label(t("重新整理"), systemImage: "tray.and.arrow.down")
         }
       }
       Button {
@@ -426,23 +447,23 @@ struct NativeTransferHistoryPage: View {
         }
       } label: {
         Label(
-          expandedIDs.contains(record.id) ? "收起完整路径" : "展开完整路径",
+          t(expandedIDs.contains(record.id) ? "收起完整路径" : "展开完整路径"),
           systemImage: expandedIDs.contains(record.id)
             ? "chevron.up" : "arrow.up.left.and.arrow.down.right")
       }
       if let dest = record.dest, !dest.isEmpty {
         Button {
           UIPasteboard.general.string = dest
-          feedback = NativeHistoryFeedback(isError: false, message: "已复制目标路径。")
+          feedback = NativeHistoryFeedback(isError: false, message: t("已复制目标路径。"))
         } label: {
-          Label("复制目标路径", systemImage: "doc.on.doc")
+          Label(t("复制目标路径"), systemImage: "doc.on.doc")
         }
       } else if let src = record.src, !src.isEmpty {
         Button {
           UIPasteboard.general.string = src
-          feedback = NativeHistoryFeedback(isError: false, message: "已复制源路径。")
+          feedback = NativeHistoryFeedback(isError: false, message: t("已复制源路径。"))
         } label: {
-          Label("复制源路径", systemImage: "doc.on.doc")
+          Label(t("复制源路径"), systemImage: "doc.on.doc")
         }
       }
       if canManage {
@@ -450,7 +471,7 @@ struct NativeTransferHistoryPage: View {
         Button(role: .destructive) {
           pendingDelete = record
         } label: {
-          Label("删除整理记录", systemImage: "trash")
+          Label(t("删除整理记录"), systemImage: "trash")
         }
       }
     }
@@ -577,13 +598,14 @@ struct NativeTransferHistoryPage: View {
     return ("\(dir)/", compactParent, filename)
   }
 
+  /// 优先使用配置中的存储实例名，已知类型回退到当前语言。
   private func displayStorageName(_ storage: String?) -> String {
     let key = (storage ?? "local").trimmingCharacters(in: .whitespacesAndNewlines)
     if let mapped = storageNames[key], !mapped.isEmpty { return mapped }
     switch key.lowercased() {
-    case "local", "": return "本地"
-    case "alipan": return "阿里云盘"
-    case "u115": return "115网盘"
+    case "local", "": return t("本地")
+    case "alipan": return t("阿里云盘")
+    case "u115": return t("115网盘")
     case "rclone": return "RClone"
     case "alist": return "OpenList"
     case "alistgo": return "AList"
@@ -595,7 +617,7 @@ struct NativeTransferHistoryPage: View {
   /// 成功/失败状态胶囊。
   private func statusBadge(_ succeeded: Bool) -> some View {
     let tint: Color = succeeded ? NativeTheme.success : NativeTheme.danger
-    return Text(succeeded ? "成功" : "失败")
+    return Text(t(succeeded ? "成功" : "失败"))
       .font(.caption2.weight(.semibold))
       .foregroundStyle(tint)
       .padding(.horizontal, 8)
@@ -636,7 +658,7 @@ struct NativeTransferHistoryPage: View {
         Image(systemName: "clock.arrow.circlepath")
           .font(.largeTitle)
           .foregroundStyle(.secondary)
-        Text("暂无匹配的整理记录").font(.headline)
+        Text(t("暂无匹配的整理记录")).font(.headline)
       }
       .frame(maxWidth: .infinity, minHeight: 150)
     }
@@ -646,8 +668,8 @@ struct NativeTransferHistoryPage: View {
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
-        Label("暂时无法载入整理历史", systemImage: "exclamationmark.triangle").font(.headline)
-        Button("重试") { attempt += 1 }
+        Label(t("暂时无法载入整理历史"), systemImage: "exclamationmark.triangle").font(.headline)
+        Button(t("重试")) { attempt += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-history-retry")
       }
@@ -726,7 +748,7 @@ struct NativeTransferHistoryPage: View {
         if isLoadingMore {
           ProgressView().tint(.primary)
         } else if !isLoading {
-          Button(loadFailed || loadMoreFailed ? "读取失败，重试" : "加载更多") {
+          Button(t(loadFailed || loadMoreFailed ? "读取失败，重试" : "加载更多")) {
             Task {
               if loadFailed { await reload(forceRefresh: true) } else { await loadMore() }
             }
@@ -816,21 +838,21 @@ struct NativeTransferHistoryPage: View {
       pendingDelete = nil
       records.removeAll { $0.id == record.id }
       total = max(total - 1, 0)
-      let scopeDesc: String =
+      let scopeKey: String =
         switch (deleteSrc, deleteDest) {
         case (false, false): "已仅删除整理记录。"
         case (true, false): "已删除整理记录及源文件。"
         case (false, true): "已删除整理记录及媒体库文件。"
         case (true, true): "已删除整理记录、源文件及媒体库文件。"
         }
-      feedback = NativeHistoryFeedback(isError: false, message: scopeDesc)
+      feedback = NativeHistoryFeedback(isError: false, message: t(scopeKey))
       NativePageDataCache.shared.remove("history|all|", session: session)
       await reload(forceRefresh: true)
     } catch is CancellationError {
       return
     } catch {
       pendingDelete = nil
-      feedback = NativeHistoryFeedback(isError: true, message: "删除整理记录失败，请稍后重试。")
+      feedback = NativeHistoryFeedback(isError: true, message: t("删除整理记录失败，请稍后重试。"))
     }
   }
 }
@@ -840,45 +862,47 @@ struct NativeTransferHistoryPage: View {
 private struct NativeTransferDeleteSheet: View {
   let record: NativeTransferRecord
   let isDeleting: Bool
+  let t: NativeTransferHistoryStrings
   let onSelect: (Bool, Bool) -> Void
 
   @Environment(\.dismiss) private var dismiss
 
+  /// 用现有原生渐变呈现此弹窗的本地化内容。
   var body: some View {
     NavigationStack {
       ZStack {
         CinematicBackground()
         VStack(alignment: .leading, spacing: 12) {
-          Text("确认删除「\(record.displayTitle)」？请选择需要同步清理的文件范围：")
+          Text(t("确认删除「%@」？请选择需要同步清理的文件范围：", record.displayTitle(t)))
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
 
           VStack(spacing: 9) {
             deleteOptionButton(
-              title: "仅删除记录",
-              subtitle: "保留磁盘上的源文件与媒体库文件",
+              title: t("仅删除记录"),
+              subtitle: t("保留磁盘上的源文件与媒体库文件"),
               icon: "doc.badge.minus",
               tint: NativeTheme.brand
             ) { onSelect(false, false) }
 
             deleteOptionButton(
-              title: "删除记录和源文件",
-              subtitle: "同时删除源下载文件，保留媒体库文件",
+              title: t("删除记录和源文件"),
+              subtitle: t("同时删除源下载文件，保留媒体库文件"),
               icon: "arrow.down.doc",
               tint: NativeTheme.warning
             ) { onSelect(true, false) }
 
             deleteOptionButton(
-              title: "删除记录和媒体库文件",
-              subtitle: "同时删除整理后的目标文件，保留源文件",
+              title: t("删除记录和媒体库文件"),
+              subtitle: t("同时删除整理后的目标文件，保留源文件"),
               icon: "film.stack",
               tint: NativeTheme.info
             ) { onSelect(false, true) }
 
             deleteOptionButton(
-              title: "删除记录、源文件和媒体库文件",
-              subtitle: "彻底移除记录与两端文件，操作不可恢复",
+              title: t("删除记录、源文件和媒体库文件"),
+              subtitle: t("彻底移除记录与两端文件，操作不可恢复"),
               icon: "trash.fill",
               tint: NativeTheme.danger
             ) { onSelect(true, true) }
@@ -891,7 +915,7 @@ private struct NativeTransferDeleteSheet: View {
         .padding(.top, 8)
         .padding(.bottom, 14)
       }
-      .navigationTitle("删除整理记录")
+      .navigationTitle(t("删除整理记录"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
@@ -902,7 +926,7 @@ private struct NativeTransferDeleteSheet: View {
             Image(systemName: "xmark")
           }
           .tint(.primary)
-          .accessibilityLabel("关闭")
+          .accessibilityLabel(t("关闭"))
           .disabled(isDeleting)
         }
       }
@@ -910,6 +934,7 @@ private struct NativeTransferDeleteSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 保持删除范围的名称、说明与操作颜色对应。
   private func deleteOptionButton(
     title: String,
     subtitle: String,
@@ -992,8 +1017,9 @@ private struct NativeTransferRecord: Decodable, Sendable, Identifiable {
   let mediaSource: String?
   let mediaID: String?
 
-  var displayTitle: String {
-    let base = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "整理任务 #\(id)"
+  /// 保留媒体原标题和季集，缺标题的历史记录使用本地化编号。
+  func displayTitle(_ t: NativeTransferHistoryStrings) -> String {
+    let base = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? t("整理任务 #%d", id)
     let suffix = [seasons, episodes]
       .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
@@ -1001,9 +1027,9 @@ private struct NativeTransferRecord: Decodable, Sendable, Identifiable {
     return suffix.isEmpty ? base : "\(base) \(suffix)"
   }
 
-  /// 将整理时间格式化为相对当前时间的中文倒计文本（xx秒/分/时/天/月/年前）。
-  func formattedRelativeDate(now: Date = Date()) -> String? {
-    RelativeTimeFormatter.format(date, now: now)
+  /// 用当前实例语言显示相对时间，并保留无法解析的服务端文本。
+  func formattedRelativeDate(now: Date, language: AppLanguage) -> String? {
+    RelativeTimeFormatter.format(date, now: now, language: language)
   }
 
   var formattedSize: String? {
@@ -1018,14 +1044,15 @@ private struct NativeTransferRecord: Decodable, Sendable, Identifiable {
     return String(format: "%.2f %@", value, units[index])
   }
 
-  var modeLabel: String? {
+  /// 翻译已知整理方式，保留其他服务端值。
+  func modeLabel(_ t: NativeTransferHistoryStrings) -> String? {
     switch (mode ?? "").lowercased() {
-    case "copy": "复制"
-    case "move": "移动"
-    case "link": "硬链接"
-    case "softlink": "软链接"
-    case "rclone_copy": "Rclone 复制"
-    case "rclone_move": "Rclone 移动"
+    case "copy": t("复制")
+    case "move": t("移动")
+    case "link": t("硬链接")
+    case "softlink": t("软链接")
+    case "rclone_copy": t("Rclone 复制")
+    case "rclone_move": t("Rclone 移动")
     case "": nil
     default: mode
     }
@@ -1054,6 +1081,7 @@ private struct NativeTransferRecord: Decodable, Sendable, Identifiable {
 private struct NativeTransferQueueSheet: View {
   let session: NativeSession
   let canManage: Bool
+  let t: NativeTransferHistoryStrings
 
   @Environment(\.dismiss) private var dismiss
   @State private var jobs: [NativeTransferQueueJob] = []
@@ -1061,6 +1089,7 @@ private struct NativeTransferQueueSheet: View {
   @State private var loadFailed = false
   @State private var feedback: String?
 
+  /// 用现有原生渐变呈现此弹窗的本地化内容。
   var body: some View {
     NavigationStack {
       ZStack {
@@ -1103,8 +1132,8 @@ private struct NativeTransferQueueSheet: View {
             } else if loadFailed && jobs.isEmpty {
               CinematicPanel {
                 VStack(spacing: 10) {
-                  Text("暂时无法读取整理队列").font(.headline)
-                  Button("重试") { Task { await load() } }
+                  Text(t("暂时无法读取整理队列")).font(.headline)
+                  Button(t("重试")) { Task { await load() } }
                 }
                 .frame(maxWidth: .infinity, minHeight: 140)
               }
@@ -1114,9 +1143,9 @@ private struct NativeTransferQueueSheet: View {
                   Image(systemName: "tray")
                     .font(.largeTitle)
                     .foregroundStyle(.secondary)
-                  Text("当前整理队列为空")
+                  Text(t("当前整理队列为空"))
                     .font(.headline)
-                  Text("新的待整理任务将自动显示在此处。")
+                  Text(t("新的待整理任务将自动显示在此处。"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -1134,7 +1163,7 @@ private struct NativeTransferQueueSheet: View {
         .refreshable { await load() }
         .accessibilityIdentifier("native-transfer-queue-scroll")
       }
-      .navigationTitle("整理队列")
+      .navigationTitle(t("整理队列"))
       .navigationBarTitleDisplayMode(.inline)
       .nativeTopNavigationBar()
       .toolbar {
@@ -1145,7 +1174,7 @@ private struct NativeTransferQueueSheet: View {
             Image(systemName: "xmark")
           }
           .tint(.primary)
-          .accessibilityLabel("关闭")
+          .accessibilityLabel(t("关闭"))
           .accessibilityIdentifier("native-transfer-queue-close")
         }
       }
@@ -1154,15 +1183,16 @@ private struct NativeTransferQueueSheet: View {
     .nativeGlassSheet()
   }
 
+  /// 展示作业下的文件和各自的处理状态。
   private func jobCard(_ job: NativeTransferQueueJob) -> some View {
     CinematicPanel(padding: 13) {
       VStack(alignment: .leading, spacing: 8) {
         HStack {
-          Text(job.displayTitle)
+          Text(job.displayTitle(t))
             .font(.headline)
             .foregroundStyle(.primary)
           Spacer()
-          Text("\(job.tasks.count) 项")
+          Text(t("%d 项", job.tasks.count))
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
         }
@@ -1170,7 +1200,7 @@ private struct NativeTransferQueueSheet: View {
           Divider().overlay(NativeTheme.chipBorder)
           HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-              Text(task.displayName)
+              Text(task.displayName(t))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
@@ -1183,7 +1213,7 @@ private struct NativeTransferQueueSheet: View {
               }
             }
             Spacer(minLength: 4)
-            Text(task.stateLabel)
+            Text(t(task.stateKey))
               .font(.caption2.weight(.semibold))
               .foregroundStyle(NativeTheme.brand)
               .padding(.horizontal, 7)
@@ -1195,7 +1225,7 @@ private struct NativeTransferQueueSheet: View {
               Button(role: .destructive) {
                 Task { await removeFromQueue(file) }
               } label: {
-                Label("从队列移除", systemImage: "trash")
+                Label(t("从队列移除"), systemImage: "trash")
               }
             }
           }
@@ -1204,6 +1234,7 @@ private struct NativeTransferQueueSheet: View {
     }
   }
 
+  /// 拉取最新队列并区分空队列与读取失败。
   private func load() async {
     isLoading = true
     loadFailed = false
@@ -1216,16 +1247,17 @@ private struct NativeTransferQueueSheet: View {
     }
   }
 
+  /// 移除队列中的单个任务并回读队列。
   private func removeFromQueue(_ file: NativeTransferQueueFileItem) async {
     do {
       let body = try JSONEncoder().encode(file)
       let endpoint = try APIEndpoint(path: ["transfer", "queue"], method: .delete, body: body)
       _ = try await session.request(
         endpoint, as: JSONValue.self, requiring: PermissionRequirement(category: .manage))
-      feedback = "已从整理队列移除「\(file.name ?? file.path ?? "任务")」。"
+      feedback = t("已从整理队列移除「%@」。", file.name ?? file.path ?? t("任务"))
       await load()
     } catch {
-      feedback = "移出整理队列失败，请稍后重试。"
+      feedback = t("移出整理队列失败，请稍后重试。")
     }
   }
 }
@@ -1237,8 +1269,9 @@ private struct NativeTransferQueueJob: Decodable, Sendable, Identifiable {
   let season: Int?
   let tasks: [NativeTransferQueueTask]
 
-  var displayTitle: String {
-    let base = mediaTitle?.isEmpty == false ? mediaTitle! : "待整理媒体"
+  /// 保留媒体标题和季编号，未识别任务使用本地化占位名称。
+  func displayTitle(_ t: NativeTransferHistoryStrings) -> String {
+    let base = mediaTitle?.isEmpty == false ? mediaTitle! : t("待整理媒体")
     if let season { return "\(base) S\(String(format: "%02d", season))" }
     return base
   }
@@ -1256,6 +1289,7 @@ private struct NativeTransferQueueJob: Decodable, Sendable, Identifiable {
     }
   }
 
+  /// 解码服务端作业及任务标识，允许旧响应省略媒体和季。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let brief = try? c.decodeIfPresent(MediaBrief.self, forKey: .media)
@@ -1272,11 +1306,13 @@ private struct NativeTransferQueueTask: Decodable, Sendable, Identifiable {
   let fileitem: NativeTransferQueueFileItem?
   let state: String?
 
-  var displayName: String {
-    fileitem?.name ?? fileitem?.path ?? "未知文件"
+  /// 文件名和路径由任务携带，缺失时使用本地化占位名称。
+  func displayName(_ t: NativeTransferHistoryStrings) -> String {
+    fileitem?.name ?? fileitem?.path ?? t("未知文件")
   }
 
-  var stateLabel: String {
+  /// 只将任务状态映射为稳定的界面词条。
+  var stateKey: String {
     switch (state ?? "").lowercased() {
     case "running": "整理中"
     case "completed": "已完成"
@@ -1290,6 +1326,7 @@ private struct NativeTransferQueueTask: Decodable, Sendable, Identifiable {
     case fileitem, state
   }
 
+  /// 用文件路径标识队列任务，并容忍旧响应缺少状态。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     fileitem = try? c.decodeIfPresent(NativeTransferQueueFileItem.self, forKey: .fileitem)

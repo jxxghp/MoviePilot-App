@@ -56,6 +56,11 @@
       "zh-Hant": "%@ 海報",
       "en": "%@ poster"
     },
+    "%@，%@": {
+      "zh-Hans": "%@，%@",
+      "zh-Hant": "%@，%@",
+      "en": "%@, %@"
+    },
     "%@，已选中": {
       "zh-Hans": "%@，已选中",
       "zh-Hant": "%@，已選取",
@@ -90,6 +95,11 @@
       "zh-Hans": "0 不限速",
       "zh-Hant": "0 表示不限速",
       "en": "0 for unlimited"
+    },
+    "115网盘": {
+      "zh-Hans": "115网盘",
+      "zh-Hant": "115 網盤",
+      "en": "115 Cloud Drive"
     },
     "192.168.1.10 或 NAS 设备名": {
       "zh-Hans": "192.168.1.10 或 NAS 设备名",
@@ -221,6 +231,21 @@
       "zh-Hant": "Plex 存取權杖 (X-Plex-Token)",
       "en": "Plex Access Token (X-Plex-Token)"
     },
+    "Rclone 复制": {
+      "zh-Hans": "Rclone 复制",
+      "zh-Hant": "Rclone 複製",
+      "en": "Rclone copy"
+    },
+    "Rclone 移动": {
+      "zh-Hans": "Rclone 移动",
+      "zh-Hant": "Rclone 移動",
+      "en": "Rclone move"
+    },
+    "SMB网络共享": {
+      "zh-Hans": "SMB网络共享",
+      "zh-Hant": "SMB 網路共享",
+      "en": "SMB share"
+    },
     "STRM 直链": {
       "zh-Hans": "STRM 直链",
       "zh-Hant": "STRM 直連",
@@ -270,6 +295,11 @@
       "zh-Hans": "qBittorrent 分类",
       "zh-Hant": "qBittorrent 分類",
       "en": "qBittorrent category"
+    },
+    "「%@」· 请选择删除范围：": {
+      "zh-Hans": "「%@」· 请选择删除范围：",
+      "zh-Hant": "「%@」· 選擇刪除範圍：",
+      "en": "Choose what to delete for “%@”:"
     },
     "「%@」不是蓝光原盘": {
       "zh-Hans": "「%@」不是蓝光原盘",
@@ -476,6 +506,16 @@
       "zh-Hant": "僅全能增強核心支援視訊強制軟解，系統原生核心僅支援硬解或音訊軟解",
       "en": "Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode"
     },
+    "仅删除历史记录": {
+      "zh-Hans": "仅删除历史记录",
+      "zh-Hant": "僅刪除歷史記錄",
+      "en": "Delete record only"
+    },
+    "仅删除记录": {
+      "zh-Hans": "仅删除记录",
+      "zh-Hant": "僅刪除記錄",
+      "en": "Delete record only"
+    },
     "仅文件": {
       "zh-Hans": "仅文件",
       "zh-Hant": "僅檔案",
@@ -505,6 +545,16 @@
       "zh-Hans": "从站点资源或订阅命中推送后将在此实时显示进度。",
       "zh-Hant": "從站點資源或訂閱下載後，這裡會即時顯示進度。",
       "en": "Downloads from sites and subscriptions will appear here."
+    },
+    "从队列移除": {
+      "zh-Hans": "从队列移除",
+      "zh-Hant": "從佇列移除",
+      "en": "Remove from queue"
+    },
+    "任务": {
+      "zh-Hans": "任务",
+      "zh-Hant": "任務",
+      "en": "Task"
     },
     "任务已提交到服务器，完成后由 MoviePilot 通知。": {
       "zh-Hans": "任务已提交到服务器，完成后由 MoviePilot 通知。",
@@ -631,6 +681,16 @@
       "zh-Hant": "保持登錄",
       "en": "Stay signed in"
     },
+    "保留源文件与媒体库整理文件": {
+      "zh-Hans": "保留源文件与媒体库整理文件",
+      "zh-Hant": "保留來源檔案與媒體庫整理檔案",
+      "en": "Keep the source and library files"
+    },
+    "保留磁盘上的源文件与媒体库文件": {
+      "zh-Hans": "保留磁盘上的源文件与媒体库文件",
+      "zh-Hant": "保留磁碟中的來源檔案與媒體庫檔案",
+      "en": "Keep the source and library files on disk"
+    },
     "信任自签名 HTTPS 证书": {
       "zh-Hans": "信任自签名 HTTPS 证书",
       "zh-Hant": "信任自簽名 HTTPS 憑證",
@@ -690,6 +750,11 @@
       "zh-Hans": "免费自签也可接收通知",
       "zh-Hant": "免費自簽也可接收通知",
       "en": "Notifications with free signing"
+    },
+    "入库与重整理": {
+      "zh-Hans": "入库与重整理",
+      "zh-Hant": "入庫與重新整理",
+      "en": "Import and reorganize"
     },
     "入库记录与手动重整理": {
       "zh-Hans": "入库记录与手动重整理",
@@ -901,6 +966,11 @@
       "zh-Hant": "切換介面語言",
       "en": "Change interface language"
     },
+    "刚刚": {
+      "zh-Hans": "刚刚",
+      "zh-Hant": "剛剛",
+      "en": "Just now"
+    },
     "创建": {
       "zh-Hans": "创建",
       "zh-Hant": "建立",
@@ -971,6 +1041,16 @@
       "zh-Hant": "刪除共享？",
       "en": "Delete Share?"
     },
+    "删除历史记录及媒体库文件": {
+      "zh-Hans": "删除历史记录及媒体库文件",
+      "zh-Hant": "刪除歷史記錄及媒體庫檔案",
+      "en": "Delete record and library file"
+    },
+    "删除历史记录及源文件": {
+      "zh-Hans": "删除历史记录及源文件",
+      "zh-Hant": "刪除歷史記錄及來源檔案",
+      "en": "Delete record and source file"
+    },
     "删除失败": {
       "zh-Hans": "删除失败",
       "zh-Hant": "刪除失敗",
@@ -1001,6 +1081,26 @@
       "zh-Hant": "刪除已保存的服務？",
       "en": "Delete saved server?"
     },
+    "删除整理记录": {
+      "zh-Hans": "删除整理记录",
+      "zh-Hant": "刪除整理記錄",
+      "en": "Delete organization record"
+    },
+    "删除整理记录失败": {
+      "zh-Hans": "删除整理记录失败",
+      "zh-Hant": "刪除整理記錄失敗",
+      "en": "Could not delete the organization record"
+    },
+    "删除整理记录失败，请稍后重试。": {
+      "zh-Hans": "删除整理记录失败，请稍后重试。",
+      "zh-Hant": "刪除整理記錄失敗，請稍後再試。",
+      "en": "Could not delete the organization record. Try again later."
+    },
+    "删除整理记录：%@": {
+      "zh-Hans": "删除整理记录：%@",
+      "zh-Hant": "刪除整理記錄：%@",
+      "en": "Delete organization record: %@"
+    },
     "删除文件": {
       "zh-Hans": "删除文件",
       "zh-Hant": "刪除檔案",
@@ -1030,6 +1130,36 @@
       "zh-Hans": "删除订阅历史",
       "zh-Hant": "刪除訂閱歷史",
       "en": "Delete Subscription History"
+    },
+    "删除记录…": {
+      "zh-Hans": "删除记录…",
+      "zh-Hant": "刪除記錄…",
+      "en": "Delete record…"
+    },
+    "删除记录、源文件和媒体库文件": {
+      "zh-Hans": "删除记录、源文件和媒体库文件",
+      "zh-Hant": "刪除記錄、來源檔案和媒體庫檔案",
+      "en": "Delete record, source and library files"
+    },
+    "删除记录与媒体库目标文件": {
+      "zh-Hans": "删除记录与媒体库目标文件",
+      "zh-Hant": "刪除記錄與媒體庫目標檔案",
+      "en": "Delete record and library file"
+    },
+    "删除记录与源文件": {
+      "zh-Hans": "删除记录与源文件",
+      "zh-Hant": "刪除記錄與來源檔案",
+      "en": "Delete record and source file"
+    },
+    "删除记录和媒体库文件": {
+      "zh-Hans": "删除记录和媒体库文件",
+      "zh-Hant": "刪除記錄和媒體庫檔案",
+      "en": "Delete record and library file"
+    },
+    "删除记录和源文件": {
+      "zh-Hans": "删除记录和源文件",
+      "zh-Hant": "刪除記錄和來源檔案",
+      "en": "Delete record and source file"
     },
     "删除选中项目": {
       "zh-Hans": "删除选中项目",
@@ -1246,6 +1376,36 @@
       "zh-Hant": "同屏上限",
       "en": "Max On Screen"
     },
+    "同时删除整理后的目标文件，保留源文件": {
+      "zh-Hans": "同时删除整理后的目标文件，保留源文件",
+      "zh-Hant": "同時刪除整理後的目標檔案，保留來源檔案",
+      "en": "Delete the organized file and keep the source file"
+    },
+    "同时删除源下载文件，保留媒体库文件": {
+      "zh-Hans": "同时删除源下载文件，保留媒体库文件",
+      "zh-Hant": "同時刪除來源下載檔案，保留媒體庫檔案",
+      "en": "Delete the original download and keep the library file"
+    },
+    "同时删除源文件与媒体库文件": {
+      "zh-Hans": "同时删除源文件与媒体库文件",
+      "zh-Hant": "同時刪除來源檔案與媒體庫檔案",
+      "en": "Delete source and library files"
+    },
+    "同时删除记录、源与目标文件": {
+      "zh-Hans": "同时删除记录、源与目标文件",
+      "zh-Hant": "同時刪除記錄、來源與目標檔案",
+      "en": "Delete record, source and library files"
+    },
+    "同时清理下载目录中的源文件": {
+      "zh-Hans": "同时清理下载目录中的源文件",
+      "zh-Hant": "同時清理下載目錄中的來源檔案",
+      "en": "Also delete the original file in the downloads folder"
+    },
+    "同时移除目标媒体库已整理文件": {
+      "zh-Hans": "同时移除目标媒体库已整理文件",
+      "zh-Hant": "同時移除目標媒體庫中的已整理檔案",
+      "en": "Also delete the organized file in the library"
+    },
     "名称": {
       "zh-Hans": "名称",
       "zh-Hant": "名稱",
@@ -1401,6 +1561,11 @@
       "zh-Hant": "填寫便於區分服務的名稱。",
       "en": "Enter a name to identify this server."
     },
+    "复制": {
+      "zh-Hans": "复制",
+      "zh-Hant": "複製",
+      "en": "Copy"
+    },
     "复制 API Key": {
       "zh-Hans": "复制 API Key",
       "zh-Hant": "複製 API Key",
@@ -1410,6 +1575,16 @@
       "zh-Hans": "复制任务名称",
       "zh-Hant": "複製工作名稱",
       "en": "Copy task name"
+    },
+    "复制源路径": {
+      "zh-Hans": "复制源路径",
+      "zh-Hant": "複製來源路徑",
+      "en": "Copy source path"
+    },
+    "复制目标路径": {
+      "zh-Hans": "复制目标路径",
+      "zh-Hant": "複製目標路徑",
+      "en": "Copy destination path"
     },
     "复制绑定码": {
       "zh-Hans": "复制绑定码",
@@ -1520,6 +1695,11 @@
       "zh-Hans": "大缓冲（4K / STRM）",
       "zh-Hant": "大緩衝（4K / STRM）",
       "en": "Large (4K / STRM)"
+    },
+    "失败": {
+      "zh-Hans": "失败",
+      "zh-Hant": "失敗",
+      "en": "Failed"
     },
     "头像已加载": {
       "zh-Hans": "头像已加载",
@@ -1635,6 +1815,11 @@
       "zh-Hans": "完成的订阅会显示在这里",
       "zh-Hant": "完成的訂閱會顯示在這裡",
       "en": "Completed subscription history will be displayed here"
+    },
+    "完成自动或手动识别刮削整理后，历史记录将汇总于此。": {
+      "zh-Hans": "完成自动或手动识别刮削整理后，历史记录将汇总于此。",
+      "zh-Hant": "完成自動或手動辨識、刮削與整理後，歷史記錄會顯示在這裡。",
+      "en": "Automatic and manual organization records appear here."
     },
     "完整表达式": {
       "zh-Hans": "完整表达式",
@@ -1816,6 +2001,11 @@
       "zh-Hant": "展開",
       "en": "Show more"
     },
+    "展开完整路径": {
+      "zh-Hans": "展开完整路径",
+      "zh-Hant": "展開完整路徑",
+      "en": "Show full paths"
+    },
     "工作台": {
       "zh-Hans": "工作台",
       "zh-Hant": "工作台",
@@ -1830,6 +2020,16 @@
       "zh-Hans": "工作流",
       "zh-Hant": "工作流程",
       "en": "Workflows"
+    },
+    "已仅删除整理记录。": {
+      "zh-Hans": "已仅删除整理记录。",
+      "zh-Hant": "已僅刪除整理記錄。",
+      "en": "Deleted the organization record only."
+    },
+    "已从整理队列移除「%@」。": {
+      "zh-Hans": "已从整理队列移除「%@」。",
+      "zh-Hant": "已從整理佇列移除「%@」。",
+      "en": "Removed “%@” from the organization queue."
     },
     "已保存的服务": {
       "zh-Hans": "已保存的服务",
@@ -1891,6 +2091,21 @@
       "zh-Hant": "已刪除工作與來源檔案",
       "en": "Task and files deleted"
     },
+    "已删除整理记录、源文件及媒体库文件。": {
+      "zh-Hans": "已删除整理记录、源文件及媒体库文件。",
+      "zh-Hant": "已刪除整理記錄、來源檔案及媒體庫檔案。",
+      "en": "Deleted the organization record, source and library files."
+    },
+    "已删除整理记录及媒体库文件。": {
+      "zh-Hans": "已删除整理记录及媒体库文件。",
+      "zh-Hant": "已刪除整理記錄及媒體庫檔案。",
+      "en": "Deleted the organization record and library file."
+    },
+    "已删除整理记录及源文件。": {
+      "zh-Hans": "已删除整理记录及源文件。",
+      "zh-Hant": "已刪除整理記錄及來源檔案。",
+      "en": "Deleted the organization record and source file."
+    },
     "已发送暂停下载指令。": {
       "zh-Hans": "已发送暂停下载指令。",
       "zh-Hant": "已送出暫停下載指令。",
@@ -1900,6 +2115,11 @@
       "zh-Hans": "已发送继续下载指令。",
       "zh-Hant": "已送出繼續下載指令。",
       "en": "Resume command sent."
+    },
+    "已取消": {
+      "zh-Hans": "已取消",
+      "zh-Hant": "已取消",
+      "en": "Canceled"
     },
     "已向系统申请推送令牌，稍后刷新查看绑定状态。": {
       "zh-Hans": "已向系统申请推送令牌，稍后刷新查看绑定状态。",
@@ -1925,6 +2145,16 @@
       "zh-Hans": "已复制任务标题",
       "zh-Hant": "已複製工作標題",
       "en": "Task title copied"
+    },
+    "已复制源路径。": {
+      "zh-Hans": "已复制源路径。",
+      "zh-Hant": "已複製來源路徑。",
+      "en": "Source path copied."
+    },
+    "已复制目标路径。": {
+      "zh-Hans": "已复制目标路径。",
+      "zh-Hant": "已複製目標路徑。",
+      "en": "Destination path copied."
     },
     "已复用": {
       "zh-Hans": "已复用",
@@ -1956,6 +2186,11 @@
       "zh-Hant": "已安裝管理與插件商店",
       "en": "Installed Plugins & Store"
     },
+    "已完成": {
+      "zh-Hans": "已完成",
+      "zh-Hant": "已完成",
+      "en": "Completed"
+    },
     "已导入字体": {
       "zh-Hans": "已导入字体",
       "zh-Hant": "已匯入字型",
@@ -1970,6 +2205,11 @@
       "zh-Hans": "已恢复任务",
       "zh-Hant": "已繼續工作",
       "en": "Task resumed"
+    },
+    "已执行「%@」": {
+      "zh-Hans": "已执行「%@」",
+      "zh-Hant": "已執行「%@」",
+      "en": "Completed “%@”"
     },
     "已授": {
       "zh-Hans": "已授",
@@ -2321,6 +2561,16 @@
       "zh-Hant": "當前播放",
       "en": "Now playing"
     },
+    "当前整理队列为空": {
+      "zh-Hans": "当前整理队列为空",
+      "zh-Hant": "目前整理佇列是空的",
+      "en": "The organization queue is empty"
+    },
+    "当前整理队列空闲，新下载完成将自动入队识别刮削。": {
+      "zh-Hans": "当前整理队列空闲，新下载完成将自动入队识别刮削。",
+      "zh-Hant": "目前整理佇列是空的，新下載完成後會自動加入佇列。",
+      "en": "The queue is empty. Completed downloads are added automatically."
+    },
     "当前服务": {
       "zh-Hans": "当前服务",
       "zh-Hant": "當前服務",
@@ -2476,10 +2726,25 @@
       "zh-Hant": "影視資源",
       "en": "Video torrents"
     },
+    "彻底删除记录、源文件与媒体库文件": {
+      "zh-Hans": "彻底删除记录、源文件与媒体库文件",
+      "zh-Hant": "徹底刪除記錄、來源檔案與媒體庫檔案",
+      "en": "Permanently remove the record, source and library files"
+    },
+    "彻底移除记录与两端文件，操作不可恢复": {
+      "zh-Hans": "彻底移除记录与两端文件，操作不可恢复",
+      "zh-Hant": "徹底移除記錄與兩端檔案，此操作無法復原",
+      "en": "Permanently remove the record and both files. This cannot be undone."
+    },
     "待审批": {
       "zh-Hans": "待审批",
       "zh-Hant": "待審批",
       "en": "Pending"
+    },
+    "待整理媒体": {
+      "zh-Hans": "待整理媒体",
+      "zh-Hant": "待整理媒體",
+      "en": "Media awaiting organization"
     },
     "忘记密码": {
       "zh-Hans": "忘记密码",
@@ -2566,6 +2831,11 @@
       "zh-Hant": "驚悚",
       "en": "Thriller"
     },
+    "成功": {
+      "zh-Hans": "成功",
+      "zh-Hant": "成功",
+      "en": "Succeeded"
+    },
     "成功项不会重复识别；失败项可单独点左侧叉重试。": {
       "zh-Hans": "成功项不会重复识别；失败项可单独点左侧叉重试。",
       "zh-Hant": "已辨識的項目會保留。點按失敗項目左側的叉號可個別重試。",
@@ -2645,6 +2915,11 @@
       "zh-Hans": "找不到蓝光正片片段 %@.m2ts",
       "zh-Hant": "找不到藍光正片片段 %@.m2ts",
       "en": "Main feature clip %@.m2ts was not found"
+    },
+    "拉取中…": {
+      "zh-Hans": "拉取中…",
+      "zh-Hant": "讀取中…",
+      "en": "Fetching…"
     },
     "拍照或录像": {
       "zh-Hans": "拍照或录像",
@@ -2786,6 +3061,11 @@
       "zh-Hant": "搜尋或輸入自訂值",
       "en": "Search or enter a custom value"
     },
+    "搜索片名或路径": {
+      "zh-Hans": "搜索片名或路径",
+      "zh-Hant": "搜尋片名或路徑",
+      "en": "Search titles or paths"
+    },
     "搜索社区分享": {
       "zh-Hans": "搜索社区分享",
       "zh-Hant": "搜尋社群分享",
@@ -2891,6 +3171,11 @@
       "zh-Hant": "操作失敗，請重試。",
       "en": "The action failed. Try again."
     },
+    "操作将同步至 MoviePilot 服务端，请谨慎选择是否连带清理磁盘/网盘文件。": {
+      "zh-Hans": "操作将同步至 MoviePilot 服务端，请谨慎选择是否连带清理磁盘/网盘文件。",
+      "zh-Hant": "這項操作會同步至 MoviePilot 伺服器，請確認是否同時刪除磁碟或雲端檔案。",
+      "en": "This action runs on the MoviePilot server. Choose whether to also delete local or cloud files."
+    },
     "操作菜单": {
       "zh-Hans": "操作菜单",
       "zh-Hant": "操作菜單",
@@ -2910,6 +3195,11 @@
       "zh-Hans": "收起",
       "zh-Hant": "收合",
       "en": "Show less"
+    },
+    "收起完整路径": {
+      "zh-Hans": "收起完整路径",
+      "zh-Hant": "收合完整路徑",
+      "en": "Hide full paths"
     },
     "放弃修改": {
       "zh-Hans": "放弃修改",
@@ -2966,6 +3256,16 @@
       "zh-Hant": "整理與目錄",
       "en": "Transfer & Directories"
     },
+    "整理中": {
+      "zh-Hans": "整理中",
+      "zh-Hant": "整理中",
+      "en": "Organizing"
+    },
+    "整理任务 #%d": {
+      "zh-Hans": "整理任务 #%d",
+      "zh-Hant": "整理任務 #%d",
+      "en": "Organization task #%d"
+    },
     "整理历史": {
       "zh-Hans": "整理历史",
       "zh-Hant": "整理記錄",
@@ -2973,8 +3273,23 @@
     },
     "整理历史 (%d)": {
       "zh-Hans": "整理历史 (%d)",
-      "zh-Hant": "整理歷史 (%d)",
+      "zh-Hant": "整理記錄 (%d)",
       "en": "Transfer History (%d)"
+    },
+    "整理状态": {
+      "zh-Hans": "整理状态",
+      "zh-Hant": "整理狀態",
+      "en": "Organization status"
+    },
+    "整理队列": {
+      "zh-Hans": "整理队列",
+      "zh-Hant": "整理佇列",
+      "en": "Organization queue"
+    },
+    "整理队列 (%d)": {
+      "zh-Hans": "整理队列 (%d)",
+      "zh-Hant": "整理佇列 (%d)",
+      "en": "Organization queue (%d)"
     },
     "文件入口参数无效": {
       "zh-Hans": "文件入口参数无效",
@@ -3066,6 +3381,11 @@
       "zh-Hant": "新加入的種子或訂閱下載會顯示在這裡（每 3 秒自動更新）。",
       "en": "New torrents and subscription downloads will appear here. Refreshes every 3 seconds."
     },
+    "新的待整理任务将自动显示在此处。": {
+      "zh-Hans": "新的待整理任务将自动显示在此处。",
+      "zh-Hant": "新的待整理任務會自動顯示在這裡。",
+      "en": "New organization tasks appear here automatically."
+    },
     "新目录名": {
       "zh-Hans": "新目录名",
       "zh-Hant": "新資料夾名稱",
@@ -3085,6 +3405,11 @@
       "zh-Hans": "方式",
       "zh-Hant": "方式",
       "en": "Mode"
+    },
+    "无法从目标存储拉取「%@」，请检查文件是否存在": {
+      "zh-Hans": "无法从目标存储拉取「%@」，请检查文件是否存在",
+      "zh-Hant": "無法從目標儲存讀取「%@」，請確認檔案是否存在",
+      "en": "Could not fetch “%@” from destination storage. Check that the file exists."
     },
     "无法保存设备共享": {
       "zh-Hans": "无法保存设备共享",
@@ -3451,6 +3776,11 @@
       "zh-Hant": "暫無內容",
       "en": "No content"
     },
+    "暂无匹配的整理记录": {
+      "zh-Hans": "暂无匹配的整理记录",
+      "zh-Hant": "沒有符合條件的整理記錄",
+      "en": "No matching organization records"
+    },
     "暂无匹配的订阅分享": {
       "zh-Hans": "暂无匹配的订阅分享",
       "zh-Hant": "暫無符合條件的訂閱分享",
@@ -3516,6 +3846,11 @@
       "zh-Hant": "暫時無法讀取小組件資料，請在 App 中檢查",
       "en": "Unable to load the widget profile. Check it in the App"
     },
+    "暂时无法读取整理队列": {
+      "zh-Hans": "暂时无法读取整理队列",
+      "zh-Hant": "暫時無法讀取整理佇列",
+      "en": "Could not load the organization queue"
+    },
     "暂时无法读取目录列表": {
       "zh-Hans": "暂时无法读取目录列表",
       "zh-Hant": "暫時無法讀取資料夾內容",
@@ -3530,6 +3865,11 @@
       "zh-Hans": "暂时无法载入发现内容",
       "zh-Hant": "暫時無法載入發現內容",
       "en": "Could not load Discover"
+    },
+    "暂时无法载入整理历史": {
+      "zh-Hans": "暂时无法载入整理历史",
+      "zh-Hant": "暫時無法載入整理歷史",
+      "en": "Could not load organization history"
     },
     "暂时无法载入更多作品": {
       "zh-Hans": "暂时无法载入更多作品",
@@ -3591,10 +3931,20 @@
       "zh-Hant": "無法更新工作狀態，請稍後再試。",
       "en": "Couldn’t update the task. Try again later."
     },
+    "最新优先": {
+      "zh-Hans": "最新优先",
+      "zh-Hant": "最新優先",
+      "en": "Newest first"
+    },
     "最新入库": {
       "zh-Hans": "最新入库",
       "zh-Hant": "最新入庫",
       "en": "Recently added"
+    },
+    "最早优先": {
+      "zh-Hans": "最早优先",
+      "zh-Hant": "最早優先",
+      "en": "Oldest first"
     },
     "月份": {
       "zh-Hans": "月份",
@@ -3706,6 +4056,11 @@
       "zh-Hant": "未知工作",
       "en": "Unknown task"
     },
+    "未知文件": {
+      "zh-Hans": "未知文件",
+      "zh-Hant": "未知檔案",
+      "en": "Unknown file"
+    },
     "未知艺人": {
       "zh-Hans": "未知艺人",
       "zh-Hant": "未知藝人",
@@ -3811,10 +4166,20 @@
       "zh-Hant": "本週趨勢",
       "en": "Trending this week"
     },
+    "本地": {
+      "zh-Hans": "本地",
+      "zh-Hant": "本機",
+      "en": "Local"
+    },
     "本地存储": {
       "zh-Hans": "本地存储",
       "zh-Hant": "本機儲存空間",
       "en": "Local storage"
+    },
+    "本地播放": {
+      "zh-Hans": "本地播放",
+      "zh-Hant": "本機播放",
+      "en": "Play locally"
     },
     "本地缓存清理": {
       "zh-Hans": "本地缓存清理",
@@ -4601,6 +4966,11 @@
       "zh-Hant": "硬體解碼優先",
       "en": "Hardware Preferred"
     },
+    "硬链接": {
+      "zh-Hans": "硬链接",
+      "zh-Hant": "硬連結",
+      "en": "Hard link"
+    },
     "确定": {
       "zh-Hans": "确定",
       "zh-Hant": "確定",
@@ -4635,6 +5005,11 @@
       "zh-Hans": "确认删除「%@」吗？此操作无法撤销。",
       "zh-Hant": "確定刪除「%@」嗎？這項操作無法復原。",
       "en": "Delete “%@”? This cannot be undone."
+    },
+    "确认删除「%@」？请选择需要同步清理的文件范围：": {
+      "zh-Hans": "确认删除「%@」？请选择需要同步清理的文件范围：",
+      "zh-Hant": "確定刪除「%@」？請選擇要一併清理的檔案：",
+      "en": "Delete “%@”? Choose which files to remove:"
     },
     "确认删除下载任务及文件": {
       "zh-Hans": "确认删除下载任务及文件",
@@ -4701,6 +5076,16 @@
       "zh-Hant": "科幻奇幻",
       "en": "Sci-Fi & Fantasy"
     },
+    "移出整理队列失败，请稍后重试。": {
+      "zh-Hans": "移出整理队列失败，请稍后重试。",
+      "zh-Hant": "無法移出整理佇列，請稍後再試。",
+      "en": "Could not remove the task from the queue. Try again later."
+    },
+    "移动": {
+      "zh-Hans": "移动",
+      "zh-Hant": "移動",
+      "en": "Move"
+    },
     "移除": {
       "zh-Hans": "移除",
       "zh-Hant": "移除",
@@ -4760,6 +5145,11 @@
       "zh-Hans": "端口",
       "zh-Hant": "連接埠",
       "en": "Port"
+    },
+    "等待中": {
+      "zh-Hans": "等待中",
+      "zh-Hant": "等待中",
+      "en": "Waiting"
     },
     "筛选": {
       "zh-Hans": "筛选",
@@ -4976,6 +5366,11 @@
       "zh-Hant": "綜藝",
       "en": "Variety"
     },
+    "缓冲中…": {
+      "zh-Hans": "缓冲中…",
+      "zh-Hant": "緩衝中…",
+      "en": "Buffering…"
+    },
     "编码": {
       "zh-Hans": "编码",
       "zh-Hant": "編碼",
@@ -5035,6 +5430,11 @@
       "zh-Hans": "脱口秀",
       "zh-Hant": "脫口秀",
       "en": "Talk"
+    },
+    "自动": {
+      "zh-Hans": "自动",
+      "zh-Hant": "自動",
+      "en": "Automatic"
     },
     "自动化流程与节点画布": {
       "zh-Hans": "自动化流程与节点画布",
@@ -5576,6 +5976,11 @@
       "zh-Hant": "轉繁體",
       "en": "To Traditional"
     },
+    "软链接": {
+      "zh-Hans": "软链接",
+      "zh-Hant": "符號連結",
+      "en": "Symbolic link"
+    },
     "输入作品名搜索弹幕": {
       "zh-Hans": "输入作品名搜索弹幕",
       "zh-Hant": "輸入作品名搜尋彈幕",
@@ -6021,6 +6426,11 @@
       "zh-Hant": "重新打開",
       "en": "Reopen"
     },
+    "重新整理": {
+      "zh-Hans": "重新整理",
+      "zh-Hant": "重新整理",
+      "en": "Reorganize"
+    },
     "重新智能识别（仅失败 %d 项）": {
       "zh-Hans": "重新智能识别（仅失败 %d 项）",
       "zh-Hant": "重新智慧辨識（僅失敗 %d 項）",
@@ -6135,6 +6545,11 @@
       "zh-Hans": "队列监控与限速控制",
       "zh-Hant": "佇列監控與限速控制",
       "en": "Queue & speed controls"
+    },
+    "阿里云盘": {
+      "zh-Hans": "阿里云盘",
+      "zh-Hant": "阿里雲盤",
+      "en": "Aliyun Drive"
     },
     "限速不能为负数": {
       "zh-Hans": "限速不能为负数",

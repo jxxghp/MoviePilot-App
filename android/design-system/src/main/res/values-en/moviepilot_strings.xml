@@ -27,6 +27,7 @@
     <string name="mp_060bd69b" formatted="false">Album artwork</string>
     <string name="mp_061c171e" formatted="false">Previous page preview</string>
     <string name="mp_062f3683" formatted="false">Talk</string>
+    <string name="mp_063685a5" formatted="false">Deleted the organization record and source file.</string>
     <string name="mp_06507d6e" formatted="false">No installed plugins</string>
     <string name="mp_06caf5dc" formatted="false">Web</string>
     <string name="mp_0705816c" formatted="false">Delete task</string>
@@ -39,6 +40,7 @@
     <string name="mp_08716a72" formatted="false">Buffering “%1$s”…</string>
     <string name="mp_08dce40f" formatted="false">Enter whole minutes.</string>
     <string name="mp_08f059ce" formatted="false">Sort order</string>
+    <string name="mp_0916caca" formatted="false">Removed “%1$s” from the organization queue.</string>
     <string name="mp_0933cd7f" formatted="false">Open notification page</string>
     <string name="mp_094774b4" formatted="false">Sign Out</string>
     <string name="mp_09_00_47206933" formatted="false">Daily at 09:00</string>
@@ -49,6 +51,8 @@
     <string name="mp_0_46251d3a" formatted="false">0 for unlimited</string>
     <string name="mp_0a12f2eb" formatted="false">Reload</string>
     <string name="mp_0a302015" formatted="false">Selected</string>
+    <string name="mp_0a59686e" formatted="false">Media awaiting organization</string>
+    <string name="mp_0a7c0047" formatted="false">Copy destination path</string>
     <string name="mp_0abe26f8" formatted="false">War &amp; Politics</string>
     <string name="mp_0ad4aaac" formatted="false">War</string>
     <string name="mp_0b6fcf9d" formatted="false">No matching community subscriptions</string>
@@ -60,7 +64,9 @@
     <string name="mp_0d776c4b" formatted="false">Copy pairing code</string>
     <string name="mp_0d7e9ade" formatted="false">Could not verify this account. Sign in again.</string>
     <string name="mp_0df05ba1" formatted="false">Unable to resume audio. Resume playback manually.</string>
+    <string name="mp_0eb7a887" formatted="false">Keep the source and library files</string>
     <string name="mp_0ec8cb19" formatted="false">Media category (optional)</string>
+    <string name="mp_0ed63abf" formatted="false">Fetching…</string>
     <string name="mp_0f2745a5" formatted="false">Deleted “%1$s”.</string>
     <string name="mp_0f27fb22" formatted="false">Filter by download client</string>
     <string name="mp_0fa15e0a" formatted="false">Couldn’t load the task’s current settings. Try again.</string>
@@ -74,6 +80,7 @@
     <string name="mp_10e20c82" formatted="false">This service is already set up. Please sign in.</string>
     <string name="mp_112c8584" formatted="false">Enhanced Engine</string>
     <string name="mp_1135a57a" formatted="false">Now showing on Douban</string>
+    <string name="mp_115_bd886121" formatted="false">115 Cloud Drive</string>
     <string name="mp_11a5bd46" formatted="false">Appearance &amp; Theme</string>
     <string name="mp_11ca741f" formatted="false">Browse storage &amp; transfer</string>
     <string name="mp_11d02415" formatted="false">Back</string>
@@ -137,6 +144,7 @@
     <string name="mp_1d08846f" formatted="false">Loading…</string>
     <string name="mp_1dee9a73" formatted="false">Delete download task and files?</string>
     <string name="mp_1e1c4ea8" formatted="false">You can turn hidden modules back on at any time.</string>
+    <string name="mp_1ea226c7" formatted="false">Completed “%1$s”</string>
     <string name="mp_1ead6e5d" formatted="false">Change server address</string>
     <string name="mp_1ec79a32" formatted="false">This removes saved sign-in information and cached data for this service on this device.</string>
     <string name="mp_1ed1c29a" formatted="false">Blu-ray disc</string>
@@ -156,8 +164,10 @@
     <string name="mp_21f1e882" formatted="false">Sign in</string>
     <string name="mp_223d8470" formatted="false">None</string>
     <string name="mp_22ef5dde" formatted="false">Plugin panel</string>
+    <string name="mp_234f8ce8" formatted="false">Delete record and source file</string>
     <string name="mp_23aa052b" formatted="false">Select a share</string>
     <string name="mp_23ade9d8" formatted="false">Task and files deleted</string>
+    <string name="mp_23c79ea8" formatted="false">Show full paths</string>
     <string name="mp_23e6e6d1" formatted="false">Download task updated.</string>
     <string name="mp_2418e8f9" formatted="false">Reality</string>
     <string name="mp_24345845" formatted="false">Size (smallest first)</string>
@@ -175,6 +185,7 @@
     <string name="mp_2607c920" formatted="false">Plugin recommendation · %1$s</string>
     <string name="mp_264e364b" formatted="false">Scrape metadata</string>
     <string name="mp_26d6bbe5" formatted="false">Retry loading settings</string>
+    <string name="mp_26ffe55b" formatted="false">Delete the organized file and keep the source file</string>
     <string name="mp_2705087a" formatted="false">No synopsis found.</string>
     <string name="mp_2734d825" formatted="false">Take Photo or Video</string>
     <string name="mp_273926ce" formatted="false">Show media names</string>
@@ -185,6 +196,7 @@
     <string name="mp_284e67d9" formatted="false">Could not read device shares</string>
     <string name="mp_28578098" formatted="false">Popular recommendations</string>
     <string name="mp_28846eb2" formatted="false">Shared storage is unavailable. Check the installation or renew its signature, then retry.</string>
+    <string name="mp_289377c8" formatted="false">Delete record…</string>
     <string name="mp_28b8d417" formatted="false">Max On Screen</string>
     <string name="mp_28bf227b" formatted="false">Minute</string>
     <string name="mp_28fb7ced" formatted="false">Disconnect</string>
@@ -219,14 +231,18 @@
     <string name="mp_2f116b7d" formatted="false">Switch</string>
     <string name="mp_2f319001" formatted="false">Popular music</string>
     <string name="mp_2f3a6a3e" formatted="false">Could not load passkeys. Try again later.</string>
+    <string name="mp_2f6ea495" formatted="false">Remove from queue</string>
     <string name="mp_2f752c00" formatted="false">Remove</string>
     <string name="mp_2ff7d8aa" formatted="false">Discover community extensions</string>
     <string name="mp_30196140" formatted="false">Confirm</string>
+    <string name="mp_3052e114" formatted="false">Deleted the organization record only.</string>
     <string name="mp_307161a0" formatted="false">Show actions menu</string>
     <string name="mp_3079f231" formatted="false">%1$s: %2$s</string>
+    <string name="mp_3088756e" formatted="false">Play locally</string>
     <string name="mp_30_app_ios_21c19d2f" formatted="false">Each server uses a read-only profile for the current account. Profiles expire after 30 days and must be renewed in the App. Signing out removes them. iOS controls update frequency.</string>
     <string name="mp_30a71d31" formatted="false">View download and upload speeds and status on the Lock Screen.</string>
     <string name="mp_31666400" formatted="false">Do not include a username or password in the address. Sign in securely after connecting.</string>
+    <string name="mp_3172b317" formatted="false">Task</string>
     <string name="mp_31961ac9" formatted="false">This installation is unpaired.</string>
     <string name="mp_31aa8066" formatted="false">Couldn’t open this folder</string>
     <string name="mp_32249c71" formatted="false">Account &amp; Bindings</string>
@@ -277,17 +293,20 @@
     <string name="mp_3a9710f2" formatted="false">Date ↓</string>
     <string name="mp_3aa6248d" formatted="false">Check the network, then select the download again on the original page.</string>
     <string name="mp_3aab1da5" formatted="false">Couldn’t stream “%1$s”. Update the server or check the storage configuration.</string>
+    <string name="mp_3ac4649d" formatted="false">Delete “%1$s”? Choose which files to remove:</string>
     <string name="mp_3bf3689a" formatted="false">Sort by</string>
     <string name="mp_3c06abe1" formatted="false">Delete</string>
     <string name="mp_3c606c95" formatted="false">External</string>
     <string name="mp_3c7eb36e" formatted="false">Clear Local Cache</string>
     <string name="mp_3c810b77" formatted="false">TV Movie</string>
+    <string name="mp_3d014f36" formatted="false">The queue is empty. Completed downloads are added automatically.</string>
     <string name="mp_3d20ab8c" formatted="false">View server overview, downloads, recent imports and subscriptions.</string>
     <string name="mp_3d313870" formatted="false">Index &amp; Traffic</string>
     <string name="mp_3d41b23b" formatted="false">Continue watching</string>
     <string name="mp_3dec7f67" formatted="false">Allowed</string>
     <string name="mp_3df462f4" formatted="false">Speed and seeding</string>
     <string name="mp_3e14ba36" formatted="false">Open AppGallery</string>
+    <string name="mp_3e3c8068" formatted="false">Failed</string>
     <string name="mp_3e44b2a9" formatted="false">Select all</string>
     <string name="mp_3ed4150b" formatted="false">Disconnected</string>
     <string name="mp_3f00601d" formatted="false">Enter a name to identify this server.</string>
@@ -313,6 +332,7 @@
     <string name="mp_43d7f8ce" formatted="false">Download speed</string>
     <string name="mp_43f2271c" formatted="false">No name could be suggested.</string>
     <string name="mp_43f6c2de" formatted="false">Enable to select this server in system widgets.</string>
+    <string name="mp_44ceb013" formatted="false">Newest first</string>
     <string name="mp_44da0872" formatted="false">Native passkeys are not yet enabled on this server for this platform.</string>
     <string name="mp_45561b8a" formatted="false">Save location</string>
     <string name="mp_4562024d" formatted="false">Apps</string>
@@ -328,14 +348,18 @@
     <string name="mp_46ecac29" formatted="false">Folder</string>
     <string name="mp_46fb4a2a" formatted="false">Site Resources</string>
     <string name="mp_47379809" formatted="false">Avatar loaded</string>
+    <string name="mp_4771a689" formatted="false">Delete record, source and library files</string>
     <string name="mp_483f2e6e" formatted="false">Presets</string>
     <string name="mp_48afa072" formatted="false">Could not open the installation source. Try again later.</string>
     <string name="mp_48bc6c94" formatted="false">Couldn’t create the folder. Check permissions or the path.</string>
     <string name="mp_48fcdf28" formatted="false">Search &amp; Metadata Sources</string>
+    <string name="mp_49671421" formatted="false">Delete source and library files</string>
+    <string name="mp_4969d677" formatted="false">New organization tasks appear here automatically.</string>
     <string name="mp_49c9780b" formatted="false">Couldn’t verify task settings. Refresh and try again.</string>
     <string name="mp_4a9676ba" formatted="false">Import Font</string>
     <string name="mp_4ad838e2" formatted="false">None / Path Token</string>
     <string name="mp_4ae7f129" formatted="false">Your session has expired. Please sign in again.</string>
+    <string name="mp_4afad877" formatted="false">Automatic</string>
     <string name="mp_4b3acb8e" formatted="false">Applied</string>
     <string name="mp_4b4b927d" formatted="false">Task title copied</string>
     <string name="mp_4b81846f" formatted="false">Server</string>
@@ -357,14 +381,19 @@
     <string name="mp_4d5c89f2" formatted="false">Widgets using this profile will stop displaying content.</string>
     <string name="mp_4d87e771" formatted="false">Change interface language</string>
     <string name="mp_4ddf08a3" formatted="false">Pull to refresh or switch to another storage location.</string>
+    <string name="mp_4e2f1163" formatted="false">Oldest first</string>
     <string name="mp_4e9e7c57" formatted="false">Location and category</string>
     <string name="mp_4ecb9664" formatted="false">My libraries</string>
+    <string name="mp_4edd1d00" formatted="false">Copy</string>
+    <string name="mp_4eec681d" formatted="false">Organizing</string>
+    <string name="mp_4f351974" formatted="false">%1$s, %2$s</string>
     <string name="mp_4f4e3344" formatted="false">Back to parent menu</string>
     <string name="mp_4f92dd99" formatted="false">Default icon</string>
     <string name="mp_4fab9865" formatted="false">Check again</string>
     <string name="mp_4fd03710" formatted="false">Folder is empty</string>
     <string name="mp_4fe5a423" formatted="false">Appearance &amp; Device</string>
     <string name="mp_4k_strm_7f4048a7" formatted="false">Large (4K / STRM)</string>
+    <string name="mp_50070717" formatted="false">Delete record and source file</string>
     <string name="mp_5020d33a" formatted="false">Retry identification</string>
     <string name="mp_507ec270" formatted="false">Identification failed: %1$s</string>
     <string name="mp_509d44e1" formatted="false">Untitled share</string>
@@ -374,13 +403,17 @@
     <string name="mp_5156d0c2" formatted="false">Unable to apply. Your changes are kept.</string>
     <string name="mp_515c55e3" formatted="false">Delete Share?</string>
     <string name="mp_51833e3c" formatted="false">Upload speed</string>
+    <string name="mp_51991a5d" formatted="false">Succeeded</string>
     <string name="mp_51d3cb57" formatted="false">Could not complete the action. Try again.</string>
     <string name="mp_51d80639" formatted="false">Month</string>
     <string name="mp_51ecaee2" formatted="false">Custom Words</string>
     <string name="mp_523e40a0" formatted="false">Discover</string>
     <string name="mp_5244e2cb" formatted="false">Smart recognition failed</string>
+    <string name="mp_52c9bac7" formatted="false">Delete record, source and library files</string>
     <string name="mp_52f05c66" formatted="false">Comedy</string>
     <string name="mp_5319af76" formatted="false">Subscriptions</string>
+    <string name="mp_53332780" formatted="false">Could not delete the organization record. Try again later.</string>
+    <string name="mp_5387b55b" formatted="false">Reorganize</string>
     <string name="mp_53d248e4" formatted="false">Delete passkey</string>
     <string name="mp_54a45c1f" formatted="false">No active torrents in “%1$s”. To check other clients, choose All download clients.</string>
     <string name="mp_55a8b99f" formatted="false">The service response could not be read. Check the backend version and address.</string>
@@ -394,6 +427,7 @@
     <string name="mp_58421bd3" formatted="false">Picture in Picture is not ready. Wait for the video to start, then try again.</string>
     <string name="mp_58ce18ea" formatted="false">Transfer &amp; Directories</string>
     <string name="mp_58d5873b" formatted="false">Playback Engine</string>
+    <string name="mp_591f3aa5" formatted="false">Move</string>
     <string name="mp_5965384f" formatted="false">Subtitle Fonts</string>
     <string name="mp_5982c44c" formatted="false">Reload</string>
     <string name="mp_5984ebc4" formatted="false">Select or enter</string>
@@ -406,6 +440,7 @@
     <string name="mp_5b403db1" formatted="false">No media match. Check the file name or try again later.</string>
     <string name="mp_5b6bd8b2" formatted="false">Secure storage is unavailable. Unlock your device and try again.</string>
     <string name="mp_5b95dc36" formatted="false">Domain (optional)</string>
+    <string name="mp_5c111696" formatted="false">Delete record only</string>
     <string name="mp_5c23b974" formatted="false">Add passkey</string>
     <string name="mp_5c8a9476" formatted="false">This installation</string>
     <string name="mp_5c9ae271" formatted="false">Limits and seeding</string>
@@ -424,6 +459,7 @@
     <string name="mp_600c360b" formatted="false">Identifying “%1$s”…</string>
     <string name="mp_60e1e91d" formatted="false">Seeding time (min)</string>
     <string name="mp_60f75ca9" formatted="false">Username (blank for anonymous)</string>
+    <string name="mp_60fc6511" formatted="false">Delete organization record</string>
     <string name="mp_6113c5ff" formatted="false">Resubscribe</string>
     <string name="mp_611dc14f" formatted="false">Result by operation</string>
     <string name="mp_613305fc" formatted="false">Font Size</string>
@@ -431,7 +467,9 @@
     <string name="mp_622e51a5" formatted="false">Default Font</string>
     <string name="mp_62490685" formatted="false">This folder is empty</string>
     <string name="mp_62fb7fbb" formatted="false">Loading failed, retry</string>
+    <string name="mp_6360cdd9" formatted="false">Organization status</string>
     <string name="mp_637471eb" formatted="false">Administrator created. Please sign in.</string>
+    <string name="mp_63ccbf20" formatted="false">Delete organization record: %1$s</string>
     <string name="mp_63f6267b" formatted="false">Subscribe &amp; Search</string>
     <string name="mp_6403cfdd" formatted="false">Sign in with a passkey</string>
     <string name="mp_6420ea66" formatted="false">Couldn’t read the selected media file.</string>
@@ -481,6 +519,7 @@
     <string name="mp_6c85e1de" formatted="false">Decode Mode</string>
     <string name="mp_6cbb7335" formatted="false">Port</string>
     <string name="mp_6d09dc34" formatted="false">Plugin Center</string>
+    <string name="mp_6da021f2" formatted="false">Hard link</string>
     <string name="mp_6e278b2e" formatted="false">Any rating</string>
     <string name="mp_6e44ab3a" formatted="false">Delete download task</string>
     <string name="mp_6ed2d0f9" formatted="false">Unbind Account</string>
@@ -521,6 +560,7 @@
     <string name="mp_7877a7d4" formatted="false">Classify by source</string>
     <string name="mp_78fe5b03" formatted="false">Deselect all</string>
     <string name="mp_79325684" formatted="false">Playback failed: %1$s</string>
+    <string name="mp_793d2641" formatted="false">Could not remove the task from the queue. Try again later.</string>
     <string name="mp_7957835e" formatted="false">Connect to a saved server</string>
     <string name="mp_79725dd7" formatted="false">Switch storage, %1$s</string>
     <string name="mp_79748ca1" formatted="false">Resume</string>
@@ -535,7 +575,9 @@
     <string name="mp_7b36766b" formatted="false">Scroll Speed</string>
     <string name="mp_7c088669" formatted="false">Adding…</string>
     <string name="mp_7c11c1b2" formatted="false">AI Assistant</string>
+    <string name="mp_7c32b88f" formatted="false">No matching organization records</string>
     <string name="mp_7c6286bb" formatted="false">Enter a new name</string>
+    <string name="mp_7cc6bcdf" formatted="false">Deleted the organization record and library file.</string>
     <string name="mp_7cc8d6a5" formatted="false">Family</string>
     <string name="mp_7d126146" formatted="false">Delete Service?</string>
     <string name="mp_7d1f7897" formatted="false">Identifiers, blocks &amp; rules</string>
@@ -583,7 +625,9 @@
     <string name="mp_8921db5c" formatted="false">Unable to connect to the notification server. Check your network and sign-in status.</string>
     <string name="mp_892fa44d" formatted="false">Smart batch rename</string>
     <string name="mp_89752c1f" formatted="false">Network Test</string>
+    <string name="mp_898df181" formatted="false">Automatic and manual organization records appear here.</string>
     <string name="mp_89a13d65" formatted="false">Added “%1$s” to your subscriptions.</string>
+    <string name="mp_89c02519" formatted="false">Source path copied.</string>
     <string name="mp_89e77dae" formatted="false">Now playing</string>
     <string name="mp_8a0c8397" formatted="false">Move Up</string>
     <string name="mp_8a895958" formatted="false">Try another search or pull to refresh.</string>
@@ -625,6 +669,7 @@
     <string name="mp_95e94231" formatted="false">File sort order, %1$s</string>
     <string name="mp_96e646e3" formatted="false">Danmaku Service</string>
     <string name="mp_9803e76e" formatted="false">Renamed to “%1$s”.</string>
+    <string name="mp_982942dd" formatted="false">Could not load organization history</string>
     <string name="mp_98939191" formatted="false">Structured log stream</string>
     <string name="mp_989d92f2" formatted="false">Not selected</string>
     <string name="mp_992e823e" formatted="false">Video / audio codec</string>
@@ -632,6 +677,7 @@
     <string name="mp_99f6904f" formatted="false">Hour</string>
     <string name="mp_9a051ee2" formatted="false">Checking server connection…</string>
     <string name="mp_9a236964" formatted="false">Shares</string>
+    <string name="mp_9aba7b5e" formatted="false">Unknown file</string>
     <string name="mp_9b0519a1" formatted="false">Assistant</string>
     <string name="mp_9b0c6c78" formatted="false">More</string>
     <string name="mp_9b58b045" formatted="false">Ratio limit</string>
@@ -649,6 +695,7 @@
     <string name="mp_9d745525" formatted="false">Unable to restore the page. Check the connection and reopen. Unconfirmed actions will not be retried automatically.</string>
     <string name="mp_9ddee32f" formatted="false">Enable or drag to reorder modules</string>
     <string name="mp_9e04f2f9" formatted="false">Text subtitles use the fonts in order, with system fonts as a fallback.</string>
+    <string name="mp_9e636642" formatted="false">Just now</string>
     <string name="mp_9e857c75" formatted="false">Recognize &amp; Rules</string>
     <string name="mp_9ea1ca66" formatted="false">Resume download task</string>
     <string name="mp_9f206633" formatted="false">Update to a compatible frontend, then view this message in the notification center.</string>
@@ -672,6 +719,7 @@
     <string name="mp_a38e3cbf" formatted="false">Global search</string>
     <string name="mp_a3ccf702" formatted="false">Source</string>
     <string name="mp_a3ed811e" formatted="false">Authenticator code</string>
+    <string name="mp_a4261d49" formatted="false">Buffering…</string>
     <string name="mp_a42639de" formatted="false">Watched</string>
     <string name="mp_a43f23c3" formatted="false">Default order</string>
     <string name="mp_a4474dd6" formatted="false">Account &amp; Service</string>
@@ -684,6 +732,7 @@
     <string name="mp_a54d1159" formatted="false">Connectivity &amp; speed test</string>
     <string name="mp_a5d9fdec" formatted="false">Welcome back</string>
     <string name="mp_a5f8c930" formatted="false">%1$s remaining</string>
+    <string name="mp_a5ffdc95" formatted="false">Canceled</string>
     <string name="mp_a61b00ed" formatted="false">Update pending</string>
     <string name="mp_a6317c2a" formatted="false">Test notification submitted. Check the notification center.</string>
     <string name="mp_a690898d" formatted="false">This signature uses Home Screen notifications</string>
@@ -712,6 +761,7 @@
     <string name="mp_ab701696" formatted="false">Music album</string>
     <string name="mp_ab860470" formatted="false">Play now</string>
     <string name="mp_abc99b34" formatted="false">Display Area</string>
+    <string name="mp_ac0b720f" formatted="false">Delete record and library file</string>
     <string name="mp_ac62bd0c" formatted="false">This installation uses Home Screen notifications.</string>
     <string name="mp_acc35bb4" formatted="false">Page resources failed to load. Check the connection and retry.</string>
     <string name="mp_acf014bf" formatted="false">Progress</string>
@@ -758,9 +808,11 @@
     <string name="mp_apppush_e1861f52" formatted="false">The instance AppPush channel uses %1$s. Use the same address or select Use instance settings before pairing.</string>
     <string name="mp_ass_43d9c16b" formatted="false">Ignore ASS Subtitle Styles</string>
     <string name="mp_avplayer_acd36c1d" formatted="false">AVPlayer Native</string>
+    <string name="mp_b03887f2" formatted="false">Organization queue</string>
     <string name="mp_b068f026" formatted="false">Suggest a name</string>
     <string name="mp_b0e24833" formatted="false">Show more</string>
     <string name="mp_b10aa223" formatted="false">Apply source classification?</string>
+    <string name="mp_b13b09ae" formatted="false">The organization queue is empty</string>
     <string name="mp_b14f0fab" formatted="false">Go back</string>
     <string name="mp_b1bbf815" formatted="false">Couldn’t start playback from storage</string>
     <string name="mp_b1c8b488" formatted="false">Could not reuse the subscription. Try again later.</string>
@@ -797,6 +849,7 @@
     <string name="mp_b819becc" formatted="false">Customize recommendations</string>
     <string name="mp_b845758d" formatted="false">Sort and filter</string>
     <string name="mp_b8659855" formatted="false">New name</string>
+    <string name="mp_b887c18d" formatted="false">Destination path copied.</string>
     <string name="mp_b8d0b7f3" formatted="false">Members</string>
     <string name="mp_b8ea1181" formatted="false">Couldn’t rename.</string>
     <string name="mp_b9004e6f" formatted="false">Off</string>
@@ -821,8 +874,10 @@
     <string name="mp_bc728216" formatted="false">In library</string>
     <string name="mp_bc7e9790" formatted="false">Installed Plugins</string>
     <string name="mp_bc7fec36" formatted="false">Could not load more titles</string>
+    <string name="mp_bca94a63" formatted="false">Search titles or paths</string>
     <string name="mp_bcc3a869" formatted="false">Video torrents</string>
     <string name="mp_bd03b5c1" formatted="false">Enabled. Only content allowed for the current account is displayed.</string>
+    <string name="mp_bd3488d0" formatted="false">Waiting</string>
     <string name="mp_bd63f469" formatted="false">Transfer</string>
     <string name="mp_bd7866eb" formatted="false">Used %1$s times</string>
     <string name="mp_bd8ba02a" formatted="false">Download task deleted.</string>
@@ -835,12 +890,15 @@
     <string name="mp_be78b205" formatted="false">History</string>
     <string name="mp_be7f8395" formatted="false">Remember credentials</string>
     <string name="mp_bea9e8d4" formatted="false">Delete Subscription History</string>
+    <string name="mp_bf03cc95" formatted="false">Also delete the original file in the downloads folder</string>
     <string name="mp_bfc04721" formatted="false">Your password is only used once to obtain a token and is never stored.</string>
+    <string name="mp_bfc2d3fd" formatted="false">Also delete the organized file in the library</string>
     <string name="mp_c023e8d2" formatted="false">To Simplified</string>
     <string name="mp_c02c99e7" formatted="false">To Traditional</string>
     <string name="mp_c0f1bd7a" formatted="false">New torrents and subscription downloads will appear here.</string>
     <string name="mp_c15ac3ec" formatted="false">Select subtitles</string>
     <string name="mp_c194fdd6" formatted="false">Exit selection</string>
+    <string name="mp_c1c0ec5c" formatted="false">Delete record and library file</string>
     <string name="mp_c1ebb0d1" formatted="false">Unable to load community subscriptions</string>
     <string name="mp_c1f0f76d" formatted="false">Calendar</string>
     <string name="mp_c2868a12" formatted="false">Filter download clients</string>
@@ -888,6 +946,7 @@
     <string name="mp_cb6be3e5" formatted="false">Passkeys</string>
     <string name="mp_cbd05864" formatted="false">Close player</string>
     <string name="mp_cbeffbe8" formatted="false">Drama</string>
+    <string name="mp_cbf5989a" formatted="false">Hide full paths</string>
     <string name="mp_cc108b95" formatted="false">No local media was selected, or the app cannot read it</string>
     <string name="mp_cc19798b" formatted="false">Workflows</string>
     <string name="mp_cc35d36b" formatted="false">Connection timed out. Check the network and server status, then retry.</string>
@@ -918,6 +977,7 @@
     <string name="mp_d0ff6b41" formatted="false">Loading icon</string>
     <string name="mp_d121eaef" formatted="false">Tap to switch · Swipe left to delete</string>
     <string name="mp_d171944c" formatted="false">Send test notification</string>
+    <string name="mp_d18c9155" formatted="false">Choose what to delete for “%1$s”:</string>
     <string name="mp_d19e8611" formatted="false">Audio tracks</string>
     <string name="mp_d1edda3e" formatted="false">Enable current account</string>
     <string name="mp_d1ef28a0" formatted="false">Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu.</string>
@@ -942,13 +1002,16 @@
     <string name="mp_d5bb6069" formatted="false">Waiting for the connection and page resources to finish loading.</string>
     <string name="mp_d5d8edd1" formatted="false">Language</string>
     <string name="mp_d635ce0d" formatted="false">A new folder will be created in %1$s.</string>
+    <string name="mp_d67ab5bc" formatted="false">Delete the original download and keep the library file</string>
     <string name="mp_d7094a5a" formatted="false">Delete selected items</string>
+    <string name="mp_d7485244" formatted="false">Aliyun Drive</string>
     <string name="mp_d786841b" formatted="false">Couldn’t play the main feature: %1$s</string>
     <string name="mp_d7872642" formatted="false">Adventure</string>
     <string name="mp_d7c266f9" formatted="false">Identified</string>
     <string name="mp_d806ebc1" formatted="false">Verify &amp; Bind</string>
     <string name="mp_d84b7c84" formatted="false">Last day of each month</string>
     <string name="mp_d85fae56" formatted="false">Danmaku</string>
+    <string name="mp_d8be3d37" formatted="false">Deleted the organization record, source and library files.</string>
     <string name="mp_d8c140ed" formatted="false">Refresh Danmaku</string>
     <string name="mp_d91f9f56" formatted="false">Too many items selected</string>
     <string name="mp_d949ea44" formatted="false">Dialog actions</string>
@@ -972,6 +1035,7 @@
     <string name="mp_d_669f95c4" formatted="false">%1$s · Shares (%2$d)</string>
     <string name="mp_d_6d6fc3d0" formatted="false">%1$d items</string>
     <string name="mp_d_a16898b7" formatted="false">Transfer (%1$d)</string>
+    <string name="mp_d_a3464802" formatted="false">Organization task #%1$d</string>
     <string name="mp_d_a7e6e077" formatted="false">Delete (%1$d)</string>
     <string name="mp_d_b2354d9c" formatted="false">Selected (%1$d)</string>
     <string name="mp_d_b4562694" formatted="false">Downloading (%1$d)</string>
@@ -986,6 +1050,7 @@
     <string name="mp_d_e646f1c9" formatted="false">Unwatched episodes: %1$d</string>
     <string name="mp_d_e7394890" formatted="false">Retry identification (%1$d failed)</string>
     <string name="mp_d_ee8eb624" formatted="false">Manual batch transfer (%1$d)</string>
+    <string name="mp_d_f7e5946d" formatted="false">Organization queue (%1$d)</string>
     <string name="mp_d_f82a1101" formatted="false">Transfer History (%1$d)</string>
     <string name="mp_d_fa87ebfd" formatted="false">File Manager (%1$d)</string>
     <string name="mp_da065648" formatted="false">Start over</string>
@@ -1001,6 +1066,7 @@
     <string name="mp_dd65cce4" formatted="false">Unable to update saved servers. Try again.</string>
     <string name="mp_dd8303f2" formatted="false">Actions menu</string>
     <string name="mp_dd9f6606" formatted="false">Suggested name applied: %1$s</string>
+    <string name="mp_ddc722f7" formatted="false">Could not delete the organization record</string>
     <string name="mp_dde633c1" formatted="false">Refresh downloads</string>
     <string name="mp_ddf77dbb" formatted="false">The session or server changed. Close and reopen settings to continue.</string>
     <string name="mp_de0ce7ec" formatted="false">Settings for this download client are read-only. Update the app or server and try again.</string>
@@ -1008,6 +1074,7 @@
     <string name="mp_df16deba" formatted="false">Transfer History</string>
     <string name="mp_df2f162d" formatted="false">Identify and rename video, audio, and subtitle files using the current naming rules.</string>
     <string name="mp_dns_daec2d0d" formatted="false">Unable to resolve the server address. Check the hostname and DNS settings.</string>
+    <string name="mp_e0498999" formatted="false">Copy source path</string>
     <string name="mp_e0508b9a" formatted="false">The installed version is up to date</string>
     <string name="mp_e050dc31" formatted="false">Save location confirmed</string>
     <string name="mp_e07d0a41" formatted="false">Could not save device shares</string>
@@ -1030,23 +1097,29 @@
     <string name="mp_e46c3100" formatted="false">Search media</string>
     <string name="mp_e487d5ce" formatted="false">Clear Local Cache</string>
     <string name="mp_e4aeceaa" formatted="false">Add &amp; Manage</string>
+    <string name="mp_e4ceaa34" formatted="false">Symbolic link</string>
     <string name="mp_e4e46c72" formatted="false">Type</string>
+    <string name="mp_e5351983" formatted="false">Permanently remove the record, source and library files</string>
     <string name="mp_e56477bb" formatted="false">An update is available in AppGallery</string>
     <string name="mp_e5b6023b" formatted="false">View official releases</string>
     <string name="mp_e5d49dd2" formatted="false">The authentication response is unsupported. Update the instance or check the server, then retry.</string>
     <string name="mp_e63a92c5" formatted="false">Poster</string>
+    <string name="mp_e6c08b10" formatted="false">Permanently remove the record and both files. This cannot be undone.</string>
     <string name="mp_e700d5fe" formatted="false">Server &amp; Account</string>
     <string name="mp_e7083aff" formatted="false">Domain</string>
     <string name="mp_e712045a" formatted="false">Soap</string>
     <string name="mp_e77643fa" formatted="false">Retry Connection</string>
     <string name="mp_e7964b23" formatted="false">Choose Files</string>
     <string name="mp_e7cb4599" formatted="false">Unverified</string>
+    <string name="mp_e8666c37" formatted="false">Local</string>
     <string name="mp_e8e8a869" formatted="false">Horror</string>
     <string name="mp_e9111376" formatted="false">Size ↓</string>
     <string name="mp_e91365cf" formatted="false">Free</string>
     <string name="mp_e923a968" formatted="false">Include Related Sources</string>
     <string name="mp_e9429323" formatted="false">Unable to remove saved credentials. Try again.</string>
     <string name="mp_e9663b94" formatted="false">Roles</string>
+    <string name="mp_e99b48a2" formatted="false">Completed</string>
+    <string name="mp_e9a69046" formatted="false">Could not load the organization queue</string>
     <string name="mp_e9aa7aca" formatted="false">Delete task and files</string>
     <string name="mp_e9d45d52" formatted="false">Task settings saved</string>
     <string name="mp_e9fb7d54" formatted="false">Variety</string>
@@ -1071,6 +1144,7 @@
     <string name="mp_edaa51e3" formatted="false">Switched to %1$s</string>
     <string name="mp_eddba291" formatted="false">Couldn’t delete. Try again later.</string>
     <string name="mp_ede7ece4" formatted="false">Local runtime failed to load plugin</string>
+    <string name="mp_ee0e451c" formatted="false">Delete record and source file</string>
     <string name="mp_ee18f610" formatted="false">Change Match</string>
     <string name="mp_ee561675" formatted="false">Subscriptions</string>
     <string name="mp_ee56a53b" formatted="false">Media Servers</string>
@@ -1096,7 +1170,9 @@
     <string name="mp_f28c38e5" formatted="false">Unable to connect. Check the address, port and server status, then retry.</string>
     <string name="mp_f2f3e980" formatted="false">Not connected</string>
     <string name="mp_f2f55d74" formatted="false">Checking…</string>
+    <string name="mp_f3931487" formatted="false">Keep the source and library files on disk</string>
     <string name="mp_f3940ada" formatted="false">Switch server</string>
+    <string name="mp_f3a651e8" formatted="false">Delete record and library file</string>
     <string name="mp_f3ba9caa" formatted="false">Back</string>
     <string name="mp_f3d2f08e" formatted="false">Name ↑</string>
     <string name="mp_f3dc35a4" formatted="false">No active downloads</string>
@@ -1136,6 +1212,7 @@
     <string name="mp_faf3401b" formatted="false">Browse by source</string>
     <string name="mp_fb1c7dc7" formatted="false">Main navigation</string>
     <string name="mp_fb970295" formatted="false">Couldn’t read the selected media file. Check its permissions or format.</string>
+    <string name="mp_fbc6c8ab" formatted="false">Could not fetch “%1$s” from destination storage. Check that the file exists.</string>
     <string name="mp_fbc9e2d0" formatted="false">Unknown task</string>
     <string name="mp_fc2d686b" formatted="false">Installed Plugins &amp; Store</string>
     <string name="mp_fc58bba4" formatted="false">Customize discovery</string>
@@ -1150,6 +1227,7 @@
     <string name="mp_fd3b1706" formatted="false">Unable to generate a secure key. Please try again.</string>
     <string name="mp_fd56eb68" formatted="false">Manage Discover modules</string>
     <string name="mp_fd60ff58" formatted="false">Notification Channels</string>
+    <string name="mp_fd70e757" formatted="false">Delete record only</string>
     <string name="mp_fd900500" formatted="false">Chinese Script Conversion</string>
     <string name="mp_fd9a620f" formatted="false">Add the filters from “%1$s” to your subscriptions?</string>
     <string name="mp_fd9ce928" formatted="false">Manage sign-in keys for this account</string>
@@ -1166,6 +1244,7 @@
     <string name="mp_ff7bb20d" formatted="false">Current episode</string>
     <string name="mp_ff8cad73" formatted="false">Incorrect username, password or verification code.</string>
     <string name="mp_ffbc3e9f" formatted="false">Create Administrator</string>
+    <string name="mp_ffbfd7bc" formatted="false">Import and reorganize</string>
     <string name="mp_ffd10865" formatted="false">Night Mode / Vocal Boost</string>
     <string name="mp_github_hap_5c9903e8" formatted="false">The GitHub HAP requires signing with a valid certificate before installation.</string>
     <string name="mp_github_ipa_9a9f50c4" formatted="false">The GitHub IPA requires a valid certificate and provisioning profile before installation.</string>
@@ -1217,6 +1296,7 @@
     <string name="mp_moviepilot_cd89aea8" formatted="false">MoviePilot server address</string>
     <string name="mp_moviepilot_d6f2bdb1" formatted="false">You will need to sign in again to access this MoviePilot server.</string>
     <string name="mp_moviepilot_e7f15286" formatted="false">This page is not supported yet. Update MoviePilot and retry.</string>
+    <string name="mp_moviepilot_f316a1fc" formatted="false">This action runs on the MoviePilot server. Choose whether to also delete local or cloud files.</string>
     <string name="mp_moviepilot_f5a7ce49" formatted="false">Touch and hold the Home Screen, choose Edit → Add Widget and search for MoviePilot. You can also add widgets from Lock Screen customization or Today View. Edit a widget to select its server and content.</string>
     <string name="mp_mpv_0f7c51b4" formatted="false">MPV Enhanced</string>
     <string name="mp_nas_23c593cb" formatted="false">The NAS is read-only</string>
@@ -1241,12 +1321,15 @@
     <string name="mp_push_notifications_serve_8bf6a5ef" formatted="false">Enable after signing with Push Notifications capability and configuring the Server.</string>
     <string name="mp_qbittorrent_079099ae" formatted="false">qBittorrent category</string>
     <string name="mp_qbittorrent_84ec263f" formatted="false">qBittorrent only</string>
+    <string name="mp_rclone_9d688bf0" formatted="false">Rclone copy</string>
+    <string name="mp_rclone_e9cad8f1" formatted="false">Rclone move</string>
     <string name="mp_safari_app_24c9c662" formatted="false">Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App.</string>
     <string name="mp_smb_0bfd0082" formatted="false">Add an SMB share to access it from the storage menu.</string>
     <string name="mp_smb_325476ae" formatted="false">Manage SMB</string>
     <string name="mp_smb_996673d7" formatted="false">Device SMB</string>
     <string name="mp_smb_b1b8cff7" formatted="false">Add SMB</string>
     <string name="mp_smb_e7c19a38" formatted="false">No device SMB shares added</string>
+    <string name="mp_smb_f8bd68cb" formatted="false">SMB share</string>
     <string name="mp_smb_fec3fa9b" formatted="false">Edit SMB</string>
     <string name="mp_srt_ass_ssa_vtt_ca02eec5" formatted="false">Some subtitles could not be read. Select SRT, ASS, SSA or VTT files.</string>
     <string name="mp_strm_0b2d2ba1" formatted="false">Couldn’t find a valid playback link in the STRM file</string>

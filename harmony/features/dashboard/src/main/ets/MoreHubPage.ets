@@ -156,13 +156,13 @@ export struct HarmonyMoreHubPage {
       SymbolGlyph($r('sys.symbol.clock'))
         .fontSize(20)
         .fontColor(['#5B8DF9'])
-      Text('整理历史')
+      Text(harmonyText(this.locale, this.getUIContext(), '整理历史'))
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .fontColor(mpPrimaryText(this.isDark))
         .maxLines(1)
         .layoutWeight(1)
-      Text('入库与重整理')
+      Text(harmonyText(this.locale, this.getUIContext(), '入库与重整理'))
         .fontSize(12)
         .fontColor(mpSecondaryText(this.isDark))
         .maxLines(1)
@@ -185,7 +185,9 @@ export struct HarmonyMoreHubPage {
     })
     .border({ width: 0.75, color: this.neutralBorderColor(), radius: 20 })
     .hoverEffect(HoverEffect.Highlight)
-    .accessibilityText('整理历史，入库与重整理')
+    .accessibilityText(harmonyText(this.locale, this.getUIContext(), '%@，%@',
+      harmonyText(this.locale, this.getUIContext(), '整理历史'),
+      harmonyText(this.locale, this.getUIContext(), '入库与重整理')))
     .onClick(() => this.onSelectRoute('history'))
   }
 
