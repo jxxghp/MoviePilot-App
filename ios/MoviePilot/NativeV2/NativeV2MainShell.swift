@@ -1612,9 +1612,10 @@ struct NativeV2MainShell<PluginDestination: View>: View {
       NativeResourceSearchPage(
         session: session, target: .lastResults, initialKeyword: keyword, browseHome: browseHome)
     case .history:
-      NativeTransferHistoryPage(session: session)
+      NativeTransferHistoryPage(session: session, currentLanguage: currentLanguage)
     case .historyQuery(let search):
-      NativeTransferHistoryPage(session: session, initialSearch: search)
+      NativeTransferHistoryPage(
+        session: session, currentLanguage: currentLanguage, initialSearch: search)
     case .sites:
       NativeSitesPage(session: session)
     case .messages:

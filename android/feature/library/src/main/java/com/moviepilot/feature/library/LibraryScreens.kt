@@ -138,6 +138,7 @@ import com.moviepilot.designsystem.PlaybackPreferencesStore
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.contrastingForeground
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.media.LocalMediaMetadataExtractor
 import com.moviepilot.media.MediaPlaybackRequest
@@ -4194,6 +4195,7 @@ fun TransferHistoryScreen(
     onPlayMedia: ((MediaPlaybackRequest) -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
+    val strings = rememberMoviePilotStrings()
     val context = LocalContext.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
@@ -4214,10 +4216,12 @@ fun TransferHistoryScreen(
     var laterPageError by remember(auth) { mutableStateOf(false) }
     var loadingPage by remember(auth) { mutableStateOf(false) }
     var storages by remember { mutableStateOf<List<StorageConfigDto>>(emptyList()) }
-    var queueItems by remember { mutableStateOf<List<TransferQueueItemDto>>(emptyList()) }
-    var showQueueSheet by remember { mutableStateOf(false) }
+    var queueItems by remember(auth) { mutableStateOf<List<TransferQueueItemDto>>(emptyList()) }
+    var queueReadFailed by remember(auth) { mutableStateOf(false) }
+    var queueAttempt by remember(auth) { mutableStateOf(0) }
+    var showQueueSheet by remember(auth) { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
-    var isLoadingQueue by remember { mutableStateOf(false) }
+    var isLoadingQueue by remember(auth) { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
     var downloadingRecordId by remember { mutableStateOf<Int?>(null) }
@@ -4232,7 +4236,7 @@ fun TransferHistoryScreen(
             val catalog = storages.ifEmpty { repository.fetchStorages() }
             currentCoroutineContext().ensureActive()
             if (catalog.isEmpty()) {
-                snackbar?.showSnackbar("无法加载存储选项，请稍后重试")
+                snackbar?.showSnackbar(strings.text("无法加载存储选项，请稍后重试"))
                 return@launch
             }
             val targetStorage = StorageIdentity.resolve(catalog, rec.destStorage.ifBlank { "local" })
@@ -4276,7 +4280,7 @@ fun TransferHistoryScreen(
                     ),
                 )
             } else {
-                snackbar?.showSnackbar("无法从目标存储拉取「$fileName」，请检查文件是否存在")
+                snackbar?.showSnackbar(strings.text("无法从目标存储拉取「%@」，请检查文件是否存在", fileName))
             }
         }
     }
@@ -4348,25 +4352,37 @@ fun TransferHistoryScreen(
 
     LaunchedEffect(Unit) { storages = repository.fetchStorages() }
 
-    LaunchedEffect(showQueueSheet) {
-        if (showQueueSheet) {
-            isLoadingQueue = true
-            queueItems = repository.fetchTransferQueue()
+    LaunchedEffect(auth, showQueueSheet, queueAttempt) {
+        val owner = auth ?: return@LaunchedEffect
+        if (!showQueueSheet) return@LaunchedEffect
+        isLoadingQueue = true
+        queueReadFailed = false
+        try {
+            queueItems = repository.fetchTransferQueue(owner)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            queueReadFailed = true
+        } finally {
             isLoadingQueue = false
         }
     }
 
-    val statusTabs = listOf("全部", "成功", "失败")
+    val statusKeys = listOf("全部", "成功", "失败")
     val visible = if (displayedQuery == query) records else emptyList()
     val canLoadMore = displayedQuery == query && hasMore && !firstPageError
 
     ExpressiveTintedScaffold(
-        title = if (displayedQuery == query && totalCount > 0) "整理历史 (%,d)".format(totalCount) else "整理历史",
+        title = if (displayedQuery == query && totalCount > 0) {
+            strings.text("整理历史 (%d)", totalCount)
+        } else {
+            strings.text("整理历史")
+        },
         onBack = onBack,
         actions = {
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.Inbox,
-                contentDescription = "整理队列",
+                contentDescription = strings.text("整理队列"),
                 onClick = {
                     isLoadingQueue = true
                     showQueueSheet = true
@@ -4375,9 +4391,9 @@ fun TransferHistoryScreen(
         },
         headerExtra = {
             ExpressivePillTabRow(
-                tabs = statusTabs,
-                selectedIndex = statusTabs.indexOf(statusFilter).coerceAtLeast(0),
-                onSelect = { idx -> statusFilter = statusTabs[idx] },
+                tabs = statusKeys.map { strings.text(it) },
+                selectedIndex = statusKeys.indexOf(statusFilter).coerceAtLeast(0),
+                onSelect = { idx -> statusFilter = statusKeys[idx] },
                 onTintedHeader = true,
             )
         },
@@ -4389,7 +4405,7 @@ fun TransferHistoryScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                     Box(modifier = Modifier.weight(1f)) {
-                        if (search.isEmpty()) Text("搜索片名或路径", color = colors.textMuted, fontSize = 14.sp)
+                        if (search.isEmpty()) Text(strings.text("搜索片名或路径"), color = colors.textMuted, fontSize = 14.sp)
                         BasicTextField(
                             value = search,
                             onValueChange = { search = it },
@@ -4434,8 +4450,8 @@ fun TransferHistoryScreen(
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
-                                        Text("暂无匹配的整理记录", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                        Text("完成自动或手动识别刮削整理后，历史记录将汇总于此。", color = colors.textSecondary, fontSize = 12.5.sp, textAlign = TextAlign.Center)
+                                        Text(strings.text("暂无匹配的整理记录"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text(strings.text("完成自动或手动识别刮削整理后，历史记录将汇总于此。"), color = colors.textSecondary, fontSize = 12.5.sp, textAlign = TextAlign.Center)
                                     }
                                 }
                             }
@@ -4481,15 +4497,15 @@ fun TransferHistoryScreen(
                                             ).joinToString(" ")
                                             Text(fullTitle, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                             Spacer(Modifier.width(6.dp))
-                                            NativeAdaptiveBadge(if (rec.status) "成功" else "失败", tint = if (rec.status) colors.success else colors.danger)
+                                            NativeAdaptiveBadge(strings.text(if (rec.status) "成功" else "失败"), tint = if (rec.status) colors.success else colors.danger)
                                             Box {
                                                 IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(28.dp)) {
-                                                    Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                                                    Icon(Icons.Rounded.MoreVert, contentDescription = strings.text("更多操作"), tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                 }
                                                 DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
                                                     if (canPlayDest) {
                                                         DropdownMenuItem(
-                                                            text = { Text("本地播放") },
+                                                            text = { Text(strings.text("本地播放")) },
                                                             leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
                                                             onClick = {
                                                                 rowMenuOpen = false
@@ -4498,7 +4514,7 @@ fun TransferHistoryScreen(
                                                         )
                                                     }
                                                     DropdownMenuItem(
-                                                        text = { Text("重新整理") },
+                                                        text = { Text(strings.text("重新整理")) },
                                                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
                                                         onClick = {
                                                             rowMenuOpen = false
@@ -4506,7 +4522,7 @@ fun TransferHistoryScreen(
                                                         },
                                                     )
                                                     DropdownMenuItem(
-                                                        text = { Text("删除记录…", color = colors.danger) },
+                                                        text = { Text(strings.text("删除记录…"), color = colors.danger) },
                                                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger) },
                                                         onClick = {
                                                             rowMenuOpen = false
@@ -4517,7 +4533,10 @@ fun TransferHistoryScreen(
                                             }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            NativeAdaptiveBadge(formatTransferMode(rec.mode), tint = colors.accent)
+                                            NativeAdaptiveBadge(
+                                                transferModeKey(rec.mode)?.let { strings.text(it) } ?: rec.mode,
+                                                tint = colors.accent,
+                                            )
                                             val meta = buildList {
                                                 if (rec.sizeBytes > 0L) add(formatFileSize(rec.sizeBytes))
                                                 if (rec.date.isNotBlank()) add(rec.date.take(16))
@@ -4528,7 +4547,7 @@ fun TransferHistoryScreen(
                                             if (canPlayDest) {
                                                 Spacer(Modifier.weight(1f))
                                                 NativeAdaptivePill(
-                                                    title = if (isDownloadingThis) "拉取中…" else "本地播放",
+                                                    title = strings.text(if (isDownloadingThis) "拉取中…" else "本地播放"),
                                                     selected = true,
                                                     icon = Icons.Rounded.PlayArrow,
                                                     tint = colors.accent,
@@ -4586,7 +4605,7 @@ fun TransferHistoryScreen(
                                     } else if (!isLoading) {
                                         TextButton(onClick = {
                                             scope.launch { loadHistory(reset = firstPageError) }
-                                        }) { Text(if (firstPageError || laterPageError) "读取失败，重试" else "加载更多") }
+                                        }) { Text(strings.text(if (firstPageError || laterPageError) "读取失败，重试" else "加载更多")) }
                                     }
                                 }
                             }
@@ -4607,11 +4626,23 @@ fun TransferHistoryScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = if (isLoadingQueue && queueItems.isEmpty()) "整理队列" else "整理队列 (${queueItems.size})",
+                    text = if ((isLoadingQueue || queueReadFailed) && queueItems.isEmpty()) {
+                        strings.text("整理队列")
+                    } else {
+                        strings.text("整理队列 (%d)", queueItems.size)
+                    },
                     color = colors.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
+                if (queueReadFailed) {
+                    CinematicPanel(padding = 16.dp, showsShadow = false) {
+                        Column {
+                            Text(strings.text("暂时无法读取整理队列"), color = colors.textSecondary, fontSize = 14.sp)
+                            TextButton(onClick = { queueAttempt++ }) { Text(strings.text("重试")) }
+                        }
+                    }
+                }
                 if (isLoadingQueue && queueItems.isEmpty()) {
                     NativeCardListSkeleton(
                         style = SkeletonCardStyle.IconRow,
@@ -4619,17 +4650,20 @@ fun TransferHistoryScreen(
                         contentPadding = PaddingValues(0.dp),
                         scrollable = false,
                     )
-                } else if (queueItems.isEmpty()) {
+                } else if (queueItems.isEmpty() && !queueReadFailed) {
                     CinematicPanel(padding = 16.dp, showsShadow = false) {
-                        Text("当前整理队列空闲，新下载完成将自动入队识别刮削。", color = colors.textSecondary, fontSize = 14.sp)
+                        Text(strings.text("当前整理队列空闲，新下载完成将自动入队识别刮削。"), color = colors.textSecondary, fontSize = 14.sp)
                     }
                 } else {
                     queueItems.forEach { q ->
                         CinematicPanel(padding = 14.dp, showsShadow = false) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(q.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    NativeAdaptiveBadge(q.state, tint = colors.accent)
+                                    Text(q.title.ifBlank { strings.text("未知文件") }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    NativeAdaptiveBadge(
+                                        queueStateKey(q.state)?.let { strings.text(it) } ?: q.state,
+                                        tint = colors.accent,
+                                    )
                                 }
                                 Text(q.src, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -4677,8 +4711,8 @@ fun TransferHistoryScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("删除整理记录：${rec.title}", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("操作将同步至 MoviePilot 服务端，请谨慎选择是否连带清理磁盘/网盘文件。", color = colors.textMuted, fontSize = 12.sp)
+                Text(strings.text("删除整理记录：%@", rec.title), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(strings.text("操作将同步至 MoviePilot 服务端，请谨慎选择是否连带清理磁盘/网盘文件。"), color = colors.textMuted, fontSize = 12.sp)
                 deleteModes.forEach { (optionLabel, deleteSrc, deleteDest) ->
                     CinematicPanel(
                         padding = 14.dp,
@@ -4708,7 +4742,7 @@ fun TransferHistoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = optionLabel,
+                                text = strings.text(optionLabel),
                                 color = if (deleteSrc && deleteDest) colors.danger else if (deleteSrc || deleteDest) colors.warning else colors.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
@@ -4729,6 +4763,9 @@ fun TransferHistoryScreen(
 @Composable
 private fun StorageTag(rawStorage: String, storages: List<StorageConfigDto>) {
     val colors = LocalMoviePilotColors.current
+    val storage = StorageIdentity.find(storages, rawStorage)
+    val fallbackKey = storageFallbackKey(rawStorage)
+    val label = storage?.name ?: if (fallbackKey != null) moviePilotText(fallbackKey) else rawStorage
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
@@ -4739,30 +4776,47 @@ private fun StorageTag(rawStorage: String, storages: List<StorageConfigDto>) {
     ) {
         NativeEntityLogo(
             kind = "storage",
-            value = StorageIdentity.find(storages, rawStorage)?.type ?: rawStorage,
+            value = storage?.type ?: rawStorage,
             size = 13.dp,
             cornerRadius = 3.dp,
         )
-        Text(storageLabel(rawStorage, storages), color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Text(label, color = colors.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 
 /** 优先实例名称；旧类型与未知引用保留兼容显示。 */
-private fun storageLabel(raw: String, storages: List<StorageConfigDto> = emptyList()): String = StorageIdentity.find(storages, raw)?.name ?: when (raw.lowercase()) {
+private fun storageLabel(raw: String, storages: List<StorageConfigDto> = emptyList()): String =
+    StorageIdentity.find(storages, raw)?.name ?: storageFallbackKey(raw) ?: raw
+
+/** 只翻译内置存储类型，未知引用仍使用原值。 */
+private fun storageFallbackKey(raw: String): String? = when (raw.lowercase()) {
     "smb" -> "SMB网络共享"
-    "local" -> "本地存储"
+    "local", "" -> "本地存储"
     "u115" -> "115网盘"
     "alipan" -> "阿里云盘"
     "rclone" -> "Rclone"
-    else -> raw.ifBlank { "本地存储" }
+    else -> if (raw.isBlank()) "本地存储" else null
 }
 
-private fun formatTransferMode(raw: String): String = when (raw.lowercase()) {
+/** 将已知整理方式映射到界面词条，保留其他服务端值。 */
+private fun transferModeKey(raw: String): String? = when (raw.lowercase()) {
     "copy" -> "复制"
     "move" -> "移动"
     "link" -> "硬链接"
     "softlink" -> "软链接"
-    else -> raw.ifBlank { "复制" }
+    "rclone_copy" -> "Rclone 复制"
+    "rclone_move" -> "Rclone 移动"
+    else -> if (raw.isBlank()) "复制" else null
+}
+
+/** 队列标签识别服务端状态码及旧客户端等待文案。 */
+private fun queueStateKey(raw: String): String? = when (raw.lowercase()) {
+    "running" -> "整理中"
+    "completed" -> "已完成"
+    "failed" -> "失败"
+    "cancelled" -> "已取消"
+    "pending", "waiting", "等待整理" -> "等待中"
+    else -> null
 }
 
 private fun formatFileSize(bytes: Long): String {

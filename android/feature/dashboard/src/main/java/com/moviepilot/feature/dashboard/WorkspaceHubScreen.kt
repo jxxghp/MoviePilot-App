@@ -504,6 +504,7 @@ private fun CompactHorizontalBentoCard(
     }
 }
 
+/** 工作台的整理历史快捷入口，沿用当前实例语言。 */
 @Composable
 private fun HistoryStripBentoCard(
     onClick: () -> Unit,
@@ -527,12 +528,12 @@ private fun HistoryStripBentoCard(
         ) {
             Icon(
                 imageVector = Icons.Rounded.History,
-                contentDescription = "整理历史",
+                contentDescription = moviePilotText("整理历史"),
                 tint = colors.info,
                 modifier = Modifier.size(22.dp),
             )
             Text(
-                text = "整理历史",
+                text = moviePilotText("整理历史"),
                 color = colors.textPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -540,7 +541,7 @@ private fun HistoryStripBentoCard(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "入库与重整理",
+                text = moviePilotText("入库与重整理"),
                 color = colors.textSecondary,
                 fontSize = 12.sp,
                 maxLines = 1,

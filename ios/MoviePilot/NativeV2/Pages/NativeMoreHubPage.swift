@@ -1,3 +1,4 @@
+import Foundation
 import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
@@ -455,7 +456,10 @@ struct NativeMoreHubPage: View {
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(t("整理历史"))，\(t("入库与重整理"))")
+    .accessibilityLabel(
+      String(
+        format: t("%@，%@"), locale: Locale(identifier: currentLanguage.rawValue),
+        t("整理历史"), t("入库与重整理")))
     .accessibilityIdentifier("native-workspace-history")
   }
 

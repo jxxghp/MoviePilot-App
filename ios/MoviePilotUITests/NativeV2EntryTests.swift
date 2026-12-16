@@ -3063,6 +3063,44 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 通过设置切换实例语言，核对列表、搜索、筛选、队列和原标题。
+  func testNativeTransferHistoryUsesInstanceLanguage() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "history-pages")
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let languageMenu = app.buttons["native-v2-language"]
+    reveal(languageMenu, app: app)
+    tap(languageMenu, app: app)
+    tap(app.buttons["English"], app: app)
+
+    let more = tabButton("More", app: app)
+    XCTAssertTrue(more.waitForExistence(timeout: 10))
+    tap(more, app: app)
+    if !app.scrollViews["native-more-scroll"].waitForExistence(timeout: 2.5) {
+      tap(more, app: app)
+    }
+    let entry = app.buttons["native-workspace-history"]
+    reveal(entry, app: app)
+    XCTAssertTrue(entry.label.contains("Transfer History"))
+    tap(entry, app: app)
+    XCTAssertTrue(app.navigationBars["Transfer History (121)"].waitForExistence(timeout: 10))
+    let search = app.textFields["native-history-search-field"]
+    XCTAssertEqual(search.placeholderValue, "Search titles or paths")
+    XCTAssertTrue(app.staticTexts["分页整理记录 001"].waitForExistence(timeout: 8))
+
+    let failed = app.buttons["native-history-filter-失败"]
+    XCTAssertEqual(failed.label, "Failed")
+    tap(failed, app: app)
+    XCTAssertTrue(app.staticTexts["分页整理记录 091"].waitForExistence(timeout: 8))
+    let queue = app.buttons["native-history-queue"]
+    XCTAssertEqual(queue.label, "Organization queue")
+    tap(queue, app: app)
+    XCTAssertTrue(app.navigationBars["Organization queue"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["ep01.mkv"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["Waiting"].exists)
+  }
+
   /// 超过三页的合成历史中，服务端可直接找到旧失败记录和独有路径。
   func testNativeTransferHistoryServerPaging() async throws {
     continueAfterFailure = false

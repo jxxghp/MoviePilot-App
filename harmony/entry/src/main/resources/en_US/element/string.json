@@ -105,6 +105,10 @@
       "value": "Talk"
     },
     {
+      "name": "mp_063685a5",
+      "value": "Deleted the organization record and source file."
+    },
+    {
       "name": "mp_06507d6e",
       "value": "No installed plugins"
     },
@@ -153,6 +157,10 @@
       "value": "Sort order"
     },
     {
+      "name": "mp_0916caca",
+      "value": "Removed “%s” from the organization queue."
+    },
+    {
       "name": "mp_0933cd7f",
       "value": "Open notification page"
     },
@@ -191,6 +199,14 @@
     {
       "name": "mp_0a302015",
       "value": "Selected"
+    },
+    {
+      "name": "mp_0a59686e",
+      "value": "Media awaiting organization"
+    },
+    {
+      "name": "mp_0a7c0047",
+      "value": "Copy destination path"
     },
     {
       "name": "mp_0abe26f8",
@@ -237,8 +253,16 @@
       "value": "Unable to resume audio. Resume playback manually."
     },
     {
+      "name": "mp_0eb7a887",
+      "value": "Keep the source and library files"
+    },
+    {
       "name": "mp_0ec8cb19",
       "value": "Media category (optional)"
+    },
+    {
+      "name": "mp_0ed63abf",
+      "value": "Fetching…"
     },
     {
       "name": "mp_0f2745a5",
@@ -291,6 +315,10 @@
     {
       "name": "mp_1135a57a",
       "value": "Now showing on Douban"
+    },
+    {
+      "name": "mp_115_bd886121",
+      "value": "115 Cloud Drive"
     },
     {
       "name": "mp_11a5bd46",
@@ -545,6 +573,10 @@
       "value": "You can turn hidden modules back on at any time."
     },
     {
+      "name": "mp_1ea226c7",
+      "value": "Completed “%s”"
+    },
+    {
       "name": "mp_1ead6e5d",
       "value": "Change server address"
     },
@@ -621,12 +653,20 @@
       "value": "Plugin panel"
     },
     {
+      "name": "mp_234f8ce8",
+      "value": "Delete record and source file"
+    },
+    {
       "name": "mp_23aa052b",
       "value": "Select a share"
     },
     {
       "name": "mp_23ade9d8",
       "value": "Task and files deleted"
+    },
+    {
+      "name": "mp_23c79ea8",
+      "value": "Show full paths"
     },
     {
       "name": "mp_23e6e6d1",
@@ -697,6 +737,10 @@
       "value": "Retry loading settings"
     },
     {
+      "name": "mp_26ffe55b",
+      "value": "Delete the organized file and keep the source file"
+    },
+    {
       "name": "mp_2705087a",
       "value": "No synopsis found."
     },
@@ -735,6 +779,10 @@
     {
       "name": "mp_28846eb2",
       "value": "Shared storage is unavailable. Check the installation or renew its signature, then retry."
+    },
+    {
+      "name": "mp_289377c8",
+      "value": "Delete record…"
     },
     {
       "name": "mp_28b8d417",
@@ -873,6 +921,10 @@
       "value": "Could not load passkeys. Try again later."
     },
     {
+      "name": "mp_2f6ea495",
+      "value": "Remove from queue"
+    },
+    {
       "name": "mp_2f752c00",
       "value": "Remove"
     },
@@ -885,12 +937,20 @@
       "value": "Confirm"
     },
     {
+      "name": "mp_3052e114",
+      "value": "Deleted the organization record only."
+    },
+    {
       "name": "mp_307161a0",
       "value": "Show actions menu"
     },
     {
       "name": "mp_3079f231",
       "value": "%s: %s"
+    },
+    {
+      "name": "mp_3088756e",
+      "value": "Play locally"
     },
     {
       "name": "mp_30_app_ios_21c19d2f",
@@ -903,6 +963,10 @@
     {
       "name": "mp_31666400",
       "value": "Do not include a username or password in the address. Sign in securely after connecting."
+    },
+    {
+      "name": "mp_3172b317",
+      "value": "Task"
     },
     {
       "name": "mp_31961ac9",
@@ -1105,6 +1169,10 @@
       "value": "Couldn’t stream “%s”. Update the server or check the storage configuration."
     },
     {
+      "name": "mp_3ac4649d",
+      "value": "Delete “%s”? Choose which files to remove:"
+    },
+    {
       "name": "mp_3bf3689a",
       "value": "Sort by"
     },
@@ -1123,6 +1191,10 @@
     {
       "name": "mp_3c810b77",
       "value": "TV Movie"
+    },
+    {
+      "name": "mp_3d014f36",
+      "value": "The queue is empty. Completed downloads are added automatically."
     },
     {
       "name": "mp_3d20ab8c",
@@ -1147,6 +1219,10 @@
     {
       "name": "mp_3e14ba36",
       "value": "Open AppGallery"
+    },
+    {
+      "name": "mp_3e3c8068",
+      "value": "Failed"
     },
     {
       "name": "mp_3e44b2a9",
@@ -1249,6 +1325,10 @@
       "value": "Enable to select this server in system widgets."
     },
     {
+      "name": "mp_44ceb013",
+      "value": "Newest first"
+    },
+    {
       "name": "mp_44da0872",
       "value": "Native passkeys are not yet enabled on this server for this platform."
     },
@@ -1309,6 +1389,10 @@
       "value": "Avatar loaded"
     },
     {
+      "name": "mp_4771a689",
+      "value": "Delete record, source and library files"
+    },
+    {
       "name": "mp_483f2e6e",
       "value": "Presets"
     },
@@ -1325,6 +1409,14 @@
       "value": "Search & Metadata Sources"
     },
     {
+      "name": "mp_49671421",
+      "value": "Delete source and library files"
+    },
+    {
+      "name": "mp_4969d677",
+      "value": "New organization tasks appear here automatically."
+    },
+    {
       "name": "mp_49c9780b",
       "value": "Couldn’t verify task settings. Refresh and try again."
     },
@@ -1339,6 +1431,10 @@
     {
       "name": "mp_4ae7f129",
       "value": "Your session has expired. Please sign in again."
+    },
+    {
+      "name": "mp_4afad877",
+      "value": "Automatic"
     },
     {
       "name": "mp_4b3acb8e",
@@ -1425,12 +1521,28 @@
       "value": "Pull to refresh or switch to another storage location."
     },
     {
+      "name": "mp_4e2f1163",
+      "value": "Oldest first"
+    },
+    {
       "name": "mp_4e9e7c57",
       "value": "Location and category"
     },
     {
       "name": "mp_4ecb9664",
       "value": "My libraries"
+    },
+    {
+      "name": "mp_4edd1d00",
+      "value": "Copy"
+    },
+    {
+      "name": "mp_4eec681d",
+      "value": "Organizing"
+    },
+    {
+      "name": "mp_4f351974",
+      "value": "%s, %s"
     },
     {
       "name": "mp_4f4e3344",
@@ -1455,6 +1567,10 @@
     {
       "name": "mp_4k_strm_7f4048a7",
       "value": "Large (4K / STRM)"
+    },
+    {
+      "name": "mp_50070717",
+      "value": "Delete record and source file"
     },
     {
       "name": "mp_5020d33a",
@@ -1493,6 +1609,10 @@
       "value": "Upload speed"
     },
     {
+      "name": "mp_51991a5d",
+      "value": "Succeeded"
+    },
+    {
       "name": "mp_51d3cb57",
       "value": "Could not complete the action. Try again."
     },
@@ -1513,12 +1633,24 @@
       "value": "Smart recognition failed"
     },
     {
+      "name": "mp_52c9bac7",
+      "value": "Delete record, source and library files"
+    },
+    {
       "name": "mp_52f05c66",
       "value": "Comedy"
     },
     {
       "name": "mp_5319af76",
       "value": "Subscriptions"
+    },
+    {
+      "name": "mp_53332780",
+      "value": "Could not delete the organization record. Try again later."
+    },
+    {
+      "name": "mp_5387b55b",
+      "value": "Reorganize"
     },
     {
       "name": "mp_53d248e4",
@@ -1573,6 +1705,10 @@
       "value": "Playback Engine"
     },
     {
+      "name": "mp_591f3aa5",
+      "value": "Move"
+    },
+    {
       "name": "mp_5965384f",
       "value": "Subtitle Fonts"
     },
@@ -1619,6 +1755,10 @@
     {
       "name": "mp_5b95dc36",
       "value": "Domain (optional)"
+    },
+    {
+      "name": "mp_5c111696",
+      "value": "Delete record only"
     },
     {
       "name": "mp_5c23b974",
@@ -1693,6 +1833,10 @@
       "value": "Username (blank for anonymous)"
     },
     {
+      "name": "mp_60fc6511",
+      "value": "Delete organization record"
+    },
+    {
       "name": "mp_6113c5ff",
       "value": "Resubscribe"
     },
@@ -1721,8 +1865,16 @@
       "value": "Loading failed, retry"
     },
     {
+      "name": "mp_6360cdd9",
+      "value": "Organization status"
+    },
+    {
       "name": "mp_637471eb",
       "value": "Administrator created. Please sign in."
+    },
+    {
+      "name": "mp_63ccbf20",
+      "value": "Delete organization record: %s"
     },
     {
       "name": "mp_63f6267b",
@@ -1921,6 +2073,10 @@
       "value": "Plugin Center"
     },
     {
+      "name": "mp_6da021f2",
+      "value": "Hard link"
+    },
+    {
       "name": "mp_6e278b2e",
       "value": "Any rating"
     },
@@ -2081,6 +2237,10 @@
       "value": "Playback failed: %s"
     },
     {
+      "name": "mp_793d2641",
+      "value": "Could not remove the task from the queue. Try again later."
+    },
+    {
       "name": "mp_7957835e",
       "value": "Connect to a saved server"
     },
@@ -2137,8 +2297,16 @@
       "value": "AI Assistant"
     },
     {
+      "name": "mp_7c32b88f",
+      "value": "No matching organization records"
+    },
+    {
       "name": "mp_7c6286bb",
       "value": "Enter a new name"
+    },
+    {
+      "name": "mp_7cc6bcdf",
+      "value": "Deleted the organization record and library file."
     },
     {
       "name": "mp_7cc8d6a5",
@@ -2329,8 +2497,16 @@
       "value": "Network Test"
     },
     {
+      "name": "mp_898df181",
+      "value": "Automatic and manual organization records appear here."
+    },
+    {
       "name": "mp_89a13d65",
       "value": "Added “%s” to your subscriptions."
+    },
+    {
+      "name": "mp_89c02519",
+      "value": "Source path copied."
     },
     {
       "name": "mp_89e77dae",
@@ -2497,6 +2673,10 @@
       "value": "Renamed to “%s”."
     },
     {
+      "name": "mp_982942dd",
+      "value": "Could not load organization history"
+    },
+    {
       "name": "mp_98939191",
       "value": "Structured log stream"
     },
@@ -2523,6 +2703,10 @@
     {
       "name": "mp_9a236964",
       "value": "Shares"
+    },
+    {
+      "name": "mp_9aba7b5e",
+      "value": "Unknown file"
     },
     {
       "name": "mp_9b0519a1",
@@ -2591,6 +2775,10 @@
     {
       "name": "mp_9e04f2f9",
       "value": "Text subtitles use the fonts in order, with system fonts as a fallback."
+    },
+    {
+      "name": "mp_9e636642",
+      "value": "Just now"
     },
     {
       "name": "mp_9e857c75",
@@ -2685,6 +2873,10 @@
       "value": "Authenticator code"
     },
     {
+      "name": "mp_a4261d49",
+      "value": "Buffering…"
+    },
+    {
       "name": "mp_a42639de",
       "value": "Watched"
     },
@@ -2731,6 +2923,10 @@
     {
       "name": "mp_a5f8c930",
       "value": "%s remaining"
+    },
+    {
+      "name": "mp_a5ffdc95",
+      "value": "Canceled"
     },
     {
       "name": "mp_a61b00ed",
@@ -2843,6 +3039,10 @@
     {
       "name": "mp_abc99b34",
       "value": "Display Area"
+    },
+    {
+      "name": "mp_ac0b720f",
+      "value": "Delete record and library file"
     },
     {
       "name": "mp_ac62bd0c",
@@ -3029,6 +3229,10 @@
       "value": "AVPlayer Native"
     },
     {
+      "name": "mp_b03887f2",
+      "value": "Organization queue"
+    },
+    {
       "name": "mp_b068f026",
       "value": "Suggest a name"
     },
@@ -3039,6 +3243,10 @@
     {
       "name": "mp_b10aa223",
       "value": "Apply source classification?"
+    },
+    {
+      "name": "mp_b13b09ae",
+      "value": "The organization queue is empty"
     },
     {
       "name": "mp_b14f0fab",
@@ -3185,6 +3393,10 @@
       "value": "New name"
     },
     {
+      "name": "mp_b887c18d",
+      "value": "Destination path copied."
+    },
+    {
       "name": "mp_b8d0b7f3",
       "value": "Members"
     },
@@ -3281,12 +3493,20 @@
       "value": "Could not load more titles"
     },
     {
+      "name": "mp_bca94a63",
+      "value": "Search titles or paths"
+    },
+    {
       "name": "mp_bcc3a869",
       "value": "Video torrents"
     },
     {
       "name": "mp_bd03b5c1",
       "value": "Enabled. Only content allowed for the current account is displayed."
+    },
+    {
+      "name": "mp_bd3488d0",
+      "value": "Waiting"
     },
     {
       "name": "mp_bd63f469",
@@ -3337,8 +3557,16 @@
       "value": "Delete Subscription History"
     },
     {
+      "name": "mp_bf03cc95",
+      "value": "Also delete the original file in the downloads folder"
+    },
+    {
       "name": "mp_bfc04721",
       "value": "Your password is only used once to obtain a token and is never stored."
+    },
+    {
+      "name": "mp_bfc2d3fd",
+      "value": "Also delete the organized file in the library"
     },
     {
       "name": "mp_c023e8d2",
@@ -3359,6 +3587,10 @@
     {
       "name": "mp_c194fdd6",
       "value": "Exit selection"
+    },
+    {
+      "name": "mp_c1c0ec5c",
+      "value": "Delete record and library file"
     },
     {
       "name": "mp_c1ebb0d1",
@@ -3549,6 +3781,10 @@
       "value": "Drama"
     },
     {
+      "name": "mp_cbf5989a",
+      "value": "Hide full paths"
+    },
+    {
       "name": "mp_cc108b95",
       "value": "No local media was selected, or the app cannot read it"
     },
@@ -3669,6 +3905,10 @@
       "value": "Send test notification"
     },
     {
+      "name": "mp_d18c9155",
+      "value": "Choose what to delete for “%s”:"
+    },
+    {
       "name": "mp_d19e8611",
       "value": "Audio tracks"
     },
@@ -3765,8 +4005,16 @@
       "value": "A new folder will be created in %s."
     },
     {
+      "name": "mp_d67ab5bc",
+      "value": "Delete the original download and keep the library file"
+    },
+    {
       "name": "mp_d7094a5a",
       "value": "Delete selected items"
+    },
+    {
+      "name": "mp_d7485244",
+      "value": "Aliyun Drive"
     },
     {
       "name": "mp_d786841b",
@@ -3791,6 +4039,10 @@
     {
       "name": "mp_d85fae56",
       "value": "Danmaku"
+    },
+    {
+      "name": "mp_d8be3d37",
+      "value": "Deleted the organization record, source and library files."
     },
     {
       "name": "mp_d8c140ed",
@@ -3885,6 +4137,10 @@
       "value": "Transfer (%d)"
     },
     {
+      "name": "mp_d_a3464802",
+      "value": "Organization task #%d"
+    },
+    {
       "name": "mp_d_a7e6e077",
       "value": "Delete (%d)"
     },
@@ -3939,6 +4195,10 @@
     {
       "name": "mp_d_ee8eb624",
       "value": "Manual batch transfer (%d)"
+    },
+    {
+      "name": "mp_d_f7e5946d",
+      "value": "Organization queue (%d)"
     },
     {
       "name": "mp_d_f82a1101",
@@ -4001,6 +4261,10 @@
       "value": "Suggested name applied: %s"
     },
     {
+      "name": "mp_ddc722f7",
+      "value": "Could not delete the organization record"
+    },
+    {
       "name": "mp_dde633c1",
       "value": "Refresh downloads"
     },
@@ -4027,6 +4291,10 @@
     {
       "name": "mp_dns_daec2d0d",
       "value": "Unable to resolve the server address. Check the hostname and DNS settings."
+    },
+    {
+      "name": "mp_e0498999",
+      "value": "Copy source path"
     },
     {
       "name": "mp_e0508b9a",
@@ -4117,8 +4385,16 @@
       "value": "Add & Manage"
     },
     {
+      "name": "mp_e4ceaa34",
+      "value": "Symbolic link"
+    },
+    {
       "name": "mp_e4e46c72",
       "value": "Type"
+    },
+    {
+      "name": "mp_e5351983",
+      "value": "Permanently remove the record, source and library files"
     },
     {
       "name": "mp_e56477bb",
@@ -4135,6 +4411,10 @@
     {
       "name": "mp_e63a92c5",
       "value": "Poster"
+    },
+    {
+      "name": "mp_e6c08b10",
+      "value": "Permanently remove the record and both files. This cannot be undone."
     },
     {
       "name": "mp_e700d5fe",
@@ -4161,6 +4441,10 @@
       "value": "Unverified"
     },
     {
+      "name": "mp_e8666c37",
+      "value": "Local"
+    },
+    {
       "name": "mp_e8e8a869",
       "value": "Horror"
     },
@@ -4183,6 +4467,14 @@
     {
       "name": "mp_e9663b94",
       "value": "Roles"
+    },
+    {
+      "name": "mp_e99b48a2",
+      "value": "Completed"
+    },
+    {
+      "name": "mp_e9a69046",
+      "value": "Could not load the organization queue"
     },
     {
       "name": "mp_e9aa7aca",
@@ -4279,6 +4571,10 @@
     {
       "name": "mp_ede7ece4",
       "value": "Local runtime failed to load plugin"
+    },
+    {
+      "name": "mp_ee0e451c",
+      "value": "Delete record and source file"
     },
     {
       "name": "mp_ee18f610",
@@ -4381,8 +4677,16 @@
       "value": "Checking…"
     },
     {
+      "name": "mp_f3931487",
+      "value": "Keep the source and library files on disk"
+    },
+    {
       "name": "mp_f3940ada",
       "value": "Switch server"
+    },
+    {
+      "name": "mp_f3a651e8",
+      "value": "Delete record and library file"
     },
     {
       "name": "mp_f3ba9caa",
@@ -4541,6 +4845,10 @@
       "value": "Couldn’t read the selected media file. Check its permissions or format."
     },
     {
+      "name": "mp_fbc6c8ab",
+      "value": "Could not fetch “%s” from destination storage. Check that the file exists."
+    },
+    {
       "name": "mp_fbc9e2d0",
       "value": "Unknown task"
     },
@@ -4595,6 +4903,10 @@
     {
       "name": "mp_fd60ff58",
       "value": "Notification Channels"
+    },
+    {
+      "name": "mp_fd70e757",
+      "value": "Delete record only"
     },
     {
       "name": "mp_fd900500",
@@ -4659,6 +4971,10 @@
     {
       "name": "mp_ffbc3e9f",
       "value": "Create Administrator"
+    },
+    {
+      "name": "mp_ffbfd7bc",
+      "value": "Import and reorganize"
     },
     {
       "name": "mp_ffd10865",
@@ -4865,6 +5181,10 @@
       "value": "This page is not supported yet. Update MoviePilot and retry."
     },
     {
+      "name": "mp_moviepilot_f316a1fc",
+      "value": "This action runs on the MoviePilot server. Choose whether to also delete local or cloud files."
+    },
+    {
       "name": "mp_moviepilot_f5a7ce49",
       "value": "Touch and hold the Home Screen, choose Edit → Add Widget and search for MoviePilot. You can also add widgets from Lock Screen customization or Today View. Edit a widget to select its server and content."
     },
@@ -4961,6 +5281,14 @@
       "value": "qBittorrent only"
     },
     {
+      "name": "mp_rclone_9d688bf0",
+      "value": "Rclone copy"
+    },
+    {
+      "name": "mp_rclone_e9cad8f1",
+      "value": "Rclone move"
+    },
+    {
       "name": "mp_safari_app_24c9c662",
       "value": "Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App."
     },
@@ -4983,6 +5311,10 @@
     {
       "name": "mp_smb_e7c19a38",
       "value": "No device SMB shares added"
+    },
+    {
+      "name": "mp_smb_f8bd68cb",
+      "value": "SMB share"
     },
     {
       "name": "mp_smb_fec3fa9b",

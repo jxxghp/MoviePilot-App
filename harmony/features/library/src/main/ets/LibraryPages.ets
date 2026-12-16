@@ -84,6 +84,7 @@ const MEDIA_SOURCES: string[][] = [
   ['musicbrainz', 'MusicBrainz']
 ];
 
+/** 历史删除的稳定选项，标签和说明在渲染时翻译。 */
 interface DeleteModeOption {
   label: string;
   desc: string;
@@ -2006,16 +2007,17 @@ export struct HarmonyLibraryPage {
     return '自动';
   }
 
+  /** 使用现有半模态显示四种可选删除范围。 */
   @Builder
   deleteHistorySheetBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: '删除整理历史',
-        cancelText: '取消',
+        title: this.t('删除整理记录'),
+        cancelText: this.t('取消'),
         onCancel: () => { this.showDeleteHistorySheet = false; }
       })
       if (this.deletingHistoryItem) {
-        Text(`「${this.deletingHistoryItem.title}」· 请选择删除范围：`)
+        Text(this.t('「%@」· 请选择删除范围：', this.deletingHistoryItem.title))
           .fontSize(13)
           .fontColor(mpSecondaryText(this.isDark))
           .maxLines(2)
@@ -2032,12 +2034,12 @@ export struct HarmonyLibraryPage {
                     .fontSize(18)
                     .fontColor([opt.danger ? '#E84855' : this.accentHex])
                   Column({ space: 3 }) {
-                    Text(opt.label)
+                    Text(this.t(opt.label))
                       .fontSize(14.5)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(opt.danger ? '#E84855' : mpPrimaryText(this.isDark))
                       .width('100%')
-                    Text(opt.desc)
+                    Text(this.t(opt.desc))
                       .fontSize(11.5)
                       .fontColor(mpSecondaryText(this.isDark))
                       .width('100%')
@@ -2057,7 +2059,7 @@ export struct HarmonyLibraryPage {
               const ok = await MoviePilotRepository.shared().deleteTransferHistory(target, opt.deleteSrc, opt.deleteDest);
               this.deletingHistoryBusy = false;
               this.showDeleteHistorySheet = false;
-              this.notice = ok ? `已执行「${opt.label}」` : '删除整理记录失败';
+              this.notice = ok ? this.t('已执行「%@」', this.t(opt.label)) : this.t('删除整理记录失败');
               if (ok) {
                 await this.loadData();
               }
@@ -2075,6 +2077,13 @@ export struct HarmonyLibraryPage {
     .padding(20)
     .width('100%')
     .height('100%')
+  }
+
+  /** 历史行只翻译已知整理方式，其他值照服务端原样显示。 */
+  private historyTransferModeLabel(code: string): string {
+    const value = code.toLowerCase();
+    const known = TRANSFER_MODES.find((mode: string[]) => mode[0] === value);
+    return known ? this.t(known[1]) : code;
   }
 
   private transferModeDisplayLabel(code: string): string {
@@ -2842,14 +2851,14 @@ export struct HarmonyLibraryPage {
         Row() {
           HarmonyFormSearchBar({
             value: this.historyQuery,
-            placeholder: '搜索片名或路径…',
+            placeholder: this.t('搜索片名或路径'),
             onChange: (v: string) => { this.historyQuery = v; this.changeHistoryQuery(true); }
           })
         }.padding({ left: 16, right: 16 })
 
         Column() {
           HarmonySegmentedSwitch({
-            options: ['全部', '成功', '失败'],
+            options: [this.t('全部'), this.t('成功'), this.t('失败')],
             selectedIndex: this.historyFilterIdx,
             onSelect: (idx: number) => {
               if (this.historyFilterIdx === idx) { return; }
@@ -2894,9 +2903,9 @@ export struct HarmonyLibraryPage {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
           if (this.historyReadError) {
-            NativeAdaptivePill({ title: '读取失败，重试', onTap: () => this.loadHistoryPage(true) })
+            NativeAdaptivePill({ title: this.t('读取失败，重试'), onTap: () => this.loadHistoryPage(true) })
           } else {
-            Text('暂无匹配的整理历史记录').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+            Text(this.t('暂无匹配的整理记录')).fontSize(14).fontColor(mpSecondaryText(this.isDark))
           }
         }
         .width('100%')
@@ -3044,23 +3053,23 @@ export struct HarmonyLibraryPage {
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                           .onClick(() => this.openManualTransfer(null, h.id, h.srcStorage, h.title, h.src))
                         NativeAdaptiveBadge({
-                          text: h.status ? '成功' : '失败',
+                          text: this.t(h.status ? '成功' : '失败'),
                           tintHex: h.status ? '#34C759' : '#E84855'
                         })
                       }.width('100%')
 
-                      Text(`${h.mode} · ${h.date}`).fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                      Text(`${this.historyTransferModeLabel(h.mode)} · ${h.date}`).fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
 
                       Row({ space: 5 }) {
                         HarmonyEntityLogo({ kind: 'storage', value: this.storageProvider(h.srcStorage), logoSize: 13, cornerRadius: 3 })
-                        Text(`${this.storageTitle(h.srcStorage)}：${h.src}`)
+                        Text(this.t('%@：%@', this.storageTitle(h.srcStorage), h.src))
                           .fontSize(11).fontColor(mpSecondaryText(this.isDark))
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                       }.width('100%')
 
                       Row({ space: 5 }) {
                         HarmonyEntityLogo({ kind: 'storage', value: this.storageProvider(h.destStorage), logoSize: 13, cornerRadius: 3 })
-                        Text(`${this.storageTitle(h.destStorage)}：${h.dest}`)
+                        Text(this.t('%@：%@', this.storageTitle(h.destStorage), h.dest))
                           .fontSize(11).fontColor(this.accentHex)
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                       }.width('100%')
@@ -3069,7 +3078,7 @@ export struct HarmonyLibraryPage {
                         if (h.status && h.dest.length > 0 && RustCoreBridge.detectPlayableMediaKind(h.dest).length > 0) {
                           Row({ space: 4 }) {
                             SymbolGlyph($r('sys.symbol.play_fill')).fontSize(12).fontColor([Color.White])
-                            Text(this.playingStoragePath === h.dest ? '缓冲中…' : '播放')
+                            Text(this.t(this.playingStoragePath === h.dest ? '缓冲中…' : '播放'))
                               .fontSize(12)
                               .fontWeight(FontWeight.Bold)
                               .fontColor(Color.White)
@@ -3091,7 +3100,7 @@ export struct HarmonyLibraryPage {
 
                         Row({ space: 4 }) {
                           SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(12).fontColor([this.accentHex])
-                          Text('重新整理').fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.accentHex)
+                          Text(this.t('重新整理')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.accentHex)
                         }
                         .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                         .borderRadius(12)
@@ -3106,7 +3115,7 @@ export struct HarmonyLibraryPage {
                         .width(32)
                         .height(32)
                         .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-                        .accessibilityText('删除整理记录')
+                        .accessibilityText(this.t('删除整理记录'))
                         .onClick(() => {
                           this.deletingHistoryItem = h;
                           this.showDeleteHistorySheet = true;
@@ -3123,7 +3132,7 @@ export struct HarmonyLibraryPage {
                   if (this.historyLoadingMore) { LoadingProgress().width(26).height(26) }
                   else if (!this.loading) {
                     NativeAdaptivePill({
-                      title: this.historyReadError || this.historyNextError ? '读取失败，重试' : '加载更多',
+                      title: this.t(this.historyReadError || this.historyNextError ? '读取失败，重试' : '加载更多'),
                       onTap: () => this.loadHistoryPage(this.historyReadError)
                     })
                   }
