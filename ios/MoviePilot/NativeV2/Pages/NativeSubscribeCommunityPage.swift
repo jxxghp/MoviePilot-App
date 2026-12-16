@@ -27,6 +27,7 @@ struct NativeSubscribeCommunityPage: View {
   @State private var loadedPopularQuery: NativePopularSubscribeQuery?
   @State private var nextPopularPage = 2
   @State private var popularHasMore = false
+  @State private var repeatedPopularIDs: Set<Set<String>> = []
   @State private var isLoadingMorePopular = false
   @State private var loadMorePopularFailed = false
   @State private var shareItems: [NativeSubscribeShareItem] = []
@@ -39,8 +40,11 @@ struct NativeSubscribeCommunityPage: View {
   @State private var shareOwner: UUID?
   @State private var nextSharePage = 2
   @State private var sharesHaveMore = false
+  @State private var repeatedShareIDs: Set<Set<Int>> = []
   @State private var isLoadingMoreShares = false
   @State private var loadMoreSharesFailed = false
+  @State private var activeLoadKey: String?
+  @State private var nextPageTask: Task<Void, Never>?
   @State private var loadGeneration = 0
   @State private var pendingFork: NativeSubscribeShareItem?
   @State private var forkingID: Int?
@@ -48,6 +52,8 @@ struct NativeSubscribeCommunityPage: View {
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var containerWidth: CGFloat = 0
+  @State private var viewportHeight: CGFloat = 0
+  private static let scrollCoordinateSpace = "subscribe-community"
   @Namespace private var detailZoomNamespace
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -84,7 +90,7 @@ struct NativeSubscribeCommunityPage: View {
         .nativeTopNavigationBar()
       }
     }
-    .task(id: "\(session.scope.generation)|\(selectedTab.rawValue)|\(reloadToken)") { await load() }
+    .task(id: loadKey) { await load() }
     .onChange(of: searchText) { value in
       if selectedTab == .shares,
         value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !shareLookup.isEmpty
@@ -92,7 +98,11 @@ struct NativeSubscribeCommunityPage: View {
         reloadToken += 1
       }
     }
-    .onDisappear { loadGeneration += 1 }
+    .onDisappear {
+      loadGeneration += 1
+      nextPageTask?.cancel()
+      nextPageTask = nil
+    }
     .alert(
       L10n.text("复用订阅"),
       isPresented: Binding(
@@ -108,6 +118,11 @@ struct NativeSubscribeCommunityPage: View {
     } message: { item in
       Text(L10n.format("将「%@」的过滤规则添加到我的订阅列表吗？", item.displayTitle))
     }
+  }
+
+  /// 账号、分区或条件变化时同时重建滚动位置和首批数据。
+  private var loadKey: String {
+    "\(session.scope.generation)|\(selectedTab.rawValue)|\(reloadToken)"
   }
 
   /// 二级页面沿用订阅广场原有的全局渐变背景。
@@ -171,12 +186,20 @@ struct NativeSubscribeCommunityPage: View {
       .padding(.horizontal, NativeDeviceLayout.horizontalMargin(for: resolvedWidth))
       .padding(.vertical, 14)
       .frame(maxWidth: .infinity)
+      .background(alignment: .bottom) { paginationTrigger }
+    }
+    .coordinateSpace(name: Self.scrollCoordinateSpace)
+    .onGeometryChange(for: CGFloat.self) { geometry in
+      geometry.size.height
+    } action: { height in
+      viewportHeight = height
     }
     .nativeTrackContainerWidth($containerWidth)
     .scrollIndicators(.hidden)
     .refreshable { await load() }
     .modifier(NativeSoftTopScrollEdge())
     .accessibilityIdentifier("native-community-scroll")
+    .id(loadKey)
   }
 
   /// 内嵌在「订阅」主页时展示的紧凑毛玻璃搜索框。
@@ -284,8 +307,9 @@ struct NativeSubscribeCommunityPage: View {
       }
     } label: {
       HStack(spacing: 4) {
-        Text(popularOptionTitle(options.first(where: { $0.0 == selection })?.1 ?? "", value: selection))
-          .font(.subheadline)
+        Text(
+          popularOptionTitle(options.first(where: { $0.0 == selection })?.1 ?? "", value: selection)
+        ).font(.subheadline)
         Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
       }
       .lineLimit(1)
@@ -421,16 +445,11 @@ struct NativeSubscribeCommunityPage: View {
         }
       }
     }
-    if popularHasMore && !waitingForPopularQuery && !isLoading && !loadFailed {
-      if isLoadingMorePopular {
-        ProgressView().frame(maxWidth: .infinity, minHeight: 44)
-      } else {
-        Button(loadMorePopularFailed ? "读取失败，重试" : "加载更多") {
-          Task { await loadMorePopular() }
-        }
-        .frame(maxWidth: .infinity, minHeight: 44)
-        .accessibilityIdentifier("native-community-popular-next-page")
-      }
+    if popularHasMore && activeLoadKey == loadKey && !isLoading && !loadFailed {
+      paginationFooter(
+        isLoading: isLoadingMorePopular, failed: loadMorePopularFailed,
+        page: nextPopularPage,
+        retryID: "native-community-popular-retry")
     }
   }
 
@@ -503,17 +522,78 @@ struct NativeSubscribeCommunityPage: View {
         ForEach(shareItems) { share in
           shareCard(share)
         }
-        if sharesHaveMore && !isLoading && !loadFailed {
-          if isLoadingMoreShares {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 44)
-          } else {
-            Button(loadMoreSharesFailed ? "读取失败，重试" : "加载更多") {
-              Task { await loadMoreShares() }
-            }
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .accessibilityIdentifier("native-community-next-page")
+        if sharesHaveMore && activeLoadKey == loadKey && !isLoading && !loadFailed {
+          paginationFooter(
+            isLoading: isLoadingMoreShares, failed: loadMoreSharesFailed,
+            page: nextSharePage,
+            retryID: "native-community-share-retry")
+        }
+      }
+    }
+  }
+
+  /// 用滚动视口检测末尾位置，避免懒容器预布局时提前读取下一页。
+  @ViewBuilder
+  private var paginationTrigger: some View {
+    let tab = selectedTab
+    let shares = tab == .shares
+    let hasMore = shares ? sharesHaveMore : popularHasMore
+    let failed = shares ? loadMoreSharesFailed : loadMorePopularFailed
+    if activeLoadKey == loadKey, hasMore, !isLoading, !loadFailed, !failed {
+      let page = shares ? nextSharePage : nextPopularPage
+      let generation = loadGeneration
+      let height = viewportHeight
+      Color.clear
+        .frame(height: 1)
+        .accessibilityHidden(true)
+        .onGeometryChange(for: Bool.self) { geometry in
+          let bottom = geometry.frame(in: .named(Self.scrollCoordinateSpace)).maxY
+          return height > 0 && bottom >= 0 && bottom <= height + 24
+        } action: { reachedEnd in
+          if reachedEnd {
+            requestNextPage(page, for: tab, generation: generation, retry: false)
           }
         }
+        .id(page)
+    }
+  }
+
+  /// 续页中显示进度，失败后保留原页的重试按钮。
+  @ViewBuilder
+  private func paginationFooter(
+    isLoading: Bool, failed: Bool, page: Int, retryID: String
+  ) -> some View {
+    let generation = loadGeneration
+    let tab = selectedTab
+    if failed {
+      Button(L10n.text("读取失败，重试")) {
+        requestNextPage(page, for: tab, generation: generation, retry: true)
+      }
+      .frame(minHeight: 44)
+      .frame(maxWidth: .infinity)
+      .accessibilityIdentifier(retryID)
+    } else if isLoading {
+      ProgressView()
+        .tint(.primary)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+    }
+  }
+
+  /// 页面持有续页任务，末尾滚出视口后继续读取，换查询或离开页面时取消。
+  private func requestNextPage(_ page: Int, for tab: Tab, generation: Int, retry: Bool) {
+    let shares = tab == .shares
+    guard activeLoadKey == loadKey, generation == loadGeneration, tab == selectedTab,
+      page == (shares ? nextSharePage : nextPopularPage),
+      retry == (shares ? loadMoreSharesFailed : loadMorePopularFailed),
+      !isLoading, nextPageTask == nil
+    else { return }
+    nextPageTask = Task {
+      defer { if generation == loadGeneration { nextPageTask = nil } }
+      if shares {
+        await loadMoreShares()
+      } else {
+        await loadMorePopular()
       }
     }
   }
@@ -674,15 +754,21 @@ struct NativeSubscribeCommunityPage: View {
 
   /// 从第一页刷新当前分区，拒绝旧账号、分区或筛选的响应。
   private func load() async {
+    let key = loadKey
+    activeLoadKey = key
     loadGeneration += 1
+    nextPageTask?.cancel()
+    nextPageTask = nil
     let generation = loadGeneration
     let tab = selectedTab
     isLoading = true
     loadFailed = false
     isLoadingMoreShares = false
     loadMoreSharesFailed = false
+    repeatedShareIDs.removeAll()
     isLoadingMorePopular = false
     loadMorePopularFailed = false
+    repeatedPopularIDs.removeAll()
     defer {
       if generation == loadGeneration { isLoading = false }
     }
@@ -698,7 +784,7 @@ struct NativeSubscribeCommunityPage: View {
         }
         let loaded = try await fetchShares(page: 1, name: name)
         try Task.checkCancellation()
-        guard generation == loadGeneration, selectedTab == tab, owner == session.scope.generation
+        guard generation == loadGeneration, key == loadKey, owner == session.scope.generation
         else {
           return
         }
@@ -715,7 +801,7 @@ struct NativeSubscribeCommunityPage: View {
         }
         let loaded = try await fetchPopular(page: 1, query: query)
         try Task.checkCancellation()
-        guard generation == loadGeneration, selectedTab == tab, popularQuery == query else {
+        guard generation == loadGeneration, key == loadKey, popularQuery == query else {
           return
         }
         var seen = Set<String>()
@@ -727,13 +813,14 @@ struct NativeSubscribeCommunityPage: View {
     } catch is CancellationError {
       return
     } catch {
-      if generation == loadGeneration && selectedTab == tab { loadFailed = true }
+      if generation == loadGeneration && key == loadKey { loadFailed = true }
     }
   }
 
   /// 续页失败保留现有卡片与页码，以媒体和分季身份去重。
   private func loadMorePopular() async {
-    guard selectedTab != .shares, !waitingForPopularQuery, popularHasMore, !isLoading,
+    guard activeLoadKey == loadKey, selectedTab != .shares, !waitingForPopularQuery,
+      popularHasMore, !isLoading,
       !isLoadingMorePopular, !loadFailed
     else { return }
     let tab = selectedTab
@@ -748,17 +835,25 @@ struct NativeSubscribeCommunityPage: View {
     do {
       let loaded = try await fetchPopular(page: page, query: query)
       try Task.checkCancellation()
-      guard generation == loadGeneration, selectedTab == tab, popularQuery == query else { return }
+      guard generation == loadGeneration, activeLoadKey == loadKey, selectedTab == tab,
+        popularQuery == query
+      else { return }
       var seen = Set(popularItems.map(\.id))
-      let unique = loaded.compactMap { $0.project(fallbackType: query.type) }
-        .filter { seen.insert($0.id).inserted }
-      popularItems.append(contentsOf: unique)
+      let items = loaded.compactMap { $0.project(fallbackType: query.type) }
+      let unique = items.filter { seen.insert($0.id).inserted }
+      if !unique.isEmpty { popularItems += unique }
       nextPopularPage = page + 1
-      popularHasMore = !loaded.isEmpty
+      // 允许重叠页；没有新增卡片时，整页再次出现才终止。
+      if !unique.isEmpty { repeatedPopularIDs.removeAll() }
+      popularHasMore =
+        !loaded.isEmpty
+        && (!unique.isEmpty || repeatedPopularIDs.insert(Set(items.map(\.id))).inserted)
     } catch is CancellationError {
       return
     } catch {
-      if generation == loadGeneration, selectedTab == tab, popularQuery == query {
+      if generation == loadGeneration, activeLoadKey == loadKey, selectedTab == tab,
+        popularQuery == query
+      {
         loadMorePopularFailed = true
       }
     }
@@ -789,7 +884,8 @@ struct NativeSubscribeCommunityPage: View {
 
   /// 续读同一服务端搜索，追加按分享 ID 去重，失败时维持原页码。
   private func loadMoreShares() async {
-    guard selectedTab == .shares, !waitingForShareOwner, sharesHaveMore, !isLoading,
+    guard activeLoadKey == loadKey, selectedTab == .shares, !waitingForShareOwner,
+      sharesHaveMore, !isLoading,
       !isLoadingMoreShares, !loadFailed
     else { return }
     let generation = loadGeneration
@@ -804,18 +900,22 @@ struct NativeSubscribeCommunityPage: View {
     do {
       let loaded = try await fetchShares(page: page, name: name)
       try Task.checkCancellation()
-      guard generation == loadGeneration, selectedTab == .shares, owner == session.scope.generation,
-        name == shareLookup
+      guard generation == loadGeneration, activeLoadKey == loadKey, selectedTab == .shares,
+        owner == session.scope.generation, name == shareLookup
       else { return }
       var known = Set(shareItems.map(\.id))
-      shareItems.append(contentsOf: loaded.filter { known.insert($0.id).inserted })
+      let unique = loaded.filter { known.insert($0.id).inserted }
+      if !unique.isEmpty { shareItems += unique }
       nextSharePage = page + 1
-      sharesHaveMore = loaded.count >= Self.sharePageSize
+      if !unique.isEmpty { repeatedShareIDs.removeAll() }
+      sharesHaveMore =
+        loaded.count >= Self.sharePageSize
+        && (!unique.isEmpty || repeatedShareIDs.insert(Set(loaded.map(\.id))).inserted)
     } catch is CancellationError {
       return
     } catch {
-      if generation == loadGeneration, selectedTab == .shares, owner == session.scope.generation,
-        name == shareLookup
+      if generation == loadGeneration, activeLoadKey == loadKey, selectedTab == .shares,
+        owner == session.scope.generation, name == shareLookup
       {
         loadMoreSharesFailed = true
       }
