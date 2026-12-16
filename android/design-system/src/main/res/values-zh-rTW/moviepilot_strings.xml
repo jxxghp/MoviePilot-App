@@ -103,6 +103,7 @@
     <string name="mp_14b1137c" formatted="false">大小由大至小</string>
     <string name="mp_14f4d5c3" formatted="false">專輯</string>
     <string name="mp_14fa7995" formatted="false">切換服務位址</string>
+    <string name="mp_152d07be" formatted="false">裝置授權碼已過期</string>
     <string name="mp_15_3e0c2a0a" formatted="false">每 15 分鐘</string>
     <string name="mp_15af8908" formatted="false">刮削失敗</string>
     <string name="mp_15cdd697" formatted="false">系統原生核心</string>
@@ -176,6 +177,7 @@
     <string name="mp_21925350" formatted="false">播放</string>
     <string name="mp_219f3f6b" formatted="false">請檢查標記的設定項目。</string>
     <string name="mp_21f1e882" formatted="false">登錄</string>
+    <string name="mp_2229547e" formatted="false">輸入權杖</string>
     <string name="mp_223d8470" formatted="false">不轉換</string>
     <string name="mp_22ef5dde" formatted="false">插件面板</string>
     <string name="mp_234f8ce8" formatted="false">刪除歷史記錄及來源檔案</string>
@@ -208,8 +210,10 @@
     <string name="mp_27bdd826" formatted="false">啓用小組件</string>
     <string name="mp_27e4fe4c" formatted="false">好</string>
     <string name="mp_28499d5f" formatted="false">進度由高至低</string>
+    <string name="mp_284cc0ba" formatted="false">已授權</string>
     <string name="mp_284e67d9" formatted="false">無法讀取裝置共享</string>
     <string name="mp_28578098" formatted="false">熱門推薦</string>
+    <string name="mp_287bcbe0" formatted="false">手動輸入權杖</string>
     <string name="mp_28846eb2" formatted="false">當前安裝的共享區域不可用，請檢查安裝或續簽後重試。</string>
     <string name="mp_289377c8" formatted="false">刪除記錄…</string>
     <string name="mp_28b8d417" formatted="false">同屏上限</string>
@@ -373,6 +377,7 @@
     <string name="mp_46e66f63" formatted="false">目前版本</string>
     <string name="mp_46ecac29" formatted="false">資料夾</string>
     <string name="mp_46fb4a2a" formatted="false">站點資源</string>
+    <string name="mp_4729cfd3" formatted="false">無法複製授權碼</string>
     <string name="mp_47379809" formatted="false">頭像已加載</string>
     <string name="mp_4771a689" formatted="false">刪除記錄、來源檔案和媒體庫檔案</string>
     <string name="mp_48316b8e" formatted="false">辨識資料來源</string>
@@ -448,6 +453,7 @@
     <string name="mp_53e32830" formatted="false">選填</string>
     <string name="mp_54a45c1f" formatted="false">下載器「%1$s」目前沒有作用中的種子，可從右上角切換至全部下載器。</string>
     <string name="mp_55a8b99f" formatted="false">服務回應無法解析，請檢查後端版本及位址。</string>
+    <string name="mp_55b41315" formatted="false">裝置授權碼</string>
     <string name="mp_55da9fd1" formatted="false">播放正片</string>
     <string name="mp_564901bc" formatted="false">已建立資料夾「%1$s」。</string>
     <string name="mp_567cb450" formatted="false">未比對到彈幕</string>
@@ -511,6 +517,7 @@
     <string name="mp_6420ea66" formatted="false">無法讀取所選本機媒體檔案。</string>
     <string name="mp_6438779d" formatted="false">輸入新的檔名或資料夾名稱</string>
     <string name="mp_64525310" formatted="false">已繼續工作</string>
+    <string name="mp_6484b1da" formatted="false">儲存權杖</string>
     <string name="mp_64b9a5e8" formatted="false">輸入作品名搜尋彈幕</string>
     <string name="mp_64cb8804" formatted="false">訂閱歷史</string>
     <string name="mp_64ddae31" formatted="false">自動 · %1$s</string>
@@ -667,6 +674,7 @@
     <string name="mp_862ec622" formatted="false">名稱不能包含路徑分隔符號</string>
     <string name="mp_869d24d2" formatted="false">多站搜尋與精細篩選</string>
     <string name="mp_86aea09d" formatted="false">偵測到藍光</string>
+    <string name="mp_86bddceb" formatted="false">未授權</string>
     <string name="mp_86c6c2eb" formatted="false">熱門電影</string>
     <string name="mp_86e11829" formatted="false">服務地址</string>
     <string name="mp_873fc984" formatted="false">兒童</string>
@@ -800,6 +808,7 @@
     <string name="mp_a690898d" formatted="false">當前簽名使用主屏幕通知</string>
     <string name="mp_a6df3858" formatted="false">檢查更新</string>
     <string name="mp_a6e4cf57" formatted="false">切換顯示並調整內建及外掛推薦模組順序</string>
+    <string name="mp_a708baea" formatted="false">需要重新授權</string>
     <string name="mp_a7150bcd" formatted="false">確定刪除「%1$s」及其下載檔案嗎？這項操作無法復原。</string>
     <string name="mp_a721506c" formatted="false">憑證已失效</string>
     <string name="mp_a72388b7" formatted="false">正在準備批次重新命名…</string>
@@ -824,6 +833,7 @@
     <string name="mp_ab860470" formatted="false">立即播放</string>
     <string name="mp_abc99b34" formatted="false">顯示區域</string>
     <string name="mp_ac0b720f" formatted="false">刪除歷史記錄及媒體庫檔案</string>
+    <string name="mp_ac3cc79f" formatted="false">授權狀態</string>
     <string name="mp_ac62bd0c" formatted="false">當前安裝使用主屏幕通知。</string>
     <string name="mp_acc35bb4" formatted="false">頁面資源未能完成加載，請檢查連接後重試。</string>
     <string name="mp_acf014bf" formatted="false">進度</string>
@@ -1018,6 +1028,7 @@
     <string name="mp_cb63c62e" formatted="false">知道了</string>
     <string name="mp_cb6be3e5" formatted="false">通行密鑰</string>
     <string name="mp_cb6ea0bb" formatted="false">搜尋</string>
+    <string name="mp_cbaa3cdf" formatted="false">中斷授權</string>
     <string name="mp_cbc0196e" formatted="false">目標儲存</string>
     <string name="mp_cbd05864" formatted="false">關閉播放器</string>
     <string name="mp_cbeffbe8" formatted="false">劇情</string>
@@ -1165,6 +1176,7 @@
     <string name="mp_e0508b9a" formatted="false">目前已是最新版本</string>
     <string name="mp_e050dc31" formatted="false">已確認儲存位置</string>
     <string name="mp_e07d0a41" formatted="false">無法儲存裝置共享</string>
+    <string name="mp_e09af564" formatted="false">取消授權</string>
     <string name="mp_e10994d9" formatted="false">未能完成通行密鑰驗證，請重新嘗試。</string>
     <string name="mp_e1119ef7" formatted="false">資源與媒體流轉</string>
     <string name="mp_e12f5f8e" formatted="false">全部工作</string>
@@ -1242,6 +1254,7 @@
     <string name="mp_ee56a53b" formatted="false">媒體伺服器</string>
     <string name="mp_ee87f6ec" formatted="false">伺服器通知管道</string>
     <string name="mp_eecd16ee" formatted="false">播放清單 %1$s</string>
+    <string name="mp_ef345058" formatted="false">複製授權碼</string>
     <string name="mp_ef84e765" formatted="false">管理員</string>
     <string name="mp_efd4d978" formatted="false">無法沿用訂閱，可能已有相同的訂閱或網路發生錯誤。</string>
     <string name="mp_efd9aa2e" formatted="false">下載狀態</string>
@@ -1353,6 +1366,14 @@
     <string name="mp_ffbc3e9f" formatted="false">建立管理員</string>
     <string name="mp_ffbfd7bc" formatted="false">入庫與重新整理</string>
     <string name="mp_ffd10865" formatted="false">夜間模式 / 人聲增強</string>
+    <string name="mp_github_09419830" formatted="false">中斷目前的 GitHub 授權？</string>
+    <string name="mp_github_0f76a994" formatted="false">開始 GitHub 授權</string>
+    <string name="mp_github_2ab051c5" formatted="false">GitHub 授權請求失敗，請重試</string>
+    <string name="mp_github_3eecdfdf" formatted="false">無法開啟 GitHub</string>
+    <string name="mp_github_9a3d87aa" formatted="false">GitHub 授權</string>
+    <string name="mp_github_a4d99509" formatted="false">GitHub 權杖</string>
+    <string name="mp_github_dd2d1c05" formatted="false">GitHub 授權遭拒</string>
+    <string name="mp_github_e1321096" formatted="false">開啟 GitHub</string>
     <string name="mp_github_hap_5c9903e8" formatted="false">GitHub 提供未簽名 HAP，安裝前須透過適用的憑證簽名。</string>
     <string name="mp_github_ipa_9a9f50c4" formatted="false">GitHub 提供未簽名 IPA，安裝前須透過適用的憑證與描述檔簽名。</string>
     <string name="mp_harmonyos_6_0_d857c546" formatted="false">目前裝置系統暫不支援原生通行密鑰（需 HarmonyOS 6.0 及以上）。</string>

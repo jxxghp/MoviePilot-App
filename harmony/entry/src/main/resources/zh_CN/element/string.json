@@ -409,6 +409,10 @@
       "value": "切换服务地址"
     },
     {
+      "name": "mp_152d07be",
+      "value": "设备授权码已过期"
+    },
+    {
       "name": "mp_15_3e0c2a0a",
       "value": "每 15 分钟"
     },
@@ -701,6 +705,10 @@
       "value": "登录"
     },
     {
+      "name": "mp_2229547e",
+      "value": "输入令牌"
+    },
+    {
       "name": "mp_223d8470",
       "value": "不转换"
     },
@@ -829,12 +837,20 @@
       "value": "进度从高到低"
     },
     {
+      "name": "mp_284cc0ba",
+      "value": "已授权"
+    },
+    {
       "name": "mp_284e67d9",
       "value": "无法读取设备共享"
     },
     {
       "name": "mp_28578098",
       "value": "热门推荐"
+    },
+    {
+      "name": "mp_287bcbe0",
+      "value": "手动输入令牌"
     },
     {
       "name": "mp_28846eb2",
@@ -1489,6 +1505,10 @@
       "value": "站点资源"
     },
     {
+      "name": "mp_4729cfd3",
+      "value": "复制授权码失败"
+    },
+    {
       "name": "mp_47379809",
       "value": "头像已加载"
     },
@@ -1789,6 +1809,10 @@
       "value": "服务响应无法解析，请检查后端版本和地址。"
     },
     {
+      "name": "mp_55b41315",
+      "value": "设备授权码"
+    },
+    {
       "name": "mp_55da9fd1",
       "value": "播放正片"
     },
@@ -2039,6 +2063,10 @@
     {
       "name": "mp_64525310",
       "value": "已恢复任务"
+    },
+    {
+      "name": "mp_6484b1da",
+      "value": "保存令牌"
     },
     {
       "name": "mp_64b9a5e8",
@@ -2665,6 +2693,10 @@
       "value": "检测到蓝光"
     },
     {
+      "name": "mp_86bddceb",
+      "value": "未授权"
+    },
+    {
       "name": "mp_86c6c2eb",
       "value": "热门电影"
     },
@@ -3197,6 +3229,10 @@
       "value": "开关显隐并调整发现页内置与插件推荐模块的展示顺序"
     },
     {
+      "name": "mp_a708baea",
+      "value": "需要重新授权"
+    },
+    {
       "name": "mp_a7150bcd",
       "value": "确认删除「%s」及其下载文件吗？此操作无法撤销。"
     },
@@ -3291,6 +3327,10 @@
     {
       "name": "mp_ac0b720f",
       "value": "删除历史记录及媒体库文件"
+    },
+    {
+      "name": "mp_ac3cc79f",
+      "value": "授权状态"
     },
     {
       "name": "mp_ac62bd0c",
@@ -4069,6 +4109,10 @@
       "value": "搜片"
     },
     {
+      "name": "mp_cbaa3cdf",
+      "value": "断开授权"
+    },
+    {
       "name": "mp_cbc0196e",
       "value": "目标存储"
     },
@@ -4657,6 +4701,10 @@
       "value": "无法保存设备共享"
     },
     {
+      "name": "mp_e09af564",
+      "value": "取消授权"
+    },
+    {
       "name": "mp_e10994d9",
       "value": "未能完成通行密钥验证，请重新尝试。"
     },
@@ -4963,6 +5011,10 @@
     {
       "name": "mp_eecd16ee",
       "value": "播放列表 %s"
+    },
+    {
+      "name": "mp_ef345058",
+      "value": "复制授权码"
     },
     {
       "name": "mp_ef84e765",
@@ -5407,6 +5459,38 @@
     {
       "name": "mp_ffd10865",
       "value": "夜间模式 / 人声增强"
+    },
+    {
+      "name": "mp_github_09419830",
+      "value": "断开当前 GitHub 授权？"
+    },
+    {
+      "name": "mp_github_0f76a994",
+      "value": "开始 GitHub 授权"
+    },
+    {
+      "name": "mp_github_2ab051c5",
+      "value": "GitHub 授权请求失败，请重试"
+    },
+    {
+      "name": "mp_github_3eecdfdf",
+      "value": "无法打开 GitHub"
+    },
+    {
+      "name": "mp_github_9a3d87aa",
+      "value": "GitHub 授权"
+    },
+    {
+      "name": "mp_github_a4d99509",
+      "value": "GitHub 令牌"
+    },
+    {
+      "name": "mp_github_dd2d1c05",
+      "value": "GitHub 授权被拒绝"
+    },
+    {
+      "name": "mp_github_e1321096",
+      "value": "打开 GitHub"
     },
     {
       "name": "mp_github_hap_5c9903e8",

@@ -409,6 +409,10 @@
       "value": "Switch server"
     },
     {
+      "name": "mp_152d07be",
+      "value": "The device code expired"
+    },
+    {
       "name": "mp_15_3e0c2a0a",
       "value": "Every 15 minutes"
     },
@@ -701,6 +705,10 @@
       "value": "Sign in"
     },
     {
+      "name": "mp_2229547e",
+      "value": "Enter token"
+    },
+    {
       "name": "mp_223d8470",
       "value": "None"
     },
@@ -829,12 +837,20 @@
       "value": "Highest progress first"
     },
     {
+      "name": "mp_284cc0ba",
+      "value": "Authorized"
+    },
+    {
       "name": "mp_284e67d9",
       "value": "Could not read device shares"
     },
     {
       "name": "mp_28578098",
       "value": "Popular recommendations"
+    },
+    {
+      "name": "mp_287bcbe0",
+      "value": "Enter token manually"
     },
     {
       "name": "mp_28846eb2",
@@ -1489,6 +1505,10 @@
       "value": "Site Resources"
     },
     {
+      "name": "mp_4729cfd3",
+      "value": "Could not copy the device code"
+    },
+    {
       "name": "mp_47379809",
       "value": "Avatar loaded"
     },
@@ -1789,6 +1809,10 @@
       "value": "The service response could not be read. Check the backend version and address."
     },
     {
+      "name": "mp_55b41315",
+      "value": "Device code"
+    },
+    {
       "name": "mp_55da9fd1",
       "value": "Play Main Feature"
     },
@@ -2039,6 +2063,10 @@
     {
       "name": "mp_64525310",
       "value": "Task resumed"
+    },
+    {
+      "name": "mp_6484b1da",
+      "value": "Save token"
     },
     {
       "name": "mp_64b9a5e8",
@@ -2665,6 +2693,10 @@
       "value": "Blu-ray detected"
     },
     {
+      "name": "mp_86bddceb",
+      "value": "Not authorized"
+    },
+    {
       "name": "mp_86c6c2eb",
       "value": "Popular movies"
     },
@@ -3197,6 +3229,10 @@
       "value": "Show, hide, and reorder built-in and plugin modules"
     },
     {
+      "name": "mp_a708baea",
+      "value": "Reauthorization required"
+    },
+    {
       "name": "mp_a7150bcd",
       "value": "Delete “%s” and its downloaded files? This cannot be undone."
     },
@@ -3291,6 +3327,10 @@
     {
       "name": "mp_ac0b720f",
       "value": "Delete record and library file"
+    },
+    {
+      "name": "mp_ac3cc79f",
+      "value": "Authorization status"
     },
     {
       "name": "mp_ac62bd0c",
@@ -4069,6 +4109,10 @@
       "value": "Search"
     },
     {
+      "name": "mp_cbaa3cdf",
+      "value": "Disconnect authorization"
+    },
+    {
       "name": "mp_cbc0196e",
       "value": "Destination storage"
     },
@@ -4657,6 +4701,10 @@
       "value": "Could not save device shares"
     },
     {
+      "name": "mp_e09af564",
+      "value": "Cancel authorization"
+    },
+    {
       "name": "mp_e10994d9",
       "value": "Unable to verify the passkey. Try again."
     },
@@ -4963,6 +5011,10 @@
     {
       "name": "mp_eecd16ee",
       "value": "Playlist %s"
+    },
+    {
+      "name": "mp_ef345058",
+      "value": "Copy device code"
     },
     {
       "name": "mp_ef84e765",
@@ -5407,6 +5459,38 @@
     {
       "name": "mp_ffd10865",
       "value": "Night Mode / Vocal Boost"
+    },
+    {
+      "name": "mp_github_09419830",
+      "value": "Disconnect the current GitHub authorization?"
+    },
+    {
+      "name": "mp_github_0f76a994",
+      "value": "Authorize with GitHub"
+    },
+    {
+      "name": "mp_github_2ab051c5",
+      "value": "GitHub authorization failed. Try again."
+    },
+    {
+      "name": "mp_github_3eecdfdf",
+      "value": "Could not open GitHub"
+    },
+    {
+      "name": "mp_github_9a3d87aa",
+      "value": "GitHub authorization"
+    },
+    {
+      "name": "mp_github_a4d99509",
+      "value": "GitHub token"
+    },
+    {
+      "name": "mp_github_dd2d1c05",
+      "value": "GitHub authorization was denied"
+    },
+    {
+      "name": "mp_github_e1321096",
+      "value": "Open GitHub"
     },
     {
       "name": "mp_github_hap_5c9903e8",

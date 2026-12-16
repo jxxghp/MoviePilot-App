@@ -42,7 +42,7 @@
 ### 2026-12-15 高级系统设置与仪表板
 
 - F08 已随 [#220](https://github.com/jxxghp/MoviePilot-App/pull/220) 合入，合并提交 [fb654bab 的四个作业](https://github.com/jxxghp/MoviePilot-App/actions/runs/49293550981) 通过，完整 iOS UI 套件按配置跳过。
-- F09 与 R12 的 B06 已接入三端管理员菜单、共享字段清单和动态模块。两个入口为 moviepilot://system-settings 和 moviepilot://settings/system。高级页不再覆盖有序来源。保存前比对服务端，写后回读，失败可保留草稿。专用 GitHub 授权、跨端实际回读和设备验收仍待跟进。
+- F09 与 R12 的 B06 已接入三端管理员菜单、共享字段清单和动态模块。两个入口为 moviepilot://system-settings 和 moviepilot://settings/system。高级页不再覆盖有序来源。保存前比对服务端，写后回读，失败可保留草稿。三端设置首页「服务与账号」提供独立 GitHub 授权组件。跨端真实服务回读和实体设备验收仍待跟进。
 - iOS 26.1 的 iPhone 17 模拟器使用合成管理员，三条用例通过。经菜单只改全局图片缓存，验证模块、来源没有随写，再从深链重新读取关闭状态。「我的」和编辑列表均过滤不能渲染的 Vue 卡片，原生图表和插件管理独立页面仍可用。四张截图已核对。仍有尺寸警告和结束后诊断收集的 simctl 提示。
 - 本地通过 Android 桥接、插件宿主、设置、仪表板 1014 项及 5 项路由测试，Swift Testing 五组 665 项，鸿蒙主机 1122 项和未签名 HAP 校验，Rust 模型 41 项、共享合同和同步检查。鸿蒙设备待验，Android 设备按既有安排暂缓。
 

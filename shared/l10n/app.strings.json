@@ -166,6 +166,26 @@
       "zh-Hant": "Emby · Jellyfin · Plex 個人同步",
       "en": "Emby · Jellyfin · Plex Personal Sync"
     },
+    "GitHub 令牌": {
+      "zh-Hans": "GitHub 令牌",
+      "zh-Hant": "GitHub 權杖",
+      "en": "GitHub token"
+    },
+    "GitHub 授权": {
+      "zh-Hans": "GitHub 授权",
+      "zh-Hant": "GitHub 授權",
+      "en": "GitHub authorization"
+    },
+    "GitHub 授权被拒绝": {
+      "zh-Hans": "GitHub 授权被拒绝",
+      "zh-Hant": "GitHub 授權遭拒",
+      "en": "GitHub authorization was denied"
+    },
+    "GitHub 授权请求失败，请重试": {
+      "zh-Hans": "GitHub 授权请求失败，请重试",
+      "zh-Hant": "GitHub 授權請求失敗，請重試",
+      "en": "GitHub authorization failed. Try again."
+    },
     "GitHub 提供未签名 HAP，安装前需使用适用的证书签名。": {
       "zh-Hans": "GitHub 提供未签名 HAP，安装前需使用适用的证书签名。",
       "zh-Hant": "GitHub 提供未簽名 HAP，安裝前須透過適用的憑證簽名。",
@@ -690,6 +710,11 @@
       "zh-Hans": "保存中…",
       "zh-Hant": "儲存中…",
       "en": "Saving…"
+    },
+    "保存令牌": {
+      "zh-Hans": "保存令牌",
+      "zh-Hant": "儲存權杖",
+      "en": "Save token"
     },
     "保存位置": {
       "zh-Hans": "保存位置",
@@ -1411,6 +1436,11 @@
       "zh-Hant": "取消全選",
       "en": "Deselect all"
     },
+    "取消授权": {
+      "zh-Hans": "取消授权",
+      "zh-Hant": "取消授權",
+      "en": "Cancel authorization"
+    },
     "只在点击“保存”后提交": {
       "zh-Hans": "只在点击“保存”后提交",
       "zh-Hant": "點選「儲存」後才會送出",
@@ -1680,6 +1710,16 @@
       "zh-Hans": "复制任务名称",
       "zh-Hant": "複製工作名稱",
       "en": "Copy task name"
+    },
+    "复制授权码": {
+      "zh-Hans": "复制授权码",
+      "zh-Hant": "複製授權碼",
+      "en": "Copy device code"
+    },
+    "复制授权码失败": {
+      "zh-Hans": "复制授权码失败",
+      "zh-Hant": "無法複製授權碼",
+      "en": "Could not copy the device code"
     },
     "复制源路径": {
       "zh-Hans": "复制源路径",
@@ -2396,6 +2436,11 @@
       "zh-Hant": "已授權",
       "en": "Authorized"
     },
+    "已授权": {
+      "zh-Hans": "已授权",
+      "zh-Hant": "已授權",
+      "en": "Authorized"
+    },
     "已提交 %d 项，失败 %d 项": {
       "zh-Hans": "已提交 %d 项，失败 %d 项",
       "zh-Hant": "已提交 %d 項，失敗 %d 項",
@@ -2625,6 +2670,11 @@
       "zh-Hans": "开始",
       "zh-Hant": "開始",
       "en": "Start"
+    },
+    "开始 GitHub 授权": {
+      "zh-Hans": "开始 GitHub 授权",
+      "zh-Hant": "開始 GitHub 授權",
+      "en": "Authorize with GitHub"
     },
     "开始整理": {
       "zh-Hans": "开始整理",
@@ -3086,6 +3136,11 @@
       "zh-Hant": "手動整理",
       "en": "Manual organization"
     },
+    "手动输入令牌": {
+      "zh-Hans": "手动输入令牌",
+      "zh-Hant": "手動輸入權杖",
+      "en": "Enter token manually"
+    },
     "手动输入媒体 ID": {
       "zh-Hans": "手动输入媒体 ID",
       "zh-Hant": "手動輸入媒體 ID",
@@ -3110,6 +3165,11 @@
       "zh-Hans": "打开 App",
       "zh-Hant": "打開 App",
       "en": "Open App"
+    },
+    "打开 GitHub": {
+      "zh-Hans": "打开 GitHub",
+      "zh-Hant": "開啟 GitHub",
+      "en": "Open GitHub"
     },
     "打开 MoviePilot": {
       "zh-Hans": "打开 MoviePilot",
@@ -3240,6 +3300,11 @@
       "zh-Hans": "按路径顺序 (sequential)",
       "zh-Hant": "依路徑順序 (sequential)",
       "en": "Match by path order"
+    },
+    "授权状态": {
+      "zh-Hans": "授权状态",
+      "zh-Hant": "授權狀態",
+      "en": "Authorization status"
     },
     "排列顺序": {
       "zh-Hans": "排列顺序",
@@ -3681,6 +3746,16 @@
       "zh-Hant": "中斷連線",
       "en": "Disconnect"
     },
+    "断开当前 GitHub 授权？": {
+      "zh-Hans": "断开当前 GitHub 授权？",
+      "zh-Hant": "中斷目前的 GitHub 授權？",
+      "en": "Disconnect the current GitHub authorization?"
+    },
+    "断开授权": {
+      "zh-Hans": "断开授权",
+      "zh-Hant": "中斷授權",
+      "en": "Disconnect authorization"
+    },
     "新名称": {
       "zh-Hans": "新名称",
       "zh-Hant": "新名稱",
@@ -3815,6 +3890,11 @@
       "zh-Hans": "无法恢复系统音频会话，请手动继续播放。",
       "zh-Hant": "無法恢復系統音頻會話，請手動繼續播放。",
       "en": "Unable to resume audio. Resume playback manually."
+    },
+    "无法打开 GitHub": {
+      "zh-Hans": "无法打开 GitHub",
+      "zh-Hant": "無法開啟 GitHub",
+      "en": "Could not open GitHub"
     },
     "无法打开安装来源，请稍后重试": {
       "zh-Hans": "无法打开安装来源，请稍后重试",
@@ -4415,6 +4495,11 @@
       "zh-Hans": "未找到匹配的媒体结果，请简化关键词重试。",
       "zh-Hant": "找不到符合的媒體，請簡化關鍵字後重試。",
       "en": "No matching media. Try a shorter query."
+    },
+    "未授权": {
+      "zh-Hans": "未授权",
+      "zh-Hant": "未授權",
+      "en": "Not authorized"
     },
     "未生成可预览的整理项。": {
       "zh-Hans": "未生成可预览的整理项。",
@@ -6166,6 +6251,16 @@
       "zh-Hant": "裝置 SMB",
       "en": "Device SMB"
     },
+    "设备授权码": {
+      "zh-Hans": "设备授权码",
+      "zh-Hant": "裝置授權碼",
+      "en": "Device code"
+    },
+    "设备授权码已过期": {
+      "zh-Hans": "设备授权码已过期",
+      "zh-Hant": "裝置授權碼已過期",
+      "en": "The device code expired"
+    },
     "设置": {
       "zh-Hans": "设置",
       "zh-Hant": "設定",
@@ -6550,6 +6645,11 @@
       "zh-Hans": "软链接",
       "zh-Hant": "符號連結",
       "en": "Symbolic link"
+    },
+    "输入令牌": {
+      "zh-Hans": "输入令牌",
+      "zh-Hant": "輸入權杖",
+      "en": "Enter token"
     },
     "输入作品名搜索弹幕": {
       "zh-Hans": "输入作品名搜索弹幕",
@@ -7190,6 +7290,11 @@
       "zh-Hans": "需在服务端启用 AppPush 渠道。",
       "zh-Hant": "需在伺服器端啟用 AppPush 頻道。",
       "en": "Enable the AppPush channel on your server."
+    },
+    "需要重新授权": {
+      "zh-Hans": "需要重新授权",
+      "zh-Hant": "需要重新授權",
+      "en": "Reauthorization required"
     },
     "非直流播放": {
       "zh-Hans": "非直流播放",

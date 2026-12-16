@@ -2557,6 +2557,38 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 用合成管理员走完设备授权、手动填写和确认撤销。
+  func testNativeGitHubAuthorizationSettings() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let entry = app.buttons["native-github-authorization"]
+    tap(entry, app: app)
+    XCTAssertTrue(app.staticTexts["未授权"].waitForExistence(timeout: 10))
+    tap(app.buttons["开始 GitHub 授权"], app: app)
+    XCTAssertTrue(app.staticTexts["TEST-CODE"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["打开 GitHub"].exists)
+    XCTAssertTrue(app.staticTexts["fixture-github-user"].waitForExistence(timeout: 10))
+    tap(app.buttons["手动输入令牌"], app: app)
+    let input = app.secureTextFields["native-github-token"]
+    tap(input, app: app)
+    input.typeText("synthetic-github-input")
+    tap(app.buttons["保存令牌"], app: app)
+    XCTAssertTrue(app.staticTexts["fixture-github-user"].exists)
+    XCTAssertFalse(input.exists)
+    tap(app.buttons["native-github-disconnect"], app: app)
+    let confirmation = app.buttons.matching(identifier: "native-github-disconnect-confirm").firstMatch
+    XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+    confirmation.tap()
+    XCTAssertTrue(app.staticTexts["未授权"].waitForExistence(timeout: 10))
+    let counts = try await stats()["a"]
+    XCTAssertEqual(counts?["POST api/v1/github/auth/start"], 1)
+    XCTAssertEqual(counts?["POST api/v1/github/auth/poll"], 2)
+    XCTAssertEqual(counts?["POST api/v1/github/auth/manual"], 1)
+    XCTAssertEqual(counts?["DELETE api/v1/github/auth/token"], 1)
+  }
+
   /// 验证高级设置增量保存、独立的智能助手设置入口与用户权限清单。
   func testNativeSystemSettingsAndUsersFlows() async throws {
     let app = try await signInToNativeBusiness()

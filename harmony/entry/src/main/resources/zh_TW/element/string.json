@@ -409,6 +409,10 @@
       "value": "切換服務位址"
     },
     {
+      "name": "mp_152d07be",
+      "value": "裝置授權碼已過期"
+    },
+    {
       "name": "mp_15_3e0c2a0a",
       "value": "每 15 分鐘"
     },
@@ -701,6 +705,10 @@
       "value": "登錄"
     },
     {
+      "name": "mp_2229547e",
+      "value": "輸入權杖"
+    },
+    {
       "name": "mp_223d8470",
       "value": "不轉換"
     },
@@ -829,12 +837,20 @@
       "value": "進度由高至低"
     },
     {
+      "name": "mp_284cc0ba",
+      "value": "已授權"
+    },
+    {
       "name": "mp_284e67d9",
       "value": "無法讀取裝置共享"
     },
     {
       "name": "mp_28578098",
       "value": "熱門推薦"
+    },
+    {
+      "name": "mp_287bcbe0",
+      "value": "手動輸入權杖"
     },
     {
       "name": "mp_28846eb2",
@@ -1489,6 +1505,10 @@
       "value": "站點資源"
     },
     {
+      "name": "mp_4729cfd3",
+      "value": "無法複製授權碼"
+    },
+    {
       "name": "mp_47379809",
       "value": "頭像已加載"
     },
@@ -1789,6 +1809,10 @@
       "value": "服務回應無法解析，請檢查後端版本及位址。"
     },
     {
+      "name": "mp_55b41315",
+      "value": "裝置授權碼"
+    },
+    {
       "name": "mp_55da9fd1",
       "value": "播放正片"
     },
@@ -2039,6 +2063,10 @@
     {
       "name": "mp_64525310",
       "value": "已繼續工作"
+    },
+    {
+      "name": "mp_6484b1da",
+      "value": "儲存權杖"
     },
     {
       "name": "mp_64b9a5e8",
@@ -2665,6 +2693,10 @@
       "value": "偵測到藍光"
     },
     {
+      "name": "mp_86bddceb",
+      "value": "未授權"
+    },
+    {
       "name": "mp_86c6c2eb",
       "value": "熱門電影"
     },
@@ -3197,6 +3229,10 @@
       "value": "切換顯示並調整內建及外掛推薦模組順序"
     },
     {
+      "name": "mp_a708baea",
+      "value": "需要重新授權"
+    },
+    {
       "name": "mp_a7150bcd",
       "value": "確定刪除「%s」及其下載檔案嗎？這項操作無法復原。"
     },
@@ -3291,6 +3327,10 @@
     {
       "name": "mp_ac0b720f",
       "value": "刪除歷史記錄及媒體庫檔案"
+    },
+    {
+      "name": "mp_ac3cc79f",
+      "value": "授權狀態"
     },
     {
       "name": "mp_ac62bd0c",
@@ -4069,6 +4109,10 @@
       "value": "搜尋"
     },
     {
+      "name": "mp_cbaa3cdf",
+      "value": "中斷授權"
+    },
+    {
       "name": "mp_cbc0196e",
       "value": "目標儲存"
     },
@@ -4657,6 +4701,10 @@
       "value": "無法儲存裝置共享"
     },
     {
+      "name": "mp_e09af564",
+      "value": "取消授權"
+    },
+    {
       "name": "mp_e10994d9",
       "value": "未能完成通行密鑰驗證，請重新嘗試。"
     },
@@ -4963,6 +5011,10 @@
     {
       "name": "mp_eecd16ee",
       "value": "播放清單 %s"
+    },
+    {
+      "name": "mp_ef345058",
+      "value": "複製授權碼"
     },
     {
       "name": "mp_ef84e765",
@@ -5407,6 +5459,38 @@
     {
       "name": "mp_ffd10865",
       "value": "夜間模式 / 人聲增強"
+    },
+    {
+      "name": "mp_github_09419830",
+      "value": "中斷目前的 GitHub 授權？"
+    },
+    {
+      "name": "mp_github_0f76a994",
+      "value": "開始 GitHub 授權"
+    },
+    {
+      "name": "mp_github_2ab051c5",
+      "value": "GitHub 授權請求失敗，請重試"
+    },
+    {
+      "name": "mp_github_3eecdfdf",
+      "value": "無法開啟 GitHub"
+    },
+    {
+      "name": "mp_github_9a3d87aa",
+      "value": "GitHub 授權"
+    },
+    {
+      "name": "mp_github_a4d99509",
+      "value": "GitHub 權杖"
+    },
+    {
+      "name": "mp_github_dd2d1c05",
+      "value": "GitHub 授權遭拒"
+    },
+    {
+      "name": "mp_github_e1321096",
+      "value": "開啟 GitHub"
     },
     {
       "name": "mp_github_hap_5c9903e8",

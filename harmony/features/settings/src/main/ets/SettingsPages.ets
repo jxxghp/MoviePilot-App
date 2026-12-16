@@ -6,6 +6,7 @@ import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
 import { StorageEditorSheet } from './StorageEditorSheet';
 import { ChannelSettingsSheet } from './ChannelSettingsSheet';
 import { ChannelAuthorizationSheet } from './ChannelAuthorizationSheet';
+import { GitHubAuthorizationSheet } from './GitHubAuthorizationSheet';
 import {
   buildStorageInstancesPayload,
   reorderStorageItems,
@@ -2683,6 +2684,8 @@ export struct HarmonySettingsHubPage {
 
   // 高级系统设置与智能助手设置（/api/v1/system/env）
   @State private showSystemEnvSheet: boolean = false;
+  @State private showGitHubAuthorization: boolean = false;
+  @State private gitHubAuthorizationOwner: number = -1;
   @State private sysEnvScope: 'advanced' | 'assistant' = 'advanced';
   @State private sysEnvLoading: boolean = false;
   @State private sysEnvSaving: boolean = false;
@@ -2768,6 +2771,7 @@ export struct HarmonySettingsHubPage {
   aboutToDisappear(): void {
     this.businessNotificationGeneration++;
     this.closeSystemEnvSheet();
+    this.showGitHubAuthorization = false;
     this.closeScrapingSheet();
     this.stopServerUpdatePolling();
   }
@@ -3923,6 +3927,15 @@ export struct HarmonySettingsHubPage {
   /** 每次重新读取可编辑字段，旧请求不能恢复已关闭或已切换账号的表单。 */
   private async openSystemEnvSheet(): Promise<void> {
     await this.openScopedSystemEnvSheet('advanced');
+  }
+
+  /** 从设置首页打开当前超级管理员的独立 GitHub 授权组件。 */
+  private openGitHubAuthorization(): void {
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    if (!this.isSuperuser || !repo.canConfigureSystem(owner)) { return; }
+    this.gitHubAuthorizationOwner = owner;
+    this.showGitHubAuthorization = true;
   }
 
   /** 打开智能助手设置弹层，整合悬浮入口开关与管理员服务端智能助手/模型音频配置。 */
@@ -8468,6 +8481,16 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%').alignItems(HorizontalAlign.Center)
   }
 
+  /** 使用现有设置半模态承载独立的 GitHub 授权。 */
+  @Builder
+  private gitHubAuthorizationSheetBuilder() {
+    GitHubAuthorizationSheet({
+      isDark: this.isDark,
+      owner: this.gitHubAuthorizationOwner,
+      onClose: () => { this.showGitHubAuthorization = false; }
+    })
+  }
+
   /** 高级配置按共享目录分组，并在单独的系统弹层内编辑。 */
   @Builder
   systemEnvSheetBuilder() {
@@ -8874,6 +8897,15 @@ export struct HarmonySettingsHubPage {
                 symbolTint: this.accentHex,
                 onTap: () => { this.showPasskeySettingsSheet = true; }
               })
+              if (this.isSuperuser) {
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                HarmonySettingsRow({
+                  title: harmonyText(this.locale, this.getUIContext(), 'GitHub 授权'),
+                  symbolName: 'sys.symbol.key',
+                  symbolTint: this.accentHex,
+                  onTap: () => { this.openGitHubAuthorization(); }
+                })
+              }
               Divider().color(HarmonyThemeColors.divider(this.isDark))
               Row({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
@@ -9151,6 +9183,14 @@ export struct HarmonySettingsHubPage {
       })
       Blank().width(0).height(0).bindSheet($$this.showSystemEnvSheet, this.systemEnvSheetBuilder(), {
         onDisappear: () => { this.closeSystemEnvSheet(); },
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showGitHubAuthorization, this.gitHubAuthorizationSheetBuilder(), {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

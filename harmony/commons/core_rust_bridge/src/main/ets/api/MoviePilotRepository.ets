@@ -1604,6 +1604,36 @@ export interface MpMediaServerAccountBindResult {
   binding?: MpMediaServerAccountBinding;
 }
 
+/** 设备授权后的浏览器只打开 GitHub 官方验证页。 */
+export const GITHUB_DEVICE_VERIFICATION_PAGE: string = 'https://github.com/login/device';
+
+/** 当前实例的 GitHub 授权状态，不含令牌。 */
+export interface MpGitHubTokenStatus {
+  configured: boolean;
+  valid?: boolean;
+  login: string;
+  needsReauthorization: boolean;
+}
+
+/** 一次设备授权的公开用户码及轮询间隔。 */
+export interface MpGitHubDeviceCode {
+  sessionId: string;
+  userCode: string;
+  expiresIn: number;
+  intervalSeconds: number;
+}
+
+/** 设备授权等待、完成与失败的公开协议值。 */
+export type MpGitHubDevicePollState = 'pending' | 'slow_down' | 'authorized' | 'denied' | 'expired' | 'failed';
+
+/** 后端设备授权状态及下一次轮询或完成所需的数据。 */
+export interface MpGitHubDevicePoll {
+  state: MpGitHubDevicePollState;
+  message: string;
+  retryAfter?: number;
+  status?: MpGitHubTokenStatus;
+}
+
 /** 后端自动匹配的目标存储、路径和整理方式。 */
 export interface MpManualTransferTargetHint {
   targetStorage: string;
@@ -10841,6 +10871,96 @@ export class MoviePilotRepository {
   /** 管理员和登录代次必须同时匹配，不受资源搜索开关影响。 */
   canConfigureSystem(owner: number): boolean {
     return this.isSuperuser && this.settingsSessionGeneration() === owner;
+  }
+
+  /** 读取当前管理员实例的 GitHub 脱敏状态。 */
+  async gitHubTokenStatus(owner: number): Promise<MpGitHubTokenStatus> {
+    const response = await this.gitHubAuthorizationRequest(owner, 'status');
+    return this.decodeGitHubTokenStatus(asRec(response['data']));
+  }
+
+  /** 请求设备码，仅接受官方验证地址和有效时限。 */
+  async startGitHubDeviceAuthorization(owner: number): Promise<MpGitHubDeviceCode> {
+    const response = await this.gitHubAuthorizationRequest(owner, 'start', 'POST');
+    const data = asRec(response['data']);
+    const sessionId = data?.['session_id'];
+    const userCode = data?.['user_code'];
+    const expiresIn = data?.['expires_in'];
+    const intervalSeconds = data?.['interval_seconds'];
+    if (!data || data['verification_uri'] !== GITHUB_DEVICE_VERIFICATION_PAGE ||
+        typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 128 ||
+        typeof userCode !== 'string' || !userCode.trim() ||
+        typeof expiresIn !== 'number' || !Number.isSafeInteger(expiresIn) || expiresIn <= 0 ||
+        typeof intervalSeconds !== 'number' || !Number.isSafeInteger(intervalSeconds) || intervalSeconds <= 0) {
+      throw new Error('无效的 GitHub 设备授权信息');
+    }
+    return { sessionId: sessionId, userCode: userCode, expiresIn: expiresIn, intervalSeconds: intervalSeconds };
+  }
+
+  /** 复核本次设备码，获取是否继续轮询的结果或脱敏状态。 */
+  async pollGitHubDeviceAuthorization(owner: number, sessionId: string): Promise<MpGitHubDevicePoll> {
+    if (!sessionId.trim() || sessionId.length > 128) { throw new Error('无效的 GitHub 授权会话'); }
+    const response = await this.gitHubAuthorizationRequest(owner, 'poll', 'POST', JSON.stringify({ session_id: sessionId }));
+    const data = asRec(response['data']);
+    const state = strVal(data, 'state');
+    if (state !== 'pending' && state !== 'slow_down' && state !== 'authorized' &&
+        state !== 'denied' && state !== 'expired' && state !== 'failed') {
+      throw new Error('无效的 GitHub 授权回执');
+    }
+    const retryAfter = data?.['retry_after'];
+    const status = asRec(data?.['status']);
+    return {
+      state: state as MpGitHubDevicePollState, message: strVal(data, 'message'),
+      retryAfter: typeof retryAfter === 'number' && Number.isSafeInteger(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+      status: status ? this.decodeGitHubTokenStatus(status) : undefined
+    };
+  }
+
+  /** 手动令牌只发送给当前实例的专用保存接口。 */
+  async saveGitHubToken(owner: number, token: string): Promise<MpGitHubTokenStatus> {
+    const value = token.trim();
+    if (!value || value.length > 512) { throw new Error('无效的 GitHub 令牌长度'); }
+    const response = await this.gitHubAuthorizationRequest(owner, 'manual', 'POST', JSON.stringify({ token: value }));
+    return this.decodeGitHubTokenStatus(asRec(response['data']));
+  }
+
+  /** 撤销服务端当前保存的 GitHub 授权。 */
+  async disconnectGitHubAuthorization(owner: number): Promise<void> {
+    await this.gitHubAuthorizationRequest(owner, 'token', 'DELETE');
+  }
+
+  /** 设置代次和管理员权限在请求前后均有效时才接收回执。 */
+  private async gitHubAuthorizationRequest(
+    owner: number, endpoint: string, method: 'GET' | 'POST' | 'DELETE' = 'GET', body: string = ''
+  ): Promise<Record<string, Object>> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('需要管理员权限'); }
+    const path = ['github', 'auth', endpoint];
+    let response: NativeHttpResponse;
+    switch (method) {
+      case 'POST': response = await this.postJson(path, body); break;
+      case 'DELETE': response = await this.deleteReq(path); break;
+      default: response = await this.get(path);
+    }
+    const envelope = asRec(parseJsonSafe(response.body));
+    if (!this.canConfigureSystem(owner) || response.status < 200 || response.status >= 300 ||
+        !envelope || envelope['success'] !== true) {
+      throw new Error('GitHub 授权请求失败');
+    }
+    return envelope;
+  }
+
+  /** 只接收脱敏状态，未知字段与令牌原文不进入界面状态。 */
+  private decodeGitHubTokenStatus(data: Record<string, Object> | null): MpGitHubTokenStatus {
+    const configured = data?.['configured'];
+    const valid = data?.['valid'];
+    const login = data?.['login'];
+    if (!data || typeof configured !== 'boolean') { throw new Error('无效的 GitHub 授权状态'); }
+    return {
+      configured: configured,
+      valid: typeof valid === 'boolean' ? valid : undefined,
+      login: typeof login === 'string' ? login : '',
+      needsReauthorization: data['needs_reauthorization'] === true
+    };
   }
 
   /** 按当前环境快照读取动态模块，旧版本不提供模块配置时跳过。 */
