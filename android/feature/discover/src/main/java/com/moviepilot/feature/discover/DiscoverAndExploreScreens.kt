@@ -141,6 +141,7 @@ import com.moviepilot.designsystem.NativePosterGridSkeleton
 import com.moviepilot.designsystem.NativeSectionHeader
 import com.moviepilot.designsystem.NativeTopStatusBarProgressiveBlur
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
 import com.moviepilot.designsystem.rememberIsTelevision
 import com.moviepilot.designsystem.remoteFocusHighlight
@@ -214,6 +215,7 @@ private const val MEDIA_CONTENT_STALE_MS = 5 * 60_000L
 private const val DISCOVER_CONTENT_CONSUMER = "discover"
 
 
+/** 模块文案保留共享资源键，只在显示时随当前语言解析。 */
 private fun defaultDiscoverModules(): List<DiscoverModuleToggle> = listOf(
     DiscoverModuleToggle("continue", "继续观看", true),
     DiscoverModuleToggle("movies", "热门电影", true),
@@ -485,6 +487,8 @@ fun DiscoverScreen(
     var mediaSyncedAtMs by remember { mutableLongStateOf(initialSnapshot?.mediaSyncedAtMs ?: 0L) }
     var isSyncingMediaContent by remember { mutableStateOf(false) }
 
+    val discUnavailable = moviePilotText("原盘路径不可访问，已直接继续播放")
+
     val modules = remember {
         mutableStateListOf<DiscoverModuleToggle>().apply {
             addAll(loadPersistedDiscoverModules(context, initialSnapshot?.extraSources.orEmpty()))
@@ -513,8 +517,9 @@ fun DiscoverScreen(
     /** 详情入口与快捷订阅菜单，仅读回当前订阅后进入编辑。 */
     @Composable
     fun PosterQuickMenu(item: MediaCardItem, dismiss: () -> Unit) {
+        val readbackFailed = moviePilotText("已订阅，规则读取失败，请到我的订阅中编辑")
         DropdownMenuItem(
-            text = { Text("查看影视详情") },
+            text = { Text(moviePilotText("查看影视详情")) },
             leadingIcon = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
             onClick = {
                 dismiss()
@@ -522,7 +527,7 @@ fun DiscoverScreen(
             },
         )
         DropdownMenuItem(
-            text = { Text("快捷添加订阅") },
+            text = { Text(moviePilotText("快捷添加订阅")) },
             leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },
             onClick = {
                 dismiss()
@@ -531,7 +536,7 @@ fun DiscoverScreen(
                     snackbar?.showSnackbar(msg)
                     if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(item.type)) {
                         activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId)
-                        if (activeQuickSubscribeEditor == null) snackbar?.showSnackbar("已订阅，规则读取失败，请到我的订阅中编辑")
+                        if (activeQuickSubscribeEditor == null) snackbar?.showSnackbar(readbackFailed)
                     }
                 }
             },
@@ -985,7 +990,7 @@ fun DiscoverScreen(
                                                     )
                                                 } else {
                                                     Text(
-                                                        text = "查看详情",
+                                                        text = moviePilotText("查看详情"),
                                                         color = if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.textPrimary,
                                                         fontSize = 13.sp,
                                                         fontWeight = FontWeight.SemiBold,
@@ -1035,7 +1040,7 @@ fun DiscoverScreen(
                                 item(key = "mod_continue") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "继续观看",
+                                            title = moviePilotText("继续观看"),
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -1113,7 +1118,7 @@ fun DiscoverScreen(
                                                                         )
                                                                     } else {
                                                                         if (probed?.isBluray == true) {
-                                                                            snackbar?.showSnackbar("原盘路径不可访问，已直接继续播放")
+                                                                            snackbar?.showSnackbar(discUnavailable)
                                                                         }
                                                                         playContinue(cw, manifest, siblingBundle)
                                                                     }
@@ -1189,7 +1194,7 @@ fun DiscoverScreen(
                                                             ) {
                                                                 Icon(
                                                                     Icons.Rounded.Album,
-                                                                    contentDescription = "蓝光原盘",
+                                                                    contentDescription = moviePilotText("蓝光原盘"),
                                                                     tint = colors.accent,
                                                                     modifier = Modifier.size(13.dp),
                                                                 )
@@ -1201,7 +1206,7 @@ fun DiscoverScreen(
                                                                 .fillMaxWidth()
                                                                 .padding(10.dp),
                                                         ) {
-                                                            Text("看到 ${cw.percent}%", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                                            Text(moviePilotText("看到 %d%%", cw.percent), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                                             Spacer(Modifier.height(4.dp))
                                                             Box(
                                                                 modifier = Modifier
@@ -1236,7 +1241,7 @@ fun DiscoverScreen(
                                 item(key = "mod_movies") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "热门电影",
+                                            title = moviePilotText("热门电影"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1265,7 +1270,7 @@ fun DiscoverScreen(
                                 item(key = "mod_tvs") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "热门剧集",
+                                            title = moviePilotText("热门剧集"),
                                             onClickMore = { onOpenExplore("tmdb_tvs") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1294,7 +1299,7 @@ fun DiscoverScreen(
                                 item(key = "mod_trending") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "本周趋势",
+                                            title = moviePilotText("本周趋势"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1365,7 +1370,7 @@ fun DiscoverScreen(
                                 item(key = "mod_music") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "热门音乐",
+                                            title = moviePilotText("热门音乐"),
                                             onClickMore = { onOpenExplore("music") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1418,7 +1423,7 @@ fun DiscoverScreen(
                                 item(key = "mod_douban_showing") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "豆瓣热映",
+                                            title = moviePilotText("豆瓣热映"),
                                             onClickMore = { onOpenExplore("douban_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1447,7 +1452,7 @@ fun DiscoverScreen(
                                 item(key = "mod_douban_top250") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "豆瓣 Top250",
+                                            title = moviePilotText("豆瓣 Top250"),
                                             onClickMore = { onOpenExplore("douban_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1476,7 +1481,7 @@ fun DiscoverScreen(
                                 item(key = "mod_latest") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "最新入库",
+                                            title = moviePilotText("最新入库"),
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -1505,7 +1510,7 @@ fun DiscoverScreen(
                                     val firstLib = visibleMediaLibraries.first()
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "我的媒体库",
+                                            title = moviePilotText("我的媒体库"),
                                             subtitle = firstLib.server,
                                             subtitleLeading = if (firstLib.server.isNotBlank()) {
                                                 {
@@ -1616,25 +1621,25 @@ fun DiscoverScreen(
                             "categories" -> {
                                 item(key = "mod_categories") {
                                     val categoryEntries = listOf(
-                                        Triple("TMDB 电影", "tmdb_movies", movies.firstOrNull()?.posterPath),
-                                        Triple("TMDB 剧集", "tmdb_tvs", tvs.firstOrNull()?.posterPath),
+                                        Triple(moviePilotText("TMDB 电影"), "tmdb_movies", movies.firstOrNull()?.posterPath),
+                                        Triple(moviePilotText("TMDB 剧集"), "tmdb_tvs", tvs.firstOrNull()?.posterPath),
                                         Triple(
-                                            "豆瓣电影",
+                                            moviePilotText("豆瓣电影"),
                                             "douban_movies",
                                             doubanShowing.firstOrNull()?.posterPath
                                                 ?: doubanTop250.firstOrNull()?.posterPath
                                                 ?: movies.getOrNull(1)?.posterPath,
                                         ),
-                                        Triple("豆瓣剧集", "douban_tvs", tvs.getOrNull(1)?.posterPath ?: movies.getOrNull(2)?.posterPath),
-                                        Triple("Bangumi 番剧", "bangumi", tvs.getOrNull(2)?.posterPath ?: tvs.firstOrNull()?.posterPath),
-                                        Triple("音乐探索", "music", musicAlbums.firstOrNull()?.coverUrl ?: movies.getOrNull(3)?.posterPath),
+                                        Triple(moviePilotText("豆瓣剧集"), "douban_tvs", tvs.getOrNull(1)?.posterPath ?: movies.getOrNull(2)?.posterPath),
+                                        Triple(moviePilotText("Bangumi 番剧"), "bangumi", tvs.getOrNull(2)?.posterPath ?: tvs.firstOrNull()?.posterPath),
+                                        Triple(moviePilotText("音乐探索"), "music", musicAlbums.firstOrNull()?.coverUrl ?: movies.getOrNull(3)?.posterPath),
                                     ).filter { musicFeatureEnabled || it.second != "music" }
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                         modifier = Modifier.padding(horizontal = margin),
                                     ) {
                                         NativeSectionHeader(
-                                            title = "分类浏览",
+                                            title = moviePilotText("分类浏览"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
                                         )
                                         categoryEntries.chunked(categoryCols).forEach { row ->
@@ -1715,7 +1720,7 @@ fun DiscoverScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                                    Text("自定义发现模块", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(moviePilotText("自定义发现模块"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1748,11 +1753,11 @@ fun DiscoverScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column {
-                        Text("编辑发现模块", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("开关显隐并调整首页模块展示顺序", color = colors.textSecondary, fontSize = 12.5.sp)
+                        Text(moviePilotText("编辑发现模块"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(moviePilotText("开关显隐并调整首页模块展示顺序"), color = colors.textSecondary, fontSize = 12.5.sp)
                     }
                     NativeAdaptivePill(
-                        title = "恢复默认",
+                        title = moviePilotText("恢复默认"),
                         selected = false,
                         onClick = {
                             val reset = mergeDiscoverModules(context, extraRecommendSources, forceResetDefaults = true, musicEnabled = musicFeatureEnabled)
@@ -1776,7 +1781,7 @@ fun DiscoverScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        mod.title,
+                                        if (mod.isPluginRecommend) mod.title else moviePilotText(mod.title),
                                         color = colors.textPrimary,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
@@ -1785,7 +1790,9 @@ fun DiscoverScreen(
                                     )
                                     if (mod.isPluginRecommend) {
                                         Text(
-                                            text = if (mod.subtitle.isNotBlank()) "插件推荐 · ${mod.subtitle}" else "插件推荐榜单",
+                                            text = if (mod.subtitle.isNotBlank()) {
+                                                moviePilotText("插件推荐 · %@", moviePilotText(mod.subtitle))
+                                            } else moviePilotText("插件推荐榜单"),
                                             color = colors.textMuted,
                                             fontSize = 11.5.sp,
                                             maxLines = 1,
@@ -1805,7 +1812,7 @@ fun DiscoverScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
-                                        contentDescription = "上移",
+                                        contentDescription = moviePilotText("上移"),
                                         tint = if (idx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1823,7 +1830,7 @@ fun DiscoverScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
-                                        contentDescription = "下移",
+                                        contentDescription = moviePilotText("下移"),
                                         tint = if (idx < modules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -2224,7 +2231,7 @@ private fun TelevisionRefreshButton(
     ) {
         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(if (refreshing) "刷新中…" else "刷新")
+        Text(moviePilotText(if (refreshing) "刷新中…" else "刷新"))
     }
 }
 

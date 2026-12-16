@@ -26,6 +26,16 @@
       "zh-Hant": "%@，頁內分類",
       "en": "%@, page categories"
     },
+    "%d 部": {
+      "zh-Hans": "%d 部",
+      "zh-Hant": "%d 部",
+      "en": "%d titles"
+    },
+    "%d 项内容": {
+      "zh-Hans": "%d 项内容",
+      "zh-Hant": "%d 項內容",
+      "en": "%d items"
+    },
     "6 位动态验证码 (OTP)": {
       "zh-Hans": "6 位动态验证码 (OTP)",
       "zh-Hant": "6 位數動態驗證碼 (OTP)",
@@ -50,6 +60,11 @@
       "zh-Hans": "App 导航连接已中断。请确认实例前端已更新，再重新打开。",
       "zh-Hant": "App 導航連接已中斷。請確認實例前端已更新，再重新打開。",
       "en": "The App navigation connection was interrupted. Update the instance frontend, then reopen."
+    },
+    "Bangumi 番剧": {
+      "zh-Hans": "Bangumi 番剧",
+      "zh-Hant": "Bangumi 動畫",
+      "en": "Bangumi anime"
     },
     "Cloudflare": {
       "zh-Hans": "Cloudflare",
@@ -120,6 +135,26 @@
       "zh-Hans": "STRM 直链",
       "zh-Hant": "STRM 直連",
       "en": "STRM Direct"
+    },
+    "TMDB 剧集": {
+      "zh-Hans": "TMDB 剧集",
+      "zh-Hant": "TMDB 劇集",
+      "en": "TMDB series"
+    },
+    "TMDB 电影": {
+      "zh-Hans": "TMDB 电影",
+      "zh-Hant": "TMDB 電影",
+      "en": "TMDB movies"
+    },
+    "TheMovieDB 剧集": {
+      "zh-Hans": "TheMovieDB 剧集",
+      "zh-Hant": "TheMovieDB 劇集",
+      "en": "TheMovieDB series"
+    },
+    "TheMovieDB 电影": {
+      "zh-Hans": "TheMovieDB 电影",
+      "zh-Hant": "TheMovieDB 電影",
+      "en": "TheMovieDB movies"
     },
     "VLCKit 兼容": {
       "zh-Hans": "VLCKit 兼容",
@@ -331,10 +366,20 @@
       "zh-Hant": "保存",
       "en": "Save"
     },
+    "保存中…": {
+      "zh-Hans": "保存中…",
+      "zh-Hant": "儲存中…",
+      "en": "Saving…"
+    },
     "保存偏移到服务端": {
       "zh-Hans": "保存偏移到服务端",
       "zh-Hant": "儲存偏移到伺服器",
       "en": "Save Offset to Server"
+    },
+    "保存模块顺序失败，请稍后重试。": {
+      "zh-Hans": "保存模块顺序失败，请稍后重试。",
+      "zh-Hant": "無法儲存模組順序，請稍後重試。",
+      "en": "Could not save the module order. Try again later."
     },
     "保存结果未确认，修改已保留。": {
       "zh-Hans": "保存结果未确认，修改已保留。",
@@ -486,6 +531,11 @@
       "zh-Hant": "分類探索",
       "en": "Explore Categories"
     },
+    "分类浏览": {
+      "zh-Hans": "分类浏览",
+      "zh-Hant": "分類瀏覽",
+      "en": "Browse by source"
+    },
     "分钟": {
       "zh-Hans": "分钟",
       "zh-Hant": "分鐘",
@@ -586,6 +636,11 @@
       "zh-Hant": "刷新",
       "en": "Refresh"
     },
+    "刷新中…": {
+      "zh-Hans": "刷新中…",
+      "zh-Hant": "重新整理中…",
+      "en": "Refreshing…"
+    },
     "刷新账号状态": {
       "zh-Hans": "刷新账号状态",
       "zh-Hant": "重新整理帳號狀態",
@@ -650,6 +705,11 @@
       "zh-Hans": "原生通知需要系统授权",
       "zh-Hant": "原生通知需要系統授權",
       "en": "Native notifications require permission"
+    },
+    "原盘路径不可访问，已直接继续播放": {
+      "zh-Hans": "原盘路径不可访问，已直接继续播放",
+      "zh-Hant": "無法存取原碟路徑，已繼續播放",
+      "en": "Disc path unavailable. Playback resumed."
     },
     "去授权": {
       "zh-Hans": "去授权",
@@ -1191,6 +1251,11 @@
       "zh-Hant": "已允許",
       "en": "Allowed"
     },
+    "已入库": {
+      "zh-Hans": "已入库",
+      "zh-Hant": "已入庫",
+      "en": "In library"
+    },
     "已切换至 %@": {
       "zh-Hans": "已切换至 %@",
       "zh-Hant": "已切換至 %@",
@@ -1281,6 +1346,11 @@
       "zh-Hant": "已登錄",
       "en": "Signed in"
     },
+    "已看完": {
+      "zh-Hans": "已看完",
+      "zh-Hant": "已看完",
+      "en": "Watched"
+    },
     "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转": {
       "zh-Hans": "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转",
       "zh-Hant": "已綁定個人帳號的 Emby / Jellyfin / Plex 在直連可達時優先直連播放，不可達或失敗時自動回退背景中轉",
@@ -1290,6 +1360,11 @@
       "zh-Hans": "已获取同源网关凭据，不影响 MoviePilot 账号令牌",
       "zh-Hant": "已取得同源閘道憑證，MoviePilot 帳號權杖維持有效",
       "en": "Gateway access granted. Your MoviePilot session token is unchanged."
+    },
+    "已订阅，规则读取失败，请到我的订阅中编辑": {
+      "zh-Hans": "已订阅，规则读取失败，请到我的订阅中编辑",
+      "zh-Hant": "已訂閱，無法讀取規則。請至「我的訂閱」編輯。",
+      "en": "Subscribed. The rules could not be loaded. Edit them in My subscriptions."
     },
     "已认证": {
       "zh-Hans": "已认证",
@@ -1345,6 +1420,21 @@
       "zh-Hans": "底部弹幕",
       "zh-Hant": "底部彈幕",
       "en": "Bottom Fixed"
+    },
+    "开关显隐并调整发现页内置与插件推荐模块的展示顺序": {
+      "zh-Hans": "开关显隐并调整发现页内置与插件推荐模块的展示顺序",
+      "zh-Hant": "切換顯示並調整內建及外掛推薦模組順序",
+      "en": "Show, hide, and reorder built-in and plugin modules"
+    },
+    "开关显隐并调整首页模块展示顺序": {
+      "zh-Hans": "开关显隐并调整首页模块展示顺序",
+      "zh-Hant": "切換顯示並調整首頁模組順序",
+      "en": "Show, hide, and reorder Discover modules"
+    },
+    "开启或拖动调整模块顺序": {
+      "zh-Hans": "开启或拖动调整模块顺序",
+      "zh-Hant": "開啟或拖曳調整模組順序",
+      "en": "Enable or drag to reorder modules"
     },
     "开启系统通知": {
       "zh-Hans": "开启系统通知",
@@ -1586,6 +1676,11 @@
       "zh-Hant": "快捷工具與系統診斷",
       "en": "Quick Tools & Diagnostics"
     },
+    "快捷添加订阅": {
+      "zh-Hans": "快捷添加订阅",
+      "zh-Hant": "快速新增訂閱",
+      "en": "Quick subscribe"
+    },
     "忽略 ASS 字幕特效样式": {
       "zh-Hans": "忽略 ASS 字幕特效样式",
       "zh-Hant": "忽略 ASS 字幕特效樣式",
@@ -1606,6 +1701,11 @@
       "zh-Hant": "恐怖",
       "en": "Horror"
     },
+    "恢复默认": {
+      "zh-Hans": "恢复默认",
+      "zh-Hant": "恢復預設",
+      "en": "Restore defaults"
+    },
     "悬浮智能助手": {
       "zh-Hans": "悬浮智能助手",
       "zh-Hant": "懸浮智慧助手",
@@ -1625,6 +1725,11 @@
       "zh-Hans": "我的",
       "zh-Hant": "我的",
       "en": "Mine"
+    },
+    "我的媒体库": {
+      "zh-Hans": "我的媒体库",
+      "zh-Hant": "我的媒體庫",
+      "en": "My libraries"
     },
     "我的订阅": {
       "zh-Hans": "我的订阅",
@@ -1686,6 +1791,11 @@
       "zh-Hant": "探索",
       "en": "Explore"
     },
+    "推荐榜单": {
+      "zh-Hans": "推荐榜单",
+      "zh-Hant": "推薦榜單",
+      "en": "Recommendations"
+    },
     "插件": {
       "zh-Hans": "插件",
       "zh-Hant": "外掛",
@@ -1711,6 +1821,16 @@
       "zh-Hant": "外掛市集",
       "en": "Plugin Market"
     },
+    "插件推荐 · %@": {
+      "zh-Hans": "插件推荐 · %@",
+      "zh-Hant": "外掛推薦 · %@",
+      "en": "Plugin recommendation · %@"
+    },
+    "插件推荐榜单": {
+      "zh-Hans": "插件推荐榜单",
+      "zh-Hant": "外掛推薦榜單",
+      "en": "Plugin recommendations"
+    },
     "插件运行、配置与数据页": {
       "zh-Hans": "插件运行、配置与数据页",
       "zh-Hant": "外掛執行、設定與資料頁",
@@ -1735,6 +1855,11 @@
       "zh-Hans": "搜索与元数据来源",
       "zh-Hant": "搜尋與中繼資料來源",
       "en": "Search & Metadata Sources"
+    },
+    "搜索媒体": {
+      "zh-Hans": "搜索媒体",
+      "zh-Hant": "搜尋媒體",
+      "en": "Search media"
     },
     "搜索弹幕剧集": {
       "zh-Hans": "搜索弹幕剧集",
@@ -2146,6 +2271,11 @@
       "zh-Hant": "暫無已安裝外掛",
       "en": "No installed plugins"
     },
+    "暂无推荐内容": {
+      "zh-Hans": "暂无推荐内容",
+      "zh-Hant": "暫無推薦內容",
+      "en": "No recommendations yet"
+    },
     "暂无热门推荐": {
       "zh-Hans": "暂无热门推荐",
       "zh-Hant": "暫無熱門推薦",
@@ -2185,6 +2315,16 @@
       "zh-Hans": "暂时无法读取，请解锁设备、检查连接后重试。",
       "zh-Hant": "暫時無法讀取，請解鎖設備、檢查連接後重試。",
       "en": "Unable to load. Unlock your device, check the connection and retry."
+    },
+    "暂时无法载入发现内容": {
+      "zh-Hans": "暂时无法载入发现内容",
+      "zh-Hant": "暫時無法載入發現內容",
+      "en": "Could not load Discover"
+    },
+    "暂时无法载入更多作品": {
+      "zh-Hans": "暂时无法载入更多作品",
+      "zh-Hant": "暫時無法載入更多作品",
+      "en": "Could not load more titles"
     },
     "暂时无法载入热门推荐": {
       "zh-Hans": "暂时无法载入热门推荐",
@@ -2230,6 +2370,11 @@
       "zh-Hans": "更改服务地址",
       "zh-Hant": "更改服務地址",
       "en": "Change server address"
+    },
+    "最新入库": {
+      "zh-Hans": "最新入库",
+      "zh-Hant": "最新入庫",
+      "en": "Recently added"
     },
     "月份": {
       "zh-Hans": "月份",
@@ -2356,6 +2501,11 @@
       "zh-Hant": "未認證",
       "en": "Unverified"
     },
+    "本周趋势": {
+      "zh-Hans": "本周趋势",
+      "zh-Hant": "本週趨勢",
+      "en": "Trending this week"
+    },
     "本地缓存清理": {
       "zh-Hans": "本地缓存清理",
       "zh-Hant": "清除本機快取",
@@ -2381,15 +2531,40 @@
       "zh-Hant": "權限角色",
       "en": "Roles"
     },
+    "查看全部%@": {
+      "zh-Hans": "查看全部%@",
+      "zh-Hant": "查看全部%@",
+      "en": "See all %@"
+    },
+    "查看全部分类探索": {
+      "zh-Hans": "查看全部分类探索",
+      "zh-Hant": "查看所有探索來源",
+      "en": "See all discovery sources"
+    },
     "查看官方发布": {
       "zh-Hans": "查看官方发布",
       "zh-Hant": "檢視官方發佈",
       "en": "View official releases"
     },
+    "查看影视详情": {
+      "zh-Hans": "查看影视详情",
+      "zh-Hant": "查看影視詳情",
+      "en": "View details"
+    },
+    "查看更多%@": {
+      "zh-Hans": "查看更多%@",
+      "zh-Hant": "查看更多%@",
+      "en": "See more %@"
+    },
     "查看服务概览、下载、近期入库与订阅。": {
       "zh-Hans": "查看服务概览、下载、近期入库与订阅。",
       "zh-Hant": "查看服務概覽、下載、近期入庫與訂閱。",
       "en": "View server overview, downloads, recent imports and subscriptions."
+    },
+    "查看详情": {
+      "zh-Hans": "查看详情",
+      "zh-Hant": "查看詳情",
+      "en": "View details"
     },
     "标准缓冲": {
       "zh-Hans": "标准缓冲",
@@ -2490,6 +2665,11 @@
       "zh-Hans": "正在读取通知绑定…",
       "zh-Hant": "正在讀取通知綁定…",
       "en": "Loading notification pairing…"
+    },
+    "正在载入发现内容…": {
+      "zh-Hans": "正在载入发现内容…",
+      "zh-Hant": "正在載入發現內容…",
+      "en": "Loading Discover…"
     },
     "正在进行 Cloudflare Access 认证…": {
       "zh-Hans": "正在进行 Cloudflare Access 认证…",
@@ -2756,6 +2936,11 @@
       "zh-Hant": "熱門電影",
       "en": "Popular movies"
     },
+    "热门音乐": {
+      "zh-Hans": "热门音乐",
+      "zh-Hant": "熱門音樂",
+      "en": "Popular music"
+    },
     "照片图库": {
       "zh-Hans": "照片图库",
       "zh-Hant": "照片圖庫",
@@ -2876,6 +3061,11 @@
       "zh-Hant": "直流播放",
       "en": "Direct Stream"
     },
+    "看到 %d%%": {
+      "zh-Hans": "看到 %d%%",
+      "zh-Hant": "已看 %d%%",
+      "en": "%d%% watched"
+    },
     "真人秀": {
       "zh-Hans": "真人秀",
       "zh-Hant": "實境節目",
@@ -2946,6 +3136,11 @@
       "zh-Hant": "空值",
       "en": "Empty value"
     },
+    "立即播放": {
+      "zh-Hans": "立即播放",
+      "zh-Hant": "立即播放",
+      "en": "Play now"
+    },
     "立即重试": {
       "zh-Hans": "立即重试",
       "zh-Hant": "立即重試",
@@ -2980,6 +3175,11 @@
       "zh-Hans": "简繁转换",
       "zh-Hant": "簡繁轉換",
       "en": "Chinese Script Conversion"
+    },
+    "管理发现模块": {
+      "zh-Hans": "管理发现模块",
+      "zh-Hant": "管理發現模組",
+      "en": "Manage Discover modules"
     },
     "管理员": {
       "zh-Hans": "管理员",
@@ -3106,6 +3306,16 @@
       "zh-Hant": "繼續收聽？",
       "en": "Resume listening?"
     },
+    "继续观看": {
+      "zh-Hans": "继续观看",
+      "zh-Hant": "繼續觀看",
+      "en": "Continue watching"
+    },
+    "继续观看，%@，%@": {
+      "zh-Hans": "继续观看，%@，%@",
+      "zh-Hant": "繼續觀看，%@，%@",
+      "en": "Continue watching, %@, %@"
+    },
     "继续观看？": {
       "zh-Hans": "继续观看？",
       "zh-Hant": "繼續觀看？",
@@ -3120,6 +3330,11 @@
       "zh-Hans": "编辑",
       "zh-Hant": "編輯",
       "en": "Edit"
+    },
+    "编辑发现模块": {
+      "zh-Hans": "编辑发现模块",
+      "zh-Hant": "編輯發現模組",
+      "en": "Edit Discover modules"
     },
     "编辑计划": {
       "zh-Hans": "编辑计划",
@@ -3186,6 +3401,11 @@
       "zh-Hant": "自訂值會原樣交給外掛處理。",
       "en": "Custom values are passed to the plugin unchanged."
     },
+    "自定义发现模块": {
+      "zh-Hans": "自定义发现模块",
+      "zh-Hant": "自訂發現模組",
+      "en": "Customize Discover modules"
+    },
     "自定义弹弹play 兼容 API 地址": {
       "zh-Hans": "自定义弹弹play 兼容 API 地址",
       "zh-Hant": "自訂彈彈play 相容 API 位址",
@@ -3225,6 +3445,11 @@
       "zh-Hans": "蓝光光盘",
       "zh-Hant": "藍光光碟",
       "en": "Blu-ray Disc"
+    },
+    "蓝光原盘": {
+      "zh-Hans": "蓝光原盘",
+      "zh-Hant": "藍光原碟",
+      "en": "Blu-ray disc"
     },
     "表达式": {
       "zh-Hans": "表达式",
@@ -3496,6 +3721,26 @@
       "zh-Hant": "讀取通行密鑰失敗，請稍後重試。",
       "en": "Could not load passkeys. Try again later."
     },
+    "豆瓣 Top250": {
+      "zh-Hans": "豆瓣 Top250",
+      "zh-Hant": "豆瓣 Top250",
+      "en": "Douban Top 250"
+    },
+    "豆瓣剧集": {
+      "zh-Hans": "豆瓣剧集",
+      "zh-Hant": "豆瓣劇集",
+      "en": "Douban series"
+    },
+    "豆瓣热映": {
+      "zh-Hans": "豆瓣热映",
+      "zh-Hant": "豆瓣熱映",
+      "en": "Now showing on Douban"
+    },
+    "豆瓣电影": {
+      "zh-Hans": "豆瓣电影",
+      "zh-Hant": "豆瓣電影",
+      "en": "Douban movies"
+    },
     "账号与服务": {
       "zh-Hans": "账号与服务",
       "zh-Hant": "帳號與服務",
@@ -3605,6 +3850,16 @@
       "zh-Hans": "返回全屏",
       "zh-Hant": "返回全螢幕",
       "en": "Return to full screen"
+    },
+    "还有 %d 集未看": {
+      "zh-Hans": "还有 %d 集未看",
+      "zh-Hant": "還有 %d 集未看",
+      "en": "Unwatched episodes: %d"
+    },
+    "还没有可展示的内容": {
+      "zh-Hans": "还没有可展示的内容",
+      "zh-Hant": "目前沒有可顯示的內容",
+      "en": "No content to show yet"
     },
     "这条通知属于其他实例或账号，请切换后查看通知中心。": {
       "zh-Hans": "这条通知属于其他实例或账号，请切换后查看通知中心。",
@@ -3871,6 +4126,11 @@
       "zh-Hant": "重新訂閱",
       "en": "Resubscribe"
     },
+    "重新载入": {
+      "zh-Hans": "重新载入",
+      "zh-Hant": "重新載入",
+      "en": "Reload"
+    },
     "重新进行 Cloudflare Access 认证": {
       "zh-Hans": "重新进行 Cloudflare Access 认证",
       "zh-Hant": "重新進行 Cloudflare Access 驗證",
@@ -3931,6 +4191,11 @@
       "zh-Hant": "隱藏密碼",
       "en": "Hide password"
     },
+    "隐藏的模块不会在「发现」页中显示，可随时重新开启。": {
+      "zh-Hans": "隐藏的模块不会在「发现」页中显示，可随时重新开启。",
+      "zh-Hant": "隱藏的模組不會在「發現」頁顯示，可隨時重新開啟。",
+      "en": "You can turn hidden modules back on at any time."
+    },
     "需在服务端启用 AppPush 渠道。": {
       "zh-Hans": "需在服务端启用 AppPush 渠道。",
       "zh-Hant": "需在伺服器端啟用 AppPush 頻道。",
@@ -3946,10 +4211,20 @@
       "zh-Hant": "音樂",
       "en": "Music"
     },
+    "音乐专辑": {
+      "zh-Hans": "音乐专辑",
+      "zh-Hant": "音樂專輯",
+      "en": "Music album"
+    },
     "音乐中心": {
       "zh-Hans": "音乐中心",
       "zh-Hant": "音樂中心",
       "en": "Music"
+    },
+    "音乐探索": {
+      "zh-Hans": "音乐探索",
+      "zh-Hant": "音樂探索",
+      "en": "Explore music"
     },
     "音乐订阅": {
       "zh-Hans": "音乐订阅",
@@ -4015,6 +4290,11 @@
       "zh-Hans": "项目 %d",
       "zh-Hant": "項目 %d",
       "en": "Item %d"
+    },
+    "预览数据": {
+      "zh-Hans": "预览数据",
+      "zh-Hant": "預覽資料",
+      "en": "Preview data"
     },
     "预设选项": {
       "zh-Hans": "预设选项",

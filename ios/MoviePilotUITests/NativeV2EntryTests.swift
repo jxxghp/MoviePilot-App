@@ -8866,6 +8866,57 @@ final class NativeV2EntryTests: XCTestCase {
     app.terminate()
   }
 
+  /// 登录后切换实例语言，发现栏目、分页标题和模块编辑按钮随之更新。
+  func testNativeDiscoverUsesLanguageFromSettings() async throws {
+    let app = try await signInToNativeBusiness(extra: ["-nativeV2.showFloatingAssistant", "NO"])
+    defer { app.terminate() }
+    let moreMovies = app.buttons["native-discover-more-热门电影"]
+    XCTAssertTrue(moreMovies.waitForExistence(timeout: 15))
+    let cases = [
+      (
+        option: "English", tab: "Discover", more: "See all Popular movies", rail: "Popular movies",
+        sheet: "Edit Discover modules", cancel: "Cancel"
+      ),
+      (
+        option: "繁體中文", tab: "發現", more: "查看全部熱門電影", rail: "熱門電影",
+        sheet: "編輯發現模組", cancel: "取消"
+      ),
+      (
+        option: "简体中文", tab: "发现", more: "查看全部热门电影", rail: "热门电影",
+        sheet: "编辑发现模块", cancel: "取消"
+      ),
+    ]
+    for language in cases {
+      openSettingsHub(app: app)
+      let languageMenu = app.buttons["native-v2-language"]
+      reveal(languageMenu, app: app)
+      tap(languageMenu, app: app)
+      tap(app.buttons[language.option], app: app)
+      let discover = tabButton(language.tab, app: app)
+      XCTAssertTrue(discover.waitForExistence(timeout: 10))
+      tap(discover, app: app)
+      XCTAssertTrue(moreMovies.waitForExistence(timeout: 15))
+      XCTAssertEqual(moreMovies.label, language.more)
+
+      if language.option == "English" {
+        reveal(moreMovies, app: app)
+        tap(moreMovies, app: app)
+        let rail = app.navigationBars[language.rail]
+        XCTAssertTrue(rail.waitForExistence(timeout: 10))
+        tap(rail.buttons.firstMatch, app: app)
+      }
+
+      let manageModules = app.buttons["native-discover-manage-modules"]
+      reveal(manageModules, app: app)
+      tap(manageModules, app: app)
+      XCTAssertTrue(app.navigationBars[language.sheet].waitForExistence(timeout: 10))
+      let cancel = app.buttons["native-modules-cancel"]
+      XCTAssertEqual(cancel.label, language.cancel)
+      tap(cancel, app: app)
+    }
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
   /// 清理仅限定四个合成地址，专用模拟器也不通过全局重置绕过正常忘记流程。
   private func cleanPicker(extra: [String] = []) throws -> XCUIApplication {
     guard ProcessInfo.processInfo.environment["MOVIEPILOT_NATIVE_V2_E2E"] == "1" else {
@@ -8890,7 +8941,8 @@ final class NativeV2EntryTests: XCTestCase {
         // 固定原始 ID；删除后不能让 index 0 自动指向下一个实例，误判目标仍存在。
         let row = app.buttons[candidate.identifier]
         reveal(row, app: app)
-        let deleteButton = app.buttons["删除"].firstMatch
+        let deleteLabels = NSPredicate(format: "label IN %@", ["删除", "刪除", "Delete"])
+        let deleteButton = app.buttons.matching(deleteLabels).firstMatch
         for attempt in 0..<3 {
           if attempt == 0 {
             row.swipeLeft()
@@ -8905,7 +8957,7 @@ final class NativeV2EntryTests: XCTestCase {
         }
         XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
         deleteButton.tap()
-        let confirmDelete = app.alerts.buttons["删除"].firstMatch
+        let confirmDelete = app.alerts.buttons.matching(deleteLabels).firstMatch
         XCTAssertTrue(confirmDelete.waitForExistence(timeout: 5))
         confirmDelete.tap()
         let gone = XCTNSPredicateExpectation(

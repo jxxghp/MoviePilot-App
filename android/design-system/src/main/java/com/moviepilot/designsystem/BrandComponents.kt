@@ -138,6 +138,7 @@ fun NativeUnplayedCountBadge(
 ) {
     if (unplayedCount <= 0) return
 
+    val unplayedLabel = moviePilotText("还有 %d 集未看", unplayedCount)
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
@@ -153,7 +154,7 @@ fun NativeUnplayedCountBadge(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics {
-                contentDescription = "还有 $unplayedCount 集未看"
+                contentDescription = unplayedLabel
             },
         )
     }
@@ -710,14 +711,14 @@ fun NativeSectionHeader(
             if (onClickMore != null) {
                 if (subtitle.isNullOrBlank()) {
                     Text(
-                        text = "全部",
+                        text = moviePilotText("全部"),
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
                     )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "查看更多$title",
+                    contentDescription = moviePilotText("查看更多%@", title),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -1136,7 +1137,7 @@ fun NativePosterCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = if (watched) "已看完" else "已入库",
+                        contentDescription = moviePilotText(if (watched) "已看完" else "已入库"),
                         tint = Color.White,
                         modifier = Modifier.size(13.dp),
                     )
