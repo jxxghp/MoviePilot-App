@@ -381,10 +381,37 @@ test('源码接线约束：DiscoverPages 与 DashboardPages 均持久化模块�
   assert.match(discoverSrc, /NativeHuksStore\.shared\(\)\.saveAppearanceJson\(snapshot\)/)
   assert.match(discoverSrc, /onCancel:\s*\(\)\s*=>\s*\{\s*this\.flushModulesToDisk\(\);/)
 
-  assert.match(dashboardSrc, /@StorageLink\(HarmonyAppearanceStore\.KEY_DASHBOARD_MODULES\)\s+@Watch\('onModulesRawChanged'\)/)
-  assert.match(dashboardSrc, /HarmonyAppearanceStore\.saveDashboardModules\(this\.modules\)/)
+  assert.match(dashboardSrc, /@StorageProp\(HarmonyAppearanceStore\.KEY_DASHBOARD_SCOPES\)\s+@Watch\('onModulesRawChanged'\)/)
+  assert.match(dashboardSrc, /HarmonyAppearanceStore\.saveDashboardModules\(this\.modules, scope\)/)
   assert.match(dashboardSrc, /NativeHuksStore\.shared\(\)\.saveAppearanceJson\(snapshot\)/)
-  assert.match(dashboardSrc, /onCancel:\s*\(\)\s*=>\s*\{\s*this\.flushModulesToDisk\(\);/)
+})
+
+test('仪表盘模块偏好按实例和账号隔离，保留旧内置设置和暂时缺席插件的插槽', () => {
+  const { HarmonyAppearanceStore } = createSessionSandbox(new Map())
+  const legacy = JSON.stringify([{ id: 'medals', title: '社区勋章', enabled: false }])
+  const libraryCard = { id: 'plugin_dashboard:["Library",""]', title: '旧名称', enabled: true }
+  const secondCard = { id: 'plugin_dashboard:["Library","extra"]', title: '另一张卡片', enabled: true }
+  const scope = 'nas-a-account-10'
+  const initial = HarmonyAppearanceStore.dashboardModules(scope, '{}', legacy, [libraryCard])
+  assert.equal(initial[0].enabled, false)
+  const snapshot = JSON.parse(HarmonyAppearanceStore.saveDashboardModules([
+    { ...libraryCard, enabled: false }, ...initial.filter(item => item.id !== libraryCard.id),
+  ], scope))
+  const saved = snapshot.dashboardModuleScopes
+  assert.equal(saved.includes('旧名称'), false)
+  const missing = HarmonyAppearanceStore.dashboardModules(scope, saved, legacy, [secondCard])
+  assert.equal(missing[0].id, libraryCard.id)
+  assert.equal(missing[0].enabled, false)
+  assert.equal(missing[0].title, '')
+  const returned = HarmonyAppearanceStore.dashboardModules(scope, saved, legacy,
+    [{ ...libraryCard, title: '恢复后的名称' }, secondCard])
+  assert.equal(returned[0].title, '恢复后的名称')
+  assert.equal(returned[0].enabled, false)
+  for (const other of ['nas-a-account-20', 'nas-b-account-10']) {
+    const isolated = HarmonyAppearanceStore.dashboardModules(other, saved, legacy, [libraryCard])
+    assert.equal(isolated.find(item => item.id === libraryCard.id).enabled, true)
+    assert.equal(isolated[0].id, 'medals')
+  }
 })
 
 /** 音乐关闭时服务端不下发音乐插件源，保存其他模块后仍能恢复其原始偏好。 */

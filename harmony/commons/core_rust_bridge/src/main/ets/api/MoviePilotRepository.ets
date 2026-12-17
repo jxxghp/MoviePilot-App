@@ -220,6 +220,22 @@ export interface MpDashboardStats {
   scheduleCount: number;
 }
 
+/** 一张插件仪表板卡片的目录项及稳定身份。 */
+export interface MpPluginDashboardMeta {
+  id: string;
+  key: string;
+  name: string;
+}
+
+/** 当前实例返回的可原生渲染仪表板卡片。 */
+export interface MpPluginDashboardData {
+  name: string;
+  title: string;
+  subtitle: string;
+  showBorder: boolean;
+  elements: Object[];
+}
+
 export interface MpCommunityMedal {
   id: string;
   title: string;
@@ -6844,6 +6860,64 @@ export class MoviePilotRepository {
     return queryPart.length > 0 ? `${segs.join('/')}?${queryPart}` : segs.join('/');
   }
 
+  /** 在当前管理员会话中读取插件仪表板目录，区分空目录与暂时失败。 */
+  async fetchPluginDashboardMetadata(owner: number): Promise<MpPluginDashboardMeta[] | null> {
+    if (!this.canConfigureSystem(owner)) { return []; }
+    const reply = await this.get(['plugin', 'dashboard', 'meta'], {}, false, undefined, 10000);
+    if (!this.canConfigureSystem(owner) || reply.status === 401 || reply.status === 403) { return []; }
+    const parsed = parseJsonSafe(reply.body);
+    if (reply.status !== 200 || asRec(parsed)?.['success'] === false || !hasArrayPayload(parsed)) { return null; }
+
+    const cards: MpPluginDashboardMeta[] = [];
+    const seen = new Set<string>();
+    for (const value of unwrapArray(parsed)) {
+      const row = asRec(value);
+      const id = typeof row?.['id'] === 'string' ? row['id'] as string : '';
+      const rawKey = row?.['key'];
+      const key = typeof rawKey === 'string' ? rawKey : '';
+      if (!id || !this.validPluginDashboardSegment(id) || !this.validPluginDashboardSegment(key) ||
+        (rawKey !== undefined && rawKey !== null && typeof rawKey !== 'string')) { continue; }
+      const identity = JSON.stringify([id, key]);
+      if (seen.has(identity)) { continue; }
+      seen.add(identity);
+      cards.push({ id: id, key: key, name: strVal(row, 'name') || id });
+    }
+    return cards;
+  }
+
+  /** 读取插件卡片，兼容直接数据和 V3 信封，按目录身份验证收到的内容。 */
+  async fetchPluginDashboardCard(owner: number, meta: MpPluginDashboardMeta): Promise<MpPluginDashboardData | null> {
+    if (!this.canConfigureSystem(owner) || !meta.id || !this.validPluginDashboardSegment(meta.id) ||
+      !this.validPluginDashboardSegment(meta.key)) { return null; }
+    const path = ['plugin', 'dashboard', meta.id];
+    if (meta.key) { path.push(meta.key); }
+    const reply = await this.get(path, {}, false, undefined, 10000);
+    if (!this.canConfigureSystem(owner) || reply.status === 401 || reply.status === 403 || reply.status === 404) { return null; }
+    if (reply.status !== 200) { throw new Error('插件组件读取失败'); }
+    const parsed = parseJsonSafe(reply.body);
+    if (asRec(parsed)?.['success'] === false) { throw new Error('插件组件读取失败'); }
+    const data = unwrapObject(parsed);
+    if (!data || strVal(data, 'id', meta.id) !== meta.id || strVal(data, 'key') !== meta.key) { return null; }
+    const mode = strVal(data, 'render_mode').trim().toLowerCase();
+    if (mode && mode !== 'vuetify') { return null; }
+    const elements = asArr(data['elements']);
+    if (elements.length === 0) { return null; }
+    const attrs = asRec(data['attrs']);
+    return {
+      name: strVal(data, 'name').trim() || meta.name,
+      title: strVal(attrs, 'title').trim(),
+      subtitle: strVal(attrs, 'subtitle').trim(),
+      showBorder: boolVal(attrs, 'border', true),
+      elements: elements
+    };
+  }
+
+  /** 验证插件 ID 和卡片键只占 API URL 的一个路径段。 */
+  private validPluginDashboardSegment(value: string): boolean {
+    return value.length <= 160 && value !== '.' && value !== '..' && !/[\/\\%?#\u0000-\u001f\u007f]/.test(value);
+  }
+
+  /** 读取插件的原生或 Vue 配置文档。 */
   async fetchPluginFormJson(pluginId: string): Promise<string> {
     const resp = await this.get(['plugin', 'form', pluginId]);
     return resp.status === 200 ? resp.body : '{}';

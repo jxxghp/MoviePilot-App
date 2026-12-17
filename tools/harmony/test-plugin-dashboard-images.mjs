@@ -106,3 +106,29 @@ test('极端图片尺寸和宽高比仍产生有限的原生布局', () => {
   assert.equal(image.width, 4096)
   assert.equal(image.height, 4096)
 })
+
+test('仪表盘共用渲染器保留原生环图值、带分类序列与暂无数据提示', () => {
+  const cards = extractors.pluginDashboardBlocks([
+    { component: 'VApexChart', props: { options: { chart: { type: 'donut' }, title: { text: '任务分布' },
+      labels: ['整理', '签到'] }, series: [18, 12] } },
+    { component: 'VChart', props: { type: 'bar', series: [{ name: '存量', data: [[2025, -5], { x: '当前', y: 12 }] }] } },
+    { component: 'VApexChart', props: { options: { noData: { text: '暂无样本' } }, series: [null] } },
+  ], base)
+  assert.equal(cards[0].title, '任务分布')
+  assert.deepEqual(JSON.parse(JSON.stringify(cards[0].chart)), {
+    type: 'donut', points: [{ label: '整理', value: 18 }, { label: '签到', value: 12 }],
+  })
+  assert.deepEqual(JSON.parse(JSON.stringify(cards[1].chart.points)), [
+    { label: '存量 · 2025', value: -5 }, { label: '存量 · 当前', value: 12 },
+  ])
+  assert.equal(cards[2].body, '暂无样本')
+  assert.equal(cards[2].chart.points.length, 0)
+})
+
+test('深层或超大卡片跳过，同一卡片中的有效节点可正常展示', () => {
+  let deep = { component: 'span', text: '太深' }
+  for (let level = 0; level < 25; level++) { deep = { component: 'div', children: [deep] } }
+  assert.equal(extractors.pluginDashboardBlocks([deep], base).length, 0)
+  assert.equal(extractors.pluginDashboardBlocks(Array(1201).fill(deep), base).length, 0)
+  assert.equal(extractors.pluginDashboardBlocks([null, false, { component: 'span', text: '有效' }], base)[0].body, '有效')
+})

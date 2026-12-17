@@ -931,6 +931,11 @@
       "zh-Hant": "相容核心（VLCKit）",
       "en": "Legacy (VLCKit)"
     },
+    "内存占用": {
+      "zh-Hans": "内存占用",
+      "zh-Hant": "記憶體使用量",
+      "en": "Memory usage"
+    },
     "内容": {
       "zh-Hans": "内容",
       "zh-Hant": "內容",
@@ -1921,6 +1926,11 @@
       "zh-Hant": "媒體庫",
       "en": "Library"
     },
+    "媒体库统计": {
+      "zh-Hans": "媒体库统计",
+      "zh-Hant": "媒體庫統計",
+      "en": "Library statistics"
+    },
     "媒体数据源": {
       "zh-Hans": "媒体数据源",
       "zh-Hant": "媒體資料來源",
@@ -2011,6 +2021,11 @@
       "zh-Hant": "儲存空間媒體",
       "en": "Media from storage"
     },
+    "存储空间": {
+      "zh-Hans": "存储空间",
+      "zh-Hant": "儲存空間",
+      "en": "Storage space"
+    },
     "存储选项加载失败，请关闭后重试。": {
       "zh-Hans": "存储选项加载失败，请关闭后重试。",
       "zh-Hant": "無法載入儲存選項，請關閉後重試。",
@@ -2040,6 +2055,11 @@
       "zh-Hans": "完整表达式",
       "zh-Hant": "完整運算式",
       "en": "Full expression"
+    },
+    "定时任务概览": {
+      "zh-Hans": "定时任务概览",
+      "zh-Hant": "排程概覽",
+      "en": "Scheduled tasks"
     },
     "定时服务": {
       "zh-Hans": "定时服务",
@@ -3686,6 +3706,11 @@
       "zh-Hant": "整理請求失敗：%@",
       "en": "Organization request failed: %@"
     },
+    "整理趋势": {
+      "zh-Hans": "整理趋势",
+      "zh-Hant": "整理趨勢",
+      "en": "Organization trends"
+    },
     "整理队列": {
       "zh-Hans": "整理队列",
       "zh-Hant": "整理佇列",
@@ -4215,6 +4240,11 @@
       "zh-Hans": "暂无同名 LRC 歌词",
       "zh-Hant": "暫無同名 LRC 歌詞",
       "en": "No matching LRC lyrics"
+    },
+    "暂无图表数据": {
+      "zh-Hans": "暂无图表数据",
+      "zh-Hant": "暫無圖表資料",
+      "en": "No chart data"
     },
     "暂无已启用的媒体服务器": {
       "zh-Hans": "暂无已启用的媒体服务器",
@@ -5091,6 +5121,11 @@
       "zh-Hant": "海報暫不可用",
       "en": "Poster unavailable"
     },
+    "消息中心": {
+      "zh-Hans": "消息中心",
+      "zh-Hant": "訊息中心",
+      "en": "Message center"
+    },
     "消息推送配置": {
       "zh-Hans": "消息推送配置",
       "zh-Hant": "訊息推播設定",
@@ -5626,6 +5661,11 @@
       "zh-Hant": "社群分享",
       "en": "Community shares"
     },
+    "社区勋章": {
+      "zh-Hans": "社区勋章",
+      "zh-Hant": "社群勳章",
+      "en": "Community medals"
+    },
     "离线，点击重试": {
       "zh-Hans": "离线，点击重试",
       "zh-Hant": "離線，點按以重試",
@@ -5956,6 +5996,11 @@
       "zh-Hant": "編輯發現模組",
       "en": "Edit Discover modules"
     },
+    "编辑我的模块": {
+      "zh-Hans": "编辑我的模块",
+      "zh-Hant": "編輯我的模組",
+      "en": "Edit dashboard"
+    },
     "编辑计划": {
       "zh-Hans": "编辑计划",
       "zh-Hant": "編輯排程",
@@ -6080,6 +6125,11 @@
       "zh-Hans": "自定义弹弹play 兼容 API 地址",
       "zh-Hant": "自訂彈彈play 相容 API 位址",
       "en": "Custom DandanPlay-Compatible API URL"
+    },
+    "自定义我的模块": {
+      "zh-Hans": "自定义我的模块",
+      "zh-Hant": "自訂我的模組",
+      "en": "Customize dashboard"
     },
     "自定义探索": {
       "zh-Hans": "自定义探索",
@@ -7190,6 +7240,11 @@
       "zh-Hans": "重试分类预览",
       "zh-Hant": "重試分類預覽",
       "en": "Retry classification preview"
+    },
+    "重试加载插件卡片": {
+      "zh-Hans": "重试加载插件卡片",
+      "zh-Hant": "重試載入外掛卡片",
+      "en": "Retry loading plugin cards"
     },
     "重试执行分类": {
       "zh-Hans": "重试执行分类",

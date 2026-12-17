@@ -116,6 +116,8 @@ export {
   MpSeasonInfo,
   MpMediaDetailBundle,
   MpDashboardStats,
+  MpPluginDashboardMeta,
+  MpPluginDashboardData,
   MpDownloaderSample,
   MpSystemUpdateStatus,
   MpSystemUpdateItem,

@@ -170,6 +170,7 @@ export class HarmonyAppearanceStore {
   static readonly KEY_SAFE_RIGHT_VP = 'mp_safe_right_vp';
   static readonly KEY_DISCOVER_MODULES = 'mp_discover_modules_v2';
   static readonly KEY_DASHBOARD_MODULES = 'mp_dashboard_modules_v3';
+  static readonly KEY_DASHBOARD_SCOPES = 'mp_dashboard_modules_scoped';
 
   /** 确保 AppStorage 中存在全部外观、窗口与安全避让区默认键值（已存在时不覆盖）。 */
   static ensureAppStorageDefaults(): void {
@@ -204,6 +205,7 @@ export class HarmonyAppearanceStore {
     ensure<number>(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP, 0);
     ensure<string>(HarmonyAppearanceStore.KEY_DISCOVER_MODULES, JSON.stringify(DEFAULT_DISCOVER_MODULES));
     ensure<string>(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(DEFAULT_DASHBOARD_MODULES));
+    ensure<string>(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES, '{}');
   }
 
   /** 初始化外观与窗口的默认值，随后由持久化快照和系统配置恢复。 */
@@ -228,6 +230,7 @@ export class HarmonyAppearanceStore {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP, 0);
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DISCOVER_MODULES, JSON.stringify(DEFAULT_DISCOVER_MODULES));
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(DEFAULT_DASHBOARD_MODULES));
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES, '{}');
   }
 
   /** 根据系统首选语言顺序解析支持的语言，保留繁体地区和脚本。 */
@@ -419,6 +422,7 @@ export class HarmonyAppearanceStore {
     if (legacyLocale.length > 0) { snap['locale'] = legacyLocale; }
     snap['discoverModules'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) ?? '';
     snap['dashboardModulesV3'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES) ?? '';
+    snap['dashboardModuleScopes'] = AppStorage.get<string>(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES) ?? '{}';
     return JSON.stringify(snap);
   }
 
@@ -428,10 +432,37 @@ export class HarmonyAppearanceStore {
     return HarmonyAppearanceStore.exportSnapshot();
   }
 
-  /** 将最新「我的」仪表盘模块编排同步写入 AppStorage，并返回可供落盘的完整快照 JSON。 */
-  static saveDashboardModules(modules: CustomModulePref[]): string {
-    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(modules));
+  /** 按登录身份保存排序和显隐，原有全局设置继续作为旧版本偏好的来源。 */
+  static saveDashboardModules(modules: CustomModulePref[], scope: string = ''): string {
+    if (scope) {
+      const saved = HarmonyAppearanceStore.dashboardScopes(
+        AppStorage.get<string>(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES) ?? '{}');
+      saved[scope] = JSON.stringify(modules.map((module: CustomModulePref): CustomModulePref => ({
+        id: module.id, title: '', enabled: module.enabled
+      })));
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES, JSON.stringify(saved));
+    } else {
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(modules));
+    }
     return HarmonyAppearanceStore.exportSnapshot();
+  }
+
+  /** 读取已登录用户的偏好，暂时失效的插件保留原位置与显隐。 */
+  static dashboardModules(scope: string, scopedJSON: string, legacyJSON: string,
+    plugins: CustomModulePref[]): CustomModulePref[] {
+    const raw = HarmonyAppearanceStore.dashboardScopes(scopedJSON)[scope] ?? legacyJSON;
+    return HarmonyAppearanceStore.parseModules(raw, DEFAULT_DASHBOARD_MODULES.concat(plugins), true);
+  }
+
+  /** 读取外观快照中的账号偏好表，忽略坏 JSON 与未知值。 */
+  private static dashboardScopes(raw: string): Record<string, string> {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, string>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) { return parsed; }
+    } catch {
+      return {};
+    }
+    return {};
   }
 
   /** 从持久化 JSON 恢复外观与模块配置；`system` 模式下以当前系统真实深浅状态为准而非陈旧快照。 */
@@ -481,6 +512,9 @@ export class HarmonyAppearanceStore {
       if (typeof rec['dashboardModulesV3'] === 'string' && (rec['dashboardModulesV3'] as string).length > 2) {
         AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, rec['dashboardModulesV3'] as string);
       }
+      if (typeof rec['dashboardModuleScopes'] === 'string') {
+        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES, rec['dashboardModuleScopes'] as string);
+      }
     } catch {
       // ignore malformed snapshot
     }
@@ -493,7 +527,8 @@ export class HarmonyAppearanceStore {
     return `#${alphaHex}${rgb}`;
   }
 
-  static parseModules(rawJson: string, fallback: CustomModulePref[]): CustomModulePref[] {
+  /** 维护已知模块顺序并追加新增项，可为仪表盘保留临时缺席的插件位置。 */
+  static parseModules(rawJson: string, fallback: CustomModulePref[], dashboard: boolean = false): CustomModulePref[] {
     try {
       const parsed = JSON.parse(rawJson) as Object[];
       if (!Array.isArray(parsed) || parsed.length === 0) {
@@ -503,12 +538,16 @@ export class HarmonyAppearanceStore {
       const seen = new Set<string>();
       for (let i = 0; i < parsed.length; i++) {
         const rec = parsed[i] as Record<string, Object>;
+        if (!rec || typeof rec !== 'object' || Array.isArray(rec)) { continue; }
         const id = String(rec['id'] ?? '');
         const def = fallback.find((d: CustomModulePref) => d.id === id);
         if (def && !seen.has(id)) {
           seen.add(id);
           out.push({ id: def.id, title: def.title, enabled: Boolean(rec['enabled']) });
-        } else if (id.startsWith('plugin_recommend:') && !seen.has(id)) {
+        } else if (dashboard && id.startsWith('plugin_dashboard:') && !seen.has(id)) {
+          seen.add(id);
+          out.push({ id: id, title: '', enabled: Boolean(rec['enabled']) });
+        } else if (!dashboard && id.startsWith('plugin_recommend:') && !seen.has(id)) {
           seen.add(id);
           const apiPath = id.substring('plugin_recommend:'.length);
           out.push({

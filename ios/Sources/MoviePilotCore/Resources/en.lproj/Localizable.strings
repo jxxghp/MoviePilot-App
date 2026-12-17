@@ -185,6 +185,7 @@
 "关闭播放器" = "Close player";
 "关闭设置" = "Close settings";
 "兼容内核（VLCKit）" = "Legacy (VLCKit)";
+"内存占用" = "Memory usage";
 "内容" = "Content";
 "内嵌 · %@" = "Embedded · %@";
 "内核：%@" = "Engine: %@";
@@ -383,6 +384,7 @@
 "媒体" = "Media";
 "媒体分类" = "Media category";
 "媒体库" = "Library";
+"媒体库统计" = "Library statistics";
 "媒体数据源" = "Media Data Sources";
 "媒体服务器" = "Media Servers";
 "媒体服务器直连优先" = "Prefer Direct Media Server Streaming";
@@ -401,12 +403,14 @@
 "字段" = "Fields";
 "字段表达式" = "Field expression";
 "存储媒体" = "Media from storage";
+"存储空间" = "Storage space";
 "存储选项加载失败，请关闭后重试。" = "Could not load storage options. Close and try again.";
 "季集" = "Season / episode";
 "完成" = "Done";
 "完成的订阅会显示在这里" = "Completed subscription history will be displayed here";
 "完成自动或手动识别刮削整理后，历史记录将汇总于此。" = "Automatic and manual organization records appear here.";
 "完整表达式" = "Full expression";
+"定时任务概览" = "Scheduled tasks";
 "定时服务" = "Scheduler";
 "实例 AppPush 当前使用 %@。请在后台配置相同地址，或选择“使用实例配置”后绑定。" = "The instance AppPush channel uses %@. Use the same address or select Use instance settings before pairing.";
 "实例与刷新" = "Instance & Refresh";
@@ -736,6 +740,7 @@
 "整理状态" = "Organization status";
 "整理请求失败，请重试" = "Organization request failed. Try again.";
 "整理请求失败：%@" = "Organization request failed: %@";
+"整理趋势" = "Organization trends";
 "整理队列" = "Organization queue";
 "整理队列 (%d)" = "Organization queue (%d)";
 "整理预览（%d 项）" = "Organization preview (%d)";
@@ -842,6 +847,7 @@
 "暂无匹配的整理记录" = "No matching organization records";
 "暂无匹配的订阅分享" = "No matching community subscriptions";
 "暂无同名 LRC 歌词" = "No matching LRC lyrics";
+"暂无图表数据" = "No chart data";
 "暂无已启用的媒体服务器" = "No enabled media servers";
 "暂无已安装插件" = "No installed plugins";
 "暂无推荐内容" = "No recommendations yet";
@@ -1017,6 +1023,7 @@
 "海报" = "Poster";
 "海报加载中" = "Loading poster";
 "海报暂不可用" = "Poster unavailable";
+"消息中心" = "Message center";
 "消息推送配置" = "Notification Channels";
 "添加 SMB" = "Add SMB";
 "添加共享" = "Add Share";
@@ -1124,6 +1131,7 @@
 "确认执行来源归类？" = "Apply source classification?";
 "确认重命名 (%d)" = "Rename (%d)";
 "社区分享" = "Community shares";
+"社区勋章" = "Community medals";
 "离线，点击重试" = "Offline, tap to retry";
 "科幻" = "Science Fiction";
 "科幻奇幻" = "Sci-Fi & Fantasy";
@@ -1190,6 +1198,7 @@
 "编辑" = "Edit";
 "编辑 SMB" = "Edit SMB";
 "编辑发现模块" = "Edit Discover modules";
+"编辑我的模块" = "Edit dashboard";
 "编辑计划" = "Edit schedule";
 "网络测试" = "Network Test";
 "网络缓冲" = "Network Buffer";
@@ -1215,6 +1224,7 @@
 "自定义剧集识别格式" = "Custom episode format";
 "自定义发现模块" = "Customize Discover modules";
 "自定义弹弹play 兼容 API 地址" = "Custom DandanPlay-Compatible API URL";
+"自定义我的模块" = "Customize dashboard";
 "自定义探索" = "Customize discovery";
 "自定义推荐" = "Customize recommendations";
 "自定义请求头令牌" = "Custom Header Token";
@@ -1437,6 +1447,7 @@
 "重新连接" = "Reconnect";
 "重试" = "Retry";
 "重试分类预览" = "Retry classification preview";
+"重试加载插件卡片" = "Retry loading plugin cards";
 "重试执行分类" = "Retry applying classification";
 "重试未成功的设置" = "Retry failed changes";
 "重试读取设置" = "Retry loading settings";

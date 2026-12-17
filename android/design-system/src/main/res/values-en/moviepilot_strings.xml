@@ -207,6 +207,7 @@
     <string name="mp_2734d825" formatted="false">Take Photo or Video</string>
     <string name="mp_273926ce" formatted="false">Show media names</string>
     <string name="mp_27a14feb" formatted="false">Change or clear your search.</string>
+    <string name="mp_27b57bce" formatted="false">Retry loading plugin cards</string>
     <string name="mp_27bdd826" formatted="false">Enable widgets</string>
     <string name="mp_27e4fe4c" formatted="false">OK</string>
     <string name="mp_28499d5f" formatted="false">Highest progress first</string>
@@ -318,6 +319,7 @@
     <string name="mp_3aa6248d" formatted="false">Check the network, then select the download again on the original page.</string>
     <string name="mp_3aab1da5" formatted="false">Couldn’t stream “%1$s”. Update the server or check the storage configuration.</string>
     <string name="mp_3ac4649d" formatted="false">Delete “%1$s”? Choose which files to remove:</string>
+    <string name="mp_3be4ccb2" formatted="false">Edit dashboard</string>
     <string name="mp_3bf3689a" formatted="false">Sort by</string>
     <string name="mp_3c06abe1" formatted="false">Delete</string>
     <string name="mp_3c606c95" formatted="false">External</string>
@@ -387,6 +389,7 @@
     <string name="mp_48fcdf28" formatted="false">Search &amp; Metadata Sources</string>
     <string name="mp_49671421" formatted="false">Delete source and library files</string>
     <string name="mp_4969d677" formatted="false">New organization tasks appear here automatically.</string>
+    <string name="mp_498dc598" formatted="false">Community medals</string>
     <string name="mp_49c9780b" formatted="false">Couldn’t verify task settings. Refresh and try again.</string>
     <string name="mp_4a9676ba" formatted="false">Import Font</string>
     <string name="mp_4ad838e2" formatted="false">None / Path Token</string>
@@ -467,6 +470,7 @@
     <string name="mp_58ce18ea" formatted="false">Transfer &amp; Directories</string>
     <string name="mp_58d5873b" formatted="false">Playback Engine</string>
     <string name="mp_591f3aa5" formatted="false">Move</string>
+    <string name="mp_5939b702" formatted="false">Customize dashboard</string>
     <string name="mp_5965384f" formatted="false">Subtitle Fonts</string>
     <string name="mp_5982c44c" formatted="false">Reload</string>
     <string name="mp_5984ebc4" formatted="false">Select or enter</string>
@@ -499,6 +503,7 @@
     <string name="mp_5fc0ca7e" formatted="false">Completed subscription history will be displayed here</string>
     <string name="mp_600c360b" formatted="false">Identifying “%1$s”…</string>
     <string name="mp_60e1e91d" formatted="false">Seeding time (min)</string>
+    <string name="mp_60f6f78a" formatted="false">Scheduled tasks</string>
     <string name="mp_60f75ca9" formatted="false">Username (blank for anonymous)</string>
     <string name="mp_60fc6511" formatted="false">Delete organization record</string>
     <string name="mp_6113c5ff" formatted="false">Resubscribe</string>
@@ -534,6 +539,7 @@
     <string name="mp_66b4e346" formatted="false">Thriller</string>
     <string name="mp_66c5aa72" formatted="false">TV subscriptions</string>
     <string name="mp_66ca02c0" formatted="false">No media match · Tap the cross to retry</string>
+    <string name="mp_66d040b7" formatted="false">No chart data</string>
     <string name="mp_66efa37e" formatted="false">Wait for the page to sign in and finish loading.</string>
     <string name="mp_6702d4c9" formatted="false">Couldn’t create the folder</string>
     <string name="mp_67842d71" formatted="false">Subtitles off</string>
@@ -572,6 +578,7 @@
     <string name="mp_6e278b2e" formatted="false">Any rating</string>
     <string name="mp_6e44ab3a" formatted="false">Delete download task</string>
     <string name="mp_6ed2d0f9" formatted="false">Unbind Account</string>
+    <string name="mp_6ef1e2d2" formatted="false">Message center</string>
     <string name="mp_6f1972e4" formatted="false">In progress</string>
     <string name="mp_6f22a707" formatted="false">Administrator</string>
     <string name="mp_6fec0191" formatted="false">Popular charts &amp; rule shares</string>
@@ -602,6 +609,7 @@
     <string name="mp_762ec4b3" formatted="false">Allow</string>
     <string name="mp_7630a430" formatted="false">%1$s %2$s: %3$s</string>
     <string name="mp_76484b3b" formatted="false">News</string>
+    <string name="mp_76594e5b" formatted="false">Organization trends</string>
     <string name="mp_76b98808" formatted="false">End</string>
     <string name="mp_76fcd732" formatted="false">Plugins</string>
     <string name="mp_77836d3a" formatted="false">More actions</string>
@@ -677,6 +685,7 @@
     <string name="mp_86bddceb" formatted="false">Not authorized</string>
     <string name="mp_86c6c2eb" formatted="false">Popular movies</string>
     <string name="mp_86e11829" formatted="false">Server address</string>
+    <string name="mp_871ca4ff" formatted="false">Memory usage</string>
     <string name="mp_873fc984" formatted="false">Kids</string>
     <string name="mp_875b23e9" formatted="false">Media recognition (optional)</string>
     <string name="mp_878af01d" formatted="false">Bottom Fixed</string>
@@ -685,6 +694,7 @@
     <string name="mp_88f4626a" formatted="false">Cleared the saved password for “%1$s”</string>
     <string name="mp_89121f40" formatted="false">Remove saved server</string>
     <string name="mp_8921db5c" formatted="false">Unable to connect to the notification server. Check your network and sign-in status.</string>
+    <string name="mp_89266e3e" formatted="false">Storage space</string>
     <string name="mp_892fa44d" formatted="false">Smart batch rename</string>
     <string name="mp_8944627c" formatted="false">Scrape metadata</string>
     <string name="mp_89752c1f" formatted="false">Network Test</string>
@@ -941,6 +951,7 @@
     <string name="mp_bac95e1e" formatted="false">Reconnect</string>
     <string name="mp_baf84751" formatted="false">Users</string>
     <string name="mp_bangumi_5a7f6f01" formatted="false">Bangumi anime</string>
+    <string name="mp_bb240ef4" formatted="false">Library statistics</string>
     <string name="mp_bb370d56" formatted="false">Unable to load local lyrics.</string>
     <string name="mp_bb642034" formatted="false">Current: %1$s</string>
     <string name="mp_bb946899" formatted="false">Add folder</string>
