@@ -102,17 +102,15 @@ jobs:
 
   build-ios:
     needs: prepare
-    runs-on: ${{ matrix.runner }}
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: standard
-            runner: xcode-27
             lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
             suffix: ios-unsigned
           - variant: legacy
-            runner: macos-26
             lockfile: ios/Package.legacy.resolved
             suffix: ios-legacy-unsigned
     timeout-minutes: 30

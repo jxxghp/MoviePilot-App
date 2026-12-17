@@ -103,6 +103,7 @@ def main():
     parser.add_argument("--derived-data", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--test-class", default="", help="仅执行指定的原生 XCTest 测试类")
+    parser.add_argument("--runtime-version", help="指定回归所需的 iOS 模拟器版本，默认选最新版本")
     args = parser.parse_args()
     if args.test_class and not args.test_class.isidentifier():
         parser.error("测试类必须是 Swift 类型名")
@@ -134,9 +135,11 @@ def main():
         _, text = run(["xcrun", "simctl", "list", "runtimes", "--json"], output, "runtimes")
         available = [runtime for runtime in json.loads(text)["runtimes"]
                      if runtime.get("isAvailable") and runtime["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
+                     and (not args.runtime_version or runtime["version"] == args.runtime_version)
                      and any(device["identifier"] == DEVICE_TYPE for device in runtime.get("supportedDeviceTypes", []))]
         if not available:
-            raise RuntimeError("没有支持 iPhone 17 的可用 iOS 模拟器运行时")
+            version = f" {args.runtime_version}" if args.runtime_version else ""
+            raise RuntimeError(f"没有支持 iPhone 17 的可用 iOS{version} 模拟器运行时")
         runtime = max(available, key=lambda item: tuple(int(part) for part in item["version"].split(".")))
         _, created = run(["xcrun", "simctl", "create", f"MoviePilot-Native-Capabilities-{scratch.name}",
                           DEVICE_TYPE, runtime["identifier"]], output, "create")

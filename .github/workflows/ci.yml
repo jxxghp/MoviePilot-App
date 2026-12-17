@@ -58,20 +58,20 @@ jobs:
           cargo test --workspace
 
   ios:
-    runs-on: ${{ matrix.runner }}
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: standard
-            runner: xcode-27
             native_test_class: NativeBluRayPlaybackTests
+            simulator_runtime: ''
             project: MoviePilot.xcodeproj
             lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           - variant: legacy
-            runner: macos-26
-            # 保留原生能力全量门禁，包括实际 WebKit 文件选择。
+            # 全量原生能力门禁在 iOS 27.0 保留实际 WebKit 文件选择。
             native_test_class: ""
+            simulator_runtime: '27.0'
             project: MoviePilotLegacy.xcodeproj
             lockfile: ios/Package.legacy.resolved
     timeout-minutes: 45
@@ -125,6 +125,7 @@ jobs:
           --derived-data "${{ runner.temp }}/DerivedData"
           --output-dir "${{ runner.temp }}/native-capability-results"
           --test-class "${{ matrix.native_test_class }}"
+          --runtime-version "${{ matrix.simulator_runtime }}"
       - name: Upload native capability failure evidence
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
@@ -140,6 +141,7 @@ jobs:
           python3 tools/ios/test-api-smoke.py
           --derived-data "${{ runner.temp }}/DerivedData"
           --output-dir "${{ runner.temp }}/api-smoke-results"
+          --runtime-version "${{ matrix.simulator_runtime }}"
       - name: Upload API smoke failure evidence
         if: ${{ failure() && inputs.run_ios_ui_tests == true }}
         uses: actions/upload-artifact@v7
