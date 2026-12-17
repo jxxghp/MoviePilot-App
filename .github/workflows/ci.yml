@@ -58,20 +58,22 @@ jobs:
           cargo test --workspace
 
   ios:
-    runs-on: xcode-27
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: standard
+            runner: xcode-27
             native_test_class: NativeBluRayPlaybackTests
             simulator_runtime: ''
             project: MoviePilot.xcodeproj
             lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           - variant: legacy
-            # 全量原生能力门禁在 iOS 27.0 保留实际 WebKit 文件选择。
+            runner: macos-26
+            # 全量门禁使用验证过的 iOS 26.5 WebKit 与系统选择器。
             native_test_class: ""
-            simulator_runtime: '27.0'
+            simulator_runtime: '26.5'
             project: MoviePilotLegacy.xcodeproj
             lockfile: ios/Package.legacy.resolved
     timeout-minutes: 45
@@ -79,10 +81,9 @@ jobs:
       - uses: actions/checkout@v7
       - name: Select iOS compatibility toolchain
         if: matrix.variant == 'legacy'
-        # 将兼容版全量原生回归固定在已验证的 Xcode 27.2 与 iOS 27.0 组合。
         run: |
-          test -x /Applications/Xcode_27.2.app/Contents/Developer/usr/bin/xcodebuild
-          echo 'DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer' >> "$GITHUB_ENV"
+          test -x /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild
+          echo 'DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer' >> "$GITHUB_ENV"
       - name: Toolchain
         run: xcodebuild -version
       - name: Generate compatibility project

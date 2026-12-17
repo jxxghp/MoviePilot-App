@@ -102,15 +102,17 @@ jobs:
 
   build-ios:
     needs: prepare
-    runs-on: xcode-27
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: standard
+            runner: xcode-27
             lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
             suffix: ios-unsigned
           - variant: legacy
+            runner: macos-26
             lockfile: ios/Package.legacy.resolved
             suffix: ios-legacy-unsigned
     timeout-minutes: 30
@@ -121,8 +123,8 @@ jobs:
       - name: Select iOS compatibility toolchain
         if: matrix.variant == 'legacy'
         run: |
-          test -x /Applications/Xcode_27.2.app/Contents/Developer/usr/bin/xcodebuild
-          echo 'DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer' >> "$GITHUB_ENV"
+          test -x /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild
+          echo 'DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer' >> "$GITHUB_ENV"
       - name: Install XcodeGen
         if: matrix.variant == 'legacy'
         run: command -v xcodegen >/dev/null || brew install xcodegen
