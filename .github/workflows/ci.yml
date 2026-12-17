@@ -77,6 +77,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Select iOS compatibility toolchain
+        if: matrix.variant == 'legacy'
+        # 将兼容版全量原生回归固定在已验证的 Xcode 27.2 与 iOS 27.0 组合。
+        run: |
+          test -x /Applications/Xcode_27.2.app/Contents/Developer/usr/bin/xcodebuild
+          echo 'DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer' >> "$GITHUB_ENV"
       - name: Toolchain
         run: xcodebuild -version
       - name: Generate compatibility project
