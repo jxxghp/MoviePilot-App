@@ -322,6 +322,56 @@ struct NativeMediaRatingsRow: View {
   }
 }
 
+/// 统一 38 点分区大胶囊页签：供词表管理、规则测试与媒体库一级切换复用，保持相同高度、字号与选中态。
+@MainActor
+struct NativeSectionTabPill: View {
+  let title: String
+  let symbol: String?
+  let isSelected: Bool
+  let minimumWidth: CGFloat?
+
+  @Environment(\.colorScheme) private var colorScheme
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+
+  init(
+    _ title: String, symbol: String? = nil, isSelected: Bool, minimumWidth: CGFloat? = nil
+  ) {
+    self.title = title
+    self.symbol = symbol
+    self.isSelected = isSelected
+    self.minimumWidth = minimumWidth
+  }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let symbol {
+        Image(systemName: symbol)
+      }
+      Text(title)
+        .lineLimit(1)
+    }
+    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+    .foregroundStyle(.primary.opacity(isSelected ? 0.98 : 0.78))
+    .padding(.horizontal, 16)
+    .frame(minWidth: minimumWidth, maxWidth: minimumWidth == nil ? .infinity : nil, minHeight: 38)
+    .background {
+      Capsule()
+        .fill(
+          isSelected
+            ? appearance.accentColor.opacity(colorScheme == .light ? 0.16 : 0.24)
+            : NativeTheme.chipFill
+        )
+        .overlay {
+          Capsule()
+            .strokeBorder(
+              isSelected ? appearance.accentColor.opacity(0.45) : NativeTheme.chipBorder,
+              lineWidth: 0.7
+            )
+        }
+    }
+  }
+}
+
 /// 统一自适应筛选/切换胶囊按钮：选中态高对比实色白字，未选态自适应磨砂底与清晰边框文字。
 @MainActor
 struct NativeAdaptivePill: View {

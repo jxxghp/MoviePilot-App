@@ -541,35 +541,12 @@ struct NativeDiagnosticsToolsPage: View {
 
   // MARK: - 3. 名称识别与过滤规则测试（对标 Web 英雄卡与解析明细）
 
-  /// 复用订阅广场的 38 点胶囊高度、字号、底色和边框，供本页两个分区切换栏使用。
+  /// 复用订阅广场与词表管理共用的 38 点大胶囊，供本页两个分区切换栏使用。
   private func sectionTabLabel(
     _ title: String, symbol: String? = nil, isSelected: Bool, minimumWidth: CGFloat? = nil
   ) -> some View {
-    HStack(spacing: 6) {
-      if let symbol {
-        Image(systemName: symbol)
-      }
-      Text(L10n.text(title))
-    }
-    .font(.subheadline.weight(isSelected ? .semibold : .medium))
-    .foregroundStyle(.primary.opacity(isSelected ? 0.98 : 0.78))
-    .padding(.horizontal, 16)
-    .frame(minWidth: minimumWidth, maxWidth: minimumWidth == nil ? .infinity : nil, minHeight: 38)
-    .background {
-      Capsule()
-        .fill(
-          isSelected
-            ? appearance.accentColor.opacity(colorScheme == .light ? 0.16 : 0.24)
-            : NativeTheme.chipFill
-        )
-        .overlay {
-          Capsule()
-            .strokeBorder(
-              isSelected ? appearance.accentColor.opacity(0.45) : NativeTheme.chipBorder,
-              lineWidth: 0.7
-            )
-        }
-    }
+    NativeSectionTabPill(
+      L10n.text(title), symbol: symbol, isSelected: isSelected, minimumWidth: minimumWidth)
   }
 
   /// 名称识别与规则测试表单，顶部分区按钮与订阅广场保持相同高度和选中样式。

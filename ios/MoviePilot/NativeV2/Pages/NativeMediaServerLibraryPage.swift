@@ -337,7 +337,7 @@ struct NativeMediaServerLibraryPage: View {
     }
   }
 
-  /// 多媒体服务器与同服务器多媒体库横向切换胶囊栏。
+  /// 多媒体服务器与同服务器多媒体库横向切换大胶囊栏，一级库切换沿用词表管理同款尺寸。
   private var librarySwitcherBar: some View {
     ScrollView(.horizontal) {
       HStack(spacing: 8) {
@@ -366,10 +366,10 @@ struct NativeMediaServerLibraryPage: View {
               }
             }
           } label: {
-            filterChipLabel(
+            libraryTabLabel(
               title: activeServer,
               symbol: "server.rack",
-              isActive: true
+              isSelected: true
             )
           }
           .accessibilityIdentifier("native-mediaserver-server-switcher")
@@ -388,10 +388,10 @@ struct NativeMediaServerLibraryPage: View {
               await reloadItems()
             }
           } label: {
-            filterChipLabel(
+            libraryTabLabel(
               title: lib.displayName,
               symbol: nil,
-              isActive: selected
+              isSelected: selected
             )
           }
           .buttonStyle(.plain)
@@ -767,6 +767,11 @@ struct NativeMediaServerLibraryPage: View {
       parts.append("共 \(count) 部")
     }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
+  }
+
+  /// 绘制一级媒体库切换的 38 点大胶囊，与词表管理同款宽度和高度，和下方筛选胶囊区分层级。
+  private func libraryTabLabel(title: String, symbol: String?, isSelected: Bool) -> some View {
+    NativeSectionTabPill(title, symbol: symbol, isSelected: isSelected, minimumWidth: 104)
   }
 
   /// 绘制筛选项的图标、文案与选中状态。
