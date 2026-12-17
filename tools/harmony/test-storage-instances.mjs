@@ -186,6 +186,49 @@ test('公开实例选项保留顺序、大小写、动态类型；旧 type-only/
   assert.equal((await repo.fetchStorages()).length, 0)
 })
 
+test('插件仪表板按管理员会话、目录标识和原生内容取得卡片', async () => {
+  const { repo } = repository()
+  const owner = repo.settingsSessionGeneration()
+  let calls = 0
+  let reply = []
+  repo.get = async segments => {
+    calls += 1
+    assert.equal(segments.slice(0, 2).join('/'), 'plugin/dashboard')
+    return { status: 200, body: JSON.stringify(reply) }
+  }
+  assert.equal((await repo.fetchPluginDashboardMetadata(owner)).length, 0)
+  assert.equal(calls, 0)
+  repo.isSuperuser = true
+  reply = { success: true, data: [
+    { id: 'Example', key: 'A', name: '管理员卡片' }, { id: 'Example', key: 'A' },
+    { id: 'Example', key: 1 }, { id: 'Wrong/Path', key: '' }, { id: 'Default', key: null },
+  ] }
+  const metadata = await repo.fetchPluginDashboardMetadata(owner)
+  assert.equal(metadata.length, 2)
+  assert.equal(metadata[0].key, 'A')
+  assert.equal(metadata[1].key, '')
+  reply = { id: 'Example', key: 'A', render_mode: ' Vue ', elements: [{ component: 'VChip' }] }
+  assert.equal(await repo.fetchPluginDashboardCard(owner, metadata[0]), null)
+  reply = { success: true, data: {
+    id: 'Example', key: 'A', render_mode: 'vuetify', attrs: { title: '标题', border: false },
+    elements: [{ component: 'VChip', text: '正常' }],
+  } }
+  const card = await repo.fetchPluginDashboardCard(owner, metadata[0])
+  assert.equal(card.name, '管理员卡片')
+  assert.equal(card.title, '标题')
+  assert.equal(card.showBorder, false)
+  assert.equal(card.elements.length, 1)
+  reply.data.key = 'B'
+  assert.equal(await repo.fetchPluginDashboardCard(owner, metadata[0]), null)
+  const started = deferred()
+  repo.get = () => started.promise
+  const pending = repo.fetchPluginDashboardCard(owner, metadata[0])
+  repo.isSuperuser = false
+  reply.data.key = 'A'
+  started.resolve({ status: 200, body: JSON.stringify(reply) })
+  assert.equal(await pending, null)
+})
+
 test('完整目录匹配首屏外名称、整名通配符、类型叠加和清空恢复，进入子目录清空条件', async () => {
   const page = library({ fetchStorageFiles: async () => [] })
   const tail = { ...file(home, 'file', '/tail'), name: 'Z[剧]1.MKV' }

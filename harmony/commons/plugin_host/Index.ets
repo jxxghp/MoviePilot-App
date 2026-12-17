@@ -6,6 +6,8 @@ export {
   PluginDataBlock,
   HarmonyVueChromeController,
   NativePluginDataPageView,
+  NativePluginDataBlocksView,
+  pluginDashboardBlocks,
   IsolatedVuePluginWebView,
   NativePluginHostView
 } from './src/main/ets/NativePluginFormView';

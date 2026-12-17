@@ -433,7 +433,7 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(dashboardSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
   assert.match(dashboardSrc, /repo\.fetchDashboardStats\(false\)/)
   assert.match(dashboardSrc, /this\.rateMonitor\.update\(this\.dashboardVisible && this\.appForeground, this\.resourceSearchEnable && this\.isSuperuser && enabled/)
-  assert.match(dashboardSrc, /private isDashboardModuleVisible\(modId:\s*string\):\s*boolean\s*\{\s*return modId !== 'downloader' \|\| \(this\.resourceSearchEnable && this\.isSuperuser\);\s*\}/)
+  assert.match(dashboardSrc, /private isDashboardModuleVisible\(modId:\s*string\):\s*boolean\s*\{[\s\S]*?return modId !== 'downloader' \|\| \(this\.resourceSearchEnable && this\.isSuperuser\);\s*\}/)
   assert.match(dashboardSrc, /\} else if \(modId === 'downloader' && this\.resourceSearchEnable && this\.isSuperuser\)\s*\{/)
   assert.match(dashboardSrc, /modulesSheetBuilder\(\)[\s\S]*?ForEach\(this\.visibleDashboardModules\(\)/)
   assert.match(dashboardSrc, /private moveVisibleModule\(modId:\s*string,\s*delta:\s*number\):\s*void/)

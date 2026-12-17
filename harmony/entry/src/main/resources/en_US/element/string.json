@@ -825,6 +825,10 @@
       "value": "Change or clear your search."
     },
     {
+      "name": "mp_27b57bce",
+      "value": "Retry loading plugin cards"
+    },
+    {
       "name": "mp_27bdd826",
       "value": "Enable widgets"
     },
@@ -1269,6 +1273,10 @@
       "value": "Delete “%s”? Choose which files to remove:"
     },
     {
+      "name": "mp_3be4ccb2",
+      "value": "Edit dashboard"
+    },
+    {
       "name": "mp_3bf3689a",
       "value": "Sort by"
     },
@@ -1543,6 +1551,10 @@
     {
       "name": "mp_4969d677",
       "value": "New organization tasks appear here automatically."
+    },
+    {
+      "name": "mp_498dc598",
+      "value": "Community medals"
     },
     {
       "name": "mp_49c9780b",
@@ -1865,6 +1877,10 @@
       "value": "Move"
     },
     {
+      "name": "mp_5939b702",
+      "value": "Customize dashboard"
+    },
+    {
       "name": "mp_5965384f",
       "value": "Subtitle Fonts"
     },
@@ -1991,6 +2007,10 @@
     {
       "name": "mp_60e1e91d",
       "value": "Seeding time (min)"
+    },
+    {
+      "name": "mp_60f6f78a",
+      "value": "Scheduled tasks"
     },
     {
       "name": "mp_60f75ca9",
@@ -2131,6 +2151,10 @@
     {
       "name": "mp_66ca02c0",
       "value": "No media match · Tap the cross to retry"
+    },
+    {
+      "name": "mp_66d040b7",
+      "value": "No chart data"
     },
     {
       "name": "mp_66efa37e",
@@ -2285,6 +2309,10 @@
       "value": "Unbind Account"
     },
     {
+      "name": "mp_6ef1e2d2",
+      "value": "Message center"
+    },
+    {
       "name": "mp_6f1972e4",
       "value": "In progress"
     },
@@ -2403,6 +2431,10 @@
     {
       "name": "mp_76484b3b",
       "value": "News"
+    },
+    {
+      "name": "mp_76594e5b",
+      "value": "Organization trends"
     },
     {
       "name": "mp_76b98808",
@@ -2705,6 +2737,10 @@
       "value": "Server address"
     },
     {
+      "name": "mp_871ca4ff",
+      "value": "Memory usage"
+    },
+    {
       "name": "mp_873fc984",
       "value": "Kids"
     },
@@ -2735,6 +2771,10 @@
     {
       "name": "mp_8921db5c",
       "value": "Unable to connect to the notification server. Check your network and sign-in status."
+    },
+    {
+      "name": "mp_89266e3e",
+      "value": "Storage space"
     },
     {
       "name": "mp_892fa44d",
@@ -3759,6 +3799,10 @@
     {
       "name": "mp_bangumi_5a7f6f01",
       "value": "Bangumi anime"
+    },
+    {
+      "name": "mp_bb240ef4",
+      "value": "Library statistics"
     },
     {
       "name": "mp_bb370d56",
