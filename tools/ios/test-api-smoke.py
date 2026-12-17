@@ -163,6 +163,7 @@ def main():
         supported.append("testNativeMediaSearchOnlySubmitsOnActionAndRetries")
         supported.append("testNativeTransferHistoryServerPaging")
         supported.append("testNativeGitHubAuthorizationSettings")
+        supported.append("testNativeSettingsHomeUsesInstanceLanguage")
         supported.append("testNativeTransferHistoryUsesInstanceLanguage")
         supported.append("testNativeManualTransferUsesInstanceLanguage")
         supported.append("testNativeInstalledPluginManualOrder")

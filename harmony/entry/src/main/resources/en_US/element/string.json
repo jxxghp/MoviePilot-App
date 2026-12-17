@@ -33,6 +33,10 @@
       "value": "Push Notifications"
     },
     {
+      "name": "mp_01826e41",
+      "value": "Graphite"
+    },
+    {
       "name": "mp_019aba06",
       "value": "Disconnected from “%s”"
     },
@@ -71,6 +75,10 @@
     {
       "name": "mp_02e6ffb1",
       "value": "Hardware Preferred"
+    },
+    {
+      "name": "mp_02f782c5",
+      "value": "Enhanced lighting"
     },
     {
       "name": "mp_03c62efa",
@@ -265,6 +273,10 @@
       "value": "Could not verify this account. Sign in again."
     },
     {
+      "name": "mp_0dcd0942",
+      "value": "Lightweight lighting"
+    },
+    {
       "name": "mp_0df05ba1",
       "value": "Unable to resume audio. Resume playback manually."
     },
@@ -337,6 +349,10 @@
       "value": "115 Cloud Drive"
     },
     {
+      "name": "mp_11895a88",
+      "value": "• %s used"
+    },
+    {
       "name": "mp_11a5bd46",
       "value": "Appearance & Theme"
     },
@@ -377,6 +393,10 @@
       "value": "Pause"
     },
     {
+      "name": "mp_1350781c",
+      "value": "Sunlit Amber"
+    },
+    {
       "name": "mp_135f634f",
       "value": "Animation"
     },
@@ -387,6 +407,10 @@
     {
       "name": "mp_13a1e043",
       "value": "Documentary"
+    },
+    {
+      "name": "mp_13f7e563",
+      "value": "Test notification sent"
     },
     {
       "name": "mp_1434c1dc",
@@ -433,6 +457,10 @@
       "value": "Content"
     },
     {
+      "name": "mp_1646a8aa",
+      "value": "Sign out of “%s”?"
+    },
+    {
       "name": "mp_1664ff60",
       "value": "Couldn’t rename"
     },
@@ -467,6 +495,10 @@
     {
       "name": "mp_17f73df7",
       "value": "Edit one field here. Enter a full custom value on the previous page."
+    },
+    {
+      "name": "mp_1831c346",
+      "value": "Installing update…"
     },
     {
       "name": "mp_183dbc09",
@@ -569,6 +601,10 @@
       "value": "Romance"
     },
     {
+      "name": "mp_1ad61a9d",
+      "value": "Floating assistant, models and audio"
+    },
+    {
       "name": "mp_1ad8497c",
       "value": "Test title parsing & rules"
     },
@@ -587,6 +623,10 @@
     {
       "name": "mp_1bddd5aa",
       "value": "Sign in to the corresponding server, then enable the widget profile again."
+    },
+    {
+      "name": "mp_1be51057",
+      "value": "Balanced lighting"
     },
     {
       "name": "mp_1be7ae4f",
@@ -677,6 +717,14 @@
       "value": "Submission result"
     },
     {
+      "name": "mp_2105eea5",
+      "value": "App version"
+    },
+    {
+      "name": "mp_210e7fad",
+      "value": "Update proxy"
+    },
+    {
       "name": "mp_21147016",
       "value": "Search or enter a custom value"
     },
@@ -711,6 +759,10 @@
     {
       "name": "mp_223d8470",
       "value": "None"
+    },
+    {
+      "name": "mp_22d386b6",
+      "value": "Proxy, performance and logs"
     },
     {
       "name": "mp_22ef5dde",
@@ -791,6 +843,10 @@
     {
       "name": "mp_25f19a69",
       "value": "Enter a folder name"
+    },
+    {
+      "name": "mp_25ffee00",
+      "value": "Settings overview"
     },
     {
       "name": "mp_2607c920",
@@ -893,8 +949,16 @@
       "value": "Folder names can’t contain path separators"
     },
     {
+      "name": "mp_29bbce3e",
+      "value": "Ocean Aurora"
+    },
+    {
       "name": "mp_2a73ffdf",
       "value": "Clear search"
+    },
+    {
+      "name": "mp_2a80f540",
+      "value": "Couldn't check for updates. Check your proxy or connection and try again."
     },
     {
       "name": "mp_2ac5edea",
@@ -915,6 +979,10 @@
     {
       "name": "mp_2b1a13e1",
       "value": "Your sign-in status changed. Reopen settings."
+    },
+    {
+      "name": "mp_2b612329",
+      "value": "System player"
     },
     {
       "name": "mp_2b628569",
@@ -1045,8 +1113,16 @@
       "value": "Each server uses a read-only profile for the current account. Profiles expire after 30 days and must be renewed in the App. Signing out removes them. iOS controls update frequency."
     },
     {
+      "name": "mp_30_da76dd03",
+      "value": "Uses a persistent notification to sync while locked or in the background. Sync runs every 30 seconds when the system allows it."
+    },
+    {
       "name": "mp_30a71d31",
       "value": "View download and upload speeds and status on the Lock Screen."
+    },
+    {
+      "name": "mp_30b2c979",
+      "value": "Dark"
     },
     {
       "name": "mp_31666400",
@@ -1175,6 +1251,10 @@
     {
       "name": "mp_36ec2fad",
       "value": "Quick access"
+    },
+    {
+      "name": "mp_374db7d1",
+      "value": "Nebula Violet"
     },
     {
       "name": "mp_3755f56f",
@@ -1401,6 +1481,10 @@
       "value": "Folder"
     },
     {
+      "name": "mp_4204338b",
+      "value": "Downloading update %s"
+    },
+    {
       "name": "mp_422157a7",
       "value": "Share names (comma-separated)"
     },
@@ -1449,6 +1533,10 @@
       "value": "Enable to select this server in system widgets."
     },
     {
+      "name": "mp_440e4c62",
+      "value": "Starlit Rose"
+    },
+    {
       "name": "mp_44ceb013",
       "value": "Newest first"
     },
@@ -1477,6 +1565,10 @@
       "value": "Total imports"
     },
     {
+      "name": "mp_45ced2ef",
+      "value": "Adaptive original quality"
+    },
+    {
       "name": "mp_45f0de6e",
       "value": "Rename file"
     },
@@ -1487,6 +1579,10 @@
     {
       "name": "mp_4630dde5",
       "value": "Skip files already organized"
+    },
+    {
+      "name": "mp_464c60dc",
+      "value": "Background sync and its persistent notification are on. System limits apply."
     },
     {
       "name": "mp_465d0b49",
@@ -1543,6 +1639,10 @@
     {
       "name": "mp_48fcdf28",
       "value": "Search & Metadata Sources"
+    },
+    {
+      "name": "mp_492b7c52",
+      "value": "Berry"
     },
     {
       "name": "mp_49671421",
@@ -1713,6 +1813,10 @@
       "value": "There are no organization items to preview."
     },
     {
+      "name": "mp_4k_b1843127",
+      "value": "4K disc"
+    },
+    {
       "name": "mp_4k_strm_7f4048a7",
       "value": "Large (4K / STRM)"
     },
@@ -1731,6 +1835,14 @@
     {
       "name": "mp_507ec270",
       "value": "Identification failed: %s"
+    },
+    {
+      "name": "mp_5083abba",
+      "value": "Picture in picture off"
+    },
+    {
+      "name": "mp_50950093",
+      "value": "Basic settings"
     },
     {
       "name": "mp_509d44e1",
@@ -1837,6 +1949,10 @@
       "value": "No danmaku matched"
     },
     {
+      "name": "mp_56807dfa",
+      "value": "Notification channels"
+    },
+    {
       "name": "mp_5692388b",
       "value": "Quick Tools & Diagnostics"
     },
@@ -1893,12 +2009,24 @@
       "value": "Select or enter"
     },
     {
+      "name": "mp_5985ee9a",
+      "value": "Up to date"
+    },
+    {
       "name": "mp_59d109c7",
       "value": "Matching danmaku…"
     },
     {
       "name": "mp_5_31dad6cc",
       "value": "Generate a 5-minute channel bind code"
+    },
+    {
+      "name": "mp_5_7b6017e1",
+      "value": "Generate a 5-minute bot pairing code"
+    },
+    {
+      "name": "mp_5_d66ed3ca",
+      "value": "5-minute pairing code"
     },
     {
       "name": "mp_5a60ab93",
@@ -1911,6 +2039,10 @@
     {
       "name": "mp_5aeba377",
       "value": "Size ↑"
+    },
+    {
+      "name": "mp_5af0bfbc",
+      "value": "Sign out (%s)"
     },
     {
       "name": "mp_5b18abd0",
@@ -1927,6 +2059,10 @@
     {
       "name": "mp_5b95dc36",
       "value": "Domain (optional)"
+    },
+    {
+      "name": "mp_5be32678",
+      "value": "%s · Update available"
     },
     {
       "name": "mp_5c111696",
@@ -2049,8 +2185,16 @@
       "value": "This folder is empty"
     },
     {
+      "name": "mp_62bb65b1",
+      "value": "Couldn't save the sign-in state. Try signing out again."
+    },
+    {
       "name": "mp_62fb7fbb",
       "value": "Loading failed, retry"
+    },
+    {
+      "name": "mp_631388af",
+      "value": "Phone notifications"
     },
     {
       "name": "mp_6360cdd9",
@@ -2115,6 +2259,10 @@
     {
       "name": "mp_653bdf7d",
       "value": "Destination and method"
+    },
+    {
+      "name": "mp_654057b9",
+      "value": "River Teal"
     },
     {
       "name": "mp_65a876f5",
@@ -2245,6 +2393,10 @@
       "value": "Successful matches are kept. Tap the cross beside a failed item to retry it."
     },
     {
+      "name": "mp_6ae52c1c",
+      "value": "Background sync is off"
+    },
+    {
       "name": "mp_6af274b8",
       "value": "Folder name"
     },
@@ -2273,8 +2425,16 @@
       "value": "Close"
     },
     {
+      "name": "mp_6c2c7047",
+      "value": "%s · %s"
+    },
+    {
       "name": "mp_6c85e1de",
       "value": "Decode Mode"
+    },
+    {
+      "name": "mp_6c9e697c",
+      "value": "Proxy settings"
     },
     {
       "name": "mp_6cbb7335",
@@ -2295,6 +2455,14 @@
     {
       "name": "mp_6da021f2",
       "value": "Hard link"
+    },
+    {
+      "name": "mp_6db9e6f1",
+      "value": "Check for updates on launch and in the background. Downloads are manual."
+    },
+    {
+      "name": "mp_6dfff925",
+      "value": "Enhanced engine"
     },
     {
       "name": "mp_6e278b2e",
@@ -2441,8 +2609,16 @@
       "value": "End"
     },
     {
+      "name": "mp_76ef8625",
+      "value": "Test notification"
+    },
+    {
       "name": "mp_76fcd732",
       "value": "Plugins"
+    },
+    {
+      "name": "mp_7782eed1",
+      "value": "True black"
     },
     {
       "name": "mp_77836d3a",
@@ -2505,6 +2681,10 @@
       "value": "Start"
     },
     {
+      "name": "mp_79ef5f0c",
+      "value": "Update failed · View details"
+    },
+    {
       "name": "mp_7a5c0fd3",
       "value": "Playback progress"
     },
@@ -2531,6 +2711,10 @@
     {
       "name": "mp_7b36766b",
       "value": "Scroll Speed"
+    },
+    {
+      "name": "mp_7bc92602",
+      "value": "Allow system notifications to receive messages in the notification tray."
     },
     {
       "name": "mp_7c088669",
@@ -2613,8 +2797,16 @@
       "value": "Track matching"
     },
     {
+      "name": "mp_7fefa4a7",
+      "value": "Directories, storage and scraping"
+    },
+    {
       "name": "mp_80ccbe80",
       "value": "See more %s"
+    },
+    {
+      "name": "mp_80ec9e2b",
+      "value": "Light"
     },
     {
       "name": "mp_814bafdb",
@@ -2703,6 +2895,10 @@
     {
       "name": "mp_854a9a88",
       "value": "Colored Danmaku"
+    },
+    {
+      "name": "mp_85aa66fd",
+      "value": "Ready to install"
     },
     {
       "name": "mp_85f5a413",
@@ -2809,8 +3005,16 @@
       "value": "Move Up"
     },
     {
+      "name": "mp_8a391350",
+      "value": "Standard layering"
+    },
+    {
       "name": "mp_8a895958",
       "value": "Try another search or pull to refresh."
+    },
+    {
+      "name": "mp_8ac75bab",
+      "value": "Stretch"
     },
     {
       "name": "mp_8b826b8b",
@@ -2827,6 +3031,10 @@
     {
       "name": "mp_8bdb724c",
       "value": "Custom episode format"
+    },
+    {
+      "name": "mp_8beedd9b",
+      "value": "Standard"
     },
     {
       "name": "mp_8bfbb87b",
@@ -2863,6 +3071,10 @@
     {
       "name": "mp_8f468b9f",
       "value": "Copy task name"
+    },
+    {
+      "name": "mp_8f8c2c22",
+      "value": "Server updates"
     },
     {
       "name": "mp_8feb9308",
@@ -2927,6 +3139,10 @@
     {
       "name": "mp_936694b4",
       "value": "More playback options"
+    },
+    {
+      "name": "mp_93a127ce",
+      "value": "Background notifications are off. Tap to open system settings."
     },
     {
       "name": "mp_93bbc0cb",
@@ -3069,6 +3285,10 @@
       "value": "Connecting…"
     },
     {
+      "name": "mp_9d141a18",
+      "value": "Smart automatic"
+    },
+    {
       "name": "mp_9d6444b2",
       "value": "Couldn’t verify: %s. Check the task and try again."
     },
@@ -3173,6 +3393,10 @@
       "value": "Global search"
     },
     {
+      "name": "mp_a3b34076",
+      "value": "%s available"
+    },
+    {
       "name": "mp_a3ccf702",
       "value": "Source"
     },
@@ -3223,6 +3447,10 @@
     {
       "name": "mp_a4f86772",
       "value": "Offline, tap to retry"
+    },
+    {
+      "name": "mp_a5205f23",
+      "value": "Notifications are off. You can enable them in system settings."
     },
     {
       "name": "mp_a5462cf0",
@@ -3309,6 +3537,10 @@
       "value": "Mine"
     },
     {
+      "name": "mp_a8361f60",
+      "value": "Clear cached plugin modules"
+    },
+    {
       "name": "mp_a8516d82",
       "value": "Source / platform"
     },
@@ -3353,12 +3585,20 @@
       "value": "Remove local profile?"
     },
     {
+      "name": "mp_ab6b454b",
+      "value": "Network, updates and system options"
+    },
+    {
       "name": "mp_ab701696",
       "value": "Music album"
     },
     {
       "name": "mp_ab860470",
       "value": "Play now"
+    },
+    {
+      "name": "mp_abad7cc8",
+      "value": "Connections, notifications and interactions"
     },
     {
       "name": "mp_abc99b34",
@@ -3373,8 +3613,16 @@
       "value": "Authorization status"
     },
     {
+      "name": "mp_ac3fda0e",
+      "value": "Deep Ocean Blue"
+    },
+    {
       "name": "mp_ac62bd0c",
       "value": "This installation uses Home Screen notifications."
+    },
+    {
+      "name": "mp_acc0a41b",
+      "value": "Quiet Pine"
     },
     {
       "name": "mp_acc35bb4",
@@ -3589,6 +3837,10 @@
       "value": "The organization queue is empty"
     },
     {
+      "name": "mp_b14f03f5",
+      "value": "Floating assistant on"
+    },
+    {
       "name": "mp_b14f0fab",
       "value": "Go back"
     },
@@ -3731,6 +3983,10 @@
     {
       "name": "mp_b819becc",
       "value": "Customize recommendations"
+    },
+    {
+      "name": "mp_b8286fe6",
+      "value": "Android notifications are on"
     },
     {
       "name": "mp_b845758d",
@@ -3989,6 +4245,10 @@
       "value": "All items"
     },
     {
+      "name": "mp_c366be11",
+      "value": "Check server version and updates"
+    },
+    {
       "name": "mp_c4575785",
       "value": "Retry failed changes"
     },
@@ -4007,6 +4267,10 @@
     {
       "name": "mp_c4ad2079",
       "value": "Return to full screen"
+    },
+    {
+      "name": "mp_c4d56d43",
+      "value": "Dynamic lighting"
     },
     {
       "name": "mp_c4e4c1a7",
@@ -4073,6 +4337,10 @@
       "value": "HarmonyOS push is currently unavailable."
     },
     {
+      "name": "mp_c7e611a3",
+      "value": "Device notifications are off"
+    },
+    {
       "name": "mp_c834c49b",
       "value": "No completed subscriptions"
     },
@@ -4093,8 +4361,16 @@
       "value": "Checking for updates…"
     },
     {
+      "name": "mp_c8f0f69d",
+      "value": "Picture in picture on"
+    },
+    {
       "name": "mp_c9104150",
       "value": "Share or folder not found."
+    },
+    {
+      "name": "mp_c938fbfe",
+      "value": "Aurora Lime"
     },
     {
       "name": "mp_c94faa71",
@@ -4213,6 +4489,10 @@
       "value": "Language"
     },
     {
+      "name": "mp_cdc02134",
+      "value": "Plugin notifications"
+    },
+    {
       "name": "mp_cde9b52b",
       "value": "Resolution"
     },
@@ -4227,6 +4507,10 @@
     {
       "name": "mp_ce52b3cf",
       "value": "Recent imports"
+    },
+    {
+      "name": "mp_ce7e950b",
+      "value": "Harmony Blue"
     },
     {
       "name": "mp_ce9fd54c",
@@ -4393,6 +4677,10 @@
       "value": "Active"
     },
     {
+      "name": "mp_d5246109",
+      "value": "Obsidian Rose"
+    },
+    {
       "name": "mp_d53f301f",
       "value": "Full expression"
     },
@@ -4413,12 +4701,20 @@
       "value": "Language"
     },
     {
+      "name": "mp_d62baf64",
+      "value": "Update ready to install"
+    },
+    {
       "name": "mp_d635ce0d",
       "value": "A new folder will be created in %s."
     },
     {
       "name": "mp_d67ab5bc",
       "value": "Delete the original download and keep the library file"
+    },
+    {
+      "name": "mp_d6887f43",
+      "value": "%s used"
     },
     {
       "name": "mp_d7094a5a",
@@ -4473,6 +4769,10 @@
       "value": "Dialog actions"
     },
     {
+      "name": "mp_d95ce0a7",
+      "value": "Twilight Violet"
+    },
+    {
       "name": "mp_d96ad3a8",
       "value": "Subfolders by category"
     },
@@ -4513,12 +4813,20 @@
       "value": "%d notification devices are paired with this account."
     },
     {
+      "name": "mp_d_1aa1694f",
+      "value": "%d authorized"
+    },
+    {
       "name": "mp_d_1aa64498",
       "value": "Skipped unsupported items (%d)."
     },
     {
       "name": "mp_d_1def36ee",
       "value": "Rename (%d)"
+    },
+    {
+      "name": "mp_d_2a78aaaf",
+      "value": "%d linked"
     },
     {
       "name": "mp_d_2c79c8ba",
@@ -4545,6 +4853,14 @@
       "value": "Downloads (%d)"
     },
     {
+      "name": "mp_d_4f31e75c",
+      "value": "%d pending"
+    },
+    {
+      "name": "mp_d_5b04e324",
+      "value": "%d enabled"
+    },
+    {
       "name": "mp_d_669f95c4",
       "value": "%s · Shares (%d)"
     },
@@ -4553,8 +4869,32 @@
       "value": "%d items"
     },
     {
+      "name": "mp_d_6db668e0",
+      "value": "Channels: %d"
+    },
+    {
+      "name": "mp_d_713bb2e8",
+      "value": "%d active"
+    },
+    {
       "name": "mp_d_76097f4e",
       "value": "Organization preview (%d)"
+    },
+    {
+      "name": "mp_d_77f22305",
+      "value": "● Members: %d"
+    },
+    {
+      "name": "mp_d_7bb88a17",
+      "value": "Mappings: %d"
+    },
+    {
+      "name": "mp_d_7cdf3dbe",
+      "value": "Members: %d"
+    },
+    {
+      "name": "mp_d_820929d4",
+      "value": "%d configured"
     },
     {
       "name": "mp_d_906f7546",
@@ -4573,6 +4913,10 @@
       "value": "Delete (%d)"
     },
     {
+      "name": "mp_d_af82eaf6",
+      "value": "● %d authorized"
+    },
+    {
       "name": "mp_d_b2354d9c",
       "value": "Selected (%d)"
     },
@@ -4589,12 +4933,20 @@
       "value": "%d titles"
     },
     {
+      "name": "mp_d_ca2bd1f4",
+      "value": "● %d active"
+    },
+    {
       "name": "mp_d_d6077599",
       "value": "Delete (%d)"
     },
     {
       "name": "mp_d_d_2de37994",
       "value": "Submitted (%d), failed (%d)"
+    },
+    {
+      "name": "mp_d_d_2eb69fde",
+      "value": "%d/%d unlocked"
     },
     {
       "name": "mp_d_d_3a8d6426",
@@ -4629,6 +4981,10 @@
       "value": "Manual batch transfer (%d)"
     },
     {
+      "name": "mp_d_f22bb5e2",
+      "value": "● %d pending"
+    },
+    {
       "name": "mp_d_f7e5946d",
       "value": "Organization queue (%d)"
     },
@@ -4643,6 +4999,10 @@
     {
       "name": "mp_da065648",
       "value": "Start over"
+    },
+    {
+      "name": "mp_da425555",
+      "value": "Enable notifications in system settings"
     },
     {
       "name": "mp_db1dab7b",
@@ -4683,6 +5043,10 @@
     {
       "name": "mp_dcce9a14",
       "value": "Filter"
+    },
+    {
+      "name": "mp_dd07e641",
+      "value": "Advanced settings"
     },
     {
       "name": "mp_dd65cce4",
@@ -4773,8 +5137,16 @@
       "value": "Seeding time"
     },
     {
+      "name": "mp_e1a45720",
+      "value": "Automatic crawler"
+    },
+    {
       "name": "mp_e1dd68f5",
       "value": "Smart recognition failed: %s"
+    },
+    {
+      "name": "mp_e1e184e1",
+      "value": "Floating assistant off"
     },
     {
       "name": "mp_e27c25f0",
@@ -4909,6 +5281,10 @@
       "value": "Free"
     },
     {
+      "name": "mp_e921821c",
+      "value": "Downloading update"
+    },
+    {
       "name": "mp_e923a968",
       "value": "Include Related Sources"
     },
@@ -4919,6 +5295,10 @@
     {
       "name": "mp_e9663b94",
       "value": "Roles"
+    },
+    {
+      "name": "mp_e97e9cef",
+      "value": "Amber Glow"
     },
     {
       "name": "mp_e99b48a2",
@@ -4965,6 +5345,10 @@
       "value": "Prefer Direct Media Server Streaming"
     },
     {
+      "name": "mp_eb562977",
+      "value": "Automatic engine"
+    },
+    {
       "name": "mp_eb88ff57",
       "value": "Installed"
     },
@@ -4983,6 +5367,10 @@
     {
       "name": "mp_ec86bf74",
       "value": "Recently added"
+    },
+    {
+      "name": "mp_ecc9c7bb",
+      "value": "Warm Amber"
     },
     {
       "name": "mp_ecca3929",
@@ -5197,8 +5585,20 @@
       "value": "Actions"
     },
     {
+      "name": "mp_f3f7a3e1",
+      "value": "Fill and crop"
+    },
+    {
       "name": "mp_f40b79d7",
       "value": "Sites"
+    },
+    {
+      "name": "mp_f4513001",
+      "value": "%s · Up to date"
+    },
+    {
+      "name": "mp_f4bbd91f",
+      "value": "System"
     },
     {
       "name": "mp_f4cc5166",
@@ -5213,6 +5613,10 @@
       "value": "Confirm"
     },
     {
+      "name": "mp_f54e16b8",
+      "value": "Check for updates automatically"
+    },
+    {
       "name": "mp_f567539b",
       "value": "Unknown artist"
     },
@@ -5223,6 +5627,14 @@
     {
       "name": "mp_f60cb7b6",
       "value": "Show password"
+    },
+    {
+      "name": "mp_f625997d",
+      "value": "Ready to install · %s"
+    },
+    {
+      "name": "mp_f65a2f53",
+      "value": "Background sync"
     },
     {
       "name": "mp_f67c9a79",
@@ -5251,6 +5663,10 @@
     {
       "name": "mp_f7e92045",
       "value": "Match directory rules"
+    },
+    {
+      "name": "mp_f80b979f",
+      "value": "Show plugin and system messages in the notification tray"
     },
     {
       "name": "mp_f81f24e0",
@@ -5351,6 +5767,10 @@
     {
       "name": "mp_fb1c7dc7",
       "value": "Main navigation"
+    },
+    {
+      "name": "mp_fb725db7",
+      "value": "Update available"
     },
     {
       "name": "mp_fb970295",
@@ -5565,6 +5985,14 @@
       "value": "Enter one HTTP, HTTPS, or UDP address per line."
     },
     {
+      "name": "mp_http_socks5_ab95243c",
+      "value": "HTTP / SOCKS5 proxy address"
+    },
+    {
+      "name": "mp_http_socks5_bb46e20f",
+      "value": "Enter a valid HTTP or SOCKS5 host and port."
+    },
+    {
       "name": "mp_https_20eb3ae5",
       "value": "Allow self-signed HTTPS certificates"
     },
@@ -5677,6 +6105,10 @@
       "value": "Main feature clip %s.m2ts was not found"
     },
     {
+      "name": "mp_material_you_002d93fa",
+      "value": "Material You wallpaper colors"
+    },
+    {
       "name": "mp_media3_f7911ba3",
       "value": "Media3 Native"
     },
@@ -5717,6 +6149,10 @@
       "value": "Open MoviePilot"
     },
     {
+      "name": "mp_moviepilot_4a1fd765",
+      "value": "Choose or connect another MoviePilot instance"
+    },
+    {
       "name": "mp_moviepilot_4d98d7a3",
       "value": "Opening MoviePilot"
     },
@@ -5733,6 +6169,10 @@
       "value": "Unable to open MoviePilot"
     },
     {
+      "name": "mp_moviepilot_6b736b19",
+      "value": "MoviePilot instance settings"
+    },
+    {
       "name": "mp_moviepilot_87d8dff1",
       "value": "Update MoviePilot and refresh the widget"
     },
@@ -5743,6 +6183,10 @@
     {
       "name": "mp_moviepilot_9a152648",
       "value": "Streaming is unavailable. Update MoviePilot or check the storage configuration."
+    },
+    {
+      "name": "mp_moviepilot_9a6d09e0",
+      "value": "Switch MoviePilot instance"
     },
     {
       "name": "mp_moviepilot_a0cfe3e6",
@@ -5783,6 +6227,10 @@
     {
       "name": "mp_moviepilot_f5a7ce49",
       "value": "Touch and hold the Home Screen, choose Edit → Add Widget and search for MoviePilot. You can also add widgets from Lock Screen customization or Today View. Edit a widget to select its server and content."
+    },
+    {
+      "name": "mp_mp_559ec70d",
+      "value": "MP system notifications"
     },
     {
       "name": "mp_mpv_0f7c51b4",
@@ -5849,6 +6297,10 @@
       "value": "Enter the NAS address (local IP or device name)"
     },
     {
+      "name": "mp_oled_b5cccaba",
+      "value": "OLED black"
+    },
+    {
       "name": "mp_part1_07da17d8",
       "value": "e.g. part1 (optional)"
     },
@@ -5907,6 +6359,10 @@
     {
       "name": "mp_recording_82623f93",
       "value": "Recording"
+    },
+    {
+      "name": "mp_rss_280d8d17",
+      "value": "RSS refresh"
     },
     {
       "name": "mp_safari_app_24c9c662",
@@ -6021,12 +6477,24 @@
       "value": "Version %s is available"
     },
     {
+      "name": "mp_v_8bf03728",
+      "value": "You're up to date (v%s)"
+    },
+    {
       "name": "mp_vlckit_42693cc8",
       "value": "VLCKit Legacy"
     },
     {
       "name": "mp_vlckit_b044dd97",
       "value": "Legacy (VLCKit)"
+    },
+    {
+      "name": "mp_vpn_6a653a1a",
+      "value": "Use system network / VPN"
+    },
+    {
+      "name": "mp_vpn_apk_moviepilot_http__b46af414",
+      "value": "Leave blank to use the system network, proxy or VPN. The update proxy applies to version checks, checksum lists and APK downloads only. MoviePilot server connections use their existing settings. Use http://host:port or socks5://host:port without credentials. The address 127.0.0.1 refers to this device. Changes apply to the next request."
     },
     {
       "name": "mp_vue_2b8527e0",
@@ -6139,6 +6607,10 @@
     {
       "name": "mp_widget_moviepilot_c6f24b55",
       "value": "MoviePilot Plugin"
+    },
+    {
+      "name": "mp_workmanager_c578a828",
+      "value": "WorkManager syncs messages periodically in the background."
     },
     {
       "name": "mp_z_a_8c610007",

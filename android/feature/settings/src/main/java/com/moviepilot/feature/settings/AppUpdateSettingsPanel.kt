@@ -54,7 +54,7 @@ import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativeSettingsDivider
 import com.moviepilot.designsystem.NativeSettingsItemRow
 import com.moviepilot.designsystem.NativeSettingsToggleRow
-import com.moviepilot.designsystem.moviePilotText
+import com.moviepilot.designsystem.rememberMoviePilotStrings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -65,10 +65,11 @@ fun AppUpdateSettingsPanel(
     updateRepository: AppUpdateRepository,
     onAutomaticChecksChanged: (Boolean) -> Unit,
 ) {
+    val strings = rememberMoviePilotStrings()
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val openReleaseError = moviePilotText("无法打开安装来源，请稍后重试")
+    val openReleaseError = strings.text("无法打开安装来源，请稍后重试")
     val scope = rememberCoroutineScope()
     var automaticChecksEnabled by remember(updateRepository) { mutableStateOf(updateRepository.automaticChecksEnabled) }
     var isChecking by remember { mutableStateOf(false) }
@@ -100,12 +101,12 @@ fun AppUpdateSettingsPanel(
             if (AppUpdateRepository.isNewerVersion(release.version, currentVersion)) {
                 AppUpdatePromptCoordinator.requestManual(release)
             } else if (showUpToDate) {
-                AppUpdatePromptCoordinator.reportMessage("当前已是最新版本（v$currentVersion）")
+                AppUpdatePromptCoordinator.reportMessage(strings.text("当前已是最新版本（v%@）", currentVersion))
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            if (showUpToDate) AppUpdatePromptCoordinator.reportMessage("检查更新失败，请检查更新代理或网络后重试")
+            if (showUpToDate) AppUpdatePromptCoordinator.reportMessage(strings.text("检查更新失败，请检查更新代理或网络后重试"))
         } finally {
             isChecking = false
         }
@@ -115,8 +116,8 @@ fun AppUpdateSettingsPanel(
         Column(modifier = Modifier.fillMaxWidth()) {
             NativeSettingsItemRow(
                 icon = Icons.Outlined.Info,
-                title = moviePilotText("当前版本"),
-                subtitle = if (isChecking) moviePilotText("正在检查更新…") else "v$currentVersion",
+                title = strings.text("当前版本"),
+                subtitle = if (isChecking) strings.text("正在检查更新…") else "v$currentVersion",
                 onClick = if (!isChecking && !isInstalling) {
                     { scope.launch { checkForUpdates(showUpToDate = true) } }
                 } else {
@@ -143,7 +144,7 @@ fun AppUpdateSettingsPanel(
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
-                            text = moviePilotText(if (isChecking) "正在检查更新…" else "检查更新"),
+                            text = if (isChecking) strings.text("正在检查更新…") else strings.text("检查更新"),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -154,8 +155,8 @@ fun AppUpdateSettingsPanel(
             NativeSettingsDivider()
             NativeSettingsToggleRow(
                 icon = Icons.Rounded.SystemUpdateAlt,
-                title = "自动检查更新",
-                subtitle = "启动与后台定期检查新版提醒，不自动下载",
+                title = strings.text("自动检查更新"),
+                subtitle = strings.text("启动与后台定期检查新版提醒，不自动下载"),
                 subtitleMaxLines = 2,
                 checked = automaticChecksEnabled,
                 onCheckedChange = { enabled ->
@@ -172,7 +173,7 @@ fun AppUpdateSettingsPanel(
                 bottomContent = if (automaticChecksEnabled && !notificationsAllowed) {
                     {
                         Text(
-                            text = "后台通知未开启（不影响前台弹窗），点此前往系统开启",
+                            text = strings.text("后台通知未开启（不影响前台弹窗），点此前往系统开启"),
                             color = colors.accent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -195,8 +196,8 @@ fun AppUpdateSettingsPanel(
             NativeSettingsDivider()
             NativeSettingsItemRow(
                 icon = Icons.Outlined.Language,
-                title = "更新专用代理",
-                subtitle = if (proxySaved.isBlank()) "跟随系统网络 / VPN" else proxySaved,
+                title = strings.text("更新专用代理"),
+                subtitle = if (proxySaved.isBlank()) strings.text("跟随系统网络 / VPN") else proxySaved,
                 onClick = if (!isChecking && !isInstalling) {
                     {
                         proxyDraft = proxySaved
@@ -210,7 +211,7 @@ fun AppUpdateSettingsPanel(
             NativeSettingsDivider()
             NativeSettingsItemRow(
                 icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                title = moviePilotText("查看官方发布"),
+                title = strings.text("查看官方发布"),
                 onClick = {
                     runCatching { uriHandler.openUri(AppUpdateRepository.RELEASES_PAGE) }
                         .onFailure { AppUpdatePromptCoordinator.reportMessage(openReleaseError) }
@@ -233,17 +234,17 @@ fun AppUpdateSettingsPanel(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("更新专用代理", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(strings.text("更新专用代理"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     TextButton(onClick = { showProxySheet = false }) {
-                        Text("取消", color = colors.textSecondary)
+                        Text(strings.text("取消"), color = colors.textSecondary)
                     }
                 }
                 NativeFormSection(
-                    title = "代理配置",
-                    footer = "留空使用系统网络、代理或 VPN。自定义代理只用于版本检查、校验清单及 APK 下载，不改变 MoviePilot 服务器连接。支持 http://主机:端口 或 socks5://主机:端口（暂不支持账号密码），127.0.0.1 指本机，保存后下次请求生效。",
+                    title = strings.text("代理配置"),
+                    footer = strings.text("留空使用系统网络、代理或 VPN。自定义代理只用于版本检查、校验清单及 APK 下载，不改变 MoviePilot 服务器连接。支持 http://主机:端口 或 socks5://主机:端口（暂不支持账号密码），127.0.0.1 指本机，保存后下次请求生效。"),
                 ) {
                     NativeFormInputRow(
-                        label = "HTTP / SOCKS5 代理地址",
+                        label = strings.text("HTTP / SOCKS5 代理地址"),
                         value = proxyDraft,
                         onValueChange = {
                             proxyDraft = it
@@ -261,7 +262,7 @@ fun AppUpdateSettingsPanel(
                             proxySaved = updateRepository.updateProxyUrl
                             showProxySheet = false
                         } catch (_: IllegalArgumentException) {
-                            proxyError = "请输入有效的 HTTP 或 SOCKS5 主机及端口，不含账号、密码、路径或参数"
+                            proxyError = strings.text("请输入有效的 HTTP 或 SOCKS5 主机及端口，不含账号、密码、路径或参数")
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -270,7 +271,7 @@ fun AppUpdateSettingsPanel(
                         contentColor = colors.primaryButtonFg,
                     ),
                 ) {
-                    Text("保存", fontWeight = FontWeight.SemiBold)
+                    Text(strings.text("保存"), fontWeight = FontWeight.SemiBold)
                 }
             }
         }

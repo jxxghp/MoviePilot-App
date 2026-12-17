@@ -33,6 +33,10 @@
       "value": "本機推播通知"
     },
     {
+      "name": "mp_01826e41",
+      "value": "極簡石墨"
+    },
+    {
       "name": "mp_019aba06",
       "value": "已中斷「%s」的連線"
     },
@@ -71,6 +75,10 @@
     {
       "name": "mp_02e6ffb1",
       "value": "硬體解碼優先"
+    },
+    {
+      "name": "mp_02f782c5",
+      "value": "旗艦光感"
     },
     {
       "name": "mp_03c62efa",
@@ -265,6 +273,10 @@
       "value": "無法確認目前實例帳號身分，請重新登入。"
     },
     {
+      "name": "mp_0dcd0942",
+      "value": "流暢光感"
+    },
+    {
       "name": "mp_0df05ba1",
       "value": "無法恢復系統音頻會話，請手動繼續播放。"
     },
@@ -337,6 +349,10 @@
       "value": "115 網盤"
     },
     {
+      "name": "mp_11895a88",
+      "value": "• 已用 %s"
+    },
+    {
       "name": "mp_11a5bd46",
       "value": "外觀與主題"
     },
@@ -377,6 +393,10 @@
       "value": "暫停"
     },
     {
+      "name": "mp_1350781c",
+      "value": "暖陽琥珀"
+    },
+    {
       "name": "mp_135f634f",
       "value": "動畫"
     },
@@ -387,6 +407,10 @@
     {
       "name": "mp_13a1e043",
       "value": "紀錄"
+    },
+    {
+      "name": "mp_13f7e563",
+      "value": "測試通知已傳送到手機通知列"
     },
     {
       "name": "mp_1434c1dc",
@@ -433,6 +457,10 @@
       "value": "內容"
     },
     {
+      "name": "mp_1646a8aa",
+      "value": "確定要登出目前帳號「%s」嗎？"
+    },
+    {
       "name": "mp_1664ff60",
       "value": "重新命名失敗"
     },
@@ -467,6 +495,10 @@
     {
       "name": "mp_17f73df7",
       "value": "此處只編輯一個欄位；完整自訂值可在上一頁輸入。"
+    },
+    {
+      "name": "mp_1831c346",
+      "value": "正在安裝更新…"
     },
     {
       "name": "mp_183dbc09",
@@ -569,6 +601,10 @@
       "value": "愛情"
     },
     {
+      "name": "mp_1ad61a9d",
+      "value": "浮動助理、模型與音訊"
+    },
+    {
       "name": "mp_1ad8497c",
       "value": "名稱識別與規則驗證"
     },
@@ -587,6 +623,10 @@
     {
       "name": "mp_1bddd5aa",
       "value": "請在對應服務登錄後，重新啓用小組件資料。"
+    },
+    {
+      "name": "mp_1be51057",
+      "value": "均衡光感"
     },
     {
       "name": "mp_1be7ae4f",
@@ -677,6 +717,14 @@
       "value": "提交結果"
     },
     {
+      "name": "mp_2105eea5",
+      "value": "用戶端版本"
+    },
+    {
+      "name": "mp_210e7fad",
+      "value": "更新專用代理"
+    },
+    {
       "name": "mp_21147016",
       "value": "搜尋或輸入自訂值"
     },
@@ -711,6 +759,10 @@
     {
       "name": "mp_223d8470",
       "value": "不轉換"
+    },
+    {
+      "name": "mp_22d386b6",
+      "value": "代理 · 效能與日誌"
     },
     {
       "name": "mp_22ef5dde",
@@ -791,6 +843,10 @@
     {
       "name": "mp_25f19a69",
       "value": "資料夾名稱不能為空白"
+    },
+    {
+      "name": "mp_25ffee00",
+      "value": "設定概覽狀態"
     },
     {
       "name": "mp_2607c920",
@@ -893,8 +949,16 @@
       "value": "資料夾名稱不能包含路徑分隔符號"
     },
     {
+      "name": "mp_29bbce3e",
+      "value": "深海極光"
+    },
+    {
       "name": "mp_2a73ffdf",
       "value": "清除搜尋"
+    },
+    {
+      "name": "mp_2a80f540",
+      "value": "檢查更新失敗，請確認更新代理或網路後再試。"
     },
     {
       "name": "mp_2ac5edea",
@@ -915,6 +979,10 @@
     {
       "name": "mp_2b1a13e1",
       "value": "登錄狀態已變化，請重新打開設置。"
+    },
+    {
+      "name": "mp_2b612329",
+      "value": "系統原生"
     },
     {
       "name": "mp_2b628569",
@@ -1045,8 +1113,16 @@
       "value": "每個服務使用當前帳號的只讀資料。有效期為 30 天，屆時需在 App 內續期；退出帳號會移除資料。更新頻率由 iOS 決定。"
     },
     {
+      "name": "mp_30_da76dd03",
+      "value": "鎖定畫面或進入背景時，使用常駐通知，盡量每 30 秒同步訊息。實際頻率受系統限制。"
+    },
+    {
       "name": "mp_30a71d31",
       "value": "在鎖屏查看下載、上傳速度及只讀狀態。"
+    },
+    {
+      "name": "mp_30b2c979",
+      "value": "深色"
     },
     {
       "name": "mp_31666400",
@@ -1175,6 +1251,10 @@
     {
       "name": "mp_36ec2fad",
       "value": "常用入口"
+    },
+    {
+      "name": "mp_374db7d1",
+      "value": "星雲紫羅"
     },
     {
       "name": "mp_3755f56f",
@@ -1401,6 +1481,10 @@
       "value": "資料夾"
     },
     {
+      "name": "mp_4204338b",
+      "value": "正在下載更新 %s"
+    },
+    {
       "name": "mp_422157a7",
       "value": "共用名稱（以逗號分隔多個名稱）"
     },
@@ -1449,6 +1533,10 @@
       "value": "啓用後可在系統小組件中選擇此服務。"
     },
     {
+      "name": "mp_440e4c62",
+      "value": "星夜紫玫"
+    },
+    {
       "name": "mp_44ceb013",
       "value": "最新優先"
     },
@@ -1477,6 +1565,10 @@
       "value": "總入庫"
     },
     {
+      "name": "mp_45ced2ef",
+      "value": "自適應原始畫質"
+    },
+    {
       "name": "mp_45f0de6e",
       "value": "重新命名檔案"
     },
@@ -1487,6 +1579,10 @@
     {
       "name": "mp_4630dde5",
       "value": "略過已成功整理的檔案"
+    },
+    {
+      "name": "mp_464c60dc",
+      "value": "已開啟背景同步與常駐通知，實際同步仍受系統限制。"
     },
     {
       "name": "mp_465d0b49",
@@ -1543,6 +1639,10 @@
     {
       "name": "mp_48fcdf28",
       "value": "搜尋與中繼資料來源"
+    },
+    {
+      "name": "mp_492b7c52",
+      "value": "莓果微醺"
     },
     {
       "name": "mp_49671421",
@@ -1713,6 +1813,10 @@
       "value": "未產生可預覽的整理項目。"
     },
     {
+      "name": "mp_4k_b1843127",
+      "value": "4K 原碟"
+    },
+    {
       "name": "mp_4k_strm_7f4048a7",
       "value": "大緩衝（4K / STRM）"
     },
@@ -1731,6 +1835,14 @@
     {
       "name": "mp_507ec270",
       "value": "辨識失敗：%s"
+    },
+    {
+      "name": "mp_5083abba",
+      "value": "子母畫面已關閉"
+    },
+    {
+      "name": "mp_50950093",
+      "value": "基本設定"
     },
     {
       "name": "mp_509d44e1",
@@ -1837,6 +1949,10 @@
       "value": "未比對到彈幕"
     },
     {
+      "name": "mp_56807dfa",
+      "value": "通知管道"
+    },
+    {
       "name": "mp_5692388b",
       "value": "快捷工具與系統診斷"
     },
@@ -1893,12 +2009,24 @@
       "value": "選擇或輸入"
     },
     {
+      "name": "mp_5985ee9a",
+      "value": "已是最新"
+    },
+    {
       "name": "mp_59d109c7",
       "value": "正在比對彈幕…"
     },
     {
       "name": "mp_5_31dad6cc",
       "value": "產生 5 分鐘管道關聯綁定碼"
+    },
+    {
+      "name": "mp_5_7b6017e1",
+      "value": "產生 5 分鐘機器人綁定碼"
+    },
+    {
+      "name": "mp_5_d66ed3ca",
+      "value": "5 分鐘綁定碼"
     },
     {
       "name": "mp_5a60ab93",
@@ -1911,6 +2039,10 @@
     {
       "name": "mp_5aeba377",
       "value": "大小 ↑"
+    },
+    {
+      "name": "mp_5af0bfbc",
+      "value": "登出（%s）"
     },
     {
       "name": "mp_5b18abd0",
@@ -1927,6 +2059,10 @@
     {
       "name": "mp_5b95dc36",
       "value": "網域（選填）"
+    },
+    {
+      "name": "mp_5be32678",
+      "value": "%s · 有可用更新"
     },
     {
       "name": "mp_5c111696",
@@ -2049,8 +2185,16 @@
       "value": "目前的資料夾是空的"
     },
     {
+      "name": "mp_62bb65b1",
+      "value": "登出失敗，無法安全儲存本機登入狀態。請再試一次。"
+    },
+    {
       "name": "mp_62fb7fbb",
       "value": "讀取失敗，重試"
+    },
+    {
+      "name": "mp_631388af",
+      "value": "手機通知列提醒"
     },
     {
       "name": "mp_6360cdd9",
@@ -2115,6 +2259,10 @@
     {
       "name": "mp_653bdf7d",
       "value": "目標儲存與方式"
+    },
+    {
+      "name": "mp_654057b9",
+      "value": "雅川青韻"
     },
     {
       "name": "mp_65a876f5",
@@ -2245,6 +2393,10 @@
       "value": "已辨識的項目會保留。點按失敗項目左側的叉號可個別重試。"
     },
     {
+      "name": "mp_6ae52c1c",
+      "value": "已關閉鎖定畫面背景同步"
+    },
+    {
       "name": "mp_6af274b8",
       "value": "資料夾名稱"
     },
@@ -2273,8 +2425,16 @@
       "value": "關閉"
     },
     {
+      "name": "mp_6c2c7047",
+      "value": "%s · %s"
+    },
+    {
       "name": "mp_6c85e1de",
       "value": "解碼模式"
+    },
+    {
+      "name": "mp_6c9e697c",
+      "value": "代理設定"
     },
     {
       "name": "mp_6cbb7335",
@@ -2295,6 +2455,14 @@
     {
       "name": "mp_6da021f2",
       "value": "硬連結"
+    },
+    {
+      "name": "mp_6db9e6f1",
+      "value": "啟動時及背景定期檢查新版，只提醒更新。"
+    },
+    {
+      "name": "mp_6dfff925",
+      "value": "全能增強"
     },
     {
       "name": "mp_6e278b2e",
@@ -2441,8 +2609,16 @@
       "value": "結束"
     },
     {
+      "name": "mp_76ef8625",
+      "value": "測試通知"
+    },
+    {
       "name": "mp_76fcd732",
       "value": "外掛"
+    },
+    {
+      "name": "mp_7782eed1",
+      "value": "純黑"
     },
     {
       "name": "mp_77836d3a",
@@ -2505,6 +2681,10 @@
       "value": "開始"
     },
     {
+      "name": "mp_79ef5f0c",
+      "value": "更新失敗 · 點一下查看"
+    },
+    {
       "name": "mp_7a5c0fd3",
       "value": "播放進度"
     },
@@ -2531,6 +2711,10 @@
     {
       "name": "mp_7b36766b",
       "value": "捲動速度"
+    },
+    {
+      "name": "mp_7bc92602",
+      "value": "需開啟系統通知權限，才能在手機通知列接收訊息。"
     },
     {
       "name": "mp_7c088669",
@@ -2613,8 +2797,16 @@
       "value": "音軌比對方式"
     },
     {
+      "name": "mp_7fefa4a7",
+      "value": "目錄、儲存與刮削"
+    },
+    {
       "name": "mp_80ccbe80",
       "value": "查看更多%s"
+    },
+    {
+      "name": "mp_80ec9e2b",
+      "value": "淺色"
     },
     {
       "name": "mp_814bafdb",
@@ -2703,6 +2895,10 @@
     {
       "name": "mp_854a9a88",
       "value": "彩色彈幕"
+    },
+    {
+      "name": "mp_85aa66fd",
+      "value": "待安裝"
     },
     {
       "name": "mp_85f5a413",
@@ -2809,8 +3005,16 @@
       "value": "上移"
     },
     {
+      "name": "mp_8a391350",
+      "value": "標準分層"
+    },
+    {
       "name": "mp_8a895958",
       "value": "請更改搜尋關鍵字或下拉重新整理。"
+    },
+    {
+      "name": "mp_8ac75bab",
+      "value": "拉伸"
     },
     {
       "name": "mp_8b826b8b",
@@ -2827,6 +3031,10 @@
     {
       "name": "mp_8bdb724c",
       "value": "自訂劇集格式"
+    },
+    {
+      "name": "mp_8beedd9b",
+      "value": "標準"
     },
     {
       "name": "mp_8bfbb87b",
@@ -2863,6 +3071,10 @@
     {
       "name": "mp_8f468b9f",
       "value": "複製工作名稱"
+    },
+    {
+      "name": "mp_8f8c2c22",
+      "value": "伺服器更新"
     },
     {
       "name": "mp_8feb9308",
@@ -2927,6 +3139,10 @@
     {
       "name": "mp_936694b4",
       "value": "更多播放選項"
+    },
+    {
+      "name": "mp_93a127ce",
+      "value": "背景通知已關閉。點一下前往系統設定開啟。"
     },
     {
       "name": "mp_93bbc0cb",
@@ -3069,6 +3285,10 @@
       "value": "連線中…"
     },
     {
+      "name": "mp_9d141a18",
+      "value": "智慧自動"
+    },
+    {
       "name": "mp_9d6444b2",
       "value": "未確認：%s。請檢查後再試。"
     },
@@ -3173,6 +3393,10 @@
       "value": "全域搜尋"
     },
     {
+      "name": "mp_a3b34076",
+      "value": "可用 %s"
+    },
+    {
       "name": "mp_a3ccf702",
       "value": "資料源"
     },
@@ -3223,6 +3447,10 @@
     {
       "name": "mp_a4f86772",
       "value": "離線，點按以重試"
+    },
+    {
+      "name": "mp_a5205f23",
+      "value": "系統通知權限已關閉。可在系統設定開啟。"
     },
     {
       "name": "mp_a5462cf0",
@@ -3309,6 +3537,10 @@
       "value": "我的"
     },
     {
+      "name": "mp_a8361f60",
+      "value": "釋放聯邦模組快取"
+    },
+    {
       "name": "mp_a8516d82",
       "value": "資料來源／平台"
     },
@@ -3353,12 +3585,20 @@
       "value": "移除本機資料？"
     },
     {
+      "name": "mp_ab6b454b",
+      "value": "網路、更新與系統參數"
+    },
+    {
       "name": "mp_ab701696",
       "value": "音樂專輯"
     },
     {
       "name": "mp_ab860470",
       "value": "立即播放"
+    },
+    {
+      "name": "mp_abad7cc8",
+      "value": "連線、通知與互動"
     },
     {
       "name": "mp_abc99b34",
@@ -3373,8 +3613,16 @@
       "value": "授權狀態"
     },
     {
+      "name": "mp_ac3fda0e",
+      "value": "深海藍調"
+    },
+    {
       "name": "mp_ac62bd0c",
       "value": "當前安裝使用主屏幕通知。"
+    },
+    {
+      "name": "mp_acc0a41b",
+      "value": "靜謐松林"
     },
     {
       "name": "mp_acc35bb4",
@@ -3589,6 +3837,10 @@
       "value": "目前整理佇列是空的"
     },
     {
+      "name": "mp_b14f03f5",
+      "value": "浮動助理已開啟"
+    },
+    {
       "name": "mp_b14f0fab",
       "value": "返回上一頁"
     },
@@ -3731,6 +3983,10 @@
     {
       "name": "mp_b819becc",
       "value": "自定義推薦"
+    },
+    {
+      "name": "mp_b8286fe6",
+      "value": "已開啟 Android 通知列提醒"
     },
     {
       "name": "mp_b845758d",
@@ -3989,6 +4245,10 @@
       "value": "全部項目"
     },
     {
+      "name": "mp_c366be11",
+      "value": "檢查伺服器版本與更新"
+    },
+    {
       "name": "mp_c4575785",
       "value": "重試未成功的設定"
     },
@@ -4007,6 +4267,10 @@
     {
       "name": "mp_c4ad2079",
       "value": "返回全螢幕"
+    },
+    {
+      "name": "mp_c4d56d43",
+      "value": "動態光感"
     },
     {
       "name": "mp_c4e4c1a7",
@@ -4073,6 +4337,10 @@
       "value": "鴻蒙通知服務暫時無法使用"
     },
     {
+      "name": "mp_c7e611a3",
+      "value": "已關閉本機通知列提醒"
+    },
+    {
       "name": "mp_c834c49b",
       "value": "沒有已完成的訂閱"
     },
@@ -4093,8 +4361,16 @@
       "value": "正在檢查更新…"
     },
     {
+      "name": "mp_c8f0f69d",
+      "value": "子母畫面已開啟"
+    },
+    {
       "name": "mp_c9104150",
       "value": "共享名稱或目錄不存在。"
+    },
+    {
+      "name": "mp_c938fbfe",
+      "value": "極光青檸"
     },
     {
       "name": "mp_c94faa71",
@@ -4213,6 +4489,10 @@
       "value": "語言"
     },
     {
+      "name": "mp_cdc02134",
+      "value": "外掛通知"
+    },
+    {
       "name": "mp_cde9b52b",
       "value": "解析度"
     },
@@ -4227,6 +4507,10 @@
     {
       "name": "mp_ce52b3cf",
       "value": "近期入庫"
+    },
+    {
+      "name": "mp_ce7e950b",
+      "value": "鴻蒙智藍"
     },
     {
       "name": "mp_ce9fd54c",
@@ -4393,6 +4677,10 @@
       "value": "啟用"
     },
     {
+      "name": "mp_d5246109",
+      "value": "曜石玫瑰"
+    },
+    {
       "name": "mp_d53f301f",
       "value": "完整運算式"
     },
@@ -4413,12 +4701,20 @@
       "value": "介面語言"
     },
     {
+      "name": "mp_d62baf64",
+      "value": "更新套件已就緒 · 待安裝"
+    },
+    {
       "name": "mp_d635ce0d",
       "value": "將在 %s 下建立新資料夾。"
     },
     {
       "name": "mp_d67ab5bc",
       "value": "同時刪除來源下載檔案，保留媒體庫檔案"
+    },
+    {
+      "name": "mp_d6887f43",
+      "value": "已用 %s"
     },
     {
       "name": "mp_d7094a5a",
@@ -4473,6 +4769,10 @@
       "value": "彈窗操作"
     },
     {
+      "name": "mp_d95ce0a7",
+      "value": "幻夜紫韻"
+    },
+    {
       "name": "mp_d96ad3a8",
       "value": "依次分類建立子目錄"
     },
@@ -4513,12 +4813,20 @@
       "value": "當前帳號已綁定 %d 個通知設備。"
     },
     {
+      "name": "mp_d_1aa1694f",
+      "value": "已授權 %d"
+    },
+    {
       "name": "mp_d_1aa64498",
       "value": "已略過 %d 個不支援的項目。"
     },
     {
       "name": "mp_d_1def36ee",
       "value": "確認重新命名 (%d)"
+    },
+    {
+      "name": "mp_d_2a78aaaf",
+      "value": "已綁定 %d"
     },
     {
       "name": "mp_d_2c79c8ba",
@@ -4545,6 +4853,14 @@
       "value": "下載管理 (%d)"
     },
     {
+      "name": "mp_d_4f31e75c",
+      "value": "%d 待審核"
+    },
+    {
+      "name": "mp_d_5b04e324",
+      "value": "%d 個已啟用"
+    },
+    {
       "name": "mp_d_669f95c4",
       "value": "%s · 共用資料夾 (%d)"
     },
@@ -4553,8 +4869,32 @@
       "value": "%d 項內容"
     },
     {
+      "name": "mp_d_6db668e0",
+      "value": "%d 個管道"
+    },
+    {
+      "name": "mp_d_713bb2e8",
+      "value": "%d 啟用"
+    },
+    {
       "name": "mp_d_76097f4e",
       "value": "整理預覽（%d 項）"
+    },
+    {
+      "name": "mp_d_77f22305",
+      "value": "● %d 位成員"
+    },
+    {
+      "name": "mp_d_7bb88a17",
+      "value": "%d 組對應"
+    },
+    {
+      "name": "mp_d_7cdf3dbe",
+      "value": "%d 位成員"
+    },
+    {
+      "name": "mp_d_820929d4",
+      "value": "%d 個"
     },
     {
       "name": "mp_d_906f7546",
@@ -4573,6 +4913,10 @@
       "value": "確認刪除 %d 項"
     },
     {
+      "name": "mp_d_af82eaf6",
+      "value": "● 已授權 %d"
+    },
+    {
       "name": "mp_d_b2354d9c",
       "value": "已選取 %d 項"
     },
@@ -4589,12 +4933,20 @@
       "value": "%d 部"
     },
     {
+      "name": "mp_d_ca2bd1f4",
+      "value": "● %d 啟用"
+    },
+    {
       "name": "mp_d_d6077599",
       "value": "刪除 (%d)"
     },
     {
       "name": "mp_d_d_2de37994",
       "value": "已提交 %d 項，失敗 %d 項"
+    },
+    {
+      "name": "mp_d_d_2eb69fde",
+      "value": "已解鎖 %d/%d"
     },
     {
       "name": "mp_d_d_3a8d6426",
@@ -4629,6 +4981,10 @@
       "value": "批次手動整理（%d 項）"
     },
     {
+      "name": "mp_d_f22bb5e2",
+      "value": "● %d 待審核"
+    },
+    {
       "name": "mp_d_f7e5946d",
       "value": "整理佇列 (%d)"
     },
@@ -4643,6 +4999,10 @@
     {
       "name": "mp_da065648",
       "value": "從頭開始"
+    },
+    {
+      "name": "mp_da425555",
+      "value": "請在系統設定中開啟通知權限"
     },
     {
       "name": "mp_db1dab7b",
@@ -4683,6 +5043,10 @@
     {
       "name": "mp_dcce9a14",
       "value": "篩選"
+    },
+    {
+      "name": "mp_dd07e641",
+      "value": "進階設定"
     },
     {
       "name": "mp_dd65cce4",
@@ -4773,8 +5137,16 @@
       "value": "做種時間"
     },
     {
+      "name": "mp_e1a45720",
+      "value": "自動爬蟲"
+    },
+    {
       "name": "mp_e1dd68f5",
       "value": "智慧辨識失敗：%s"
+    },
+    {
+      "name": "mp_e1e184e1",
+      "value": "浮動助理已關閉"
     },
     {
       "name": "mp_e27c25f0",
@@ -4909,6 +5281,10 @@
       "value": "可用"
     },
     {
+      "name": "mp_e921821c",
+      "value": "正在下載更新"
+    },
+    {
       "name": "mp_e923a968",
       "value": "彙整關聯第三方彈幕"
     },
@@ -4919,6 +5295,10 @@
     {
       "name": "mp_e9663b94",
       "value": "權限角色"
+    },
+    {
+      "name": "mp_e97e9cef",
+      "value": "丹霞琥珀"
     },
     {
       "name": "mp_e99b48a2",
@@ -4965,6 +5345,10 @@
       "value": "媒體伺服器直連優先"
     },
     {
+      "name": "mp_eb562977",
+      "value": "自動選擇播放引擎"
+    },
+    {
       "name": "mp_eb88ff57",
       "value": "已安裝"
     },
@@ -4983,6 +5367,10 @@
     {
       "name": "mp_ec86bf74",
       "value": "最新入庫"
+    },
+    {
+      "name": "mp_ecc9c7bb",
+      "value": "琥珀暖陽"
     },
     {
       "name": "mp_ecca3929",
@@ -5197,8 +5585,20 @@
       "value": "操作"
     },
     {
+      "name": "mp_f3f7a3e1",
+      "value": "填滿裁切"
+    },
+    {
       "name": "mp_f40b79d7",
       "value": "站點管理"
+    },
+    {
+      "name": "mp_f4513001",
+      "value": "%s · 已是最新"
+    },
+    {
+      "name": "mp_f4bbd91f",
+      "value": "跟隨系統"
     },
     {
       "name": "mp_f4cc5166",
@@ -5213,6 +5613,10 @@
       "value": "確定"
     },
     {
+      "name": "mp_f54e16b8",
+      "value": "自動檢查更新"
+    },
+    {
       "name": "mp_f567539b",
       "value": "未知藝人"
     },
@@ -5223,6 +5627,14 @@
     {
       "name": "mp_f60cb7b6",
       "value": "顯示密碼"
+    },
+    {
+      "name": "mp_f625997d",
+      "value": "待安裝 · %s"
+    },
+    {
+      "name": "mp_f65a2f53",
+      "value": "鎖定畫面背景同步"
     },
     {
       "name": "mp_f67c9a79",
@@ -5251,6 +5663,10 @@
     {
       "name": "mp_f7e92045",
       "value": "依目錄規則自動比對"
+    },
+    {
+      "name": "mp_f80b979f",
+      "value": "自動將外掛與系統訊息傳送到手機通知列"
     },
     {
       "name": "mp_f81f24e0",
@@ -5351,6 +5767,10 @@
     {
       "name": "mp_fb1c7dc7",
       "value": "主導航"
+    },
+    {
+      "name": "mp_fb725db7",
+      "value": "有可用更新"
     },
     {
       "name": "mp_fb970295",
@@ -5565,6 +5985,14 @@
       "value": "每行填入一個 HTTP、HTTPS 或 UDP 位址"
     },
     {
+      "name": "mp_http_socks5_ab95243c",
+      "value": "HTTP / SOCKS5 代理位址"
+    },
+    {
+      "name": "mp_http_socks5_bb46e20f",
+      "value": "請輸入有效的 HTTP 或 SOCKS5 主機與連接埠。"
+    },
+    {
       "name": "mp_https_20eb3ae5",
       "value": "允許自簽名 HTTPS 憑證"
     },
@@ -5677,6 +6105,10 @@
       "value": "找不到藍光正片片段 %s.m2ts"
     },
     {
+      "name": "mp_material_you_002d93fa",
+      "value": "Material You 桌布取色"
+    },
+    {
       "name": "mp_media3_f7911ba3",
       "value": "Media3 原生"
     },
@@ -5717,6 +6149,10 @@
       "value": "打開 MoviePilot"
     },
     {
+      "name": "mp_moviepilot_4a1fd765",
+      "value": "選取或連線到其他 MoviePilot 執行個體"
+    },
+    {
       "name": "mp_moviepilot_4d98d7a3",
       "value": "正在打開 MoviePilot"
     },
@@ -5733,6 +6169,10 @@
       "value": "暫時無法打開 MoviePilot"
     },
     {
+      "name": "mp_moviepilot_6b736b19",
+      "value": "MoviePilot 執行個體設定"
+    },
+    {
       "name": "mp_moviepilot_87d8dff1",
       "value": "請更新 MoviePilot 並刷新小組件"
     },
@@ -5743,6 +6183,10 @@
     {
       "name": "mp_moviepilot_9a152648",
       "value": "目前的儲存空間或後端版本不支援串流播放，請更新 MoviePilot 後端或檢查儲存設定"
+    },
+    {
+      "name": "mp_moviepilot_9a6d09e0",
+      "value": "切換 MoviePilot 服務執行個體"
     },
     {
       "name": "mp_moviepilot_a0cfe3e6",
@@ -5783,6 +6227,10 @@
     {
       "name": "mp_moviepilot_f5a7ce49",
       "value": "長按主屏幕空白處，選擇“編輯”→“添加小組件”，搜索 MoviePilot。鎖屏可在自定中添加；向右滑到今天視圖，也可添加。編輯小組件可選擇服務和內容。"
+    },
+    {
+      "name": "mp_mp_559ec70d",
+      "value": "MP 系統通知"
     },
     {
       "name": "mp_mpv_0f7c51b4",
@@ -5849,6 +6297,10 @@
       "value": "請輸入 NAS 位址（區域網路 IP 或裝置名稱）"
     },
     {
+      "name": "mp_oled_b5cccaba",
+      "value": "OLED 純黑"
+    },
+    {
       "name": "mp_part1_07da17d8",
       "value": "例如 part1（選填）"
     },
@@ -5907,6 +6359,10 @@
     {
       "name": "mp_recording_82623f93",
       "value": "單曲 (recording)"
+    },
+    {
+      "name": "mp_rss_280d8d17",
+      "value": "RSS 重新整理"
     },
     {
       "name": "mp_safari_app_24c9c662",
@@ -6021,12 +6477,24 @@
       "value": "發現新版 v%s"
     },
     {
+      "name": "mp_v_8bf03728",
+      "value": "目前已是最新版本（v%s）"
+    },
+    {
       "name": "mp_vlckit_42693cc8",
       "value": "VLCKit 相容"
     },
     {
       "name": "mp_vlckit_b044dd97",
       "value": "相容核心（VLCKit）"
+    },
+    {
+      "name": "mp_vpn_6a653a1a",
+      "value": "跟隨系統網路 / VPN"
+    },
+    {
+      "name": "mp_vpn_apk_moviepilot_http__b46af414",
+      "value": "留空會使用系統網路、代理或 VPN。自訂代理只用於版本檢查、校驗清單與 APK 下載。MoviePilot 伺服器沿用原有的連線設定。支援不含帳號密碼的 http://主機:連接埠 或 socks5://主機:連接埠，127.0.0.1 代表這台裝置。儲存後會在下次請求生效。"
     },
     {
       "name": "mp_vue_2b8527e0",
@@ -6139,6 +6607,10 @@
     {
       "name": "mp_widget_moviepilot_c6f24b55",
       "value": "MoviePilot 插件"
+    },
+    {
+      "name": "mp_workmanager_c578a828",
+      "value": "進入背景後，WorkManager 會定期同步訊息。"
     },
     {
       "name": "mp_z_a_8c610007",

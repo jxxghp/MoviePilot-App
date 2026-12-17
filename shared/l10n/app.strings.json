@@ -16,6 +16,11 @@
       "zh-Hant": "%@ %@：%@",
       "en": "%@ %@: %@"
     },
+    "%@ · %@": {
+      "zh-Hans": "%@ · %@",
+      "zh-Hant": "%@ · %@",
+      "en": "%@ · %@"
+    },
     "%@ · %@\n源文件将一并删除，此操作无法撤销。": {
       "zh-Hans": "%@ · %@\n源文件将一并删除，此操作无法撤销。",
       "zh-Hant": "%@ · %@\n來源檔案也會一併刪除，這項操作無法復原。",
@@ -25,6 +30,16 @@
       "zh-Hans": "%@ · 共享 (%d)",
       "zh-Hant": "%@ · 共用資料夾 (%d)",
       "en": "%@ · Shares (%d)"
+    },
+    "%@ · 已是最新": {
+      "zh-Hans": "%@ · 已是最新",
+      "zh-Hant": "%@ · 已是最新",
+      "en": "%@ · Up to date"
+    },
+    "%@ · 有可用更新": {
+      "zh-Hans": "%@ · 有可用更新",
+      "zh-Hant": "%@ · 有可用更新",
+      "en": "%@ · Update available"
     },
     "%@ · 离线": {
       "zh-Hans": "%@ · 离线",
@@ -76,6 +91,41 @@
       "zh-Hant": "%@：%@",
       "en": "%@: %@"
     },
+    "%d 个": {
+      "zh-Hans": "%d 个",
+      "zh-Hant": "%d 個",
+      "en": "%d configured"
+    },
+    "%d 个已启用": {
+      "zh-Hans": "%d 个已启用",
+      "zh-Hant": "%d 個已啟用",
+      "en": "%d enabled"
+    },
+    "%d 个渠道": {
+      "zh-Hans": "%d 个渠道",
+      "zh-Hant": "%d 個管道",
+      "en": "Channels: %d"
+    },
+    "%d 位成员": {
+      "zh-Hans": "%d 位成员",
+      "zh-Hant": "%d 位成員",
+      "en": "Members: %d"
+    },
+    "%d 启用": {
+      "zh-Hans": "%d 启用",
+      "zh-Hant": "%d 啟用",
+      "en": "%d active"
+    },
+    "%d 待审批": {
+      "zh-Hans": "%d 待审批",
+      "zh-Hant": "%d 待審核",
+      "en": "%d pending"
+    },
+    "%d 组映射": {
+      "zh-Hans": "%d 组映射",
+      "zh-Hant": "%d 組對應",
+      "en": "Mappings: %d"
+    },
     "%d 部": {
       "zh-Hans": "%d 部",
       "zh-Hant": "%d 部",
@@ -115,6 +165,16 @@
       "zh-Hans": "192.168.1.10 或 NAS 设备名",
       "zh-Hant": "192.168.1.10 或 NAS 裝置名稱",
       "en": "192.168.1.10 or NAS device name"
+    },
+    "4K 原盘": {
+      "zh-Hans": "4K 原盘",
+      "zh-Hant": "4K 原碟",
+      "en": "4K disc"
+    },
+    "5分钟绑定码": {
+      "zh-Hans": "5分钟绑定码",
+      "zh-Hant": "5 分鐘綁定碼",
+      "en": "5-minute pairing code"
     },
     "6 位动态验证码 (OTP)": {
       "zh-Hans": "6 位动态验证码 (OTP)",
@@ -196,6 +256,11 @@
       "zh-Hant": "GitHub 提供未簽名 IPA，安裝前須透過適用的憑證與描述檔簽名。",
       "en": "The GitHub IPA requires a valid certificate and provisioning profile before installation."
     },
+    "HTTP / SOCKS5 代理地址": {
+      "zh-Hans": "HTTP / SOCKS5 代理地址",
+      "zh-Hant": "HTTP / SOCKS5 代理位址",
+      "en": "HTTP / SOCKS5 proxy address"
+    },
     "IJK 增强": {
       "zh-Hans": "IJK 增强",
       "zh-Hant": "IJK 增強",
@@ -206,15 +271,30 @@
       "zh-Hant": "KB/s（0 表示不限速）",
       "en": "KB/s (0 for unlimited)"
     },
+    "MP 系统通知": {
+      "zh-Hans": "MP 系统通知",
+      "zh-Hant": "MP 系統通知",
+      "en": "MP system notifications"
+    },
     "MPV 全能": {
       "zh-Hans": "MPV 全能",
       "zh-Hant": "MPV 全能",
       "en": "MPV Enhanced"
     },
+    "Material You 壁纸取色": {
+      "zh-Hans": "Material You 壁纸取色",
+      "zh-Hant": "Material You 桌布取色",
+      "en": "Material You wallpaper colors"
+    },
     "Media3 原生": {
       "zh-Hans": "Media3 原生",
       "zh-Hant": "Media3 原生",
       "en": "Media3 Native"
+    },
+    "MoviePilot 实例配置": {
+      "zh-Hans": "MoviePilot 实例配置",
+      "zh-Hant": "MoviePilot 執行個體設定",
+      "en": "MoviePilot instance settings"
     },
     "MoviePilot 小组件": {
       "zh-Hans": "MoviePilot 小组件",
@@ -256,6 +336,11 @@
       "zh-Hant": "NAS 設定已刪除，請重新新增",
       "en": "The NAS configuration was removed. Add it again."
     },
+    "OLED 纯黑": {
+      "zh-Hans": "OLED 纯黑",
+      "zh-Hant": "OLED 純黑",
+      "en": "OLED black"
+    },
     "Part 分段": {
       "zh-Hans": "Part 分段",
       "zh-Hant": "Part 分段",
@@ -265,6 +350,11 @@
       "zh-Hans": "Plex 访问令牌 (X-Plex-Token)",
       "zh-Hant": "Plex 存取權杖 (X-Plex-Token)",
       "en": "Plex Access Token (X-Plex-Token)"
+    },
+    "RSS 刷新": {
+      "zh-Hans": "RSS 刷新",
+      "zh-Hant": "RSS 重新整理",
+      "en": "RSS refresh"
     },
     "Rclone 复制": {
       "zh-Hans": "Rclone 复制",
@@ -345,6 +435,31 @@
       "zh-Hans": "qBittorrent 分类",
       "zh-Hant": "qBittorrent 分類",
       "en": "qBittorrent category"
+    },
+    "• 已用 %@": {
+      "zh-Hans": "• 已用 %@",
+      "zh-Hant": "• 已用 %@",
+      "en": "• %@ used"
+    },
+    "● %d 位成员": {
+      "zh-Hans": "● %d 位成员",
+      "zh-Hant": "● %d 位成員",
+      "en": "● Members: %d"
+    },
+    "● %d 启用": {
+      "zh-Hans": "● %d 启用",
+      "zh-Hant": "● %d 啟用",
+      "en": "● %d active"
+    },
+    "● %d 待审批": {
+      "zh-Hans": "● %d 待审批",
+      "zh-Hant": "● %d 待審核",
+      "en": "● %d pending"
+    },
+    "● 已授 %d": {
+      "zh-Hans": "● 已授 %d",
+      "zh-Hant": "● 已授權 %d",
+      "en": "● %d authorized"
     },
     "「%@」· 请选择删除范围：": {
       "zh-Hans": "「%@」· 请选择删除范围：",
@@ -536,6 +651,11 @@
       "zh-Hant": "個",
       "en": "configured"
     },
+    "丹霞琥珀": {
+      "zh-Hans": "丹霞琥珀",
+      "zh-Hant": "丹霞琥珀",
+      "en": "Amber Glow"
+    },
     "主导航": {
       "zh-Hans": "主导航",
       "zh-Hant": "主導航",
@@ -620,6 +740,16 @@
       "zh-Hans": "从队列移除",
       "zh-Hant": "從佇列移除",
       "en": "Remove from queue"
+    },
+    "代理 · 性能与日志": {
+      "zh-Hans": "代理 · 性能与日志",
+      "zh-Hant": "代理 · 效能與日誌",
+      "en": "Proxy, performance and logs"
+    },
+    "代理配置": {
+      "zh-Hans": "代理配置",
+      "zh-Hant": "代理設定",
+      "en": "Proxy settings"
     },
     "任务": {
       "zh-Hans": "任务",
@@ -841,6 +971,11 @@
       "zh-Hant": "全域搜尋",
       "en": "Global search"
     },
+    "全能增强": {
+      "zh-Hans": "全能增强",
+      "zh-Hant": "全能增強",
+      "en": "Enhanced engine"
+    },
     "全能增强内核": {
       "zh-Hans": "全能增强内核",
       "zh-Hant": "全能增強核心",
@@ -1015,6 +1150,11 @@
       "zh-Hans": "切换",
       "zh-Hant": "切換",
       "en": "Switch"
+    },
+    "切换 MoviePilot 服务实例": {
+      "zh-Hans": "切换 MoviePilot 服务实例",
+      "zh-Hant": "切換 MoviePilot 服務執行個體",
+      "en": "Switch MoviePilot instance"
     },
     "切换存储器 %@": {
       "zh-Hans": "切换存储器 %@",
@@ -1356,6 +1496,11 @@
       "zh-Hant": "動作冒險",
       "en": "Action & Adventure"
     },
+    "动态光感": {
+      "zh-Hans": "动态光感",
+      "zh-Hant": "動態光感",
+      "en": "Dynamic lighting"
+    },
     "动漫": {
       "zh-Hans": "动漫",
       "zh-Hant": "動漫",
@@ -1470,6 +1615,11 @@
       "zh-Hans": "可用",
       "zh-Hant": "可用",
       "en": "Free"
+    },
+    "可用 %@": {
+      "zh-Hans": "可用 %@",
+      "zh-Hant": "可用 %@",
+      "en": "%@ available"
     },
     "可留空；特殊值由下载器解释": {
       "zh-Hans": "可留空；特殊值由下载器解释",
@@ -1591,6 +1741,11 @@
       "zh-Hant": "在背景執行",
       "en": "Run in background"
     },
+    "后台通知未开启（不影响前台弹窗），点此前往系统开启": {
+      "zh-Hans": "后台通知未开启（不影响前台弹窗），点此前往系统开启",
+      "zh-Hant": "背景通知已關閉。點一下前往系統設定開啟。",
+      "en": "Background notifications are off. Tap to open system settings."
+    },
     "后退 10 秒": {
       "zh-Hans": "后退 10 秒",
       "zh-Hant": "後退 10 秒",
@@ -1600,6 +1755,11 @@
       "zh-Hans": "含海报",
       "zh-Hant": "含海報",
       "en": "Poster available"
+    },
+    "启动与后台定期检查新版提醒，不自动下载": {
+      "zh-Hans": "启动与后台定期检查新版提醒，不自动下载",
+      "zh-Hant": "啟動時及背景定期檢查新版，只提醒更新。",
+      "en": "Check for updates on launch and in the background. Downloads are manual."
     },
     "启动存储媒体播放失败": {
       "zh-Hans": "启动存储媒体播放失败",
@@ -1676,6 +1836,11 @@
       "zh-Hant": "地址中不要包含帳號或密碼。連接後再安全登錄。",
       "en": "Do not include a username or password in the address. Sign in securely after connecting."
     },
+    "均衡光感": {
+      "zh-Hans": "均衡光感",
+      "zh-Hant": "均衡光感",
+      "en": "Balanced lighting"
+    },
     "域": {
       "zh-Hans": "域",
       "zh-Hant": "網域",
@@ -1690,6 +1855,11 @@
       "zh-Hans": "基础",
       "zh-Hant": "基礎",
       "en": "Basic"
+    },
+    "基础配置": {
+      "zh-Hans": "基础配置",
+      "zh-Hant": "基本設定",
+      "en": "Basic settings"
     },
     "填 ID": {
       "zh-Hans": "填 ID",
@@ -2096,6 +2266,11 @@
       "zh-Hant": "用戶端更新",
       "en": "App update"
     },
+    "客户端版本": {
+      "zh-Hans": "客户端版本",
+      "zh-Hant": "用戶端版本",
+      "en": "App version"
+    },
     "家庭": {
       "zh-Hans": "家庭",
       "zh-Hant": "家庭",
@@ -2286,6 +2461,16 @@
       "zh-Hant": "已入庫",
       "en": "In library"
     },
+    "已关闭本机状态栏消息提醒": {
+      "zh-Hans": "已关闭本机状态栏消息提醒",
+      "zh-Hant": "已關閉本機通知列提醒",
+      "en": "Device notifications are off"
+    },
+    "已关闭锁屏后台保活": {
+      "zh-Hans": "已关闭锁屏后台保活",
+      "zh-Hant": "已關閉鎖定畫面背景同步",
+      "en": "Background sync is off"
+    },
     "已切换至 %@": {
       "zh-Hans": "已切换至 %@",
       "zh-Hant": "已切換至 %@",
@@ -2431,6 +2616,16 @@
       "zh-Hant": "已匯入字型",
       "en": "Imported Fonts"
     },
+    "已开启安卓手机通知栏提醒": {
+      "zh-Hans": "已开启安卓手机通知栏提醒",
+      "zh-Hant": "已開啟 Android 通知列提醒",
+      "en": "Android notifications are on"
+    },
+    "已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制": {
+      "zh-Hans": "已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制",
+      "zh-Hant": "已開啟背景同步與常駐通知，實際同步仍受系統限制。",
+      "en": "Background sync and its persistent notification are on. System limits apply."
+    },
     "已忽略 %d 个不支持的项目。": {
       "zh-Hans": "已忽略 %d 个不支持的项目。",
       "zh-Hant": "已略過 %d 個不支援的項目。",
@@ -2455,6 +2650,11 @@
       "zh-Hans": "已授",
       "zh-Hant": "已授權",
       "en": "Authorized"
+    },
+    "已授 %d": {
+      "zh-Hans": "已授 %d",
+      "zh-Hant": "已授權 %d",
+      "en": "%d authorized"
     },
     "已授权": {
       "zh-Hans": "已授权",
@@ -2490,6 +2690,11 @@
       "zh-Hans": "已断开「%@」",
       "zh-Hant": "已中斷「%@」的連線",
       "en": "Disconnected from “%@”"
+    },
+    "已是最新": {
+      "zh-Hans": "已是最新",
+      "zh-Hant": "已是最新",
+      "en": "Up to date"
     },
     "已显示全部内容": {
       "zh-Hans": "已显示全部内容",
@@ -2541,6 +2746,11 @@
       "zh-Hant": "已用",
       "en": "Used"
     },
+    "已用 %@": {
+      "zh-Hans": "已用 %@",
+      "zh-Hant": "已用 %@",
+      "en": "%@ used"
+    },
     "已登录": {
       "zh-Hans": "已登录",
       "zh-Hant": "已登錄",
@@ -2556,6 +2766,11 @@
       "zh-Hant": "已確認儲存位置",
       "en": "Save location confirmed"
     },
+    "已绑 %d": {
+      "zh-Hans": "已绑 %d",
+      "zh-Hant": "已綁定 %d",
+      "en": "%d linked"
+    },
     "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转": {
       "zh-Hans": "已绑定个人账号的 Emby / Jellyfin / Plex 在直连可达时优先直连播放，不可达或失败时自动回退后台中转",
       "zh-Hant": "已綁定個人帳號的 Emby / Jellyfin / Plex 在直連可達時優先直連播放，不可達或失敗時自動回退背景中轉",
@@ -2570,6 +2785,11 @@
       "zh-Hans": "已获取同源网关凭据，不影响 MoviePilot 账号令牌",
       "zh-Hant": "已取得同源閘道憑證，MoviePilot 帳號權杖維持有效",
       "en": "Gateway access granted. Your MoviePilot session token is unchanged."
+    },
+    "已解锁 %d/%d": {
+      "zh-Hans": "已解锁 %d/%d",
+      "zh-Hant": "已解鎖 %d/%d",
+      "en": "%d/%d unlocked"
     },
     "已订阅，规则读取失败，请到我的订阅中编辑": {
       "zh-Hans": "已订阅，规则读取失败，请到我的订阅中编辑",
@@ -2640,6 +2860,11 @@
       "zh-Hans": "年份",
       "zh-Hant": "年份",
       "en": "Year"
+    },
+    "幻夜紫韵": {
+      "zh-Hans": "幻夜紫韵",
+      "zh-Hant": "幻夜紫韻",
+      "en": "Twilight Violet"
     },
     "应用": {
       "zh-Hans": "应用",
@@ -2821,6 +3046,11 @@
       "zh-Hant": "目前實例尚未啟用原生通行密鑰。",
       "en": "Native passkeys are not enabled for this instance."
     },
+    "当前已是最新版本（v%@）": {
+      "zh-Hans": "当前已是最新版本（v%@）",
+      "zh-Hant": "目前已是最新版本（v%@）",
+      "en": "You're up to date (v%@)"
+    },
     "当前播放": {
       "zh-Hans": "当前播放",
       "zh-Hant": "當前播放",
@@ -3001,6 +3231,16 @@
       "zh-Hant": "徹底移除記錄與兩端檔案，此操作無法復原",
       "en": "Permanently remove the record and both files. This cannot be undone."
     },
+    "待安装": {
+      "zh-Hans": "待安装",
+      "zh-Hant": "待安裝",
+      "en": "Ready to install"
+    },
+    "待安装 · %@": {
+      "zh-Hans": "待安装 · %@",
+      "zh-Hant": "待安裝 · %@",
+      "en": "Ready to install · %@"
+    },
     "待审批": {
       "zh-Hans": "待审批",
       "zh-Hant": "待審批",
@@ -3090,6 +3330,21 @@
       "zh-Hans": "恢复默认",
       "zh-Hant": "恢復預設",
       "en": "Restore defaults"
+    },
+    "悬浮助手已关闭": {
+      "zh-Hans": "悬浮助手已关闭",
+      "zh-Hant": "浮動助理已關閉",
+      "en": "Floating assistant off"
+    },
+    "悬浮助手已开启": {
+      "zh-Hans": "悬浮助手已开启",
+      "zh-Hant": "浮動助理已開啟",
+      "en": "Floating assistant on"
+    },
+    "悬浮开关、模型与音频": {
+      "zh-Hans": "悬浮开关、模型与音频",
+      "zh-Hant": "浮動助理、模型與音訊",
+      "en": "Floating assistant, models and audio"
     },
     "悬浮智能助手": {
       "zh-Hans": "悬浮智能助手",
@@ -3181,6 +3436,11 @@
       "zh-Hant": "手動輸入目標目錄",
       "en": "Enter destination directory"
     },
+    "手机通知栏提醒": {
+      "zh-Hans": "手机通知栏提醒",
+      "zh-Hant": "手機通知列提醒",
+      "en": "Phone notifications"
+    },
     "打开 App": {
       "zh-Hans": "打开 App",
       "zh-Hant": "打開 App",
@@ -3230,6 +3490,11 @@
       "zh-Hans": "找不到蓝光正片片段 %@.m2ts",
       "zh-Hant": "找不到藍光正片片段 %@.m2ts",
       "en": "Main feature clip %@.m2ts was not found"
+    },
+    "拉伸": {
+      "zh-Hans": "拉伸",
+      "zh-Hant": "拉伸",
+      "en": "Stretch"
     },
     "拉取中…": {
       "zh-Hans": "拉取中…",
@@ -3376,6 +3641,11 @@
       "zh-Hant": "插件與工作流",
       "en": "Plugins & Workflows"
     },
+    "插件与系统消息自动推送到手机通知栏": {
+      "zh-Hans": "插件与系统消息自动推送到手机通知栏",
+      "zh-Hant": "自動將外掛與系統訊息傳送到手機通知列",
+      "en": "Show plugin and system messages in the notification tray"
+    },
     "插件中心": {
       "zh-Hans": "插件中心",
       "zh-Hant": "插件中心",
@@ -3405,6 +3675,11 @@
       "zh-Hans": "插件运行、配置与数据页",
       "zh-Hant": "外掛執行、設定與資料頁",
       "en": "Configure & view plugin data"
+    },
+    "插件通知": {
+      "zh-Hans": "插件通知",
+      "zh-Hant": "外掛通知",
+      "en": "Plugin notifications"
     },
     "插件面板": {
       "zh-Hans": "插件面板",
@@ -3851,6 +4126,11 @@
       "zh-Hant": "方式",
       "en": "Mode"
     },
+    "旗舰光感": {
+      "zh-Hans": "旗舰光感",
+      "zh-Hant": "旗艦光感",
+      "en": "Enhanced lighting"
+    },
     "无法从目标存储拉取「%@」，请检查文件是否存在": {
       "zh-Hans": "无法从目标存储拉取「%@」，请检查文件是否存在",
       "zh-Hant": "無法從目標儲存讀取「%@」，請確認檔案是否存在",
@@ -4111,6 +4391,16 @@
       "zh-Hant": "時間偏移",
       "en": "Time Offset"
     },
+    "星云紫罗": {
+      "zh-Hans": "星云紫罗",
+      "zh-Hant": "星雲紫羅",
+      "en": "Nebula Violet"
+    },
+    "星夜紫玫": {
+      "zh-Hans": "星夜紫玫",
+      "zh-Hant": "星夜紫玫",
+      "en": "Starlit Rose"
+    },
     "星期": {
       "zh-Hans": "星期",
       "zh-Hant": "星期",
@@ -4165,6 +4455,11 @@
       "zh-Hans": "智能助手",
       "zh-Hant": "智慧助手",
       "en": "AI Assistant"
+    },
+    "智能自动": {
+      "zh-Hans": "智能自动",
+      "zh-Hant": "智慧自動",
+      "en": "Smart automatic"
     },
     "智能识别失败": {
       "zh-Hans": "智能识别失败",
@@ -4351,6 +4646,16 @@
       "zh-Hant": "暫時無法連接",
       "en": "Unable to connect"
     },
+    "暖阳琥珀": {
+      "zh-Hans": "暖阳琥珀",
+      "zh-Hant": "暖陽琥珀",
+      "en": "Sunlit Amber"
+    },
+    "曜石玫瑰": {
+      "zh-Hans": "曜石玫瑰",
+      "zh-Hant": "曜石玫瑰",
+      "en": "Obsidian Rose"
+    },
     "曲目对齐方式": {
       "zh-Hans": "曲目对齐方式",
       "zh-Hant": "曲目對齊方式",
@@ -4396,10 +4701,25 @@
       "zh-Hant": "更改服務地址",
       "en": "Change server address"
     },
+    "更新专用代理": {
+      "zh-Hans": "更新专用代理",
+      "zh-Hant": "更新專用代理",
+      "en": "Update proxy"
+    },
     "更新任务状态失败，请稍后重试。": {
       "zh-Hans": "更新任务状态失败，请稍后重试。",
       "zh-Hant": "無法更新工作狀態，請稍後再試。",
       "en": "Couldn’t update the task. Try again later."
+    },
+    "更新包已就绪 · 待安装": {
+      "zh-Hans": "更新包已就绪 · 待安装",
+      "zh-Hant": "更新套件已就緒 · 待安裝",
+      "en": "Update ready to install"
+    },
+    "更新失败 · 点击查看": {
+      "zh-Hans": "更新失败 · 点击查看",
+      "zh-Hant": "更新失敗 · 點一下查看",
+      "en": "Update failed · View details"
     },
     "最低文件大小阈值 (MiB)": {
       "zh-Hans": "最低文件大小阈值 (MiB)",
@@ -4431,6 +4751,11 @@
       "zh-Hant": "月底",
       "en": "Last day"
     },
+    "有可用更新": {
+      "zh-Hans": "有可用更新",
+      "zh-Hant": "有可用更新",
+      "en": "Update available"
+    },
     "有效期至": {
       "zh-Hans": "有效期至",
       "zh-Hant": "有效期至",
@@ -4450,6 +4775,11 @@
       "zh-Hans": "服务响应无法解析，请检查后端版本和地址。",
       "zh-Hant": "服務回應無法解析，請檢查後端版本及位址。",
       "en": "The service response could not be read. Check the backend version and address."
+    },
+    "服务器更新": {
+      "zh-Hans": "服务器更新",
+      "zh-Hant": "伺服器更新",
+      "en": "Server updates"
     },
     "服务器的 HTTPS 证书未受系统信任或已失效。请修复证书后重试。": {
       "zh-Hans": "服务器的 HTTPS 证书未受系统信任或已失效。请修复证书后重试。",
@@ -4706,6 +5036,16 @@
       "zh-Hant": "權限角色",
       "en": "Roles"
     },
+    "极光青柠": {
+      "zh-Hans": "极光青柠",
+      "zh-Hant": "極光青檸",
+      "en": "Aurora Lime"
+    },
+    "极简石墨": {
+      "zh-Hans": "极简石墨",
+      "zh-Hant": "極簡石墨",
+      "en": "Graphite"
+    },
     "查看全部%@": {
       "zh-Hans": "查看全部%@",
       "zh-Hant": "查看全部%@",
@@ -4740,6 +5080,16 @@
       "zh-Hans": "查看详情",
       "zh-Hant": "查看詳情",
       "en": "View details"
+    },
+    "标准": {
+      "zh-Hans": "标准",
+      "zh-Hant": "標準",
+      "en": "Standard"
+    },
+    "标准分层": {
+      "zh-Hans": "标准分层",
+      "zh-Hant": "標準分層",
+      "en": "Standard layering"
     },
     "标准缓冲": {
       "zh-Hans": "标准缓冲",
@@ -4781,6 +5131,16 @@
       "zh-Hant": "檢查更新",
       "en": "Check for updates"
     },
+    "检查更新失败，请检查更新代理或网络后重试": {
+      "zh-Hans": "检查更新失败，请检查更新代理或网络后重试",
+      "zh-Hant": "檢查更新失敗，請確認更新代理或網路後再試。",
+      "en": "Couldn't check for updates. Check your proxy or connection and try again."
+    },
+    "检查服务端版本与更新": {
+      "zh-Hans": "检查服务端版本与更新",
+      "zh-Hant": "檢查伺服器版本與更新",
+      "en": "Check server version and updates"
+    },
     "检测中…": {
       "zh-Hans": "检测中…",
       "zh-Hant": "偵測中…",
@@ -4821,6 +5181,16 @@
       "zh-Hant": "正在下載 (%d)",
       "en": "Downloading (%d)"
     },
+    "正在下载更新": {
+      "zh-Hans": "正在下载更新",
+      "zh-Hant": "正在下載更新",
+      "en": "Downloading update"
+    },
+    "正在下载更新 %@": {
+      "zh-Hans": "正在下载更新 %@",
+      "zh-Hant": "正在下載更新 %@",
+      "en": "Downloading update %@"
+    },
     "正在保存…": {
       "zh-Hans": "正在保存…",
       "zh-Hant": "正在儲存…",
@@ -4855,6 +5225,11 @@
       "zh-Hans": "正在处理…",
       "zh-Hant": "處理中…",
       "en": "Processing…"
+    },
+    "正在安装更新…": {
+      "zh-Hans": "正在安装更新…",
+      "zh-Hant": "正在安裝更新…",
+      "en": "Installing update…"
     },
     "正在恢复页面": {
       "zh-Hans": "正在恢复页面",
@@ -5096,10 +5471,30 @@
       "zh-Hant": "沒有需要儲存的變更",
       "en": "No changes to save"
     },
+    "流畅光感": {
+      "zh-Hans": "流畅光感",
+      "zh-Hant": "流暢光感",
+      "en": "Lightweight lighting"
+    },
+    "浅色": {
+      "zh-Hans": "浅色",
+      "zh-Hant": "淺色",
+      "en": "Light"
+    },
     "测试连接": {
       "zh-Hans": "测试连接",
       "zh-Hant": "測試連線",
       "en": "Test Connection"
+    },
+    "测试通知": {
+      "zh-Hans": "测试通知",
+      "zh-Hant": "測試通知",
+      "en": "Test notification"
+    },
+    "测试通知已发送到手机通知栏": {
+      "zh-Hans": "测试通知已发送到手机通知栏",
+      "zh-Hant": "測試通知已傳送到手機通知列",
+      "en": "Test notification sent"
     },
     "浏览与安装社区扩展": {
       "zh-Hans": "浏览与安装社区扩展",
@@ -5130,6 +5525,21 @@
       "zh-Hans": "消息推送配置",
       "zh-Hant": "訊息推播設定",
       "en": "Notification Channels"
+    },
+    "深海极光": {
+      "zh-Hans": "深海极光",
+      "zh-Hant": "深海極光",
+      "en": "Ocean Aurora"
+    },
+    "深海蓝调": {
+      "zh-Hans": "深海蓝调",
+      "zh-Hant": "深海藍調",
+      "en": "Deep Ocean Blue"
+    },
+    "深色": {
+      "zh-Hans": "深色",
+      "zh-Hant": "深色",
+      "en": "Dark"
     },
     "添加 SMB": {
       "zh-Hans": "添加 SMB",
@@ -5336,6 +5746,16 @@
       "zh-Hant": "犯罪",
       "en": "Crime"
     },
+    "琥珀暖阳": {
+      "zh-Hans": "琥珀暖阳",
+      "zh-Hant": "琥珀暖陽",
+      "en": "Warm Amber"
+    },
+    "生成 5 分钟机器人绑定码": {
+      "zh-Hans": "生成 5 分钟机器人绑定码",
+      "zh-Hant": "產生 5 分鐘機器人綁定碼",
+      "en": "Generate a 5-minute bot pairing code"
+    },
     "生成 5 分钟渠道关联绑定码": {
       "zh-Hans": "生成 5 分钟渠道关联绑定码",
       "zh-Hant": "產生 5 分鐘管道關聯綁定碼",
@@ -5401,6 +5821,16 @@
       "zh-Hant": "電視電影",
       "en": "TV Movie"
     },
+    "画中画关闭": {
+      "zh-Hans": "画中画关闭",
+      "zh-Hant": "子母畫面已關閉",
+      "en": "Picture in picture off"
+    },
+    "画中画开启": {
+      "zh-Hans": "画中画开启",
+      "zh-Hant": "子母畫面已開啟",
+      "en": "Picture in picture on"
+    },
     "界面语言": {
       "zh-Hans": "界面语言",
       "zh-Hant": "介面語言",
@@ -5415,6 +5845,11 @@
       "zh-Hans": "留空使用 %@",
       "zh-Hant": "留空以使用 %@",
       "en": "Leave blank to use %@"
+    },
+    "留空使用系统网络、代理或 VPN。自定义代理只用于版本检查、校验清单及 APK 下载，不改变 MoviePilot 服务器连接。支持 http://主机:端口 或 socks5://主机:端口（暂不支持账号密码），127.0.0.1 指本机，保存后下次请求生效。": {
+      "zh-Hans": "留空使用系统网络、代理或 VPN。自定义代理只用于版本检查、校验清单及 APK 下载，不改变 MoviePilot 服务器连接。支持 http://主机:端口 或 socks5://主机:端口（暂不支持账号密码），127.0.0.1 指本机，保存后下次请求生效。",
+      "zh-Hant": "留空會使用系統網路、代理或 VPN。自訂代理只用於版本檢查、校驗清單與 APK 下載。MoviePilot 伺服器沿用原有的連線設定。支援不含帳號密碼的 http://主機:連接埠 或 socks5://主機:連接埠，127.0.0.1 代表這台裝置。儲存後會在下次請求生效。",
+      "en": "Leave blank to use the system network, proxy or VPN. The update proxy applies to version checks, checksum lists and APK downloads only. MoviePilot server connections use their existing settings. Use http://host:port or socks5://host:port without credentials. The address 127.0.0.1 refers to this device. Changes apply to the next request."
     },
     "留空使用默认": {
       "zh-Hans": "留空使用默认",
@@ -5485,6 +5920,11 @@
       "zh-Hans": "目录",
       "zh-Hant": "資料夾",
       "en": "Folder"
+    },
+    "目录、存储与刮削": {
+      "zh-Hans": "目录、存储与刮削",
+      "zh-Hant": "目錄、儲存與刮削",
+      "en": "Directories, storage and scraping"
     },
     "目录为空": {
       "zh-Hans": "目录为空",
@@ -5580,6 +6020,11 @@
       "zh-Hans": "确定要从下载器「%@」中删除任务「%@」及其源文件吗？此操作不可撤销。",
       "zh-Hant": "確定從下載器「%@」刪除工作「%@」及其來源檔案嗎？這項操作無法復原。",
       "en": "In “%@”, delete the task “%@” and its files? This cannot be undone."
+    },
+    "确定要退出当前账号「%@」吗？": {
+      "zh-Hans": "确定要退出当前账号「%@」吗？",
+      "zh-Hant": "確定要登出目前帳號「%@」嗎？",
+      "en": "Sign out of “%@”?"
     },
     "确认": {
       "zh-Hans": "确认",
@@ -5831,6 +6276,11 @@
       "zh-Hant": "類型（依副檔名）",
       "en": "Type (by extension)"
     },
+    "系统原生": {
+      "zh-Hans": "系统原生",
+      "zh-Hant": "系統原生",
+      "en": "System player"
+    },
     "系统原生内核": {
       "zh-Hans": "系统原生内核",
       "zh-Hant": "系統原生核心",
@@ -5871,6 +6321,11 @@
       "zh-Hant": "系統通知未開啓，可前往設置允許通知。",
       "en": "System notifications are disabled. Allow them in Settings."
     },
+    "系统通知权限未开启，可在系统设置中允许通知": {
+      "zh-Hans": "系统通知权限未开启，可在系统设置中允许通知",
+      "zh-Hant": "系統通知權限已關閉。可在系統設定開啟。",
+      "en": "Notifications are off. You can enable them in system settings."
+    },
     "系统阻止了此连接，请检查服务地址及设备的网络访问限制。": {
       "zh-Hans": "系统阻止了此连接，请检查服务地址及设备的网络访问限制。",
       "zh-Hant": "系統阻止了此連接，請檢查服務地址及設備的網路訪問限制。",
@@ -5890,6 +6345,11 @@
       "zh-Hans": "纪录片",
       "zh-Hant": "紀錄片",
       "en": "Documentary"
+    },
+    "纯黑": {
+      "zh-Hans": "纯黑",
+      "zh-Hant": "純黑",
+      "en": "True black"
     },
     "组件健康与运行状态": {
       "zh-Hans": "组件健康与运行状态",
@@ -6006,6 +6466,11 @@
       "zh-Hant": "編輯排程",
       "en": "Edit schedule"
     },
+    "网络、更新与系统参数": {
+      "zh-Hans": "网络、更新与系统参数",
+      "zh-Hant": "網路、更新與系統參數",
+      "en": "Network, updates and system options"
+    },
     "网络测试": {
       "zh-Hans": "网络测试",
       "zh-Hant": "網路測試",
@@ -6051,6 +6516,11 @@
       "zh-Hant": "自動 · %@",
       "en": "Auto · %@"
     },
+    "自动内核": {
+      "zh-Hans": "自动内核",
+      "zh-Hant": "自動選擇播放引擎",
+      "en": "Automatic engine"
+    },
     "自动刮削元数据": {
       "zh-Hans": "自动刮削元数据",
       "zh-Hant": "自動刮削中繼資料",
@@ -6071,6 +6541,11 @@
       "zh-Hant": "依目錄規則自動比對",
       "en": "Match directory rules"
     },
+    "自动检查更新": {
+      "zh-Hans": "自动检查更新",
+      "zh-Hant": "自動檢查更新",
+      "en": "Check for updates automatically"
+    },
     "自动测速与连通检测": {
       "zh-Hans": "自动测速与连通检测",
       "zh-Hant": "自動測速與連通檢測",
@@ -6080,6 +6555,11 @@
       "zh-Hans": "自动源",
       "zh-Hant": "自動資料來源",
       "en": "Automatic source"
+    },
+    "自动爬虫": {
+      "zh-Hans": "自动爬虫",
+      "zh-Hant": "自動爬蟲",
+      "en": "Automatic crawler"
     },
     "自动识别": {
       "zh-Hans": "自动识别",
@@ -6161,6 +6641,11 @@
       "zh-Hant": "自適應",
       "en": "Fit"
     },
+    "自适应原画": {
+      "zh-Hans": "自适应原画",
+      "zh-Hant": "自適應原始畫質",
+      "en": "Adaptive original quality"
+    },
     "至：%@": {
       "zh-Hans": "至：%@",
       "zh-Hant": "至：%@",
@@ -6175,6 +6660,11 @@
       "zh-Hans": "范围",
       "zh-Hant": "範圍",
       "en": "Range"
+    },
+    "莓果微醺": {
+      "zh-Hans": "莓果微醺",
+      "zh-Hant": "莓果微醺",
+      "en": "Berry"
     },
     "蓝光 ISO": {
       "zh-Hans": "蓝光 ISO",
@@ -6316,6 +6806,11 @@
       "zh-Hant": "設定",
       "en": "Settings"
     },
+    "设置概览状态": {
+      "zh-Hans": "设置概览状态",
+      "zh-Hant": "設定概覽狀態",
+      "en": "Settings overview"
+    },
     "评分 ≥ %d": {
       "zh-Hans": "评分 ≥ %d",
       "zh-Hant": "評分 ≥ %d",
@@ -6390,6 +6885,11 @@
       "zh-Hans": "请先关闭正在使用的相机或文件选择窗口",
       "zh-Hant": "請先關閉正在使用的相機或檔案選擇視窗",
       "en": "Close the active camera or file picker first"
+    },
+    "请先在系统设置中开启通知权限": {
+      "zh-Hans": "请先在系统设置中开启通知权限",
+      "zh-Hant": "請在系統設定中開啟通知權限",
+      "en": "Enable notifications in system settings"
     },
     "请先配置并启用 AppPush 通知渠道。": {
       "zh-Hans": "请先配置并启用 AppPush 通知渠道。",
@@ -6525,6 +7025,11 @@
       "zh-Hans": "请输入有效数字",
       "zh-Hant": "請輸入有效數字",
       "en": "Enter a valid number."
+    },
+    "请输入有效的 HTTP 或 SOCKS5 主机及端口，不含账号、密码、路径或参数": {
+      "zh-Hans": "请输入有效的 HTTP 或 SOCKS5 主机及端口，不含账号、密码、路径或参数",
+      "zh-Hant": "請輸入有效的 HTTP 或 SOCKS5 主機與連接埠。",
+      "en": "Enter a valid HTTP or SOCKS5 host and port."
     },
     "请输入有限数字": {
       "zh-Hans": "请输入有限数字",
@@ -6665,6 +7170,16 @@
       "zh-Hans": "跟随目录设置",
       "zh-Hant": "依目錄設定",
       "en": "Follow directory settings"
+    },
+    "跟随系统": {
+      "zh-Hans": "跟随系统",
+      "zh-Hant": "跟隨系統",
+      "en": "System"
+    },
+    "跟随系统网络 / VPN": {
+      "zh-Hans": "跟随系统网络 / VPN",
+      "zh-Hant": "跟隨系統網路 / VPN",
+      "en": "Use system network / VPN"
     },
     "跳过已成功整理文件": {
       "zh-Hans": "跳过已成功整理文件",
@@ -6841,6 +7356,11 @@
       "zh-Hant": "連接 →",
       "en": "Connect →"
     },
+    "连接、通知与交互": {
+      "zh-Hans": "连接、通知与交互",
+      "zh-Hant": "連線、通知與互動",
+      "en": "Connections, notifications and interactions"
+    },
     "连接与显示": {
       "zh-Hans": "连接与显示",
       "zh-Hant": "連接與顯示",
@@ -6921,10 +7441,25 @@
       "zh-Hant": "結束多選",
       "en": "Exit selection"
     },
+    "退出失败，本机登录状态未能安全保存；请重试": {
+      "zh-Hans": "退出失败，本机登录状态未能安全保存；请重试",
+      "zh-Hant": "登出失敗，無法安全儲存本機登入狀態。請再試一次。",
+      "en": "Couldn't save the sign-in state. Try signing out again."
+    },
     "退出登录": {
       "zh-Hans": "退出登录",
       "zh-Hant": "登出",
       "en": "Sign Out"
+    },
+    "退出登录（%@）": {
+      "zh-Hans": "退出登录（%@）",
+      "zh-Hant": "登出（%@）",
+      "en": "Sign out (%@)"
+    },
+    "退后台后不再常驻通知，消息同步由 WorkManager 低频兜底": {
+      "zh-Hans": "退后台后不再常驻通知，消息同步由 WorkManager 低频兜底",
+      "zh-Hant": "進入背景後，WorkManager 會定期同步訊息。",
+      "en": "WorkManager syncs messages periodically in the background."
     },
     "适用于全能增强内核，下次播放生效。": {
       "zh-Hans": "适用于全能增强内核，下次播放生效。",
@@ -6980,6 +7515,11 @@
       "zh-Hans": "选择或输入",
       "zh-Hant": "選擇或輸入",
       "en": "Select or enter"
+    },
+    "选择或连接其他 MoviePilot 实例": {
+      "zh-Hans": "选择或连接其他 MoviePilot 实例",
+      "zh-Hant": "選取或連線到其他 MoviePilot 執行個體",
+      "en": "Choose or connect another MoviePilot instance"
     },
     "选择排序方式": {
       "zh-Hans": "选择排序方式",
@@ -7091,6 +7631,11 @@
       "zh-Hant": "通知權限",
       "en": "Notification Permission"
     },
+    "通知渠道": {
+      "zh-Hans": "通知渠道",
+      "zh-Hant": "通知管道",
+      "en": "Notification channels"
+    },
     "通行密钥": {
       "zh-Hans": "通行密钥",
       "zh-Hant": "通行密鑰",
@@ -7135,6 +7680,11 @@
       "zh-Hans": "配置已保存",
       "zh-Hant": "設定已儲存",
       "en": "Settings saved"
+    },
+    "释放联邦分片缓存": {
+      "zh-Hans": "释放联邦分片缓存",
+      "zh-Hant": "釋放聯邦模組快取",
+      "en": "Clear cached plugin modules"
     },
     "重命名": {
       "zh-Hans": "重命名",
@@ -7276,6 +7826,21 @@
       "zh-Hant": "填滿",
       "en": "Fill"
     },
+    "铺满裁剪": {
+      "zh-Hans": "铺满裁剪",
+      "zh-Hant": "填滿裁切",
+      "en": "Fill and crop"
+    },
+    "锁屏后台保活": {
+      "zh-Hans": "锁屏后台保活",
+      "zh-Hant": "鎖定畫面背景同步",
+      "en": "Background sync"
+    },
+    "锁屏或退后台时以常驻通知持续同步消息，尽力维持后台 30 秒轮询，仍受系统限制": {
+      "zh-Hans": "锁屏或退后台时以常驻通知持续同步消息，尽力维持后台 30 秒轮询，仍受系统限制",
+      "zh-Hant": "鎖定畫面或進入背景時，使用常駐通知，盡量每 30 秒同步訊息。實際頻率受系統限制。",
+      "en": "Uses a persistent notification to sync while locked or in the background. Sync runs every 30 seconds when the system allows it."
+    },
     "长按主屏幕空白处，选择“编辑”→“添加小组件”，搜索 MoviePilot。锁屏可在自定中添加；向右滑到今天视图，也可添加。编辑小组件可选择服务和内容。": {
       "zh-Hans": "长按主屏幕空白处，选择“编辑”→“添加小组件”，搜索 MoviePilot。锁屏可在自定中添加；向右滑到今天视图，也可添加。编辑小组件可选择服务和内容。",
       "zh-Hant": "長按主屏幕空白處，選擇“編輯”→“添加小組件”，搜索 MoviePilot。鎖屏可在自定中添加；向右滑到今天視圖，也可添加。編輯小組件可選擇服務和內容。",
@@ -7336,6 +7901,11 @@
       "zh-Hant": "隱藏的模組不會在「發現」頁顯示，可隨時重新開啟。",
       "en": "You can turn hidden modules back on at any time."
     },
+    "雅川青韵": {
+      "zh-Hans": "雅川青韵",
+      "zh-Hant": "雅川青韻",
+      "en": "River Teal"
+    },
     "集数偏移": {
       "zh-Hans": "集数偏移",
       "zh-Hant": "集數偏移",
@@ -7346,10 +7916,20 @@
       "zh-Hant": "需在伺服器端啟用 AppPush 頻道。",
       "en": "Enable the AppPush channel on your server."
     },
+    "需授予系统通知权限以在手机通知栏接收消息": {
+      "zh-Hans": "需授予系统通知权限以在手机通知栏接收消息",
+      "zh-Hant": "需開啟系統通知權限，才能在手機通知列接收訊息。",
+      "en": "Allow system notifications to receive messages in the notification tray."
+    },
     "需要重新授权": {
       "zh-Hans": "需要重新授权",
       "zh-Hant": "需要重新授權",
       "en": "Reauthorization required"
+    },
+    "静谧松林": {
+      "zh-Hans": "静谧松林",
+      "zh-Hant": "靜謐松林",
+      "en": "Quiet Pine"
     },
     "非直流播放": {
       "zh-Hans": "非直流播放",
@@ -7515,6 +8095,16 @@
       "zh-Hans": "验证并绑定",
       "zh-Hant": "驗證並綁定",
       "en": "Verify & Bind"
+    },
+    "高级设置": {
+      "zh-Hans": "高级设置",
+      "zh-Hant": "進階設定",
+      "en": "Advanced settings"
+    },
+    "鸿蒙智蓝": {
+      "zh-Hans": "鸿蒙智蓝",
+      "zh-Hant": "鴻蒙智藍",
+      "en": "Harmony Blue"
     },
     "鸿蒙通知服务暂不可用": {
       "zh-Hans": "鸿蒙通知服务暂不可用",

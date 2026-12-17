@@ -2589,6 +2589,37 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts?["DELETE api/v1/github/auth/token"], 1)
   }
 
+  /// 切换实例语言后检查设置入口、动态更新状态和登出确认文案。
+  func testNativeSettingsHomeUsesInstanceLanguage() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness()
+    defer { app.terminate() }
+    openSettingsHub(app: app)
+    let languageMenu = app.buttons["native-v2-language"]
+    let advanced = app.buttons["native-workspace-settings"]
+    let update = app.buttons["native-settings-hub-server-update"]
+    let cases = [
+      (option: "English", title: "Advanced settings", version: "Up to date", signOut: "Sign Out"),
+      (option: "繁體中文", title: "進階設定", version: "已是最新", signOut: "登出"),
+    ]
+    for language in cases {
+      reveal(languageMenu, app: app)
+      tap(languageMenu, app: app)
+      tap(app.buttons[language.option], app: app)
+      reveal(advanced, app: app)
+      XCTAssertTrue(advanced.label.contains(language.title), advanced.label)
+
+      reveal(update, app: app)
+      XCTAssertTrue(update.label.contains(language.version), update.label)
+      let signOut = app.buttons["native-v2-logout"]
+      tap(signOut, app: app)
+      let dialog = app.alerts[language.signOut]
+      XCTAssertTrue(dialog.waitForExistence(timeout: 5))
+      dialog.buttons[language.option == "English" ? "Cancel" : "取消"].tap()
+    }
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
   /// 验证高级设置增量保存、独立的智能助手设置入口与用户权限清单。
   func testNativeSystemSettingsAndUsersFlows() async throws {
     let app = try await signInToNativeBusiness()

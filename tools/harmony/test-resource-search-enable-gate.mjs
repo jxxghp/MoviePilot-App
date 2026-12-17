@@ -425,9 +425,9 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(settingsSrc, /ForEach\(userCategories\.filter\(\(item: string\[\]\) => item\[0\] !== 'search' \|\| this\.resourceSearchEnable\)/)
   assert.match(settingsSrc, /feature\[0\] !== 'search\.resource' \|\| this\.resourceSearchEnable/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*this\.serverUpdateVersionRow\(\s*'认证资源'/)
-  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('站点管理'\)/)
-  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*'订阅与搜索'/)
-  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*'下载器'[\s\S]*?onTap:\s*\(\)\s*=>\s*\{\s*this\.openDownloadersSheet\(\);\s*\}[\s\S]*?Divider\(\)/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\(this\.settingsText\('站点管理'\)\)/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*this\.settingsText\('订阅与搜索'\)/)
+  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*this\.settingsText\('下载器'\)[\s\S]*?onTap:\s*\(\)\s*=>\s*\{\s*this\.openDownloadersSheet\(\);\s*\}[\s\S]*?Divider\(\)/)
 
   // 7. DashboardPages.ets 隐藏下载器统计卡、跳过下载器速率请求并在模块定制弹窗隐藏下载器条目同时保留持久化配置
   assert.match(dashboardSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+@Watch\('onResourceSearchPolicyChanged'\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)

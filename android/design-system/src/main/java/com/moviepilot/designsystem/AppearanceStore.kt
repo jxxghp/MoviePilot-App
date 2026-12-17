@@ -624,16 +624,16 @@ class NativeAppearanceStore(context: Context? = null) {
     val currentPreset: ExpressivePalettePreset
         get() = ExpressivePalettes.byId(paletteId)
 
-    val summaryText: String
-        get() {
-            val base = if (dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                "Material You 壁纸取色"
-            } else {
-                currentPreset.titleZh
-            }
-            val oled = if (pureBlackDark) " · 纯黑" else ""
-            return "${mode.title} · $base$oled"
+    /** 以当前实例语言显示外观模式、色板和纯黑状态。 */
+    fun summaryText(strings: MoviePilotStrings): String {
+        val base = if (dynamicColorEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            strings.text("Material You 壁纸取色")
+        } else {
+            strings.text(currentPreset.titleZh)
         }
+        val oled = if (pureBlackDark) " · ${strings.text("纯黑")}" else ""
+        return "${strings.text(mode.title)} · $base$oled"
+    }
 
     companion object {
         fun parseHexColor(hex: String): Color? {
@@ -1119,16 +1119,16 @@ class PlaybackPreferencesStore(context: Context?) {
             return "$sizeLabel · $badgeLabel · $count 项显示"
         }
 
-    val summaryText: String
-        get() {
-            val engineLabel = when (videoEngine) {
-                "native" -> "系统原生"
-                "enhanced" -> "全能增强"
-                else -> "自动内核"
-            }
-            val spdText = if (defaultSpeed % 1f == 0f) String.format("%.1fx", defaultSpeed) else "${defaultSpeed}x"
-            return "$engineLabel · $defaultQuality · $spdText"
+    /** 以当前实例语言显示播放内核和画质，倍速沿用原格式。 */
+    fun summaryText(strings: MoviePilotStrings): String {
+        val engineLabel = when (videoEngine) {
+            "native" -> "系统原生"
+            "enhanced" -> "全能增强"
+            else -> "自动内核"
         }
+        val spdText = if (defaultSpeed % 1f == 0f) String.format("%.1fx", defaultSpeed) else "${defaultSpeed}x"
+        return "${strings.text(engineLabel)} · ${strings.text(defaultQuality)} · $spdText"
+    }
 
     companion object {
         const val PREFS_NAME = "mp_playback_prefs_v1"
