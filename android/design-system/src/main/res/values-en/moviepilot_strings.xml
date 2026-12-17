@@ -220,6 +220,7 @@
     <string name="mp_2705087a" formatted="false">No synopsis found.</string>
     <string name="mp_2734d825" formatted="false">Take Photo or Video</string>
     <string name="mp_273926ce" formatted="false">Show media names</string>
+    <string name="mp_2765af1b" formatted="false">Load previous page</string>
     <string name="mp_27a14feb" formatted="false">Change or clear your search.</string>
     <string name="mp_27b57bce" formatted="false">Retry loading plugin cards</string>
     <string name="mp_27bdd826" formatted="false">Enable widgets</string>
@@ -255,6 +256,7 @@
     <string name="mp_2b9d0131" formatted="false">Downloads</string>
     <string name="mp_2ba463da" formatted="false">No media match. Check the file name or try again later.</string>
     <string name="mp_2bac3354" formatted="false">Unable to start audio. Check your device\'s sound settings.</string>
+    <string name="mp_2bc36d13" formatted="false">Media library alphabet index</string>
     <string name="mp_2c056f18" formatted="false">Connection failed</string>
     <string name="mp_2c788eb0" formatted="false">Enter a finite number.</string>
     <string name="mp_2c7abf02" formatted="false">Submitted to server</string>
@@ -266,6 +268,7 @@
     <string name="mp_2e8274d4" formatted="false">Automatically rename root folder</string>
     <string name="mp_2e8a0cf7" formatted="false">Host</string>
     <string name="mp_2e90a490" formatted="false">Forget password</string>
+    <string name="mp_2ea40764" formatted="false">Couldn’t jump to this letter</string>
     <string name="mp_2f116b7d" formatted="false">Switch</string>
     <string name="mp_2f319001" formatted="false">Popular music</string>
     <string name="mp_2f3a6a3e" formatted="false">Could not load passkeys. Try again later.</string>

@@ -3,8 +3,10 @@ package com.moviepilot.feature.discover
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -40,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,6 +50,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -54,8 +58,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -77,6 +85,7 @@ import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeUnplayedCountBadge
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.designsystem.rememberIsResumed
+import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.rustbridge.InvalidatedContentKind
 import com.moviepilot.designsystem.NativeInlineChipRowSkeleton
 import com.moviepilot.designsystem.NativeSkeletonBlock
@@ -89,12 +98,15 @@ import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.MediaCardItem
+import com.moviepilot.rustbridge.MediaServerBrowseIndexEntry
 import com.moviepilot.rustbridge.MediaServerBrowsePager
 import com.moviepilot.rustbridge.MediaServerClientDto
 import com.moviepilot.rustbridge.MediaServerFilterOptionsDto
 import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MediaServerLibraryQuery
 import com.moviepilot.rustbridge.MoviePilotRepository
+import com.moviepilot.rustbridge.SessionState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -148,34 +160,56 @@ fun MediaServerLibraryScreen(
     var libraries by remember { mutableStateOf<List<MediaServerLibraryDto>>(emptyList()) }
     var filterOptions by remember { mutableStateOf(MediaServerFilterOptionsDto()) }
 
-    var sortBy by remember { mutableStateOf("date_created") }
-    var selectedGenre by remember { mutableStateOf("") }
-    var selectedYear by remember { mutableStateOf<Int?>(null) }
-    var playedFilter by remember { mutableStateOf("all") }
-    var searchText by remember { mutableStateOf("") }
-    var committedSearch by remember { mutableStateOf("") }
+    val auth by repository.session.collectAsState()
+    val account = remember(repository, auth) {
+        (auth as? SessionState.Authenticated)?.let(repository::playbackStorageKey)
+    }
+    val context = LocalContext.current
+    val prefsStore = remember(context) { MediaServerLibraryPreferenceStore(context.applicationContext) }
+    val prefKey = remember(account, activeServer, activeLibraryId) {
+        prefsStore.key(account, activeServer, activeLibraryId)
+    }
+    var prefs by remember(prefKey) { mutableStateOf(prefsStore.restore(prefKey)) }
+    var searchText by remember(activeServer, activeLibraryId) { mutableStateOf("") }
+    var committedSearch by remember(activeServer, activeLibraryId) { mutableStateOf("") }
+    val strings = rememberMoviePilotStrings()
+
+    /** 保存排序或筛选修改，搜索仍限于当前媒体库访问。 */
+    fun updatePreferences(value: MediaServerLibraryPreferences) {
+        prefs = value
+        prefsStore.save(prefKey, value)
+    }
 
     val query = MediaServerLibraryQuery(
         server = activeServer,
         libraryId = activeLibraryId.ifBlank { null },
         libraryType = activeLibraryType,
-        sortBy = sortBy,
-        genre = selectedGenre,
-        year = selectedYear,
-        playedFilter = playedFilter,
+        sortBy = prefs.sortBy,
+        genre = prefs.genre,
+        year = prefs.year,
+        playedFilter = prefs.played,
         keyword = committedSearch,
     )
     val pager = remember(repository, query) {
         MediaServerBrowsePager { startIndex -> query.fetchPage(repository, startIndex) }
     }
     val browseState by pager.state.collectAsState()
-    val items = browseState.items.filter { repository.allowsMediaType(it.type) }
+    val items = remember(browseState.items, musicFeatureEnabled) {
+        browseState.items.filter { repository.allowsMediaType(it.type) }
+    }
     val totalCount = browseState.totalCount
     val isLoading = browseState.isLoading
     val isLoadingMore = browseState.isLoadingMore
     var isLoadingLibraries by remember { mutableStateOf(true) }
     var isRefreshing by remember(pager) { mutableStateOf(false) }
     var statusTip by remember { mutableStateOf<String?>(null) }
+    var alphabet by remember(pager, musicFeatureEnabled) {
+        mutableStateOf<List<MediaServerBrowseIndexEntry>>(emptyList())
+    }
+    var selectedLetter by remember(pager, musicFeatureEnabled) { mutableStateOf<String?>(null) }
+    var jumpJob by remember(pager, musicFeatureEnabled) { mutableStateOf<Job?>(null) }
+    var jumpTarget by remember(pager, musicFeatureEnabled) { mutableStateOf<String?>(null) }
+    val headerItemCount = (if (clients.size > 1) 4 else 3) + (if (browseState.firstStartIndex > 0) 1 else 0)
 
     val isMusicLib = !repository.allowsMediaType(activeLibraryType) || activeLibraryType.equals("音乐", ignoreCase = true) ||
         activeLibraryType.equals("music", ignoreCase = true) || activeServerType.equals("navidrome", ignoreCase = true)
@@ -239,10 +273,14 @@ fun MediaServerLibraryScreen(
             }
             libraries = repository.fetchMediaServerLibraries(activeServer.ifBlank { null }).filter { repository.allowsMediaType(it.type) }
             isLoadingLibraries = false
-            if (activeLibraryId.isBlank() && libraries.isNotEmpty()) {
-                activeLibraryId = libraries.first().id
-                activeLibraryName = libraries.first().name
-                activeLibraryType = libraries.first().type
+            val matchingLibrary = libraries.firstOrNull { it.id == activeLibraryId }
+            if (matchingLibrary != null) {
+                activeLibraryType = matchingLibrary.type
+            } else if (libraries.isNotEmpty()) {
+                val first = libraries.first()
+                activeLibraryId = first.id
+                activeLibraryName = first.name
+                activeLibraryType = first.type
             }
         }
     }
@@ -258,8 +296,56 @@ fun MediaServerLibraryScreen(
     LaunchedEffect(pager, isLoadingLibraries, musicFeatureEnabled) {
         if (!isLoadingLibraries && (musicFeatureEnabled || !isMusicLib)) {
             gridState.scrollToItem(0)
-            filterOptions = repository.fetchMediaServerFilters(query.server, query.libraryId)
             reload()
+        }
+    }
+
+    LaunchedEffect(repository, query.server, query.libraryId, isLoadingLibraries) {
+        if (!isLoadingLibraries) {
+            filterOptions = repository.fetchMediaServerFilters(query.server, query.libraryId)
+        }
+    }
+
+    LaunchedEffect(pager, isLoadingLibraries, musicFeatureEnabled) {
+        if (!isLoadingLibraries && query.sortBy == "name" && (musicFeatureEnabled || !isMusicLib)) {
+            alphabet = repository.fetchMediaServerBrowseIndex(query)
+        }
+    }
+
+    DisposableEffect(pager, musicFeatureEnabled) {
+        onDispose { jumpJob?.cancel() }
+    }
+
+    LaunchedEffect(jumpTarget, items, headerItemCount) {
+        val itemId = jumpTarget ?: return@LaunchedEffect
+        val index = items.indexOfFirst { it.itemId == itemId }
+        if (index >= 0) {
+            gridState.scrollToItem(headerItemCount + index)
+            jumpTarget = null
+        }
+    }
+
+    /** 直接定位当前字母。过期位置重新查询一次，快速划动只保留最后的目标。 */
+    fun jumpToLetter(letter: String) {
+        jumpJob?.cancel()
+        selectedLetter = letter
+        jumpJob = scope.launch {
+            val entry = alphabet.firstOrNull { it.letter == letter } ?: return@launch
+            if (items.none { it.itemId == entry.itemId }) delay(110)
+            if (pager.jumpTo(entry)) {
+                jumpTarget = entry.itemId
+                return@launch
+            }
+            alphabet = repository.fetchMediaServerBrowseIndex(query, refresh = true)
+            val refreshed = alphabet.firstOrNull { it.letter == letter }
+            if (refreshed != null && pager.jumpTo(refreshed)) {
+                jumpTarget = refreshed.itemId
+            } else {
+                val message = strings.text("无法定位到此字母")
+                statusTip = message
+                delay(2000)
+                if (statusTip == message) statusTip = null
+            }
         }
     }
 
@@ -283,7 +369,15 @@ fun MediaServerLibraryScreen(
     val refreshLibrary: () -> Unit = {
         if (!isRefreshing && !isLoading && !isLoadingLibraries) {
             isRefreshing = true
-            scope.launch { reload(showSpinner = false) }
+            jumpJob?.cancel()
+            scope.launch {
+                coroutineScope {
+                    if (query.sortBy == "name") {
+                        launch { alphabet = repository.fetchMediaServerBrowseIndex(query, refresh = true) }
+                    }
+                    reload(showSpinner = false)
+                }
+            }
         }
     }
 
@@ -316,8 +410,6 @@ fun MediaServerLibraryScreen(
                             activeLibraryId = lib.id
                             activeLibraryName = lib.name
                             activeLibraryType = lib.type
-                            selectedGenre = ""
-                            selectedYear = null
                         }
                     },
                     scrollable = true,
@@ -376,11 +468,11 @@ fun MediaServerLibraryScreen(
                                             activeServer = cli.name
                                             activeServerType = cli.type
                                             activeLibraryId = ""
-                                            selectedGenre = ""
-                                            selectedYear = null
+                                            isLoadingLibraries = true
                                             scope.launch {
-                                                isLoadingLibraries = true
-                                                libraries = repository.fetchMediaServerLibraries(cli.name).filter { repository.allowsMediaType(it.type) }
+                                                val selectedLibraries = repository.fetchMediaServerLibraries(cli.name)
+                                                if (activeServer != cli.name) return@launch
+                                                libraries = selectedLibraries.filter { repository.allowsMediaType(it.type) }
                                                 isLoadingLibraries = false
                                                 libraries.firstOrNull()?.let { first ->
                                                     activeLibraryId = first.id
@@ -446,15 +538,15 @@ fun MediaServerLibraryScreen(
                             items(sorts) { (key, label) ->
                                 NativeAdaptivePill(
                                     title = label,
-                                    selected = sortBy == key,
-                                    onClick = { sortBy = key },
+                                    selected = prefs.sortBy == key,
+                                    onClick = { updatePreferences(prefs.copy(sortBy = key)) },
                                 )
                             }
                             items(listOf("all" to "全部状态", "unplayed" to "未观看", "played" to "已观看")) { (key, label) ->
                                 NativeAdaptivePill(
                                     title = label,
-                                    selected = playedFilter == key,
-                                    onClick = { playedFilter = key },
+                                    selected = prefs.played == key,
+                                    onClick = { updatePreferences(prefs.copy(played = key)) },
                                 )
                             }
                         }
@@ -463,22 +555,22 @@ fun MediaServerLibraryScreen(
                                 item {
                                     NativeAdaptivePill(
                                         title = "全部类型",
-                                        selected = selectedGenre.isEmpty(),
-                                        onClick = { selectedGenre = "" },
+                                        selected = prefs.genre.isEmpty(),
+                                        onClick = { updatePreferences(prefs.copy(genre = "")) },
                                     )
                                 }
                                 items(filterOptions.genres.take(12)) { g ->
                                     NativeAdaptivePill(
                                         title = g,
-                                        selected = selectedGenre == g,
-                                        onClick = { selectedGenre = if (selectedGenre == g) "" else g },
+                                        selected = prefs.genre == g,
+                                        onClick = { updatePreferences(prefs.copy(genre = if (prefs.genre == g) "" else g)) },
                                     )
                                 }
                                 items(filterOptions.years.take(8)) { y ->
                                     NativeAdaptivePill(
                                         title = y.toString(),
-                                        selected = selectedYear == y,
-                                        onClick = { selectedYear = if (selectedYear == y) null else y },
+                                        selected = prefs.year == y,
+                                        onClick = { updatePreferences(prefs.copy(year = y.takeUnless { prefs.year == y })) },
                                     )
                                 }
                             }
@@ -526,6 +618,19 @@ fun MediaServerLibraryScreen(
                 }
 
                 // 5. 内容网格
+                if (browseState.firstStartIndex > 0) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Button(
+                            enabled = !isLoading && !isLoadingMore,
+                            onClick = {
+                                jumpJob?.cancel()
+                                jumpJob = scope.launch { jumpTarget = pager.loadPrevious() }
+                            },
+                        ) {
+                            Text(strings.text("加载上一页"))
+                        }
+                    }
+                }
                 if (isLoading && items.isEmpty()) {
                     nativePosterGridSkeletonItems(
                         columns = columns,
@@ -712,6 +817,80 @@ fun MediaServerLibraryScreen(
                     }
                 }
             }
+            }
+            if (alphabet.isNotEmpty()) {
+                MediaLibraryAlphabet(
+                    available = alphabet.map { it.letter }.toSet(),
+                    selected = selectedLetter,
+                    onSelect = ::jumpToLetter,
+                    modifier = Modifier.align(Alignment.CenterEnd).padding(end = 1.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 媒体库右侧的名称索引，支持点按、拖动和电视焦点。 */
+@Composable
+private fun MediaLibraryAlphabet(
+    available: Set<String>,
+    selected: String?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMoviePilotColors.current
+    val letters = remember { listOf("#") + ('A'..'Z').map(Char::toString) }
+    val currentSelect by rememberUpdatedState(onSelect)
+    val label = rememberMoviePilotStrings().text("媒体库首字母索引")
+    BoxWithConstraints(
+        modifier = modifier.width(18.dp).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        val rowHeight = minOf(maxHeight / letters.size, 13.dp)
+        Column(
+            modifier = Modifier.pointerInput(available, rowHeight) {
+                var previous: String? = null
+                detectVerticalDragGestures(
+                    onDragEnd = { previous = null },
+                    onDragCancel = { previous = null },
+                ) { change, _ ->
+                    val row = (change.position.y / rowHeight.toPx()).toInt()
+                    val letter = letters.getOrNull(row)
+                    if (change.position.y >= 0f && letter != null && letter in available && letter != previous) {
+                        previous = letter
+                        currentSelect(letter)
+                    }
+                }
+            },
+        ) {
+            letters.forEach { letter ->
+                val enabled = letter in available
+                val active = letter == selected
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(rowHeight)
+                        .clickable(enabled = enabled) { onSelect(letter) }
+                        .semantics { contentDescription = letter }
+                        .testTag("media-library-index-$letter"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = letter,
+                        modifier = Modifier
+                            .background(if (active) colors.accent else Color.Transparent, CircleShape)
+                            .padding(horizontal = 2.dp),
+                        style = TextStyle(shadow = Shadow(
+                            color = if (colors.isDark) Color.Black else Color.White,
+                            blurRadius = 2f,
+                        )),
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            active -> Color.White
+                            enabled -> colors.textPrimary
+                            else -> colors.textMuted.copy(alpha = 0.5f)
+                        },
+                        fontSize = minOf(10f, (rowHeight.value - 2).coerceAtLeast(6f)).sp,
+                    )
+                }
             }
         }
     }

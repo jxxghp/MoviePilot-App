@@ -37,6 +37,37 @@ private struct MediaServerLibrarySummary: Decodable, Identifiable, Hashable, Sen
   var id: String { "\(libraryID):\(displayName)" }
 }
 
+/// 媒体库排序、风格、年份及观看状态的本机偏好。
+private struct NativeMediaLibraryPreferences: Codable {
+  var sort: MediaServerBrowseSort = .dateCreated
+  var order: String = "desc"
+  var genre: String = ""
+  var year: Int?
+  var played: MediaServerPlayedFilter = .all
+
+  /// 只使用实例和账号的稳定标识，应用重启后仍使用同一个分库记录。
+  static func key(scope: NativeSessionScope, server: String, library: String?) -> String {
+    let parts = [scope.instanceID.uuidString, String(scope.userID), server, library ?? ""]
+    let encoded = parts.map { Data($0.utf8).base64EncodedString() }.joined(separator: ".")
+    return "moviepilot.media-library.preferences.v1.\(encoded)"
+  }
+
+  /// 读取分库偏好，坏记录回退到默认排序和筛选。
+  static func restore(key: String) -> Self {
+    guard
+      let data = UserDefaults.standard.data(forKey: key),
+      var value = try? JSONDecoder().decode(Self.self, from: data)
+    else { return Self() }
+    if value.order != "asc" && value.order != "desc" { value.order = value.sort.defaultOrder }
+    return value
+  }
+
+  /// 保存用户选择，搜索词始终只保留在当前页面。
+  func save(key: String) {
+    if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: key) }
+  }
+}
+
 /// 原生媒体服务器浏览页：与探索页视觉语言一致，支持多服务器/媒体库切换、关键词搜索、排序、风格/年份/观看状态筛选及分页网格。
 @MainActor
 struct NativeMediaServerLibraryPage: View {
@@ -61,17 +92,15 @@ struct NativeMediaServerLibraryPage: View {
   @State private var libraries: [MediaServerLibrarySummary] = []
   @State private var filterOptions = MediaServerFilterOptionsDTO()
 
-  @State private var selectedSort: MediaServerBrowseSort = .dateCreated
-  @State private var sortOrder: String = MediaServerBrowseSort.dateCreated.defaultOrder
-  @State private var selectedGenre: String = ""
-  @State private var selectedYear: Int?
+  @State private var preferences: NativeMediaLibraryPreferences
   @Namespace private var detailZoomNamespace
-  @State private var playedFilter: MediaServerPlayedFilter = .all
   @State private var searchText: String = ""
   @State private var committedSearch: String = ""
 
   @State private var items: [MediaServerBrowseItemDTO] = []
   @State private var totalCount: Int = 0
+  @State private var nextStartIndex = 0
+  @State private var firstStartIndex = 0
   @State private var hasMore: Bool = false
   @State private var isLoading: Bool = true
   @State private var isLoadingMore: Bool = false
@@ -79,6 +108,12 @@ struct NativeMediaServerLibraryPage: View {
   @State private var queryGeneration = UUID()
   @State private var refreshTask: Task<Void, Never>?
   @State private var searchDebounceTask: Task<Void, Never>?
+  @State private var indexEntries: [MediaServerBrowseIndexEntry] = []
+  @State private var indexSnapshot: IndexRequest?
+  @State private var jumpTask: Task<Void, Never>?
+  @State private var jumpItemID: String?
+  @State private var selectedLetter: String?
+  @State private var indexStatus: String?
   @State private var containerWidth: CGFloat = 0
 
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -87,6 +122,26 @@ struct NativeMediaServerLibraryPage: View {
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
   private let pageSize = 30
+
+  /// 按浏览条件隔离索引任务，搜索、风格及排序变化自动取消旧请求。
+  private struct IndexRequest: Equatable {
+    var params: [URLQueryItem]
+    var enabled: Bool
+    var includesMusic: Bool
+  }
+
+  private var preferenceKey: String {
+    NativeMediaLibraryPreferences.key(
+      scope: session.scope, server: activeServer, library: activeLibraryID)
+  }
+
+  private var indexRequest: IndexRequest {
+    IndexRequest(
+      params: browseQuery,
+      enabled: preferences.sort == .name && (policyStore.isMusicEnabled || !isMusicLibrary),
+      includesMusic: policyStore.isMusicEnabled
+    )
+  }
 
   /// 根据入口的服务器与媒体库初始化选择，并恢复同一会话中的缓存。
   init(
@@ -112,6 +167,11 @@ struct NativeMediaServerLibraryPage: View {
     _activeLibraryID = State(initialValue: libraryID)
     _activeLibraryName = State(initialValue: libraryName)
     _activeLibraryType = State(initialValue: libraryType)
+    _preferences = State(
+      initialValue: .restore(
+        key: NativeMediaLibraryPreferences.key(
+          scope: session.scope, server: server, library: libraryID)
+      ))
     if let cachedClients: [MediaServerClientSummary] = NativePageDataCache.shared.get(
       "mediaserver|clients", session: session)
     {
@@ -130,7 +190,7 @@ struct NativeMediaServerLibraryPage: View {
   }
 
   private var hasActiveFilter: Bool {
-    !selectedGenre.isEmpty || selectedYear != nil || playedFilter != .all
+    !preferences.genre.isEmpty || preferences.year != nil || preferences.played != .all
       || !committedSearch.isEmpty
   }
 
@@ -144,28 +204,30 @@ struct NativeMediaServerLibraryPage: View {
   var body: some View {
     ZStack {
       CinematicBackground()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          if servers.count > 1 || libraries.count > 1 {
-            librarySwitcherBar
+      ScrollViewReader { proxy in
+        libraryScroll
+          .task(id: jumpItemID) {
+            guard let itemID = jumpItemID else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            proxy.scrollTo(itemID, anchor: .top)
+            jumpItemID = nil
           }
-          filterControlsBar
-          summaryHeader
-          contentBody
-        }
-        .padding(.vertical, 12)
-        .frame(maxWidth: 1240, alignment: .leading)
-        .frame(maxWidth: .infinity)
       }
-      .nativeTrackContainerWidth($containerWidth)
-      .scrollIndicators(.hidden)
-      .refreshable { await refreshLibrary() }
-      .onDisappear {
-        refreshTask?.cancel()
-        searchDebounceTask?.cancel()
+    }
+    .task(id: indexRequest) {
+      await loadIndex(indexRequest)
+    }
+    .overlay(alignment: .bottom) {
+      if let indexStatus {
+        Text(indexStatus)
+          .font(.footnote)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 6)
+          .background(.regularMaterial, in: Capsule())
+          .padding(.bottom, 12)
+          .allowsHitTesting(false)
       }
-      .modifier(NativeSoftTopScrollEdge())
-      .accessibilityIdentifier("native-mediaserver-library-scroll")
     }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
       Task { await reloadItems() }
@@ -234,6 +296,44 @@ struct NativeMediaServerLibraryPage: View {
       async let filtersTask: Void = loadFilters()
       async let itemsTask: Void = reloadItems()
       _ = await (metaTask, filtersTask, itemsTask)
+    }
+  }
+
+  /// 索引覆盖在滚动区右缘，保持海报网格原有尺寸。
+  private var libraryScroll: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        if servers.count > 1 || libraries.count > 1 {
+          librarySwitcherBar
+        }
+        filterControlsBar
+        summaryHeader
+        contentBody
+      }
+      .padding(.vertical, 12)
+      .frame(maxWidth: 1240, alignment: .leading)
+      .frame(maxWidth: .infinity)
+    }
+    .nativeTrackContainerWidth($containerWidth)
+    .scrollIndicators(.hidden)
+    .refreshable { await refreshLibrary() }
+    .onDisappear {
+      refreshTask?.cancel()
+      searchDebounceTask?.cancel()
+      jumpTask?.cancel()
+      queryGeneration = UUID()
+    }
+    .modifier(NativeSoftTopScrollEdge())
+    .accessibilityIdentifier("native-mediaserver-library-scroll")
+    .overlay(alignment: .trailing) {
+      if indexSnapshot == indexRequest, !indexEntries.isEmpty {
+        NativeMediaLibraryAlphabet(
+          available: Set(indexEntries.map(\.letter)), selected: selectedLetter,
+          onSelect: jumpToLetter
+        )
+        .frame(width: 18)
+        .padding(.trailing, 1)
+      }
     }
   }
 
@@ -310,17 +410,17 @@ struct NativeMediaServerLibraryPage: View {
         Menu {
           ForEach(availableSorts) { sort in
             Button {
-              if selectedSort == sort {
-                sortOrder = sortOrder == "desc" ? "asc" : "desc"
+              if preferences.sort == sort {
+                preferences.order = preferences.order == "desc" ? "asc" : "desc"
               } else {
-                selectedSort = sort
-                sortOrder = sort.defaultOrder
+                preferences.sort = sort
+                preferences.order = sort.defaultOrder
               }
-              Task { await reloadItems() }
+              applyPreferences()
             } label: {
-              if selectedSort == sort {
+              if preferences.sort == sort {
                 Label(
-                  "\(sort.title)（\(sortOrder == "asc" ? "升序" : "降序")）",
+                  "\(sort.title)（\(preferences.order == "asc" ? "升序" : "降序")）",
                   systemImage: "checkmark"
                 )
               } else {
@@ -330,9 +430,9 @@ struct NativeMediaServerLibraryPage: View {
           }
         } label: {
           filterChipLabel(
-            title: selectedSort.title,
-            symbol: sortOrder == "asc" ? "arrow.up" : "arrow.down",
-            isActive: selectedSort != .dateCreated || sortOrder != "desc"
+            title: preferences.sort.title,
+            symbol: preferences.order == "asc" ? "arrow.up" : "arrow.down",
+            isActive: preferences.sort != .dateCreated || preferences.order != "desc"
           )
         }
         .accessibilityIdentifier("native-mediaserver-filter-sort")
@@ -340,10 +440,10 @@ struct NativeMediaServerLibraryPage: View {
         Menu {
           ForEach(MediaServerPlayedFilter.allCases) { state in
             Button {
-              playedFilter = state
-              Task { await reloadItems() }
+              preferences.played = state
+              applyPreferences()
             } label: {
-              if playedFilter == state {
+              if preferences.played == state {
                 Label(state.title, systemImage: "checkmark")
               } else {
                 Text(state.title)
@@ -352,9 +452,9 @@ struct NativeMediaServerLibraryPage: View {
           }
         } label: {
           filterChipLabel(
-            title: playedFilter == .all ? "状态" : playedFilter.title,
+            title: preferences.played == .all ? "状态" : preferences.played.title,
             symbol: "eye",
-            isActive: playedFilter != .all
+            isActive: preferences.played != .all
           )
         }
         .accessibilityIdentifier("native-mediaserver-filter-played")
@@ -362,10 +462,10 @@ struct NativeMediaServerLibraryPage: View {
         if !filterOptions.genres.isEmpty {
           Menu {
             Button {
-              selectedGenre = ""
-              Task { await reloadItems() }
+              preferences.genre = ""
+              applyPreferences()
             } label: {
-              if selectedGenre.isEmpty {
+              if preferences.genre.isEmpty {
                 Label("全部风格", systemImage: "checkmark")
               } else {
                 Text("全部风格")
@@ -373,10 +473,10 @@ struct NativeMediaServerLibraryPage: View {
             }
             ForEach(filterOptions.genres, id: \.self) { genre in
               Button {
-                selectedGenre = genre
-                Task { await reloadItems() }
+                preferences.genre = genre
+                applyPreferences()
               } label: {
-                if selectedGenre == genre {
+                if preferences.genre == genre {
                   Label(genre, systemImage: "checkmark")
                 } else {
                   Text(genre)
@@ -385,9 +485,9 @@ struct NativeMediaServerLibraryPage: View {
             }
           } label: {
             filterChipLabel(
-              title: selectedGenre.isEmpty ? "风格" : selectedGenre,
+              title: preferences.genre.isEmpty ? "风格" : preferences.genre,
               symbol: "tag",
-              isActive: !selectedGenre.isEmpty
+              isActive: !preferences.genre.isEmpty
             )
           }
           .accessibilityIdentifier("native-mediaserver-filter-genre")
@@ -396,10 +496,10 @@ struct NativeMediaServerLibraryPage: View {
         if !filterOptions.years.isEmpty {
           Menu {
             Button {
-              selectedYear = nil
-              Task { await reloadItems() }
+              preferences.year = nil
+              applyPreferences()
             } label: {
-              if selectedYear == nil {
+              if preferences.year == nil {
                 Label("全部年份", systemImage: "checkmark")
               } else {
                 Text("全部年份")
@@ -407,10 +507,10 @@ struct NativeMediaServerLibraryPage: View {
             }
             ForEach(filterOptions.years.prefix(40), id: \.self) { year in
               Button {
-                selectedYear = year
-                Task { await reloadItems() }
+                preferences.year = year
+                applyPreferences()
               } label: {
-                if selectedYear == year {
+                if preferences.year == year {
                   Label(String(year), systemImage: "checkmark")
                 } else {
                   Text(String(year))
@@ -419,9 +519,9 @@ struct NativeMediaServerLibraryPage: View {
             }
           } label: {
             filterChipLabel(
-              title: selectedYear.map(String.init) ?? "年份",
+              title: preferences.year.map(String.init) ?? "年份",
               symbol: "calendar",
-              isActive: selectedYear != nil
+              isActive: preferences.year != nil
             )
           }
           .accessibilityIdentifier("native-mediaserver-filter-year")
@@ -429,12 +529,12 @@ struct NativeMediaServerLibraryPage: View {
 
         if hasActiveFilter {
           Button {
-            selectedGenre = ""
-            selectedYear = nil
-            playedFilter = .all
+            preferences.genre = ""
+            preferences.year = nil
+            preferences.played = .all
             searchText = ""
             committedSearch = ""
-            Task { await reloadItems() }
+            applyPreferences()
           } label: {
             filterChipLabel(title: "重置", symbol: "xmark.circle", isActive: false)
           }
@@ -487,7 +587,7 @@ struct NativeMediaServerLibraryPage: View {
             .font(.caption)
             .foregroundStyle(.secondary)
           Button("重试") {
-            Task { await reloadItems() }
+            applyPreferences()
           }
           .buttonStyle(.borderedProminent)
           .tint(appearance.accentColor)
@@ -506,12 +606,12 @@ struct NativeMediaServerLibraryPage: View {
             .font(.headline)
           if hasActiveFilter {
             Button("清除筛选") {
-              selectedGenre = ""
-              selectedYear = nil
-              playedFilter = .all
+              preferences.genre = ""
+              preferences.year = nil
+              preferences.played = .all
               searchText = ""
               committedSearch = ""
-              Task { await reloadItems() }
+              applyPreferences()
             }
             .buttonStyle(.bordered)
           }
@@ -521,6 +621,12 @@ struct NativeMediaServerLibraryPage: View {
       }
       .padding(.horizontal, CinematicStyle.margin)
     } else {
+      if firstStartIndex > 0 {
+        Button(L10n.text("加载上一页")) { Task { await loadPreviousPage() } }
+          .disabled(isLoadingMore)
+          .buttonStyle(.bordered)
+          .frame(maxWidth: .infinity)
+      }
       LazyVGrid(columns: gridColumns, spacing: 16) {
         ForEach(items) { item in
           let zoomSourceID = "ms-library|\(item.id)"
@@ -538,6 +644,7 @@ struct NativeMediaServerLibraryPage: View {
             browseCard(item, zoomSourceID: zoomSourceID)
           }
           .buttonStyle(.plain)
+          .id(item.itemId)
           .accessibilityIdentifier("native-mediaserver-item-\(item.itemId)")
           .onAppear {
             if item.id == items.last?.id, hasMore, !isLoadingMore {
@@ -697,16 +804,22 @@ struct NativeMediaServerLibraryPage: View {
     return supported.isEmpty ? MediaServerBrowseSort.allCases : supported
   }
 
-  /// 切换媒体库时清除搜索和筛选条件。
+  /// 切换媒体库前清理页面搜索，并恢复目标分库的本机设置。
   private func resetFiltersForSwitch() {
     refreshTask?.cancel()
     searchDebounceTask?.cancel()
+    jumpTask?.cancel()
     queryGeneration = UUID()
-    selectedGenre = ""
-    selectedYear = nil
-    playedFilter = .all
+    filterOptions = MediaServerFilterOptionsDTO()
+    preferences = .restore(key: preferenceKey)
     searchText = ""
     committedSearch = ""
+  }
+
+  /// 保存当前库的排序筛选，并用新条件替换列表。
+  private func applyPreferences() {
+    preferences.save(key: preferenceKey)
+    Task { await reloadItems() }
   }
 
   // MARK: - Networking
@@ -731,9 +844,8 @@ struct NativeMediaServerLibraryPage: View {
           ?? servers.first
       {
         activeServer = matched.name
-        if activeServerType == nil {
-          activeServerType = matched.type
-        }
+        activeServerType = matched.type
+        resetFiltersForSwitch()
         if let cachedLibs: [MediaServerLibrarySummary] = NativePageDataCache.shared.get(
           "mediaserver|sync-libraries|\(matched.name)", session: session)
         {
@@ -757,7 +869,8 @@ struct NativeMediaServerLibraryPage: View {
       libraries = []
       return
     }
-    let cacheKey = "mediaserver|sync-libraries|\(activeServer)"
+    let requestedServer = activeServer
+    let cacheKey = "mediaserver|sync-libraries|\(requestedServer)"
     if libraries.isEmpty,
       let cached: [MediaServerLibrarySummary] = NativePageDataCache.shared.get(
         cacheKey, session: session)
@@ -776,18 +889,21 @@ struct NativeMediaServerLibraryPage: View {
         endpoint, as: [MediaServerLibrarySummary].self, requiring: .init(category: .discovery)
       ).value
     else { return }
+    guard activeServer == requestedServer else { return }
     libraries = list.filter { policyStore.policy.allowsMediaType($0.type) }
     NativePageDataCache.shared.set(list, for: cacheKey, session: session)
     if selectFirstIfMissing, activeLibraryID == nil, let first = libraries.first {
       activeLibraryID = first.libraryID
       activeLibraryName = first.displayName
       activeLibraryType = first.type
+      preferences = .restore(key: preferenceKey)
     }
   }
 
   /// 音乐关闭后不再拉取已退出媒体库的筛选项。
   private func loadFilters() async {
     guard policyStore.isMusicEnabled || !isMusicLibrary else { return }
+    let requestedKey = preferenceKey
     var query = [URLQueryItem(name: "server", value: activeServer)]
     if let activeLibraryID, !activeLibraryID.isEmpty {
       query.append(URLQueryItem(name: "library_id", value: activeLibraryID))
@@ -798,7 +914,14 @@ struct NativeMediaServerLibraryPage: View {
         endpoint, as: MediaServerFilterOptionsDTO.self, requiring: .init(category: .discovery)
       ).value
     else { return }
+    guard preferenceKey == requestedKey else { return }
     filterOptions = options
+    if !availableSorts.contains(preferences.sort), let fallback = availableSorts.first {
+      preferences.sort = fallback
+      preferences.order = fallback.defaultOrder
+      preferences.save(key: preferenceKey)
+      await reloadItems()
+    }
   }
 
   /// 下拉和菜单刷新共用页面任务。搜索栏收放不应中断请求，切库和离页主动取消。
@@ -808,14 +931,43 @@ struct NativeMediaServerLibraryPage: View {
       guard !Task.isCancelled else { return }
       async let options: Void = loadFilters()
       async let content: Void = reloadItems()
-      _ = await (options, content)
+      async let index: Void = loadIndex(indexRequest, refresh: true)
+      _ = await (options, content, index)
     }
     refreshTask = task
     await task.value
   }
 
-  /// 音乐库策略不允许时清理保留结果，不再发起浏览请求。
+  /// 使用同一个查询值发出普通分页和名称索引请求。
+  private var browseQuery: [URLQueryItem] {
+    var query = [
+      URLQueryItem(name: "server", value: activeServer),
+      URLQueryItem(name: "sort_order", value: preferences.order),
+      URLQueryItem(
+        name: "item_type",
+        value: MediaServerItemKind.libraryBrowseItemType(for: activeLibraryType)),
+    ]
+    if let activeLibraryID, !activeLibraryID.isEmpty {
+      query.append(URLQueryItem(name: "library_id", value: activeLibraryID))
+    }
+    if !preferences.genre.isEmpty {
+      query.append(URLQueryItem(name: "genre", value: preferences.genre))
+    }
+    if let year = preferences.year {
+      query.append(URLQueryItem(name: "year", value: String(year)))
+    }
+    if preferences.played != .all {
+      query.append(URLQueryItem(name: "played_filter", value: preferences.played.rawValue))
+    }
+    if !committedSearch.isEmpty {
+      query.append(URLQueryItem(name: "keyword", value: committedSearch))
+    }
+    return query
+  }
+
+  /// 音乐库策略不允许时清理结果，刷新时废弃旧分页。
   private func reloadItems() async {
+    jumpTask?.cancel()
     await policyStore.ensureLoaded()
     guard policyStore.isMusicEnabled || !isMusicLibrary else {
       items = []
@@ -825,75 +977,218 @@ struct NativeMediaServerLibraryPage: View {
     let gen = UUID()
     queryGeneration = gen
     isLoading = true
+    isLoadingMore = false
     loadFailed = false
+    nextStartIndex = 0
+    firstStartIndex = 0
+    hasMore = false
     defer { if queryGeneration == gen { isLoading = false } }
     do {
       let page = try await fetchBrowsePage(startIndex: 0)
       guard !Task.isCancelled, queryGeneration == gen else { return }
-      items = page.items
-      totalCount = page.totalCount
-      hasMore = page.hasMore
-    } catch is CancellationError {
-      return
+      applyBrowsePage(page, startIndex: 0, append: false)
     } catch {
-      guard queryGeneration == gen else { return }
+      guard !Task.isCancelled, queryGeneration == gen else { return }
       loadFailed = true
     }
   }
 
-  /// 分页前复核音乐策略，避免关闭后的触底任务继续执行。
+  /// 从原始服务端偏移继续分页，无效或重复条目不改变游标。
   private func loadNextPage() async {
-    guard policyStore.isMusicEnabled || !isMusicLibrary else { return }
-    guard !isLoadingMore, hasMore else { return }
+    guard !isLoading, !isLoadingMore, hasMore, policyStore.isMusicEnabled || !isMusicLibrary else {
+      return
+    }
     let gen = queryGeneration
+    let start = nextStartIndex
     isLoadingMore = true
-    defer { isLoadingMore = false }
+    defer { if queryGeneration == gen { isLoadingMore = false } }
     do {
-      let page = try await fetchBrowsePage(startIndex: items.count)
+      let page = try await fetchBrowsePage(startIndex: start)
       guard !Task.isCancelled, queryGeneration == gen else { return }
-      let existingIDs = Set(items.map(\.id))
-      let fresh = page.items.filter { !existingIDs.contains($0.id) }
-      items.append(contentsOf: fresh)
-      totalCount = page.totalCount
-      hasMore = page.hasMore && !fresh.isEmpty
+      applyBrowsePage(page, startIndex: start, append: true)
     } catch {
+      guard !Task.isCancelled, queryGeneration == gen else { return }
       hasMore = false
     }
   }
 
-  /// 用当前服务器、媒体库及筛选条件请求一页媒体条目。
+  /// 按当前账号的媒体策略过滤条目，加载标记和下一页依据上游原始响应。
+  private func applyBrowsePage(_ page: MediaServerBrowsePageDTO, startIndex: Int, append: Bool) {
+    var merged = append ? items : []
+    var ids = Set(merged.map(\.itemId))
+    for item in page.items where policyStore.policy.allowsMediaType(item.itemType) {
+      if ids.insert(item.itemId).inserted { merged.append(item) }
+    }
+    items = merged
+    if !append { firstStartIndex = startIndex }
+    totalCount = page.totalCount
+    nextStartIndex = page.nextStartIndex
+    hasMore = page.hasMore && nextStartIndex > startIndex
+  }
+
+  /// 从跳转窗口向上加载一页，保留当前可见条目的滚动位置。
+  private func loadPreviousPage() async {
+    guard firstStartIndex > 0, !isLoading, !isLoadingMore else { return }
+    let gen = queryGeneration
+    let start = max(0, firstStartIndex - pageSize)
+    let anchor = items.first?.itemId
+    isLoadingMore = true
+    defer { if queryGeneration == gen { isLoadingMore = false } }
+    guard let page = try? await fetchBrowsePage(startIndex: start),
+      !Task.isCancelled, queryGeneration == gen
+    else { return }
+    var ids = Set<String>()
+    items = (page.items + items).filter {
+      policyStore.policy.allowsMediaType($0.itemType) && ids.insert($0.itemId).inserted
+    }
+    firstStartIndex = start
+    jumpItemID = anchor
+  }
+
+  /// 请求指定位置附近的一页海报。
   private func fetchBrowsePage(startIndex: Int) async throws -> MediaServerBrowsePageDTO {
-    var query: [URLQueryItem] = [
-      URLQueryItem(name: "server", value: activeServer),
-      URLQueryItem(name: "sort_by", value: selectedSort.rawValue),
-      URLQueryItem(name: "sort_order", value: sortOrder),
-      URLQueryItem(name: "start_index", value: String(startIndex)),
-      URLQueryItem(name: "limit", value: String(pageSize)),
-    ]
-    if let activeLibraryID, !activeLibraryID.isEmpty {
-      query.append(URLQueryItem(name: "library_id", value: activeLibraryID))
-    }
-    query.append(
-      URLQueryItem(
-        name: "item_type",
-        value: MediaServerItemKind.libraryBrowseItemType(for: activeLibraryType)
-      )
-    )
-    if !selectedGenre.isEmpty {
-      query.append(URLQueryItem(name: "genre", value: selectedGenre))
-    }
-    if let selectedYear {
-      query.append(URLQueryItem(name: "year", value: String(selectedYear)))
-    }
-    if playedFilter != .all {
-      query.append(URLQueryItem(name: "played_filter", value: playedFilter.rawValue))
-    }
-    if !committedSearch.isEmpty {
-      query.append(URLQueryItem(name: "keyword", value: committedSearch))
-    }
+    let query =
+      browseQuery + [
+        URLQueryItem(name: "sort_by", value: preferences.sort.rawValue),
+        URLQueryItem(name: "start_index", value: String(startIndex)),
+        URLQueryItem(name: "limit", value: String(pageSize)),
+      ]
     let endpoint = try APIEndpoint(path: ["mediaserver", "browse"], query: query)
     return try await session.request(
       endpoint, as: MediaServerBrowsePageDTO.self, requiring: .init(category: .discovery)
     ).value
+  }
+
+  /// 独立获取全库索引。旧后端或无匹配项时保留原有浏览方式。
+  private func loadIndex(_ request: IndexRequest, refresh: Bool = false) async {
+    guard request == indexRequest else { return }
+    if !refresh {
+      indexEntries = []
+      indexSnapshot = nil
+      selectedLetter = nil
+      indexStatus = nil
+      jumpTask?.cancel()
+    }
+    guard request.enabled else { return }
+    var params = request.params
+    if refresh { params.append(URLQueryItem(name: "refresh", value: "true")) }
+    do {
+      let endpoint = try APIEndpoint(
+        path: ["mediaserver", "browse", "index"], query: params, maximumResponseBytes: 64 * 1024,
+        timeout: 60
+      )
+      let result = try await session.request(
+        endpoint, as: MediaServerBrowseIndex.self, requiring: .init(category: .discovery)
+      ).value
+      guard !Task.isCancelled, request == indexRequest else { return }
+      indexSnapshot = request
+      indexEntries = result.entries.filter {
+        $0.offset >= 0 && $0.letter.range(of: #"^[#A-Z]$"#, options: .regularExpression) != nil
+          && !$0.itemID.isEmpty
+      }
+    } catch {
+      // 已加载的列表仍可继续滚动。下一次刷新可以重试索引。
+    }
+  }
+
+  /// 取消旧字母的请求，先查已展示条目，远处条目只读取目标位置的一页。
+  private func jumpToLetter(_ letter: String) {
+    let request = indexRequest
+    guard indexSnapshot == request, indexEntries.contains(where: { $0.letter == letter }) else {
+      return
+    }
+    jumpTask?.cancel()
+    selectedLetter = letter
+    indexStatus = nil
+    jumpTask = Task {
+      do {
+        for attempt in 0..<2 {
+          try Task.checkCancellation()
+          guard request == indexRequest,
+            let entry = indexEntries.first(where: { $0.letter == letter })
+          else { break }
+          if items.contains(where: { $0.itemId == entry.itemID }) {
+            jumpItemID = entry.itemID
+            return
+          }
+          if attempt == 0 { try await Task.sleep(for: .milliseconds(110)) }
+          let start = entry.offset / pageSize * pageSize
+          let page = try await fetchBrowsePage(startIndex: start)
+          try Task.checkCancellation()
+          guard request == indexRequest else { return }
+          if page.items.contains(where: { $0.itemId == entry.itemID }) {
+            queryGeneration = UUID()
+            isLoading = false
+            isLoadingMore = false
+            loadFailed = false
+            applyBrowsePage(page, startIndex: start, append: false)
+            jumpItemID = entry.itemID
+            return
+          }
+          if attempt == 0 { await loadIndex(request, refresh: true) }
+        }
+      } catch {
+        guard !Task.isCancelled else { return }
+      }
+      guard request == indexRequest else { return }
+      indexStatus = L10n.text("无法定位到此字母")
+      try? await Task.sleep(for: .seconds(2))
+      if !Task.isCancelled { indexStatus = nil }
+    }
+  }
+}
+
+/// 媒体库名称排序时的右侧字母索引，支持点击、连续划动和辅助功能。
+private struct NativeMediaLibraryAlphabet: View {
+  let available: Set<String>
+  let selected: String?
+  let onSelect: (String) -> Void
+  @State private var dragLetter: String?
+  @Environment(\.colorScheme) private var colorScheme
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+
+  private let letters = ["#"] + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
+
+  var body: some View {
+    GeometryReader { geometry in
+      let rowHeight = min(13, max(0, geometry.size.height) / CGFloat(letters.count))
+      VStack(spacing: 0) {
+        ForEach(letters, id: \.self) { letter in
+          Button {
+            onSelect(letter)
+          } label: {
+            Text(letter)
+              .font(.system(size: min(10, max(6, rowHeight - 2)), weight: .semibold))
+              .foregroundStyle(letter == selected ? Color.white : Color.primary)
+              .shadow(color: colorScheme == .dark ? .black : .white, radius: 1)
+              .frame(width: 14, height: rowHeight)
+              .background(letter == selected ? appearance.accentColor : Color.clear, in: Capsule())
+              .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .disabled(!available.contains(letter))
+          .opacity(available.contains(letter) ? 1 : 0.32)
+          .accessibilityHidden(!available.contains(letter))
+          .accessibilityIdentifier("native-mediaserver-index-\(letter)")
+        }
+      }
+      .contentShape(Rectangle())
+      .simultaneousGesture(
+        DragGesture(minimumDistance: 4)
+          .onChanged { updateDrag($0.location.y, rowHeight: rowHeight) }
+          .onEnded { _ in dragLetter = nil }
+      )
+      .frame(maxHeight: .infinity)
+    }
+  }
+
+  /// 只有手指进入新的可用字母才提交跳转。
+  private func updateDrag(_ y: CGFloat, rowHeight: CGFloat) {
+    guard rowHeight > 0, y >= 0, y < rowHeight * CGFloat(letters.count) else { return }
+    let letter = letters[Int(y / rowHeight)]
+    guard available.contains(letter), dragLetter != letter else { return }
+    dragLetter = letter
+    onSelect(letter)
   }
 }

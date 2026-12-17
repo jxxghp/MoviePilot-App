@@ -8155,6 +8155,21 @@
       "zh-Hans": "默认顺序",
       "zh-Hant": "預設順序",
       "en": "Default order"
+    },
+    "无法定位到此字母": {
+      "zh-Hans": "无法定位到此字母",
+      "zh-Hant": "無法定位到此字母",
+      "en": "Couldn’t jump to this letter"
+    },
+    "媒体库首字母索引": {
+      "zh-Hans": "媒体库首字母索引",
+      "zh-Hant": "媒體庫首字母索引",
+      "en": "Media library alphabet index"
+    },
+    "加载上一页": {
+      "zh-Hans": "加载上一页",
+      "zh-Hant": "載入上一頁",
+      "en": "Load previous page"
     }
   }
 }

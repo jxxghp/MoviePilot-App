@@ -89,7 +89,7 @@ def main():
                              "testNativeSubscriptionRulesHiddenForMembers",
                              "testNativeSubscriptionGlobalPolicy",
                              "testNativeDownloaderOptionsRetryAndRoundTrip", "testNativeMediaServerSyncRetryAndRoundTrip", "testNativeSiteEditorRoundTrip", "testNativeSitePolicyRoundTrip",
-                             "testMediaServerBrowseAndThreeLevelDetail",
+                             "testMediaServerBrowseAndThreeLevelDetail", "testMediaLibraryFullIndexRestoresPreferences",
                              "testNativeSettingsReadFailureNeverWritesDefaults",
                              "testNativeSettingsPartialSaveKeepsDraftAndRetriesOnlyPending",
                              "testNativeDashboardDownloaderReadings", "testNativeDashboardRefreshesBackgroundServicesOnReturn",

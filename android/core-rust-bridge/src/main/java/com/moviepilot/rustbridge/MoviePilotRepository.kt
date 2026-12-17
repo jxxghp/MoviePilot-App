@@ -7993,8 +7993,27 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             items = items,
             totalCount = total,
             hasMore = hasMore,
-            nextStartIndex = startIndex + rawItems.size,
+            nextStartIndex = root.int("next_start_index") ?: (startIndex + rawItems.size),
         )
+    }
+
+    /** 从服务端读取全库首字母位置，旧服务端继续使用普通网格浏览。 */
+    suspend fun fetchMediaServerBrowseIndex(
+        query: MediaServerLibraryQuery,
+        refresh: Boolean = false,
+    ): List<MediaServerBrowseIndexEntry> {
+        val response = authedRequest(
+            listOf("mediaserver", "browse", "index"), query = query.indexParams(refresh),
+            readTimeoutSeconds = 60, callTimeoutSeconds = 65, cancellable = true,
+        ).getOrNull() ?: return emptyList()
+        val root = extractObject(response.body) ?: return emptyList()
+        return root["entries"].asArr().orEmpty().mapNotNull { item ->
+            val row = item.asObj() ?: return@mapNotNull null
+            val letter = row.str("letter") ?: return@mapNotNull null
+            val offset = row.int("offset")?.takeIf { it >= 0 } ?: return@mapNotNull null
+            val itemId = row.str("item_id")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            MediaServerBrowseIndexEntry(letter, offset, itemId)
+        }
     }
 
     /** 浏览、季和分集列表共用解析；观看数据仅取当前返回条目，不用库存推算。 */

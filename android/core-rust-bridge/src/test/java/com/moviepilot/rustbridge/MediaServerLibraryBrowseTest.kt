@@ -117,6 +117,24 @@ class MediaServerLibraryBrowseTest {
         assertTrue(pager.state.value.hasMore)
     }
 
+    /** 全库索引直接读取深页，前后分页分别使用原始位置。 */
+    @Test fun indexJumpKeepsBothPagingDirections() = runBlocking {
+        val offsets = mutableListOf<Int>()
+        val pager = MediaServerBrowsePager { start ->
+            offsets += start
+            page(start)
+        }
+        pager.reload()
+        assertTrue(pager.jumpTo(MediaServerBrowseIndexEntry("C", 247, "247")))
+        assertEquals(listOf(0, 240), offsets)
+        assertEquals("240", pager.loadPrevious())
+        pager.loadMore()
+        assertEquals(listOf(0, 240, 210, 270), offsets)
+        assertEquals((210 until 300).map(Int::toString), pager.state.value.items.map { it.itemId })
+        assertFalse(pager.jumpTo(MediaServerBrowseIndexEntry("Z", 295, "stale")))
+        assertEquals("210", pager.state.value.items.first().itemId)
+    }
+
     /** 构造真实零基偏移的合成分页响应，保留最后不足一页的语义。 */
     private fun page(start: Int, total: Int = 300): MediaServerBrowsePageDto {
         val end = minOf(start + 30, total)

@@ -7,6 +7,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** 海报分页和字母跳转使用同一个分界。 */
+private const val MEDIA_SERVER_LIBRARY_PAGE_SIZE = 30
+
+/** 按名称排序的完整列表中，某个字母首次出现的位置。 */
+data class MediaServerBrowseIndexEntry(val letter: String, val offset: Int, val itemId: String)
+
 /** 一次媒体库浏览的不可变查询快照，首屏和续页始终携带相同筛选条件。 */
 data class MediaServerLibraryQuery(
     val server: String,
@@ -40,9 +46,22 @@ data class MediaServerLibraryQuery(
             playedFilter = playedFilter,
             keyword = keyword,
             startIndex = startIndex,
-            limit = 30,
+            limit = MEDIA_SERVER_LIBRARY_PAGE_SIZE,
             itemType = itemType,
         )
+
+    /** 名称投影使用与海报相同的分库、风格、搜索和观看条件。 */
+    internal fun indexParams(refresh: Boolean): List<Pair<String, String>> = buildList {
+        add("server" to server)
+        add("item_type" to itemType)
+        add("sort_order" to "asc")
+        libraryId?.takeIf { it.isNotBlank() }?.let { add("library_id" to it) }
+        if (genre.isNotBlank()) add("genre" to genre)
+        if (year != null) add("year" to year.toString())
+        if (playedFilter != "all") add("played_filter" to playedFilter)
+        if (keyword.isNotBlank()) add("keyword" to keyword)
+        if (refresh) add("refresh" to "true")
+    }
 }
 
 /** 媒体库当前快照；服务端偏移独立于去重后的海报数量。 */
@@ -50,6 +69,7 @@ data class MediaServerBrowseState(
     val items: List<MediaServerBrowseItemDto> = emptyList(),
     val totalCount: Int = 0,
     val nextStartIndex: Int = 0,
+    val firstStartIndex: Int = 0,
     val hasMore: Boolean = false,
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
@@ -91,6 +111,36 @@ class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServer
         }
     }
 
+    /** 直接读取字母所在页，只有校验到目标条目时才替换已展示的窗口。 */
+    suspend fun jumpTo(entry: MediaServerBrowseIndexEntry): Boolean = mutex.withLock {
+        if (state.value.items.any { it.itemId == entry.itemId }) return@withLock true
+        val start = entry.offset / MEDIA_SERVER_LIBRARY_PAGE_SIZE * MEDIA_SERVER_LIBRARY_PAGE_SIZE
+        val page = fetchPage(start)
+        currentCoroutineContext().ensureActive()
+        if (page.items.none { it.itemId == entry.itemId }) return@withLock false
+        applyPage(page, startIndex = start, append = false)
+        true
+    }
+
+    /** 向跳转窗口前面追加一页，保留后续分页游标。 */
+    suspend fun loadPrevious(): String? = mutex.withLock {
+        val current = state.value
+        if (current.isLoading || current.firstStartIndex <= 0) return@withLock null
+        val start = (current.firstStartIndex - MEDIA_SERVER_LIBRARY_PAGE_SIZE).coerceAtLeast(0)
+        mutableState.value = current.copy(isLoadingMore = true)
+        try {
+            val page = fetchPage(start)
+            currentCoroutineContext().ensureActive()
+            mutableState.value = current.copy(
+                items = (page.items + current.items).distinctBy { it.itemId },
+                firstStartIndex = start,
+            )
+            current.items.firstOrNull()?.itemId
+        } finally {
+            mutableState.value = state.value.copy(isLoadingMore = false)
+        }
+    }
+
     /** 合并可见条目但按原始响应推进偏移，重复条目不提前截断后续页面。 */
     private fun applyPage(page: MediaServerBrowsePageDto, startIndex: Int, append: Boolean) {
         val previous = if (append) state.value.items else emptyList()
@@ -98,6 +148,7 @@ class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServer
             items = (previous + page.items).distinctBy { it.itemId },
             totalCount = page.totalCount,
             nextStartIndex = page.nextStartIndex.coerceAtLeast(startIndex),
+            firstStartIndex = if (append) state.value.firstStartIndex else startIndex,
             hasMore = page.hasMore && page.nextStartIndex > startIndex,
         )
     }

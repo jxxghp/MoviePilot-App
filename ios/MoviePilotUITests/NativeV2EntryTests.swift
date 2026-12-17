@@ -8934,6 +8934,50 @@ final class NativeV2EntryTests: XCTestCase {
     XCUIDevice.shared.orientation = .portrait
   }
 
+  /// 验证合集首屏以外的简繁混合名称索引和分库偏好在重新启动后恢复。
+  func testMediaLibraryFullIndexRestoresPreferences() async throws {
+    let app = try await signInToNativeBusiness(mode: "mediaserver-index")
+    defer { app.terminate() }
+    let discover = tabButton("发现", app: app)
+    let library = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"].firstMatch
+    let sort = app.buttons["native-mediaserver-filter-sort"].firstMatch
+    let genre = app.buttons["native-mediaserver-filter-genre"].firstMatch
+    let letter = app.buttons["native-mediaserver-index-C"].firstMatch
+    let deepItem = app.descendants(matching: .any)["native-mediaserver-item-box-traditional"].firstMatch
+    let scroll = app.scrollViews["native-mediaserver-library-scroll"].firstMatch
+
+    tap(discover, app: app)
+    tap(library, app: app)
+    XCTAssertTrue(scroll.waitForExistence(timeout: 10))
+    let libraryWidth = scroll.frame.width
+    tap(genre, app: app)
+    tap(app.buttons["科幻"].firstMatch, app: app)
+    tap(sort, app: app)
+    tap(app.buttons["名称排序"].firstMatch, app: app)
+    XCTAssertTrue(letter.waitForExistence(timeout: 15))
+    XCTAssertEqual(scroll.frame.width, libraryWidth, accuracy: 1)
+    XCTAssertLessThan(abs(letter.frame.maxX - scroll.frame.maxX), 6)
+    XCTAssertFalse(deepItem.exists)
+    let countsBeforeJump = try await stats()["a"]?["GET api/v1/mediaserver/browse"] ?? 0
+    letter.tap()
+    XCTAssertTrue(deepItem.waitForExistence(timeout: 15))
+    XCTAssertTrue(deepItem.isHittable)
+    let countsAfterJump = try await stats()["a"]?["GET api/v1/mediaserver/browse"] ?? 0
+    XCTAssertLessThanOrEqual(countsAfterJump - countsBeforeJump, 2)
+    capture("native-media-library-c-jump")
+
+    app.terminate()
+    app.launchArguments = arguments
+    app.launch()
+    XCTAssertTrue(discover.waitForExistence(timeout: 20))
+    tap(discover, app: app)
+    tap(library, app: app)
+    XCTAssertTrue(letter.waitForExistence(timeout: 15))
+    XCTAssertTrue(sort.label.contains("名称排序"), sort.label)
+    XCTAssertTrue(genre.label.contains("科幻"), genre.label)
+    XCTAssertEqual(app.webViews.count, 0)
+  }
+
   /// 媒体服务器原生浏览、三层详情（剧/季/集）、播前音轨/字幕选择与最近入库入口端到端验证。
   func testMediaServerBrowseAndThreeLevelDetail() async throws {
     let app = try await signInToNativeBusiness(mode: "mediaserver")
