@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.ModeNight
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
@@ -596,48 +597,29 @@ fun SettingsHubScreen(
                                     },
                                 )
                                 NativeSettingsDivider()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(
-                                            text = strings.text("锁屏后台保活"),
-                                            color = colors.textPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            text = if (keepAlivePrefs.backgroundKeepAliveEnabled) {
-                                                strings.text("锁屏或退后台时以常驻通知持续同步消息，尽力维持后台 30 秒轮询，仍受系统限制")
-                                            } else {
-                                                strings.text("退后台后不再常驻通知，消息同步由 WorkManager 低频兜底")
-                                            },
-                                            color = colors.textMuted,
-                                            fontSize = 12.sp,
-                                        )
-                                    }
-                                    Switch(
-                                        checked = keepAlivePrefs.backgroundKeepAliveEnabled,
-                                        onCheckedChange = { enabled ->
-                                            keepAlivePrefs.updateEnabled(enabled)
-                                            scope.launch {
-                                                snackbar?.showSnackbar(
-                                                    if (enabled) {
-                                                        strings.text("已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制")
-                                                    } else {
-                                                        strings.text("已关闭锁屏后台保活")
-                                                    },
-                                                )
-                                            }
-                                        },
-                                        colors = SwitchDefaults.colors(
-                                            checkedTrackColor = colors.accent,
-                                            checkedThumbColor = colors.primaryButtonFg,
-                                        ),
-                                    )
-                                }
+                                NativeSettingsToggleRow(
+                                    icon = Icons.Outlined.ModeNight,
+                                    title = strings.text("锁屏后台保活"),
+                                    subtitle = if (keepAlivePrefs.backgroundKeepAliveEnabled) {
+                                        strings.text("锁屏或退后台时以常驻通知持续同步消息，尽力维持后台 30 秒轮询，仍受系统限制")
+                                    } else {
+                                        strings.text("退后台后不再常驻通知，消息同步由 WorkManager 低频兜底")
+                                    },
+                                    subtitleMaxLines = 2,
+                                    checked = keepAlivePrefs.backgroundKeepAliveEnabled,
+                                    onCheckedChange = { enabled ->
+                                        keepAlivePrefs.updateEnabled(enabled)
+                                        scope.launch {
+                                            snackbar?.showSnackbar(
+                                                if (enabled) {
+                                                    strings.text("已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制")
+                                                } else {
+                                                    strings.text("已关闭锁屏后台保活")
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
                                 NativeSettingsDivider()
                                 if (isAdmin) {
                                     SettingsRow(Icons.Outlined.Notifications, strings.text("服务端通知渠道"), strings.text("%d 个已启用", notificationsCount), onOpenNotifications, isLoadingValue = showInlineShimmer)
