@@ -1651,7 +1651,7 @@ private fun ChannelEditorSheet(
                     NativeFormSection(title = "机器人交互") {
                         NativeFormToggleRow(
                             label = "开启机器人交互",
-                            subtitle = "允许用户通过该渠道发送指令检索、订阅或下载资源",
+                            subtitle = "按准入策略开放搜索、订阅、下载和 AI 对话",
                             checked = interEnabled,
                             onCheckedChange = { interEnabled = it },
                         )

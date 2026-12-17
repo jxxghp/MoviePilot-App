@@ -1669,7 +1669,7 @@ struct NativeChannelEditorSheet: View {
 
         if draftAdmission == "open" {
           warningPanel(
-            "安全提示：开放接入后，任何能向此机器人发消息的用户均可搜索、添加订阅和下载，公开群成员也可能触发下载，请谨慎评估范围。"
+            "能向机器人发消息的用户可以搜索、添加订阅和下载。启用智能助手后，还可进行公共 AI 对话。公开群成员也可能触发下载，请确认使用范围。"
           )
         }
 
