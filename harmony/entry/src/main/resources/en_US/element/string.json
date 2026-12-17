@@ -877,6 +877,10 @@
       "value": "Show media names"
     },
     {
+      "name": "mp_2765af1b",
+      "value": "Load previous page"
+    },
+    {
       "name": "mp_27a14feb",
       "value": "Change or clear your search."
     },
@@ -1017,6 +1021,10 @@
       "value": "Unable to start audio. Check your device's sound settings."
     },
     {
+      "name": "mp_2bc36d13",
+      "value": "Media library alphabet index"
+    },
+    {
       "name": "mp_2c056f18",
       "value": "Connection failed"
     },
@@ -1059,6 +1067,10 @@
     {
       "name": "mp_2e90a490",
       "value": "Forget password"
+    },
+    {
+      "name": "mp_2ea40764",
+      "value": "Couldn’t jump to this letter"
     },
     {
       "name": "mp_2f116b7d",

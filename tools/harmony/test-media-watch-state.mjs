@@ -30,6 +30,8 @@ function harness() {
   const exports = {}
   vm.runInNewContext(compiled.outputText, { exports, require: () => ({}) })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
+  repo.cachedMediaServers = new Map()
+  repo.nativePasskeySessionGeneration = 1
   repo.resolveImageUrl = value => value ?? ''
   return { repo, count: exports.mediaServerUnplayedEpisodeCount, watched: exports.mediaServerShowsWatchedBadge,
     itemType: exports.mediaServerLibraryItemType, complete: exports.mediaSubscriptionIsComplete }
@@ -52,11 +54,23 @@ assert.equal(compiledPage.diagnostics?.length ?? 0, 0)
 /** 页面仅替换仓库单例；刷新、去重、并发和旧响应隔离均执行真实页面方法。 */
 function libraryPage(repo, libraries = [{ id: 'tv', name: '合成剧集库', type: '电视剧', serverName: 'Home' }]) {
   const exports = {}
+  const scrolls = []
+  repo.accountStorageScope = () => 'synthetic-account'
   vm.runInNewContext(compiledPage.outputText, {
     exports, MoviePilotRepository: { shared: () => repo, allowsMediaType: type => !["音乐", "music", "audio"].includes(String(type).toLowerCase()) || repo.musicEnabled !== false },
+    Scroller: class { scrollToIndex(index) { scrolls.push(index) } },
+    ScrollAlign: { START: 0 },
+    setTimeout, clearTimeout,
+    harmonyText: (_locale, _context, key) => key,
+    MediaServerLibraryPreferenceStore: { restore: () => ({ sort: 'DateCreated', genre: '' }) },
   })
   const page = new exports.HarmonyMediaServerLibraryPage()
+  page.getUIContext = () => ({
+    getHostContext: () => undefined,
+    postFrameCallback: callback => callback.onFrame(0),
+  })
   page.libraries = libraries
+  page.scrolls = scrolls
   return page
 }
 
@@ -232,6 +246,34 @@ test('重复条目按原始响应长度推进偏移，重复页后仍可继续�
   }
 })
 
+test('名称索引从全库定位到繁体标题所在的后页，前后翻页保留各自偏移', async () => {
+  const { repo } = harness()
+  const requests = []
+  repo.get = async (segments, query) => {
+    requests.push([segments.join('/'), { ...query }])
+    if (segments.at(-1) === 'index') {
+      return { status: 200, body: JSON.stringify({ data: { entries: [{ letter: 'C', offset: 247, item_id: 'tv-247' }] } }) }
+    }
+    return libraryResponse(query)
+  }
+  const page = libraryPage(repo, [{ id: 'tv', name: '合成合集', type: '合集', serverName: 'Home' }])
+  page.activeSort = 'SortName'
+  page.activeGenre = '科幻'
+  await page.loadActiveLibrary()
+  assert.equal(page.items.some(item => item.id === 'tv-247'), false)
+  assert.deepEqual(requests[0], ['mediaserver/browse/index', {
+    server: 'Home', library_id: 'tv', item_type: 'BoxSet', genre: '科幻', sort_order: 'asc',
+  }])
+  await page.jumpToLetter('C', page.jumpRevision)
+  assert.equal(page.items[7].id, 'tv-247')
+  assert.equal(page.scrolls.at(-1), 9)
+  await page.loadPreviousPage()
+  await page.loadNextPage()
+  assert.deepEqual(requests.slice(1).map(([, query]) => query.start_index), ['0', '240', '192', '288'])
+  assert.equal(page.items[0].id, 'tv-192')
+  assert.equal(page.items.at(-1).id, 'tv-299')
+})
+
 test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存开关不改变鉴权需求', async () => {
   const { repo } = harness()
   delete repo.resolveImageUrl
@@ -240,8 +282,7 @@ test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存
   repo.bangumiImageDomain = ''
   repo.bangumiProxyEnable = false
   repo.transport = { isSameOriginUrl: value => value.startsWith(`${repo.baseUrl}/`) }
-  repo.fetchMediaServerClients = async () => ['Home']
-  repo.fetchMediaServers = async () => [{ name: 'Home', type: 'trimemedia', enabled: true }]
+  repo.isSuperuser = false
   const source = 'https://trimemedia.example.test:5666/v/api/v1/sys/img'
   const rows = [true, false, undefined].map(flag => ({
     id: String(flag), title: '合成条目', image: `${source}/${String(flag)}.png`,
@@ -252,15 +293,20 @@ test('媒体库、最近入库和继续观看保留 Cookie 图片代理，缓存
     { ...row, id: `${row.id}-list`, image: undefined, image_list: [row.image], name: '合成媒体库' },
   ])
   repo.get = async (segments, query) => {
-    assert.equal(query.server, 'Home')
     const route = segments.join('/')
+    if (route === 'mediaserver/clients') {
+      return { status: 200, body: JSON.stringify([{ name: 'Home', type: 'trimemedia' }]) }
+    }
+    assert.equal(query.server, 'Home')
     assert.ok(['mediaserver/library', 'mediaserver/playing', 'mediaserver/latest'].includes(route))
     return { status: 200, body: JSON.stringify(route.endsWith('/library') ? libraries : rows) }
   }
   for (const cache of [false, true]) {
     repo.globalImageCache = cache
+    const mediaLibraries = await repo.fetchMediaServerLibraries()
+    assert.ok(mediaLibraries.every(item => item.serverType === 'trimemedia'))
     const images = [
-      ...(await repo.fetchMediaServerLibraries()).map(item => [item.id, item.imageUrl]),
+      ...mediaLibraries.map(item => [item.id, item.imageUrl]),
       ...(await repo.fetchContinueWatching()).map(item => [item.id, item.posterUrl]),
       ...(await repo.fetchMediaServerLatest()).map(item => [item.id, item.posterUrl]),
     ]

@@ -182,6 +182,7 @@ export {
   MpMessageItem,
   MpMediaServerLibrary,
   MpMediaServerBrowsePage,
+  MpMediaServerBrowseIndexEntry,
   MpSubscribeCreateOptions,
   defaultSubscribeConfigKey,
   isEnabledSubscribeFlag,

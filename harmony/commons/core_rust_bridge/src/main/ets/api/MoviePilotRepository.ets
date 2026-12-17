@@ -920,6 +920,25 @@ export interface MpMediaServerBrowsePage {
   hasMore: boolean;
 }
 
+/** 当前整个媒体库查询中可跳转的字母与原始位置。 */
+export interface MpMediaServerBrowseIndexEntry {
+  letter: string;
+  offset: number;
+  itemId: string;
+}
+
+/** 海报分页与名称索引共用的分库范围和筛选条件。 */
+function mediaServerLibraryParams(
+  serverName: string, libraryId: string, libraryType: string, keyword: string, genre: string
+): Record<string, string> {
+  const query: Record<string, string> = { 'item_type': mediaServerLibraryItemType(libraryType) };
+  if (serverName.length > 0) { query['server'] = serverName; }
+  if (libraryId.length > 0) { query['library_id'] = libraryId; }
+  if (keyword.trim().length > 0) { query['keyword'] = keyword.trim(); }
+  if (genre.length > 0) { query['genre'] = genre; }
+  return query;
+}
+
 /** 普通分库排除合集，合集入口只返回 BoxSet，未知类型按混合媒体库查询。 */
 export function mediaServerLibraryItemType(libraryType: string): string {
   switch (libraryType.trim().toLowerCase()) {
@@ -2455,6 +2474,7 @@ export class MoviePilotRepository {
     const previous = this.cachedAgentConversation;
     this.cachedAgentConversation = null;
     this.nativePasskeySessionGeneration++;
+    this.cachedMediaServers = new Map<string, string>();
     try { AppStorage.setOrCreate<number>(MoviePilotRepository.KEY_DASHBOARD_SESSION, this.nativePasskeySessionGeneration); } catch { }
     if (previous) { previous.dispose(); }
   }
@@ -2779,7 +2799,6 @@ export class MoviePilotRepository {
     this.userName = ''; this.isSuperuser = false; this.userLevel = 1;
     this.permissionState = newUnknownPermissionState();
     this.userAvatar = '';
-    this.cachedMediaServers = [];
     this.cachedSubscriptions = null;
     this.subscribeAirSchedules?.invalidate();
     this.siteIconCache.clear();
@@ -3846,7 +3865,7 @@ export class MoviePilotRepository {
     return out;
   }
 
-  private cachedMediaServers: string[] = [];
+  private cachedMediaServers: Map<string, string> = new Map<string, string>();
   private cachedSubscriptions: MpSubscribeItem[] | null = null;
 
   /** 清空内存中的订阅列表缓存。 */
@@ -3854,29 +3873,37 @@ export class MoviePilotRepository {
     this.cachedSubscriptions = null;
   }
 
+  /** 返回用于继续观看和最近入库查询的已启用服务器名称。 */
   async fetchMediaServerClients(): Promise<string[]> {
-    if (this.cachedMediaServers.length > 0) {
-      return this.cachedMediaServers;
-    }
+    return Array.from((await this.mediaServerClientTypes()).keys());
+  }
+
+  /** 从所有已登录账号可用的接口读取服务器类型，并按当前会话缓存。 */
+  private async mediaServerClientTypes(): Promise<Map<string, string>> {
+    const cached = this.cachedMediaServers;
+    if (cached.size > 0) { return cached; }
+    const owner = this.settingsSessionGeneration();
     const resp = await this.get(['mediaserver', 'clients']);
-    const out: string[] = [];
+    const out = new Map<string, string>();
+    if (owner !== this.settingsSessionGeneration()) { return out; }
     if (resp.status === 200) {
       const arr = unwrapArray(parseJsonSafe(resp.body));
       for (let i = 0; i < arr.length; i++) {
         const r = asRec(arr[i]);
         const name = strVal(r, 'name');
-        if (name.length > 0) { out.push(name); }
+        if (name.length > 0) { out.set(name, strVal(r, 'type') || name); }
       }
     }
-    if (out.length === 0) {
+    if (resp.status !== 200 && this.isSuperuser) {
       const cfg = await this.fetchMediaServers();
+      if (owner !== this.settingsSessionGeneration()) { return out; }
       for (let i = 0; i < cfg.length; i++) {
         if (cfg[i].enabled && cfg[i].name.length > 0) {
-          out.push(cfg[i].name);
+          out.set(cfg[i].name, cfg[i].type || cfg[i].name);
         }
       }
     }
-    this.cachedMediaServers = out;
+    if (this.cachedMediaServers === cached) { this.cachedMediaServers = out; }
     return out;
   }
 
@@ -6935,22 +6962,16 @@ export class MoviePilotRepository {
 
   /** 聚合同步范围内的媒体库封面，兼容 image_list 并保留 Cookie 代理标记。 */
   async fetchMediaServerLibraries(): Promise<MpMediaServerLibrary[]> {
-    const res = await Promise.all([
-      this.fetchMediaServerClients(),
-      this.fetchMediaServers()
-    ]);
-    const servers = res[0];
-    const cfgs = res[1];
-    const typeByName: Map<string, string> = new Map<string, string>();
-    for (let c = 0; c < cfgs.length; c++) {
-      typeByName.set(cfgs[c].name, cfgs[c].type);
-    }
+    const owner = this.settingsSessionGeneration();
+    const typeByName = await this.mediaServerClientTypes();
+    const servers = Array.from(typeByName.keys());
     const out: MpMediaServerLibrary[] = [];
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};
       q['server'] = servers[s];
       q['hidden'] = 'true';
       const resp = await this.get(['mediaserver', 'library'], q);
+      if (owner !== this.settingsSessionGeneration()) { return []; }
       if (resp.status !== 200) { continue; }
       const arr = unwrapArray(parseJsonSafe(resp.body));
       for (let i = 0; i < arr.length; i++) {
@@ -6967,7 +6988,7 @@ export class MoviePilotRepository {
           name: strVal(r, 'name', '媒体库'),
           type: strVal(r, 'type', 'movie'),
           serverName: servers[s],
-          serverType: typeByName.get(servers[s]) ?? servers[s],
+          serverType: strVal(r, 'server_type') || typeByName.get(servers[s]) || servers[s],
           imageUrl: this.resolveImageUrl(rawImg, useCookies),
           itemCount: Number.isFinite(parsedCount) && parsedCount >= 0 ? Math.round(parsedCount) : undefined
         });
@@ -7736,10 +7757,7 @@ export class MoviePilotRepository {
   ): Promise<MpMediaServerBrowsePage> {
     const start = Math.max(0, Math.floor(startIndex));
     const pageSize = Math.max(1, Math.min(100, Math.floor(limit)));
-    const q: Record<string, string> = {};
-    if (serverName.length > 0) { q['server'] = serverName; }
-    if (libraryId.length > 0) { q['library_id'] = libraryId; }
-    if (keyword.trim().length > 0) { q['keyword'] = keyword.trim(); }
+    const q = mediaServerLibraryParams(serverName, libraryId, libraryType, keyword, genre);
     const sortAliases: Record<string, string> = {
       'datecreated': 'date_created', 'premieredate': 'premiere_date',
       'communityrating': 'rating', 'sortname': 'name'
@@ -7747,8 +7765,6 @@ export class MoviePilotRepository {
     const normalizedSort = sortBy.trim().toLowerCase();
     q['sort_by'] = sortAliases[normalizedSort] || normalizedSort || 'date_created';
     q['sort_order'] = q['sort_by'] === 'name' ? 'asc' : 'desc';
-    q['item_type'] = mediaServerLibraryItemType(libraryType);
-    if (genre.length > 0) { q['genre'] = genre; }
     q['start_index'] = String(start);
     q['limit'] = String(pageSize);
     const resp = await this.get(['mediaserver', 'browse'], q);
@@ -7768,7 +7784,7 @@ export class MoviePilotRepository {
         out.push(it);
       }
     }
-    const nextStartIndex = start + arr.length;
+    const nextStartIndex = data ? numVal(data, 'next_start_index', start + arr.length) : start + arr.length;
     const total = data ? numVal(data, 'total_count', numVal(data, 'total', nextStartIndex)) : nextStartIndex;
     const explicitMore = data ? data['has_more'] : undefined;
     return {
@@ -7777,6 +7793,31 @@ export class MoviePilotRepository {
       nextStartIndex,
       hasMore: typeof explicitMore === 'boolean' ? explicitMore : nextStartIndex < total
     };
+  }
+
+  /** 读取后端全库字母位置。旧后端和不支持的分库继续使用普通分页。 */
+  async fetchMediaServerBrowseIndex(
+    library: MpMediaServerLibrary, keyword: string, genre: string, refresh: boolean = false
+  ): Promise<MpMediaServerBrowseIndexEntry[]> {
+    const q = mediaServerLibraryParams(library.serverName, library.id, library.type, keyword, genre);
+    q['sort_order'] = 'asc';
+    if (refresh) { q['refresh'] = 'true'; }
+    const resp = await this.get(['mediaserver', 'browse', 'index'], q, false, undefined, 60000);
+    if (resp.status !== 200) { return []; }
+    const root = asRec(parseJsonSafe(resp.body));
+    const data = root ? asRec(root['data']) : null;
+    const rows = data ? asArr(data['entries']) : [];
+    const result: MpMediaServerBrowseIndexEntry[] = [];
+    for (let i = 0; i < rows.length; i++) {
+      const row = asRec(rows[i]);
+      const letter = strVal(row, 'letter');
+      const itemId = strVal(row, 'item_id');
+      const offset = numVal(row, 'offset', -1);
+      if (/^[#A-Z]$/.test(letter) && itemId.length > 0 && Number.isInteger(offset) && offset >= 0) {
+        result.push({ letter, offset, itemId });
+      }
+    }
+    return result;
   }
 
   /** 将相对路径或反代协议失配的 `/api/v1/...` 绝对地址安全对齐至当前实例根地址，并执行严格同源守卫。 */
@@ -9890,7 +9931,7 @@ export class MoviePilotRepository {
     if (!this.canWriteMediaServer(owner, item.type)) { return false; }
     const saved = await this.saveRawSettingArray('MediaServers', rows, true);
     if (!this.canWriteMediaServer(owner, item.type)) { return false; }
-    if (saved) { this.cachedMediaServers = []; }
+    if (saved) { this.cachedMediaServers = new Map<string, string>(); }
     return saved;
   }
 
@@ -9903,7 +9944,7 @@ export class MoviePilotRepository {
     rows.splice(index, 1);
     const saved = await this.saveRawSettingArray('MediaServers', rows.map((row: MpServiceConfig): Record<string, Object> => this.serviceSnapshot(row)), true);
     if (!this.canWriteMediaServer(owner)) { return false; }
-    if (saved) { this.cachedMediaServers = []; }
+    if (saved) { this.cachedMediaServers = new Map<string, string>(); }
     return saved;
   }
 

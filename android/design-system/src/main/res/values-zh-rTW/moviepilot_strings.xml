@@ -220,6 +220,7 @@
     <string name="mp_2705087a" formatted="false">沒有辨識到簡介。</string>
     <string name="mp_2734d825" formatted="false">拍照或錄影</string>
     <string name="mp_273926ce" formatted="false">顯示媒體名稱</string>
+    <string name="mp_2765af1b" formatted="false">載入上一頁</string>
     <string name="mp_27a14feb" formatted="false">可修改或清除搜尋內容。</string>
     <string name="mp_27b57bce" formatted="false">重試載入外掛卡片</string>
     <string name="mp_27bdd826" formatted="false">啓用小組件</string>
@@ -255,6 +256,7 @@
     <string name="mp_2b9d0131" formatted="false">下載</string>
     <string name="mp_2ba463da" formatted="false">沒有辨識到媒體資訊，請檢查檔名或稍後重試</string>
     <string name="mp_2bac3354" formatted="false">無法啓動系統音頻會話，請檢查設備聲音設置。</string>
+    <string name="mp_2bc36d13" formatted="false">媒體庫首字母索引</string>
     <string name="mp_2c056f18" formatted="false">連線失敗</string>
     <string name="mp_2c788eb0" formatted="false">請輸入有限數字</string>
     <string name="mp_2c7abf02" formatted="false">已提交至伺服器</string>
@@ -266,6 +268,7 @@
     <string name="mp_2e8274d4" formatted="false">智慧重新命名根目錄</string>
     <string name="mp_2e8a0cf7" formatted="false">主機</string>
     <string name="mp_2e90a490" formatted="false">忘記密碼</string>
+    <string name="mp_2ea40764" formatted="false">無法定位到此字母</string>
     <string name="mp_2f116b7d" formatted="false">切換</string>
     <string name="mp_2f319001" formatted="false">熱門音樂</string>
     <string name="mp_2f3a6a3e" formatted="false">讀取通行密鑰失敗，請稍後重試。</string>

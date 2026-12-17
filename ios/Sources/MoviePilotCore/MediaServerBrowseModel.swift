@@ -1,7 +1,7 @@
 import Foundation
 
 /// 媒体服务器浏览支持的标准排序方式（与后端 `/api/v1/mediaserver/browse` 协议一致）。
-public enum MediaServerBrowseSort: String, CaseIterable, Identifiable, Hashable, Sendable {
+public enum MediaServerBrowseSort: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {
   case dateCreated = "date_created"
   case premiereDate = "premiere_date"
   case rating = "rating"
@@ -28,7 +28,8 @@ public enum MediaServerBrowseSort: String, CaseIterable, Identifiable, Hashable,
 }
 
 /// 媒体服务器浏览的观看状态筛选条件。
-public enum MediaServerPlayedFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
+public enum MediaServerPlayedFilter: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
+{
   case all = ""
   case unplayed = "unplayed"
   case played = "played"
@@ -702,12 +703,14 @@ public struct MediaServerBrowsePageDTO: Decodable, Sendable {
   public let startIndex: Int
   public let limit: Int
   public let hasMore: Bool
+  public let nextStartIndex: Int
 
   private enum CodingKeys: String, CodingKey {
     case items, limit
     case totalCount = "total_count"
     case startIndex = "start_index"
     case hasMore = "has_more"
+    case nextStartIndex = "next_start_index"
   }
 
   public init(from decoder: Decoder) throws {
@@ -717,7 +720,27 @@ public struct MediaServerBrowsePageDTO: Decodable, Sendable {
     startIndex = (try? container.decodeIfPresent(Int.self, forKey: .startIndex)) ?? 0
     limit = (try? container.decodeIfPresent(Int.self, forKey: .limit)) ?? 30
     hasMore = (try? container.decodeIfPresent(Bool.self, forKey: .hasMore)) ?? false
+    nextStartIndex =
+      (try? container.decodeIfPresent(Int.self, forKey: .nextStartIndex))
+      ?? (startIndex + items.count)
   }
+}
+
+/// 当前媒体库全部排序结果中某个字母的首条匹配位置。
+public struct MediaServerBrowseIndexEntry: Decodable, Equatable, Sendable {
+  public let letter: String
+  public let offset: Int
+  public let itemID: String
+
+  private enum CodingKeys: String, CodingKey {
+    case letter, offset
+    case itemID = "item_id"
+  }
+}
+
+/// 服务端索引只包含有实际条目的字母。
+public struct MediaServerBrowseIndex: Decodable, Sendable {
+  public let entries: [MediaServerBrowseIndexEntry]
 }
 
 /// 媒体库可用筛选项与排序键。
