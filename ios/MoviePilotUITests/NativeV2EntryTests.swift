@@ -1882,6 +1882,34 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(app.webViews.count, 0)
   }
 
+  /// 订阅列表失败展示明确安全原因，重试后接受超过旧版 4 MB 上限的有效响应。
+  func testNativeSubscriptionsFailureReasonAndLargePayload() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "subscribe-failed")
+    defer { app.terminate() }
+
+    openOverflowItem("native-workspace-subscriptions", app: app)
+    XCTAssertTrue(app.scrollViews["native-subscriptions-scroll"].waitForExistence(timeout: 10))
+    let reason = app.descendants(matching: .any)["native-subscriptions-failure-reason"]
+      .firstMatch
+    XCTAssertTrue(reason.waitForExistence(timeout: 10))
+    XCTAssertEqual(reason.label, "服务暂时不可用，请稍后重试。")
+    let retry = app.buttons["native-subscriptions-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 5))
+
+    try await configure("a", mode: "subscribe-large-body")
+    tap(retry, app: app)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-subscribe-card-702"].firstMatch
+        .waitForExistence(timeout: 20))
+    XCTAssertFalse(reason.exists)
+    XCTAssertEqual(app.webViews.count, 0)
+
+    let counts = try await stats()
+    XCTAssertGreaterThanOrEqual(counts["a"]?["GET api/v1/subscribe"] ?? 0, 2)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// P3.3b：验证详情页直达资源搜索、免费/画质过滤、确认弹窗取消及显式单次提交下载，零 WebView。
   func testNativeResourceSearchAndDownloadConfirmation() async throws {
     let app = try await signInToNativeBusiness()

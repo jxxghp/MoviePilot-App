@@ -1596,6 +1596,30 @@ class NativeFixtureTests(unittest.TestCase):
         status, after = self.request(base + "media/status", query, token=tok)
         self.assertTrue(after["data"][0]["subscribed"])
 
+    def test_subscribe_list_failure_and_large_body(self):
+        """订阅列表故障返回 503，恢复后超过旧版 4 MiB 的有效信封仍完整可读。"""
+        config = {"profile": "a", "mode": "subscribe-failed", "reset": True}
+        self.assertEqual(self.request("/__native/config", json.dumps(config).encode())[0], 200)
+        status, _ = self.request("/a/api/v1/subscribe/", token="synthetic-native-a")
+        self.assertEqual(status, 503)
+        config["mode"] = "subscribe-large-body"
+        config["reset"] = False
+        self.assertEqual(self.request("/__native/config", json.dumps(config).encode())[0], 200)
+        request = Request(
+            self.base + "/a/api/v1/subscribe/",
+            headers={"Authorization": "Bearer synthetic-native-a"},
+        )
+        with urlopen(request, timeout=10) as response:
+            raw = response.read()
+        self.assertGreater(len(raw), 4 * 1024 * 1024)
+        body = json.loads(raw)
+        self.assertTrue(body["success"])
+        self.assertEqual([row["id"] for row in body["data"]], [701, 702])
+        self.assertEqual(len(body["padding"]), 5 * 1024 * 1024)
+        _, counts = self.request("/__native/stats")
+        self.assertEqual(counts["a"]["GET api/v1/subscribe"], 2)
+        self.assertEqual(counts["unexpected"], {})
+
     def test_multipart_version_has_its_own_ordered_queue(self):
         """另一版本发现与各段播放清单使用独立条目标识和媒体源。"""
         self.assertEqual(self.request("/__native/config", b'{"profile":"a","mode":"multipart","reset":true}')[0], 200)

@@ -452,7 +452,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "task-settings", "ready", "new", "otp", "expired", "unavailable", "slow", "native-passkey",
                     "discovery-only", "resource-search-only", "search-failed", "storage-failed", "downloader-partial",
                     "schedule-updated", "schedule-failed", "message-pages", "calendar-week-pages",
-                    "partial-discovery-failed", "subscribe-failed", "subscribe-share-pages", "subscribe-popular-pages",
+                    "partial-discovery-failed", "subscribe-failed", "subscribe-large-body",
+                    "subscribe-share-pages", "subscribe-popular-pages",
                     "mediaserver", "mediaserver-index", "emby-quality", "multipart",
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
@@ -1113,6 +1114,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             ("search-failed", "api/v1/media/search"),
             ("storage-failed", "api/v1/dashboard/storage"),
             ("partial-discovery-failed", "api/v1/discover/tmdb_tvs"),
+            ("subscribe-failed", "api/v1/subscribe"),
         }:
             self.reply(503, {"success": False})
             return
@@ -1450,6 +1452,13 @@ class NativeHandler(BaseHTTPRequestHandler):
         elif endpoint == "api/v1/subscribe":
             with self.server.lock:
                 value = list(self.server.profiles[name]["sub_items"])
+            if mode == "subscribe-large-body":
+                # 超过旧版 4 MiB 上限的有效信封，保持同样两条数据避免回归依赖大量卡片渲染。
+                self.reply(200, {
+                    "success": True, "message": "", "data": value,
+                    "padding": "x" * (5 * 1024 * 1024),
+                })
+                return
         elif re.fullmatch(r"api/v1/subscribe/[0-9]+", endpoint):
             sub_id = int(endpoint.rsplit("/", 1)[-1])
             with self.server.lock:

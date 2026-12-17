@@ -57,6 +57,8 @@ struct NativeSubscriptionsPage: View {
   @FocusState private var isSearchFocused: Bool
   @State private var isLoading = true
   @State private var loadFailed = false
+  /// 当前载入失败的固定安全说明，仅在尚无缓存列表时随失败卡片展示。
+  @State private var failureReason: String?
   @State private var attempt = 0
   @State private var mutatingID: Int?
   @State private var viewingFilesItem: NativeSubscribeItem?
@@ -1208,11 +1210,18 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
-  /// 载入失败重试卡片。
+  /// 载入失败重试卡片：明确展示网络、权限、响应过大或服务不可用等固定原因。
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
         Label("暂时无法载入订阅列表", systemImage: "exclamationmark.triangle").font(.headline)
+        if let failureReason {
+          Text(failureReason)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("native-subscriptions-failure-reason")
+        }
         Button("重试") { attempt += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-subscriptions-retry")
@@ -1223,6 +1232,10 @@ struct NativeSubscriptionsPage: View {
 
   // MARK: - 数据请求与状态变更
 
+  /// 订阅列表需一次提供完整的统计、分类计数、搜索与排序数据；大订阅实例展开后可能超过默认 4 MB
+  /// 响应上限，因此仅对该已认证端点放宽至 APIEndpoint 允许的上限，同时保留通用传输保护。
+  private static let subscriptionsResponseLimit = 32 * 1024 * 1024
+
   /// 从 `GET /api/v1/subscribe/` 拉取当前用户可见的全部订阅；命中缓存时静默复用，下拉刷新强制重拉。
   private func load(forceRefresh: Bool = false) async {
     let cacheKey = "subscriptions|list"
@@ -1232,13 +1245,19 @@ struct NativeSubscriptionsPage: View {
       items = cached
       isLoading = false
       loadFailed = false
+      failureReason = nil
       return
     }
     if items.isEmpty { isLoading = true }
     loadFailed = false
+    failureReason = nil
     defer { isLoading = false }
     do {
-      let endpoint = try APIEndpoint(path: ["subscribe"], trailingSlash: true)
+      let endpoint = try APIEndpoint(
+        path: ["subscribe"],
+        maximumResponseBytes: Self.subscriptionsResponseLimit,
+        trailingSlash: true
+      )
       let loaded = try await session.request(
         endpoint, as: [NativeSubscribeItem].self, requiring: .init(category: .subscribe)
       ).value
@@ -1248,7 +1267,62 @@ struct NativeSubscriptionsPage: View {
     } catch is CancellationError {
       return
     } catch {
-      if items.isEmpty { loadFailed = true }
+      if items.isEmpty {
+        loadFailed = true
+        failureReason = Self.loadFailureMessage(error)
+      }
+    }
+  }
+
+  /// 将订阅列表载入失败转换为固定安全说明，不暴露服务端正文、地址、凭据或底层错误信息。
+  private static func loadFailureMessage(_ error: any Error) -> String {
+    if let failure = error as? NativeSessionFailure {
+      switch failure {
+      case .api(let apiError):
+        return loadFailureMessage(apiError)
+      case .permissionDenied:
+        return "当前账号没有查看订阅的权限。"
+      case .notAuthenticated, .invalidated:
+        return "登录已过期，请重新登录。"
+      default:
+        return "请检查网络连接或服务状态后重试。"
+      }
+    }
+    if let apiError = error as? APIError {
+      return loadFailureMessage(apiError)
+    }
+    return "请检查网络连接或服务状态后重试。"
+  }
+
+  /// 按 `APIError` 稳定分类给出可操作的失败原因，避免所有异常都只显示同一句话。
+  private static func loadFailureMessage(_ error: APIError) -> String {
+    switch error {
+    case .responseTooLarge:
+      return "订阅列表响应数据过大，超出客户端载入上限，请减少订阅数量后重试。"
+    case .timedOut:
+      return "请求超时，请检查网络连接后重试。"
+    case .unauthorized:
+      return "登录已过期，请重新登录。"
+    case .forbidden:
+      return "当前账号没有查看订阅的权限。"
+    case .rateLimited:
+      return "请求过于频繁，请稍后再试。"
+    case .invalidResponse:
+      return "服务响应格式异常，请确认服务端版本后重试。"
+    case .invalidEndpoint:
+      return "无法构造订阅请求，请检查服务地址。"
+    case .cloudflareAccessRequired:
+      return "需要先完成 Cloudflare Access 验证。"
+    case .notFound:
+      return "服务端未提供订阅列表接口，请确认服务端版本。"
+    case .redirectRefused:
+      return "服务重定向被拒绝，请检查服务地址。"
+    case .unavailable, .httpStatus:
+      return "服务暂时不可用，请稍后重试。"
+    case .businessFailure:
+      return "服务端未能返回订阅列表，请稍后重试。"
+    default:
+      return "请检查网络连接或服务状态后重试。"
     }
   }
 
