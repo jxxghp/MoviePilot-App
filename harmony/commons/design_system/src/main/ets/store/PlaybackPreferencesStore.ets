@@ -239,10 +239,11 @@ export class PlaybackPreferencesStore {
   }
 
   /** 生成设置页「播放偏好」行的动态摘要副标题。 */
-  static formatSettingsSummary(scaleMode: string, speed: number, autoPip: boolean): string {
-    const scaleTxt = PlaybackPreferencesStore.scaleModeLabel(scaleMode);
+  static formatSettingsSummary(scaleMode: string, speed: number, autoPip: boolean,
+    text: (key: string) => string): string {
+    const scaleTxt = text(PlaybackPreferencesStore.scaleModeLabel(scaleMode));
     const speedTxt = PlaybackPreferencesStore.speedLabel(speed);
-    const pipTxt = autoPip ? '画中画开启' : '画中画关闭';
+    const pipTxt = text(autoPip ? '画中画开启' : '画中画关闭');
     return `${scaleTxt} · ${speedTxt} · ${pipTxt}`;
   }
 

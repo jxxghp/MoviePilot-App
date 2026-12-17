@@ -51,7 +51,7 @@ struct NativeAppearanceSettingsPage: View {
               Text("MoviePilot")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
-              Text(appearance.summaryText)
+              Text(appearance.summaryText())
                 .font(.caption2)
                 .foregroundStyle(.primary.opacity(0.68))
             }

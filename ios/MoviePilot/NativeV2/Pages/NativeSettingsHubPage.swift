@@ -84,8 +84,12 @@ struct NativeSettingsHubPage: View {
     }
   }
 
-  private func t(_ key: String) -> String {
-    L10n.text(key, language: currentLanguage)
+  /// 使用当前实例的界面语言展示固定文案、状态和计数。
+  private func t(_ key: String, _ arguments: CVarArg...) -> String {
+    let text = L10n.text(key, language: currentLanguage)
+    guard !arguments.isEmpty else { return text }
+    return String(
+      format: text, locale: Locale(identifier: currentLanguage.rawValue), arguments: arguments)
   }
 
   var body: some View {
@@ -268,12 +272,12 @@ struct NativeSettingsHubPage: View {
         HStack {
           HStack(spacing: 5) {
             Circle().fill(appearance.accentColor).frame(width: 6.5, height: 6.5)
-            Text("\(t("已用")) \(percentText)")
+            Text(t("已用 %@", percentText))
               .font(.caption)
               .foregroundStyle(.secondary)
           }
           Spacer()
-          Text("\(t("可用")) \(Self.formatBytes(freeBytes))")
+          Text(t("可用 %@", Self.formatBytes(freeBytes)))
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
         }
@@ -287,7 +291,7 @@ struct NativeSettingsHubPage: View {
       if policyStore.isResourceSearchEnabled {
         compactStatusCard(
           title: t("站点管理"),
-          statusText: siteCount.map { "\($0) \(t("启用"))" } ?? t("索引与流量"),
+          statusText: siteCount.map { t("%d 启用", $0) } ?? t("索引与流量"),
           symbol: "globe",
           statusTint: NativeTheme.success,
           id: "native-workspace-sites"
@@ -296,7 +300,7 @@ struct NativeSettingsHubPage: View {
 
       compactStatusCard(
         title: t("用户管理"),
-        statusText: userCount.map { "\($0) \(t("位成员"))" } ?? t("权限角色"),
+        statusText: userCount.map { t("%d 位成员", $0) } ?? t("权限角色"),
         symbol: "person.2",
         statusTint: NativeTheme.brand,
         id: "native-workspace-users"
@@ -305,7 +309,7 @@ struct NativeSettingsHubPage: View {
       compactStatusCard(
         title: t("渠道授权"),
         statusText: pendingAuthCount > 0
-          ? "\(pendingAuthCount) \(t("待审批"))" : "\(t("已授")) \(approvedAuthCount)",
+          ? t("%d 待审批", pendingAuthCount) : t("已授 %d", approvedAuthCount),
         symbol: "person.badge.key",
         statusTint: pendingAuthCount > 0 ? NativeTheme.warning : NativeTheme.success,
         id: "native-workspace-channel-auth"
@@ -365,11 +369,7 @@ struct NativeSettingsHubPage: View {
   // MARK: - 2. 分组一：基础
 
   private var coreWorkflowSection: some View {
-    let unit = t("个")
-    let countFmt: (Int) -> String = { count in
-      unit.isEmpty ? "\(count)" : "\(count) \(unit)"
-    }
-    return settingsGroup(t("基础")) {
+    settingsGroup(t("基础")) {
       if policyStore.isResourceSearchEnabled {
         navRow(
           title: t("订阅与搜索"), subtitle: t("站点范围 · 规则组"), symbol: "magnifyingglass.circle",
@@ -382,14 +382,14 @@ struct NativeSettingsHubPage: View {
         ) { onNavigate(.mediaSourceSettings) }
         settingsRowDivider
         navRow(
-          title: t("下载器"), subtitle: downloaderCount.map(countFmt) ?? t("新增与管理"),
+          title: t("下载器"), subtitle: downloaderCount.map { t("%d 个", $0) } ?? t("新增与管理"),
           symbol: "arrow.down.circle",
           id: "native-settings-downloaders"
         ) { onNavigate(.downloadersManage) }
         settingsRowDivider
       }
       navRow(
-        title: t("媒体服务器"), subtitle: mediaServerCount.map(countFmt) ?? t("新增与管理"),
+        title: t("媒体服务器"), subtitle: mediaServerCount.map { t("%d 个", $0) } ?? t("新增与管理"),
         symbol: "server.rack",
         id: "native-settings-mediaservers"
       ) { onNavigate(.mediaServersManage) }
@@ -484,7 +484,8 @@ struct NativeSettingsHubPage: View {
   private var appearanceAndDeviceSection: some View {
     settingsGroup(t("外观与本机")) {
       navRow(
-        title: t("主题与外观"), subtitle: appearance.summaryText, symbol: "paintpalette",
+        title: t("主题与外观"), subtitle: appearance.summaryText(language: currentLanguage),
+        symbol: "paintpalette",
         id: "native-settings-hub-appearance"
       ) { onNavigate(.appearance) }
       settingsRowDivider
@@ -546,7 +547,7 @@ struct NativeSettingsHubPage: View {
         navRow(
           title: t("服务器更新"),
           subtitle: serverUpdateStatus?.entrySummary(
-            resourceSearchEnabled: policyStore.isResourceSearchEnabled
+            resourceSearchEnabled: policyStore.isResourceSearchEnabled, language: currentLanguage
           ) ?? t("检查服务端版本与更新"),
           symbol: "arrow.clockwise.circle",
           id: "native-settings-hub-server-update"

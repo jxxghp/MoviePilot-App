@@ -75,6 +75,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.ExpressiveHeaderActionButton
@@ -2870,7 +2871,7 @@ fun PlaybackPreferencesScreen(
 
     ExpressiveTintedScaffold(
         title = "播放偏好",
-        subtitle = store.summaryText,
+        subtitle = store.summaryText(rememberMoviePilotStrings()),
         onBack = onBack,
     ) {
         LazyColumn(

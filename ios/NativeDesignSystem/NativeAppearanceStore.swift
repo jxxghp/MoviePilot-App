@@ -1,4 +1,5 @@
 import Combine
+import MoviePilotCore
 import SwiftUI
 import UIKit
 
@@ -273,11 +274,10 @@ final class NativeAppearanceStore: ObservableObject {
   }
 
   /// 当前外观概要文案，供设置列表副标题展示。
-  var summaryText: String {
-    if mode != .light && pureBlackDark {
-      return "\(mode.title) · OLED 纯黑"
-    }
-    return "\(mode.title) · \(backgroundPreset.title)"
+  func summaryText(language: AppLanguage = .current) -> String {
+    let modeName = L10n.text(mode.title, language: language)
+    let color = mode != .light && pureBlackDark ? "OLED 纯黑" : backgroundPreset.title
+    return "\(modeName) · \(L10n.text(color, language: language))"
   }
 
   /// 当前自定义背景起/中/止三色 Color 投影。

@@ -670,7 +670,7 @@ struct NativeSystemUpdateStatus: Decodable, Sendable {
   }
 
   /// 按站点资源策略过滤后的设置入口状态摘要，避免关闭资源搜索时泄露站点资源状态。
-  func entrySummary(resourceSearchEnabled: Bool) -> String {
+  func entrySummary(resourceSearchEnabled: Bool, language: AppLanguage = .current) -> String {
     let plan = NativeServerUpdatePlan.resolve(
       status: self,
       resourceSearchEnabled: resourceSearchEnabled
@@ -678,20 +678,20 @@ struct NativeSystemUpdateStatus: Decodable, Sendable {
     let ver = Self.formattedVersion(plan.currentVersion)
     switch plan.state {
     case "available":
-      return "\(ver) · 有可用更新"
+      return "\(ver) · \(L10n.text("有可用更新", language: language))"
     case "downloading":
-      return "正在下载更新 \(plan.progress)%"
+      return "\(L10n.text("正在下载更新", language: language)) \(plan.progress)%"
     case "ready":
       if let targetVersion = plan.targetVersion, !targetVersion.isEmpty {
-        return "待安装 · \(Self.formattedVersion(targetVersion))"
+        return "\(L10n.text("待安装", language: language)) · \(Self.formattedVersion(targetVersion))"
       }
-      return "更新包已就绪 · 待安装"
+      return L10n.text("更新包已就绪 · 待安装", language: language)
     case "installing":
-      return "正在安装更新…"
+      return L10n.text("正在安装更新…", language: language)
     case "failed":
-      return "更新失败 · 点击查看"
+      return L10n.text("更新失败 · 点击查看", language: language)
     default:
-      return "\(ver) · 已是最新"
+      return "\(ver) · \(L10n.text("已是最新", language: language))"
     }
   }
 }

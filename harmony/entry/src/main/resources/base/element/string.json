@@ -33,6 +33,10 @@
       "value": "本机推送通知"
     },
     {
+      "name": "mp_01826e41",
+      "value": "极简石墨"
+    },
+    {
       "name": "mp_019aba06",
       "value": "已断开「%s」"
     },
@@ -71,6 +75,10 @@
     {
       "name": "mp_02e6ffb1",
       "value": "硬件解码优先"
+    },
+    {
+      "name": "mp_02f782c5",
+      "value": "旗舰光感"
     },
     {
       "name": "mp_03c62efa",
@@ -265,6 +273,10 @@
       "value": "无法确认当前实例账号身份，请重新登录。"
     },
     {
+      "name": "mp_0dcd0942",
+      "value": "流畅光感"
+    },
+    {
       "name": "mp_0df05ba1",
       "value": "无法恢复系统音频会话，请手动继续播放。"
     },
@@ -337,6 +349,10 @@
       "value": "115网盘"
     },
     {
+      "name": "mp_11895a88",
+      "value": "• 已用 %s"
+    },
+    {
       "name": "mp_11a5bd46",
       "value": "外观与主题"
     },
@@ -377,6 +393,10 @@
       "value": "暂停"
     },
     {
+      "name": "mp_1350781c",
+      "value": "暖阳琥珀"
+    },
+    {
       "name": "mp_135f634f",
       "value": "动画"
     },
@@ -387,6 +407,10 @@
     {
       "name": "mp_13a1e043",
       "value": "纪录"
+    },
+    {
+      "name": "mp_13f7e563",
+      "value": "测试通知已发送到手机通知栏"
     },
     {
       "name": "mp_1434c1dc",
@@ -433,6 +457,10 @@
       "value": "内容"
     },
     {
+      "name": "mp_1646a8aa",
+      "value": "确定要退出当前账号「%s」吗？"
+    },
+    {
       "name": "mp_1664ff60",
       "value": "重命名失败"
     },
@@ -467,6 +495,10 @@
     {
       "name": "mp_17f73df7",
       "value": "此处只编辑一个字段；完整自定义值可在上一页输入。"
+    },
+    {
+      "name": "mp_1831c346",
+      "value": "正在安装更新…"
     },
     {
       "name": "mp_183dbc09",
@@ -569,6 +601,10 @@
       "value": "爱情"
     },
     {
+      "name": "mp_1ad61a9d",
+      "value": "悬浮开关、模型与音频"
+    },
+    {
       "name": "mp_1ad8497c",
       "value": "名称识别与规则验证"
     },
@@ -587,6 +623,10 @@
     {
       "name": "mp_1bddd5aa",
       "value": "请在对应服务登录后，重新启用小组件资料。"
+    },
+    {
+      "name": "mp_1be51057",
+      "value": "均衡光感"
     },
     {
       "name": "mp_1be7ae4f",
@@ -677,6 +717,14 @@
       "value": "提交结果"
     },
     {
+      "name": "mp_2105eea5",
+      "value": "客户端版本"
+    },
+    {
+      "name": "mp_210e7fad",
+      "value": "更新专用代理"
+    },
+    {
       "name": "mp_21147016",
       "value": "搜索或输入自定义值"
     },
@@ -711,6 +759,10 @@
     {
       "name": "mp_223d8470",
       "value": "不转换"
+    },
+    {
+      "name": "mp_22d386b6",
+      "value": "代理 · 性能与日志"
     },
     {
       "name": "mp_22ef5dde",
@@ -791,6 +843,10 @@
     {
       "name": "mp_25f19a69",
       "value": "文件夹名称不能为空"
+    },
+    {
+      "name": "mp_25ffee00",
+      "value": "设置概览状态"
     },
     {
       "name": "mp_2607c920",
@@ -893,8 +949,16 @@
       "value": "目录名不能包含路径分隔符"
     },
     {
+      "name": "mp_29bbce3e",
+      "value": "深海极光"
+    },
+    {
       "name": "mp_2a73ffdf",
       "value": "清空搜索"
+    },
+    {
+      "name": "mp_2a80f540",
+      "value": "检查更新失败，请检查更新代理或网络后重试"
     },
     {
       "name": "mp_2ac5edea",
@@ -915,6 +979,10 @@
     {
       "name": "mp_2b1a13e1",
       "value": "登录状态已变化，请重新打开设置。"
+    },
+    {
+      "name": "mp_2b612329",
+      "value": "系统原生"
     },
     {
       "name": "mp_2b628569",
@@ -1045,8 +1113,16 @@
       "value": "每个服务使用当前账号的只读资料。有效期为 30 天，届时需在 App 内续期；退出账号会移除资料。更新频率由 iOS 决定。"
     },
     {
+      "name": "mp_30_da76dd03",
+      "value": "锁屏或退后台时以常驻通知持续同步消息，尽力维持后台 30 秒轮询，仍受系统限制"
+    },
+    {
       "name": "mp_30a71d31",
       "value": "在锁屏查看下载、上传速度及只读状态。"
+    },
+    {
+      "name": "mp_30b2c979",
+      "value": "深色"
     },
     {
       "name": "mp_31666400",
@@ -1175,6 +1251,10 @@
     {
       "name": "mp_36ec2fad",
       "value": "常用入口"
+    },
+    {
+      "name": "mp_374db7d1",
+      "value": "星云紫罗"
     },
     {
       "name": "mp_3755f56f",
@@ -1401,6 +1481,10 @@
       "value": "目录"
     },
     {
+      "name": "mp_4204338b",
+      "value": "正在下载更新 %s"
+    },
+    {
       "name": "mp_422157a7",
       "value": "共享名（多个用逗号分隔）"
     },
@@ -1449,6 +1533,10 @@
       "value": "启用后可在系统小组件中选择此服务。"
     },
     {
+      "name": "mp_440e4c62",
+      "value": "星夜紫玫"
+    },
+    {
       "name": "mp_44ceb013",
       "value": "最新优先"
     },
@@ -1477,6 +1565,10 @@
       "value": "总入库"
     },
     {
+      "name": "mp_45ced2ef",
+      "value": "自适应原画"
+    },
+    {
       "name": "mp_45f0de6e",
       "value": "重命名文件"
     },
@@ -1487,6 +1579,10 @@
     {
       "name": "mp_4630dde5",
       "value": "跳过已成功整理文件"
+    },
+    {
+      "name": "mp_464c60dc",
+      "value": "已开启锁屏后台保活：尽力同步消息并显示常驻通知，仍受系统后台限制"
     },
     {
       "name": "mp_465d0b49",
@@ -1543,6 +1639,10 @@
     {
       "name": "mp_48fcdf28",
       "value": "搜索与元数据来源"
+    },
+    {
+      "name": "mp_492b7c52",
+      "value": "莓果微醺"
     },
     {
       "name": "mp_49671421",
@@ -1713,6 +1813,10 @@
       "value": "未生成可预览的整理项。"
     },
     {
+      "name": "mp_4k_b1843127",
+      "value": "4K 原盘"
+    },
+    {
       "name": "mp_4k_strm_7f4048a7",
       "value": "大缓冲（4K / STRM）"
     },
@@ -1731,6 +1835,14 @@
     {
       "name": "mp_507ec270",
       "value": "识别失败：%s"
+    },
+    {
+      "name": "mp_5083abba",
+      "value": "画中画关闭"
+    },
+    {
+      "name": "mp_50950093",
+      "value": "基础配置"
     },
     {
       "name": "mp_509d44e1",
@@ -1837,6 +1949,10 @@
       "value": "未匹配到弹幕"
     },
     {
+      "name": "mp_56807dfa",
+      "value": "通知渠道"
+    },
+    {
       "name": "mp_5692388b",
       "value": "快捷工具与系统诊断"
     },
@@ -1893,12 +2009,24 @@
       "value": "选择或输入"
     },
     {
+      "name": "mp_5985ee9a",
+      "value": "已是最新"
+    },
+    {
       "name": "mp_59d109c7",
       "value": "正在匹配弹幕…"
     },
     {
       "name": "mp_5_31dad6cc",
       "value": "生成 5 分钟渠道关联绑定码"
+    },
+    {
+      "name": "mp_5_7b6017e1",
+      "value": "生成 5 分钟机器人绑定码"
+    },
+    {
+      "name": "mp_5_d66ed3ca",
+      "value": "5分钟绑定码"
     },
     {
       "name": "mp_5a60ab93",
@@ -1911,6 +2039,10 @@
     {
       "name": "mp_5aeba377",
       "value": "大小 ↑"
+    },
+    {
+      "name": "mp_5af0bfbc",
+      "value": "退出登录（%s）"
     },
     {
       "name": "mp_5b18abd0",
@@ -1927,6 +2059,10 @@
     {
       "name": "mp_5b95dc36",
       "value": "域（可选）"
+    },
+    {
+      "name": "mp_5be32678",
+      "value": "%s · 有可用更新"
     },
     {
       "name": "mp_5c111696",
@@ -2049,8 +2185,16 @@
       "value": "当前目录为空"
     },
     {
+      "name": "mp_62bb65b1",
+      "value": "退出失败，本机登录状态未能安全保存；请重试"
+    },
+    {
       "name": "mp_62fb7fbb",
       "value": "读取失败，重试"
+    },
+    {
+      "name": "mp_631388af",
+      "value": "手机通知栏提醒"
     },
     {
       "name": "mp_6360cdd9",
@@ -2115,6 +2259,10 @@
     {
       "name": "mp_653bdf7d",
       "value": "目标存储与方式"
+    },
+    {
+      "name": "mp_654057b9",
+      "value": "雅川青韵"
     },
     {
       "name": "mp_65a876f5",
@@ -2245,6 +2393,10 @@
       "value": "成功项不会重复识别；失败项可单独点左侧叉重试。"
     },
     {
+      "name": "mp_6ae52c1c",
+      "value": "已关闭锁屏后台保活"
+    },
+    {
       "name": "mp_6af274b8",
       "value": "文件夹名称"
     },
@@ -2273,8 +2425,16 @@
       "value": "关闭"
     },
     {
+      "name": "mp_6c2c7047",
+      "value": "%s · %s"
+    },
+    {
       "name": "mp_6c85e1de",
       "value": "解码模式"
+    },
+    {
+      "name": "mp_6c9e697c",
+      "value": "代理配置"
     },
     {
       "name": "mp_6cbb7335",
@@ -2295,6 +2455,14 @@
     {
       "name": "mp_6da021f2",
       "value": "硬链接"
+    },
+    {
+      "name": "mp_6db9e6f1",
+      "value": "启动与后台定期检查新版提醒，不自动下载"
+    },
+    {
+      "name": "mp_6dfff925",
+      "value": "全能增强"
     },
     {
       "name": "mp_6e278b2e",
@@ -2441,8 +2609,16 @@
       "value": "结束"
     },
     {
+      "name": "mp_76ef8625",
+      "value": "测试通知"
+    },
+    {
       "name": "mp_76fcd732",
       "value": "插件"
+    },
+    {
+      "name": "mp_7782eed1",
+      "value": "纯黑"
     },
     {
       "name": "mp_77836d3a",
@@ -2505,6 +2681,10 @@
       "value": "开始"
     },
     {
+      "name": "mp_79ef5f0c",
+      "value": "更新失败 · 点击查看"
+    },
+    {
       "name": "mp_7a5c0fd3",
       "value": "播放进度"
     },
@@ -2531,6 +2711,10 @@
     {
       "name": "mp_7b36766b",
       "value": "滚动速度"
+    },
+    {
+      "name": "mp_7bc92602",
+      "value": "需授予系统通知权限以在手机通知栏接收消息"
     },
     {
       "name": "mp_7c088669",
@@ -2613,8 +2797,16 @@
       "value": "音轨匹配策略"
     },
     {
+      "name": "mp_7fefa4a7",
+      "value": "目录、存储与刮削"
+    },
+    {
       "name": "mp_80ccbe80",
       "value": "查看更多%s"
+    },
+    {
+      "name": "mp_80ec9e2b",
+      "value": "浅色"
     },
     {
       "name": "mp_814bafdb",
@@ -2703,6 +2895,10 @@
     {
       "name": "mp_854a9a88",
       "value": "彩色弹幕"
+    },
+    {
+      "name": "mp_85aa66fd",
+      "value": "待安装"
     },
     {
       "name": "mp_85f5a413",
@@ -2809,8 +3005,16 @@
       "value": "上移"
     },
     {
+      "name": "mp_8a391350",
+      "value": "标准分层"
+    },
+    {
       "name": "mp_8a895958",
       "value": "尝试修改搜索关键词或下拉刷新。"
+    },
+    {
+      "name": "mp_8ac75bab",
+      "value": "拉伸"
     },
     {
       "name": "mp_8b826b8b",
@@ -2827,6 +3031,10 @@
     {
       "name": "mp_8bdb724c",
       "value": "自定义剧集格式"
+    },
+    {
+      "name": "mp_8beedd9b",
+      "value": "标准"
     },
     {
       "name": "mp_8bfbb87b",
@@ -2863,6 +3071,10 @@
     {
       "name": "mp_8f468b9f",
       "value": "复制任务名称"
+    },
+    {
+      "name": "mp_8f8c2c22",
+      "value": "服务器更新"
     },
     {
       "name": "mp_8feb9308",
@@ -2927,6 +3139,10 @@
     {
       "name": "mp_936694b4",
       "value": "更多播放选项"
+    },
+    {
+      "name": "mp_93a127ce",
+      "value": "后台通知未开启（不影响前台弹窗），点此前往系统开启"
     },
     {
       "name": "mp_93bbc0cb",
@@ -3069,6 +3285,10 @@
       "value": "连接中…"
     },
     {
+      "name": "mp_9d141a18",
+      "value": "智能自动"
+    },
+    {
       "name": "mp_9d6444b2",
       "value": "未确认：%s。请检查后重试"
     },
@@ -3173,6 +3393,10 @@
       "value": "全局搜索"
     },
     {
+      "name": "mp_a3b34076",
+      "value": "可用 %s"
+    },
+    {
       "name": "mp_a3ccf702",
       "value": "数据源"
     },
@@ -3223,6 +3447,10 @@
     {
       "name": "mp_a4f86772",
       "value": "离线，点击重试"
+    },
+    {
+      "name": "mp_a5205f23",
+      "value": "系统通知权限未开启，可在系统设置中允许通知"
     },
     {
       "name": "mp_a5462cf0",
@@ -3309,6 +3537,10 @@
       "value": "我的"
     },
     {
+      "name": "mp_a8361f60",
+      "value": "释放联邦分片缓存"
+    },
+    {
       "name": "mp_a8516d82",
       "value": "数据源/平台"
     },
@@ -3353,12 +3585,20 @@
       "value": "移除本机资料？"
     },
     {
+      "name": "mp_ab6b454b",
+      "value": "网络、更新与系统参数"
+    },
+    {
       "name": "mp_ab701696",
       "value": "音乐专辑"
     },
     {
       "name": "mp_ab860470",
       "value": "立即播放"
+    },
+    {
+      "name": "mp_abad7cc8",
+      "value": "连接、通知与交互"
     },
     {
       "name": "mp_abc99b34",
@@ -3373,8 +3613,16 @@
       "value": "授权状态"
     },
     {
+      "name": "mp_ac3fda0e",
+      "value": "深海蓝调"
+    },
+    {
       "name": "mp_ac62bd0c",
       "value": "当前安装使用主屏幕通知。"
+    },
+    {
+      "name": "mp_acc0a41b",
+      "value": "静谧松林"
     },
     {
       "name": "mp_acc35bb4",
@@ -3589,6 +3837,10 @@
       "value": "当前整理队列为空"
     },
     {
+      "name": "mp_b14f03f5",
+      "value": "悬浮助手已开启"
+    },
+    {
       "name": "mp_b14f0fab",
       "value": "返回上一页"
     },
@@ -3731,6 +3983,10 @@
     {
       "name": "mp_b819becc",
       "value": "自定义推荐"
+    },
+    {
+      "name": "mp_b8286fe6",
+      "value": "已开启安卓手机通知栏提醒"
     },
     {
       "name": "mp_b845758d",
@@ -3989,6 +4245,10 @@
       "value": "全部项目"
     },
     {
+      "name": "mp_c366be11",
+      "value": "检查服务端版本与更新"
+    },
+    {
       "name": "mp_c4575785",
       "value": "重试未成功的设置"
     },
@@ -4007,6 +4267,10 @@
     {
       "name": "mp_c4ad2079",
       "value": "返回全屏"
+    },
+    {
+      "name": "mp_c4d56d43",
+      "value": "动态光感"
     },
     {
       "name": "mp_c4e4c1a7",
@@ -4073,6 +4337,10 @@
       "value": "鸿蒙通知服务暂不可用"
     },
     {
+      "name": "mp_c7e611a3",
+      "value": "已关闭本机状态栏消息提醒"
+    },
+    {
       "name": "mp_c834c49b",
       "value": "没有已完成的订阅"
     },
@@ -4093,8 +4361,16 @@
       "value": "正在检查更新…"
     },
     {
+      "name": "mp_c8f0f69d",
+      "value": "画中画开启"
+    },
+    {
       "name": "mp_c9104150",
       "value": "共享名称或目录不存在。"
+    },
+    {
+      "name": "mp_c938fbfe",
+      "value": "极光青柠"
     },
     {
       "name": "mp_c94faa71",
@@ -4213,6 +4489,10 @@
       "value": "语言"
     },
     {
+      "name": "mp_cdc02134",
+      "value": "插件通知"
+    },
+    {
       "name": "mp_cde9b52b",
       "value": "分辨率"
     },
@@ -4227,6 +4507,10 @@
     {
       "name": "mp_ce52b3cf",
       "value": "近期入库"
+    },
+    {
+      "name": "mp_ce7e950b",
+      "value": "鸿蒙智蓝"
     },
     {
       "name": "mp_ce9fd54c",
@@ -4393,6 +4677,10 @@
       "value": "启用"
     },
     {
+      "name": "mp_d5246109",
+      "value": "曜石玫瑰"
+    },
+    {
       "name": "mp_d53f301f",
       "value": "完整表达式"
     },
@@ -4413,12 +4701,20 @@
       "value": "界面语言"
     },
     {
+      "name": "mp_d62baf64",
+      "value": "更新包已就绪 · 待安装"
+    },
+    {
       "name": "mp_d635ce0d",
       "value": "将在 %s 下创建新目录。"
     },
     {
       "name": "mp_d67ab5bc",
       "value": "同时删除源下载文件，保留媒体库文件"
+    },
+    {
+      "name": "mp_d6887f43",
+      "value": "已用 %s"
     },
     {
       "name": "mp_d7094a5a",
@@ -4473,6 +4769,10 @@
       "value": "弹窗操作"
     },
     {
+      "name": "mp_d95ce0a7",
+      "value": "幻夜紫韵"
+    },
+    {
       "name": "mp_d96ad3a8",
       "value": "按二级分类子目录"
     },
@@ -4513,12 +4813,20 @@
       "value": "当前账号已绑定 %d 个通知设备。"
     },
     {
+      "name": "mp_d_1aa1694f",
+      "value": "已授 %d"
+    },
+    {
       "name": "mp_d_1aa64498",
       "value": "已忽略 %d 个不支持的项目。"
     },
     {
       "name": "mp_d_1def36ee",
       "value": "确认重命名 (%d)"
+    },
+    {
+      "name": "mp_d_2a78aaaf",
+      "value": "已绑 %d"
     },
     {
       "name": "mp_d_2c79c8ba",
@@ -4545,6 +4853,14 @@
       "value": "下载管理 (%d)"
     },
     {
+      "name": "mp_d_4f31e75c",
+      "value": "%d 待审批"
+    },
+    {
+      "name": "mp_d_5b04e324",
+      "value": "%d 个已启用"
+    },
+    {
       "name": "mp_d_669f95c4",
       "value": "%s · 共享 (%d)"
     },
@@ -4553,8 +4869,32 @@
       "value": "%d 项内容"
     },
     {
+      "name": "mp_d_6db668e0",
+      "value": "%d 个渠道"
+    },
+    {
+      "name": "mp_d_713bb2e8",
+      "value": "%d 启用"
+    },
+    {
       "name": "mp_d_76097f4e",
       "value": "整理预览（%d 项）"
+    },
+    {
+      "name": "mp_d_77f22305",
+      "value": "● %d 位成员"
+    },
+    {
+      "name": "mp_d_7bb88a17",
+      "value": "%d 组映射"
+    },
+    {
+      "name": "mp_d_7cdf3dbe",
+      "value": "%d 位成员"
+    },
+    {
+      "name": "mp_d_820929d4",
+      "value": "%d 个"
     },
     {
       "name": "mp_d_906f7546",
@@ -4573,6 +4913,10 @@
       "value": "确认删除 %d 项"
     },
     {
+      "name": "mp_d_af82eaf6",
+      "value": "● 已授 %d"
+    },
+    {
       "name": "mp_d_b2354d9c",
       "value": "已选 %d 项"
     },
@@ -4589,12 +4933,20 @@
       "value": "%d 部"
     },
     {
+      "name": "mp_d_ca2bd1f4",
+      "value": "● %d 启用"
+    },
+    {
       "name": "mp_d_d6077599",
       "value": "删除 (%d)"
     },
     {
       "name": "mp_d_d_2de37994",
       "value": "已提交 %d 项，失败 %d 项"
+    },
+    {
+      "name": "mp_d_d_2eb69fde",
+      "value": "已解锁 %d/%d"
     },
     {
       "name": "mp_d_d_3a8d6426",
@@ -4629,6 +4981,10 @@
       "value": "批量手动整理（%d 项）"
     },
     {
+      "name": "mp_d_f22bb5e2",
+      "value": "● %d 待审批"
+    },
+    {
       "name": "mp_d_f7e5946d",
       "value": "整理队列 (%d)"
     },
@@ -4643,6 +4999,10 @@
     {
       "name": "mp_da065648",
       "value": "从头开始"
+    },
+    {
+      "name": "mp_da425555",
+      "value": "请先在系统设置中开启通知权限"
     },
     {
       "name": "mp_db1dab7b",
@@ -4683,6 +5043,10 @@
     {
       "name": "mp_dcce9a14",
       "value": "筛选"
+    },
+    {
+      "name": "mp_dd07e641",
+      "value": "高级设置"
     },
     {
       "name": "mp_dd65cce4",
@@ -4773,8 +5137,16 @@
       "value": "做种时长"
     },
     {
+      "name": "mp_e1a45720",
+      "value": "自动爬虫"
+    },
+    {
       "name": "mp_e1dd68f5",
       "value": "智能识别失败：%s"
+    },
+    {
+      "name": "mp_e1e184e1",
+      "value": "悬浮助手已关闭"
     },
     {
       "name": "mp_e27c25f0",
@@ -4909,6 +5281,10 @@
       "value": "可用"
     },
     {
+      "name": "mp_e921821c",
+      "value": "正在下载更新"
+    },
+    {
       "name": "mp_e923a968",
       "value": "聚合关联第三方弹幕"
     },
@@ -4919,6 +5295,10 @@
     {
       "name": "mp_e9663b94",
       "value": "权限角色"
+    },
+    {
+      "name": "mp_e97e9cef",
+      "value": "丹霞琥珀"
     },
     {
       "name": "mp_e99b48a2",
@@ -4965,6 +5345,10 @@
       "value": "媒体服务器直连优先"
     },
     {
+      "name": "mp_eb562977",
+      "value": "自动内核"
+    },
+    {
       "name": "mp_eb88ff57",
       "value": "已安装"
     },
@@ -4983,6 +5367,10 @@
     {
       "name": "mp_ec86bf74",
       "value": "最新入库"
+    },
+    {
+      "name": "mp_ecc9c7bb",
+      "value": "琥珀暖阳"
     },
     {
       "name": "mp_ecca3929",
@@ -5197,8 +5585,20 @@
       "value": "操作"
     },
     {
+      "name": "mp_f3f7a3e1",
+      "value": "铺满裁剪"
+    },
+    {
       "name": "mp_f40b79d7",
       "value": "站点管理"
+    },
+    {
+      "name": "mp_f4513001",
+      "value": "%s · 已是最新"
+    },
+    {
+      "name": "mp_f4bbd91f",
+      "value": "跟随系统"
     },
     {
       "name": "mp_f4cc5166",
@@ -5213,6 +5613,10 @@
       "value": "确定"
     },
     {
+      "name": "mp_f54e16b8",
+      "value": "自动检查更新"
+    },
+    {
       "name": "mp_f567539b",
       "value": "未知艺人"
     },
@@ -5223,6 +5627,14 @@
     {
       "name": "mp_f60cb7b6",
       "value": "显示密码"
+    },
+    {
+      "name": "mp_f625997d",
+      "value": "待安装 · %s"
+    },
+    {
+      "name": "mp_f65a2f53",
+      "value": "锁屏后台保活"
     },
     {
       "name": "mp_f67c9a79",
@@ -5251,6 +5663,10 @@
     {
       "name": "mp_f7e92045",
       "value": "自动按目录规则匹配"
+    },
+    {
+      "name": "mp_f80b979f",
+      "value": "插件与系统消息自动推送到手机通知栏"
     },
     {
       "name": "mp_f81f24e0",
@@ -5351,6 +5767,10 @@
     {
       "name": "mp_fb1c7dc7",
       "value": "主导航"
+    },
+    {
+      "name": "mp_fb725db7",
+      "value": "有可用更新"
     },
     {
       "name": "mp_fb970295",
@@ -5565,6 +5985,14 @@
       "value": "每行填写一个 HTTP、HTTPS 或 UDP 地址"
     },
     {
+      "name": "mp_http_socks5_ab95243c",
+      "value": "HTTP / SOCKS5 代理地址"
+    },
+    {
+      "name": "mp_http_socks5_bb46e20f",
+      "value": "请输入有效的 HTTP 或 SOCKS5 主机及端口，不含账号、密码、路径或参数"
+    },
+    {
       "name": "mp_https_20eb3ae5",
       "value": "允许自签名 HTTPS 证书"
     },
@@ -5677,6 +6105,10 @@
       "value": "找不到蓝光正片片段 %s.m2ts"
     },
     {
+      "name": "mp_material_you_002d93fa",
+      "value": "Material You 壁纸取色"
+    },
+    {
       "name": "mp_media3_f7911ba3",
       "value": "Media3 原生"
     },
@@ -5717,6 +6149,10 @@
       "value": "打开 MoviePilot"
     },
     {
+      "name": "mp_moviepilot_4a1fd765",
+      "value": "选择或连接其他 MoviePilot 实例"
+    },
+    {
       "name": "mp_moviepilot_4d98d7a3",
       "value": "正在打开 MoviePilot"
     },
@@ -5733,6 +6169,10 @@
       "value": "暂时无法打开 MoviePilot"
     },
     {
+      "name": "mp_moviepilot_6b736b19",
+      "value": "MoviePilot 实例配置"
+    },
+    {
       "name": "mp_moviepilot_87d8dff1",
       "value": "请更新 MoviePilot 并刷新小组件"
     },
@@ -5743,6 +6183,10 @@
     {
       "name": "mp_moviepilot_9a152648",
       "value": "当前存储或后端版本暂不支持在线流式播放，请升级 MoviePilot 后端或检查存储配置"
+    },
+    {
+      "name": "mp_moviepilot_9a6d09e0",
+      "value": "切换 MoviePilot 服务实例"
     },
     {
       "name": "mp_moviepilot_a0cfe3e6",
@@ -5783,6 +6227,10 @@
     {
       "name": "mp_moviepilot_f5a7ce49",
       "value": "长按主屏幕空白处，选择“编辑”→“添加小组件”，搜索 MoviePilot。锁屏可在自定中添加；向右滑到今天视图，也可添加。编辑小组件可选择服务和内容。"
+    },
+    {
+      "name": "mp_mp_559ec70d",
+      "value": "MP 系统通知"
     },
     {
       "name": "mp_mpv_0f7c51b4",
@@ -5849,6 +6297,10 @@
       "value": "请填写 NAS 地址（内网 IP 或设备名）"
     },
     {
+      "name": "mp_oled_b5cccaba",
+      "value": "OLED 纯黑"
+    },
+    {
       "name": "mp_part1_07da17d8",
       "value": "如 part1（可选）"
     },
@@ -5907,6 +6359,10 @@
     {
       "name": "mp_recording_82623f93",
       "value": "单曲 (recording)"
+    },
+    {
+      "name": "mp_rss_280d8d17",
+      "value": "RSS 刷新"
     },
     {
       "name": "mp_safari_app_24c9c662",
@@ -6021,12 +6477,24 @@
       "value": "发现新版 v%s"
     },
     {
+      "name": "mp_v_8bf03728",
+      "value": "当前已是最新版本（v%s）"
+    },
+    {
       "name": "mp_vlckit_42693cc8",
       "value": "VLCKit 兼容"
     },
     {
       "name": "mp_vlckit_b044dd97",
       "value": "兼容内核（VLCKit）"
+    },
+    {
+      "name": "mp_vpn_6a653a1a",
+      "value": "跟随系统网络 / VPN"
+    },
+    {
+      "name": "mp_vpn_apk_moviepilot_http__b46af414",
+      "value": "留空使用系统网络、代理或 VPN。自定义代理只用于版本检查、校验清单及 APK 下载，不改变 MoviePilot 服务器连接。支持 http://主机:端口 或 socks5://主机:端口（暂不支持账号密码），127.0.0.1 指本机，保存后下次请求生效。"
     },
     {
       "name": "mp_vue_2b8527e0",
@@ -6139,6 +6607,10 @@
     {
       "name": "mp_widget_moviepilot_c6f24b55",
       "value": "MoviePilot 插件"
+    },
+    {
+      "name": "mp_workmanager_c578a828",
+      "value": "退后台后不再常驻通知，消息同步由 WorkManager 低频兜底"
     },
     {
       "name": "mp_z_a_8c610007",

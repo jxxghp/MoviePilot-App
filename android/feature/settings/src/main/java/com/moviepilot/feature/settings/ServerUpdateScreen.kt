@@ -185,19 +185,20 @@ internal fun resolveServerUpdatePlan(
 internal fun formatServerUpdateEntrySummary(
     status: SystemUpdateStatusDto,
     resourceSearchEnabled: Boolean,
+    text: (String) -> String = { it },
 ): String {
     val plan = resolveServerUpdatePlan(status, resourceSearchEnabled)
     val ver = formatServerVersionLabel(plan.currentVersion)
     return when (plan.state) {
-        "available" -> "$ver · 有可用更新"
-        "downloading" -> "正在下载更新 ${plan.progress}%"
+        "available" -> "$ver · ${text("有可用更新")}"
+        "downloading" -> "${text("正在下载更新")} ${plan.progress}%"
         "ready" -> {
             val target = plan.targetVersion?.takeIf { it.isNotBlank() }
-            if (target != null) "待安装 · ${formatServerVersionLabel(target)}" else "更新包已就绪 · 待安装"
+            if (target != null) "${text("待安装")} · ${formatServerVersionLabel(target)}" else text("更新包已就绪 · 待安装")
         }
-        "installing" -> "正在安装更新…"
-        "failed" -> "更新失败 · 点击查看"
-        else -> "$ver · 已是最新"
+        "installing" -> text("正在安装更新…")
+        "failed" -> text("更新失败 · 点击查看")
+        else -> "$ver · ${text("已是最新")}"
     }
 }
 
