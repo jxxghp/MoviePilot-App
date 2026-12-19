@@ -143,47 +143,98 @@ struct NativeDeviceSmbPage: View {
         CinematicBackground()
         List {
           if let error {
-            Section {
-              Text(error).font(.footnote).foregroundStyle(NativeTheme.warning)
-              Button(L10n.text("重试")) { retry() }
+            CinematicPanel(padding: 14, style: .subtle, showsShadow: false) {
+              VStack(alignment: .leading, spacing: 10) {
+                Text(error).font(.footnote).foregroundStyle(NativeTheme.warning)
+                Button(L10n.text("重试")) { retry() }
+                  .buttonStyle(.bordered)
+                  .tint(NativeTheme.brand)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
           }
-          if busy { ProgressView() }
+          if busy {
+            CinematicPanel(padding: 14, style: .subtle, showsShadow: false) {
+              ProgressView()
+                .frame(maxWidth: .infinity, alignment: .center)
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+          }
           if let current {
             if !path.isEmpty {
-              Button {
-                browse(
-                  current,
-                  relativePath: path.split(separator: "/").dropLast().joined(separator: "/"))
-              } label: {
-                Label(L10n.text("返回上级目录"), systemImage: "arrow.turn.up.left")
+              CinematicPanel(padding: 0, showsShadow: false) {
+                Button {
+                  browse(
+                    current,
+                    relativePath: path.split(separator: "/").dropLast().joined(separator: "/"))
+                } label: {
+                  Label(L10n.text("返回上级目录"), systemImage: "arrow.turn.up.left")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .padding(14)
               }
+              .listRowBackground(Color.clear)
+              .listRowSeparator(.hidden)
+              .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
             }
             if entries.isEmpty, !busy, error == nil {
-              Text(L10n.text("目录为空")).foregroundStyle(.secondary)
+              CinematicPanel(padding: 14, style: .subtle, showsShadow: false) {
+                Text(L10n.text("目录为空"))
+                  .foregroundStyle(.secondary)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .listRowBackground(Color.clear)
+              .listRowSeparator(.hidden)
+              .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
             ForEach(entries) { entry in
-              Button {
-                if entry.isDirectory {
-                  browse(current, relativePath: entry.path)
-                } else {
-                  play(entry, from: current)
+              CinematicPanel(padding: 0, showsShadow: false) {
+                Button {
+                  if entry.isDirectory {
+                    browse(current, relativePath: entry.path)
+                  } else {
+                    play(entry, from: current)
+                  }
+                } label: {
+                  Label(entry.name, systemImage: entry.isDirectory ? "folder" : "play.circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-              } label: {
-                Label(entry.name, systemImage: entry.isDirectory ? "folder" : "play.circle")
+                .buttonStyle(.plain)
+                .padding(14)
               }
               .accessibilityIdentifier("device-smb-entry-\(entry.name)")
               .disabled(busy || (!entry.isDirectory && !canPlay(entry.name)))
+              .listRowBackground(Color.clear)
+              .listRowSeparator(.hidden)
+              .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
           } else {
             if sources.isEmpty, loaded {
-              Text(L10n.text("尚未添加设备 SMB")).foregroundStyle(.secondary)
+              CinematicPanel(padding: 14, style: .subtle, showsShadow: false) {
+                Text(L10n.text("尚未添加设备 SMB"))
+                  .foregroundStyle(.secondary)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .listRowBackground(Color.clear)
+              .listRowSeparator(.hidden)
+              .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
             }
             ForEach(sources) { source in
-              Button {
-                browse(source, relativePath: "")
-              } label: {
-                Label(source.source.name, systemImage: "externaldrive.connected.to.line.below")
+              CinematicPanel(padding: 0, showsShadow: false) {
+                Button {
+                  browse(source, relativePath: "")
+                } label: {
+                  Label(source.source.name, systemImage: "externaldrive.connected.to.line.below")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .padding(14)
               }
               .swipeActions {
                 Button(L10n.text("删除"), role: .destructive) { removal = source }
@@ -193,10 +244,15 @@ struct NativeDeviceSmbPage: View {
                 Button(L10n.text("编辑")) { editor = source }
                 Button(L10n.text("删除"), role: .destructive) { removal = source }
               }
+              .listRowBackground(Color.clear)
+              .listRowSeparator(.hidden)
+              .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
             }
           }
         }
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .background(Color.clear)
       }
       .navigationTitle(current?.source.name ?? L10n.text("设备 SMB"))
       .navigationBarTitleDisplayMode(.inline)
