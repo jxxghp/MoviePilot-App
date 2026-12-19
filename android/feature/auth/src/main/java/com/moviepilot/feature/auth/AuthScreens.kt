@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -34,17 +37,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,11 +77,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -435,9 +443,10 @@ fun ServerConnectionScreen(
 }
 
 /**
- * 登录页面（1:1 对标 iOS 黄金截图 `native-v2-02-login.jpg`，短宽横屏自动切换左品牌右表单双栏）：
- * 支持账号密码、OTP 二次验证、保持登录、记住账号密码（Android Keystore）与 Passkey 入口。
+ * 登录页面（单屏紧凑布局，短宽横屏自动切换左品牌右表单双栏）：
+ * 支持账号密码、OTP 二次验证、保持登录、记住账号密码（Android Keystore）、Passkey 与 Cloudflare Access 入口。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LoginScreen(
     serverUrl: String,
@@ -518,81 +527,129 @@ fun LoginScreen(
                 .border(0.7.dp, colors.chipBorder, CircleShape)
                 .remoteFocusHighlight(CircleShape)
                 .clickable(onClick = switchServer)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(colors.success))
-            Text(serverUrl, color = colors.textSecondary, fontSize = 13.sp, maxLines = 1)
-            Icon(Icons.Outlined.Refresh, contentDescription = moviePilotText("切换实例"), tint = colors.textMuted, modifier = Modifier.size(14.dp))
+            Box(Modifier.size(7.dp).clip(CircleShape).background(colors.success))
+            Text(
+                text = serverUrl,
+                color = colors.textSecondary,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Icon(
+                Icons.Outlined.Refresh,
+                contentDescription = moviePilotText("切换实例"),
+                tint = colors.textMuted,
+                modifier = Modifier.size(13.dp),
+            )
         }
     }
 
-    /** 密码与二次验证码共享提交入口；提示用户使用当前有效口令。 */
+    /** 密码与二次验证码共享提交入口；单屏收紧头部与选项层级，确保常见竖屏无需滚动即可完成认证。 */
     @Composable
     fun LoginFormColumn() {
+        val statusMessage = notice ?: if (showOtpField) {
+            moviePilotText("请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。")
+        } else {
+            null
+        }
         Column(
-            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth().remoteInitialFocus(serverUrl),
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().remoteInitialFocus(serverUrl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            CinematicPanel(padding = 16.dp) {
+            if (statusMessage != null) {
+                val isAlert = notice != null
+                val statusTint = if (isAlert) colors.warning else colors.accent
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(statusTint.copy(alpha = if (colors.isDark) 0.14f else 0.10f))
+                        .border(0.7.dp, statusTint.copy(alpha = if (colors.isDark) 0.34f else 0.26f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = statusTint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = statusMessage,
+                        color = colors.textPrimary,
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            CinematicPanel(padding = 14.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(vertical = 2.dp),
                     ) {
-                        Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(19.dp))
                         val usernameFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
-                            if (username.isEmpty()) Text(moviePilotText("用户名"), color = colors.textMuted, fontSize = 16.sp)
+                            if (username.isEmpty()) Text(moviePilotText("用户名"), color = colors.textMuted, fontSize = 15.5.sp)
                             BasicTextField(
                                 value = username,
                                 onValueChange = { cancelAuthentication(); username = it; notice = null },
                                 singleLine = true,
-                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.5.sp),
                                 cursorBrush = SolidColor(colors.accent),
                                 modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(usernameFocused).remoteInputFocusHighlight(usernameFocused),
                             )
                         }
                     }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 10.dp))
+                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 6.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
                     ) {
-                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(19.dp))
                         val passwordFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
-                            if (password.isEmpty()) Text(moviePilotText("密码"), color = colors.textMuted, fontSize = 16.sp)
+                            if (password.isEmpty()) Text(moviePilotText("密码"), color = colors.textMuted, fontSize = 15.5.sp)
                             BasicTextField(
                                 value = password,
                                 onValueChange = { cancelAuthentication(); password = it; notice = null },
                                 singleLine = true,
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.5.sp),
                                 cursorBrush = SolidColor(colors.accent),
                                 modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(passwordFocused).remoteInputFocusHighlight(passwordFocused),
                             )
                         }
-                        IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape)) {
+                        IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(36.dp).remoteFocusHighlight(CircleShape)) {
                             Icon(
                                 if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = moviePilotText(if (showPassword) "隐藏密码" else "显示密码"),
                                 tint = colors.textSecondary,
+                                modifier = Modifier.size(19.dp),
                             )
                         }
                     }
 
                     if (showOtpField) {
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 10.dp))
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 6.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(vertical = 2.dp),
                         ) {
-                            Icon(Icons.Outlined.Key, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.accent, modifier = Modifier.size(19.dp))
                             val otpFocused = rememberRemoteInputFocusState()
                             Box(modifier = Modifier.weight(1f)) {
                                 if (otpCode.isEmpty()) Text(moviePilotText("6 位动态验证码 (OTP)"), color = colors.textMuted, fontSize = 15.sp)
@@ -601,7 +658,7 @@ fun LoginScreen(
                                     onValueChange = { cancelAuthentication(); otpCode = it },
                                     singleLine = true,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
+                                    textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.5.sp),
                                     cursorBrush = SolidColor(colors.accent),
                                     modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(otpFocused).remoteInputFocusHighlight(otpFocused),
                                 )
@@ -611,60 +668,37 @@ fun LoginScreen(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(6.dp))
 
-            CinematicPanel(padding = 14.dp) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(moviePilotText("保持登录"), color = colors.textPrimary, fontSize = 15.sp)
-                        Switch(
-                            checked = keepLogin,
-                            onCheckedChange = { cancelAuthentication(); keepLogin = it; repository.secretStore.keepLogin = it },
-                            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
-                            modifier = Modifier.remoteFocusHighlight(CircleShape),
-                        )
-                    }
-                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(vertical = 6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(moviePilotText("记住账号密码"), color = colors.textPrimary, fontSize = 15.sp)
-                        Switch(
-                            checked = rememberCreds,
-                            onCheckedChange = { enabled ->
-                                cancelAuthentication()
-                                if (repository.secretStore.setRememberCredentials(serverUrl, enabled)) {
-                                    rememberCreds = enabled
-                                } else {
-                                    notice = "保存密码记忆选项失败，请重试"
-                                }
-                            },
-                            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
-                            modifier = Modifier.remoteFocusHighlight(CircleShape),
-                        )
-                    }
-                }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                CompactLoginCheckItem(
+                    label = moviePilotText("保持登录"),
+                    checked = keepLogin,
+                    onCheckedChange = { enabled ->
+                        cancelAuthentication()
+                        keepLogin = enabled
+                        repository.secretStore.keepLogin = enabled
+                    },
+                )
+                CompactLoginCheckItem(
+                    label = moviePilotText("记住账号密码"),
+                    checked = rememberCreds,
+                    onCheckedChange = { enabled ->
+                        cancelAuthentication()
+                        if (repository.secretStore.setRememberCredentials(serverUrl, enabled)) {
+                            rememberCreds = enabled
+                        } else {
+                            notice = "保存密码记忆选项失败，请重试"
+                        }
+                    },
+                )
             }
 
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = notice ?: if (showOtpField) {
-                    moviePilotText("请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。")
-                } else {
-                    moviePilotText("密码仅在本机安全保存，验证码不会保存。")
-                },
-                color = if (notice != null) colors.warning else colors.textMuted,
-                fontSize = 12.sp,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
-            )
-
-            Spacer(Modifier.height(if (isShortWideLandscape) 14.dp else 18.dp))
+            Spacer(Modifier.height(if (isShortWideLandscape) 10.dp else 14.dp))
 
             /** 表单与实例先复制到单次提交，页面更新后不得重读可变输入关联结果。 */
             fun submitAuthentication(nativePasskey: Boolean) {
@@ -747,6 +781,7 @@ fun LoginScreen(
                 title = if (loading) moviePilotText("正在登录...") else moviePilotText("登录"),
                 enabled = !anyBusy && username.isNotBlank() && password.isNotBlank(),
                 loading = loading,
+                height = if (isShortWideLandscape) 46.dp else 50.dp,
                 onClick = submitPasswordLogin,
             )
 
@@ -761,6 +796,7 @@ fun LoginScreen(
                         SecondaryAuthPillButton(
                             title = moviePilotText("通行密钥"),
                             icon = Icons.Outlined.Key,
+                            tint = colors.accent,
                             enabled = !anyBusy,
                             loading = passkeyLoading,
                             modifier = Modifier.weight(1f),
@@ -771,6 +807,7 @@ fun LoginScreen(
                         SecondaryAuthPillButton(
                             title = "Cloudflare",
                             icon = Icons.Outlined.Cloud,
+                            tint = colors.warning,
                             enabled = !anyBusy,
                             loading = cfAuthBusy,
                             modifier = Modifier.weight(1f),
@@ -781,13 +818,11 @@ fun LoginScreen(
             }
 
             if (hasCf || cfChallengeDetected || cfAuthBusy) {
-                Spacer(Modifier.height(8.dp))
-                CloudflareAccessCard(
+                Spacer(Modifier.height(10.dp))
+                CompactCloudflareStatusStrip(
                     hasSession = hasCf,
                     busy = cfAuthBusy,
-                    notice = if (cfChallengeDetected) "当前服务要求 Cloudflare Access 授权" else null,
-                    onAuthenticate = startCfAuth,
-                    showAuthenticate = false,
+                    challengeDetected = cfChallengeDetected,
                     onClear = {
                         cancelAuthentication()
                         repository.cloudflareOAuth.clearSession(serverUrl)
@@ -796,7 +831,16 @@ fun LoginScreen(
                     },
                 )
             }
-            Spacer(Modifier.height(if (isShortWideLandscape) 20.dp else 36.dp))
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = moviePilotText("密码仅在本机安全保存，验证码不会保存。"),
+                color = colors.textMuted,
+                fontSize = 11.5.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            )
+            Spacer(Modifier.height(if (isShortWideLandscape) 16.dp else 20.dp))
         }
     }
 
@@ -861,8 +905,9 @@ fun LoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 CinematicCircleButton(
                     icon = Icons.Outlined.Dns,
@@ -870,18 +915,152 @@ fun LoginScreen(
                     onClick = switchServer,
                     modifier = Modifier.remoteFocusHighlight(CircleShape),
                 )
-                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    Text(moviePilotText("登录"), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                }
                 AuthLanguageButton()
             }
 
-            Spacer(Modifier.height(18.dp))
-            BrandHeaderBlock(compact = false)
-            Spacer(Modifier.height(12.dp))
-            ServerStatusChip()
-            Spacer(Modifier.height(22.dp))
+            Column(
+                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(top = 6.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    NativeBrandDrawable(drawableName = "brandmark", size = 38.dp, cornerRadius = 10.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = moviePilotText("登录"),
+                            color = colors.textPrimary,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "MoviePilot",
+                            color = colors.textMuted,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                ServerStatusChip()
+            }
+
             LoginFormColumn()
+        }
+    }
+}
+
+/** 登录页行内紧凑复选框，替代占用整张卡片的两行独立开关，并保留 44dp 触控高度与遥控器焦点反馈。 */
+@Composable
+private fun CompactLoginCheckItem(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    Row(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .remoteFocusHighlight(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Checkbox, onClick = { onCheckedChange(!checked) })
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (checked) colors.accent else Color.Transparent)
+                .border(
+                    width = if (checked) 0.dp else 1.4.dp,
+                    color = if (checked) colors.accent else colors.textMuted.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(6.dp),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        Text(
+            text = label,
+            color = colors.textPrimary.copy(alpha = 0.88f),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 登录页单行 Cloudflare Access 状态条，仅在已授权、认证中或收到网关质询时展示。 */
+@Composable
+private fun CompactCloudflareStatusStrip(
+    hasSession: Boolean,
+    busy: Boolean,
+    challengeDetected: Boolean,
+    onClear: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val iconTint = if (hasSession) colors.success else colors.warning
+    val statusText = when {
+        busy -> moviePilotText("正在进行 Cloudflare Access 认证…")
+        hasSession -> moviePilotText("Cloudflare Access 已授权")
+        challengeDetected -> moviePilotText("当前服务要求 Cloudflare Access 授权")
+        else -> moviePilotText("检测到 Cloudflare Access 验证要求")
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.chipFill)
+            .border(0.7.dp, colors.chipBorder, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(
+                color = colors.warning,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(15.dp),
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.Shield,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = statusText,
+            color = if (hasSession) colors.success else colors.textSecondary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (hasSession && !busy) {
+            Text(
+                text = moviePilotText("清除"),
+                color = colors.danger,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .remoteFocusHighlight(CircleShape)
+                    .clickable(onClick = onClear)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
         }
     }
 }
@@ -1011,6 +1190,7 @@ private fun GlassPrimaryPillButton(
     title: String,
     enabled: Boolean,
     loading: Boolean = false,
+    height: Dp = 54.dp,
     modifier: Modifier = Modifier.fillMaxWidth(),
     onClick: () -> Unit,
 ) {
@@ -1032,7 +1212,7 @@ private fun GlassPrimaryPillButton(
     }
     Box(
         modifier = modifier
-            .height(54.dp)
+            .height(height)
             .clip(CircleShape)
             .background(bgBrush)
             .border(0.8.dp, Color.White.copy(alpha = if (enabled) 0.35f else 0.16f), CircleShape)
@@ -1071,11 +1251,12 @@ private fun GlassPrimaryPillButton(
     }
 }
 
-/** 登录页次级认证按钮；在同一行中等宽排列，以 44dp 视觉高度和 48dp 触控区弱化层级。 */
+/** 登录页次级认证按钮；在同一行中等宽排列，支持独立语义色着色并保持 48dp 触控区。 */
 @Composable
 private fun SecondaryAuthPillButton(
     title: String,
     icon: ImageVector,
+    tint: Color = LocalMoviePilotColors.current.accent,
     enabled: Boolean,
     loading: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
@@ -1083,12 +1264,12 @@ private fun SecondaryAuthPillButton(
 ) {
     val colors = LocalMoviePilotColors.current
     val fillAlpha = if (enabled) {
-        if (colors.isDark) 0.15f else 0.10f
+        if (colors.isDark) 0.18f else 0.13f
     } else {
         if (colors.isDark) 0.07f else 0.05f
     }
     val borderAlpha = if (enabled) {
-        if (colors.isDark) 0.42f else 0.34f
+        if (colors.isDark) 0.46f else 0.36f
     } else {
         if (colors.isDark) 0.20f else 0.16f
     }
@@ -1099,8 +1280,8 @@ private fun SecondaryAuthPillButton(
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 2.dp)
             .clip(CircleShape)
-            .background(colors.accent.copy(alpha = fillAlpha))
-            .border(0.85.dp, colors.accent.copy(alpha = borderAlpha), CircleShape),
+            .background(tint.copy(alpha = fillAlpha))
+            .border(0.85.dp, tint.copy(alpha = borderAlpha), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Row(
@@ -1110,7 +1291,7 @@ private fun SecondaryAuthPillButton(
         ) {
             if (loading) {
                 CircularProgressIndicator(
-                    color = colors.accent,
+                    color = tint,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(16.dp),
                 )
@@ -1118,14 +1299,14 @@ private fun SecondaryAuthPillButton(
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = if (enabled) colors.accent else colors.textMuted,
+                    tint = if (enabled) tint else colors.textMuted,
                     modifier = Modifier.size(16.dp),
                 )
             }
             Text(
                 text = title,
                 color = if (enabled) colors.textPrimary else colors.textMuted,
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

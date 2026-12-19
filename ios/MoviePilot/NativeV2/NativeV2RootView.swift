@@ -75,76 +75,86 @@ struct NativeV2RootView: View {
           NavigationStack {
             ZStack {
               CinematicBackground()
-              ScrollViewReader { scroll in
+              if !model.isSwitchingServer, case .authenticated = manager.state {
                 Form {
                   brand.id("native-v2-top")
-                  if let message = model.messageKey {
-                    CinematicFormSection {
-                      CinematicFormRow(symbol: "info.circle") {
-                        Text(L10n.text(message)).font(.callout)
-                          .accessibilityIdentifier("native-v2-message")
-                          .accessibilityAddTraits(.updatesFrequently)
-                      }
-                      if case .failed(_, .api) = manager.state, let selected = model.selected {
-                        CinematicFormDivider()
-                        CinematicFormRow {
-                          rowAction("重试连接", id: "native-v2-retry") { model.connect(selected) }
-                        }
-                      }
-                    }
-                  }
-                  if model.busy {
-                    CinematicFormSection {
-                      CinematicFormRow {
-                        HStack(spacing: 12) {
-                          ProgressView()
-                          Text(L10n.text("正在连接…"))
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("native-v2-progress")
-                      }
-                    }
-                  }
-                  if !model.isSwitchingServer, case .authenticated = manager.state {
-                    CinematicFormSection {
-                      CinematicFormRow {
-                        HStack(spacing: 12) {
-                          ProgressView()
-                          Text("正在准备 MoviePilot…")
-                        }
-                        .accessibilityElement(children: .combine)
-                      }
-                    }
-                  } else if model.form == .connection {
-                    connection
-                  } else {
-                    authentication
-                  }
                   CinematicFormSection {
-                    Button {
-                      showsDeviceSmb = true
-                    } label: {
-                      CinematicFormRow(symbol: "externaldrive.connected.to.line.below") {
-                        Text(L10n.text("设备 SMB"))
-                        Spacer(minLength: 6)
-                        Image(systemName: "chevron.right")
-                          .font(.caption.weight(.semibold))
-                          .foregroundStyle(.secondary)
+                    CinematicFormRow {
+                      HStack(spacing: 12) {
+                        ProgressView()
+                        Text("正在准备 MoviePilot…")
                       }
-                      .contentShape(Rectangle())
+                      .accessibilityElement(children: .combine)
                     }
-                    .tint(.primary)
-                    .accessibilityIdentifier("native-v2-device-smb")
                   }
                 }
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
                 .frame(maxWidth: 680)
-                .onChange(of: authenticated) { _ in
-                  if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
-                }
-                .onChange(of: model.form) { _ in
-                  if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
+              } else if model.form == .login {
+                loginScreen
+              } else {
+                ScrollViewReader { scroll in
+                  Form {
+                    brand.id("native-v2-top")
+                    if let message = model.messageKey {
+                      CinematicFormSection {
+                        CinematicFormRow(symbol: "info.circle") {
+                          Text(L10n.text(message)).font(.callout)
+                            .accessibilityIdentifier("native-v2-message")
+                            .accessibilityAddTraits(.updatesFrequently)
+                        }
+                        if case .failed(_, .api) = manager.state, let selected = model.selected {
+                          CinematicFormDivider()
+                          CinematicFormRow {
+                            rowAction("重试连接", id: "native-v2-retry") { model.connect(selected) }
+                          }
+                        }
+                      }
+                    }
+                    if model.busy {
+                      CinematicFormSection {
+                        CinematicFormRow {
+                          HStack(spacing: 12) {
+                            ProgressView()
+                            Text(L10n.text("正在连接…"))
+                          }
+                          .accessibilityElement(children: .combine)
+                          .accessibilityIdentifier("native-v2-progress")
+                        }
+                      }
+                    }
+                    if model.form == .connection {
+                      connection
+                    } else {
+                      authentication
+                    }
+                    CinematicFormSection {
+                      Button {
+                        showsDeviceSmb = true
+                      } label: {
+                        CinematicFormRow(symbol: "externaldrive.connected.to.line.below") {
+                          Text(L10n.text("设备 SMB"))
+                          Spacer(minLength: 6)
+                          Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                      }
+                      .tint(.primary)
+                      .accessibilityIdentifier("native-v2-device-smb")
+                    }
+                  }
+                  .scrollContentBackground(.hidden)
+                  .scrollDismissesKeyboard(.interactively)
+                  .frame(maxWidth: 680)
+                  .onChange(of: authenticated) { _ in
+                    if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
+                  }
+                  .onChange(of: model.form) { _ in
+                    if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
+                  }
                 }
               }
             }
@@ -479,6 +489,423 @@ struct NativeV2RootView: View {
     }
   }
 
+  /// 一屏紧凑登录页：压缩头部与开关占用，收拢为单张凭据卡、行内偏好与清晰主次操作，并在键盘弹出或大字号下平滑滚动。
+  private var loginScreen: some View {
+    GeometryReader { proxy in
+      ScrollViewReader { scroll in
+        ScrollView(.vertical, showsIndicators: false) {
+          VStack(alignment: .leading, spacing: 0) {
+            loginHeader
+              .id("native-v2-top")
+
+            if model.messageKey != nil || model.busy {
+              loginStatusArea
+                .padding(.top, 14)
+            }
+
+            loginCredentialCard
+              .padding(.top, 16)
+
+            loginPreferenceStrip
+              .padding(.top, 4)
+
+            loginActionsArea
+              .padding(.top, 10)
+
+            if model.hasActiveCloudflareSession || model.cloudflareChallengeDetected
+              || model.cloudflareAuthenticating
+            {
+              loginCloudflareStrip
+                .padding(.top, 10)
+            }
+
+            Text(L10n.text("密码仅在本机安全保存，验证码不会保存。"))
+              .font(.caption2)
+              .foregroundStyle(.secondary.opacity(0.85))
+              .padding(.top, 12)
+              .padding(.horizontal, 4)
+
+            Spacer(minLength: 20)
+
+            HStack {
+              Spacer(minLength: 0)
+              loginDeviceSmbPill
+              Spacer(minLength: 0)
+            }
+            .padding(.bottom, 8)
+          }
+          .frame(maxWidth: 440, alignment: .leading)
+          .frame(minHeight: max(proxy.size.height - 24, 0), alignment: .top)
+          .padding(.horizontal, 20)
+          .padding(.top, 10)
+          .padding(.bottom, 14)
+          .frame(maxWidth: .infinity)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: authenticated) { _ in
+          if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
+        }
+        .onChange(of: model.form) { _ in
+          if showingEntryForm { scroll.scrollTo("native-v2-top", anchor: .top) }
+        }
+      }
+    }
+  }
+
+  /// 紧凑登录页眉：徽标、标题与当前实例地址胶囊合并在同一视区顶部，避免过度纵向留白。
+  private var loginHeader: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack(spacing: 12) {
+        Image("LaunchMark")
+          .resizable()
+          .scaledToFit()
+          .frame(width: 38, height: 38)
+          .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: 1) {
+          Text(L10n.text("登录"))
+            .font(.title2.weight(.bold))
+            .tracking(-0.3)
+            .foregroundStyle(.primary)
+            .accessibilityAddTraits(.isHeader)
+
+          Text("MoviePilot")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+        }
+      }
+
+      if let addressText = model.selected?.address.url.absoluteString {
+        Button {
+          model.changeServer()
+        } label: {
+          HStack(spacing: 7) {
+            Circle()
+              .fill(NativeTheme.success)
+              .frame(width: 7, height: 7)
+            Text(addressText)
+              .font(.caption.monospaced().weight(.medium))
+              .foregroundStyle(.primary.opacity(0.88))
+              .lineLimit(1)
+              .truncationMode(.middle)
+              .accessibilityIdentifier("native-v2-server")
+            Image(systemName: "arrow.triangle.2.circlepath")
+              .font(.caption2.weight(.semibold))
+              .foregroundStyle(.secondary)
+          }
+          .padding(.horizontal, 11)
+          .padding(.vertical, 6)
+          .background {
+            Capsule()
+              .fill(NativeTheme.chipFill)
+              .overlay {
+                Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+              }
+          }
+          .padding(.vertical, 4)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// 紧凑内联提示与连接进度条，仅在有反馈或请求进行时出现。
+  private var loginStatusArea: some View {
+    VStack(spacing: 8) {
+      if let message = model.messageKey {
+        HStack(spacing: 10) {
+          Image(systemName: "info.circle.fill")
+            .font(.subheadline)
+            .foregroundStyle(appearance.accentColor)
+            .accessibilityHidden(true)
+          Text(L10n.text(message))
+            .font(.footnote)
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.leading)
+            .accessibilityIdentifier("native-v2-message")
+            .accessibilityAddTraits(.updatesFrequently)
+          Spacer(minLength: 4)
+          if case .failed(_, .api) = manager.state, let selected = model.selected {
+            Button(L10n.text("重试连接")) {
+              model.connect(selected)
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(appearance.accentColor)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-v2-retry")
+          }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background {
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(NativeTheme.chipFill)
+            .overlay {
+              RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+            }
+        }
+      }
+
+      if model.busy {
+        HStack(spacing: 10) {
+          ProgressView()
+            .controlSize(.small)
+          Text(L10n.text("正在连接…"))
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background {
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(NativeTheme.chipFill)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("native-v2-progress")
+      }
+    }
+  }
+
+  /// 登录页单张凭据卡片：用户名、密码与按需出现的二次验证码。
+  private var loginCredentialCard: some View {
+    CinematicPanel(padding: 0, cornerRadius: 20, showsShadow: false) {
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 12) {
+          Image(systemName: "person")
+            .font(.body.weight(.medium))
+            .foregroundStyle(focused == .username ? appearance.accentColor : .secondary)
+            .frame(width: 22)
+            .accessibilityHidden(true)
+          TextField(L10n.text("用户名"), text: $model.username, prompt: fieldPrompt("用户名"))
+            .textContentType(.username).textInputAutocapitalization(.never)
+            .autocorrectionDisabled().disabled(model.fixedUsername)
+            .focused($focused, equals: .username).submitLabel(.next)
+            .onSubmit { focused = .password }
+            .accessibilityIdentifier("native-v2-username")
+        }
+        .frame(minHeight: 48)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 3)
+
+        CinematicFormDivider()
+
+        compactPasswordField(
+          "密码", text: $model.password, field: .password, id: "native-v2-password")
+
+        if model.needsOTP {
+          CinematicFormDivider()
+          HStack(spacing: 12) {
+            Image(systemName: "lock.shield")
+              .font(.body.weight(.medium))
+              .foregroundStyle(focused == .otp ? appearance.accentColor : .secondary)
+              .frame(width: 22)
+              .accessibilityHidden(true)
+            TextField(
+              L10n.text("身份验证器验证码"), text: $model.otp, prompt: fieldPrompt("身份验证器验证码")
+            )
+            .textContentType(.oneTimeCode).keyboardType(.numberPad)
+            .focused($focused, equals: .otp)
+            .accessibilityIdentifier("native-v2-otp")
+          }
+          .frame(minHeight: 48)
+          .padding(.horizontal, 16)
+          .padding(.vertical, 3)
+        }
+      }
+    }
+    .disabled(model.busy)
+  }
+
+  /// 紧凑偏好行：默认单行并排，超大字号或宽文案自动折行为双行以避免截断。
+  private var loginPreferenceStrip: some View {
+    let sessionToggle = Toggle(
+      L10n.text("保持登录"),
+      isOn: Binding(get: { model.rememberSession }, set: { model.setRememberSession($0) })
+    )
+    .toggleStyle(CompactLoginCheckToggleStyle(accent: appearance.accentColor))
+    .accessibilityIdentifier("native-v2-remember-session")
+
+    let passwordToggle = Toggle(
+      L10n.text("记住账号密码"),
+      isOn: Binding(get: { model.rememberCredentials }, set: { model.setRememberCredentials($0) })
+    )
+    .toggleStyle(CompactLoginCheckToggleStyle(accent: appearance.accentColor))
+    .accessibilityIdentifier("native-v2-remember-password")
+
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 18) {
+        sessionToggle
+        passwordToggle
+        Spacer(minLength: 0)
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        sessionToggle
+        passwordToggle
+      }
+    }
+    .padding(.horizontal, 4)
+    .disabled(model.busy)
+  }
+
+  /// 主登录操作与并排次级认证入口（通行密钥 / Cloudflare）。
+  private var loginActionsArea: some View {
+    VStack(spacing: 10) {
+      CinematicGlassGroup {
+        let isDisabled = model.username.isEmpty || model.password.isEmpty || model.busy
+        primary(
+          "登录",
+          id: "native-v2-login",
+          disabled: isDisabled,
+          loading: model.busy && !model.passkeyAuthenticating,
+          height: 50
+        ) {
+          model.login()
+        }
+      }
+
+      if model.passkeySupported || model.resolvedCloudflareTargetAddress != nil {
+        CinematicGlassGroup {
+          HStack(spacing: 10) {
+            if model.passkeySupported { passkeySecondaryButton }
+            if model.resolvedCloudflareTargetAddress != nil { cloudflareSecondaryButton }
+          }
+        }
+      }
+    }
+  }
+
+  /// 单行 Cloudflare Access 网关授权状态条，仅在已授权或命中拦截时展示。
+  private var loginCloudflareStrip: some View {
+    HStack(spacing: 10) {
+      Image(systemName: "shield.lefthalf.filled")
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(
+          model.hasActiveCloudflareSession ? NativeTheme.success : appearance.accentColor
+        )
+        .accessibilityHidden(true)
+
+      Text(
+        model.hasActiveCloudflareSession
+          ? L10n.text("Cloudflare Access 已授权")
+          : L10n.text("检测到 Cloudflare Access 验证要求")
+      )
+      .font(.footnote.weight(.medium))
+      .foregroundStyle(model.hasActiveCloudflareSession ? NativeTheme.success : .secondary)
+      .lineLimit(1)
+
+      Spacer(minLength: 6)
+
+      if model.cloudflareAuthenticating {
+        ProgressView()
+          .controlSize(.small)
+      } else if model.hasActiveCloudflareSession {
+        Button(role: .destructive) {
+          model.clearCloudflareAccess()
+        } label: {
+          Text(L10n.text("清除"))
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(NativeTheme.danger)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.busy || model.cloudflareAuthenticating)
+        .accessibilityLabel(L10n.text("清除 Cloudflare Access 授权"))
+        .accessibilityIdentifier("native-v2-cf-access-clear")
+      }
+    }
+    .padding(.horizontal, 14)
+    .padding(.vertical, 9)
+    .background {
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .fill(NativeTheme.chipFill)
+        .overlay {
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+        }
+    }
+  }
+
+  /// 底部轻量设备 SMB 入口胶囊：保持中性低饱和材质，不与登录认证按钮抢视觉重心。
+  private var loginDeviceSmbPill: some View {
+    Button {
+      showsDeviceSmb = true
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: "externaldrive.connected.to.line.below")
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(.secondary)
+        Text(L10n.text("设备 SMB"))
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(.secondary)
+        Image(systemName: "chevron.right")
+          .font(.caption2.weight(.semibold))
+          .foregroundStyle(.tertiary)
+      }
+      .padding(.horizontal, 16)
+      .frame(minHeight: 44)
+      .background {
+        Capsule()
+          .fill(NativeTheme.chipFill)
+          .overlay {
+            Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6)
+          }
+      }
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("native-v2-device-smb")
+  }
+
+  /// 登录页紧凑密码输入行：保留明文切换与 44pt 触控热区，压缩上下留白。
+  private func compactPasswordField(
+    _ title: String, text: Binding<String>, field: Field, id: String
+  ) -> some View {
+    HStack(spacing: 12) {
+      Image(systemName: "lock")
+        .font(.body.weight(.medium))
+        .foregroundStyle(focused == field ? appearance.accentColor : .secondary)
+        .frame(width: 22)
+        .accessibilityHidden(true)
+      HStack(spacing: 6) {
+        Group {
+          if showsPassword {
+            TextField(L10n.text(title), text: text, prompt: fieldPrompt(title))
+          } else {
+            SecureField(L10n.text(title), text: text, prompt: fieldPrompt(title))
+          }
+        }
+        .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+        .focused($focused, equals: field)
+        .submitLabel(model.needsOTP ? .next : .done)
+        .onSubmit {
+          focused = model.needsOTP ? .otp : nil
+        }
+        .accessibilityIdentifier(id)
+        Button {
+          showsPassword.toggle()
+        } label: {
+          Image(systemName: showsPassword ? "eye.slash" : "eye")
+            .font(.system(size: 17))
+            .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(L10n.text(showsPassword ? "隐藏密码" : "显示密码"))
+        .accessibilityIdentifier("native-v2-show-password")
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(minHeight: 48)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 3)
+  }
+
   /// 登录与首次创建使用独立字段语义；验证码只在服务端挑战后出现。
   private var authentication: some View {
     Group {
@@ -560,7 +987,7 @@ struct NativeV2RootView: View {
         } else if model.needsOTP {
           CinematicFormDivider()
           HStack(spacing: 14) {
-            Image(systemName: "number.shield")
+            Image(systemName: "lock.shield")
               .font(.body.weight(.medium))
               .foregroundStyle(focused == .otp ? appearance.accentColor : .secondary)
               .frame(width: 24)
@@ -641,7 +1068,9 @@ struct NativeV2RootView: View {
           }
         }
       }
-      if model.hasActiveCloudflareSession || model.cloudflareChallengeDetected || model.cloudflareAuthenticating {
+      if model.hasActiveCloudflareSession || model.cloudflareChallengeDetected
+        || model.cloudflareAuthenticating
+      {
         cloudflareAccessSection
       }
     }
@@ -657,11 +1086,13 @@ struct NativeV2RootView: View {
       CinematicFormRow(symbol: "shield.lefthalf.filled") {
         if model.form == .login {
           HStack(spacing: 10) {
-            Text(model.hasActiveCloudflareSession
-              ? L10n.text("Cloudflare Access 已授权")
-              : L10n.text("检测到 Cloudflare Access 验证要求"))
-              .font(.subheadline.weight(.medium))
-              .foregroundStyle(model.hasActiveCloudflareSession ? NativeTheme.success : .secondary)
+            Text(
+              model.hasActiveCloudflareSession
+                ? L10n.text("Cloudflare Access 已授权")
+                : L10n.text("检测到 Cloudflare Access 验证要求")
+            )
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(model.hasActiveCloudflareSession ? NativeTheme.success : .secondary)
             Spacer(minLength: 8)
             if model.cloudflareAuthenticating { ProgressView() }
           }
@@ -797,31 +1228,45 @@ struct NativeV2RootView: View {
     }.buttonStyle(.plain).accessibilityIdentifier(id)
   }
 
-  /// Cloudflare Access 图标按钮与通行密钥按钮共享登录页的次级认证行。
+  /// Cloudflare Access 图标按钮与通行密钥按钮共享登录页的次级认证行，以暖琥珀色区分网关认证语义。
   private var cloudflareSecondaryButton: some View {
     let isDisabled = model.busy || model.cloudflareAuthenticating
+    let tint = NativeTheme.warning
     return Button {
       model.authenticateCloudflareAccess()
     } label: {
       HStack(spacing: 6) {
         if model.cloudflareAuthenticating {
-          ProgressView().tint(appearance.accentColor)
+          ProgressView().tint(tint)
         } else {
           Image(systemName: "shield.lefthalf.filled")
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(isDisabled ? Color.primary.opacity(0.42) : appearance.accentColor)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isDisabled ? Color.primary.opacity(0.42) : tint)
         }
         Text("Cloudflare")
-          .font(.footnote.weight(.medium))
+          .font(.footnote.weight(.semibold))
           .lineLimit(1)
-          .foregroundStyle(isDisabled ? Color.primary.opacity(0.45) : Color.primary.opacity(0.92))
+          .foregroundStyle(isDisabled ? Color.primary.opacity(0.45) : Color.primary.opacity(0.94))
       }
       .frame(maxWidth: .infinity, minHeight: 44)
       .background {
         Capsule()
-          .fill(appearance.accentColor.opacity(colorScheme == .light ? 0.10 : 0.15))
+          .fill(
+            tint.opacity(
+              isDisabled
+                ? (colorScheme == .light ? 0.06 : 0.08)
+                : (colorScheme == .light ? 0.13 : 0.18)
+            )
+          )
           .overlay {
-            Capsule().strokeBorder(appearance.accentColor.opacity(0.34), lineWidth: 0.85)
+            Capsule().strokeBorder(
+              tint.opacity(
+                isDisabled
+                  ? (colorScheme == .light ? 0.16 : 0.22)
+                  : (colorScheme == .light ? 0.36 : 0.44)
+              ),
+              lineWidth: 0.85
+            )
           }
       }
       .contentShape(Capsule())
@@ -831,9 +1276,10 @@ struct NativeV2RootView: View {
     .accessibilityIdentifier("native-v2-cf-access-auth")
   }
 
-  /// 次级玻璃胶囊通行密钥登录按钮：无需填写账号密码即可直接唤起系统通行密钥面板。
+  /// 次级玻璃胶囊通行密钥登录按钮：使用主题强调色柔光着底，无需填写账号密码即可直接唤起系统通行密钥面板。
   private var passkeySecondaryButton: some View {
     let isDisabled = model.busy || model.cloudflareAuthenticating
+    let tint = appearance.accentColor
     return Button {
       focused = nil
       UIApplication.shared.sendAction(
@@ -843,42 +1289,39 @@ struct NativeV2RootView: View {
       HStack(spacing: 6) {
         if model.passkeyAuthenticating {
           ProgressView()
-            .tint(appearance.accentColor)
+            .tint(tint)
         } else {
           Image(systemName: "person.badge.key.fill")
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(
-              isDisabled ? Color.primary.opacity(0.42) : appearance.accentColor
-            )
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isDisabled ? Color.primary.opacity(0.42) : tint)
         }
         Text("通行密钥")
-          .font(.footnote.weight(.medium))
+          .font(.footnote.weight(.semibold))
           .lineLimit(1)
-          .foregroundStyle(
-            isDisabled ? Color.primary.opacity(0.45) : Color.primary.opacity(0.92)
-          )
+          .foregroundStyle(isDisabled ? Color.primary.opacity(0.45) : Color.primary.opacity(0.94))
       }
       .frame(maxWidth: .infinity, minHeight: 44)
       .background {
         Capsule()
           .fill(
-            appearance.accentColor.opacity(
+            tint.opacity(
               isDisabled
-                ? (colorScheme == .light ? 0.05 : 0.07)
-                : (colorScheme == .light ? 0.10 : 0.15)
+                ? (colorScheme == .light ? 0.06 : 0.08)
+                : (colorScheme == .light ? 0.13 : 0.20)
             )
           )
           .overlay {
             Capsule().strokeBorder(
-              appearance.accentColor.opacity(
+              tint.opacity(
                 isDisabled
-                  ? (colorScheme == .light ? 0.16 : 0.20)
-                  : (colorScheme == .light ? 0.34 : 0.42)
+                  ? (colorScheme == .light ? 0.16 : 0.22)
+                  : (colorScheme == .light ? 0.36 : 0.46)
               ),
               lineWidth: 0.85
             )
           }
       }
+      .contentShape(Capsule())
     }
     .buttonStyle(.plain)
     .disabled(isDisabled)
@@ -887,7 +1330,8 @@ struct NativeV2RootView: View {
 
   /// 主题强调色渐变胶囊主操作按钮（禁用态转为低饱和通透玻璃胶囊），同时适配深浅色模式并先收起键盘再提交。
   private func primary(
-    _ key: String, id: String, disabled: Bool, loading: Bool = false, action: @escaping () -> Void
+    _ key: String, id: String, disabled: Bool, loading: Bool = false, height: CGFloat = 52,
+    action: @escaping () -> Void
   ) -> some View {
     Button {
       focused = nil
@@ -906,7 +1350,7 @@ struct NativeV2RootView: View {
             disabled ? Color.primary.opacity(0.62) : Color.white
           )
       }
-      .frame(maxWidth: .infinity, minHeight: 52)
+      .frame(maxWidth: .infinity, minHeight: height)
       .background {
         if disabled {
           Capsule()
@@ -1127,6 +1571,54 @@ struct NativeV2RootView: View {
         } else {
           Text(language.title)
         }
+      }
+    }
+  }
+}
+
+/// 紧凑勾选开关样式：以勾选框替代完整设置行开关，压缩登录页纵向高度，同时保留原生开关辅助功能语义。
+private struct CompactLoginCheckToggleStyle: ToggleStyle {
+  let accent: Color
+  @Environment(\.colorScheme) private var colorScheme
+
+  func makeBody(configuration: Configuration) -> some View {
+    Button {
+      configuration.isOn.toggle()
+    } label: {
+      HStack(spacing: 8) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(configuration.isOn ? accent : Color.clear)
+            .frame(width: 20, height: 20)
+            .overlay {
+              RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(
+                  configuration.isOn
+                    ? accent
+                    : (colorScheme == .light
+                      ? Color.black.opacity(0.28) : Color.white.opacity(0.32)),
+                  lineWidth: 1.4
+                )
+            }
+          if configuration.isOn {
+            Image(systemName: "checkmark")
+              .font(.system(size: 11, weight: .bold))
+              .foregroundStyle(.white)
+          }
+        }
+        configuration.label
+          .font(.subheadline)
+          .foregroundStyle(.primary.opacity(0.86))
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+      }
+      .frame(minHeight: 44)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityRepresentation {
+      Toggle(isOn: configuration.$isOn) {
+        configuration.label
       }
     }
   }
