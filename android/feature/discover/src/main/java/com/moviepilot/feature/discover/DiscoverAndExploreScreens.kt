@@ -215,8 +215,12 @@ private const val MEDIA_CONTENT_STALE_MS = 5 * 60_000L
 private const val DISCOVER_CONTENT_CONSUMER = "discover"
 
 
+/** 「顶部推荐」轮播模块标识，固定排在模块列表首位。 */
+internal const val HERO_MODULE_ID = "hero"
+
 /** 模块文案保留共享资源键，只在显示时随当前语言解析。 */
-private fun defaultDiscoverModules(): List<DiscoverModuleToggle> = listOf(
+internal fun defaultDiscoverModules(): List<DiscoverModuleToggle> = listOf(
+    DiscoverModuleToggle(HERO_MODULE_ID, "顶部推荐", true),
     DiscoverModuleToggle("continue", "继续观看", true),
     DiscoverModuleToggle("movies", "热门电影", true),
     DiscoverModuleToggle("tvs", "热门剧集", true),
@@ -296,7 +300,17 @@ private fun mergeDiscoverModules(
             if (insertIdx >= 0) result.add(insertIdx, newItem) else result += newItem
         }
     }
-    return result
+    return pinHeroModuleFirst(result)
+}
+
+/** 将「顶部推荐」固定在模块列表首位，其余模块保持原有顺序。 */
+internal fun pinHeroModuleFirst(modules: List<DiscoverModuleToggle>): List<DiscoverModuleToggle> {
+    val heroIndex = modules.indexOfFirst { it.id == HERO_MODULE_ID }
+    if (heroIndex <= 0) return modules
+    return buildList {
+        add(modules[heroIndex])
+        modules.forEachIndexed { index, item -> if (index != heroIndex) add(item) }
+    }
 }
 
 private fun loadPersistedDiscoverModules(
@@ -359,6 +373,7 @@ fun DiscoverScreen(
     val landscapeCardWidth = AdaptiveDeviceLayout.discoverLandscapeCardWidth()
     val density = LocalDensity.current
     val heroHeightPx = with(density) { heroHeight.toPx().coerceAtLeast(1f) }
+    val statusBarInsetDp = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -588,24 +603,6 @@ fun DiscoverScreen(
             isRefreshing = false
             mediaSyncedAtMs = System.currentTimeMillis()
             syncDiscoverCache()
-
-            // 异步并发补拉前 6 条 Hero 的透明片名 Logo 与免配置多元评分
-            fetchedTrending.take(6).forEach { hero ->
-                launch {
-                    val logo = repository.fetchHeroLogo(hero)
-                    if (!logo.isNullOrBlank()) {
-                        heroLogos[hero.resolvedId] = logo
-                        syncDiscoverCache()
-                    }
-                }
-                launch {
-                    val badges = repository.fetchMultiSourceRatings(hero)
-                    if (badges.isNotEmpty()) {
-                        heroRatings[hero.resolvedId] = badges
-                        syncDiscoverCache()
-                    }
-                }
-            }
         }
     }
 
@@ -684,6 +681,7 @@ fun DiscoverScreen(
     }
 
     // 开启按需榜单（如豆瓣热映 / 豆瓣 Top250 / 热门音乐）时自动懒加载数据
+    val heroEnabled = modules.any { it.id == HERO_MODULE_ID && it.enabled }
     val showingEnabled = modules.any { it.id == "douban_showing" && it.enabled }
     val top250Enabled = modules.any { it.id == "douban_top250" && it.enabled }
     val musicEnabled = musicFeatureEnabled && modules.any { it.id == "douban_music" && it.enabled }
@@ -743,6 +741,34 @@ fun DiscoverScreen(
     }
     val currentHero = heroItems.getOrNull(pagerState.currentPage)
 
+    // 开启「顶部推荐」时按需补拉前 6 条 Hero 的透明片名 Logo 与免配置多元评分
+    val heroAssetKey = if (heroEnabled) heroItems.take(6).joinToString("|") { it.resolvedId } else ""
+    LaunchedEffect(heroAssetKey) {
+        if (heroAssetKey.isEmpty()) return@LaunchedEffect
+        coroutineScope {
+            heroItems.take(6).forEach { hero ->
+                if (!heroLogos.containsKey(hero.resolvedId)) {
+                    launch {
+                        val logo = repository.fetchHeroLogo(hero)
+                        if (!logo.isNullOrBlank()) {
+                            heroLogos[hero.resolvedId] = logo
+                            syncDiscoverCache()
+                        }
+                    }
+                }
+                if (!heroRatings.containsKey(hero.resolvedId)) {
+                    launch {
+                        val badges = repository.fetchMultiSourceRatings(hero)
+                        if (badges.isNotEmpty()) {
+                            heroRatings[hero.resolvedId] = badges
+                            syncDiscoverCache()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         if (isTelevision) {
             Row(
@@ -760,7 +786,7 @@ fun DiscoverScreen(
         Box(
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (colors.isDark && !isHeroScrolledAway) {
+            if (heroEnabled && colors.isDark && !isHeroScrolledAway) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -771,7 +797,7 @@ fun DiscoverScreen(
                 )
             }
 
-            if (currentHero != null && !isHeroScrolledAway) {
+            if (heroEnabled && currentHero != null && !isHeroScrolledAway) {
                 val backdropHeight = heroHeight * 1.08f
                 val fadeBase = androidx.compose.material3.MaterialTheme.colorScheme.background
 
@@ -890,11 +916,14 @@ fun DiscoverScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomOverlayInset + 20.dp),
+                    contentPadding = PaddingValues(
+                        top = if (heroEnabled) 0.dp else statusBarInsetDp,
+                        bottom = bottomOverlayInset + 20.dp,
+                    ),
                     verticalArrangement = Arrangement.spacedBy(if (compactHeight) 16.dp else 22.dp),
                 ) {
-                    // 1. 前景主视觉轮播（始终作为 index 0 顶部锚点，避免异步模块加载后列表自动跳滚）
-                    item(key = "discover_hero") {
+                    // 1. 前景主视觉轮播（固定在 index 0 作为顶部锚点，可在自定义发现模块中关闭）
+                    if (heroEnabled) item(key = "discover_hero") {
                         if (heroItems.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
@@ -1034,7 +1063,7 @@ fun DiscoverScreen(
                     }
 
                     // 按用户编排顺序渲染全部 10 大发现模块
-                    modules.filter { it.enabled && (musicFeatureEnabled || it.id != "douban_music") && repository.allowsMediaType(it.subtitle) }.forEach { mod ->
+                    modules.filter { it.enabled && it.id != HERO_MODULE_ID && (musicFeatureEnabled || it.id != "douban_music") && repository.allowsMediaType(it.subtitle) }.forEach { mod ->
                         when (mod.id) {
                             "continue" -> if (visibleContinueItems.isNotEmpty()) {
                                 item(key = "mod_continue") {
@@ -1773,6 +1802,8 @@ fun DiscoverScreen(
                 ) {
                     items(modules.indices.filter { musicFeatureEnabled || (modules[it].id != "douban_music" && repository.allowsMediaType(modules[it].subtitle)) }, key = { modules[it].id }) { idx ->
                         val mod = modules[idx]
+                        val canMoveUp = idx > 0 && modules[idx - 1].id != HERO_MODULE_ID
+                        val canMoveDown = mod.id != HERO_MODULE_ID && idx < modules.lastIndex
                         CinematicPanel(padding = 12.dp, showsShadow = false) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1801,37 +1832,37 @@ fun DiscoverScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (idx > 0) {
+                                        if (canMoveUp) {
                                             val item = modules.removeAt(idx)
                                             modules.add(idx - 1, item)
                                             savePersistedDiscoverModules(context, modules)
                                         }
                                     },
-                                    enabled = idx > 0,
+                                    enabled = canMoveUp,
                                     modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
                                         contentDescription = moviePilotText("上移"),
-                                        tint = if (idx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
+                                        tint = if (canMoveUp) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (idx < modules.lastIndex) {
+                                        if (canMoveDown) {
                                             val item = modules.removeAt(idx)
                                             modules.add(idx + 1, item)
                                             savePersistedDiscoverModules(context, modules)
                                         }
                                     },
-                                    enabled = idx < modules.lastIndex,
+                                    enabled = canMoveDown,
                                     modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
                                         contentDescription = moviePilotText("下移"),
-                                        tint = if (idx < modules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
+                                        tint = if (canMoveDown) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }

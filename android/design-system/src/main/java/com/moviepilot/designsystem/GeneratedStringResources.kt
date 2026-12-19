@@ -1619,6 +1619,7 @@ internal val moviePilotStringResources = mapOf(
     "页面资源或 App 导航未能就绪。请检查网络，并确认实例前端已更新后重试。" to R.string.mp_app_99e1cfb0,
     "页面资源未能完成加载，请检查连接后重试。" to R.string.mp_acc35bb4,
     "顶部弹幕" to R.string.mp_f9578f6e,
+    "顶部推荐" to R.string.mp_92130720,
     "项目 %d" to R.string.mp_d_3038d0a3,
     "项目筛选" to R.string.mp_332d4e54,
     "预览中…" to R.string.mp_bc1decaa,

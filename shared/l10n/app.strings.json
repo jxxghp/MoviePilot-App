@@ -8036,6 +8036,11 @@
       "zh-Hant": "頂部彈幕",
       "en": "Top Fixed"
     },
+    "顶部推荐": {
+      "zh-Hans": "顶部推荐",
+      "zh-Hant": "頂部推薦",
+      "en": "Featured"
+    },
     "项目 %d": {
       "zh-Hans": "项目 %d",
       "zh-Hant": "項目 %d",

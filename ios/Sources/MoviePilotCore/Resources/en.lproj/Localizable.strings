@@ -1609,6 +1609,7 @@
 "页面资源或 App 导航未能就绪。请检查网络，并确认实例前端已更新后重试。" = "The page or App navigation is not ready. Check the network and update the instance frontend, then retry.";
 "页面资源未能完成加载，请检查连接后重试。" = "Page resources failed to load. Check the connection and retry.";
 "顶部弹幕" = "Top Fixed";
+"顶部推荐" = "Featured";
 "项目 %d" = "Item %d";
 "项目筛选" = "Item filter";
 "预览中…" = "Generating preview…";

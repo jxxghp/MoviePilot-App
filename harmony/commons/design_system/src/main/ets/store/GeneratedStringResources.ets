@@ -1617,6 +1617,7 @@ export const moviePilotStringResources: Map<string, string> = new Map<string, st
   ["页面资源或 App 导航未能就绪。请检查网络，并确认实例前端已更新后重试。", 'mp_app_99e1cfb0'],
   ["页面资源未能完成加载，请检查连接后重试。", 'mp_acc35bb4'],
   ["顶部弹幕", 'mp_f9578f6e'],
+  ["顶部推荐", 'mp_92130720'],
   ["项目 %d", 'mp_d_3038d0a3'],
   ["项目筛选", 'mp_332d4e54'],
   ["预览中…", 'mp_bc1decaa'],
