@@ -9515,13 +9515,14 @@ export class MoviePilotRepository {
       let receivedAnyFrame = false;
 
       const collectOnce = async (): Promise<void> => {
-        let frameError: Error | null = null;
+        let frameError: Object = new Error('SSE_FRAME_ERROR');
+        let hasFrameError = false;
         const handle = this.transport.startResourceSseGet(
           streamUrl,
           activeToken,
           {},
           (ev: SseEventChunk) => {
-            if (cancelled || frameError !== null || owner !== this.authLifecycleGeneration()) { return; }
+            if (cancelled || hasFrameError || owner !== this.authLifecycleGeneration()) { return; }
             const rawData = ev.data.trim();
             if (rawData.length === 0 || rawData === '[DONE]') { return; }
             receivedAnyFrame = true;
@@ -9530,12 +9531,14 @@ export class MoviePilotRepository {
               if (onProgress) { onProgress(snap); }
               if (snap.businessError.length > 0) {
                 frameError = new ResourceSearchBusinessError(snap.businessError);
+                hasFrameError = true;
                 handle.cancel();
               }
             } catch (err) {
               frameError = err instanceof Error
                 ? err
                 : new ResourceSearchStreamError('INVALID_EVENT_JSON', '搜索流事件 JSON 格式无效');
+              hasFrameError = true;
               handle.cancel();
             }
           }
@@ -9544,13 +9547,13 @@ export class MoviePilotRepository {
         try {
           await handle.completion;
         } catch (completionErr) {
-          if (frameError !== null) { throw frameError; }
+          if (hasFrameError) { throw frameError as Error; }
           if (cancelled) { throw new Error('SSE_CANCELLED'); }
           throw completionErr instanceof Error ? completionErr : new Error('SSE_NETWORK_ERROR');
         } finally {
           if (activeHandle === handle) { activeHandle = null; }
         }
-        if (frameError !== null) { throw frameError; }
+        if (hasFrameError) { throw frameError as Error; }
       };
 
       try {
