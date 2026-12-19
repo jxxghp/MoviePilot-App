@@ -252,14 +252,17 @@ test('自定义发现模块（关闭继续观看与我的媒体库、调整顺�
   await coldRestart.EntryAbility.storeInitPromise
 
   const restoredRaw = coldRestart.AppStorage.get(coldRestart.HarmonyAppearanceStore.KEY_DISCOVER_MODULES)
-  const parsedOnAppear = coldRestart.HarmonyAppearanceStore.parseModules(
-    restoredRaw,
-    coldRestart.DEFAULT_DISCOVER_MODULES,
+  const parsedOnAppear = coldRestart.HarmonyAppearanceStore.pinHeroModuleFirst(
+    coldRestart.HarmonyAppearanceStore.parseModules(
+      restoredRaw,
+      coldRestart.DEFAULT_DISCOVER_MODULES,
+    )
   )
   const mergedAfterLoad = coldRestart.HarmonyAppearanceStore.mergeDiscoverModules(restoredRaw, extraSources)
 
   for (const list of [parsedOnAppear, mergedAfterLoad]) {
-    assert.equal(list[0].id, 'latest', '自定义首位顺序在重启后应保持')
+    assert.equal(list[0].id, 'hero', '「顶部推荐」固定在首位')
+    assert.equal(list[1].id, 'latest', '自定义首位顺序在重启后应紧随「顶部推荐」保持')
     assert.equal(list.find(m => m.id === 'continue')?.enabled, false, '已关闭的「继续观看」重启后不得恢复默认开启')
     assert.equal(list.find(m => m.id === 'libraries')?.enabled, false, '已关闭的「我的媒体库」重启后不得恢复默认开启')
     assert.equal(list.find(m => m.id === 'plugin_recommend:/api/v1/plugin/pick')?.enabled, false, '插件推荐榜显隐状态应保留')
@@ -423,13 +426,29 @@ test('关闭音乐期间编排模块保留隐藏插件榜单的顺序和开关',
     { id: 'plugin_recommend:/deleted-video', title: '已移除榜单', subtitle: '电影', enabled: true }
   ]);
   const hidden = HarmonyAppearanceStore.mergeDiscoverModules(raw, [], false, false);
-  assert.equal(hidden[0].id, 'plugin_recommend:/music-picks');
-  assert.equal(hidden[0].enabled, false);
+  assert.equal(hidden[0].id, 'hero');
+  assert.equal(hidden[1].id, 'plugin_recommend:/music-picks');
+  assert.equal(hidden[1].enabled, false);
   assert.equal(hidden.some(item => item.id === 'plugin_recommend:/deleted-video'), false);
   const saved = HarmonyAppearanceStore.saveDiscoverModules(hidden);
   const restored = HarmonyAppearanceStore.mergeDiscoverModules(
     JSON.parse(saved).discoverModules,
     [{ name: '音乐推荐', apiPath: '/music-picks', type: '音乐' }], false, true);
-  assert.equal(restored[0].id, 'plugin_recommend:/music-picks');
-  assert.equal(restored[0].enabled, false);
+  assert.equal(restored[0].id, 'hero');
+  assert.equal(restored[1].id, 'plugin_recommend:/music-picks');
+  assert.equal(restored[1].enabled, false);
+});
+
+/** 旧版本保存的发现模块配置没有顶部推荐项时，自动补到首位并默认开启。 */
+test('旧配置缺少顶部推荐模块时自动补到首位且默认开启', () => {
+  const { HarmonyAppearanceStore } = createSessionSandbox(new Map());
+  const raw = JSON.stringify([
+    { id: 'continue', title: '继续观看', enabled: false },
+    { id: 'latest', title: '最新入库', enabled: true },
+  ]);
+  const merged = HarmonyAppearanceStore.mergeDiscoverModules(raw, [], false, true);
+  assert.equal(merged[0].id, 'hero');
+  assert.equal(merged[0].enabled, true);
+  assert.equal(merged[1].id, 'continue');
+  assert.equal(merged[1].enabled, false);
 });

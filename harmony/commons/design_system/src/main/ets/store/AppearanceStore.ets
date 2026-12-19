@@ -114,6 +114,7 @@ export interface ExtraDiscoverRecommendMeta {
 }
 
 export const DEFAULT_DISCOVER_MODULES: CustomModulePref[] = [
+  { id: 'hero', title: '顶部推荐', enabled: true },
   { id: 'continue', title: '继续观看', enabled: true },
   { id: 'movies', title: '热门电影', enabled: true },
   { id: 'tvs', title: '热门剧集', enabled: true },
@@ -570,6 +571,21 @@ export class HarmonyAppearanceStore {
     }
   }
 
+  /** 将顶部的「顶部推荐」模块固定在首位，其余模块保持原有顺序。 */
+  static pinHeroModuleFirst(modules: CustomModulePref[]): CustomModulePref[] {
+    const heroIdx = modules.findIndex((m: CustomModulePref) => m.id === 'hero');
+    if (heroIdx <= 0) {
+      return modules;
+    }
+    const out: CustomModulePref[] = [modules[heroIdx]];
+    for (let i = 0; i < modules.length; i++) {
+      if (i !== heroIdx) {
+        out.push(modules[i]);
+      }
+    }
+    return out;
+  }
+
   /** 合并已保存的发现模块与插件榜单；关闭音乐时保留被服务端暂时隐藏的音乐偏好。 */
   static mergeDiscoverModules(
     rawJson: string,
@@ -629,7 +645,7 @@ export class HarmonyAppearanceStore {
         }
       }
     }
-    return out;
+    return HarmonyAppearanceStore.pinHeroModuleFirst(out);
   }
 
   static getStops(presetId: string, isDark: boolean): string[] {

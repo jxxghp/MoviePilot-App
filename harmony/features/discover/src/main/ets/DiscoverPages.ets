@@ -473,6 +473,7 @@ export struct HarmonyDiscoverPage {
   @StorageLink(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) @Watch('onModulesRawChanged') modulesRaw: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 38;
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @State private loading: boolean = true;
   @State private scrollOffsetY: number = 0;
@@ -515,7 +516,9 @@ export struct HarmonyDiscoverPage {
   }
 
   aboutToAppear(): void {
-    this.modules = HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DISCOVER_MODULES);
+    this.modules = HarmonyAppearanceStore.pinHeroModuleFirst(
+      HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DISCOVER_MODULES)
+    );
     this.loadData();
   }
 
@@ -545,7 +548,14 @@ export struct HarmonyDiscoverPage {
     }
     this.modules = this.hasLoadedRecommendSources
       ? HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, this.extraRecommendSources, false, this.musicEnabled)
-      : HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DISCOVER_MODULES);
+      : HarmonyAppearanceStore.pinHeroModuleFirst(
+        HarmonyAppearanceStore.parseModules(this.modulesRaw, DEFAULT_DISCOVER_MODULES)
+      );
+  }
+
+  /** 顶部推荐轮播模块是否开启。 */
+  private heroModuleEnabled(): boolean {
+    return this.modules.some((m: CustomModulePref) => m.id === 'hero' && m.enabled);
   }
 
   /** 将当前发现页模块显隐与排序写入 AppStorage 并异步落盘，防止重启恢复默认。 */
@@ -561,6 +571,9 @@ export struct HarmonyDiscoverPage {
       this.modulesRaw = serialized;
     }
     this.flushModulesToDisk();
+    if (this.heroModuleEnabled()) {
+      this.enrichHeroRatings();
+    }
     this.loadOptionalModulesIfNeeded();
   }
 
@@ -600,10 +613,16 @@ export struct HarmonyDiscoverPage {
   }
 
   private enrichHeroRatings(): void {
+    if (!this.heroModuleEnabled()) {
+      return;
+    }
     const repo = MoviePilotRepository.shared();
     const heroes = this.heroItems.slice(0, 6);
     for (let i = 0; i < heroes.length; i++) {
       const h = heroes[i];
+      if (this.heroRatings[h.id] !== undefined) {
+        continue;
+      }
       repo.fetchMultiSourceRatings(h).then((badges: MpMediaRatingBadge[]) => {
         if (badges.length > 0) {
           const nextMap: Record<string, MpMediaRatingBadge[]> = {};
@@ -668,13 +687,22 @@ export struct HarmonyDiscoverPage {
   }
 
   private moveModule(idx: number, delta: number): void {
+    if (idx < 0 || idx >= this.modules.length || this.modules[idx].id === 'hero') { return; }
     const target = idx + delta;
-    if (target < 0 || target >= this.modules.length) { return; }
+    if (target < 0 || target >= this.modules.length || this.modules[target].id === 'hero') { return; }
     const copy: CustomModulePref[] = this.modules.map((m: CustomModulePref): CustomModulePref => this.cloneModulePref(m));
     const tmp = copy[idx];
     copy[idx] = copy[target];
     copy[target] = tmp;
     this.persistModules(copy);
+  }
+
+  private canMoveModuleUp(idx: number): boolean {
+    return idx > 0 && this.modules[idx].id !== 'hero' && this.modules[idx - 1].id !== 'hero';
+  }
+
+  private canMoveModuleDown(idx: number): boolean {
+    return idx >= 0 && idx < this.modules.length - 1 && this.modules[idx].id !== 'hero';
   }
 
   private toggleModule(idx: number, enabled: boolean): void {
@@ -869,24 +897,24 @@ export struct HarmonyDiscoverPage {
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph($r('sys.symbol.arrow_up'))
                       .fontSize(15)
-                      .fontColor([idx > 0 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
+                      .fontColor([this.canMoveModuleUp(idx) ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
                   }
                   .width(32).height(32)
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                  .enabled(idx > 0)
-                  .opacity(idx > 0 ? 1 : 0.35)
+                  .enabled(this.canMoveModuleUp(idx))
+                  .opacity(this.canMoveModuleUp(idx) ? 1 : 0.35)
                   .accessibilityText(this.label('上移'))
                   .onClick(() => this.moveModule(idx, -1))
 
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph($r('sys.symbol.arrow_down'))
                       .fontSize(15)
-                      .fontColor([idx < this.modules.length - 1 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
+                      .fontColor([this.canMoveModuleDown(idx) ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
                   }
                   .width(32).height(32)
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                  .enabled(idx < this.modules.length - 1)
-                  .opacity(idx < this.modules.length - 1 ? 1 : 0.35)
+                  .enabled(this.canMoveModuleDown(idx))
+                  .opacity(this.canMoveModuleDown(idx) ? 1 : 0.35)
                   .accessibilityText(this.label('下移'))
                   .onClick(() => this.moveModule(idx, 1))
 
@@ -1443,8 +1471,8 @@ export struct HarmonyDiscoverPage {
           if (this.loading && this.heroItems.length === 0) {
             HarmonyDiscoverSkeleton()
           } else {
-            // 1. 顶部响应式 Hero 轮播（矮横屏自动收紧高度以露出首行海报架）
-            if (this.heroItems.length > 0) {
+            // 1. 顶部响应式 Hero 轮播（可在自定义发现模块中关闭；矮横屏自动收紧高度以露出首行海报架）
+            if (this.heroModuleEnabled() && this.heroItems.length > 0) {
               Swiper() {
                 ForEach(this.heroItems, (hero: MpMediaItem) => {
                   Stack({ alignContent: Alignment.Bottom }) {
@@ -1563,7 +1591,7 @@ export struct HarmonyDiscoverPage {
               .autoPlay(true)
               .interval(5500)
               .indicator(Indicator.dot().selectedColor(this.accentHex).color(this.isDark ? '#55FFFFFF' : '#3D000000'))
-            } else {
+            } else if (this.heroModuleEnabled()) {
               Column({ space: 10 }) {
                 SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(34).fontColor([mpSecondaryText(this.isDark)])
                 Text(this.label('暂无推荐内容'))
@@ -1577,7 +1605,7 @@ export struct HarmonyDiscoverPage {
 
             // 2. 按用户自定义顺序与显隐渲染全部 10 大发现模块
             ForEach(this.modules, (mod: CustomModulePref) => {
-              if (mod.enabled && (this.musicEnabled || mod.id !== 'douban_music') && MoviePilotRepository.allowsMediaType(mod.subtitle ?? '')) {
+              if (mod.enabled && mod.id !== 'hero' && (this.musicEnabled || mod.id !== 'douban_music') && MoviePilotRepository.allowsMediaType(mod.subtitle ?? '')) {
                 this.renderModuleById(mod.id)
               }
             }, (mod: CustomModulePref) => `${mod.id}_${mod.enabled}`)
@@ -1616,7 +1644,7 @@ export struct HarmonyDiscoverPage {
             onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req)
           })
         }
-        .padding({ bottom: this.isShortLandscape() ? 84 : 128 })
+        .padding({ top: this.heroModuleEnabled() ? 0 : this.safeTopVp, bottom: this.isShortLandscape() ? 84 : 128 })
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
