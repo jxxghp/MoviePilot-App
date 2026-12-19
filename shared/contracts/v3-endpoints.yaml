@@ -78,7 +78,9 @@ subscribe:
   calendar: "GET /subscribe/calendar"
 resource_and_download:
   search_media: "GET /search/media/{media_id}"
+  search_media_stream: "GET /search/media/{media_id}/stream"
   search_title: "GET /search/title"
+  search_title_stream: "GET /search/title/stream"
   search_last: "GET /search/last"
   download_add: "POST /download/add"
   download_list: "GET /download/"

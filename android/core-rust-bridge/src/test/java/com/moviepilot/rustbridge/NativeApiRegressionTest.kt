@@ -7133,7 +7133,7 @@ private class TestExchange(request: RecordedRequest) {
 }
 
 /** JVM 平台替身只替换 Context/偏好接口，网络、会话和 Rust 算法仍使用生产实现。 */
-private class MemoryContext : ContextWrapper(null) {
+internal class MemoryContext : ContextWrapper(null) {
     private lateinit var stores: MutableMap<String, SharedPreferences>
     var rejectCommits: Boolean = false
     var rejectWidgetJournalWrites: Boolean = false
@@ -7208,6 +7208,6 @@ private fun memoryPreferences(canCommit: () -> Boolean): SharedPreferences {
 }
 
 /** 仅测试显式注入独立日志介质；网络、存储提交和生产秘密读取均保持真实实现。 */
-private fun testRepository(context: Context, cipher: NativeSecretCipher = AndroidKeystoreSecretCipher()): MoviePilotRepository = MoviePilotRepository(context,
+internal fun testRepository(context: Context, cipher: NativeSecretCipher = AndroidKeystoreSecretCipher()): MoviePilotRepository = MoviePilotRepository(context,
     NativeSecretStore(context.getSharedPreferences("mp_native_secure_store", Context.MODE_PRIVATE),
         cipher, TestAuthenticationJournal()))

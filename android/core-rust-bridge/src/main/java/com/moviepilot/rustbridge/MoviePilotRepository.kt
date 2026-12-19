@@ -592,11 +592,15 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
     }
 
-    /** 触发 `/api/v1/media/source` 换取 MoviePilot 短效同源图片代理 Cookie（与 iOS `APIClient.requestImage` 一致）。 */
-    suspend fun primeResourceCookie(expectedSession: SessionState.Authenticated? = null) {
+    /** 触发 `/api/v1/media/source` 换取 MoviePilot 短效同源资源 Cookie（与 iOS `APIClient` 一致），支持 401 强制续签。 */
+    suspend fun primeResourceCookie(
+        expectedSession: SessionState.Authenticated? = null,
+        forceRefresh: Boolean = false,
+    ) {
         val (generation, auth) = synchronized(sessionLock) {
             val current = _session.value as? SessionState.Authenticated ?: return
-            if (resourceCookiePrimed || (expectedSession != null && expectedSession !== current)) return
+            if ((!forceRefresh && resourceCookiePrimed) || (expectedSession != null && expectedSession !== current)) return
+            if (forceRefresh) resourceCookiePrimed = false
             sessionGeneration to current
         }
         val resp = authedRequest(listOf("media", "source"), expectedSession = auth, cancellable = true).getOrNull()
@@ -3611,43 +3615,43 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== 站点资源（Rust 9 维筛选分组） & 下载 ====================
 
+    /** 展开嵌套资源字段并为后续下载操作保留原始记录。 */
+    private fun parseResourceItems(values: List<JsonElement>): List<ResourceItemDto> = values.mapNotNull { el ->
+        val obj = el.asObj() ?: return@mapNotNull null
+        val torrent = obj["torrent_info"].asObj() ?: obj
+        val meta = obj["meta_info"].asObj()
+        val media = obj["media_info"].asObj()
+        val id = torrent.str("id") ?: torrent.str("enclosure") ?: torrent.str("page_url") ?: torrent.str("title") ?: ""
+        if (id.isNotBlank()) {
+            resourceRawCache[id] = obj
+        }
+        ResourceItemDto(
+            id = id,
+            title = torrent.str("title") ?: return@mapNotNull null,
+            siteName = torrent.str("site_name") ?: "站点",
+            size = torrent.lng("size") ?: (torrent.dbl("size") ?: 0.0).toLong(),
+            seeders = torrent.int("seeders") ?: 0,
+            peers = torrent.int("peers") ?: 0,
+            resourcePix = meta?.str("resource_pix") ?: torrent.str("resource_pix") ?: "",
+            resourceType = meta?.str("resource_type") ?: torrent.str("resource_type") ?: "",
+            videoEncode = meta?.str("video_encode") ?: torrent.str("video_encode") ?: "",
+            audioEncode = meta?.str("audio_encode") ?: torrent.str("audio_encode") ?: "",
+            resourceTeam = meta?.str("resource_team") ?: torrent.str("resource_team") ?: "",
+            edition = meta?.str("edition") ?: torrent.str("edition") ?: "",
+            downloadvolumefactor = torrent.dbl("downloadvolumefactor") ?: 1.0,
+            uploadvolumefactor = torrent.dbl("uploadvolumefactor") ?: 1.0,
+            labels = torrent["labels"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } } ?: emptyList(),
+            description = torrent.str("description") ?: "",
+            enclosure = torrent.str("enclosure") ?: "",
+            mediaTitle = media?.str("title") ?: meta?.str("cn_name") ?: meta?.str("en_name") ?: "",
+            mediaYear = media?.str("year") ?: meta?.str("year") ?: "",
+            mediaType = media?.str("type") ?: meta?.str("type") ?: "",
+            seasonEpisode = meta?.str("season_episode") ?: "",
+        )
+    }
+
     /** 按关键词和站点范围搜索资源，关键词搜索失败时由页面提示并保留原结果。 */
     suspend fun searchResources(keyword: String, siteIds: List<Int> = emptyList()): List<ResourceItemDto> {
-        /** 展开嵌套资源字段并为后续操作保留原始记录。 */
-        fun parseItems(values: List<JsonElement>): List<ResourceItemDto> = values.mapNotNull { el ->
-            val obj = el.asObj() ?: return@mapNotNull null
-            val torrent = obj["torrent_info"].asObj() ?: obj
-            val meta = obj["meta_info"].asObj()
-            val media = obj["media_info"].asObj()
-            val id = torrent.str("id") ?: torrent.str("enclosure") ?: torrent.str("page_url") ?: torrent.str("title") ?: ""
-            if (id.isNotBlank()) {
-                resourceRawCache[id] = obj
-            }
-            ResourceItemDto(
-                id = id,
-                title = torrent.str("title") ?: return@mapNotNull null,
-                siteName = torrent.str("site_name") ?: "站点",
-                size = torrent.lng("size") ?: (torrent.dbl("size") ?: 0.0).toLong(),
-                seeders = torrent.int("seeders") ?: 0,
-                peers = torrent.int("peers") ?: 0,
-                resourcePix = meta?.str("resource_pix") ?: torrent.str("resource_pix") ?: "",
-                resourceType = meta?.str("resource_type") ?: torrent.str("resource_type") ?: "",
-                videoEncode = meta?.str("video_encode") ?: torrent.str("video_encode") ?: "",
-                audioEncode = meta?.str("audio_encode") ?: torrent.str("audio_encode") ?: "",
-                resourceTeam = meta?.str("resource_team") ?: torrent.str("resource_team") ?: "",
-                edition = meta?.str("edition") ?: torrent.str("edition") ?: "",
-                downloadvolumefactor = torrent.dbl("downloadvolumefactor") ?: 1.0,
-                uploadvolumefactor = torrent.dbl("uploadvolumefactor") ?: 1.0,
-                labels = torrent["labels"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } } ?: emptyList(),
-                description = torrent.str("description") ?: "",
-                enclosure = torrent.str("enclosure") ?: "",
-                mediaTitle = media?.str("title") ?: meta?.str("cn_name") ?: meta?.str("en_name") ?: "",
-                mediaYear = media?.str("year") ?: meta?.str("year") ?: "",
-                mediaType = media?.str("type") ?: meta?.str("type") ?: "",
-                seasonEpisode = meta?.str("season_episode") ?: "",
-            )
-        }
-
         if (keyword.isNotBlank()) {
             val owner = _globalSearchSession.value
             val query = mutableListOf("keyword" to keyword)
@@ -3670,19 +3674,117 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     if (envelope.str("message") == "未搜索到任何资源") return emptyList()
                     error("资源搜索失败")
                 }
-                return parseItems(extractArrayPayload(payload) ?: error("资源搜索响应格式错误"))
+                return parseResourceItems(extractArrayPayload(payload) ?: error("资源搜索响应格式错误"))
             }
         }
         return when {
-            siteIds.isEmpty() -> parseItems(extractArray(authedRequest(listOf("search", "last")).getOrNull()?.body))
-            siteIds.size == 1 -> parseItems(extractArray(authedRequest(listOf("site", "resource", siteIds.first().toString())).getOrNull()?.body))
+            siteIds.isEmpty() -> parseResourceItems(extractArray(authedRequest(listOf("search", "last")).getOrNull()?.body))
+            siteIds.size == 1 -> parseResourceItems(extractArray(authedRequest(listOf("site", "resource", siteIds.first().toString())).getOrNull()?.body))
             else -> coroutineScope {
                 siteIds.take(10).map { sid ->
                     async {
-                        parseItems(extractArray(authedRequest(listOf("site", "resource", sid.toString())).getOrNull()?.body))
+                        parseResourceItems(extractArray(authedRequest(listOf("site", "resource", sid.toString())).getOrNull()?.body))
                     }
                 }.flatMap { it.await() }
             }
+        }
+    }
+
+    /**
+     * 通过 SSE 流式接口（`GET /api/v1/search/title/stream`）执行站点资源搜索并实时回调阶段进度与增量结果；
+     * 若服务端不支持流式、Cookie 续签仍 401 或发生传输/协议异常，自动回退至普通 REST 搜索接口，
+     * 遇到明确业务错误事件（`type == "error"`）则直接终止并抛出 [ResourceSearchBusinessException]。
+     */
+    suspend fun streamSearchResources(
+        keyword: String,
+        siteIds: List<Int> = emptyList(),
+        onProgress: (ResourceSearchStreamProgress) -> Unit = {},
+    ): List<ResourceItemDto> {
+        if (keyword.isBlank()) {
+            val results = searchResources(keyword, siteIds)
+            onProgress(
+                ResourceSearchStreamProgress(
+                    items = results,
+                    totalItems = results.size,
+                    finalResultApplied = true,
+                    isCompleted = true,
+                ),
+            )
+            return results
+        }
+
+        val (owner, auth) = synchronized(sessionLock) {
+            val current = _session.value as? SessionState.Authenticated
+                ?: throw IllegalStateException("请先登录 MoviePilot")
+            _globalSearchSession.value to current
+        }
+        val query = mutableListOf("keyword" to keyword)
+        if (siteIds.isNotEmpty()) query += "sites" to siteIds.joinToString(",")
+        val streamUrl = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("search", "title", "stream"), query)
+
+        try {
+            primeResourceCookie(expectedSession = auth, forceRefresh = false)
+            currentCoroutineContext().ensureActive()
+            if (_globalSearchSession.value !== owner) throw CancellationException("资源搜索所属会话已变更")
+
+            val reducer = ResourceSearchStreamReducer(json, ::parseResourceItems)
+            var receivedAnyFrame = false
+
+            suspend fun collectOnce(cookieRequest: NativeCookieRequest) {
+                transport.streamResourceSse(
+                    url = streamUrl,
+                    cookieRequest = cookieRequest,
+                ).collect { frame ->
+                    currentCoroutineContext().ensureActive()
+                    if (_globalSearchSession.value !== owner) {
+                        throw CancellationException("资源搜索所属会话已变更")
+                    }
+                    val rawData = frame.data.trim()
+                    if (rawData.isEmpty() || rawData == "[DONE]") return@collect
+                    receivedAnyFrame = true
+                    val snapshot = reducer.applyFrameJson(rawData)
+                    onProgress(snapshot)
+                    snapshot.businessError?.let { throw ResourceSearchBusinessException(it) }
+                }
+            }
+
+            try {
+                collectOnce(captureRequestCookies(auth))
+            } catch (_: NativeResourceSseUnauthorizedException) {
+                if (receivedAnyFrame) throw ResourceSearchStreamException.IncompleteStream()
+                primeResourceCookie(expectedSession = auth, forceRefresh = true)
+                currentCoroutineContext().ensureActive()
+                if (_globalSearchSession.value !== owner) {
+                    throw CancellationException("资源搜索所属会话已变更")
+                }
+                collectOnce(captureRequestCookies(auth))
+            }
+
+            if (_globalSearchSession.value !== owner) {
+                throw CancellationException("资源搜索所属会话已变更")
+            }
+            val finished = reducer.finish()
+            onProgress(finished)
+            return finished.items
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (business: ResourceSearchBusinessException) {
+            throw business
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (_globalSearchSession.value !== owner) {
+                throw CancellationException("资源搜索所属会话已变更")
+            }
+            val fallback = searchResources(keyword, siteIds)
+            onProgress(
+                ResourceSearchStreamProgress(
+                    items = fallback,
+                    totalItems = fallback.size,
+                    finalResultApplied = true,
+                    isCompleted = true,
+                ),
+            )
+            return fallback
         }
     }
 

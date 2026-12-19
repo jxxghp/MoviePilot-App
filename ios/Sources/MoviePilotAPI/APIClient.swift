@@ -399,56 +399,9 @@ public final class APIClient: Sendable {
             resourceCookies.capture(cookie)
           }
 
-          var currentEvent = "message"
-          var dataLines: [String] = []
-          var lineBuffer: [UInt8] = []
-          lineBuffer.reserveCapacity(512)
-
-          /// 接收到空行才交付合并后的完整事件。
-          func flushFrame() {
-            guard !dataLines.isEmpty else { return }
-            let joined = dataLines.joined(separator: "\n")
-            continuation.yield(
-              APISSEEvent(event: currentEvent, data: joined, controlHeader: controlHeader))
-            currentEvent = "message"
-            dataLines.removeAll(keepingCapacity: true)
+          try await Self.consumeSSEBytes(bytes, controlHeader: controlHeader) { event in
+            continuation.yield(event)
           }
-
-          /// 在 UTF-8 行边界处理 SSE 字段，兼容 CRLF。
-          func processLineBytes(_ rawBytes: [UInt8]) {
-            var bytesSlice = rawBytes[...]
-            if bytesSlice.last == 0x0D {  // '\r'
-              bytesSlice = bytesSlice.dropLast()
-            }
-            if bytesSlice.isEmpty {
-              flushFrame()
-              return
-            }
-            let line = String(decoding: bytesSlice, as: UTF8.self)
-            if line.hasPrefix(":") {
-              return
-            } else if line.hasPrefix("event:") {
-              currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
-            } else if line.hasPrefix("data:") {
-              let value = String(line.dropFirst(5))
-              dataLines.append(value.hasPrefix(" ") ? String(value.dropFirst()) : value)
-            }
-          }
-
-          // 逐字节切行以完整保留 SSE 空行分隔符（URLSession.AsyncBytes.lines 在 iOS 上会吞掉空行导致全部事件粘连至流结束）。
-          for try await byte in bytes {
-            try Task.checkCancellation()
-            if byte == 0x0A {  // '\n'
-              processLineBytes(lineBuffer)
-              lineBuffer.removeAll(keepingCapacity: true)
-            } else {
-              lineBuffer.append(byte)
-            }
-          }
-          if !lineBuffer.isEmpty {
-            processLineBytes(lineBuffer)
-          }
-          flushFrame()
           continuation.finish()
         } catch is CancellationError {
           continuation.finish()
@@ -469,6 +422,162 @@ public final class APIClient: Sendable {
         task.cancel()
       }
     }
+  }
+
+  /// 通过同源短效资源 Cookie 真流式消费受 `verify_resource_token` 保护的 SSE 事件流（如站点资源搜索流）。
+  /// 首次收到 401 且尚未产出帧时自动续签一次资源 Cookie 重试，不污染主登录态；非 `text/event-stream` 响应直接拒绝以供调用方回退。
+  public func streamResourceEvents(
+    _ endpoint: APIEndpoint,
+    extraHeaders: [String: String] = [:]
+  ) -> AsyncThrowingStream<APISSEEvent, Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task {
+        do {
+          try Task.checkCancellation()
+          guard token != nil else { throw APIError.invalidCredential }
+          guard endpoint.responseContract == .eventStream else { throw APIError.invalidEndpoint }
+          let target = try endpoint.url(for: address)
+
+          let cookie = try await resourceCookies.resolve(for: target) {
+            let refreshEndpoint = try APIEndpoint(path: ["media", "source"])
+            _ = try await self.request(refreshEndpoint, as: [JSONValue].self)
+          }
+
+          var yieldedAny = false
+          do {
+            try await openResourceSSE(
+              endpoint, url: target, cookie: cookie, extraHeaders: extraHeaders
+            ) { event in
+              yieldedAny = true
+              continuation.yield(event)
+            }
+          } catch APIError.unauthorized where !yieldedAny {
+            resourceCookies.remove(cookie)
+            let renewed = try await resourceCookies.resolve(for: target) {
+              let refreshEndpoint = try APIEndpoint(path: ["media", "source"])
+              _ = try await self.request(refreshEndpoint, as: [JSONValue].self)
+            }
+            try await openResourceSSE(
+              endpoint, url: target, cookie: renewed, extraHeaders: extraHeaders
+            ) { event in
+              continuation.yield(event)
+            }
+          }
+          continuation.finish()
+        } catch is CancellationError {
+          continuation.finish()
+        } catch let error as APIError {
+          continuation.finish(throwing: error)
+        } catch let error as URLError {
+          if error.code == .cancelled {
+            continuation.finish()
+          } else {
+            continuation.finish(
+              throwing: error.code == .timedOut ? APIError.timedOut : APIError.unavailable)
+          }
+        } catch {
+          continuation.finish(throwing: APIError.unavailable)
+        }
+      }
+      continuation.onTermination = { _ in
+        task.cancel()
+      }
+    }
+  }
+
+  /// 以资源 Cookie 发起单次同源 SSE 请求并校验 `text/event-stream` 响应类型。
+  private func openResourceSSE(
+    _ endpoint: APIEndpoint,
+    url: URL,
+    cookie: APIResourceCookie,
+    extraHeaders: [String: String],
+    yield: (APISSEEvent) -> Void
+  ) async throws {
+    try Task.checkCancellation()
+    var request = URLRequest(
+      url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+      timeoutInterval: max(endpoint.timeout, 120))
+    request.httpMethod = endpoint.method.rawValue
+    request.httpBody = endpoint.body
+    request.httpShouldHandleCookies = false
+    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+    request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+    request.setValue(currentLanguage.rawValue, forHTTPHeaderField: "X-MoviePilot-Locale")
+    request.setValue(cookie.header, forHTTPHeaderField: "Cookie")
+    for (key, value) in extraHeaders {
+      request.setValue(value, forHTTPHeaderField: key)
+    }
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+
+    let (bytes, raw) = try await session.bytes(for: request)
+    defer { bytes.task.cancel() }
+    guard let http = raw as? HTTPURLResponse, http.url == url else {
+      throw APIError.invalidResponse
+    }
+    try await Self.checkStatus(http, bytes: bytes)
+    guard http.mimeType?.lowercased() == "text/event-stream" else {
+      throw APIError.invalidResponse
+    }
+    if token != nil, let refreshedCookie = APIResourceCookie(response: http) {
+      resourceCookies.capture(refreshedCookie)
+    }
+    let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
+    try await Self.consumeSSEBytes(bytes, controlHeader: controlHeader, yield: yield)
+  }
+
+  /// 逐字节切行消费 SSE 事件流，完整保留空行帧边界并兼容 CRLF。
+  private static func consumeSSEBytes(
+    _ bytes: URLSession.AsyncBytes,
+    controlHeader: String?,
+    yield: (APISSEEvent) -> Void
+  ) async throws {
+    var currentEvent = "message"
+    var dataLines: [String] = []
+    var lineBuffer: [UInt8] = []
+    lineBuffer.reserveCapacity(512)
+
+    func flushFrame() {
+      guard !dataLines.isEmpty else { return }
+      let joined = dataLines.joined(separator: "\n")
+      yield(APISSEEvent(event: currentEvent, data: joined, controlHeader: controlHeader))
+      currentEvent = "message"
+      dataLines.removeAll(keepingCapacity: true)
+    }
+
+    func processLineBytes(_ rawBytes: [UInt8]) {
+      var bytesSlice = rawBytes[...]
+      if bytesSlice.last == 0x0D {  // '\r'
+        bytesSlice = bytesSlice.dropLast()
+      }
+      if bytesSlice.isEmpty {
+        flushFrame()
+        return
+      }
+      let line = String(decoding: bytesSlice, as: UTF8.self)
+      if line.hasPrefix(":") {
+        return
+      } else if line.hasPrefix("event:") {
+        currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+      } else if line.hasPrefix("data:") {
+        let value = String(line.dropFirst(5))
+        dataLines.append(value.hasPrefix(" ") ? String(value.dropFirst()) : value)
+      }
+    }
+
+    // 逐字节切行以完整保留 SSE 空行分隔符（URLSession.AsyncBytes.lines 在 iOS 上会吞掉空行导致全部事件粘连至流结束）。
+    for try await byte in bytes {
+      try Task.checkCancellation()
+      if byte == 0x0A {  // '\n'
+        processLineBytes(lineBuffer)
+        lineBuffer.removeAll(keepingCapacity: true)
+      } else {
+        lineBuffer.append(byte)
+      }
+    }
+    if !lineBuffer.isEmpty {
+      processLineBytes(lineBuffer)
+    }
+    flushFrame()
   }
 
   /// 通过标准 `multipart/form-data` 上传文件/图片/音频至同源接口并解码标准响应包装。

@@ -59,6 +59,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.moviepilot.designsystem.NativeFormInputRow
@@ -113,6 +114,8 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.ResourceFilterResultDto
 import com.moviepilot.rustbridge.ResourceGroupDto
 import com.moviepilot.rustbridge.ResourceItemDto
+import com.moviepilot.rustbridge.ResourceSearchBusinessException
+import com.moviepilot.rustbridge.ResourceSearchStreamProgress
 import com.moviepilot.rustbridge.ServiceConfigDto
 import com.moviepilot.rustbridge.SiteItemDto
 import com.moviepilot.rustbridge.StorageConfigDto
@@ -125,6 +128,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * 站点资源搜索与浏览页（统一升级为 `ExpressiveTintedScaffold`）：
@@ -157,6 +161,11 @@ fun ResourceSearchScreen(
 
     var rawItems by remember { mutableStateOf<List<ResourceItemDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var isStreamingSearch by remember { mutableStateOf(false) }
+    var streamProgressText by remember { mutableStateOf<String?>(null) }
+    var streamProgressValue by remember { mutableStateOf<Double?>(null) }
+    var streamTotalCount by remember { mutableStateOf(0) }
+    var streamFilteredEmptyMessage by remember { mutableStateOf<String?>(null) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var sortMode by rememberSaveable { mutableStateOf("seeders") } // seeders | size_desc | size_asc | group_count
@@ -212,34 +221,74 @@ fun ResourceSearchScreen(
         selectedSeasons = emptySet()
     }
 
-    /** 只接受最后一次搜索的结果，超时或请求失败时保留此前结果。 */
+    /** 只接受最后一次搜索的结果；关键词搜索优先通过 SSE 边搜边渲染，网络异常自动回退普通接口，失败且未收到新结果时保留此前结果。 */
     fun triggerSearch(
         mode: String = siteScopeMode,
         customIds: Set<Int> = selectedBrowseSiteIds,
     ) {
         val term = keyword
         val idsList = resolvedSearchSiteIds(mode, customIds)
+        val useStream = term.isNotBlank()
+        val previousItems = rawItems
         searchJob?.cancel()
         isLoading = true
+        isStreamingSearch = useStream
+        streamProgressText = if (useStream) "正在搜索站点资源…" else null
+        streamProgressValue = null
+        streamTotalCount = 0
+        streamFilteredEmptyMessage = null
         searchError = null
+        if (useStream) {
+            rawItems = emptyList()
+        }
         searchJob = scope.launch {
+            var receivedAnyUpdate = false
             try {
-                val fetched = repository.searchResources(term, idsList)
-                val first = sites.firstOrNull { it.isActive }
-                val results = if (fetched.isEmpty() && term.isBlank() && idsList.isEmpty() && first != null) {
-                    repository.searchResources("", listOf(first.id))
+                if (useStream) {
+                    val finalResults = repository.streamSearchResources(term, idsList) { snapshot: ResourceSearchStreamProgress ->
+                        if (!isActive) return@streamSearchResources
+                        receivedAnyUpdate = receivedAnyUpdate || snapshot.items.isNotEmpty() || snapshot.finalResultApplied
+                        rawItems = snapshot.items
+                        streamProgressText = snapshot.progressText ?: streamProgressText
+                        streamProgressValue = snapshot.progressValue ?: streamProgressValue
+                        streamTotalCount = maxOf(snapshot.totalItems, snapshot.items.size)
+                        streamFilteredEmptyMessage = snapshot.filteredEmptyMessage
+                    }
+                    if (isActive) {
+                        rawItems = finalResults
+                        streamTotalCount = maxOf(streamTotalCount, finalResults.size)
+                    }
                 } else {
-                    fetched
+                    val fetched = repository.searchResources(term, idsList)
+                    val first = sites.firstOrNull { it.isActive }
+                    val results = if (fetched.isEmpty() && idsList.isEmpty() && first != null) {
+                        repository.searchResources("", listOf(first.id))
+                    } else {
+                        fetched
+                    }
+                    if (isActive) rawItems = results
                 }
-                if (isActive) rawItems = results
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (business: ResourceSearchBusinessException) {
+                if (isActive) {
+                    searchError = business.message ?: "资源搜索失败"
+                }
             } catch (_: InterruptedIOException) {
-                if (isActive) searchError = "资源搜索超时，请重试"
+                if (isActive) {
+                    if (useStream && !receivedAnyUpdate && rawItems.isEmpty()) rawItems = previousItems
+                    searchError = "资源搜索超时，请重试"
+                }
             } catch (_: Exception) {
-                if (isActive) searchError = "资源搜索失败，请重试"
+                if (isActive) {
+                    if (useStream && !receivedAnyUpdate && rawItems.isEmpty()) rawItems = previousItems
+                    searchError = "资源搜索失败，请重试"
+                }
             } finally {
-                if (isActive) isLoading = false
+                if (isActive) {
+                    isLoading = false
+                    isStreamingSearch = false
+                }
             }
         }
     }
@@ -727,11 +776,71 @@ fun ResourceSearchScreen(
 
             Spacer(Modifier.height(10.dp))
 
+            if (isLoading && isStreamingSearch) {
+                val discoveredCount = maxOf(streamTotalCount, rawItems.size)
+                val progressFraction = streamProgressValue?.let { (it / 100.0).coerceIn(0.0, 1.0).toFloat() }
+                CinematicPanel(
+                    padding = 12.dp,
+                    cornerRadius = 18.dp,
+                    showsShadow = false,
+                    modifier = Modifier.padding(horizontal = margin),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.accent,
+                            )
+                            Text(
+                                text = streamProgressText?.takeIf { it.isNotBlank() } ?: "正在搜索站点资源…",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (discoveredCount > 0) {
+                                NativeAdaptiveBadge("已找到 $discoveredCount 个", tint = colors.accent)
+                            }
+                            streamProgressValue?.let { pct ->
+                                Text(
+                                    text = "${pct.roundToInt().coerceIn(0, 100)}%",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (progressFraction != null) {
+                            LinearProgressIndicator(
+                                progress = { progressFraction },
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                                color = colors.accent,
+                                trackColor = colors.chipFill,
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                                color = colors.accent,
+                                trackColor = colors.chipFill,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
             val error = searchError
             if (error != null && displayedGroups.isNotEmpty()) {
                 Text(error, color = colors.warning, modifier = Modifier.padding(horizontal = margin))
             }
-            if (isLoading) {
+            if (isLoading && rawItems.isEmpty()) {
                 NativeCardListSkeleton(
                     style = SkeletonCardStyle.ResourceCard,
                     count = 5,
@@ -743,9 +852,17 @@ fun ResourceSearchScreen(
                     CinematicPanel(padding = 28.dp, showsShadow = false) {
                         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(38.dp))
-                            Text(error ?: "暂无匹配的站点资源", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                error ?: streamFilteredEmptyMessage ?: "暂无匹配的站点资源",
+                                color = colors.textPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                            )
                             if (error != null) {
                                 TextButton(onClick = { triggerSearch() }) { Text("重试") }
+                            } else if (streamFilteredEmptyMessage != null) {
+                                Text("可放宽系统过滤规则或调整搜索关键词后重试。", color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                             } else {
                                 Text("可输入关键词搜索，或选择具体站点后点击「浏览」查看最新种子。", color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                             }

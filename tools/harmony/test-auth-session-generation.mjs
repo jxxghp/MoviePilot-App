@@ -22,7 +22,7 @@ function deferred() { let resolve; const promise = new Promise(done => { resolve
 
 /** 只加载仓库新增的纯会话依赖，其它未声明导入仍然失败。 */
 const agentPureImports = new Set(['./ScrapingField', './ScrapingForm', './ScrapingPolicy', './SystemPolicy', './SystemField', './SystemForm', './SitePolicy', './SiteFormOptions', './SiteEditor', './DownloadTaskSettings', './UserFormOptions', './AgentConversationModel', './AgentConversationAdapter',
-  './AgentConversationCallbacks', './AgentConversationController', './AgentHistoryProtocol', './AgentHistoryRecovery'])
+  './AgentConversationCallbacks', './AgentConversationController', './AgentHistoryProtocol', './AgentHistoryRecovery', './ResourceSearchStream'])
 
 /** 只替换系统边界；生产方法与白名单内纯依赖由 SDK 编译后递归执行。 */
 function compile(code, mocks = {}, globals = {}, pureModules = new Map()) {

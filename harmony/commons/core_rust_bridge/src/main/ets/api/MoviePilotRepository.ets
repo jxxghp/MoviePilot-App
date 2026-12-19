@@ -22,6 +22,12 @@ import { AgentConversationCodec, AgentConversationHistory } from './AgentConvers
 import { AgentHistoryProtocol, AgentHistoryRejected } from './AgentHistoryProtocol';
 import { AgentConversationCallbacks } from './AgentConversationCallbacks';
 import { AgentConversationController } from './AgentConversationController';
+import {
+  ResourceSearchBusinessError,
+  ResourceSearchStreamError,
+  ResourceSearchStreamProgress,
+  ResourceSearchStreamReducer
+} from './ResourceSearchStream';
 
 /** 创建权限尚未完成校验的状态，兼容脱离 ArkUI 的仓库测试夹具。 */
 function newUnknownPermissionState(): HarmonyPermissionState {
@@ -9426,6 +9432,182 @@ export class MoviePilotRepository {
       out.push(parsedItem);
     }
     return out;
+  }
+
+  /** 确保已持有后端同源短效资源 Cookie（`GET /api/v1/media/source`），支持 401 时强制续签。 */
+  private async ensureResourceCookie(forceRefresh: boolean = false): Promise<void> {
+    if (this.token.length === 0) { return; }
+    if (!forceRefresh && this.transport.hasCookie('MoviePilot')) { return; }
+    await this.get(['media', 'source']);
+  }
+
+  /**
+   * 通过 SSE 流式接口（`GET /api/v1/search/title/stream`）执行站点资源搜索并实时回调阶段进度与增量结果；
+   * 若服务端不支持流式、资源 Cookie 续签后仍 401 或发生传输/协议异常，自动回退至普通 REST 搜索接口；
+   * 遇到明确业务错误事件（`type === 'error'`）时直接抛出 `ResourceSearchBusinessError` 且不回退。
+   */
+  async streamSearchSiteResources(
+    keyword: string,
+    siteIds: number[] = [],
+    onProgress?: (snapshot: ResourceSearchStreamProgress<MpResourceItem>) => void,
+    onRegisterCancel?: (cancel: () => void) => void
+  ): Promise<MpResourceItem[]> {
+    const cleanKeyword = keyword.trim();
+    if (cleanKeyword.length === 0) {
+      const results = await this.searchSiteResources(keyword, siteIds);
+      if (onProgress) {
+        onProgress({
+          items: results.slice(),
+          progressText: '',
+          progressValue: 100,
+          stage: 'done',
+          totalItems: results.length,
+          candidateCount: 0,
+          hasFilterRejections: false,
+          finalResultApplied: true,
+          isCompleted: true,
+          businessError: '',
+          filteredEmptyMessage: ''
+        });
+      }
+      return results;
+    }
+
+    const owner = this.authLifecycleGeneration();
+    const activeToken = this.token;
+    const activeBase = this.baseUrl;
+    const q: Record<string, string> = {};
+    q['keyword'] = cleanKeyword;
+    if (siteIds.length > 0) { q['sites'] = siteIds.join(','); }
+    const streamUrl = RustCoreBridge.buildV3EndpointUrl(activeBase, ['search', 'title', 'stream'], q);
+
+    let cancelled = false;
+    let activeHandle: NativeSsePostRequest | null = null;
+    const cancelStream = (): void => {
+      cancelled = true;
+      if (activeHandle) {
+        activeHandle.cancel();
+        activeHandle = null;
+      }
+    };
+    if (onRegisterCancel) { onRegisterCancel(cancelStream); }
+
+    const parseStreamItem = (rec: Record<string, Object>): MpResourceItem | null => {
+      const parsedItem = this.parseResourceRecord(rec);
+      const sid = parsedItem.siteId ?? 0;
+      if (siteIds.length > 1 && sid > 0 && !siteIds.includes(sid)) { return null; }
+      return parsedItem;
+    };
+    const keyOfItem = (item: MpResourceItem): string => {
+      const enc = item.enclosure.trim();
+      const page = item.pageUrl.trim();
+      const identity = enc.length > 0 ? enc : (page.length > 0 ? page : item.title);
+      return `${item.siteId ?? 0}|${item.siteName}|${identity}`;
+    };
+
+    try {
+      await this.ensureResourceCookie(false);
+      if (cancelled || owner !== this.authLifecycleGeneration()) {
+        throw new Error('SSE_CANCELLED');
+      }
+
+      const reducer = new ResourceSearchStreamReducer<MpResourceItem>(parseStreamItem, keyOfItem);
+      let receivedAnyFrame = false;
+
+      const collectOnce = async (): Promise<void> => {
+        let frameError: Error | null = null;
+        const handle = this.transport.startResourceSseGet(
+          streamUrl,
+          activeToken,
+          {},
+          (ev: SseEventChunk) => {
+            if (cancelled || frameError !== null || owner !== this.authLifecycleGeneration()) { return; }
+            const rawData = ev.data.trim();
+            if (rawData.length === 0 || rawData === '[DONE]') { return; }
+            receivedAnyFrame = true;
+            try {
+              const snap = reducer.applyFrameJson(rawData);
+              if (onProgress) { onProgress(snap); }
+              if (snap.businessError.length > 0) {
+                frameError = new ResourceSearchBusinessError(snap.businessError);
+                handle.cancel();
+              }
+            } catch (err) {
+              frameError = err instanceof Error
+                ? err
+                : new ResourceSearchStreamError('INVALID_EVENT_JSON', '搜索流事件 JSON 格式无效');
+              handle.cancel();
+            }
+          }
+        );
+        activeHandle = handle;
+        try {
+          await handle.completion;
+        } catch (completionErr) {
+          if (frameError !== null) { throw frameError; }
+          if (cancelled) { throw new Error('SSE_CANCELLED'); }
+          throw completionErr instanceof Error ? completionErr : new Error('SSE_NETWORK_ERROR');
+        } finally {
+          if (activeHandle === handle) { activeHandle = null; }
+        }
+        if (frameError !== null) { throw frameError; }
+      };
+
+      try {
+        await collectOnce();
+      } catch (firstErr) {
+        if (firstErr instanceof ResourceSearchBusinessError) { throw firstErr; }
+        if (cancelled || owner !== this.authLifecycleGeneration()) {
+          throw new Error('SSE_CANCELLED');
+        }
+        if (firstErr instanceof Error && firstErr.message === 'SSE_RESOURCE_UNAUTHORIZED' && !receivedAnyFrame) {
+          await this.ensureResourceCookie(true);
+          if (cancelled || owner !== this.authLifecycleGeneration()) {
+            throw new Error('SSE_CANCELLED');
+          }
+          await collectOnce();
+        } else {
+          throw firstErr instanceof Error ? firstErr : new Error('SSE_NETWORK_ERROR');
+        }
+      }
+
+      if (cancelled || owner !== this.authLifecycleGeneration()) {
+        throw new Error('SSE_CANCELLED');
+      }
+      const completed = reducer.finish();
+      if (onProgress) { onProgress(completed); }
+      return completed.items;
+    } catch (err) {
+      if (err instanceof ResourceSearchBusinessError) { throw err; }
+      if (
+        cancelled ||
+        owner !== this.authLifecycleGeneration() ||
+        (err instanceof Error && err.message === 'SSE_CANCELLED')
+      ) {
+        throw err instanceof Error ? err : new Error('SSE_CANCELLED');
+      }
+      // 服务端不支持流式、Cookie 续签失败或传输异常时自动回退至普通 REST 搜索接口。
+      const fallback = await this.searchSiteResources(keyword, siteIds);
+      if (cancelled || owner !== this.authLifecycleGeneration()) {
+        throw new Error('SSE_CANCELLED');
+      }
+      if (onProgress) {
+        onProgress({
+          items: fallback.slice(),
+          progressText: '',
+          progressValue: 100,
+          stage: 'done',
+          totalItems: fallback.length,
+          candidateCount: 0,
+          hasFilterRejections: false,
+          finalResultApplied: true,
+          isCompleted: true,
+          businessError: '',
+          filteredEmptyMessage: ''
+        });
+      }
+      return fallback;
+    }
   }
 
   /** 推送资源种子到指定下载器。 */

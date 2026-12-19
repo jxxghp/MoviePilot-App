@@ -729,6 +729,11 @@ class NativeHandler(BaseHTTPRequestHandler):
                 self.mediaserver_stream_info_endpoint(name)
                 return
         if name in self.server.profiles and self.command == "GET":
+            if endpoint == "api/v1/search/title/stream" or re.fullmatch(
+                r"api/v1/search/media/1[0-9]{2}/stream", endpoint
+            ):
+                self.search_stream_endpoint(name, endpoint)
+                return
             if endpoint == "api/v1/media/recognize_file":
                 self.file_recognition_endpoint(name)
                 return
@@ -2697,6 +2702,47 @@ class NativeHandler(BaseHTTPRequestHandler):
                 time.sleep(0.5)
         except OSError:
             pass  # 客户端主动取消流后结束本连接，不污染测试输出。
+
+    def search_stream_endpoint(self, name, endpoint):
+        """还原后端资源搜索 SSE 流协议：仅校验资源 Cookie，按序输出 append、replace 与 done 事件。"""
+        with self.server.lock:
+            profile = self.server.profiles[name]
+            profile["counts"][f"GET {endpoint}"] += 1
+            mode = profile["mode"]
+        if mode == "expired" or self.headers.get("Cookie") != f"MoviePilot={self.resource_token(name)}":
+            return self.reply(401, {"detail": "Not authenticated"})
+        if not self.permissions(mode)["search"]:
+            return self.reply(403, {"detail": "用户权限不足"})
+        items = [
+            {
+                "torrent_info": {
+                    "site": 3, "site_name": "合成站",
+                    "title": "Synthetic.Movie.2025.2160p.WEB-DL.H265-SYN",
+                    "description": "合成资源 4K 中字免费种",
+                    "enclosure": "https://tracker.example.test/download/9001",
+                    "size": 12_884_901_888.0, "seeders": 64, "peers": 5, "grabs": 120,
+                    "downloadvolumefactor": 0.0, "uploadvolumefactor": 2.0,
+                    "date_elapsed": "2小时", "labels": ["中字", "官方"], "pri_order": 99,
+                    "media_source": "themoviedb", "media_id": "113",
+                },
+                "meta_info": {
+                    "resource_pix": "2160p", "video_encode": "H265",
+                    "edition": "WEB-DL", "season_episode": "",
+                },
+            }
+        ]
+        events = [
+            {"type": "append", "stage": "searching", "value": 50, "text": "正在搜索 合成站 ...", "items": items, "total_items": 1},
+            {"type": "replace", "stage": "filtered", "value": 100, "text": "过滤匹配完成，共 1 个资源", "items": items, "total_items": 1},
+            {"type": "done", "stage": "done", "text": "搜索完成，共 1 个资源", "total_items": 1},
+        ]
+        body = "".join(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n" for ev in events).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def plugin_list_endpoint(self, name):
         """按管理员权限返回插件市场或已安装原始数组载荷。"""

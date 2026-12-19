@@ -52,6 +52,9 @@ data class NativeHttpResponse(
     val headers: Map<String, String>,
 )
 
+/** 资源 Cookie 鉴权的 SSE 端点返回 401，由仓库层自动续签一次资源 Cookie 后重试，不直接登出主会话。 */
+class NativeResourceSseUnauthorizedException(message: String) : IllegalStateException(message)
+
 /** Agent 业务帧保留真实响应控制头，避免 ACK 通道被误当成助手正文流。 */
 data class NativeAgentSseFrame(
     val event: SseEventFfi, val controlHeader: String?, val historyHeader: String? = null,
@@ -736,6 +739,22 @@ class NativeHttpTransport(
             .map { it.event }
     }
 
+    /** 通过同源短效资源 Cookie 订阅受 `verify_resource_token` 保护的 SSE 流（如站点资源搜索流），401 时交由调用方续签重试而不强制登出主会话。 */
+    fun streamResourceSse(
+        url: String,
+        cookieRequest: NativeCookieRequest,
+        extraHeaders: Map<String, String> = emptyMap(),
+    ): Flow<SseEventFfi> = streamSseFrames(
+        url = url,
+        token = null,
+        bodyJson = null,
+        extraHeaders = extraHeaders,
+        onAuthFailure = null,
+        requireEventStream = true,
+        cookieRequest = cookieRequest,
+        unauthorizedAsResourceCookieError = true,
+    ).map { it.event }
+
     /** Agent 使用发起时固定的认证失效处理器，检查 HTTP/MIME 后才交付业务帧。 */
     fun streamAgentSse(
         url: String,
@@ -772,6 +791,7 @@ class NativeHttpTransport(
         requireEventStream: Boolean,
         cookieRequest: NativeCookieRequest,
         requiredHistoryVersion: String? = null,
+        unauthorizedAsResourceCookieError: Boolean = false,
     ): Flow<NativeAgentSseFrame> = callbackFlow {
         val reqBuilder = Request.Builder()
             .url(url)
@@ -794,6 +814,9 @@ class NativeHttpTransport(
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
                         val errorBody = response.body?.string().orEmpty()
+                        if (unauthorizedAsResourceCookieError && response.code == 401) {
+                            throw NativeResourceSseUnauthorizedException("资源流鉴权已过期 (HTTP 401)")
+                        }
                         val decision = notifyAuthDecision(onAuthFailure, response.code, errorBody, response.request)
                         throw IllegalStateException(
                             if (decision == "logout") "登录状态已过期" else "SSE 流式连接失败 (HTTP ${response.code})",
@@ -801,7 +824,13 @@ class NativeHttpTransport(
                     }
                     if (requireEventStream && response.header("Content-Type")
                             ?.substringBefore(';')?.trim()?.equals("text/event-stream", ignoreCase = true) != true) {
-                        throw IllegalStateException("智能助手返回了非流式响应，请重新打开会话记录。")
+                        throw IllegalStateException(
+                            if (unauthorizedAsResourceCookieError) {
+                                "资源搜索未返回流式响应"
+                            } else {
+                                "智能助手返回了非流式响应，请重新打开会话记录。"
+                            },
+                        )
                     }
                     val historyHeader = response.headers("X-MoviePilot-Agent-History").singleOrNull()
                     if (requiredHistoryVersion != null && historyHeader != requiredHistoryVersion) {

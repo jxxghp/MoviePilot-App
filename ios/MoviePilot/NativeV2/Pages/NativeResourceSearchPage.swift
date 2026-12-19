@@ -64,6 +64,12 @@ struct NativeResourceSearchPage: View {
   @State private var showsAllFiltersSheet = false
 
   @State private var isLoading = true
+  @State private var isStreamingSearch = false
+  @State private var streamProgressText: String?
+  @State private var streamProgressValue: Double?
+  @State private var streamTotalCount = 0
+  @State private var streamFilteredEmptyMessage: String?
+  @State private var streamErrorMessage: String?
   @State private var isLoadingMore = false
   @State private var loadFailed = false
   @State private var attempt = 0
@@ -113,20 +119,13 @@ struct NativeResourceSearchPage: View {
           if let feedback {
             feedbackBanner(feedback)
           }
+          if isLoading {
+            searchProgressCard
+              .transition(.opacity)
+          }
           if isLoading && results.isEmpty {
-            VStack(spacing: 14) {
-              HStack(spacing: 8) {
-                ProgressView().controlSize(.small).tint(.primary)
-                Text(loadingMessage)
-                  .font(.footnote)
-                  .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-              }
-              .padding(.horizontal, 4)
-              .frame(minHeight: 32)
-              NativeCardListSkeletonView(count: 5, style: .torrentCard, spacing: 11)
-            }
-            .transition(.opacity)
+            NativeCardListSkeletonView(count: 5, style: .torrentCard, spacing: 11)
+              .transition(.opacity)
           } else if loadFailed && results.isEmpty {
             failureCard
           } else if displayedResults.isEmpty {
@@ -136,7 +135,7 @@ struct NativeResourceSearchPage: View {
               ForEach(displayedResults) { item in
                 resourceCard(item)
               }
-              if canLoadMore, case .lastResults = target, queryMode != .lastResults {
+              if canLoadMore, !isLoading, case .lastResults = target, queryMode != .lastResults {
                 loadMoreFooter
               }
             }
@@ -230,10 +229,55 @@ struct NativeResourceSearchPage: View {
   private var navigationTitle: String {
     switch target {
     case .lastResults:
-      results.isEmpty ? "站点资源" : "站点资源 (\(displayedResults.count))"
+      let count = isLoading ? max(results.count, streamTotalCount) : displayedResults.count
+      return count == 0 ? "站点资源" : "站点资源 (\(count))"
     case .media(_, let title, let season):
-      if let season { "\(title) S\(String(format: "%02d", season))" } else { "\(title) · 资源" }
+      return if let season { "\(title) S\(String(format: "%02d", season))" } else { "\(title) · 资源" }
     }
+  }
+
+  /// 对标 Web `resource.vue` 的实时搜索进度卡：展示后端实时阶段文案、已发现条数与进度条，并在已有结果到达时持续置顶提示。
+  private var searchProgressCard: some View {
+    let discoveredCount = max(results.count, streamTotalCount)
+    let clampedProgress = streamProgressValue.map { min(100, max(0, $0)) }
+    return CinematicPanel(padding: 12, cornerRadius: 18, style: .subtle) {
+      VStack(alignment: .leading, spacing: 9) {
+        HStack(spacing: 10) {
+          ProgressView()
+            .controlSize(.small)
+            .tint(appearance.accentColor)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(streamProgressText ?? loadingMessage)
+              .font(.footnote.weight(.medium))
+              .foregroundStyle(.primary)
+              .lineLimit(2)
+            if isStreamingSearch && discoveredCount > 0 {
+              Text("已发现 \(discoveredCount) 条资源，搜索中将实时更新")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            }
+          }
+          Spacer(minLength: 6)
+          if let clampedProgress {
+            Text("\(Int(clampedProgress.rounded()))%")
+              .font(.caption.monospacedDigit().weight(.semibold))
+              .foregroundStyle(appearance.accentColor)
+          }
+        }
+        if isStreamingSearch {
+          if let clampedProgress {
+            ProgressView(value: clampedProgress, total: 100)
+              .progressViewStyle(.linear)
+              .tint(appearance.accentColor)
+          } else {
+            ProgressView()
+              .progressViewStyle(.linear)
+              .tint(appearance.accentColor)
+          }
+        }
+      }
+    }
+    .accessibilityIdentifier("native-resource-search-progress")
   }
 
   private var loadingMessage: String {
@@ -468,7 +512,7 @@ struct NativeResourceSearchPage: View {
         }
         .padding(.trailing, 4)
         .buttonStyle(.plain)
-        .disabled(isLoading || !canSubmit)
+        .disabled(!canSubmit)
         .accessibilityLabel(hasKeyword ? "搜索资源" : "浏览站点资源")
         .accessibilityIdentifier("native-resource-search-submit")
       }
@@ -793,7 +837,12 @@ struct NativeResourceSearchPage: View {
     CinematicPanel {
       VStack(spacing: 10) {
         Image(systemName: "tray").font(.largeTitle).foregroundStyle(.secondary)
-        Text(results.isEmpty ? "未找到匹配的站点资源" : "当前筛选条件下没有资源").font(.headline)
+        Text(
+          results.isEmpty
+            ? (streamFilteredEmptyMessage ?? "未找到匹配的站点资源") : "当前筛选条件下没有资源"
+        )
+        .font(.headline)
+        .multilineTextAlignment(.center)
         if !results.isEmpty && filter.activeCount > 0 {
           Button("清空筛选条件") { filter.clearAll() }.frame(minHeight: 40)
         } else if results.isEmpty, case .lastResults = target, queryMode == .lastResults {
@@ -825,7 +874,8 @@ struct NativeResourceSearchPage: View {
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
-        Label("暂时无法检索站点资源", systemImage: "exclamationmark.triangle").font(.headline)
+        Label(streamErrorMessage ?? "暂时无法检索站点资源", systemImage: "exclamationmark.triangle")
+          .font(.headline)
         Button("重试") { attempt += 1 }.frame(minHeight: 44)
           .accessibilityIdentifier("native-resource-retry")
       }
@@ -993,12 +1043,95 @@ struct NativeResourceSearchPage: View {
     }
   }
 
+  /// 为关键词模糊搜索与媒体精确搜索构造 SSE 流式端点；上次缓存结果与单站直连浏览继续走普通 REST 端点。
+  private func buildSearchStreamEndpoint(page: Int) throws -> APIEndpoint? {
+    switch target {
+    case .lastResults:
+      switch queryMode {
+      case .lastResults, .siteResource:
+        return nil
+      case .keyword(let term, let scope):
+        var query = [
+          URLQueryItem(name: "keyword", value: term),
+          URLQueryItem(name: "page", value: String(page)),
+        ]
+        if let siteQueryValue = resolvedSitesQueryValue(for: scope) {
+          query.append(URLQueryItem(name: "sites", value: siteQueryValue))
+        }
+        return try APIEndpoint(
+          path: ["search", "title", "stream"],
+          query: query,
+          responseContract: .eventStream,
+          maximumResponseBytes: 24 * 1024 * 1024,
+          timeout: 120)
+      }
+    case .media(let identity, let title, let season):
+      let siteQueryValue = resolvedSitesQueryValue(for: siteScope)
+      if !Self.isValidMediaIdentity(identity) {
+        var query = [
+          URLQueryItem(
+            name: "keyword", value: title.trimmingCharacters(in: .whitespacesAndNewlines)),
+          URLQueryItem(name: "page", value: String(page)),
+        ]
+        if let siteQueryValue { query.append(URLQueryItem(name: "sites", value: siteQueryValue)) }
+        return try APIEndpoint(
+          path: ["search", "title", "stream"],
+          query: query,
+          responseContract: .eventStream,
+          maximumResponseBytes: 24 * 1024 * 1024,
+          timeout: 120)
+      }
+      var query = [
+        URLQueryItem(name: "media_source", value: identity.source),
+        URLQueryItem(name: "mtype", value: identity.type),
+      ]
+      if let season { query.append(URLQueryItem(name: "season", value: String(season))) }
+      if let siteQueryValue { query.append(URLQueryItem(name: "sites", value: siteQueryValue)) }
+      return try APIEndpoint(
+        path: ["search", "media", identity.mediaID, "stream"],
+        query: query,
+        responseContract: .eventStream,
+        maximumResponseBytes: 24 * 1024 * 1024,
+        timeout: 120)
+    }
+  }
+
+  /// 执行资源搜索：优先对接后端 SSE 流式搜索并边搜边展示，流式连接异常时自动回退至普通 REST 端点（对齐 Web `resource.vue`）。
   private func performSearch() async {
     isLoading = true
+    isStreamingSearch = false
+    streamProgressText = nil
+    streamProgressValue = nil
+    streamTotalCount = 0
+    streamFilteredEmptyMessage = nil
+    streamErrorMessage = nil
     loadFailed = false
     currentPage = 0
-    defer { isLoading = false }
+    defer {
+      isLoading = false
+      isStreamingSearch = false
+    }
+
     do {
+      if let streamEndpoint = try buildSearchStreamEndpoint(page: 0) {
+        isStreamingSearch = true
+        do {
+          try await performStreamSearch(endpoint: streamEndpoint)
+          return
+        } catch is CancellationError {
+          return
+        } catch {
+          // 渐进式搜索流连接或协议失败时（例如旧版后端无 `/stream` 路由），自动回退到普通请求。
+          try Task.checkCancellation()
+          isStreamingSearch = false
+          streamProgressText = nil
+          streamProgressValue = nil
+          streamTotalCount = 0
+          streamFilteredEmptyMessage = nil
+          results = []
+        }
+      }
+
       let endpoint = try buildSearchEndpoint(page: 0)
       let requirement: PermissionRequirement =
         queryMode.isSiteResource ? .init(category: .manage) : .init(category: .search)
@@ -1007,6 +1140,7 @@ struct NativeResourceSearchPage: View {
       ).value
       try Task.checkCancellation()
       results = envelope.items
+      streamTotalCount = envelope.items.count
       canLoadMore = !envelope.items.isEmpty && queryMode != .lastResults
     } catch is CancellationError {
       return
@@ -1016,6 +1150,43 @@ struct NativeResourceSearchPage: View {
         feedback = NativeResourceFeedback(isError: true, message: "检索站点资源失败，请稍后重试。")
       }
     }
+  }
+
+  /// 消费后端资源搜索 SSE 事件流，实时更新进度与结果，收到业务 `error` 时直接呈现且不回退普通请求。
+  private func performStreamSearch(endpoint: APIEndpoint) async throws {
+    let stream = try session.streamResourceEvents(
+      endpoint, requiring: .init(category: .search))
+    var reducer = ResourceSearchStreamReducer<NativeResourceContext>(itemKey: \.id)
+    for try await sseEvent in stream {
+      try Task.checkCancellation()
+      guard let data = sseEvent.data.data(using: .utf8) else { continue }
+      let state = try reducer.apply(jsonData: data)
+      results = state.items
+      streamProgressText = state.progressText
+      streamProgressValue = state.progressValue
+      streamTotalCount = state.totalItems
+      streamFilteredEmptyMessage = state.filteredEmptyMessage
+      if let businessError = state.businessError {
+        streamErrorMessage = businessError
+        loadFailed = results.isEmpty
+        if !results.isEmpty {
+          feedback = NativeResourceFeedback(isError: true, message: businessError)
+        }
+        canLoadMore = false
+        return
+      }
+      if state.isCompleted {
+        break
+      }
+    }
+    try Task.checkCancellation()
+    let finalState = try reducer.finish()
+    results = finalState.items
+    streamProgressText = finalState.progressText
+    streamProgressValue = finalState.progressValue
+    streamTotalCount = finalState.totalItems
+    streamFilteredEmptyMessage = finalState.filteredEmptyMessage
+    canLoadMore = !finalState.items.isEmpty && queryMode != .lastResults
   }
 
   /// 分页加载下一页站点资源并按稳定键去重。

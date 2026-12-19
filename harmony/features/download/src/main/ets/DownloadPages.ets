@@ -2,6 +2,8 @@ import {
   RustCoreBridge,
   MoviePilotRepository,
   MpResourceItem,
+  ResourceSearchBusinessError,
+  ResourceSearchStreamProgress,
   MpDownloadTask,
   DownloadTarget,
   DownloadClient,
@@ -97,8 +99,14 @@ export struct HarmonyResourceSearchPage {
   @State private selectedSiteIds: number[] = [];
   @State private resources: MpResourceItem[] = [];
   @State private loading: boolean = true;
+  @State private streamingSearch: boolean = false;
+  @State private streamProgressText: string = '';
+  @State private streamProgressValue: number = -1;
+  @State private streamTotalCount: number = 0;
+  @State private streamFilteredEmptyMessage: string = '';
   @State private searchError: string = '';
   private searchRevision: number = 0;
+  private activeStreamCancel: (() => void) | null = null;
   @State private notice: string = '';
 
   // 排序与 9 维 + 季集连续多选筛选（对齐 #67）
@@ -139,9 +147,18 @@ export struct HarmonyResourceSearchPage {
     this.initData();
   }
 
-  /** 离页后，旧请求不能改写再次进入时的搜索结果。 */
+  /** 离页后立刻取消在途 SSE 流，旧请求不能改写再次进入时的搜索结果。 */
   aboutToDisappear(): void {
+    this.cancelActiveStream();
     this.searchRevision += 1;
+  }
+
+  /** 主动撤销当前仍在进行的流式搜索请求。 */
+  private cancelActiveStream(): void {
+    if (this.activeStreamCancel) {
+      try { this.activeStreamCancel(); } catch { /* 忽略已结束流的重复取消 */ }
+      this.activeStreamCancel = null;
+    }
   }
 
   /** 下载目录和资源分别完成，慢搜索不影响下载目标初始化。 */
@@ -182,24 +199,86 @@ export struct HarmonyResourceSearchPage {
     return [];
   }
 
-  /** 请求失败保留已有资源，仅提交最新请求的结果和错误状态。 */
+  /** 关键词搜索优先通过 SSE 边搜边渲染，自动回退普通接口；仅提交最新请求的结果，失败且未收到新结果时保留此前资源。 */
   private async runSearch(useCache: boolean = false): Promise<void> {
     const repo = MoviePilotRepository.shared();
     const owner = repo.authLifecycleGeneration();
+    this.cancelActiveStream();
     const revision = ++this.searchRevision;
+    const useStream = !useCache && this.keyword.trim().length > 0;
+    const previousResources = this.resources;
     this.loading = true;
+    this.streamingSearch = useStream;
+    this.streamProgressText = useStream ? '正在搜索站点资源…' : '';
+    this.streamProgressValue = -1;
+    this.streamTotalCount = 0;
+    this.streamFilteredEmptyMessage = '';
     this.searchError = '';
     this.notice = '';
+    if (useStream) {
+      this.resources = [];
+    }
+    let receivedAnyUpdate = false;
     try {
-      const result = useCache ? await repo.fetchCachedResources() :
-        await repo.searchSiteResources(this.keyword, this.resolvedSearchSiteIds());
-      if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) { this.resources = result; }
-    } catch {
-      if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) {
+      if (useCache) {
+        const result = await repo.fetchCachedResources();
+        if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) {
+          this.resources = result;
+        }
+      } else if (useStream) {
+        const finalResult = await repo.streamSearchSiteResources(
+          this.keyword,
+          this.resolvedSearchSiteIds(),
+          (snapshot: ResourceSearchStreamProgress<MpResourceItem>) => {
+            if (revision !== this.searchRevision || owner !== repo.authLifecycleGeneration()) { return; }
+            if (snapshot.items.length > 0 || snapshot.finalResultApplied) {
+              receivedAnyUpdate = true;
+            }
+            this.resources = snapshot.items;
+            if (snapshot.progressText.length > 0) {
+              this.streamProgressText = snapshot.progressText;
+            }
+            if (snapshot.progressValue !== null) {
+              this.streamProgressValue = Math.max(0, Math.min(100, Math.round(snapshot.progressValue)));
+            }
+            this.streamTotalCount = Math.max(snapshot.totalItems, snapshot.items.length);
+            this.streamFilteredEmptyMessage = snapshot.filteredEmptyMessage;
+          },
+          (cancel: () => void) => {
+            if (revision === this.searchRevision) {
+              this.activeStreamCancel = cancel;
+            } else {
+              cancel();
+            }
+          }
+        );
+        if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) {
+          this.resources = finalResult;
+          this.streamTotalCount = Math.max(this.streamTotalCount, finalResult.length);
+        }
+      } else {
+        const result = await repo.searchSiteResources(this.keyword, this.resolvedSearchSiteIds());
+        if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) {
+          this.resources = result;
+        }
+      }
+    } catch (err) {
+      if (revision !== this.searchRevision || owner !== repo.authLifecycleGeneration()) { return; }
+      if (err instanceof Error && err.message === 'SSE_CANCELLED') { return; }
+      if (err instanceof ResourceSearchBusinessError) {
+        this.searchError = err.message.length > 0 ? err.message : '资源搜索失败';
+      } else {
+        if (useStream && !receivedAnyUpdate && this.resources.length === 0) {
+          this.resources = previousResources;
+        }
         this.searchError = '资源搜索未完成，请重试';
       }
     } finally {
-      if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) { this.loading = false; }
+      if (revision === this.searchRevision && owner === repo.authLifecycleGeneration()) {
+        this.loading = false;
+        this.streamingSearch = false;
+        this.activeStreamCancel = null;
+      }
     }
   }
 
@@ -1120,7 +1199,7 @@ export struct HarmonyResourceSearchPage {
   build() {
     Column({ space: 10 }) {
       NativeBackHeader({
-        title: this.loading ? '站点资源' : `站点资源 (${this.filteredResources().length})`,
+        title: (this.loading && this.resources.length === 0) ? '站点资源' : `站点资源 (${this.filteredResources().length})`,
         onBack: () => this.onBack()
       })
 
@@ -1256,7 +1335,53 @@ export struct HarmonyResourceSearchPage {
         }.padding({ left: 16, right: 16 }).width('100%')
       }
 
-      if (this.loading) {
+      if (this.loading && this.streamingSearch) {
+        Row() {
+          CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
+            Column({ space: 8 }) {
+              Row({ space: 8 }) {
+                LoadingProgress()
+                  .width(16)
+                  .height(16)
+                  .color(this.accentHex)
+                Text(this.streamProgressText.length > 0 ? this.streamProgressText : '正在搜索站点资源…')
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                if (Math.max(this.streamTotalCount, this.resources.length) > 0) {
+                  NativeAdaptiveBadge({
+                    text: `已找到 ${Math.max(this.streamTotalCount, this.resources.length)} 个`,
+                    tintHex: this.accentHex
+                  })
+                }
+                if (this.streamProgressValue >= 0) {
+                  Text(`${this.streamProgressValue}%`)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpSecondaryText(this.isDark))
+                }
+              }.width('100%')
+
+              Progress({
+                value: this.streamProgressValue >= 0 ? this.streamProgressValue : 35,
+                total: 100,
+                type: ProgressType.Linear
+              })
+                .width('100%')
+                .height(4)
+                .color(this.accentHex)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            }.width('100%')
+          }
+        }
+        .padding({ left: 16, right: 16 })
+        .width('100%')
+      }
+
+      if (this.loading && this.resources.length === 0) {
         HarmonyCardGridSkeleton({
           variant: 'resource',
           fillViewport: true,
@@ -1266,7 +1391,11 @@ export struct HarmonyResourceSearchPage {
         Column({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
           if (this.searchError.length === 0) {
-            Text('暂无符合筛选条件的站点资源').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+            Text(this.streamFilteredEmptyMessage.length > 0 ? this.streamFilteredEmptyMessage : '暂无符合筛选条件的站点资源')
+              .fontSize(13.5)
+              .fontColor(mpSecondaryText(this.isDark))
+              .textAlign(TextAlign.Center)
+              .padding({ left: 24, right: 24 })
           }
         }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {

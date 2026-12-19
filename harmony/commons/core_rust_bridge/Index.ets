@@ -55,6 +55,14 @@ export {
   ByteRangeFetchResult
 } from './src/main/ets/network/NativeRcpTransport';
 
+export {
+  ResourceSearchBusinessError,
+  ResourceSearchStreamError,
+  ResourceSearchStreamProgress,
+  ResourceSearchReplaceBatchCollector,
+  ResourceSearchStreamReducer
+} from './src/main/ets/api/ResourceSearchStream';
+
 // 规范会话与生命周期由实际聊天页面共享消费，消息仅有一份可写状态。
 export {
   AgentConversationCodec,
