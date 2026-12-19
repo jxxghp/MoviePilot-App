@@ -486,15 +486,17 @@ struct NativeDiscoverPage: View {
       )
       let progress = transitionProgress(height: heroHeight)
       let eased = smoothstep(progress)
+      let heroEnabled = content.moduleOrder.contains(.hero)
+      let showsHero = heroEnabled && !content.featuredItems.isEmpty
       let populatedRails = content.rails.filter { !$0.items.isEmpty }
       let hasLibrary = !content.providers.isEmpty || !content.categories.isEmpty
       let hasContent =
-        !content.featuredItems.isEmpty || !populatedRails.isEmpty
+        showsHero || !populatedRails.isEmpty
         || !content.continueWatching.isEmpty || hasLibrary
       let carouselOriginX = viewport.frame(in: .global).minX
       ZStack(alignment: .top) {
         ambientSurface(progress: eased).ignoresSafeArea()
-        if !content.featuredItems.isEmpty {
+        if showsHero {
           if hasHorizontalInset {
             Color.clear
               .frame(width: viewportWidth, height: 1)
@@ -514,7 +516,7 @@ struct NativeDiscoverPage: View {
             )
             .ignoresSafeArea(edges: .top)
           }
-        } else if !hasContent && content.isLoading {
+        } else if heroEnabled && !hasContent && content.isLoading {
           if hasHorizontalInset {
             Color.clear
               .frame(width: viewportWidth, height: 1)
@@ -544,7 +546,7 @@ struct NativeDiscoverPage: View {
               )
               .transition(.opacity)
             } else {
-              if !content.featuredItems.isEmpty {
+              if showsHero {
                 heroCarousel(
                   height: heroHeight, originX: carouselOriginX,
                   isCompactLandscape: isCompactLandscape)
@@ -552,7 +554,7 @@ struct NativeDiscoverPage: View {
               // 发现页纵向仅包含有限个模块（横向滚动栏已各自使用 LazyHStack），
               // 直接使用 VStack 避免 iPad 宽屏下嵌套于 VStack+ScrollView 内的 LazyVStack 触发无限布局循环。
               VStack(alignment: .leading, spacing: 26) {
-                if isPreview, content.featuredItems.isEmpty {
+                if isPreview, !showsHero {
                   previewMarker.padding(.horizontal, horizontalMargin)
                 }
                 if hasContent {
@@ -589,6 +591,11 @@ struct NativeDiscoverPage: View {
           }
           .animation(.easeOut(duration: 0.24), value: hasContent)
           .frame(maxWidth: .infinity)
+          .padding(
+            .top,
+            showsHero || (heroEnabled && !hasContent && content.isLoading)
+              ? 0 : viewport.safeAreaInsets.top
+          )
           .padding(.bottom, 28)
           .modifier(NativeDiscoverLegacyScrollProbe())
         }
@@ -634,11 +641,14 @@ struct NativeDiscoverPage: View {
       case .latest: railsByID["latest"] != nil
       case .mediaLibrary: hasLibrary && !content.providers.isEmpty
       case .categories: !content.categories.isEmpty
+      case .hero: false
       default: railsByID[module.rawValue] != nil
       }
     }
     ForEach(activeModules, id: \.self) { module in
       switch module {
+      case .hero:
+        EmptyView()
       case .continueWatching:
         continueWatching
       case .movies:

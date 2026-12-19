@@ -13,6 +13,7 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
     self.rawValue = rawValue
   }
 
+  static let hero = NativeDiscoverModuleID(rawValue: "hero")
   static let continueWatching = NativeDiscoverModuleID(rawValue: "continueWatching")
   static let movies = NativeDiscoverModuleID(rawValue: "movies")
   static let television = NativeDiscoverModuleID(rawValue: "television")
@@ -24,8 +25,9 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
   static let mediaLibrary = NativeDiscoverModuleID(rawValue: "mediaLibrary")
   static let categories = NativeDiscoverModuleID(rawValue: "categories")
 
-  /// 内置 10 大默认模块顺序。
+  /// 内置默认模块顺序，「顶部推荐」固定首位。
   static let allCases: [NativeDiscoverModuleID] = [
+    .hero,
     .continueWatching,
     .movies,
     .television,
@@ -59,6 +61,7 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
   /// 模块默认中文标题（插件动态模块优先使用 `NativeDiscoverModuleItem.displayTitle`）。
   var title: String {
     switch rawValue {
+    case Self.hero.rawValue: "顶部推荐"
     case Self.continueWatching.rawValue: "继续观看"
     case Self.movies.rawValue: "热门电影"
     case Self.television.rawValue: "热门剧集"
@@ -77,6 +80,7 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
   /// 模块列表前置 SF Symbol。
   var symbol: String {
     switch rawValue {
+    case Self.hero.rawValue: "rectangle.stack.fill"
     case Self.continueWatching.rawValue: "play.circle"
     case Self.movies.rawValue: "film"
     case Self.television.rawValue: "tv"
@@ -167,6 +171,10 @@ struct NativeDiscoverModuleItem: Identifiable, Codable, Equatable, Sendable {
       } else {
         result.append(fallback)
       }
+    }
+    if let heroIndex = result.firstIndex(where: { $0.id == .hero }), heroIndex > 0 {
+      let hero = result.remove(at: heroIndex)
+      result.insert(hero, at: 0)
     }
     return result
   }
@@ -326,6 +334,10 @@ struct NativeDiscoverModulesSheet: View {
                     && !["音乐", "music"].contains(modules[index].customCategory?.lowercased() ?? ""))
               }
               var reordered = visible.map { modules[$0] }
+              if let heroPos = reordered.firstIndex(where: { $0.id == .hero }) {
+                if source.contains(heroPos) { return }
+                if destination <= heroPos { return }
+              }
               reordered.move(fromOffsets: source, toOffset: destination)
               for (index, item) in zip(visible, reordered) { modules[index] = item }
             }
