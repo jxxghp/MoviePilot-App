@@ -301,38 +301,30 @@ fun SettingsHubScreen(
     var loadedSitesSummary by remember { mutableStateOf(initialSummary != null && resourceSearchEnabled) }
 
     suspend fun loadAll() {
-        val allowSites = repository.canManageSites(siteOwner)
+        val previous = repository.cachedSettingsSummary
         if (isAdmin) {
             coroutineScope {
-                val statsDef = async { repository.fetchDashboardStats() }
-                val sitesDef = if (allowSites) async { repository.fetchSites().count { it.isActive } } else null
-                val usersDef = async { repository.fetchUsers().size.coerceAtLeast(1) }
-                val serversDef = async { repository.fetchMediaServers().count { it.enabled } }
+                val serversDef = async { runCatching { repository.fetchMediaServers().count { it.enabled } }.getOrNull() }
                 val notifDef = async {
-                    repository.fetchChannelSettings()
-                        .getOrNull()
-                        ?.connections
-                        ?.count { it.enabled }
-                        ?: repository.fetchNotificationChannels().count { it.enabled }
+                    runCatching {
+                        repository.fetchChannelSettings()
+                            .getOrNull()
+                            ?.connections
+                            ?.count { it.enabled }
+                            ?: repository.fetchNotificationChannels().count { it.enabled }
+                    }.getOrNull()
                 }
-                val authDef = async { runCatching { repository.fetchChannelAuthorizations().size }.getOrDefault(0) }
-                stats = statsDef.await()
-                if (sitesDef != null) {
-                    activeSitesCount = sitesDef.await()
-                    loadedSitesSummary = true
-                }
-                usersCount = usersDef.await()
-                mediaServersCount = serversDef.await()
-                notificationsCount = notifDef.await()
-                authorizedCount = authDef.await()
+                serversDef.await()?.let { mediaServersCount = it }
+                notifDef.await()?.let { notificationsCount = it }
             }
             repository.cachedSettingsSummary = com.moviepilot.rustbridge.SettingsSummarySnapshot(
-                stats = stats,
-                activeSitesCount = activeSitesCount,
-                usersCount = usersCount,
+                stats = previous?.stats ?: stats,
+                activeSitesCount = previous?.activeSitesCount ?: activeSitesCount,
+                usersCount = previous?.usersCount ?: usersCount,
                 mediaServersCount = mediaServersCount,
                 notificationsCount = notificationsCount,
-                authorizedCount = authorizedCount,
+                authorizedCount = previous?.authorizedCount ?: authorizedCount,
+                pendingAuthorizedCount = previous?.pendingAuthorizedCount ?: 0,
             )
         }
         isLoading = false
@@ -354,8 +346,9 @@ fun SettingsHubScreen(
     val serverUpdateSummary = serverUpdate?.let {
         formatServerUpdateEntrySummary(it, resourceSearchEnabled, { key -> strings.text(key) })
     } ?: strings.text("检查服务端版本与更新")
-    val usedRatio = if (stats.totalBytes > 0) (stats.usedBytes / stats.totalBytes).toFloat().coerceIn(0.02f, 1f) else 0f
-    val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
+    val serverVersionText = serverUpdate?.currentVersion?.trim().orEmpty()
+    val roleLabel = strings.text(if (isAdmin) "超级管理员" else "普通用户")
+    val instanceSubtitle = if (serverVersionText.isNotEmpty()) "$roleLabel · $serverVersionText" else roleLabel
 
     ExpressiveTintedScaffold(
         title = strings.text("设置"),
@@ -381,112 +374,80 @@ fun SettingsHubScreen(
                     top = 16.dp,
                     bottom = bottomOverlayInset + 28.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // 1. 顶部实例存储卡（管理员）或个人账号绑定分组（普通成员）
-                if (isAdmin) {
-                    item {
-                        CinematicPanel(padding = 16.dp) {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Box(Modifier.size(8.dp).clip(CircleShape).background(colors.success))
-                                        Text(host.ifBlank { "MoviePilot" }, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                    }
-                                    if (showInlineShimmer) {
-                                        NativeSkeletonBlock(
-                                            cornerRadius = 5.dp,
-                                            role = SkeletonSurfaceRole.Bar,
-                                            modifier = Modifier.size(width = 112.dp, height = 14.dp),
-                                        )
-                                    } else {
-                                        Text(
-                                            text = if (stats.totalBytes > 0) "${fmtStorage(stats.usedBytes)} / ${fmtStorage(stats.totalBytes)}" else "-- / --",
-                                            color = colors.textPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                    }
-                                }
-                                if (showInlineShimmer) {
-                                    NativeSkeletonBlock(
-                                        cornerRadius = 4.dp,
-                                        role = SkeletonSurfaceRole.Bar,
-                                        modifier = Modifier.fillMaxWidth().height(7.dp),
-                                    )
-                                } else {
-                                    Box(modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(colors.chipFill)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth(usedRatio)
-                                                .height(7.dp)
-                                                .clip(CircleShape)
-                                                .background(Brush.horizontalGradient(listOf(colors.accent, colors.pink))),
-                                        )
-                                    }
-                                }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    if (showInlineShimmer) {
-                                        NativeSkeletonBlock(
-                                            cornerRadius = 4.dp,
-                                            role = SkeletonSurfaceRole.Bar,
-                                            modifier = Modifier.size(width = 58.dp, height = 12.dp),
-                                        )
-                                        NativeSkeletonBlock(
-                                            cornerRadius = 4.dp,
-                                            role = SkeletonSurfaceRole.Bar,
-                                            modifier = Modifier.size(width = 72.dp, height = 12.dp),
-                                        )
-                                    } else {
-                                        Text(strings.text("• 已用 %@", "${(usedRatio * 100).roundToInt()}%"), color = colors.accent, fontSize = 12.sp)
-                                        Text(strings.text("可用 %@", fmtStorage(freeBytes)), color = colors.textSecondary, fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. 并列快捷磁贴（开启资源搜索时展示 站点管理 / 用户管理 / 渠道授权；关闭时收敛为双列 用户管理 / 渠道授权）
-                    item {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (showSites) {
-                                QuickTile(strings.text("站点管理"), strings.text("%d 启用", activeSitesCount), Icons.Outlined.Language, colors.success, Modifier.weight(1f), isLoading = showInlineShimmer, onClick = onOpenSites)
-                            }
-                            QuickTile(strings.text("用户管理"), strings.text("%d 位成员", usersCount), Icons.Outlined.Group, colors.accent, Modifier.weight(1f), isLoading = showInlineShimmer, onClick = onOpenUsers)
-                            QuickTile(
-                                title = strings.text("渠道授权"),
-                                subtitle = if (authorizedCount > 0) strings.text("已绑 %d", authorizedCount) else strings.text("5分钟绑定码"),
-                                icon = Icons.Outlined.Key,
-                                dotColor = colors.success,
+                // 1. 顶部轻量实例身份卡（无存储空间卡与管理入口）
+                item(key = "settings_instance_identity") {
+                    CinematicPanel(padding = 15.dp, cornerRadius = 22.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.weight(1f),
-                                isLoading = showInlineShimmer,
-                                onClick = onOpenChannelAuth,
-                            )
-                        }
-                    }
-                } else {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(strings.text("账号与绑定"), color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-                            CinematicPanel(padding = 0.dp, showsShadow = false) {
-                                Column {
-                                    if (showSites) {
-                                        SettingsRow(Icons.Outlined.Language, strings.text("站点管理"), strings.text("索引与流量"), onOpenSites)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(colors.chipFill),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Dns,
+                                        contentDescription = null,
+                                        tint = colors.textPrimary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Box(Modifier.size(7.dp).clip(CircleShape).background(colors.success))
+                                        Text(
+                                            text = host.ifBlank { "MoviePilot" },
+                                            color = colors.textPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
-                                    SettingsRow(Icons.Outlined.Key, strings.text("渠道授权与绑定"), strings.text("生成 5 分钟机器人绑定码"), onOpenChannelAuth)
+                                    Text(
+                                        text = instanceSubtitle,
+                                        color = colors.textSecondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
                             }
+                            Text(
+                                text = strings.text("已连接"),
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(colors.chipFill)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
                         }
                     }
                 }
 
-                // 3. 基础分组列表（非管理员展示本机播放偏好，管理员额外包含媒体服务器管理及个人账号绑定）
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("基础配置"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
-                        CinematicPanel(padding = 0.dp, showsShadow = false) {
-                            Column {
-                                if (isAdmin) {
+                // 2. 核心配置（仅管理员；播放偏好迁入「体验与本机」）
+                if (isAdmin) {
+                    item(key = "settings_core_config") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(strings.text("核心配置"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                            CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
+                                Column {
                                     if (resourceSearchEnabled) {
                                         SettingsRow(Icons.Outlined.Search, strings.text("订阅与搜索"), strings.text("站点范围 · 规则组"), onOpenSubscribeSearch)
                                         NativeSettingsDivider()
@@ -499,15 +460,9 @@ fun SettingsHubScreen(
                                     NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Folder, strings.text("整理与目录"), strings.text("目录映射与刮削"), onOpenDirectories)
                                     NativeSettingsDivider()
-                                }
-                                SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
-                                if (isAdmin) {
-                                    NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Settings, strings.text("高级设置"), strings.text("网络、更新与系统参数"), onOpenSystemSettings)
                                 }
                             }
-                        }
-                        if (isAdmin) {
                             Text(
                                 strings.text("底层代理、并发与高级系统参数请在 Web 管理台配置。"),
                                 color = colors.textMuted,
@@ -518,11 +473,11 @@ fun SettingsHubScreen(
                     }
                 }
 
-                // 4. 通知与个性化
-                item {
+                // 3. 通知与智能
+                item(key = "settings_notify_assistant") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("通知与个性化"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
-                        CinematicPanel(padding = 0.dp, showsShadow = false) {
+                        Text(strings.text("通知与智能"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
                                 val notifActive = systemNotifPrefs.systemBarNotificationsEnabled && osNotifGranted
                                 NativeSettingsToggleRow(
@@ -638,11 +593,23 @@ fun SettingsHubScreen(
                                         },
                                         onClick = onOpenAssistantSettings,
                                     )
-                                    NativeSettingsDivider()
                                 }
-                                NativeLanguageSettingsRow()
+                            }
+                        }
+                    }
+                }
+
+                // 4. 体验与本机
+                item(key = "settings_experience_device") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.text("体验与本机"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
+                            Column {
+                                SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
                                 NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
+                                NativeSettingsDivider()
+                                NativeLanguageSettingsRow()
                                 NativeSettingsDivider()
                                 SettingsRow(
                                     icon = Icons.Outlined.CleaningServices,
@@ -764,10 +731,13 @@ private fun SettingsRow(
     onClick: () -> Unit,
     isLoadingValue: Boolean = false,
 ) {
+    val colors = LocalMoviePilotColors.current
     NativeSettingsItemRow(
         icon = icon,
         title = title,
         subtitle = value.takeIf { it.isNotBlank() },
+        iconTint = colors.textPrimary.copy(alpha = 0.92f),
+        iconContainerColor = Color.Transparent,
         isLoadingSubtitle = isLoadingValue,
         onClick = onClick,
     )

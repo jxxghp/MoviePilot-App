@@ -148,6 +148,7 @@
     <string name="mp_1_c78c2a8f" formatted="false">留空為自動，例如 1</string>
     <string name="mp_1_eea4bd1a" formatted="false">每月 1 日</string>
     <string name="mp_1a04fd43" formatted="false">從站點資源或訂閱下載後，這裡會即時顯示進度。</string>
+    <string name="mp_1a1f6dff" formatted="false">系統</string>
     <string name="mp_1a317b13" formatted="false">登入密碼</string>
     <string name="mp_1a5c2087" formatted="false">正在整理…</string>
     <string name="mp_1ac7a893" formatted="false">愛情</string>
@@ -373,6 +374,7 @@
     <string name="mp_40fc30c6" formatted="false">小組件資料不可用</string>
     <string name="mp_410e8b9d" formatted="false">數字星期由插件解釋；改選時使用星期名稱。</string>
     <string name="mp_414099c3" formatted="false">清空彈幕快取</string>
+    <string name="mp_4199fe19" formatted="false">多站檢索</string>
     <string name="mp_41e5243e" formatted="false">資料夾</string>
     <string name="mp_4204338b" formatted="false">正在下載更新 %1$s</string>
     <string name="mp_422157a7" formatted="false">共用名稱（以逗號分隔多個名稱）</string>
@@ -513,6 +515,7 @@
     <string name="mp_5_d66ed3ca" formatted="false">5 分鐘綁定碼</string>
     <string name="mp_5a60ab93" formatted="false">暫無熱門推薦</string>
     <string name="mp_5a781bec" formatted="false">繼續收聽？</string>
+    <string name="mp_5aa0eefe" formatted="false">常用功能</string>
     <string name="mp_5aeba377" formatted="false">大小 ↑</string>
     <string name="mp_5af0bfbc" formatted="false">登出（%1$s）</string>
     <string name="mp_5b18abd0" formatted="false">重試分類預覽</string>
@@ -708,6 +711,7 @@
     <string name="mp_80ec9e2b" formatted="false">淺色</string>
     <string name="mp_814bafdb" formatted="false">類型（依副檔名）</string>
     <string name="mp_8150b51b" formatted="false">目前格式不相容，已自動切換全能核心</string>
+    <string name="mp_81a0b3a0" formatted="false">目錄與檔案</string>
     <string name="mp_81c80048" formatted="false">播放核心與解碼</string>
     <string name="mp_81d56e3e" formatted="false">網路緩衝</string>
     <string name="mp_81e25794" formatted="false">提交至背景執行</string>
@@ -899,6 +903,7 @@
     <string name="mp_aac2733b" formatted="false">暫無推薦內容</string>
     <string name="mp_ab107fd4" formatted="false">這項操作無法復原。</string>
     <string name="mp_ab324996" formatted="false">無法開啓系統通知，請檢查通知服務與系統設置。</string>
+    <string name="mp_ab3a2778" formatted="false">已安裝 · 市場</string>
     <string name="mp_ab5b27de" formatted="false">移除本機資料？</string>
     <string name="mp_ab6b454b" formatted="false">網路、更新與系統參數</string>
     <string name="mp_ab701696" formatted="false">音樂專輯</string>
@@ -1001,6 +1006,7 @@
     <string name="mp_b7d4128d" formatted="false">工作狀態</string>
     <string name="mp_b819becc" formatted="false">自定義推薦</string>
     <string name="mp_b8286fe6" formatted="false">已開啟 Android 通知列提醒</string>
+    <string name="mp_b829eff8" formatted="false">體驗與本機</string>
     <string name="mp_b845758d" formatted="false">選擇排序方式</string>
     <string name="mp_b8659855" formatted="false">新名稱</string>
     <string name="mp_b887c18d" formatted="false">已複製目標路徑。</string>
@@ -1037,6 +1043,7 @@
     <string name="mp_bd63f469" formatted="false">整理</string>
     <string name="mp_bd7866eb" formatted="false">沿用 %1$s 次</string>
     <string name="mp_bd8ba02a" formatted="false">已刪除下載工作。</string>
+    <string name="mp_bd8d896a" formatted="false">一般使用者</string>
     <string name="mp_bd973a61" formatted="false">篩選與排序</string>
     <string name="mp_bd_j_36664fd0" formatted="false">BD-J 互動式光碟 · 請直接播放正片</string>
     <string name="mp_bda61500" formatted="false">%1$s · 離線</string>
@@ -1125,6 +1132,7 @@
     <string name="mp_cc9aa20a" formatted="false">即時日誌</string>
     <string name="mp_cc9bbd8c" formatted="false">顯示彈幕</string>
     <string name="mp_ccc3a7ae" formatted="false">正在尋找藍光正片…</string>
+    <string name="mp_cce6d703" formatted="false">核心設定</string>
     <string name="mp_cd99b225" formatted="false">語言</string>
     <string name="mp_cdc02134" formatted="false">外掛通知</string>
     <string name="mp_cde9b52b" formatted="false">解析度</string>
@@ -1176,6 +1184,7 @@
     <string name="mp_d5246109" formatted="false">曜石玫瑰</string>
     <string name="mp_d53f301f" formatted="false">完整運算式</string>
     <string name="mp_d552fc46" formatted="false">無法確認是否已儲存，請檢查工作後再試。</string>
+    <string name="mp_d57967e2" formatted="false">任務與傳輸</string>
     <string name="mp_d59f45e8" formatted="false">元件健康與執行狀態</string>
     <string name="mp_d5bb6069" formatted="false">頁面仍在加載，正在等待連接和頁面資源就緒。</string>
     <string name="mp_d5d8edd1" formatted="false">介面語言</string>
@@ -1271,6 +1280,7 @@
     <string name="mp_dd9f6606" formatted="false">已填入建議名稱：%1$s</string>
     <string name="mp_ddc722f7" formatted="false">刪除整理記錄失敗</string>
     <string name="mp_dde633c1" formatted="false">重新整理下載工作</string>
+    <string name="mp_ddf38685" formatted="false">識別規則</string>
     <string name="mp_ddf77dbb" formatted="false">登入狀態或伺服器已變更。請關閉後重新開啟設定，以免修改其他執行個體。</string>
     <string name="mp_de0ce7ec" formatted="false">目前的下載器類型僅支援唯讀。請更新 App 或伺服器後再試。</string>
     <string name="mp_de82a284" formatted="false">新增項目</string>
@@ -1294,6 +1304,7 @@
     <string name="mp_e27c25f0" formatted="false">查看全部%1$s</string>
     <string name="mp_e2a97512" formatted="false">直流播放</string>
     <string name="mp_e2d53a6d" formatted="false">重試</string>
+    <string name="mp_e30e3415" formatted="false">節點自動化</string>
     <string name="mp_e3526937" formatted="false">星期</string>
     <string name="mp_e396d3e8" formatted="false">播放藍光</string>
     <string name="mp_e39b02ad" formatted="false">目錄對應與刮削</string>

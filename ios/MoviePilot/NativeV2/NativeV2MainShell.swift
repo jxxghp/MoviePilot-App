@@ -1302,10 +1302,11 @@ struct NativeV2MainShell<PluginDestination: View>: View {
     .buttonStyle(.plain)
   }
 
-  /// 更多标签：承载四大分组全功能入口卡片，右上角齿轮按钮推入设置中心。
+  /// 更多标签：按统一毛玻璃设置风格承载全部功能、管理与系统工具入口，右上角齿轮按钮推入纯设置中心。
   private var moreTab: some View {
     NavigationStack(path: $morePath) {
       NativeMoreHubPage(
+        session: session,
         snapshot: snapshot,
         currentLanguage: currentLanguage,
         onNavigate: { destination in

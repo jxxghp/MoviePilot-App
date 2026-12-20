@@ -683,6 +683,7 @@ struct Index {
     routeByKind.set('plugins', 'plugins');
     routeByKind.set('pluginDetail', 'pluginDetail');
     routeByKind.set('users', 'users');
+    routeByKind.set('authorizations', 'authorizations');
     routeByKind.set('systemSettings', 'systemSettings');
     routeByKind.set('diagnostics', 'diag_check');
     routeByKind.set('mediaDetail', 'detail');
@@ -1392,6 +1393,8 @@ struct Index {
 
       TabContent() {
         HarmonyMoreHubPage({
+          serverUrl: this.serverUrl,
+          canDiscover: this.permissionState.status === 'resolved' && this.permissionState.permissions?.discovery === true,
           canSearch: this.permissionState.status === 'resolved' && this.permissionState.permissions?.search === true,
           canManage: this.permissionState.status === 'resolved' && this.permissionState.permissions?.manage === true,
           canAdmin: this.permissionState.status === 'resolved' && this.permissionState.permissions?.admin === true,
@@ -1402,6 +1405,11 @@ struct Index {
             }
             if (routeId === 'resources') {
               this.resourceSearchKeyword = '';
+            }
+            if (routeId === 'users') {
+              AppStorage.setOrCreate('mp_open_settings_sheet', 'users');
+            } else if (routeId === 'authorizations') {
+              AppStorage.setOrCreate('mp_open_settings_sheet', 'authorizations');
             }
             this.pushRoute(routeId);
           }

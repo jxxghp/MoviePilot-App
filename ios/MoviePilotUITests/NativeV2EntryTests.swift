@@ -658,13 +658,14 @@ final class NativeV2EntryTests: XCTestCase {
         try await Task.sleep(nanoseconds: 500_000_000)
       }
 
-      // 通过「更多 -> 右上角设置」进入多样化设置中心（存储概览 + 站点/用户/渠道三卡 + 原生分组列表）
-      openSettingsHub(app: app)
-      XCTAssertTrue(app.buttons["native-workspace-sites"].waitForExistence(timeout: 12))
-      try await Task.sleep(nanoseconds: 1_500_000_000)
-      capture("native-v2-live-settings-hub")
+      // 切到「更多」总枢纽（存储概览 + 用户/渠道双卡 + 常用功能 3×2 + Web 分类分组）
+      tap(tabButton("更多", app: app), app: app)
+      XCTAssertTrue(app.scrollViews["native-more-scroll"].waitForExistence(timeout: 12))
+      try await Task.sleep(nanoseconds: 1_000_000_000)
+      capture("native-v2-live-more-hub")
 
       let sitesCard = app.buttons["native-workspace-sites"]
+      reveal(sitesCard, app: app)
       if sitesCard.waitForExistence(timeout: 6) {
         tap(sitesCard, app: app)
         XCTAssertTrue(app.scrollViews["native-sites-scroll"].waitForExistence(timeout: 15))
@@ -687,6 +688,7 @@ final class NativeV2EntryTests: XCTestCase {
         try await Task.sleep(nanoseconds: 500_000_000)
       }
       let usersEntry = app.buttons["native-workspace-users"]
+      reveal(usersEntry, app: app)
       if usersEntry.waitForExistence(timeout: 8) {
         tap(usersEntry, app: app)
         XCTAssertTrue(app.scrollViews["native-users-scroll"].waitForExistence(timeout: 15))
@@ -696,6 +698,7 @@ final class NativeV2EntryTests: XCTestCase {
         try await Task.sleep(nanoseconds: 400_000_000)
       }
       let channelAuthEntry = app.buttons["native-workspace-channel-auth"]
+      reveal(channelAuthEntry, app: app)
       if channelAuthEntry.waitForExistence(timeout: 8) {
         tap(channelAuthEntry, app: app)
         try await Task.sleep(nanoseconds: 1_500_000_000)
@@ -703,6 +706,11 @@ final class NativeV2EntryTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         try await Task.sleep(nanoseconds: 400_000_000)
       }
+      // 通过「更多 -> 右上角设置」进入纯设置中心
+      openSettingsHub(app: app)
+      XCTAssertTrue(app.scrollViews["native-settings-scroll"].waitForExistence(timeout: 12))
+      try await Task.sleep(nanoseconds: 1_000_000_000)
+      capture("native-v2-live-settings-hub")
       let subSearchEntry = app.buttons["native-settings-subscribe-search"]
       reveal(subSearchEntry, app: app)
       if subSearchEntry.waitForExistence(timeout: 6) {
@@ -2035,9 +2043,10 @@ final class NativeV2EntryTests: XCTestCase {
         .waitForExistence(timeout: 8))
     app.navigationBars.buttons.firstMatch.tap()
 
-    // 站点管理位于「更多 -> 设置」中心
-    openSettingsHub(app: app)
+    // 站点管理已迁入「更多 -> 系统」分组
+    tap(tabButton("更多", app: app), app: app)
     let sitesEntry = app.buttons["native-workspace-sites"]
+    reveal(sitesEntry, app: app)
     XCTAssertTrue(sitesEntry.waitForExistence(timeout: 10))
     tap(sitesEntry, app: app)
     XCTAssertTrue(app.scrollViews["native-sites-scroll"].waitForExistence(timeout: 10))
@@ -2696,6 +2705,9 @@ final class NativeV2EntryTests: XCTestCase {
     capture("assistant-settings-admin")
     app.navigationBars.buttons.firstMatch.tap()
 
+    // 返回「更多」打开用户管理
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.scrollViews["native-more-scroll"].waitForExistence(timeout: 10))
     let usersEntry = app.buttons["native-workspace-users"]
     reveal(usersEntry, app: app)
     XCTAssertTrue(usersEntry.waitForExistence(timeout: 10))
@@ -2736,7 +2748,7 @@ final class NativeV2EntryTests: XCTestCase {
   func testUserEditorPreservesUneditedFields() async throws {
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
-    openSettingsHub(app: app)
+    tap(tabButton("更多", app: app), app: app)
     let usersEntry = app.buttons["native-workspace-users"]
     reveal(usersEntry, app: app)
     tap(usersEntry, app: app)
@@ -5978,8 +5990,10 @@ final class NativeV2EntryTests: XCTestCase {
     continueAfterFailure = false
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
-    openSettingsHub(app: app)
-    tap(app.buttons["native-workspace-sites"], app: app)
+    tap(tabButton("更多", app: app), app: app)
+    let sitesBtn = app.buttons["native-workspace-sites"]
+    reveal(sitesBtn, app: app)
+    tap(sitesBtn, app: app)
     let gear = app.buttons["native-site-policy"]
     XCTAssertTrue(gear.waitForExistence(timeout: 12))
     tap(gear, app: app)
@@ -6025,9 +6039,11 @@ final class NativeV2EntryTests: XCTestCase {
     continueAfterFailure = false
     let app = try await signInToNativeBusiness()
     defer { app.terminate() }
-    openSettingsHub(app: app)
+    tap(tabButton("更多", app: app), app: app)
     try await configure("a", mode: "site-duplicate")
-    tap(app.buttons["native-workspace-sites"], app: app)
+    let sitesBtn = app.buttons["native-workspace-sites"]
+    reveal(sitesBtn, app: app)
+    tap(sitesBtn, app: app)
     let card = app.descendants(matching: .any)["native-site-card-3"].firstMatch
     let listRetry = app.buttons["native-sites-retry"]
     XCTAssertTrue(listRetry.waitForExistence(timeout: 10))
@@ -6824,11 +6840,13 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertFalse(tabButton("探索", app: app).exists)
     XCTAssertFalse(tabButton("设置", app: app).exists)
 
-    // 切到「更多」总枢纽，验证四大分组磁贴存在，且再次点击底栏不会弹出旧式溢出菜单
+    // 切到「更多」总枢纽，验证全部功能/管理/工具入口均已整合至此，且再次点击底栏不会弹出旧式溢出菜单
     tap(tabButton("更多", app: app), app: app)
     XCTAssertTrue(app.scrollViews["native-more-scroll"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["native-workspace-users"].exists)
+    XCTAssertTrue(app.buttons["native-workspace-channel-auth"].exists)
     XCTAssertTrue(app.buttons["native-workspace-resources"].exists)
-    XCTAssertTrue(app.buttons["native-more-sites"].exists)
+    XCTAssertTrue(app.buttons["native-workspace-sites"].exists)
     XCTAssertTrue(app.buttons["native-workspace-downloads"].exists)
     XCTAssertTrue(app.buttons["native-workspace-files"].exists)
     XCTAssertTrue(app.buttons["native-workspace-history"].exists)
@@ -6842,15 +6860,12 @@ final class NativeV2EntryTests: XCTestCase {
     // 一级主标签页保留浮动智能助手形象，推入二级页面后自动隐藏避免遮挡正文与操作按钮
     XCTAssertTrue(app.buttons["native-agent-floating-mascot"].waitForExistence(timeout: 8))
 
-    // 通过「更多」右上角齿轮按钮推入「设置」中心，验证站点/用户双卡、站点范围、目录/刮削保存/网络诊断
-    openSettingsHub(app: app)
-    XCTAssertTrue(app.buttons["native-workspace-sites"].waitForExistence(timeout: 10))
+    // 从「更多」进入「用户管理」验证右上角已有新增按钮时右下角统一保持「搜索」，并通过长按菜单编辑用户权限
     let usersEntry = app.buttons["native-workspace-users"]
+    reveal(usersEntry, app: app)
     XCTAssertTrue(usersEntry.exists)
-    XCTAssertFalse(app.buttons["native-agent-floating-mascot"].exists)
-
-    // 先进入顶部的「用户管理」验证右上角已有新增按钮时右下角统一保持「搜索」，并通过长按菜单编辑用户权限
     tap(usersEntry, app: app)
+    XCTAssertFalse(app.buttons["native-agent-floating-mascot"].exists)
     XCTAssertTrue(app.scrollViews["native-users-scroll"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.buttons["native-users-add"].waitForExistence(timeout: 8))
     XCTAssertFalse(app.tabBars.buttons["新增用户"].exists)
@@ -7326,7 +7341,10 @@ final class NativeV2EntryTests: XCTestCase {
       ])
     defer { app.terminate() }
     openSettingsHub(app: app)
-    XCTAssertTrue(app.buttons["native-workspace-sites"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.scrollViews["native-settings-scroll"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["native-workspace-sites"].exists)
+    XCTAssertFalse(app.buttons["native-workspace-users"].exists)
+    XCTAssertFalse(app.buttons["native-workspace-channel-auth"].exists)
     try await Task.sleep(nanoseconds: 1_500_000_000)
     capture("native-settings-cinematic-top")
 

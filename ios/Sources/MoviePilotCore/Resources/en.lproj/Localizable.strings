@@ -150,12 +150,14 @@
 "代理 · 性能与日志" = "Proxy, performance and logs";
 "代理配置" = "Proxy settings";
 "任务" = "Task";
+"任务与传输" = "Tasks & Transfers";
 "任务已提交到服务器，完成后由 MoviePilot 通知。" = "MoviePilot will notify you when the task is complete.";
 "任务状态" = "Task status";
 "任务设置" = "Task settings";
 "任务设置已保存" = "Task settings saved";
 "位成员" = "Members";
 "体积从大到小" = "Largest first";
+"体验与本机" = "Experience & Device";
 "你的媒体世界，随时连接。" = "Your media world, always connected.";
 "使用外部播放器打开" = "Open in External Player";
 "使用实例配置" = "Use instance settings";
@@ -397,6 +399,7 @@
 "外部播放器 URL 模板" = "External Player URL Template";
 "多存储浏览与整理播放" = "Browse storage & transfer";
 "多站搜索与精细筛选" = "Multi-site torrent search";
+"多站检索" = "Multi-site search";
 "多选" = "Select items";
 "夜间模式 / 人声增强" = "Night Mode / Vocal Boost";
 "大小 ↑" = "Size ↑";
@@ -520,6 +523,7 @@
 "已复用「%@」到我的订阅。" = "Added “%@” to your subscriptions.";
 "已复用订阅「%@」" = "Reused subscription “%@”";
 "已安装" = "Installed";
+"已安装 · 市场" = "Installed · Market";
 "已安装插件" = "Installed Plugins";
 "已安装管理与插件商店" = "Installed Plugins & Store";
 "已完成" = "Completed";
@@ -570,6 +574,7 @@
 "已重命名 %d 项，失败 %d 项" = "Renamed (%d), failed (%d)";
 "已重命名为「%@」。" = "Renamed to “%@”.";
 "常用入口" = "Quick access";
+"常用功能" = "Quick Tools";
 "常用计划" = "Presets";
 "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核" = "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles";
 "年份" = "Year";
@@ -891,6 +896,7 @@
 "显示弹幕" = "Show Danmaku";
 "显示操作菜单" = "Show actions menu";
 "普通成员" = "Member";
+"普通用户" = "Member";
 "智能、插件与自动化" = "AI, Plugins & Automation";
 "智能助手" = "AI Assistant";
 "智能自动" = "Smart automatic";
@@ -1023,6 +1029,7 @@
 "标准缓冲" = "Standard";
 "标签" = "Tags";
 "标签与 Tracker" = "Tags and trackers";
+"核心配置" = "Core Settings";
 "根目录" = "Root folder";
 "根目录：%@" = "Root folder: %@";
 "桌面、锁屏与今天视图" = "Home Screen, Lock Screen and Today View";
@@ -1187,6 +1194,7 @@
 "登录状态已改变，请重新打开通知设置。" = "Your sign-in status changed. Reopen notification settings.";
 "目录" = "Folder";
 "目录、存储与刮削" = "Directories, storage and scraping";
+"目录与文件" = "Directories & Files";
 "目录为空" = "Folder is empty";
 "目录名不能包含路径分隔符" = "Folder names can’t contain path separators";
 "目录无需调整" = "No folder changes needed.";
@@ -1257,6 +1265,7 @@
 "类型" = "Type";
 "类型过滤" = "Danmaku Types";
 "类型（按扩展名）" = "Type (by extension)";
+"系统" = "System";
 "系统原生" = "System player";
 "系统原生内核" = "System Native";
 "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。" = "APNs registration failed. Check signing capabilities or use Home Screen notifications.";
@@ -1332,6 +1341,7 @@
 "自适应" = "Fit";
 "自适应原画" = "Adaptive original quality";
 "至：%@" = "To: %@";
+"节点自动化" = "Node automation";
 "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权" = "Complete OAuth first if this server uses Cloudflare Access.";
 "范围" = "Range";
 "莓果微醺" = "Berry";
@@ -1372,6 +1382,7 @@
 "识别媒体信息" = "Identify media";
 "识别成功" = "Identified";
 "识别数据源" = "Recognition source";
+"识别规则" = "Recognition Rules";
 "识别词、屏蔽词与规则" = "Identifiers, blocks & rules";
 "词表管理" = "Custom Words";
 "语言" = "Language";

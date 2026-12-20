@@ -1874,6 +1874,7 @@ fun MoviePilotRootShell(
                                                             )
                                                             MainTab.Workspace -> WorkspaceHubScreen(
                                                                 repository = repository,
+                                                                serverUrl = s.serverUrl,
                                                                 onOpenSettings = { pushRoute(AppRoute.SettingsHub) },
                                                                 onOpenAgent = { pushRoute(AppRoute.Agent()) },
                                                                 onOpenMusic = { pushRoute(AppRoute.Music) },
@@ -1884,6 +1885,8 @@ fun MoviePilotRootShell(
                                                                 onOpenWorkflows = { pushRoute(AppRoute.Workflows) },
                                                                 onOpenPlugins = { pushRoute(AppRoute.Plugins(installedOnly = true)) },
                                                                 onOpenSites = { pushRoute(AppRoute.Sites) },
+                                                                onOpenUsers = { pushRoute(AppRoute.Users) },
+                                                                onOpenChannelAuth = { pushRoute(AppRoute.ChannelAuthorization) },
                                                                 onOpenCalendar = { pushRoute(AppRoute.Calendar) },
                                                                 onOpenSubscribeCommunity = { pushRoute(AppRoute.SubscribeCommunity) },
                                                                 onOpenMediaLibrary = { lib -> pushRoute(AppRoute.MediaServerLibrary(lib)) },

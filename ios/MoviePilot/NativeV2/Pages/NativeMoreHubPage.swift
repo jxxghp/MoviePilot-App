@@ -1,49 +1,84 @@
 import Foundation
+import MoviePilotAPI
 import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
-/// 原生「更多」工作台（方案 B：非对称 Bento 拼图 + 品牌紫扩展双卡 + 3×2 极简图标坞）。
-/// 与「我的」实时仪表盘职责完全解耦，专注高频工作台入口、清晰视觉层次与完整 RBAC 权限兼容。
+/// 原生「更多」工作台：统一采用与「设置」一致的毛玻璃卡片与单色线性图标语言。
+/// 顶部承载实时存储空间概览、双列管理状态卡（用户管理 / 渠道授权）与 3×2 常用功能（系统诊断工具）；
+/// 下方严格对齐 Web 端菜单分类（开始 / 订阅 / 整理 / 系统）收纳全部功能与管理入口，无重复入口。
 @MainActor
 struct NativeMoreHubPage: View {
+  let session: NativeSession
   let snapshot: NativeSessionSnapshot
   let currentLanguage: AppLanguage
   let onNavigate: (NativeWorkspaceDestination) -> Void
   let onOpenSettings: () -> Void
 
+  @State private var storage: NativeSettingsStorageBrief?
+  @State private var siteCount: Int?
+  @State private var userCount: Int?
+  @State private var pendingAuthCount: Int = 0
+  @State private var approvedAuthCount: Int = 0
+  @State private var isOverviewLoading: Bool
+  @State private var containerWidth: CGFloat = 0
+
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @ObservedObject private var appearance = NativeAppearanceStore.shared
-  @State private var containerWidth: CGFloat = 0
 
-  /// 系统工具图标项描述。
-  private struct ToolDockItem: Identifiable {
+  /// 常用功能（系统工具）磁贴描述。
+  private struct QuickToolItem: Identifiable {
     let id: String
     let title: String
     let accessibilitySummary: String
     let symbol: String
-    let tint: Color
     let action: () -> Void
   }
 
-  /// 扩展区特色双卡描述。
-  private struct FeatureCardItem: Identifiable {
+  /// 分组菜单行描述。
+  private struct MenuEntryItem: Identifiable {
     let id: String
     let title: String
-    let subtitle: String
+    let subtitle: String?
     let symbol: String
-    let tint: Color
     let action: () -> Void
   }
 
-  private func t(_ key: String) -> String {
-    L10n.text(key, language: currentLanguage)
+  init(
+    session: NativeSession,
+    snapshot: NativeSessionSnapshot,
+    currentLanguage: AppLanguage,
+    onNavigate: @escaping (NativeWorkspaceDestination) -> Void,
+    onOpenSettings: @escaping () -> Void
+  ) {
+    self.session = session
+    self.snapshot = snapshot
+    self.currentLanguage = currentLanguage
+    self.onNavigate = onNavigate
+    self.onOpenSettings = onOpenSettings
+    if snapshot.user.isSuperuser,
+      let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
+        NativeSettingsHubOverviewCache.cacheKey, session: session)
+    {
+      _storage = State(initialValue: cached.storage)
+      _siteCount = State(initialValue: cached.siteCount)
+      _userCount = State(initialValue: cached.userCount)
+      _pendingAuthCount = State(initialValue: cached.pendingAuthCount)
+      _approvedAuthCount = State(initialValue: cached.approvedAuthCount)
+      _isOverviewLoading = State(initialValue: false)
+    } else {
+      _isOverviewLoading = State(initialValue: snapshot.user.isSuperuser)
+    }
   }
 
-  private var isDark: Bool {
-    colorScheme == .dark
+  /// 使用当前实例语言读取固定文案和动态计数。
+  private func t(_ key: String, _ arguments: CVarArg...) -> String {
+    let text = L10n.text(key, language: currentLanguage)
+    guard !arguments.isEmpty else { return text }
+    return String(
+      format: text, locale: Locale(identifier: currentLanguage.rawValue), arguments: arguments)
   }
 
   private var canDiscover: Bool {
@@ -58,93 +93,146 @@ struct NativeMoreHubPage: View {
     snapshot.user.isSuperuser || snapshot.user.allows(.init(category: .manage))
   }
 
-  private var featureCards: [FeatureCardItem] {
-    var list: [FeatureCardItem] = []
-    if snapshot.user.isSuperuser {
-      list.append(
-        FeatureCardItem(
-          id: "native-overflow-plugin-market",
-          title: "插件中心",
-          subtitle: "已安装 · 市场",
-          symbol: "puzzlepiece.extension.fill",
-          tint: appearance.accentColor
-        ) { onNavigate(.pluginMarket) }
-      )
-    }
-    if canManageDownloads {
-      list.append(
-        FeatureCardItem(
-          id: "native-workspace-workflows",
-          title: "工作流",
-          subtitle: "节点自动化",
-          symbol: "flowchart.fill",
-          tint: Color(red: 0.43, green: 0.46, blue: 0.96)
-        ) { onNavigate(.workflows) }
-      )
-    }
-    return list
+  private var canManageSites: Bool {
+    policyStore.isResourceSearchEnabled
+      && (snapshot.user.isSuperuser || snapshot.user.allows(siteManagement))
   }
 
-  private var toolDockItems: [ToolDockItem] {
-    var list: [ToolDockItem] = []
+  private var quickToolItems: [QuickToolItem] {
+    var list: [QuickToolItem] = []
     if snapshot.user.isSuperuser {
       list.append(
-        ToolDockItem(
+        QuickToolItem(
           id: "native-shortcut-系统检查",
-          title: "系统检查",
-          accessibilitySummary: "组件健康与运行状态",
-          symbol: "checkmark.shield.fill",
-          tint: NativeTheme.success
+          title: t("系统检查"),
+          accessibilitySummary: t("组件健康与运行状态"),
+          symbol: "checkmark.shield"
         ) { onNavigate(.diagnostics(.health)) }
       )
       list.append(
-        ToolDockItem(
+        QuickToolItem(
           id: "native-shortcut-定时服务",
-          title: "定时服务",
-          accessibilitySummary: "后台任务查看与触发",
-          symbol: "clock.fill",
-          tint: NativeTheme.info
+          title: t("定时服务"),
+          accessibilitySummary: t("后台任务查看与触发"),
+          symbol: "clock.arrow.2.circlepath"
         ) { onNavigate(.diagnostics(.scheduler)) }
       )
       list.append(
-        ToolDockItem(
+        QuickToolItem(
           id: "native-shortcut-实时日志",
-          title: "实时日志",
-          accessibilitySummary: "结构化查看与级别过滤",
-          symbol: "terminal.fill",
-          tint: NativeTheme.cyan
+          title: t("实时日志"),
+          accessibilitySummary: t("结构化查看与级别过滤"),
+          symbol: "terminal"
         ) { onNavigate(.diagnostics(.liveLog)) }
       )
       list.append(
-        ToolDockItem(
+        QuickToolItem(
           id: "native-shortcut-词表",
-          title: "词表管理",
-          accessibilitySummary: "识别词、屏蔽词与规则",
-          symbol: "book.closed.fill",
-          tint: NativeTheme.brand
+          title: t("词表管理"),
+          accessibilitySummary: t("识别词、屏蔽词与规则"),
+          symbol: "character.book.closed"
         ) { onNavigate(.diagnostics(.words)) }
       )
     }
     if canDiscover || snapshot.user.isSuperuser {
       list.append(
-        ToolDockItem(
+        QuickToolItem(
           id: "native-shortcut-识别与规则",
-          title: "识别规则",
-          accessibilitySummary: "名称识别与规则验证",
-          symbol: "text.magnifyingglass",
-          tint: NativeTheme.info
+          title: t("识别规则"),
+          accessibilitySummary: t("名称识别与规则验证"),
+          symbol: "text.magnifyingglass"
         ) { onNavigate(.diagnostics(.ruleTest)) }
       )
     }
     if snapshot.user.isSuperuser {
       list.append(
-        ToolDockItem(
+        QuickToolItem(
           id: "native-shortcut-网络测试",
-          title: "网络测试",
-          accessibilitySummary: "自动测速与连通检测",
-          symbol: "network",
-          tint: NativeTheme.cyan
+          title: t("网络测试"),
+          accessibilitySummary: t("自动测速与连通检测"),
+          symbol: "network"
         ) { onNavigate(.diagnostics(.nettest)) }
+      )
+    }
+    return list
+  }
+
+  private var startEntries: [MenuEntryItem] {
+    guard canSearchResources else { return [] }
+    return [
+      MenuEntryItem(
+        id: "native-workspace-resources",
+        title: t("站点资源"),
+        subtitle: t("多站检索"),
+        symbol: "magnifyingglass"
+      ) { onNavigate(.resources) }
+    ]
+  }
+
+  private var subscribeEntries: [MenuEntryItem] {
+    guard canManageDownloads else { return [] }
+    return [
+      MenuEntryItem(
+        id: "native-workspace-workflows",
+        title: t("工作流"),
+        subtitle: t("节点自动化"),
+        symbol: "flowchart"
+      ) { onNavigate(.workflows) }
+    ]
+  }
+
+  private var organizeEntries: [MenuEntryItem] {
+    guard canManageDownloads else { return [] }
+    var list: [MenuEntryItem] = []
+    if policyStore.isResourceSearchEnabled {
+      list.append(
+        MenuEntryItem(
+          id: "native-workspace-downloads",
+          title: t("下载管理"),
+          subtitle: t("任务与传输"),
+          symbol: "arrow.down.circle"
+        ) { onNavigate(.downloads) }
+      )
+    }
+    list.append(
+      MenuEntryItem(
+        id: "native-workspace-history",
+        title: t("整理历史"),
+        subtitle: t("入库与重整理"),
+        symbol: "clock.arrow.circlepath"
+      ) { onNavigate(.history) }
+    )
+    list.append(
+      MenuEntryItem(
+        id: "native-workspace-files",
+        title: t("文件管理"),
+        subtitle: t("目录与文件"),
+        symbol: "folder"
+      ) { onNavigate(.files) }
+    )
+    return list
+  }
+
+  private var systemEntries: [MenuEntryItem] {
+    var list: [MenuEntryItem] = []
+    if snapshot.user.isSuperuser {
+      list.append(
+        MenuEntryItem(
+          id: "native-overflow-plugin-market",
+          title: t("插件中心"),
+          subtitle: t("已安装 · 市场"),
+          symbol: "puzzlepiece.extension"
+        ) { onNavigate(.pluginMarket) }
+      )
+    }
+    if canManageSites {
+      list.append(
+        MenuEntryItem(
+          id: "native-workspace-sites",
+          title: t("站点管理"),
+          subtitle: siteCount.map { t("%d 启用", $0) } ?? t("索引与流量"),
+          symbol: "globe"
+        ) { onNavigate(.sites) }
       )
     }
     return list
@@ -153,39 +241,57 @@ struct NativeMoreHubPage: View {
   var body: some View {
     let resolvedWidth = NativeDeviceLayout.resolvedContainerWidth(containerWidth)
     let maxCanvasWidth: CGFloat =
-      resolvedWidth >= 980 ? 960 : (resolvedWidth >= 680 ? 820 : 720)
-    let dockColumnCount: Int =
+      resolvedWidth >= 980 ? 960 : (resolvedWidth >= 680 ? 820 : 740)
+    let toolColumnCount: Int =
       dynamicTypeSize.isAccessibilitySize ? 2 : (resolvedWidth >= 820 ? 6 : 3)
-    let dockColumns = Array(
+    let toolColumns = Array(
       repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
-      count: dockColumnCount
+      count: toolColumnCount
     )
 
     ZStack {
       CinematicBackground()
       ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          // 1. 顶部非对称 Bento 拼图（核心资源与媒体流转）
-          mediaBentoSection
-
-          // 2. 中段品牌紫扩展双卡（插件中心 + 工作流）
-          if !featureCards.isEmpty {
-            featureDuoSection
+        VStack(alignment: .leading, spacing: 20) {
+          if snapshot.user.isSuperuser {
+            if let storage, storage.total > 0 {
+              storageTelemetryCard(storage)
+            } else if isOverviewLoading && storage == nil {
+              storageTelemetrySkeletonCard
+            }
           }
 
-          // 3. 底部 3×2 极简图标坞（系统工具）
-          if !toolDockItems.isEmpty {
-            systemToolsDockSection(columns: dockColumns)
+          managementStatusGrid
+
+          if !quickToolItems.isEmpty {
+            quickToolsSection(columns: toolColumns)
+          }
+
+          if !startEntries.isEmpty {
+            menuGroup(t("开始"), items: startEntries)
+          }
+          if !subscribeEntries.isEmpty {
+            menuGroup(t("订阅"), items: subscribeEntries)
+          }
+          if !organizeEntries.isEmpty {
+            menuGroup(t("整理"), items: organizeEntries)
+          }
+          if !systemEntries.isEmpty {
+            menuGroup(t("系统"), items: systemEntries)
           }
         }
         .frame(maxWidth: maxCanvasWidth, alignment: .leading)
         .padding(.horizontal, NativeDeviceLayout.horizontalMargin(for: resolvedWidth))
         .padding(.top, 12)
-        .padding(.bottom, 36)
+        .padding(.bottom, 40)
         .frame(maxWidth: .infinity)
       }
       .nativeTrackContainerWidth($containerWidth)
       .scrollIndicators(.hidden)
+      .refreshable {
+        _ = await policyStore.fetchLatestPolicy()
+        await loadOverview(forceRefresh: true)
+      }
       .modifier(NativeSoftTopScrollEdge())
       .accessibilityIdentifier("native-more-scroll")
     }
@@ -202,433 +308,352 @@ struct NativeMoreHubPage: View {
         .accessibilityIdentifier("native-more-settings-btn")
       }
     }
+    .task(id: snapshot.scope) {
+      await loadOverview(forceRefresh: false)
+    }
   }
 
-  // MARK: - 1. 顶部非对称 Bento 拼图
+  // MARK: - 1. 顶部存储空间概览卡（仅管理员）
+
+  private var storageTelemetrySkeletonCard: some View {
+    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
+    return CinematicPanel(padding: 16, cornerRadius: 22) {
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+          Circle().fill(NativeTheme.success).frame(width: 7, height: 7)
+          Text(host)
+            .font(.footnote.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+          Spacer(minLength: 8)
+          NativeSkeletonBlock(width: 108, height: 13, cornerRadius: 5)
+        }
+        NativeSkeletonBlock(height: 8, cornerRadius: 4)
+        HStack {
+          NativeSkeletonBlock(width: 76, height: 12, cornerRadius: 5)
+          Spacer()
+          NativeSkeletonBlock(width: 86, height: 12, cornerRadius: 5)
+        }
+      }
+      .frame(minHeight: 64)
+    }
+    .nativeSkeletonShimmer()
+  }
+
+  private func storageTelemetryCard(_ storage: NativeSettingsStorageBrief) -> some View {
+    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
+    let ratio = storage.usedRatio
+    let percentText = "\(Int((ratio * 100).rounded()))%"
+    let freeBytes = max(storage.total - storage.used, 0)
+    return CinematicPanel(padding: 16, cornerRadius: 22) {
+      VStack(alignment: .leading, spacing: 11) {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+          Circle().fill(NativeTheme.success).frame(width: 7, height: 7)
+          Text(host)
+            .font(.footnote.monospaced())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+          Spacer(minLength: 8)
+          Text(
+            "\(NativeSettingsHubPage.formatBytes(storage.used)) / \(NativeSettingsHubPage.formatBytes(storage.total))"
+          )
+          .font(.footnote.monospacedDigit().weight(.medium))
+          .foregroundStyle(.primary.opacity(0.92))
+        }
+        GeometryReader { bar in
+          let w = max(bar.size.width, 1)
+          let usedW = max(w * min(max(ratio, 0.04), 1.0), 8)
+          ZStack(alignment: .leading) {
+            Capsule().fill(NativeTheme.chipFill)
+            Capsule()
+              .fill(
+                LinearGradient(
+                  colors: [appearance.accentColor, NativeTheme.pink],
+                  startPoint: .leading, endPoint: .trailing)
+              )
+              .frame(width: usedW)
+          }
+        }
+        .frame(height: 8)
+        HStack {
+          HStack(spacing: 5) {
+            Circle().fill(appearance.accentColor).frame(width: 6, height: 6)
+            Text(t("已用 %@", percentText))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+          Spacer()
+          Text(t("可用 %@", NativeSettingsHubPage.formatBytes(freeBytes)))
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  // MARK: - 2. 顶部双列状态卡（用户管理 / 渠道授权）
 
   @ViewBuilder
-  private var mediaBentoSection: some View {
-    if canSearchResources && canManageDownloads {
-      VStack(spacing: 12) {
-        if dynamicTypeSize.isAccessibilitySize {
-          resourcesHeroCard(minHeight: 112)
-          compactHorizontalBentoCard(
-            id: "native-workspace-downloads",
-            title: "下载管理",
-            symbol: "arrow.down.circle.fill",
-            tint: NativeTheme.info,
-            height: 64
-          ) { onNavigate(.downloads) }
-          compactHorizontalBentoCard(
-            id: "native-workspace-files",
-            title: "文件管理",
-            symbol: "folder.fill",
-            tint: Color(red: 0.36, green: 0.72, blue: 0.98),
-            height: 64
-          ) { onNavigate(.files) }
-        } else {
-          HStack(alignment: .top, spacing: 12) {
-            resourcesHeroCard(minHeight: 148)
-              .frame(maxWidth: .infinity)
+  private var managementStatusGrid: some View {
+    if snapshot.user.isSuperuser {
+      let columns =
+        dynamicTypeSize.isAccessibilitySize
+        ? [GridItem(.flexible())]
+        : [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+      LazyVGrid(columns: columns, spacing: 12) {
+        compactStatusCard(
+          title: t("用户管理"),
+          statusText: userCount.map { t("%d 位成员", $0) } ?? t("权限角色"),
+          symbol: "person.2",
+          iconTint: NativeTheme.info,
+          statusTint: NativeTheme.success,
+          id: "native-workspace-users"
+        ) { onNavigate(.users) }
 
-            VStack(spacing: 12) {
-              compactHorizontalBentoCard(
-                id: "native-workspace-downloads",
-                title: "下载管理",
-                symbol: "arrow.down.circle.fill",
-                tint: NativeTheme.info,
-                height: 68
-              ) { onNavigate(.downloads) }
-
-              compactHorizontalBentoCard(
-                id: "native-workspace-files",
-                title: "文件管理",
-                symbol: "folder.fill",
-                tint: Color(red: 0.36, green: 0.72, blue: 0.98),
-                height: 68
-              ) { onNavigate(.files) }
-            }
-            .frame(maxWidth: .infinity)
-          }
-        }
-
-        historyStripCard
+        compactStatusCard(
+          title: t("渠道授权"),
+          statusText: pendingAuthCount > 0
+            ? t("%d 待审批", pendingAuthCount) : t("已授 %d", approvedAuthCount),
+          symbol: "person.badge.key",
+          iconTint: appearance.accentColor,
+          statusTint: pendingAuthCount > 0 ? NativeTheme.warning : NativeTheme.success,
+          id: "native-workspace-channel-auth"
+        ) { onNavigate(.channelAuth) }
       }
-    } else if canManageDownloads {
-      VStack(spacing: 12) {
-        if policyStore.isResourceSearchEnabled {
-          HStack(alignment: .top, spacing: 12) {
-            compactHorizontalBentoCard(
-              id: "native-workspace-downloads",
-              title: "下载管理",
-              symbol: "arrow.down.circle.fill",
-              tint: NativeTheme.info,
-              height: 68
-            ) { onNavigate(.downloads) }
-            .frame(maxWidth: .infinity)
-
-            compactHorizontalBentoCard(
-              id: "native-workspace-files",
-              title: "文件管理",
-              symbol: "folder.fill",
-              tint: Color(red: 0.36, green: 0.72, blue: 0.98),
-              height: 68
-            ) { onNavigate(.files) }
-            .frame(maxWidth: .infinity)
-          }
-        } else {
-          compactHorizontalBentoCard(
-            id: "native-workspace-files",
-            title: "文件管理",
-            symbol: "folder.fill",
-            tint: Color(red: 0.36, green: 0.72, blue: 0.98),
-            height: 64
-          ) { onNavigate(.files) }
-        }
-        historyStripCard
-      }
-    } else if canSearchResources {
-      resourcesHeroCard(minHeight: 112)
+    } else {
+      compactStatusCard(
+        title: t("渠道授权与绑定"),
+        statusText: t("生成 5 分钟渠道关联绑定码"),
+        symbol: "person.badge.key",
+        iconTint: appearance.accentColor,
+        statusTint: NativeTheme.success,
+        id: "native-workspace-channel-auth"
+      ) { onNavigate(.channelAuth) }
     }
   }
 
-  /// 左侧双高主卡：站点资源（严格跟随当前主题强调色平涂渐染 + 右下角低对比搜索水印）。
-  private func resourcesHeroCard(minHeight: CGFloat) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-    let heroAccent = appearance.accentColor
-    return Button {
-      onNavigate(.resources)
-    } label: {
-      ZStack(alignment: .bottomTrailing) {
-        Image(systemName: "magnifyingglass")
-          .font(.system(size: 56, weight: .regular))
-          .foregroundStyle(heroAccent.opacity(isDark ? 0.16 : 0.11))
-          .offset(x: -6, y: -4)
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-
-        VStack(alignment: .leading, spacing: 0) {
-          ZStack {
-            Circle()
-              .fill(heroAccent.opacity(isDark ? 0.88 : 0.16))
-            Image(systemName: "magnifyingglass")
-              .font(.system(size: 18, weight: .bold))
-              .foregroundStyle(isDark ? Color.white : heroAccent)
-          }
-          .frame(width: 42, height: 42)
-          .accessibilityHidden(true)
-
-          Spacer(minLength: 16)
-
-          VStack(alignment: .leading, spacing: 3) {
-            Text(t("站点资源"))
-              .font(.headline.weight(.semibold))
-              .foregroundStyle(.primary)
-              .lineLimit(1)
-              .minimumScaleFactor(0.86)
-
-            Text(t("多站检索"))
-              .font(.caption.weight(.medium))
-              .foregroundStyle(heroAccent.opacity(isDark ? 0.92 : 0.92))
-              .lineLimit(1)
-          }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
-      }
-      .background {
-        bentoCardSurface(shape: shape, tint: heroAccent, tintStrength: isDark ? 0.24 : 0.12)
-      }
-      .clipShape(shape)
-      .overlay {
-        shape.strokeBorder(
-          heroAccent.opacity(isDark ? 0.30 : 0.22),
-          lineWidth: 0.75
-        )
-        .allowsHitTesting(false)
-      }
-      .contentShape(shape)
-    }
-    .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(t("站点资源"))，\(t("多站检索"))")
-    .accessibilityIdentifier("native-workspace-resources")
-  }
-
-  /// 右侧双叠紧凑横卡（站点资源 / 文件管理）。
-  private func compactHorizontalBentoCard(
-    id: String,
+  private func compactStatusCard(
     title: String,
+    statusText: String,
     symbol: String,
-    tint: Color,
-    height: CGFloat,
+    iconTint: Color,
+    statusTint: Color,
+    id: String,
     action: @escaping () -> Void
   ) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-    return Button(action: action) {
-      HStack(spacing: 11) {
-        Image(systemName: symbol)
-          .font(.system(size: 21, weight: .semibold))
-          .foregroundStyle(tint)
-          .frame(width: 28, height: 28)
-          .accessibilityHidden(true)
-
-        Text(t(title))
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(.primary)
-          .lineLimit(1)
-          .minimumScaleFactor(0.85)
-
-        Spacer(minLength: 4)
-
-        Image(systemName: "chevron.right")
-          .font(.caption2.weight(.semibold))
-          .foregroundStyle(.secondary.opacity(0.55))
-          .accessibilityHidden(true)
+    Button(action: action) {
+      CinematicPanel(padding: 15, cornerRadius: 22) {
+        VStack(alignment: .leading, spacing: 16) {
+          Image(systemName: symbol)
+            .font(.system(size: 21, weight: .medium))
+            .foregroundStyle(iconTint)
+            .frame(width: 26, height: 26, alignment: .leading)
+          VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+              .minimumScaleFactor(0.85)
+            HStack(spacing: 5) {
+              Circle().fill(statusTint).frame(width: 6, height: 6)
+              Text(statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
       }
-      .padding(.horizontal, 14)
-      .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
-      .background {
-        bentoCardSurface(shape: shape, tint: nil, tintStrength: 0)
-      }
-      .clipShape(shape)
-      .overlay {
-        shape.strokeBorder(
-          isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.06),
-          lineWidth: 0.75
-        )
-        .allowsHitTesting(false)
-      }
-      .contentShape(shape)
     }
     .buttonStyle(.plain)
     .accessibilityElement(children: .combine)
-    .accessibilityLabel(t(title))
+    .accessibilityLabel("\(title)，\(statusText)")
     .accessibilityIdentifier(id)
   }
 
-  /// 整理历史全宽轻横条。
-  private var historyStripCard: some View {
-    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-    let stripTint = NativeTheme.info
-    return Button {
-      onNavigate(.history)
-    } label: {
-      HStack(spacing: 12) {
-        Image(systemName: "clock.arrow.circlepath")
-          .font(.system(size: 20, weight: .semibold))
-          .foregroundStyle(stripTint)
-          .frame(width: 28, height: 28)
+  // MARK: - 3. 常用功能（原系统工具，统一 3×2 单色玻璃方块）
+
+  private func quickToolsSection(columns: [GridItem]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(t("常用功能"))
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .accessibilityAddTraits(.isHeader)
+
+      LazyVGrid(columns: columns, alignment: .center, spacing: 10) {
+        ForEach(quickToolItems) { item in
+          quickToolTile(item)
+        }
+      }
+    }
+  }
+
+  private func quickToolTile(_ item: QuickToolItem) -> some View {
+    Button(action: item.action) {
+      CinematicPanel(padding: 12, cornerRadius: 18, style: .subtle, showsShadow: false) {
+        VStack(spacing: 8) {
+          Image(systemName: item.symbol)
+            .font(.system(size: 20, weight: .regular))
+            .foregroundStyle(.primary.opacity(0.92))
+            .frame(height: 24)
+            .accessibilityHidden(true)
+
+          Text(item.title)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.primary.opacity(0.94))
+            .lineLimit(1)
+            .minimumScaleFactor(0.82)
+        }
+        .frame(maxWidth: .infinity, minHeight: 54)
+      }
+      .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel("\(item.title)，\(item.accessibilitySummary)")
+    .accessibilityIdentifier(item.id)
+  }
+
+  // MARK: - 4. Web 分类分组列表（开始 / 订阅 / 整理 / 系统）
+
+  private func menuGroup(_ title: String, items: [MenuEntryItem]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(title)
+        .font(.subheadline.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8)
+        .accessibilityAddTraits(.isHeader)
+
+      CinematicPanel(padding: 0, cornerRadius: 22, showsShadow: false) {
+        VStack(spacing: 0) {
+          ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            if index > 0 {
+              Divider()
+                .overlay(NativeTheme.divider)
+                .padding(.leading, 52)
+            }
+            menuRow(item)
+          }
+        }
+      }
+    }
+  }
+
+  private func menuRow(_ item: MenuEntryItem) -> some View {
+    Button(action: item.action) {
+      HStack(spacing: 14) {
+        Image(systemName: item.symbol)
+          .font(.system(size: 18, weight: .regular))
+          .foregroundStyle(.primary.opacity(0.92))
+          .frame(width: 24, height: 24)
           .accessibilityHidden(true)
 
-        Text(t("整理历史"))
-          .font(.subheadline.weight(.semibold))
+        Text(item.title)
+          .font(.body)
           .foregroundStyle(.primary)
           .lineLimit(1)
 
         Spacer(minLength: 8)
 
-        Text(t("入库与重整理"))
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
+        if let subtitle = item.subtitle, !subtitle.isEmpty {
+          Text(subtitle)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
 
         Image(systemName: "chevron.right")
-          .font(.caption2.weight(.semibold))
+          .font(.footnote.weight(.semibold))
           .foregroundStyle(.secondary.opacity(0.55))
           .accessibilityHidden(true)
       }
       .padding(.horizontal, 16)
-      .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-      .background {
-        bentoCardSurface(
-          shape: shape, tint: appearance.accentColor, tintStrength: isDark ? 0.06 : 0.04)
-      }
-      .clipShape(shape)
-      .overlay {
-        shape.strokeBorder(
-          isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.06),
-          lineWidth: 0.75
-        )
-        .allowsHitTesting(false)
-      }
-      .contentShape(shape)
-    }
-    .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(
-      String(
-        format: t("%@，%@"), locale: Locale(identifier: currentLanguage.rawValue),
-        t("整理历史"), t("入库与重整理")))
-    .accessibilityIdentifier("native-workspace-history")
-  }
-
-  // MARK: - 2. 中段品牌紫扩展双卡
-
-  private var featureDuoSection: some View {
-    Group {
-      if dynamicTypeSize.isAccessibilitySize || featureCards.count == 1 {
-        VStack(spacing: 12) {
-          ForEach(featureCards) { item in
-            featureAccentCard(item)
-          }
-        }
-      } else {
-        HStack(spacing: 12) {
-          ForEach(featureCards) { item in
-            featureAccentCard(item)
-              .frame(maxWidth: .infinity)
-          }
-        }
-      }
-    }
-  }
-
-  private func featureAccentCard(_ item: FeatureCardItem) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-    return Button(action: item.action) {
-      HStack(spacing: 11) {
-        ZStack {
-          RoundedRectangle(cornerRadius: 11, style: .continuous)
-            .fill(item.tint.opacity(isDark ? 0.30 : 0.14))
-            .overlay {
-              RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(item.tint.opacity(isDark ? 0.42 : 0.22), lineWidth: 0.6)
-            }
-          Image(systemName: item.symbol)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(isDark ? Color.white.opacity(0.94) : item.tint)
-        }
-        .frame(width: 38, height: 38)
-        .accessibilityHidden(true)
-
-        VStack(alignment: .leading, spacing: 2.5) {
-          Text(t(item.title))
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.86)
-
-          Text(t(item.subtitle))
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-        }
-
-        Spacer(minLength: 2)
-      }
-      .padding(.horizontal, 13)
       .padding(.vertical, 14)
-      .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
-      .background {
-        bentoCardSurface(shape: shape, tint: item.tint, tintStrength: isDark ? 0.22 : 0.10)
-      }
-      .clipShape(shape)
-      .overlay {
-        shape.strokeBorder(
-          item.tint.opacity(isDark ? 0.28 : 0.20),
-          lineWidth: 0.75
-        )
-        .allowsHitTesting(false)
-      }
-      .contentShape(shape)
-    }
-    .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(t(item.title))，\(t(item.subtitle))")
-    .accessibilityIdentifier(item.id)
-  }
-
-  // MARK: - 3. 底部 3×2 系统工具极简图标坞
-
-  private func systemToolsDockSection(columns: [GridItem]) -> some View {
-    let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
-    return VStack(alignment: .leading, spacing: 10) {
-      Text(t("系统工具"))
-        .font(.subheadline.weight(.medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-        .accessibilityAddTraits(.isHeader)
-
-      LazyVGrid(columns: columns, alignment: .center, spacing: 16) {
-        ForEach(toolDockItems) { item in
-          toolDockButton(item)
-        }
-      }
-      .padding(.horizontal, 14)
-      .padding(.vertical, 18)
-      .background {
-        bentoCardSurface(shape: shape, tint: nil, tintStrength: 0)
-      }
-      .clipShape(shape)
-      .overlay {
-        shape.strokeBorder(
-          isDark ? Color.white.opacity(0.10) : Color.black.opacity(0.06),
-          lineWidth: 0.75
-        )
-        .allowsHitTesting(false)
-      }
-    }
-    .padding(.top, 4)
-  }
-
-  private func toolDockButton(_ item: ToolDockItem) -> some View {
-    Button(action: item.action) {
-      VStack(spacing: 8) {
-        ZStack {
-          RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .fill(item.tint.opacity(isDark ? 0.22 : 0.13))
-            .overlay {
-              RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(item.tint.opacity(isDark ? 0.36 : 0.22), lineWidth: 0.75)
-            }
-          Image(systemName: item.symbol)
-            .font(.system(size: 18, weight: .semibold))
-            .foregroundStyle(item.tint)
-        }
-        .frame(width: 44, height: 44)
-        .accessibilityHidden(true)
-
-        Text(t(item.title))
-          .font(.caption.weight(.medium))
-          .foregroundStyle(.primary.opacity(0.92))
-          .lineLimit(1)
-          .minimumScaleFactor(0.84)
-      }
-      .frame(maxWidth: .infinity, minHeight: 68)
+      .frame(minHeight: 54)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(t(item.title))，\(t(item.accessibilitySummary))")
     .accessibilityIdentifier(item.id)
   }
 
-  // MARK: - 公共纯平面通透基底
+  // MARK: - 概览数据加载（复用设置中心缓存键）
 
-  @ViewBuilder
-  private func bentoCardSurface(
-    shape: RoundedRectangle,
-    tint: Color?,
-    tintStrength: Double
-  ) -> some View {
-    ZStack {
-      if isDark {
-        shape.fill(Color.white.opacity(appearance.pureBlackDark ? 0.065 : 0.095))
-      } else {
-        shape.fill(Color.white.opacity(0.76))
-      }
-      if let tint, tintStrength > 0 {
-        LinearGradient(
-          colors: [
-            tint.opacity(tintStrength),
-            tint.opacity(tintStrength * 0.24),
-          ],
-          startPoint: .topLeading,
-          endPoint: .bottomTrailing
-        )
-      }
+  private func loadOverview(forceRefresh: Bool) async {
+    guard snapshot.user.isSuperuser else {
+      isOverviewLoading = false
+      return
     }
+    let cacheKey = NativeSettingsHubOverviewCache.cacheKey
+    if !forceRefresh,
+      let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
+        cacheKey, session: session)
+    {
+      storage = cached.storage
+      siteCount = cached.siteCount
+      userCount = cached.userCount
+      pendingAuthCount = cached.pendingAuthCount
+      approvedAuthCount = cached.approvedAuthCount
+      isOverviewLoading = false
+      return
+    }
+    if storage == nil {
+      isOverviewLoading = true
+    }
+    defer { isOverviewLoading = false }
+
+    let allowResourceSearchFetch = policyStore.isResourceSearchEnabled
+    async let storageTask: NativeSettingsStorageBrief? = {
+      guard let ep = try? APIEndpoint(path: ["dashboard", "storage"]) else { return nil }
+      return try? await session.request(
+        ep, as: NativeSettingsStorageBrief.self, requiring: .init(category: .admin)
+      ).value
+    }()
+    async let sitesTask: [NativeSettingsSiteBrief]? = {
+      guard allowResourceSearchFetch else { return nil }
+      guard let ep = try? APIEndpoint(path: ["site"], trailingSlash: true) else { return nil }
+      return try? await session.request(
+        ep, as: [NativeSettingsSiteBrief].self, requiring: .init(category: .admin)
+      ).value
+    }()
+    async let usersTask: [NativeSettingsIDBrief]? = {
+      guard let ep = try? APIEndpoint(path: ["user"], trailingSlash: true) else { return nil }
+      return try? await session.request(
+        ep, as: [NativeSettingsIDBrief].self, requiring: .init(category: .admin)
+      ).value
+    }()
+    async let authTask: NativeChannelAuthListData? = {
+      guard let ep = try? APIEndpoint(path: ["authorization"], trailingSlash: true) else {
+        return nil
+      }
+      return try? await session.request(
+        ep, as: NativeChannelAuthListData.self, requiring: .init(category: .admin)
+      ).value
+    }()
+
+    let (s, sites, users, auth) = await (storageTask, sitesTask, usersTask, authTask)
+    guard !Task.isCancelled else { return }
+    if let s, s.total > 0 { storage = s }
+    if let sites { siteCount = sites.filter(\.isActive).count }
+    if let users { userCount = users.count }
+    if let auth {
+      pendingAuthCount = auth.members.filter { $0.status == "pending" }.count
+      approvedAuthCount = auth.members.filter { $0.status == "approved" }.count
+    }
+
+    let previous: NativeSettingsHubOverviewCache? = NativePageDataCache.shared.get(
+      cacheKey, session: session)
+    NativePageDataCache.shared.set(
+      NativeSettingsHubOverviewCache(
+        storage: storage,
+        siteCount: siteCount,
+        userCount: userCount,
+        pendingAuthCount: pendingAuthCount,
+        approvedAuthCount: approvedAuthCount,
+        downloaderCount: previous?.downloaderCount,
+        mediaServerCount: previous?.mediaServerCount),
+      for: cacheKey, session: session)
   }
 }

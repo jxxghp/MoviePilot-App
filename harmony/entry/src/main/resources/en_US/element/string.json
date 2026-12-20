@@ -589,6 +589,10 @@
       "value": "Downloads from sites and subscriptions will appear here."
     },
     {
+      "name": "mp_1a1f6dff",
+      "value": "System"
+    },
+    {
       "name": "mp_1a317b13",
       "value": "Sign-in password"
     },
@@ -1489,6 +1493,10 @@
       "value": "Clear Danmaku Cache"
     },
     {
+      "name": "mp_4199fe19",
+      "value": "Multi-site search"
+    },
+    {
       "name": "mp_41e5243e",
       "value": "Folder"
     },
@@ -2047,6 +2055,10 @@
     {
       "name": "mp_5a781bec",
       "value": "Resume listening?"
+    },
+    {
+      "name": "mp_5aa0eefe",
+      "value": "Quick Tools"
     },
     {
       "name": "mp_5aeba377",
@@ -2829,6 +2841,10 @@
       "value": "Format unsupported by native engine; switched to enhanced engine"
     },
     {
+      "name": "mp_81a0b3a0",
+      "value": "Directories & Files"
+    },
+    {
       "name": "mp_81c80048",
       "value": "Playback Engine & Decoding"
     },
@@ -3593,6 +3609,10 @@
       "value": "Unable to enable system notifications. Check the notification server and system settings."
     },
     {
+      "name": "mp_ab3a2778",
+      "value": "Installed · Market"
+    },
+    {
       "name": "mp_ab5b27de",
       "value": "Remove local profile?"
     },
@@ -4001,6 +4021,10 @@
       "value": "Android notifications are on"
     },
     {
+      "name": "mp_b829eff8",
+      "value": "Experience & Device"
+    },
+    {
       "name": "mp_b845758d",
       "value": "Sort and filter"
     },
@@ -4143,6 +4167,10 @@
     {
       "name": "mp_bd8ba02a",
       "value": "Download task deleted."
+    },
+    {
+      "name": "mp_bd8d896a",
+      "value": "Member"
     },
     {
       "name": "mp_bd973a61",
@@ -4497,6 +4525,10 @@
       "value": "Finding the main feature…"
     },
     {
+      "name": "mp_cce6d703",
+      "value": "Core Settings"
+    },
+    {
       "name": "mp_cd99b225",
       "value": "Language"
     },
@@ -4699,6 +4731,10 @@
     {
       "name": "mp_d552fc46",
       "value": "Couldn’t verify the save. Check the task and try again."
+    },
+    {
+      "name": "mp_d57967e2",
+      "value": "Tasks & Transfers"
     },
     {
       "name": "mp_d59f45e8",
@@ -5081,6 +5117,10 @@
       "value": "Refresh downloads"
     },
     {
+      "name": "mp_ddf38685",
+      "value": "Recognition Rules"
+    },
+    {
       "name": "mp_ddf77dbb",
       "value": "The session or server changed. Close and reopen settings to continue."
     },
@@ -5171,6 +5211,10 @@
     {
       "name": "mp_e2d53a6d",
       "value": "Retry"
+    },
+    {
+      "name": "mp_e30e3415",
+      "value": "Node automation"
     },
     {
       "name": "mp_e3526937",

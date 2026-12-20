@@ -756,6 +756,11 @@
       "zh-Hant": "任務",
       "en": "Task"
     },
+    "任务与传输": {
+      "zh-Hans": "任务与传输",
+      "zh-Hant": "任務與傳輸",
+      "en": "Tasks & Transfers"
+    },
     "任务已提交到服务器，完成后由 MoviePilot 通知。": {
       "zh-Hans": "任务已提交到服务器，完成后由 MoviePilot 通知。",
       "zh-Hant": "任務已提交至伺服器，完成後由 MoviePilot 通知。",
@@ -785,6 +790,11 @@
       "zh-Hans": "体积从大到小",
       "zh-Hant": "大小由大至小",
       "en": "Largest first"
+    },
+    "体验与本机": {
+      "zh-Hans": "体验与本机",
+      "zh-Hant": "體驗與本機",
+      "en": "Experience & Device"
     },
     "你的媒体世界，随时连接。": {
       "zh-Hans": "你的媒体世界，随时连接。",
@@ -1481,6 +1491,11 @@
       "zh-Hant": "剩餘 %@",
       "en": "%@ remaining"
     },
+    "加载上一页": {
+      "zh-Hans": "加载上一页",
+      "zh-Hant": "載入上一頁",
+      "en": "Load previous page"
+    },
     "加载更多": {
       "zh-Hans": "加载更多",
       "zh-Hant": "載入更多",
@@ -1986,6 +2001,11 @@
       "zh-Hant": "多站搜尋與精細篩選",
       "en": "Multi-site torrent search"
     },
+    "多站检索": {
+      "zh-Hans": "多站检索",
+      "zh-Hant": "多站檢索",
+      "en": "Multi-site search"
+    },
     "多选": {
       "zh-Hans": "多选",
       "zh-Hant": "多選",
@@ -2100,6 +2120,11 @@
       "zh-Hans": "媒体库统计",
       "zh-Hant": "媒體庫統計",
       "en": "Library statistics"
+    },
+    "媒体库首字母索引": {
+      "zh-Hans": "媒体库首字母索引",
+      "zh-Hant": "媒體庫首字母索引",
+      "en": "Media library alphabet index"
     },
     "媒体数据源": {
       "zh-Hans": "媒体数据源",
@@ -2596,6 +2621,11 @@
       "zh-Hant": "已安裝",
       "en": "Installed"
     },
+    "已安装 · 市场": {
+      "zh-Hans": "已安装 · 市场",
+      "zh-Hant": "已安裝 · 市場",
+      "en": "Installed · Market"
+    },
     "已安装插件": {
       "zh-Hans": "已安装插件",
       "zh-Hant": "已安裝外掛",
@@ -2845,6 +2875,11 @@
       "zh-Hans": "常用入口",
       "zh-Hant": "常用入口",
       "en": "Quick access"
+    },
+    "常用功能": {
+      "zh-Hans": "常用功能",
+      "zh-Hant": "常用功能",
+      "en": "Quick Tools"
     },
     "常用计划": {
       "zh-Hans": "常用计划",
@@ -4176,6 +4211,11 @@
       "zh-Hant": "無法啓動系統音頻會話，請檢查設備聲音設置。",
       "en": "Unable to start audio. Check your device's sound settings."
     },
+    "无法定位到此字母": {
+      "zh-Hans": "无法定位到此字母",
+      "zh-Hant": "無法定位到此字母",
+      "en": "Couldn’t jump to this letter"
+    },
     "无法应用，修改已保留。": {
       "zh-Hans": "无法应用，修改已保留。",
       "zh-Hant": "無法套用，修改已保留。",
@@ -4444,6 +4484,11 @@
     "普通成员": {
       "zh-Hans": "普通成员",
       "zh-Hant": "一般成員",
+      "en": "Member"
+    },
+    "普通用户": {
+      "zh-Hans": "普通用户",
+      "zh-Hant": "一般使用者",
       "en": "Member"
     },
     "智能、插件与自动化": {
@@ -5105,6 +5150,11 @@
       "zh-Hans": "标签与 Tracker",
       "zh-Hant": "標籤與 Tracker",
       "en": "Tags and trackers"
+    },
+    "核心配置": {
+      "zh-Hans": "核心配置",
+      "zh-Hant": "核心設定",
+      "en": "Core Settings"
     },
     "根目录": {
       "zh-Hans": "根目录",
@@ -5926,6 +5976,11 @@
       "zh-Hant": "目錄、儲存與刮削",
       "en": "Directories, storage and scraping"
     },
+    "目录与文件": {
+      "zh-Hans": "目录与文件",
+      "zh-Hant": "目錄與檔案",
+      "en": "Directories & Files"
+    },
     "目录为空": {
       "zh-Hans": "目录为空",
       "zh-Hant": "目錄為空",
@@ -6275,6 +6330,11 @@
       "zh-Hans": "类型（按扩展名）",
       "zh-Hant": "類型（依副檔名）",
       "en": "Type (by extension)"
+    },
+    "系统": {
+      "zh-Hans": "系统",
+      "zh-Hant": "系統",
+      "en": "System"
     },
     "系统原生": {
       "zh-Hans": "系统原生",
@@ -6651,6 +6711,11 @@
       "zh-Hant": "至：%@",
       "en": "To: %@"
     },
+    "节点自动化": {
+      "zh-Hans": "节点自动化",
+      "zh-Hant": "節點自動化",
+      "en": "Node automation"
+    },
     "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权": {
       "zh-Hans": "若服务部署在 Cloudflare Access 后可先完成 OAuth 授权",
       "zh-Hant": "若服務部署在 Cloudflare Access 後方，可先完成 OAuth 授權",
@@ -6850,6 +6915,11 @@
       "zh-Hans": "识别数据源",
       "zh-Hant": "辨識資料來源",
       "en": "Recognition source"
+    },
+    "识别规则": {
+      "zh-Hans": "识别规则",
+      "zh-Hant": "識別規則",
+      "en": "Recognition Rules"
     },
     "识别词、屏蔽词与规则": {
       "zh-Hans": "识别词、屏蔽词与规则",
@@ -8155,21 +8225,6 @@
       "zh-Hans": "默认顺序",
       "zh-Hant": "預設順序",
       "en": "Default order"
-    },
-    "无法定位到此字母": {
-      "zh-Hans": "无法定位到此字母",
-      "zh-Hant": "無法定位到此字母",
-      "en": "Couldn’t jump to this letter"
-    },
-    "媒体库首字母索引": {
-      "zh-Hans": "媒体库首字母索引",
-      "zh-Hant": "媒體庫首字母索引",
-      "en": "Media library alphabet index"
-    },
-    "加载上一页": {
-      "zh-Hans": "加载上一页",
-      "zh-Hant": "載入上一頁",
-      "en": "Load previous page"
     }
   }
 }

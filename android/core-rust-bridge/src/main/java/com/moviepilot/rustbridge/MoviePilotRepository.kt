@@ -62,6 +62,7 @@ data class SettingsSummarySnapshot(
     val mediaServersCount: Int = 0,
     val notificationsCount: Int = 0,
     val authorizedCount: Int = 0,
+    val pendingAuthorizedCount: Int = 0,
 )
 
 /** 登录请求结果（支持正常登录、MFA/OTP 二次挑战与错误提示）。 */

@@ -6,7 +6,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 原生设置主中心（底部「设置」标签）：围绕主链路与移动端高频需求精简重组，全部采用 ScrollView + iOS 原生分组列表卡片，彻底消除阴影裁切，右上角无任何多余按钮。
+/// 原生设置主中心：仅保留纯粹配置项、偏好、更新与账号安全（无存储空间卡与管理控制台入口），统一采用 ScrollView + 毛玻璃分组列表卡片。
 @MainActor
 struct NativeSettingsHubPage: View {
   let session: NativeSession
@@ -19,14 +19,8 @@ struct NativeSettingsHubPage: View {
   let onSwitchServer: () -> Void
   let onLogout: () -> Void
 
-  @State private var storage: NativeSettingsStorageBrief?
-  @State private var siteCount: Int?
-  @State private var userCount: Int?
-  @State private var pendingAuthCount: Int = 0
-  @State private var approvedAuthCount: Int = 0
   @State private var downloaderCount: Int?
   @State private var mediaServerCount: Int?
-  @State private var isOverviewLoading: Bool
   @State private var cacheBytes: Int64 = 0
   @State private var showsNotificationSettings = false
   @State private var showsWidgetSettings = false
@@ -69,18 +63,10 @@ struct NativeSettingsHubPage: View {
     _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
     if snapshot.user.isSuperuser,
       let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
-        "settingsHub|overview.v2", session: session)
+        NativeSettingsHubOverviewCache.cacheKey, session: session)
     {
-      _storage = State(initialValue: cached.storage)
-      _siteCount = State(initialValue: cached.siteCount)
-      _userCount = State(initialValue: cached.userCount)
-      _pendingAuthCount = State(initialValue: cached.pendingAuthCount)
-      _approvedAuthCount = State(initialValue: cached.approvedAuthCount)
       _downloaderCount = State(initialValue: cached.downloaderCount)
       _mediaServerCount = State(initialValue: cached.mediaServerCount)
-      _isOverviewLoading = State(initialValue: false)
-    } else {
-      _isOverviewLoading = State(initialValue: snapshot.user.isSuperuser)
     }
   }
 
@@ -97,23 +83,10 @@ struct NativeSettingsHubPage: View {
       CinematicBackground()
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
+          instanceIdentityCard
+
           if snapshot.user.isSuperuser {
-            if let storage, storage.total > 0 {
-              storageTelemetryCard(storage)
-            } else if isOverviewLoading && storage == nil {
-              storageTelemetrySkeletonCard
-            }
-            adminTopStatusGrid
             coreWorkflowSection
-          } else {
-            if policyStore.isResourceSearchEnabled && snapshot.user.allows(siteManagement) {
-              compactStatusCard(
-                title: t("站点管理"), statusText: t("索引与流量"), symbol: "globe",
-                statusTint: NativeTheme.success, id: "native-workspace-sites"
-              ) { onNavigate(.sites) }
-            }
-            memberAccountBindingSection
-            memberPlaybackSection
           }
 
           notificationAndAssistantSection
@@ -204,172 +177,67 @@ struct NativeSettingsHubPage: View {
     }
   }
 
-  // MARK: - 1. 顶部概览与快捷状态卡
+  // MARK: - 1. 顶部轻量实例身份卡（无存储空间进度条与管理入口）
 
-  /// 概览加载期间预留与 `storageTelemetryCard` 完全等高（~96pt）的存储卡片占位骨架，防止设置页首帧下沉跳动。
-  private var storageTelemetrySkeletonCard: some View {
+  private var instanceIdentityCard: some View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
-    return CinematicPanel(padding: 16) {
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Circle()
-            .fill(NativeTheme.success)
-            .frame(width: 7, height: 7)
-          Text(host)
-            .font(.footnote.monospaced())
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-          Spacer(minLength: 8)
-          NativeSkeletonBlock(width: 108, height: 13, cornerRadius: 5)
-        }
-        NativeSkeletonBlock(height: 8, cornerRadius: 4)
-        HStack {
-          NativeSkeletonBlock(width: 76, height: 12, cornerRadius: 5)
-          Spacer()
-          NativeSkeletonBlock(width: 86, height: 12, cornerRadius: 5)
-        }
+    let roleText = snapshot.user.isSuperuser ? t("超级管理员") : t("普通用户")
+    let versionLabel =
+      serverUpdateStatus
+      .map { $0.currentVersion.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .flatMap { $0.isEmpty ? nil : $0 }
+    let subtitleText: String = {
+      if let versionLabel {
+        return "\(roleText) · \(versionLabel)"
       }
-      .frame(minHeight: 64)
-    }
-    .nativeSkeletonShimmer()
-  }
-
-  private func storageTelemetryCard(_ storage: NativeSettingsStorageBrief) -> some View {
-    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
-    let ratio = storage.usedRatio
-    let percentText = "\(Int((ratio * 100).rounded()))%"
-    let freeBytes = max(storage.total - storage.used, 0)
-    return CinematicPanel(padding: 16) {
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Circle()
-            .fill(NativeTheme.success)
-            .frame(width: 7, height: 7)
-          Text(host)
-            .font(.footnote.monospaced())
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-          Spacer(minLength: 8)
-          Text("\(Self.formatBytes(storage.used)) / \(Self.formatBytes(storage.total))")
-            .font(.footnote.monospacedDigit().weight(.medium))
-            .foregroundStyle(.primary.opacity(0.88))
-        }
-        GeometryReader { bar in
-          let w = max(bar.size.width, 1)
-          let usedW = max(w * min(max(ratio, 0.04), 1.0), 8)
-          ZStack(alignment: .leading) {
-            Capsule().fill(NativeTheme.chipFill)
-            Capsule()
-              .fill(
-                LinearGradient(
-                  colors: [appearance.accentColor, NativeTheme.pink],
-                  startPoint: .leading, endPoint: .trailing)
-              )
-              .frame(width: usedW)
-          }
-        }
-        .frame(height: 8)
-        HStack {
-          HStack(spacing: 5) {
-            Circle().fill(appearance.accentColor).frame(width: 6.5, height: 6.5)
-            Text(t("已用 %@", percentText))
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-          Spacer()
-          Text(t("可用 %@", Self.formatBytes(freeBytes)))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-      }
-    }
-  }
-
-  /// 第二行状态卡：资源搜索开启时为 3 列（站点管理、用户管理、渠道授权），关闭时隐藏站点管理为 2 列。
-  private var adminTopStatusGrid: some View {
-    HStack(spacing: 12) {
-      if policyStore.isResourceSearchEnabled {
-        compactStatusCard(
-          title: t("站点管理"),
-          statusText: siteCount.map { t("%d 启用", $0) } ?? t("索引与流量"),
-          symbol: "globe",
-          statusTint: NativeTheme.success,
-          id: "native-workspace-sites"
-        ) { onNavigate(.sites) }
-      }
-
-      compactStatusCard(
-        title: t("用户管理"),
-        statusText: userCount.map { t("%d 位成员", $0) } ?? t("权限角色"),
-        symbol: "person.2",
-        statusTint: NativeTheme.brand,
-        id: "native-workspace-users"
-      ) { onNavigate(.users) }
-
-      compactStatusCard(
-        title: t("渠道授权"),
-        statusText: pendingAuthCount > 0
-          ? t("%d 待审批", pendingAuthCount) : t("已授 %d", approvedAuthCount),
-        symbol: "person.badge.key",
-        statusTint: pendingAuthCount > 0 ? NativeTheme.warning : NativeTheme.success,
-        id: "native-workspace-channel-auth"
-      ) { onNavigate(.channelAuth) }
-    }
-  }
-
-  private func compactStatusCard(
-    title: String,
-    statusText: String,
-    symbol: String,
-    statusTint: Color,
-    id: String,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      CinematicPanel(padding: 14) {
-        VStack(alignment: .leading, spacing: 12) {
-          Image(systemName: symbol)
-            .font(.system(size: 20, weight: .medium))
+      return roleText
+    }()
+    return CinematicPanel(padding: 15, cornerRadius: 22) {
+      HStack(spacing: 12) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(NativeTheme.chipFill)
+            .overlay {
+              RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+            }
+          Image(systemName: "server.rack")
+            .font(.system(size: 18, weight: .medium))
             .foregroundStyle(.primary)
-            .frame(width: 26, height: 26, alignment: .leading)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(title)
+        }
+        .frame(width: 40, height: 40)
+        .accessibilityHidden(true)
+
+        VStack(alignment: .leading, spacing: 3) {
+          HStack(spacing: 7) {
+            Circle().fill(NativeTheme.success).frame(width: 7, height: 7)
+            Text(host)
               .font(.subheadline.weight(.semibold))
               .foregroundStyle(.primary)
               .lineLimit(1)
-              .minimumScaleFactor(0.85)
-            HStack(spacing: 4) {
-              Circle().fill(statusTint).frame(width: 5.5, height: 5.5)
-              Text(statusText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-            }
           }
+          Text(subtitleText)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
+
+        Spacer(minLength: 8)
+
+        Text(t("已连接"))
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 5)
+          .background(Capsule().fill(NativeTheme.chipFill))
       }
     }
-    .buttonStyle(.plain)
-    .accessibilityIdentifier(id)
   }
 
-  /// 非超级管理员顶部展示渠道授权绑定入口（媒体服务器账号绑定已统一收纳于「播放偏好」中）。
-  private var memberAccountBindingSection: some View {
-    settingsGroup(t("账号与绑定")) {
-      navRow(
-        title: t("渠道授权与绑定"), subtitle: t("生成 5 分钟渠道关联绑定码"),
-        symbol: "person.badge.key",
-        id: "native-workspace-channel-auth"
-      ) { onNavigate(.channelAuth) }
-    }
-  }
-
-  // MARK: - 2. 分组一：基础
+  // MARK: - 2. 分组一：核心配置
 
   private var coreWorkflowSection: some View {
-    settingsGroup(t("基础")) {
+    settingsGroup(t("核心配置")) {
       if policyStore.isResourceSearchEnabled {
         navRow(
           title: t("订阅与搜索"), subtitle: t("站点范围 · 规则组"), symbol: "magnifyingglass.circle",
@@ -400,23 +268,9 @@ struct NativeSettingsHubPage: View {
       ) { onNavigate(.systemModule(.directories)) }
       settingsRowDivider
       navRow(
-        title: t("播放偏好"), subtitle: playbackSummaryText, symbol: "play.rectangle",
-        id: "native-settings-playback"
-      ) { onNavigate(.playbackSettings) }
-      settingsRowDivider
-      navRow(
         title: t("高级设置"), subtitle: t("网络、更新与系统参数"), symbol: "slider.horizontal.3",
         id: "native-workspace-settings"
       ) { onNavigate(.settings) }
-    }
-  }
-
-  private var memberPlaybackSection: some View {
-    settingsGroup(t("播放")) {
-      navRow(
-        title: t("播放偏好"), subtitle: playbackSummaryText, symbol: "play.rectangle",
-        id: "native-settings-playback"
-      ) { onNavigate(.playbackSettings) }
     }
   }
 
@@ -479,10 +333,15 @@ struct NativeSettingsHubPage: View {
     return showFloatingAssistant ? t("悬浮助手已开启") : t("悬浮助手已关闭")
   }
 
-  // MARK: - 4. 分组三：外观与本机
+  // MARK: - 4. 分组三：体验与本机
 
   private var appearanceAndDeviceSection: some View {
-    settingsGroup(t("外观与本机")) {
+    settingsGroup(t("体验与本机")) {
+      navRow(
+        title: t("播放偏好"), subtitle: playbackSummaryText, symbol: "play.rectangle",
+        id: "native-settings-playback"
+      ) { onNavigate(.playbackSettings) }
+      settingsRowDivider
       navRow(
         title: t("主题与外观"), subtitle: appearance.summaryText(language: currentLanguage),
         symbol: "paintpalette",
@@ -699,57 +558,16 @@ struct NativeSettingsHubPage: View {
     let artworkBytes = await NativeMediaArtworkCache.shared.diskCacheSizeBytes(for: session)
     let pluginBytes = await PluginRemoteDiskCache.shared.diskUsageBytes()
     cacheBytes = artworkBytes + pluginBytes
-    guard snapshot.user.isSuperuser else {
-      isOverviewLoading = false
-      return
-    }
-    let cacheKey = "settingsHub|overview.v2"
-    if !forceRefresh,
-      let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
-        cacheKey, session: session)
-    {
-      storage = cached.storage
-      siteCount = cached.siteCount
-      userCount = cached.userCount
-      pendingAuthCount = cached.pendingAuthCount
-      approvedAuthCount = cached.approvedAuthCount
+    guard snapshot.user.isSuperuser else { return }
+    let cacheKey = NativeSettingsHubOverviewCache.cacheKey
+    let cached: NativeSettingsHubOverviewCache? = NativePageDataCache.shared.get(
+      cacheKey, session: session)
+    if !forceRefresh, let cached, cached.downloaderCount != nil || cached.mediaServerCount != nil {
       downloaderCount = cached.downloaderCount
       mediaServerCount = cached.mediaServerCount
-      isOverviewLoading = false
       return
     }
-    if storage == nil {
-      isOverviewLoading = true
-    }
-    defer { isOverviewLoading = false }
-    async let storageTask: NativeSettingsStorageBrief? = {
-      guard let ep = try? APIEndpoint(path: ["dashboard", "storage"]) else { return nil }
-      return try? await session.request(
-        ep, as: NativeSettingsStorageBrief.self, requiring: .init(category: .admin)
-      ).value
-    }()
     let allowResourceSearchFetch = policyStore.isResourceSearchEnabled
-    async let sitesTask: [NativeSettingsSiteBrief]? = {
-      guard allowResourceSearchFetch else { return nil }
-      guard let ep = try? APIEndpoint(path: ["site"], trailingSlash: true) else { return nil }
-      return try? await session.request(
-        ep, as: [NativeSettingsSiteBrief].self, requiring: .init(category: .admin)
-      ).value
-    }()
-    async let usersTask: [NativeSettingsIDBrief]? = {
-      guard let ep = try? APIEndpoint(path: ["user"], trailingSlash: true) else { return nil }
-      return try? await session.request(
-        ep, as: [NativeSettingsIDBrief].self, requiring: .init(category: .admin)
-      ).value
-    }()
-    async let authTask: NativeChannelAuthListData? = {
-      guard let ep = try? APIEndpoint(path: ["authorization"], trailingSlash: true) else {
-        return nil
-      }
-      return try? await session.request(
-        ep, as: NativeChannelAuthListData.self, requiring: .init(category: .admin)
-      ).value
-    }()
     async let dlTask: [NativeDownloaderConf]? = {
       guard allowResourceSearchFetch else { return nil }
       guard let ep = try? APIEndpoint(path: ["system", "setting", "Downloaders"]) else {
@@ -768,29 +586,24 @@ struct NativeSettingsHubPage: View {
       ).value.value
     }()
 
-    let (s, sites, users, auth, dls, mss) = await (
-      storageTask, sitesTask, usersTask, authTask, dlTask, msTask
-    )
+    let (dls, mss) = await (dlTask, msTask)
     guard !Task.isCancelled else { return }
-    if let s, s.total > 0 { storage = s }
-    if let sites { siteCount = sites.filter(\.isActive).count }
-    if let users { userCount = users.count }
-    if let auth {
-      pendingAuthCount = auth.members.filter { $0.status == "pending" }.count
-      approvedAuthCount = auth.members.filter { $0.status == "approved" }.count
-    }
     if let dls { downloaderCount = dls.count }
     if let mss { mediaServerCount = mss.count }
 
     NativePageDataCache.shared.set(
       NativeSettingsHubOverviewCache(
-        storage: storage, siteCount: siteCount, userCount: userCount,
-        pendingAuthCount: pendingAuthCount, approvedAuthCount: approvedAuthCount,
-        downloaderCount: downloaderCount, mediaServerCount: mediaServerCount),
+        storage: cached?.storage,
+        siteCount: cached?.siteCount,
+        userCount: cached?.userCount,
+        pendingAuthCount: cached?.pendingAuthCount ?? 0,
+        approvedAuthCount: cached?.approvedAuthCount ?? 0,
+        downloaderCount: downloaderCount,
+        mediaServerCount: mediaServerCount),
       for: cacheKey, session: session)
   }
 
-  private static func formatBytes(_ bytes: Double) -> String {
+  static func formatBytes(_ bytes: Double) -> String {
     let formatter = ByteCountFormatter()
     formatter.countStyle = .binary
     formatter.allowedUnits = [.useGB, .useTB, .useMB, .useKB]
@@ -4947,7 +4760,8 @@ private struct NativeMediaServerAccountBindSheet: View {
 
 // MARK: - 解码模型
 
-private struct NativeSettingsHubOverviewCache {
+struct NativeSettingsHubOverviewCache {
+  static let cacheKey = "settingsHub|overview.v2"
   let storage: NativeSettingsStorageBrief?
   let siteCount: Int?
   let userCount: Int?
@@ -4957,7 +4771,7 @@ private struct NativeSettingsHubOverviewCache {
   let mediaServerCount: Int?
 }
 
-private struct NativeSettingsStorageBrief: Decodable, Sendable {
+struct NativeSettingsStorageBrief: Decodable, Sendable {
   let total: Double
   let used: Double
 
@@ -4972,7 +4786,7 @@ private struct NativeSettingsStorageBrief: Decodable, Sendable {
   }
 }
 
-private struct NativeSettingsSiteBrief: Decodable, Sendable {
+struct NativeSettingsSiteBrief: Decodable, Sendable {
   let isActive: Bool
   enum CodingKeys: String, CodingKey { case isActive = "is_active" }
   init(from decoder: Decoder) throws {
@@ -4981,7 +4795,7 @@ private struct NativeSettingsSiteBrief: Decodable, Sendable {
   }
 }
 
-private struct NativeSettingsIDBrief: Decodable, Sendable {
+struct NativeSettingsIDBrief: Decodable, Sendable {
   let id: Int
 }
 
@@ -5056,7 +4870,7 @@ private struct NativeRuleGroupNamesBox: Decodable, Sendable {
   private enum CodingKeys: String, CodingKey { case ruleGroups = "rule_groups" }
 }
 
-private struct NativeChannelAuthListData: Decodable, Sendable {
+struct NativeChannelAuthListData: Decodable, Sendable {
   let members: [NativeChannelMember]
   let channels: [NativeAuthChannel]
 
@@ -5071,7 +4885,7 @@ private struct NativeChannelAuthListData: Decodable, Sendable {
   }
 }
 
-private struct NativeChannelMember: Decodable, Sendable, Identifiable {
+struct NativeChannelMember: Decodable, Sendable, Identifiable {
   let id: String
   let notificationID: String
   let channel: String
@@ -5114,7 +4928,7 @@ private struct NativeChannelMember: Decodable, Sendable, Identifiable {
   }
 }
 
-private struct NativeAuthChannel: Decodable, Sendable, Identifiable {
+struct NativeAuthChannel: Decodable, Sendable, Identifiable {
   let id: String
   let name: String
   let channel: String
