@@ -696,11 +696,6 @@ struct NativeSubscribeCommunityPage: View {
         }
       }
     }
-    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .onTapGesture {
-      guard forkingID == nil else { return }
-      pendingFork = item
-    }
   }
 
   /// 操作结果横幅。

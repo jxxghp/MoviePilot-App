@@ -13,8 +13,6 @@ struct NativeSettingsHubPage: View {
   let snapshot: NativeSessionSnapshot
   let currentLanguage: AppLanguage
   let onNavigate: (NativeWorkspaceDestination) -> Void
-  let onOpenModules: () -> Void
-  let onOpenPlugins: () -> Void
   let onSelectLanguage: (AppLanguage) -> Void
   let onSwitchServer: () -> Void
   let onLogout: () -> Void
@@ -45,8 +43,6 @@ struct NativeSettingsHubPage: View {
     snapshot: NativeSessionSnapshot,
     currentLanguage: AppLanguage,
     onNavigate: @escaping (NativeWorkspaceDestination) -> Void,
-    onOpenModules: @escaping () -> Void,
-    onOpenPlugins: @escaping () -> Void,
     onSelectLanguage: @escaping (AppLanguage) -> Void,
     onSwitchServer: @escaping () -> Void,
     onLogout: @escaping () -> Void
@@ -55,8 +51,6 @@ struct NativeSettingsHubPage: View {
     self.snapshot = snapshot
     self.currentLanguage = currentLanguage
     self.onNavigate = onNavigate
-    self.onOpenModules = onOpenModules
-    self.onOpenPlugins = onOpenPlugins
     self.onSelectLanguage = onSelectLanguage
     self.onSwitchServer = onSwitchServer
     self.onLogout = onLogout
@@ -209,27 +203,15 @@ struct NativeSettingsHubPage: View {
         .accessibilityHidden(true)
 
         VStack(alignment: .leading, spacing: 3) {
-          HStack(spacing: 7) {
-            Circle().fill(NativeTheme.success).frame(width: 7, height: 7)
-            Text(host)
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(.primary)
-              .lineLimit(1)
-          }
+          Text(host)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
           Text(subtitleText)
             .font(.caption)
             .foregroundStyle(.secondary)
             .lineLimit(1)
         }
-
-        Spacer(minLength: 8)
-
-        Text(t("已连接"))
-          .font(.caption.weight(.medium))
-          .foregroundStyle(.secondary)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 5)
-          .background(Capsule().fill(NativeTheme.chipFill))
       }
     }
   }
@@ -1114,12 +1096,6 @@ struct NativeChannelAuthorizationPage: View {
               }
               .buttonStyle(.plain)
               .contextMenu {
-                Button {
-                  editingMember = member
-                } label: {
-                  Label("审批与编辑权限", systemImage: "pencil")
-                }
-                Divider()
                 Button(role: .destructive) {
                   pendingDeleteMember = member
                 } label: {
@@ -2731,11 +2707,6 @@ struct NativeDownloadersManagePage: View {
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("native-downloader-row-\(idx)")
                   .contextMenu {
-                    Button {
-                      editingIndex = idx
-                    } label: {
-                      Label("编辑", systemImage: "pencil")
-                    }
                     Button(role: .destructive) {
                       pendingDeleteIndex = idx
                     } label: {
@@ -3254,11 +3225,6 @@ struct NativeMediaServersManagePage: View {
                   .buttonStyle(.plain)
                   .accessibilityIdentifier("native-mediaserver-row-\(idx)")
                   .contextMenu {
-                    Button {
-                      editingIndex = idx
-                    } label: {
-                      Label("编辑", systemImage: "pencil")
-                    }
                     Button(role: .destructive) {
                       pendingDeleteIndex = idx
                     } label: {
@@ -4287,54 +4253,6 @@ private struct NativeSubtitleFontsSheet: View {
         errorMessage = L10n.text("字体文件或字库超过容量上限。")
       } catch {
         errorMessage = L10n.text("字体设置暂不可用，请重试。")
-      }
-    }
-  }
-}
-
-/// 独立的个人媒体服务器账号绑定页（面向所有已登录用户，包括非超级管理员与超级管理员）。
-@MainActor
-struct NativeMediaServerAccountBindingsPage: View {
-  let session: NativeSession
-
-  @State private var reloadTrigger = 0
-
-  var body: some View {
-    ZStack {
-      CinematicBackground()
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          NativeMediaServerAccountBindingsSection(
-            session: session,
-            showSectionHeader: false,
-            externalReloadToken: reloadTrigger
-          )
-        }
-        .frame(maxWidth: 740, alignment: .leading)
-        .padding(.horizontal, CinematicStyle.margin)
-        .padding(.vertical, 16)
-        .frame(maxWidth: .infinity)
-      }
-      .scrollIndicators(.hidden)
-      .refreshable {
-        reloadTrigger &+= 1
-      }
-      .modifier(NativeSoftTopScrollEdge())
-      .accessibilityIdentifier("native-mediaserver-bindings-scroll")
-    }
-    .navigationTitle("绑定媒体服务器账号")
-    .navigationBarTitleDisplayMode(.inline)
-    .nativeTopNavigationBar()
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          reloadTrigger &+= 1
-        } label: {
-          Image(systemName: "arrow.clockwise")
-        }
-        .tint(.primary)
-        .accessibilityLabel("刷新媒体服务器绑定状态")
-        .accessibilityIdentifier("native-mediaserver-bindings-refresh")
       }
     }
   }

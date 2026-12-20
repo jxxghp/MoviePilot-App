@@ -885,11 +885,6 @@ struct NativeSystemModulesPage: View {
           .accessibilityIdentifier("native-directory-row-\(idx)")
           .disabled(savingDirectories)
           .contextMenu {
-            Button {
-              editingDirectoryIndex = idx
-            } label: {
-              Label("编辑目录", systemImage: "pencil")
-            }
             if idx > 0 {
               Button {
                 Task { await moveDirectory(from: idx, to: idx - 1) }
@@ -1013,7 +1008,7 @@ struct NativeSystemModulesPage: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-              Text("\(storage.displayTypeLabel) · \(storage.type)")
+              Text(storage.displayTypeLabel)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -1059,11 +1054,6 @@ struct NativeSystemModulesPage: View {
     }
     .buttonStyle(.plain)
     .contextMenu {
-      Button {
-        configuringStorage = storage
-      } label: {
-        Label(isLocal ? "查看与重命名" : "配置 / 授权", systemImage: "gearshape")
-      }
       Button {
         renamingStorage = storage
       } label: {
@@ -1150,7 +1140,7 @@ struct NativeSystemModulesPage: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-              Text("\(providerLabel) · \(conn.provider)")
+              Text(providerLabel)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -1184,11 +1174,6 @@ struct NativeSystemModulesPage: View {
     .buttonStyle(.plain)
     .accessibilityIdentifier("native-channel-card-\(conn.id)")
     .contextMenu {
-      Button {
-        editingChannelTarget = ChannelEditorTarget(connectionID: conn.id, tab: .connection)
-      } label: {
-        Label("连接配置", systemImage: "link")
-      }
       Button {
         editingChannelTarget = ChannelEditorTarget(connectionID: conn.id, tab: .notification)
       } label: {

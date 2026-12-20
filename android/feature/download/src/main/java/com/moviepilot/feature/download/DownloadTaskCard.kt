@@ -349,10 +349,6 @@ private fun DownloadTaskProgress(
                         background = stateColor.copy(alpha = if (palette.dark) .16f else .13f), enabled = !actionPending, busy = togglePending,
                         onClick = onToggle,
                     )
-                    DownloadTaskAction(DownloadTaskIcons.Settings, moviePilotText("任务设置"), palette.mutedForeground,
-                        enabled = !actionPending && settingsEnabled, onClick = onSettings)
-                    DownloadTaskAction(DownloadTaskIcons.Delete, moviePilotText("删除下载任务"), palette.mutedForeground,
-                        enabled = !actionPending, busy = deletePending, onClick = onDelete)
                 }
             },
         )

@@ -189,10 +189,6 @@ struct NativeDeviceSmbPage: View {
                 Button(L10n.text("删除"), role: .destructive) { removal = source }
                 Button(L10n.text("编辑")) { editor = source }.tint(NativeTheme.brand)
               }
-              .contextMenu {
-                Button(L10n.text("编辑")) { editor = source }
-                Button(L10n.text("删除"), role: .destructive) { removal = source }
-              }
             }
           }
         }

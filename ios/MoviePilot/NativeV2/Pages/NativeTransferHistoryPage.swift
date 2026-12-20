@@ -134,19 +134,6 @@ struct NativeTransferHistoryPage: View {
       }
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Section(t("整理状态")) {
-            ForEach(StatusFilter.allCases) { option in
-              Button {
-                filter = option
-              } label: {
-                if filter == option {
-                  Label(t(option.rawValue), systemImage: "checkmark")
-                } else {
-                  Text(t(option.rawValue))
-                }
-              }
-            }
-          }
           Section(t("排序方式")) {
             Button {
               sortAscending = false
@@ -437,20 +424,6 @@ struct NativeTransferHistoryPage: View {
         } label: {
           Label(t("重新整理"), systemImage: "tray.and.arrow.down")
         }
-      }
-      Button {
-        withAnimation(.easeInOut(duration: 0.18)) {
-          if expandedIDs.contains(record.id) {
-            expandedIDs.remove(record.id)
-          } else {
-            expandedIDs.insert(record.id)
-          }
-        }
-      } label: {
-        Label(
-          t(expandedIDs.contains(record.id) ? "收起完整路径" : "展开完整路径"),
-          systemImage: expandedIDs.contains(record.id)
-            ? "chevron.up" : "arrow.up.left.and.arrow.down.right")
       }
       if let dest = record.dest, !dest.isEmpty {
         Button {

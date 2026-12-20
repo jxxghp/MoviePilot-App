@@ -274,19 +274,9 @@ struct NativeSitesPage: View {
     }
     .contextMenu {
       Button {
-        inspectingSite = site
-      } label: {
-        Label("查看站点数据", systemImage: "chart.bar.doc.horizontal")
-      }
-      Button {
         editingSite = site
       } label: {
         Label("编辑站点", systemImage: "pencil")
-      }
-      Button {
-        Task { await testSite(site) }
-      } label: {
-        Label("测试连通性", systemImage: "antenna.radiowaves.left.and.right")
       }
       Divider()
       Button(role: .destructive) {

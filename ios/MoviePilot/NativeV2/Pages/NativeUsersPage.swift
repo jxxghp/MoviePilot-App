@@ -223,11 +223,6 @@ struct NativeUsersPage: View {
     }
     .buttonStyle(.plain)
     .contextMenu {
-      Button {
-        editingUser = user
-      } label: {
-        Label("编辑用户", systemImage: "pencil")
-      }
       if canDeleteUser(user) {
         Button(role: .destructive) {
           pendingDeleteUser = user

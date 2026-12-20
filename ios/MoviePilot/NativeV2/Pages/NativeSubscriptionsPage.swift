@@ -2567,13 +2567,6 @@ struct NativeSubscribeHistoryPage: View {
       }
     }
     .contextMenu {
-      Button {
-        Task { await reSubscribe(item) }
-      } label: {
-        Label(L10n.text("重新订阅"), systemImage: "arrow.clockwise")
-      }
-      .disabled(isBusy)
-
       Button(role: .destructive) {
         pendingDelete = item
       } label: {

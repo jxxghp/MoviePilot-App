@@ -1046,10 +1046,6 @@ struct NativeMediaSearchPage: View {
 
               if launchingLibraryItemID == item.id {
                 ProgressView().controlSize(.small).tint(.primary)
-              } else {
-                Image(systemName: "chevron.right")
-                  .font(.caption.weight(.semibold))
-                  .foregroundStyle(.secondary)
               }
             }
             .contentShape(Rectangle())

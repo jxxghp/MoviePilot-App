@@ -1952,25 +1952,9 @@ fun MediaServerDetailScreen(
                                                                 fontWeight = FontWeight.Bold,
                                                             )
                                                         }
-                                                        // 已观看对勾
-                                                        if (ep.played) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.BottomEnd)
-                                                                    .padding(8.dp)
-                                                                    .size(30.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(Color(0xFF1F9D55)),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                Icon(Icons.Rounded.Check, contentDescription = "已播放", tint = Color.White, modifier = Modifier.size(17.dp))
-                                                            }
-                                                        }
-                                                        if (!ep.played) {
-                                                            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(30.dp)
-                                                                .clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(18.dp))
-                                                            }
+                                                        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(30.dp)
+                                                            .clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(18.dp))
                                                         }
                                                         // 时长胶囊
                                                         formatDurationMinutes(ep.durationMs)?.let { epDur ->
@@ -2005,7 +1989,7 @@ fun MediaServerDetailScreen(
                                                     }
 
                                                     Text(
-                                                        text = "$epNum. ${ep.title.ifBlank { "第 $epNum 集" }}",
+                                                        text = ep.title.ifBlank { "第 $epNum 集" },
                                                         color = colors.textPrimary,
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.Bold,

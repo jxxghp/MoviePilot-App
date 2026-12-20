@@ -101,8 +101,6 @@ fun WorkspaceHubScreen(
     repository: MoviePilotRepository,
     serverUrl: String = "",
     onOpenSettings: () -> Unit = {},
-    onOpenAgent: () -> Unit = {},
-    onOpenMusic: () -> Unit = {},
     onOpenResources: () -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenFiles: () -> Unit,
@@ -112,9 +110,6 @@ fun WorkspaceHubScreen(
     onOpenSites: () -> Unit = {},
     onOpenUsers: () -> Unit = {},
     onOpenChannelAuth: () -> Unit = {},
-    onOpenCalendar: () -> Unit = {},
-    onOpenSubscribeCommunity: () -> Unit = {},
-    onOpenMediaLibrary: (MediaServerLibraryDto) -> Unit = {},
     onOpenDiagnosticTab: (String) -> Unit,
     permissions: PermissionsFfi? = null,
 ) {
@@ -139,28 +134,21 @@ fun WorkspaceHubScreen(
         (isAdmin || repository.canManageSites(siteOwner))
 
     val initialSummary = remember { repository.cachedSettingsSummary }
-    var stats by remember {
-        mutableStateOf(initialSummary?.stats ?: repository.cachedDashboard?.stats ?: DashboardStatsDto())
-    }
     var activeSitesCount by remember { mutableIntStateOf(initialSummary?.activeSitesCount ?: 0) }
     var usersCount by remember { mutableIntStateOf(initialSummary?.usersCount ?: 0) }
     var approvedAuthCount by remember { mutableIntStateOf(initialSummary?.authorizedCount ?: 0) }
     var pendingAuthCount by remember { mutableIntStateOf(initialSummary?.pendingAuthorizedCount ?: 0) }
-    var isOverviewLoading by remember { mutableStateOf(isAdmin && initialSummary == null) }
 
     LaunchedEffect(isAdmin, resourceSearchEnabled) {
         if (!isAdmin) {
-            isOverviewLoading = false
             return@LaunchedEffect
         }
         val allowSites = repository.canManageSites(siteOwner) && resourceSearchEnabled
         val previous = repository.cachedSettingsSummary
         coroutineScope {
-            val statsDef = async { runCatching { repository.fetchDashboardStats() }.getOrNull() }
             val sitesDef = if (allowSites) async { runCatching { repository.fetchSites().count { it.isActive } }.getOrNull() } else null
             val usersDef = async { runCatching { repository.fetchUsers().size }.getOrNull() }
             val authDef = async { runCatching { repository.fetchChannelAuthorizations() }.getOrNull() }
-            statsDef.await()?.let { stats = it }
             sitesDef?.await()?.let { activeSitesCount = it }
             usersDef.await()?.let { usersCount = it }
             authDef.await()?.let { list ->
@@ -169,7 +157,7 @@ fun WorkspaceHubScreen(
             }
         }
         repository.cachedSettingsSummary = SettingsSummarySnapshot(
-            stats = stats,
+            stats = previous?.stats ?: repository.cachedDashboard?.stats ?: DashboardStatsDto(),
             activeSitesCount = activeSitesCount,
             usersCount = usersCount.coerceAtLeast(previous?.usersCount ?: 1),
             mediaServersCount = previous?.mediaServersCount ?: 0,
@@ -177,13 +165,11 @@ fun WorkspaceHubScreen(
             authorizedCount = approvedAuthCount,
             pendingAuthorizedCount = pendingAuthCount,
         )
-        isOverviewLoading = false
     }
 
     val quickTools = buildList {
         if (isAdmin) {
             add(QuickToolTileItem(strings.text("系统检查"), Icons.Outlined.Shield) { onOpenDiagnosticTab("健康检查") })
-            add(QuickToolTileItem(strings.text("定时服务"), Icons.Outlined.Schedule) { onOpenDiagnosticTab("定时服务") })
             add(QuickToolTileItem(strings.text("实时日志"), Icons.Outlined.Terminal) { onOpenDiagnosticTab("实时日志") })
             add(QuickToolTileItem(strings.text("词表管理"), Icons.Outlined.Book) { onOpenDiagnosticTab("词表") })
         }
@@ -220,9 +206,6 @@ fun WorkspaceHubScreen(
         }
     }
 
-    val usedRatio = if (stats.totalBytes > 0) (stats.usedBytes / stats.totalBytes).toFloat().coerceIn(0.03f, 1f) else 0f
-    val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
-
     ExpressiveTintedScaffold(
         title = strings.text("更多"),
         actions = {
@@ -246,107 +229,7 @@ fun WorkspaceHubScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    // 1. 顶部存储空间概览卡（仅管理员；无伪造分类分段）
-                    if (isAdmin && (stats.totalBytes > 0 || isOverviewLoading)) {
-                        item(key = "more_storage_telemetry") {
-                            CinematicPanel(padding = 16.dp, cornerRadius = 22.dp) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                        ) {
-                                            Box(Modifier.size(7.dp).clip(CircleShape).background(colors.success))
-                                            Text(
-                                                text = host.ifBlank { "MoviePilot" },
-                                                color = colors.textSecondary,
-                                                fontSize = 13.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                maxLines = 1,
-                                            )
-                                        }
-                                        if (isOverviewLoading && stats.totalBytes <= 0) {
-                                            NativeSkeletonBlock(
-                                                cornerRadius = 5.dp,
-                                                role = SkeletonSurfaceRole.Bar,
-                                                modifier = Modifier.size(width = 112.dp, height = 13.dp),
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "${fmtHubBytes(stats.usedBytes)} / ${fmtHubBytes(stats.totalBytes)}",
-                                                color = colors.textPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                        }
-                                    }
-                                    if (isOverviewLoading && stats.totalBytes <= 0) {
-                                        NativeSkeletonBlock(
-                                            cornerRadius = 4.dp,
-                                            role = SkeletonSurfaceRole.Bar,
-                                            modifier = Modifier.fillMaxWidth().height(8.dp),
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(8.dp)
-                                                .clip(CircleShape)
-                                                .background(colors.chipFill),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth(usedRatio)
-                                                    .height(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(Brush.horizontalGradient(listOf(colors.accent, colors.pink))),
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        if (isOverviewLoading && stats.totalBytes <= 0) {
-                                            NativeSkeletonBlock(
-                                                cornerRadius = 4.dp,
-                                                role = SkeletonSurfaceRole.Bar,
-                                                modifier = Modifier.size(width = 64.dp, height = 12.dp),
-                                            )
-                                            NativeSkeletonBlock(
-                                                cornerRadius = 4.dp,
-                                                role = SkeletonSurfaceRole.Bar,
-                                                modifier = Modifier.size(width = 76.dp, height = 12.dp),
-                                            )
-                                        } else {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                            ) {
-                                                Box(Modifier.size(6.dp).clip(CircleShape).background(colors.accent))
-                                                Text(
-                                                    text = strings.text("已用 %@", "${(usedRatio * 100).roundToInt()}%"),
-                                                    color = colors.textSecondary,
-                                                    fontSize = 12.sp,
-                                                )
-                                            }
-                                            Text(
-                                                text = strings.text("可用 %@", fmtHubBytes(freeBytes)),
-                                                color = colors.textSecondary,
-                                                fontSize = 12.sp,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. 顶部双列状态卡：用户管理 / 渠道授权（非管理员仅保留渠道授权与绑定单卡）
+                    // 1. 顶部双列状态卡：用户管理 / 渠道授权（非管理员仅保留渠道授权与绑定单卡）
                     item(key = "more_status_grid") {
                         if (isAdmin) {
                             Row(
@@ -359,7 +242,7 @@ fun WorkspaceHubScreen(
                                     icon = Icons.Outlined.Group,
                                     iconTint = colors.info,
                                     dotColor = colors.success,
-                                    isLoading = isOverviewLoading && usersCount <= 0,
+                                    isLoading = false,
                                     onClick = onOpenUsers,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -373,7 +256,7 @@ fun WorkspaceHubScreen(
                                     icon = Icons.Outlined.Key,
                                     iconTint = colors.accent,
                                     dotColor = if (pendingAuthCount > 0) colors.warning else colors.success,
-                                    isLoading = isOverviewLoading,
+                                    isLoading = false,
                                     onClick = onOpenChannelAuth,
                                     modifier = Modifier.weight(1f),
                                 )

@@ -292,11 +292,6 @@ struct PosterCard {
   @Builder
   private posterContextMenuBuilder() {
     Menu() {
-      MenuItem({ content: this.label('查看影视详情') })
-        .onClick(() => {
-          HarmonyMediaZoomStore.captureById(this.getUIContext(), this.zoomAnchorId, 14);
-          this.onTap();
-        })
       if (!this.item.inLibrary && this.item.source !== 'mediaserver' && this.item.source !== 'library') {
         MenuItem({ content: this.label('快捷添加订阅') })
           .onClick(async () => {

@@ -540,13 +540,6 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, owner: Any,
                                         }
                                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                             DropdownMenuItem(
-                                                text = { Text("连接配置") },
-                                                onClick = {
-                                                    menuOpen = false
-                                                    editorTarget = conn to 0
-                                                },
-                                            )
-                                            DropdownMenuItem(
                                                 text = { Text("通知管理") },
                                                 onClick = {
                                                     menuOpen = false

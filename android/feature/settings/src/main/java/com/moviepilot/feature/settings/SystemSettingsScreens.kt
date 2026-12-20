@@ -2326,13 +2326,6 @@ fun DirectoriesStorageSettingsScreen(
                                                     onDismissRequest = { menuOpen = false },
                                                 ) {
                                                     DropdownMenuItem(
-                                                        text = { Text(if (st.type in setOf("alipan", "u115")) "扫码 / 授权" else "配置存储") },
-                                                        onClick = {
-                                                            menuOpen = false
-                                                            configuringStorage = st
-                                                        },
-                                                    )
-                                                    DropdownMenuItem(
                                                         text = { Text("重命名") },
                                                         onClick = {
                                                             menuOpen = false

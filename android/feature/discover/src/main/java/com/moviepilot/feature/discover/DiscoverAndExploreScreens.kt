@@ -326,7 +326,6 @@ fun DiscoverScreen(
     repository: MoviePilotRepository,
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenExplore: (String) -> Unit,
-    onOpenMusic: () -> Unit,
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
     onOpenMediaLibrary: (MediaServerLibraryDto) -> Unit = {},
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
@@ -518,14 +517,6 @@ fun DiscoverScreen(
     @Composable
     fun PosterQuickMenu(item: MediaCardItem, dismiss: () -> Unit) {
         val readbackFailed = moviePilotText("已订阅，规则读取失败，请到我的订阅中编辑")
-        DropdownMenuItem(
-            text = { Text(moviePilotText("查看影视详情")) },
-            leadingIcon = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-            onClick = {
-                dismiss()
-                onOpenMedia(item)
-            },
-        )
         DropdownMenuItem(
             text = { Text(moviePilotText("快捷添加订阅")) },
             leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },
@@ -2649,14 +2640,6 @@ fun ExploreScreen(
                                 inLibrary = item.inLibrary,
                                 onClick = { onOpenMedia(item) },
                                 contextMenuContent = { dismiss ->
-                                    DropdownMenuItem(
-                                        text = { Text("查看影视详情") },
-                                        leadingIcon = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                                        onClick = {
-                                            dismiss()
-                                            onOpenMedia(item)
-                                        },
-                                    )
                                     DropdownMenuItem(
                                         text = { Text("快捷添加订阅") },
                                         leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },

@@ -5,7 +5,7 @@ import MoviePilotSession
 import SwiftUI
 
 /// 原生「更多」工作台：统一采用与「设置」一致的毛玻璃卡片与单色线性图标语言。
-/// 顶部承载实时存储空间概览、双列管理状态卡（用户管理 / 渠道授权）与 3×2 常用功能（系统诊断工具）；
+/// 顶部承载双列管理状态卡（用户管理 / 渠道授权）与常用系统诊断工具；
 /// 下方合并为均衡的两组菜单（资源与整理 / 系统与扩展），避免单项孤立分组且零重复入口。
 @MainActor
 struct NativeMoreHubPage: View {
@@ -15,12 +15,10 @@ struct NativeMoreHubPage: View {
   let onNavigate: (NativeWorkspaceDestination) -> Void
   let onOpenSettings: () -> Void
 
-  @State private var storage: NativeSettingsStorageBrief?
   @State private var siteCount: Int?
   @State private var userCount: Int?
   @State private var pendingAuthCount: Int = 0
   @State private var approvedAuthCount: Int = 0
-  @State private var isOverviewLoading: Bool
   @State private var containerWidth: CGFloat = 0
 
   @Environment(\.colorScheme) private var colorScheme
@@ -62,14 +60,10 @@ struct NativeMoreHubPage: View {
       let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
         NativeSettingsHubOverviewCache.cacheKey, session: session)
     {
-      _storage = State(initialValue: cached.storage)
       _siteCount = State(initialValue: cached.siteCount)
       _userCount = State(initialValue: cached.userCount)
       _pendingAuthCount = State(initialValue: cached.pendingAuthCount)
       _approvedAuthCount = State(initialValue: cached.approvedAuthCount)
-      _isOverviewLoading = State(initialValue: false)
-    } else {
-      _isOverviewLoading = State(initialValue: snapshot.user.isSuperuser)
     }
   }
 
@@ -108,14 +102,6 @@ struct NativeMoreHubPage: View {
           accessibilitySummary: t("组件健康与运行状态"),
           symbol: "checkmark.shield"
         ) { onNavigate(.diagnostics(.health)) }
-      )
-      list.append(
-        QuickToolItem(
-          id: "native-shortcut-定时服务",
-          title: t("定时服务"),
-          accessibilitySummary: t("后台任务查看与触发"),
-          symbol: "clock.arrow.2.circlepath"
-        ) { onNavigate(.diagnostics(.scheduler)) }
       )
       list.append(
         QuickToolItem(
@@ -250,14 +236,6 @@ struct NativeMoreHubPage: View {
       CinematicBackground()
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          if snapshot.user.isSuperuser {
-            if let storage, storage.total > 0 {
-              storageTelemetryCard(storage)
-            } else if isOverviewLoading && storage == nil {
-              storageTelemetrySkeletonCard
-            }
-          }
-
           managementStatusGrid
 
           if !quickToolItems.isEmpty {
@@ -304,85 +282,7 @@ struct NativeMoreHubPage: View {
     }
   }
 
-  // MARK: - 1. 顶部存储空间概览卡（仅管理员）
-
-  private var storageTelemetrySkeletonCard: some View {
-    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
-    return CinematicPanel(padding: 16, cornerRadius: 22) {
-      VStack(alignment: .leading, spacing: 12) {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-          Circle().fill(NativeTheme.success).frame(width: 7, height: 7)
-          Text(host)
-            .font(.footnote.monospaced())
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-          Spacer(minLength: 8)
-          NativeSkeletonBlock(width: 108, height: 13, cornerRadius: 5)
-        }
-        NativeSkeletonBlock(height: 8, cornerRadius: 4)
-        HStack {
-          NativeSkeletonBlock(width: 76, height: 12, cornerRadius: 5)
-          Spacer()
-          NativeSkeletonBlock(width: 86, height: 12, cornerRadius: 5)
-        }
-      }
-      .frame(minHeight: 64)
-    }
-    .nativeSkeletonShimmer()
-  }
-
-  private func storageTelemetryCard(_ storage: NativeSettingsStorageBrief) -> some View {
-    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
-    let ratio = storage.usedRatio
-    let percentText = "\(Int((ratio * 100).rounded()))%"
-    let freeBytes = max(storage.total - storage.used, 0)
-    return CinematicPanel(padding: 16, cornerRadius: 22) {
-      VStack(alignment: .leading, spacing: 11) {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
-          Circle().fill(NativeTheme.success).frame(width: 7, height: 7)
-          Text(host)
-            .font(.footnote.monospaced())
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-          Spacer(minLength: 8)
-          Text(
-            "\(NativeSettingsHubPage.formatBytes(storage.used)) / \(NativeSettingsHubPage.formatBytes(storage.total))"
-          )
-          .font(.footnote.monospacedDigit().weight(.medium))
-          .foregroundStyle(.primary.opacity(0.92))
-        }
-        GeometryReader { bar in
-          let w = max(bar.size.width, 1)
-          let usedW = max(w * min(max(ratio, 0.04), 1.0), 8)
-          ZStack(alignment: .leading) {
-            Capsule().fill(NativeTheme.chipFill)
-            Capsule()
-              .fill(
-                LinearGradient(
-                  colors: [appearance.accentColor, NativeTheme.pink],
-                  startPoint: .leading, endPoint: .trailing)
-              )
-              .frame(width: usedW)
-          }
-        }
-        .frame(height: 8)
-        HStack {
-          HStack(spacing: 5) {
-            Circle().fill(appearance.accentColor).frame(width: 6, height: 6)
-            Text(t("已用 %@", percentText))
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-          Spacer()
-          Text(t("可用 %@", NativeSettingsHubPage.formatBytes(freeBytes)))
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-        }
-      }
-    }
-  }
-
-  // MARK: - 2. 顶部双列状态卡（用户管理 / 渠道授权）
+  // MARK: - 1. 顶部双列状态卡（用户管理 / 渠道授权）
 
   @ViewBuilder
   private var managementStatusGrid: some View {
@@ -574,7 +474,6 @@ struct NativeMoreHubPage: View {
 
   private func loadOverview(forceRefresh: Bool) async {
     guard snapshot.user.isSuperuser else {
-      isOverviewLoading = false
       return
     }
     let cacheKey = NativeSettingsHubOverviewCache.cacheKey
@@ -582,26 +481,14 @@ struct NativeMoreHubPage: View {
       let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
         cacheKey, session: session)
     {
-      storage = cached.storage
       siteCount = cached.siteCount
       userCount = cached.userCount
       pendingAuthCount = cached.pendingAuthCount
       approvedAuthCount = cached.approvedAuthCount
-      isOverviewLoading = false
       return
     }
-    if storage == nil {
-      isOverviewLoading = true
-    }
-    defer { isOverviewLoading = false }
 
     let allowResourceSearchFetch = policyStore.isResourceSearchEnabled
-    async let storageTask: NativeSettingsStorageBrief? = {
-      guard let ep = try? APIEndpoint(path: ["dashboard", "storage"]) else { return nil }
-      return try? await session.request(
-        ep, as: NativeSettingsStorageBrief.self, requiring: .init(category: .admin)
-      ).value
-    }()
     async let sitesTask: [NativeSettingsSiteBrief]? = {
       guard allowResourceSearchFetch else { return nil }
       guard let ep = try? APIEndpoint(path: ["site"], trailingSlash: true) else { return nil }
@@ -624,9 +511,8 @@ struct NativeMoreHubPage: View {
       ).value
     }()
 
-    let (s, sites, users, auth) = await (storageTask, sitesTask, usersTask, authTask)
+    let (sites, users, auth) = await (sitesTask, usersTask, authTask)
     guard !Task.isCancelled else { return }
-    if let s, s.total > 0 { storage = s }
     if let sites { siteCount = sites.filter(\.isActive).count }
     if let users { userCount = users.count }
     if let auth {
@@ -638,7 +524,7 @@ struct NativeMoreHubPage: View {
       cacheKey, session: session)
     NativePageDataCache.shared.set(
       NativeSettingsHubOverviewCache(
-        storage: storage,
+        storage: previous?.storage,
         siteCount: siteCount,
         userCount: userCount,
         pendingAuthCount: pendingAuthCount,

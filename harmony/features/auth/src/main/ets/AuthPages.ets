@@ -1428,7 +1428,6 @@ export struct HarmonyLoginPage {
           Scroll() {
             Column({ space: 12 }) {
               this.loginFormBodyBuilder()
-              this.deviceSmbPillBuilder()
             }
             .width('100%')
             .alignItems(HorizontalAlign.Center)
@@ -1475,11 +1474,6 @@ export struct HarmonyLoginPage {
             })
 
             this.loginFormBodyBuilder()
-
-            Column() {
-              this.deviceSmbPillBuilder()
-            }
-            .margin({ top: Math.max(40, Math.round(this.windowHeightVp * 0.09)) })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)

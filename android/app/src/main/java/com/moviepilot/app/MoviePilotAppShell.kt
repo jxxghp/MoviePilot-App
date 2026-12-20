@@ -121,7 +121,6 @@ import com.moviepilot.feature.discover.GlobalSearchState
 import com.moviepilot.feature.discover.MediaServerLibraryScreen
 import com.moviepilot.feature.discover.MusicAlbumDetailScreen
 import com.moviepilot.feature.discover.MusicArtistDetailScreen
-import com.moviepilot.feature.discover.MusicDiscoveryScreen
 import com.moviepilot.feature.download.DownloadsScreen
 import com.moviepilot.feature.download.ResourceSearchScreen
 import com.moviepilot.feature.library.FileManagerScreen
@@ -137,7 +136,6 @@ import com.moviepilot.feature.settings.AssistantSettingsScreen
 import com.moviepilot.feature.settings.ChannelAuthorizationScreen
 import com.moviepilot.feature.settings.DirectoriesStorageSettingsScreen
 import com.moviepilot.feature.settings.DownloadersSettingsScreen
-import com.moviepilot.feature.settings.MediaServerAccountBindingsScreen
 import com.moviepilot.feature.settings.MediaServersSettingsScreen
 import com.moviepilot.feature.settings.MediaSourcesSettingsScreen
 import com.moviepilot.feature.settings.SystemSettingsScreen
@@ -1506,7 +1504,7 @@ fun MoviePilotRootShell(
                             "system" -> AppRoute.SystemSettings
                             "downloaders" -> AppRoute.DownloadersSettings
                             "mediaservers" -> AppRoute.MediaServersSettings
-                            "mediaserver-bindings", "account-bindings" -> AppRoute.MediaServerAccountBindings
+                            "mediaserver-bindings", "account-bindings" -> AppRoute.PlaybackSettings
                             "directories" -> AppRoute.DirectoriesSettings
                             "notifications" -> AppRoute.NotificationsSettings
                             "authorization", "channel-auth" -> AppRoute.ChannelAuthorization
@@ -1591,7 +1589,7 @@ fun MoviePilotRootShell(
                     "agent" -> if (AndroidAgentPetManager.isAgentEnabled) {
                         pushRoute(AppRoute.Agent(obj["prompt"]?.jsonPrimitive?.content?.takeIf { it != "null" }.orEmpty()))
                     }
-                    "music" -> pushRoute(AppRoute.Music, MainTab.Discover)
+                    "music" -> pushRoute(AppRoute.Explore("music"), MainTab.Discover)
                     "shortcuts" -> pushRoute(AppRoute.Diagnostics("词表"), MainTab.Workspace)
                     "appearance" -> pushRoute(AppRoute.Appearance, MainTab.Workspace)
                     "mediaDetail" -> pushRoute(
@@ -1834,7 +1832,6 @@ fun MoviePilotRootShell(
                                                                 repository = repository,
                                                                 onOpenMedia = ::openMediaSmart,
                                                                 onOpenExplore = { src -> pushRoute(AppRoute.Explore(src)) },
-                                                                onOpenMusic = { pushRoute(AppRoute.Music) },
                                                                 onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
                                                                 onOpenMediaLibrary = { lib -> pushRoute(AppRoute.MediaServerLibrary(lib)) },
                                                                 onPlayMedia = ::startPlayback,
@@ -1882,8 +1879,6 @@ fun MoviePilotRootShell(
                                                                 repository = repository,
                                                                 serverUrl = s.serverUrl,
                                                                 onOpenSettings = { pushRoute(AppRoute.SettingsHub) },
-                                                                onOpenAgent = { pushRoute(AppRoute.Agent()) },
-                                                                onOpenMusic = { pushRoute(AppRoute.Music) },
                                                                 onOpenResources = { pushRoute(AppRoute.Resources()) },
                                                                 onOpenDownloads = { pushRoute(AppRoute.Downloads) },
                                                                 onOpenFiles = { pushRoute(AppRoute.Files()) },
@@ -1893,9 +1888,6 @@ fun MoviePilotRootShell(
                                                                 onOpenSites = { pushRoute(AppRoute.Sites) },
                                                                 onOpenUsers = { pushRoute(AppRoute.Users) },
                                                                 onOpenChannelAuth = { pushRoute(AppRoute.ChannelAuthorization) },
-                                                                onOpenCalendar = { pushRoute(AppRoute.Calendar) },
-                                                                onOpenSubscribeCommunity = { pushRoute(AppRoute.SubscribeCommunity) },
-                                                                onOpenMediaLibrary = { lib -> pushRoute(AppRoute.MediaServerLibrary(lib)) },
                                                                 onOpenDiagnosticTab = { tabName -> pushRoute(AppRoute.Diagnostics(tabName)) },
                                                                 permissions = s.permissions,
                                                             )
@@ -1967,14 +1959,11 @@ fun MoviePilotRootShell(
                                                                         serverUrl = s.serverUrl,
                                                                         userName = s.identity.name,
                                                                         onBack = ::popRoute,
-                                                                        onOpenSites = { pushRoute(AppRoute.Sites) },
-                                                                        onOpenUsers = { pushRoute(AppRoute.Users) },
                                                                         onOpenSubscribeSearch = { pushRoute(AppRoute.SubscribeSearchSettings) },
                                                                         onOpenMediaSources = { pushRoute(AppRoute.MediaSourcesSettings) },
                                                                         onOpenSystemSettings = { pushRoute(AppRoute.SystemSettings) },
                                                                         onOpenDownloaders = { pushRoute(AppRoute.DownloadersSettings) },
                                                                         onOpenMediaServers = { pushRoute(AppRoute.MediaServersSettings) },
-                                                                        onOpenMediaServerBindings = { pushRoute(AppRoute.MediaServerAccountBindings) },
                                                                         onOpenDirectories = { pushRoute(AppRoute.DirectoriesSettings) },
                                                                         onOpenPlayback = { pushRoute(AppRoute.PlaybackSettings) },
                                                                         onOpenServerUpdate = { pushRoute(AppRoute.ServerUpdate) },
@@ -1982,8 +1971,6 @@ fun MoviePilotRootShell(
                                                                         onOpenAssistantSettings = { pushRoute(AppRoute.AssistantSettings) },
                                                                         canShowFloatingAssistant = AndroidAgentPetManager.canShowFloatingAssistant,
                                                                         onOpenAppearance = { pushRoute(AppRoute.Appearance) },
-                                                                        onOpenPlugins = { pushRoute(AppRoute.Plugins(installedOnly = true)) },
-                                                                        onOpenChannelAuth = { pushRoute(AppRoute.ChannelAuthorization) },
                                                                         onSendTestNotification = {
                                                                     AndroidNotificationSyncManager.sendTestNotification(context, s.serverUrl)
                                                                         },
@@ -2200,11 +2187,13 @@ fun MoviePilotRootShell(
                                                                         repository = repository,
                                                                         onBack = ::popRoute,
                                                                     )
-                                                                    AppRoute.Music -> MusicDiscoveryScreen(
-                                                                        onBack = ::popRoute,
-                                                                        onPlayAudio = ::startPlayback,
-                                                                        onOpenAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
+                                                                    AppRoute.Music -> ExploreScreen(
                                                                         repository = repository,
+                                                                        initialSource = "music",
+                                                                        onBack = ::popRoute,
+                                                                        onOpenMedia = ::openMediaSmart,
+                                                                        onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
+                                                                        onPlayAudio = ::startPlayback,
                                                                     )
                                                                     is AppRoute.MusicAlbumDetail -> MusicAlbumDetailScreen(
                                                                         seed = route.album,
@@ -2282,7 +2271,12 @@ fun MoviePilotRootShell(
                                                                     )
                                                                     AppRoute.DownloadersSettings -> DownloadersSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.MediaServersSettings -> MediaServersSettingsScreen(repository, onBack = ::popRoute)
-                                                                    AppRoute.MediaServerAccountBindings -> MediaServerAccountBindingsScreen(repository, onBack = ::popRoute)
+                                                                    AppRoute.MediaServerAccountBindings -> PlaybackPreferencesScreen(
+                                                                        repository = repository,
+                                                                        onOpenSubtitleFonts = { pushRoute(AppRoute.SubtitleFonts) },
+                                                                        onOpenPlaybackInfo = { pushRoute(AppRoute.PlaybackInfoSettings) },
+                                                                        onBack = ::popRoute,
+                                                                    )
                                                                     AppRoute.DirectoriesSettings -> DirectoriesStorageSettingsScreen(repository, onBack = ::popRoute)
                                                                     AppRoute.NotificationsSettings -> NotificationsSettingsScreen(
                                                                         repository = repository,

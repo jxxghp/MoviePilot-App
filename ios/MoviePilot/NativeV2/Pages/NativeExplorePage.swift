@@ -136,7 +136,6 @@ struct NativeExplorePage: View {
         selectedExtraID = nil
         selectedSource = targetSource
       }
-      Task { await loadExtraSources() }
     }
     .onChange(of: policyStore.isMusicEnabled) { _ in
       syncSourceConfigs()
@@ -488,12 +487,6 @@ struct NativeExplorePage: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-          Button {
-            contextDetailZoomSourceID = zoomSourceID
-            contextDetailIdentity = item.identity
-          } label: {
-            Label("查看详情", systemImage: "info.circle")
-          }
           if session.user.allows(.init(category: .search)) && policyStore.isResourceSearchEnabled {
             Button {
               contextResourceItem = item

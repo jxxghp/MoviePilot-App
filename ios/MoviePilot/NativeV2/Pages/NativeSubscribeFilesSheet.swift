@@ -230,17 +230,6 @@ struct NativeSubscribeFilesSheet: View {
             .opacity(scrolledNavTitleOpacity)
             .accessibilityHidden(scrolledNavTitleOpacity < 0.5)
         }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            Task { await load(force: true) }
-          } label: {
-            Image(systemName: "arrow.clockwise")
-          }
-          .tint(.primary)
-          .disabled(isLoading)
-          .accessibilityLabel("刷新文件详情")
-          .accessibilityIdentifier("native-subscribe-files-refresh")
-        }
       }
     }
     .nativeGlassSheet()

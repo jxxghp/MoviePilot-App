@@ -576,25 +576,6 @@ struct NativeMusicAlbumDetailPage: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu {
-              Button {
-                Task {
-                  let err = await NativeMediaPlaybackLauncher.shared.playMusicTrack(
-                    session: session,
-                    title: track.title ?? "未命名曲目",
-                    artist: track.artist ?? resolvedArtist,
-                    album: resolvedTitle,
-                    artworkURL: artworkProxy,
-                    queue: musicQueue,
-                    queueIndex: index)
-                  if let err {
-                    feedback = NativeMusicFeedback(isError: true, message: err)
-                  }
-                }
-              } label: {
-                Label("播放此曲目", systemImage: "play.fill")
-              }
-            }
             if index < tracks.count - 1 {
               Divider().overlay(.primary.opacity(0.08)).padding(.leading, 48)
             }

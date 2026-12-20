@@ -494,25 +494,14 @@ struct NativePluginMarketPage: View {
         Button {
           DispatchQueue.main.async {
             if isVuePlugin(plugin) {
-              vueSheetTarget = VueSheetTarget(plugin: plugin, surface: .dataPage)
+              vueSheetTarget = VueSheetTarget(plugin: plugin, surface: .config)
             } else {
-              navigate(to: .dataPage(plugin))
+              openForm(for: plugin)
             }
           }
         } label: {
-          Label("查看数据", systemImage: "doc.text.magnifyingglass")
+          Label("设置", systemImage: "slider.horizontal.3")
         }
-      }
-      Button {
-        DispatchQueue.main.async {
-          if isVuePlugin(plugin) {
-            vueSheetTarget = VueSheetTarget(plugin: plugin, surface: .config)
-          } else {
-            openForm(for: plugin)
-          }
-        }
-      } label: {
-        Label("设置", systemImage: "slider.horizontal.3")
       }
       Button {
         detailTarget = plugin
@@ -524,13 +513,6 @@ struct NativePluginMarketPage: View {
           cloneTarget = plugin
         } label: {
           Label("创建分身", systemImage: "plus.square.on.square")
-        }
-      }
-      if plugin.hasUpdate {
-        Button {
-          pendingInstall = plugin
-        } label: {
-          Label("更新插件", systemImage: "arrow.triangle.2.circlepath")
         }
       }
       Button {

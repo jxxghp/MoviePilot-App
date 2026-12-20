@@ -2574,7 +2574,7 @@ private fun SeasonDetailEpisodeCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${episode.episodeNumber}. ${episode.name.ifBlank { "第 ${episode.episodeNumber} 集" }}",
+                            text = episode.name.ifBlank { "第 ${episode.episodeNumber} 集" },
                             color = colors.textPrimary,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -2619,28 +2619,18 @@ private fun SeasonDetailEpisodeCard(
                 }
             }
 
-            if (isPlayable || showSearchEpisode) {
+            if (!isPlayable && showSearchEpisode) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (isPlayable) {
-                        NativeAdaptivePill(
-                            title = if (isPlaying) "准备播放…" else "播放本集",
-                            selected = true,
-                            icon = Icons.Rounded.PlayArrow,
-                            tint = colors.accent,
-                            onClick = { if (!busy) onPlay() },
-                        )
-                    } else if (showSearchEpisode) {
-                        NativeAdaptivePill(
-                            title = "搜本集",
-                            selected = false,
-                            icon = Icons.Rounded.Search,
-                            onClick = onSearchEpisode,
-                        )
-                    }
+                    NativeAdaptivePill(
+                        title = "搜本集",
+                        selected = false,
+                        icon = Icons.Rounded.Search,
+                        onClick = onSearchEpisode,
+                    )
                 }
             }
         }

@@ -3109,15 +3109,6 @@ export struct HarmonyLibraryPage {
                           })
                         }
 
-                        Row({ space: 4 }) {
-                          SymbolGlyph($r('sys.symbol.arrow_clockwise')).fontSize(12).fontColor([this.accentHex])
-                          Text(this.t('重新整理')).fontSize(12).fontWeight(FontWeight.Medium).fontColor(this.accentHex)
-                        }
-                        .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                        .borderRadius(12)
-                        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '24' : '16'))
-                        .onClick(() => this.openManualTransfer(null, h.id, h.srcStorage, h.title, h.src))
-
                         Blank()
 
                         Button({ type: ButtonType.Circle }) {

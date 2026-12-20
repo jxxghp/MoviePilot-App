@@ -74,30 +74,6 @@ struct NativeMessagesPage: View {
     .navigationTitle("消息中心")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
-    .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Menu {
-          Section("筛选消息") {
-            ForEach(visibleCategories) { option in
-              Button {
-                category = option
-              } label: {
-                if category == option {
-                  Label(option.rawValue, systemImage: "checkmark")
-                } else {
-                  Text(option.rawValue)
-                }
-              }
-            }
-          }
-        } label: {
-          Image(systemName: "line.3.horizontal.decrease.circle")
-        }
-        .tint(.primary)
-        .accessibilityLabel("筛选消息")
-        .accessibilityIdentifier("native-messages-filter")
-      }
-    }
     .task(id: attempt) { await reload(forceRefresh: attempt > 0) }
     .onDisappear {
       generation += 1

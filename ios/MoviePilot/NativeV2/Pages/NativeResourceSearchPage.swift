@@ -84,8 +84,7 @@ struct NativeResourceSearchPage: View {
   init(
     session: NativeSession,
     target: NativeResourceSearchTarget,
-    initialKeyword: String? = nil,
-    browseHome: Bool = false
+    initialKeyword: String? = nil
   ) {
     self.session = session
     self.target = target
@@ -100,7 +99,6 @@ struct NativeResourceSearchPage: View {
     } else {
       _queryMode = State(initialValue: .lastResults)
     }
-    _ = browseHome
   }
 
   var body: some View {

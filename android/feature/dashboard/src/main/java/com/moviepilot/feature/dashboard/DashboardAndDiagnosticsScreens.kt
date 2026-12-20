@@ -1735,6 +1735,7 @@ private fun resolveModuleLogoKind(mod: SystemModuleStatusDto): Pair<String, Stri
  * - `定时服务`：`GET /api/v1/dashboard/schedule` + `/api/v1/system/runscheduler`；
  * - `词表`：5 类识别/屏蔽/剧集规则词表读取与保存。
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShortcutsDiagnosticsScreen(
     repository: MoviePilotRepository,

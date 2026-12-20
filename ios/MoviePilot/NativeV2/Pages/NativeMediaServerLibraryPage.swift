@@ -271,11 +271,6 @@ struct NativeMediaServerLibraryPage: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu {
-          Button {
-            Task { await refreshLibrary() }
-          } label: {
-            Label("刷新内容", systemImage: "arrow.clockwise")
-          }
           if let externalLink, let url = URL(string: externalLink) {
             Button {
               UIApplication.shared.open(url)

@@ -999,8 +999,7 @@ struct NativeMediaServerDetailPage: View {
       NativeResourceSearchPage(
         session: session,
         target: .lastResults,
-        initialKeyword: searchTitle,
-        browseHome: false
+        initialKeyword: searchTitle
       )
     }
   }
@@ -1596,20 +1595,6 @@ struct NativeMediaServerDetailPage: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("native-mediaserver-episode-row-\(ep.itemId)")
-        Menu {
-          Button(ep.played == true ? "取消已播放" : "标记为已播放") {
-            Task { await setPlayed(itemID: ep.itemId, played: ep.played != true) }
-          }
-          .disabled(updatingPlayedItemID != nil)
-        } label: {
-          Label(
-            ep.played == true ? "已播放" : ep.played == false ? "未播放" : "播放状态未知",
-            systemImage: ep.played == true ? "checkmark.circle.fill" : "circle"
-          )
-          .font(.caption2)
-          .foregroundStyle(ep.played == true ? NativeTheme.success : .secondary)
-        }
-        .accessibilityIdentifier("native-mediaserver-episode-watch-state-\(ep.itemId)")
       }
 
       Button {
@@ -1621,10 +1606,10 @@ struct NativeMediaServerDetailPage: View {
             .overlay {
               Circle().strokeBorder(.white.opacity(0.32), lineWidth: 0.7)
             }
-          Image(systemName: ep.played == true ? "checkmark" : "play.fill")
+          Image(systemName: "play.fill")
             .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(ep.played == true ? NativeTheme.success : .white)
-            .offset(x: ep.played == true ? 0 : 1)
+            .foregroundStyle(.white)
+            .offset(x: 1)
         }
         .frame(width: 34, height: 34)
         .shadow(color: .black.opacity(0.32), radius: 5, y: 2)

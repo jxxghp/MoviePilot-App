@@ -973,8 +973,6 @@ export struct HarmonySubscriptionsPage {
         MenuItem({ content: '立即搜索' })
           .onClick(() => { this.triggerSubSearch(sub); })
       }
-      MenuItem({ content: '查看关联文件' })
-        .onClick(() => { this.openFilesSheet(sub); })
       if (sub.mediaSource && sub.mediaId && (sub.type === '电影' || sub.type === '电视剧')) {
         MenuItem({ content: '查看媒体详情' })
           .onClick(() => { this.openSubMediaDetail(sub); })
@@ -2407,12 +2405,6 @@ export struct HarmonySubscriptionsPage {
                     }
                   }
                   .width('100%')
-                  .onClick(() => {
-                    if (this.forkingShareId === -1) {
-                      this.pendingForkShare = sh;
-                      this.showForkConfirm = true;
-                    }
-                  })
                 }
               }, (sh: MpSubscribeShareItem) => String(sh.id))
               if (!this.loadingShares && (this.sharesHaveMore || this.failedSharePage > 0)) {

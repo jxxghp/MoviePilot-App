@@ -173,9 +173,6 @@ struct NativeWorkflowsPage: View {
           Spacer(minLength: 4)
           HStack(spacing: 6) {
             stateBadge(workflow)
-            Image(systemName: "chevron.right")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.secondary.opacity(0.6))
           }
         }
         HStack(spacing: 12) {
@@ -222,27 +219,6 @@ struct NativeWorkflowsPage: View {
           .disabled(mutatingID != nil)
           .accessibilityIdentifier("native-workflow-run-\(workflow.id)")
 
-          Button {
-            let nextAction = workflow.isPaused ? "start" : "pause"
-            let label = workflow.isPaused ? "已启用工作流。" : "已停用工作流。"
-            Task { await performAction(workflow, action: nextAction, label: label) }
-          } label: {
-            Text(workflow.isPaused ? "启用" : "停用")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(NativeTheme.chipText)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 6)
-              .background {
-                Capsule()
-                  .fill(NativeTheme.chipFill)
-                  .overlay { Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.6) }
-              }
-              .frame(minHeight: 34)
-          }
-          .buttonStyle(.plain)
-          .disabled(mutatingID != nil)
-          .accessibilityIdentifier("native-workflow-toggle-\(workflow.id)")
-
           Spacer()
         }
       }
@@ -254,19 +230,9 @@ struct NativeWorkflowsPage: View {
     .accessibilityIdentifier("native-workflow-card-\(workflow.id)")
     .contextMenu {
       Button {
-        canvasWorkflow = workflow
-      } label: {
-        Label("进入画布", systemImage: "flowchart")
-      }
-      Button {
         editingWorkflow = workflow
       } label: {
         Label("编辑工作流", systemImage: "pencil")
-      }
-      Button {
-        Task { await performRun(workflow, fromBegin: true) }
-      } label: {
-        Label("从头运行", systemImage: "play.fill")
       }
       Button {
         Task { await performRun(workflow, fromBegin: false) }

@@ -1639,7 +1639,6 @@ struct Index {
           userName: this.userName,
           isSuperuser: this.isSuperuser,
           onBack: () => this.popRoute(),
-          onOpenSites: () => this.pushRoute('sites'),
           onSwitchServer: () => {
             this.serverSwitchReturnStage = 'main';
           },
@@ -1830,7 +1829,7 @@ struct Index {
               HarmonyBottomNavBar({
                 selectedTab: this.selectedTab,
                 userInitial: this.userName.substring(0, 1).toUpperCase(),
-                userAvatar: MoviePilotRepository.shared().resolveImageUrl(this.userAvatar),
+                userAvatar: this.safeNavAvatarUrl(),
                 canDiscover: this.canUsePermissionCategory('discovery'),
                 canSubscribe: this.canUsePermissionCategory('subscribe'),
                 canSearch: this.canUsePermissionCategory('search'),
@@ -1884,8 +1883,7 @@ struct Index {
             userAvatar: this.userAvatar,
             isSuperuser: this.isSuperuser,
             isVisible: !this.showAgentPetPicker &&
-              this.currentRoute() !== 'messages' &&
-              this.currentRoute() !== 'workflowCanvas' &&
+              this.currentRoute() !== 'workflows' &&
               this.currentRoute() !== 'plugins',
             panelOpen: this.currentRoute() === 'agent',
             dockVisible: !this.isWideLayout(),
@@ -1919,17 +1917,15 @@ struct Index {
           }
         })
       }
-      if (this.showAgentPetPicker && this.authStage === 'main' && this.agentFloatingAvailable) {
-        Column() {
-          HarmonyAgentPetPickerSheet({
-            onClose: () => { this.showAgentPetPicker = false; }
-          })
-        }
-        .width('100%')
-        .height('78%')
-        .borderRadius({ topLeft: 24, topRight: 24 })
-        .backgroundColor(HarmonyThemeColors.cardElevated(this.isDark))
-        .shadow({ radius: 24, color: '#44000000', offsetY: -6 })
+      if (this.authStage === 'main' && this.agentFloatingAvailable) {
+        Row().width(0).height(0).bindSheet($$this.showAgentPetPicker, this.agentPetPickerSheetBuilder(), {
+          detents: [SheetSize.LARGE],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_REGULAR,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        })
       }
 
       if (this.activePlayer) {
@@ -1969,6 +1965,24 @@ struct Index {
   }
 
   /** 设备共享入口对登录页和文件管理器复用同一系统弹层。 */
+  private safeNavAvatarUrl(): string {
+    const resolved = MoviePilotRepository.shared().resolveImageUrl(this.userAvatar);
+    if (resolved.length === 0) {
+      return '';
+    }
+    if (resolved.startsWith('data:') || resolved.startsWith('file:')) {
+      return resolved;
+    }
+    return RustCoreBridge.serverAddressContains(this.serverUrl, resolved) ? resolved : '';
+  }
+
+  @Builder
+  private agentPetPickerSheetBuilder() {
+    HarmonyAgentPetPickerSheet({
+      onClose: () => { this.showAgentPetPicker = false; }
+    })
+  }
+
   @Builder
   private deviceSmbSheetBuilder() {
     HarmonyDeviceSmbSheet({

@@ -4480,10 +4480,7 @@ fun TransferHistoryScreen(
                             padding = 14.dp,
                             cornerRadius = 22.dp,
                             showsShadow = false,
-                            modifier = Modifier.combinedClickable(
-                                onClick = { retransferTarget = rec },
-                                onLongClick = { rowMenuOpen = true },
-                            ),
+                            modifier = Modifier.clickable { retransferTarget = rec },
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 // 顶部：2:3 封面 + 片名季集 + 成功/失败状态胶囊 + 显式 `⋮` 更多菜单
@@ -4516,24 +4513,6 @@ fun TransferHistoryScreen(
                                                     Icon(Icons.Rounded.MoreVert, contentDescription = strings.text("更多操作"), tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                 }
                                                 DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
-                                                    if (canPlayDest) {
-                                                        DropdownMenuItem(
-                                                            text = { Text(strings.text("本地播放")) },
-                                                            leadingIcon = { Icon(Icons.Rounded.PlayArrow, contentDescription = null) },
-                                                            onClick = {
-                                                                rowMenuOpen = false
-                                                                playTransferredDestination(rec, destPlayableKind!!)
-                                                            },
-                                                        )
-                                                    }
-                                                    DropdownMenuItem(
-                                                        text = { Text(strings.text("重新整理")) },
-                                                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null) },
-                                                        onClick = {
-                                                            rowMenuOpen = false
-                                                            retransferTarget = rec
-                                                        },
-                                                    )
                                                     DropdownMenuItem(
                                                         text = { Text(strings.text("删除记录…"), color = colors.danger) },
                                                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger) },

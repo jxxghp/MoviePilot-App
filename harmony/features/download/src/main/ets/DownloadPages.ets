@@ -1841,8 +1841,6 @@ export struct HarmonyDownloadsPage {
         if (editableDownload(this.target(task))) {
           MenuItem({ content: this.t('任务设置') }).onClick(() => { this.openEditor(task); })
         }
-        MenuItem({ content: this.t(this.isPaused(task.state) ? '恢复任务' : '暂停任务') })
-          .onClick(() => { this.changeTask(task, false); })
         MenuItem({ content: this.t('删除下载任务') }).contentFontColor('#E84855').onClick(() => this.confirmDelete(task))
       }
     }
@@ -1942,10 +1940,6 @@ export struct HarmonyDownloadsPage {
                   if (this.actionable(task)) {
                     Row({ space: 10 }) {
                       Blank()
-                      if (editableDownload(this.target(task))) {
-                        Button(this.t('设置')).height(32).fontSize(12).backgroundColor(this.accentHex)
-                          .onClick(() => { this.openEditor(task); })
-                      }
                       Button(this.t(this.isPaused(task.state) ? '恢复' : '暂停'))
                         .height(32).padding({ left: 14, right: 14 }).borderRadius(16).fontSize(12)
                         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor(mpPrimaryText(this.isDark))

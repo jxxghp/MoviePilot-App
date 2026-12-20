@@ -1341,14 +1341,14 @@ export struct HarmonyMediaServerDetailPage {
                       .linearGradient({ angle: 180, colors: [['#00000000', 0], ['#C8000000', 1]] })
 
                     Stack() {
-                      SymbolGlyph($r(ep.played ? 'sys.symbol.checkmark' : 'sys.symbol.play_fill'))
+                      SymbolGlyph($r('sys.symbol.play_fill'))
                         .fontSize(16)
                         .fontColor([Color.White])
                     }
                     .width(30)
                     .height(30)
                     .borderRadius(15)
-                    .backgroundColor(ep.played ? '#E034C759' : '#80000000')
+                    .backgroundColor('#80000000')
                     .position({ right: 8, bottom: 8 })
                     .accessibilityText(ep.played ? '已播放，再次播放' : '播放')
 
@@ -1398,7 +1398,7 @@ export struct HarmonyMediaServerDetailPage {
                   }
                   .shadow({ radius: 10, color: this.isDark ? '#32000000' : '#14000000', offsetY: 4 })
 
-                  Text(`${ep.episodeNumber > 0 ? ep.episodeNumber + '. ' : ''}${ep.title}`)
+                  Text(ep.title.length > 0 ? ep.title : (ep.episodeNumber > 0 ? `第 ${ep.episodeNumber} 集` : '单集'))
                     .fontSize(13.5)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))

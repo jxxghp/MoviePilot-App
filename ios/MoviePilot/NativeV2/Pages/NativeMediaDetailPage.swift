@@ -1122,11 +1122,6 @@ struct NativeMediaDetailPage: View {
                 .contextMenu {
                   if anySubscribed {
                     let targetSeason = firstSubscribedSeason ?? primarySeason
-                    Button {
-                      openSubscribeFiles(detail, season: targetSeason)
-                    } label: {
-                      Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
-                    }
                     if let subID = subscribedRecordIDs[targetSeason] ?? subscribedRecordIDs[-1],
                       subID > 0
                     {
@@ -1181,11 +1176,6 @@ struct NativeMediaDetailPage: View {
                 .disabled(isMutatingMovie)
                 .contextMenu {
                   if status.subscribed {
-                    Button {
-                      openSubscribeFiles(detail, season: nil)
-                    } label: {
-                      Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
-                    }
                     if let subID = subscribedRecordIDs[-1], subID > 0 {
                       Button {
                         activeEditorTarget = NativeMediaSubscribeEditTarget(
@@ -1266,8 +1256,7 @@ struct NativeMediaDetailPage: View {
       NativeResourceSearchPage(
         session: session,
         target: .lastResults,
-        initialKeyword: detail.title ?? "",
-        browseHome: false
+        initialKeyword: detail.title ?? ""
       )
     }
   }
@@ -2865,11 +2854,6 @@ struct NativeMediaSeasonDetailPage: View {
               .disabled(isMutatingSubscribe)
               .contextMenu {
                 if isSubscribed {
-                  Button {
-                    openSeasonSubscribeFiles()
-                  } label: {
-                    Label("订阅文件详情", systemImage: "doc.text.magnifyingglass")
-                  }
                   if let subID = subscribeRecordID, subID > 0 {
                     Button {
                       activeEditorTarget = NativeMediaSubscribeEditTarget(
@@ -3320,8 +3304,7 @@ struct NativeMediaSeasonDetailPage: View {
       NativeResourceSearchPage(
         session: session,
         target: .lastResults,
-        initialKeyword: keyword,
-        browseHome: false
+        initialKeyword: keyword
       )
     } else if !resolvedSource.isEmpty, !resolvedID.isEmpty, resolvedID != "0" {
       NativeResourceSearchPage(
@@ -3340,8 +3323,7 @@ struct NativeMediaSeasonDetailPage: View {
       NativeResourceSearchPage(
         session: session,
         target: .lastResults,
-        initialKeyword: "\(baseTitle) S\(String(format: "%02d", seasonNumber))",
-        browseHome: false
+        initialKeyword: "\(baseTitle) S\(String(format: "%02d", seasonNumber))"
       )
     }
   }

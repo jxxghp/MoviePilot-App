@@ -31,7 +31,6 @@ interface HarmonyMenuRowItem {
 
 const HARMONY_ADMIN_QUICK_TOOLS: HarmonyQuickToolItem[] = [
   { id: 'diag_check', title: '系统检查', symbolName: 'sys.symbol.checkmark_shield' },
-  { id: 'diag_schedulers', title: '定时服务', symbolName: 'sys.symbol.clock' },
   { id: 'diag_logs', title: '实时日志', symbolName: 'sys.symbol.doc_text' },
   { id: 'diag_words', title: '词表管理', symbolName: 'sys.symbol.bookmark' },
   { id: 'diag_recognize', title: '识别规则', symbolName: 'sys.symbol.magnifyingglass' },
@@ -60,46 +59,35 @@ export struct HarmonyMoreHubPage {
   @Prop canAdmin: boolean = false;
   onSelectRoute: (routeId: string) => void = () => {};
 
-  @State private storageUsedBytes: number = 0;
-  @State private storageTotalBytes: number = 0;
   @State private siteCount: number = 0;
   @State private userCount: number = 0;
   @State private pendingAuthCount: number = 0;
   @State private approvedAuthCount: number = 0;
-  @State private loadingOverview: boolean = false;
   private overviewSeq: number = 0;
 
   aboutToAppear(): void {
     this.loadOverview();
   }
 
-  /** 读取当前实例存储、用户、渠道授权与站点启用数；失败时保留默认占位不阻塞入口渲染。 */
+  /** 读取当前实例用户、渠道授权与站点启用数；失败时保留默认占位不阻塞入口渲染。 */
   private async loadOverview(): Promise<void> {
     if (!this.canAdmin) {
-      this.loadingOverview = false;
       return;
     }
     const seq = ++this.overviewSeq;
     const repo = MoviePilotRepository.shared();
     const owner = repo.settingsSessionGeneration();
-    this.loadingOverview = this.storageTotalBytes <= 0;
     try {
-      const statsTask = repo.fetchDashboardStats(false).catch(() => null);
       const usersTask = repo.fetchUsers().catch(() => null);
       const authTask = repo.fetchAuthorizations().catch(() => null);
       const sitesTask = this.resourceSearchEnable
         ? repo.fetchSites(false).catch(() => null)
         : Promise.resolve(null);
-      const stats = await statsTask;
       const users = await usersTask;
       const auths = await authTask;
       const sites = await sitesTask;
       if (seq !== this.overviewSeq || owner !== repo.settingsSessionGeneration()) {
         return;
-      }
-      if (stats && stats.storageTotalBytes > 0) {
-        this.storageUsedBytes = stats.storageUsedBytes;
-        this.storageTotalBytes = stats.storageTotalBytes;
       }
       if (users) {
         this.userCount = users.length;
@@ -111,27 +99,11 @@ export struct HarmonyMoreHubPage {
       if (sites) {
         this.siteCount = sites.filter((s: MpSiteItem) => s.isActive).length;
       }
-    } finally {
-      if (seq === this.overviewSeq) {
-        this.loadingOverview = false;
-      }
-    }
+    } catch { /* ignore */ }
   }
 
   private t(key: string, ...args: (string | number)[]): string {
     return harmonyText(this.locale, this.getUIContext(), key, ...args);
-  }
-
-  private hostLabel(): string {
-    const clean = this.serverUrl.replace(/^https?:\/\//, '').split('/')[0];
-    return clean.length > 0 ? clean : 'MoviePilot';
-  }
-
-  private storagePct(): number {
-    if (this.storageTotalBytes <= 0) {
-      return 0;
-    }
-    return Math.min(100, Math.max(0, Math.round((this.storageUsedBytes / this.storageTotalBytes) * 100)));
   }
 
   private quickTools(): HarmonyQuickToolItem[] {
@@ -178,48 +150,6 @@ export struct HarmonyMoreHubPage {
       items.push({ routeId: 'sites', title: this.t('站点管理'), subtitle: sub, symbolName: 'sys.symbol.worldclock' });
     }
     return items;
-  }
-
-  @Builder
-  private storageCard() {
-    HarmonySkeletonHost({ loadingLabel: this.t('存储空间') }) {
-      CinematicPanel({ panelPadding: 16, cornerRadius: 22 }) {
-        if (this.loadingOverview && this.storageTotalBytes <= 0) {
-          Column({ space: 10 }) {
-            Row() {
-              Text(`● ${this.hostLabel()}`)
-                .fontSize(13).fontColor('#34C759').layoutWeight(1).maxLines(1)
-              HarmonySkeletonBlock({ blockWidth: 108, blockHeight: 13, cornerRadius: 4 })
-            }.width('100%')
-            HarmonySkeletonBlock({ blockWidth: '100%', blockHeight: 7, cornerRadius: 4, tone: 'subtle' })
-            Row() {
-              HarmonySkeletonBlock({ blockWidth: 64, blockHeight: 12, cornerRadius: 4, tone: 'subtle' })
-              Blank()
-              HarmonySkeletonBlock({ blockWidth: 76, blockHeight: 12, cornerRadius: 4, tone: 'subtle' })
-            }.width('100%')
-          }
-        } else {
-          Column({ space: 9 }) {
-            Row() {
-              Text(`● ${this.hostLabel()}`)
-                .fontSize(13).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1).maxLines(1)
-              Text(`${formatByteSize(this.storageUsedBytes)} / ${formatByteSize(this.storageTotalBytes)}`)
-                .fontSize(13).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-            }.width('100%')
-            Progress({ value: this.storagePct(), total: 100, type: ProgressType.Linear })
-              .color(this.accentHex)
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            Row() {
-              Text(`● ${this.t('已用 %@', String(this.storagePct()) + '%')}`)
-                .fontSize(12).fontColor(mpSecondaryText(this.isDark))
-              Blank()
-              Text(this.t('可用 %@', formatByteSize(Math.max(0, this.storageTotalBytes - this.storageUsedBytes))))
-                .fontSize(12).fontColor(mpSecondaryText(this.isDark))
-            }.width('100%')
-          }
-        }
-      }
-    }
   }
 
   @Builder
@@ -320,10 +250,6 @@ export struct HarmonyMoreHubPage {
 
       Scroll() {
         Column({ space: 18 }) {
-          if (this.canAdmin && (this.storageTotalBytes > 0 || this.loadingOverview)) {
-            this.storageCard()
-          }
-
           if (this.canAdmin) {
             Row({ space: 12 }) {
               this.statusCard(

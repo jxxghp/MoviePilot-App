@@ -63,8 +63,6 @@ export {
 
 export {
   HarmonyMainTab,
-  MoreToolItem,
-  MORE_TOOL_ITEMS,
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
@@ -75,7 +73,6 @@ export {
   NativeBackHeader,
   HarmonyPageHeader,
   HarmonyPillTabBar,
-  HarmonyUnderlineTabBar,
   HarmonySegmentedSwitch,
   HarmonySheetHeader,
   HarmonyLanguageSelection,

@@ -212,25 +212,20 @@ fun SettingsHubScreen(
     serverUrl: String,
     userName: String,
     onBack: (() -> Unit)? = null,
-    onOpenSites: () -> Unit,
-    onOpenUsers: () -> Unit,
     onOpenSubscribeSearch: () -> Unit,
     onOpenMediaSources: () -> Unit,
     onOpenSystemSettings: () -> Unit,
     onOpenDownloaders: () -> Unit,
     onOpenMediaServers: () -> Unit,
-    onOpenMediaServerBindings: () -> Unit = {},
     onOpenDirectories: () -> Unit,
     onOpenPlayback: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenAssistantSettings: () -> Unit,
     canShowFloatingAssistant: Boolean,
     onOpenAppearance: () -> Unit,
-    onOpenPlugins: () -> Unit,
     onOpenServerUpdate: () -> Unit = {},
     onLogout: () -> Boolean,
     onSwitchServer: (() -> Unit)? = null,
-    onOpenChannelAuth: () -> Unit = {},
     onSendTestNotification: (() -> Boolean)? = null,
     onAutomaticAppUpdateChecksChanged: (Boolean) -> Unit = {},
     permissions: PermissionsFfi? = null,
@@ -404,20 +399,14 @@ fun SettingsHubScreen(
                                     )
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    ) {
-                                        Box(Modifier.size(7.dp).clip(CircleShape).background(colors.success))
-                                        Text(
-                                            text = host.ifBlank { "MoviePilot" },
-                                            color = colors.textPrimary,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
+                                    Text(
+                                        text = host.ifBlank { "MoviePilot" },
+                                        color = colors.textPrimary,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                     Text(
                                         text = instanceSubtitle,
                                         color = colors.textSecondary,
@@ -427,16 +416,6 @@ fun SettingsHubScreen(
                                     )
                                 }
                             }
-                            Text(
-                                text = strings.text("已连接"),
-                                color = colors.textSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(colors.chipFill)
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
                         }
                     }
                 }
@@ -686,37 +665,6 @@ fun SettingsHubScreen(
                 }
             }
             }
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickTile(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    dotColor: Color,
-    modifier: Modifier = Modifier,
-    isLoading: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colors = LocalMoviePilotColors.current
-    CinematicPanel(padding = 14.dp, modifier = modifier.clickable(onClick = onClick)) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
-            Text(title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                if (isLoading) {
-                    NativeSkeletonBlock(
-                        cornerRadius = 4.dp,
-                        role = SkeletonSurfaceRole.Bar,
-                        modifier = Modifier.size(width = 48.dp, height = 11.dp),
-                    )
-                } else {
-                    Text(subtitle, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1)
-                }
             }
         }
     }
@@ -1609,10 +1557,7 @@ fun PluginsCenterScreen(
                                             onOpenPluginDetail(plugin, false)
                                         }
                                     },
-                                    onCardLongClick = if (pageIdx == 1 && plugin.installed) ({
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        actionSheetPlugin = plugin
-                                    }) else null,
+                                    onCardLongClick = null,
                                     onInstallOrUpdate = {
                                         scope.launch {
                                             installingIds[plugin.id] = true
@@ -2197,9 +2142,7 @@ private fun PluginCardItem(
                             }
                         }
                     }
-                    if (plugin.hasUpdate) {
-                        NativeAdaptiveBadge("有更新", tint = colors.warning)
-                    } else if (!isInstalledContext && plugin.installed) {
+                    if (!plugin.hasUpdate && !isInstalledContext && plugin.installed) {
                         NativeAdaptiveBadge("已安装", tint = colors.success)
                     }
                 }

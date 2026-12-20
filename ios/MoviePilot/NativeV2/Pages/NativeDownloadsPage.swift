@@ -390,16 +390,6 @@ struct NativeDownloadsPage: View {
             .truncationMode(.tail)
           Spacer(minLength: 6)
           if canManage && task.actionable {
-            if task.settingsTarget != nil {
-              Button {
-                editing = task
-              } label: {
-                Image(systemName: "slider.horizontal.3").frame(width: 32, height: 32)
-              }
-              .buttonStyle(.plain).disabled(mutatingID != nil)
-              .accessibilityLabel(t("任务设置"))
-              .accessibilityIdentifier("native-download-settings-\(task.hash)")
-            }
             Button {
               Task { await toggleTaskState(task) }
             } label: {
@@ -440,14 +430,6 @@ struct NativeDownloadsPage: View {
           } label: {
             Label(t("任务设置"), systemImage: "slider.horizontal.3")
           }
-        }
-        Button {
-          Task { await toggleTaskState(task) }
-        } label: {
-          Label(
-            t(task.isPaused ? "恢复下载" : "暂停下载"),
-            systemImage: task.isPaused ? "play.fill" : "pause.fill"
-          )
         }
         Button(role: .destructive) {
           pendingDelete = task

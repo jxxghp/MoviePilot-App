@@ -2159,14 +2159,7 @@ export struct HarmonyPluginsPage {
                   this.showMarketDetailSheet = true;
                 }
               },
-              onCardLongPress: () => {
-                if (this.activeTabIdx === 0) {
-                  this.openActionSheetForPlugin(pl);
-                } else if (this.isInstalledInList(pl.id)) {
-                  const installed = this.installedPlugins.find((x: MpPluginItem) => x.id === pl.id);
-                  if (installed) { this.openActionSheetForPlugin(installed); }
-                }
-              },
+              onCardLongPress: () => {},
               onInstallOrUpdate: () => {
                 this.handleInstallPlugin(pl, Boolean(this.activeTabIdx === 0 || pl.hasUpdate));
               },
@@ -2824,7 +2817,6 @@ export struct HarmonySettingsHubPage {
   @State private downloaderOptions: MpDownloaderOptions = downloaderOptions({});
 
   onBack: () => void = () => {};
-  onOpenSites: () => void = () => {};
   onSwitchServer: () => void = () => {};
   onLogout: () => void = () => {};
   onWidgetBackgroundChange: (context: common.Context) => void = () => {};
@@ -8685,7 +8677,6 @@ export struct HarmonySettingsHubPage {
     Column() {
       NativeBackHeader({
         title: this.settingsText('设置'),
-        subtitle: this.serverUrl.replace(/^https?:\/\//, ''),
         onBack: () => this.onBack()
       })
 
@@ -8710,15 +8701,12 @@ export struct HarmonySettingsHubPage {
                 .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
 
                 Column({ space: 3 }) {
-                  Row({ space: 7 }) {
-                    Circle({ width: 7, height: 7 }).fill('#34C759')
-                    Text(this.serverUrl.replace(/^https?:\/\//, '').split('/')[0] || 'MoviePilot')
-                      .fontSize(15)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
+                  Text(this.serverUrl.replace(/^https?:\/\//, '').split('/')[0] || 'MoviePilot')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                   Text(this.settingsText(this.isSuperuser ? '超级管理员' : '普通用户'))
                     .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
@@ -8726,14 +8714,6 @@ export struct HarmonySettingsHubPage {
                 }
                 .alignItems(HorizontalAlign.Start)
                 .layoutWeight(1)
-
-                Text(this.settingsText('已连接'))
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(mpSecondaryText(this.isDark))
-                  .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                  .borderRadius(99)
-                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
               }
               .width('100%')
             }
@@ -8875,15 +8855,6 @@ export struct HarmonySettingsHubPage {
                   value: harmonyLocaleOption(this.locale).label,
                   isPicker: true,
                   onTap: () => { this.showLanguageSheet = true; }
-                })
-                Divider().color(HarmonyThemeColors.divider(this.isDark))
-                HarmonySettingsRow({
-                  title: this.settingsText('社区勋章'),
-                  sub: this.settingsText('已解锁 %d/%d', this.community.earnedCount, this.community.totalCount),
-                  loadingSub: this.loadingSummary,
-                  symbolName: 'sys.symbol.star',
-                  symbolTint: '#F2B830',
-                  onTap: () => { this.showMedalsSheet = true; }
                 })
               }
             }

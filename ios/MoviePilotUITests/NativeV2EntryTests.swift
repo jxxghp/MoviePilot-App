@@ -634,7 +634,6 @@ final class NativeV2EntryTests: XCTestCase {
       // 从「更多」页快捷工具与系统诊断分组进入各诊断工具
       for (shortcutID, snapName) in [
         ("native-shortcut-词表", "native-v2-live-diag-words"),
-        ("native-shortcut-定时服务", "native-v2-live-diag-schedulers"),
         ("native-shortcut-实时日志", "native-v2-live-diag-logs"),
       ] {
         openOverflowItem(shortcutID, app: app)

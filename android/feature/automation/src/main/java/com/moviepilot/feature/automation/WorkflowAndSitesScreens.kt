@@ -449,13 +449,7 @@ fun WorkflowsScreen(
 
                                     CinematicPanel(
                                         padding = 16.dp,
-                                        modifier = Modifier.combinedClickable(
-                                            onClick = { onOpenCanvas(wf) },
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                rowMenuOpen = true
-                                            },
-                                        ),
+                                        modifier = Modifier.clickable { onOpenCanvas(wf) },
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Row(
@@ -480,31 +474,11 @@ fun WorkflowsScreen(
                                                     }
                                                     DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
                                                         DropdownMenuItem(
-                                                            text = { Text("编排画布") },
-                                                            leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
-                                                            onClick = {
-                                                                rowMenuOpen = false
-                                                                onOpenCanvas(wf)
-                                                            },
-                                                        )
-                                                        DropdownMenuItem(
                                                             text = { Text("编辑工作流") },
                                                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                                                             onClick = {
                                                                 rowMenuOpen = false
                                                                 openWorkflowEditor(wf)
-                                                            },
-                                                        )
-                                                        DropdownMenuItem(
-                                                            text = { Text("从头运行") },
-                                                            leadingIcon = { Icon(Icons.Rounded.PlayCircle, contentDescription = null) },
-                                                            onClick = {
-                                                                rowMenuOpen = false
-                                                                scope.launch {
-                                                                    val (ok, msg) = repository.runWorkflow(wf.id, fromBegin = true)
-                                                                    if (ok) loadPage(0)
-                                                                    snackbar?.showSnackbar(msg)
-                                                                }
                                                             },
                                                         )
                                                         DropdownMenuItem(
@@ -604,12 +578,6 @@ fun WorkflowsScreen(
                                                                 snackbar?.showSnackbar(msg)
                                                             }
                                                         },
-                                                    )
-                                                    NativeAdaptivePill(
-                                                        title = "画布",
-                                                        selected = true,
-                                                        icon = Icons.Rounded.AccountTree,
-                                                        onClick = { onOpenCanvas(wf) },
                                                     )
                                                 }
                                             }
@@ -1915,13 +1883,7 @@ private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack:
                         val siteHaptic = LocalHapticFeedback.current
                         CinematicPanel(
                             padding = 16.dp,
-                            modifier = Modifier.combinedClickable(
-                                onClick = { selectedSiteForData = site },
-                                onLongClick = {
-                                    siteHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    rowMenuOpen = true
-                                },
-                            ),
+                            modifier = Modifier.clickable { selectedSiteForData = site },
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1953,22 +1915,6 @@ private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack:
                                                 onClick = {
                                                     rowMenuOpen = false
                                                     editingSite = site
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("查看历史流量趋势") },
-                                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    selectedSiteForData = site
-                                                },
-                                            )
-                                            DropdownMenuItem(
-                                                text = { Text("检测站点连通性") },
-                                                leadingIcon = { Icon(Icons.Rounded.WifiTethering, contentDescription = null) },
-                                                onClick = {
-                                                    rowMenuOpen = false
-                                                    testSite(site.id)
                                                 },
                                             )
                                             DropdownMenuItem(

@@ -879,12 +879,8 @@ export struct HarmonyWorkflowCanvasPage {
   @Builder
   private workflowCardMenuBuilder(wf: MpWorkflowItem) {
     Menu() {
-      MenuItem({ content: '编排画布' })
-        .onClick(() => { this.enterCanvas(wf); })
       MenuItem({ content: '编辑工作流' })
         .onClick(() => { this.openEditWorkflow(wf); })
-      MenuItem({ content: '从头运行' })
-        .onClick(() => { this.handleRun(wf, true); })
       MenuItem({ content: '继续运行' })
         .onClick(() => { this.handleRun(wf, false); })
       MenuItem({ content: this.isPaused(wf) ? '启用工作流' : '停用工作流' })
@@ -1607,44 +1603,13 @@ export struct HarmonyWorkflowCanvasPage {
                               Text(`已执行 ${wf.runCount} 次`).fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
                             }.width('100%')
 
-                            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                              NativeAdaptivePill({
-                                title: '画布',
-                                selected: true,
-                                onTap: () => { this.enterCanvas(wf); }
-                              })
-                              NativeAdaptivePill({
-                                title: '编辑',
-                                selected: false,
-                                onTap: () => { this.openEditWorkflow(wf); }
-                              })
+                            Row() {
+                              Blank()
                               NativeAdaptivePill({
                                 title: '运行',
                                 selected: false,
                                 onTap: () => { this.handleRun(wf, true); }
                               })
-                              NativeAdaptivePill({
-                                title: this.isPaused(wf) ? '启用' : '停用',
-                                selected: false,
-                                onTap: () => { this.handleToggleState(wf); }
-                              })
-                              NativeAdaptivePill({
-                                title: '分享',
-                                selected: false,
-                                onTap: () => { this.handleShareWorkflow(wf); }
-                              })
-                              NativeAdaptivePill({
-                                title: '重置',
-                                selected: false,
-                                onTap: () => { this.confirmResetWorkflow(wf); }
-                              })
-                              Button({ type: ButtonType.Circle }) {
-                                SymbolGlyph($r('sys.symbol.trash')).fontSize(13).fontColor(['#E84855'])
-                              }
-                              .width(30).height(30)
-                              .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-                              .accessibilityText('删除工作流')
-                              .onClick(() => this.confirmDeleteWorkflow(wf))
                             }.width('100%')
                           }
                         }
@@ -2223,12 +2188,8 @@ export struct HarmonySitesPage {
   @Builder
   private siteCardMenuBuilder(s: MpSiteItem) {
     Menu() {
-      MenuItem({ content: '查看流量详情' })
-        .onClick(() => { this.openSiteDetail(s); })
       MenuItem({ content: '编辑站点配置' })
         .onClick(() => { this.openEditSite(s); })
-      MenuItem({ content: '测试站点连通性' })
-        .onClick(() => { this.runSiteConnectivityTest(s); })
       MenuItem({ content: '删除站点' })
         .contentFontColor('#E84855')
         .onClick(() => {
@@ -2853,7 +2814,6 @@ export struct HarmonySitesPage {
                         selected: false,
                         onTap: () => { this.runSiteConnectivityTest(s); }
                       })
-                      NativeAdaptivePill({ title: '编辑', selected: false, onTap: () => this.openEditSite(s) })
                     }.width('100%')
 
                     Row({ space: 8 }) {

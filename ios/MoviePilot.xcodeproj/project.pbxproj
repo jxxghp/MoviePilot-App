@@ -137,7 +137,6 @@
 		F3EE898D29D4CB3F91887D24 /* libzvbi-ure.MIT.txt in Resources */ = {isa = PBXBuildFile; fileRef = 45A2DB5A8C160CA1AC31B040 /* libzvbi-ure.MIT.txt */; };
 		F944EE34CDE90324D357B2C9 /* NativeCommunityMedalsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C90415B5DDCA525A940F84A9 /* NativeCommunityMedalsView.swift */; };
 		FA3F4B6F20008329F812EEEB /* PluginShellSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43A6F2A1F8489C21FBF44F14 /* PluginShellSchemeHandler.swift */; };
-		FA7D96C95BCA99B1CDDEABA8 /* NativePluginCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70F0E54BFC5895C7EBDD0AD /* NativePluginCatalogView.swift */; };
 		FBCCCA54858635AC0FAFCBBE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 15977B3A7EE8DCEF7B5257CF /* Assets.xcassets */; };
 		FC9C91C4309FD599B60E191E /* NativeCalendarPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 311A8C9F7207218D1D1F8D15 /* NativeCalendarPage.swift */; };
 		FE97B4770F1151CDA4E7405C /* NativeDeviceLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDC39012EDE608FCCD82D37B /* NativeDeviceLayout.swift */; };
@@ -298,7 +297,6 @@
 		C0583F9328402162806C7EB8 /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "zh-Hant.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		C0741479EF6479213B9E981B /* PlaybackProgressReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackProgressReporter.swift; sourceTree = "<group>"; };
 		C07BCE032048FE2B909D2269 /* PluginScanPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginScanPresentationTests.swift; sourceTree = "<group>"; };
-		C70F0E54BFC5895C7EBDD0AD /* NativePluginCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePluginCatalogView.swift; sourceTree = "<group>"; };
 		C8168717B1CF86A7F2FD9A8D /* PluginHTMLFileInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHTMLFileInputTests.swift; sourceTree = "<group>"; };
 		C90415B5DDCA525A940F84A9 /* NativeCommunityMedalsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCommunityMedalsView.swift; sourceTree = "<group>"; };
 		CA63714518565C74DC4BC92B /* Provider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Provider.swift; sourceTree = "<group>"; };
@@ -536,7 +534,6 @@
 				A7D4C74144CA16E15C0B2839 /* NativeEntityIcons.swift */,
 				87FA9E46584D4776F3809815 /* NativeMediaPlaybackLauncher.swift */,
 				018FA9D54CDFDB2AC49D2983 /* NativeMediaSearchPage.swift */,
-				C70F0E54BFC5895C7EBDD0AD /* NativePluginCatalogView.swift */,
 				6FA5AFA5548F3E007A5709E9 /* NativePluginComboboxEditor.swift */,
 				956812F9BDCA0C80A21A1D4D /* NativePluginCronEditor.swift */,
 				B27822CB5BB7D354B979B834 /* NativePluginFormView.swift */,
@@ -966,7 +963,6 @@
 				B3D2A711BFF5C857E13FF960 /* NativeMessagesPage.swift in Sources */,
 				CD0E0C643287EA44A2611F7C /* NativeMoreHubPage.swift in Sources */,
 				08E6A5EB18261F0E3B4964F6 /* NativeMusicPage.swift in Sources */,
-				FA7D96C95BCA99B1CDDEABA8 /* NativePluginCatalogView.swift in Sources */,
 				98EB4831D3C52B37D00D990D /* NativePluginComboboxEditor.swift in Sources */,
 				3D424A853E324626526E7C32 /* NativePluginCronEditor.swift in Sources */,
 				2E02C60A35D867A2008213A0 /* NativePluginDataPageView.swift in Sources */,

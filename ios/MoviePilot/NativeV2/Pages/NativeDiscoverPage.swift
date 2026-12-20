@@ -1059,13 +1059,6 @@ struct NativeDiscoverPage: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-              if item.itemID != nil, let onPlayContinueWatching {
-                Button {
-                  onPlayContinueWatching(item)
-                } label: {
-                  Label(t("立即播放"), systemImage: "play.fill")
-                }
-              }
               Button {
                 if let onOpenContinueWatchingDetail {
                   onOpenContinueWatchingDetail(item, zoomSourceID)
@@ -1112,11 +1105,6 @@ struct NativeDiscoverPage: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                  Button {
-                    onOpenMedia(item.id, zoomSourceID)
-                  } label: {
-                    Label(t("查看详情"), systemImage: "info.circle")
-                  }
                   if let onSubscribeMedia, item.identity != nil {
                     Button {
                       onSubscribeMedia(item)
@@ -1233,7 +1221,7 @@ struct NativeDiscoverPage: View {
           title: item.title,
           year: item.year,
           type: item.identity?.type,
-          enabled: showExistsBadge
+          enabled: showExistsBadge && item.watchState?.accessibilityLabel == nil
         )
         .overlay(alignment: .topTrailing) { latestWatchBadge(item) }
         .nativeMediaZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: 15)
@@ -1273,7 +1261,7 @@ struct NativeDiscoverPage: View {
           title: item.title,
           year: item.year,
           type: item.identity?.type,
-          enabled: showExistsBadge
+          enabled: showExistsBadge && item.watchState?.accessibilityLabel == nil
         )
         .overlay(alignment: .topTrailing) { latestWatchBadge(item) }
         .nativeMediaZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: 13)
