@@ -1389,12 +1389,12 @@ fun PluginsCenterScreen(
             if (!completed) throw IllegalStateException("等待上游插件仓库刷新超时")
             if (repository.session.value != expectedAuth) return false
             if (!reloadBoth(forceRefresh = true)) throw IllegalStateException("插件列表刷新失败")
-            snackbar.showSnackbar("上游插件仓库已刷新，插件列表已更新")
+            snackbar?.showSnackbar("上游插件仓库已刷新，插件列表已更新")
             return true
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            snackbar.showSnackbar("刷新插件仓库失败，请稍后重试")
+            snackbar?.showSnackbar("刷新插件仓库失败，请稍后重试")
             return false
         } finally {
             isRefreshingUpstream = false
