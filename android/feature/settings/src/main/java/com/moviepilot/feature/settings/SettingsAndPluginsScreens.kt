@@ -192,6 +192,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -1227,6 +1228,7 @@ fun PluginsCenterScreen(
     var isLoadingInstalled by remember(repository, pluginSession) { mutableStateOf(initialInstalledCache == null) }
     var isLoadingMarket by remember(repository, pluginSession) { mutableStateOf(initialMarketCache == null) }
     var isRefreshing by remember(repository, pluginSession) { mutableStateOf(false) }
+    var isRefreshingUpstream by remember(repository, pluginSession) { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val facetSession by repository.session.collectAsState()
     val facetScope = (facetSession as? SessionState.Authenticated)?.let {
@@ -1284,26 +1286,28 @@ fun PluginsCenterScreen(
         ).associateBy { it.id }.let { byId -> installedOrder.mapNotNull(byId::get) }
     }
 
-    suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean) {
-        val expectedSession = pluginSession ?: return
-        if (!repository.isPluginFormSessionCurrent(expectedSession)) return
+    suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean): Boolean {
+        val expectedSession = pluginSession ?: return false
+        if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
         val (next, ticket) = readState.begin(installed, market)
         readState = next
         isRefreshing = true
         if (installed) isLoadingInstalled = true
         if (market) isLoadingMarket = true
+        var successful = false
+        var accepted = true
         try {
-            val loadedMarket = coroutineScope {
+            val (loadedInstalled, loadedMarket) = coroutineScope {
                 val installedRead = async {
                     if (installed) repository.fetchPluginsOrNull(installedOnly = true, forceRefresh = forceRefresh) else null
                 }
                 val marketRead = async {
                     if (market) repository.fetchPluginsOrNull(installedOnly = false, forceRefresh = forceRefresh) else null
                 }
-                installedRead.await()
-                marketRead.await()
+                installedRead.await() to marketRead.await()
             }
-            if (!repository.isPluginFormSessionCurrent(expectedSession)) return
+            if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
+            successful = (!installed || loadedInstalled != null) && (!market || loadedMarket != null)
             if (readState.acceptsMarket(ticket)) {
                 marketSnapshotIsFresh = loadedMarket != null
                 if (loadedMarket != null) {
@@ -1311,7 +1315,7 @@ fun PluginsCenterScreen(
                     hasMarketSnapshot = true
                     completedUpdateIds = emptySet()
                 }
-            }
+            } else if (market) accepted = false
         } finally {
             // 取消也释放本次票据；旧页面/旧认证代次不能触碰新页面的状态。
             if (repository.isPluginFormSessionCurrent(expectedSession)) {
@@ -1321,6 +1325,7 @@ fun PluginsCenterScreen(
                 isRefreshing = readState.isRefreshing
             }
         }
+        return successful && accepted
     }
 
     suspend fun loadTab(installedOnly: Boolean, forceRefresh: Boolean = true) {
@@ -1331,7 +1336,7 @@ fun PluginsCenterScreen(
         forceRefresh: Boolean = false,
         updatedPluginId: String? = null,
         updatedSourcePluginId: String = "",
-    ) {
+    ): Boolean {
         if (!updatedPluginId.isNullOrBlank()) {
             completedUpdateIds = completedUpdateIds + buildSet {
                 add(updatedPluginId.trim())
@@ -1343,7 +1348,58 @@ fun PluginsCenterScreen(
                 sourcePluginId = updatedSourcePluginId,
             )
         }
-        readLists(installed = true, market = true, forceRefresh = forceRefresh)
+        return readLists(installed = true, market = true, forceRefresh = forceRefresh)
+    }
+
+    /** 等待服务端刷新上游插件仓库结束，再强制同步市场和已安装快照。 */
+    suspend fun refreshUpstreamPluginMarket(): Boolean {
+        if (isRefreshingUpstream) return false
+        val expectedAuth = facetSession as? SessionState.Authenticated ?: return false
+        isRefreshingUpstream = true
+        isRefreshing = true
+        try {
+            val previousFinishedAt = repository.fetchScheduledServices(expectedAuth)
+                .firstOrNull { it.id == "plugin_market_refresh" }?.progressFinishedAt
+            val started = repository.authedRequest(
+                segments = listOf("system", "runscheduler"),
+                query = listOf("jobid" to "plugin_market_refresh"),
+                expectedSession = expectedAuth,
+            ).getOrNull()?.status in 200..299
+            if (!started) throw IllegalStateException("无法启动上游插件仓库刷新")
+
+            var sawRunning = false
+            var completed = false
+            for (attempt in 0 until 300) {
+                delay(1_000)
+                if (repository.session.value != expectedAuth) return false
+                val task = repository.fetchScheduledServices(expectedAuth)
+                    .firstOrNull { it.id == "plugin_market_refresh" }
+                val running = task?.isRunning == true || task?.progressEnabled == true
+                if (running) sawRunning = true
+                val completedSinceRequest = !task?.progressFinishedAt.isNullOrBlank() &&
+                    task?.progressFinishedAt != previousFinishedAt
+                if (sawRunning && !running || completedSinceRequest) {
+                    if (task?.progressSuccess == false) {
+                        throw IllegalStateException(task.progressError.ifBlank { "上游插件仓库刷新失败" })
+                    }
+                    completed = true
+                    break
+                }
+            }
+            if (!completed) throw IllegalStateException("等待上游插件仓库刷新超时")
+            if (repository.session.value != expectedAuth) return false
+            if (!reloadBoth(forceRefresh = true)) throw IllegalStateException("插件列表刷新失败")
+            snackbar.showSnackbar("上游插件仓库已刷新，插件列表已更新")
+            return true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            snackbar.showSnackbar("刷新插件仓库失败，请稍后重试")
+            return false
+        } finally {
+            isRefreshingUpstream = false
+            isRefreshing = readState.isRefreshing
+        }
     }
 
     LaunchedEffect(repository, pluginSession, installedListSync?.revision ?: 0L) {
@@ -1531,6 +1587,20 @@ fun PluginsCenterScreen(
                     item {
                         MarketFacetPill("repository", "仓库", marketRepositories.map { it.key to it.label }, selectedMarketRepositories) {
                             selectedMarketRepositories = it
+                        }
+                    }
+                    if ((facetSession as? SessionState.Authenticated)?.identity?.isSuperuser == true) {
+                        item(key = "refresh_upstream_plugin_market") {
+                            IconButton(
+                                enabled = !isRefreshingUpstream && !isRefreshing,
+                                onClick = { scope.launch { refreshUpstreamPluginMarket() } },
+                            ) {
+                                if (isRefreshingUpstream) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新上游插件仓库", tint = colors.accent)
+                                }
+                            }
                         }
                     }
                 }

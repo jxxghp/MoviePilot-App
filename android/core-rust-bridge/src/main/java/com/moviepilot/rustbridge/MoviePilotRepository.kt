@@ -4865,16 +4865,29 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 获取可供管理的定时服务。 */
-    suspend fun fetchScheduledServices(): List<ScheduledServiceDto> {
-        val resp = authedRequest(listOf("dashboard", "schedule")).getOrNull()
+    suspend fun fetchScheduledServices(
+        expectedSession: SessionState.Authenticated? = null,
+    ): List<ScheduledServiceDto> {
+        val resp = authedRequest(listOf("dashboard", "schedule"), expectedSession = expectedSession).getOrNull()
         return extractArray(resp?.body).mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
+            val progress = obj["progress_detail"].asObj()
+            val status = obj.str("status") ?: "等待"
+            val statusI18n = obj.str("status_i18n").orEmpty()
             ScheduledServiceDto(
                 id = obj.str("id") ?: return@mapNotNull null,
                 name = obj.str("name") ?: "",
                 provider = obj.str("provider") ?: "",
-                status = obj.str("status") ?: "等待",
+                status = status,
                 nextRun = obj.str("next_run") ?: "",
+                statusI18n = statusI18n,
+                isRunning = status.contains("运行") || statusI18n.contains("运行") ||
+                    status.lowercase().contains("running") || statusI18n.lowercase().contains("running"),
+                progressEnabled = obj.bool("progress_enable") == true || progress?.bool("enable") == true ||
+                    progress?.str("status") == "running",
+                progressFinishedAt = progress?.str("finished_at").orEmpty(),
+                progressSuccess = progress?.bool("success"),
+                progressError = progress?.str("error_i18n") ?: progress?.str("error").orEmpty(),
             )
         }
     }
