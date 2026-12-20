@@ -66,7 +66,6 @@ struct NativeSubscriptionsPage: View {
   @State private var pendingFilesDetailItem: NativeSubscribeItem?
   @State private var detailDestination: NativeMediaIdentity?
   @State private var detailZoomSourceID: String?
-  @State private var defaultRuleType: Filter?
   @State private var editingItem: NativeSubscribeItem?
   @State private var pendingDelete: NativeSubscribeItem?
   @State private var feedback: NativeSubscribeFeedback?
@@ -135,9 +134,6 @@ struct NativeSubscriptionsPage: View {
       }
 
       ToolbarItemGroup(placement: .topBarTrailing) {
-        if session.user.allows(.init(category: .admin)) {
-          defaultRuleMenu
-        }
         NavigationLink {
           NativeSubscribeHistoryPage(
             session: session,
@@ -161,7 +157,6 @@ struct NativeSubscriptionsPage: View {
     .onChange(of: policyStore.isMusicEnabled) { enabled in
       if !enabled {
         if filter == .music { filter = .all }
-        if defaultRuleType == .music { defaultRuleType = nil }
         if editingItem?.type == "音乐" { editingItem = nil }
       }
     }
@@ -213,12 +208,6 @@ struct NativeSubscriptionsPage: View {
       )
       .nativeAdaptiveSheetSizing()
     }
-    .sheet(item: $defaultRuleType) { type in
-      NativeSubscribeEditorSheet(session: session, defaultMediaType: type.rawValue) {
-        feedback = NativeSubscribeFeedback(isError: false, message: "\(type.rawValue)默认订阅规则已更新。")
-      }
-      .nativeAdaptiveSheetSizing()
-    }
     .sheet(item: $editingItem) { item in
       NativeSubscribeEditorSheet(session: session, subscribeID: item.id, title: item.displayTitle) {
         feedback = NativeSubscribeFeedback(isError: false, message: "订阅规则已更新。")
@@ -242,25 +231,6 @@ struct NativeSubscriptionsPage: View {
     } message: { item in
       Text("确认删除「\(item.displayTitle)」订阅吗？")
     }
-  }
-
-  /// 管理员可直接选择要维护的媒体类型，空列表也可设定首次订阅规则。
-  private var defaultRuleMenu: some View {
-    Menu {
-      ForEach(Filter.allCases.filter { $0 != .all && ($0 != .music || policyStore.isMusicEnabled) })
-      { type in
-        Button("\(type.rawValue)默认订阅规则") {
-          guard type != .music || policyStore.isMusicEnabled else { return }
-          defaultRuleType = type
-        }
-        .accessibilityIdentifier("native-subscriptions-rule-\(type.rawValue)")
-      }
-    } label: {
-      Image(systemName: "slider.horizontal.3")
-    }
-    .tint(.primary)
-    .accessibilityLabel("默认订阅规则")
-    .accessibilityIdentifier("native-subscriptions-default-rules")
   }
 
   /// 文件详情弹窗收起后，推入其摘要卡请求的影片详情页（与卡片菜单「媒体详情」同一路径）。

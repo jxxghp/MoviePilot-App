@@ -2104,9 +2104,6 @@ export struct HarmonySubscriptionsPage {
           leadingSecondaryAccessibility: '订阅广场',
           primarySymbol: 'sys.symbol.clock',
           primaryAccessibility: '订阅历史',
-          secondarySymbol: this.canAdmin ? 'sys.symbol.slider_horizontal_2' : '',
-          secondaryAccessibility: '默认订阅规则',
-          onSecondaryClick: () => { this.chooseDefaultRule(); },
           onLeadingPrimaryClick: () => {
             this.onOpenCalendar();
           },

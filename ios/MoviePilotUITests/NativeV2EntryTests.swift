@@ -3060,11 +3060,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertFalse(app.buttons["native-media-search-kind-music"].exists)
 
     openOverflowItem("native-workspace-subscriptions", app: app)
-    tap(app.buttons["native-subscriptions-default-rules"], app: app)
-    XCTAssertTrue(app.buttons["电影默认订阅规则"].waitForExistence(timeout: 6))
-    XCTAssertFalse(app.buttons["音乐默认订阅规则"].exists)
-    app.buttons["电影默认订阅规则"].tap()
-    tap(app.buttons["native-subscribe-editor-cancel"], app: app)
+    XCTAssertFalse(app.buttons["native-subscriptions-default-rules"].exists)
 
     openSettingsHub(app: app)
     let subscribeSettings = app.buttons["native-settings-subscribe-search"]
@@ -5682,25 +5678,29 @@ final class NativeV2EntryTests: XCTestCase {
     let app = try await signInToNativeBusiness(mode: "music-subscription")
     defer { app.terminate() }
     openOverflowItem("native-workspace-subscriptions", app: app)
-    let rules = app.buttons["native-subscriptions-default-rules"]
+    XCTAssertFalse(app.buttons["native-subscriptions-default-rules"].exists)
     let format = app.buttons["native-subscribe-editor-audio-format"]
     let save = app.buttons["native-subscribe-editor-save"]
     let cancel = app.buttons["native-subscribe-editor-cancel"]
 
-    /// 走顶栏原生菜单，确认三种规则均可选。
+    /// 默认订阅规则统一从「设置 -> 订阅与搜索」进入，订阅页右上角不再重复展示入口。
     func openDefaults() {
-      tap(rules, app: app)
-      let music = app.buttons["音乐默认订阅规则"]
+      openSettingsHub(app: app)
+      let subscribeSettings = app.buttons["native-settings-subscribe-search"]
+      reveal(subscribeSettings, app: app)
+      XCTAssertTrue(subscribeSettings.waitForExistence(timeout: 10))
+      tap(subscribeSettings, app: app)
+      let music = app.buttons["native-settings-default-rule-music"]
+      reveal(music, app: app)
       XCTAssertTrue(music.waitForExistence(timeout: 6))
-      XCTAssertTrue(app.buttons["电影默认订阅规则"].exists)
-      XCTAssertTrue(app.buttons["电视剧默认订阅规则"].exists)
-      music.tap()
+      tap(music, app: app)
       XCTAssertTrue(format.waitForExistence(timeout: 10))
       XCTAssertTrue(format.label.contains("CUSTOM"), format.label)
     }
 
     /// 从订阅卡片的长按菜单重新读取单条订阅。
     func openAlbum() {
+      openOverflowItem("native-workspace-subscriptions", app: app)
       let card = app.descendants(matching: .any)["native-subscribe-card-703"].firstMatch
       XCTAssertTrue(card.waitForExistence(timeout: 10))
       card.press(forDuration: 1.0)

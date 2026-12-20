@@ -407,27 +407,6 @@ fun SubscriptionsScreen(
             )
         },
         actions = {
-            if (editor.defaultTypes.isNotEmpty()) {
-                var expanded by remember(editor) { mutableStateOf(false) }
-                Box {
-                    ExpressiveHeaderActionButton(
-                        icon = Icons.Rounded.FilterList,
-                        contentDescription = "默认订阅规则",
-                        onClick = { expanded = true },
-                    )
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        editor.defaultTypes.forEach { type ->
-                            DropdownMenuItem(
-                                text = { Text("${type}默认订阅规则") },
-                                onClick = {
-                                    expanded = false
-                                    openRules(type)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
             ExpressiveHeaderActionButton(
                 icon = Icons.Rounded.History,
                 contentDescription = "订阅历史",
