@@ -704,8 +704,6 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
     val store = LocalAppearanceStore.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val paletteCols = if (LocalConfiguration.current.screenWidthDp >= 680) 3 else 2
-    var previewPlaying by remember { mutableStateOf(true) }
-    var previewProgress by remember { mutableStateOf(0.58f) }
 
     ExpressiveTintedScaffold(
         title = "主题与外观",
@@ -725,130 +723,7 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(start = margin, end = margin, top = 16.dp, bottom = 56.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            // 1. 实时表现力预览舞台（可点击测试形变主钮与流动波浪进度条）
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("实时预览", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(colors.sheetRadiusDp.dp))
-                            .background(colors.headerTint)
-                            .border(0.8.dp, colors.divider, RoundedCornerShape(colors.sheetRadiusDp.dp)),
-                    ) {
-                        Column {
-                            // 模拟染色顶栏 + 表现力胶囊页签
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "MoviePilot",
-                                        color = colors.headerTitle,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                    )
-                                    NativeAdaptiveBadge(
-                                        text = if (store.dynamicColorEnabled) "Material You" else store.currentPreset.titleZh,
-                                        tint = colors.accent,
-                                        filled = true,
-                                    )
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(colors.accent)
-                                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    ) {
-                                        Text("发现", color = colors.primaryButtonFg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (colors.isDark) Color(0xFF0A1220).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.75f))
-                                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    ) {
-                                        Text("订阅", color = colors.headerTitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (colors.isDark) Color(0xFF0A1220).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.75f))
-                                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    ) {
-                                        Text("我的", color = colors.headerTitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (colors.isDark) Color(0xFF0A1220).copy(alpha = 0.72f) else Color.White.copy(alpha = 0.75f))
-                                            .padding(horizontal = 14.dp, vertical = 6.dp),
-                                    ) {
-                                        Text("更多", color = colors.headerTitle, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                            }
-
-                            // 模拟 28dp 圆角正文区 + 丝绒播控条预览
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(topStart = colors.sheetRadiusDp.dp, topEnd = colors.sheetRadiusDp.dp))
-                                    .background(colors.sheetSurface)
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(colors.cardRadiusDp.dp))
-                                        .background(colors.playerTint)
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            text = "正在播放 · 交互预览",
-                                            color = Color.White,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                        ExpressiveWavySlider(
-                                            value = previewProgress,
-                                            onValueChange = { previewProgress = it },
-                                            onValueChangeFinished = {},
-                                            isPlaying = previewPlaying,
-                                            activeColor = colors.playerAccent,
-                                            inactiveColor = Color.White.copy(alpha = 0.28f),
-                                            modifier = Modifier.height(22.dp),
-                                        )
-                                    }
-                                    ExpressiveMorphingPlayButton(
-                                        isPlaying = previewPlaying,
-                                        onClick = { previewPlaying = !previewPlaying },
-                                        containerColor = colors.playerAccent,
-                                        contentColor = colors.playerOnAccent,
-                                        width = 50.dp,
-                                        height = 46.dp,
-                                        iconSize = 24.dp,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. 外观模式 + AMOLED 纯黑开关
+            // 1. 外观模式 + AMOLED 纯黑开关
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("显示模式", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
@@ -1019,36 +894,6 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
                                         checkedTrackColor = colors.accent,
                                         checkedThumbColor = colors.primaryButtonFg,
                                     ),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 5. 界面形状与导航栏样式自定义
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("形状与导航布局", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
-                    CinematicPanel(padding = 16.dp) {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("卡片圆角尺度", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                val cornerOptions = ExpressiveCornerStyle.entries
-                                NativeSegmentedControl(
-                                    options = cornerOptions.map { it.title },
-                                    selectedIndex = cornerOptions.indexOf(store.cornerStyle).coerceAtLeast(0),
-                                    onSelect = { idx -> store.updateCornerStyle(cornerOptions[idx]) },
-                                )
-                            }
-                            HorizontalDivider(color = colors.divider)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("底部导航栏形态", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                val navOptions = ExpressiveNavBarStyle.entries
-                                NativeSegmentedControl(
-                                    options = navOptions.map { it.title },
-                                    selectedIndex = navOptions.indexOf(store.navBarStyle).coerceAtLeast(0),
-                                    onSelect = { idx -> store.updateNavBarStyle(navOptions[idx]) },
                                 )
                             }
                         }
@@ -2406,7 +2251,6 @@ private fun PluginDetailContent(
     var forceVueWebMode by remember(plugin.id) { mutableStateOf(false) }
     var usingLegacyVueFallback by remember(plugin.id) { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
-    var showAdvancedMenu by remember(plugin.id) { mutableStateOf(false) }
     var refreshState by remember(plugin.id) { mutableStateOf(PluginDetailRefreshState()) }
     val hasUnsavedChanges = refreshState.formDirty
     val isSavingConfig = refreshState.formSaving
@@ -2564,23 +2408,6 @@ private fun PluginDetailContent(
                             leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
                             onClick = { showOverflowMenu = false; managementPage = PluginManagementPage.Clone },
                         )
-                        DropdownMenuItem(
-                            text = { Text(if (showAdvancedMenu) "高级操作 · 收起" else "高级操作 · 展开") },
-                            leadingIcon = { Icon(Icons.Rounded.Build, contentDescription = null) },
-                            onClick = { showAdvancedMenu = !showAdvancedMenu },
-                        )
-                        if (showAdvancedMenu) {
-                            listOf(
-                                "运行能力" to PluginManagementPage.Capabilities,
-                                "数据摘要" to PluginManagementPage.DataSummary,
-                                "实例管理" to PluginManagementPage.Instances,
-                            ).forEach { (label, page) ->
-                                DropdownMenuItem(
-                                    text = { Text(label) },
-                                    onClick = { showOverflowMenu = false; managementPage = page },
-                                )
-                            }
-                        }
                         if (!hasUpdate) {
                             DropdownMenuItem(
                                 text = { Text("版本历史") },
@@ -2630,22 +2457,6 @@ private fun PluginDetailContent(
                                 },
                             )
                         }
-                        if (!detectedVuePlugin) {
-                            DropdownMenuItem(
-                                text = { Text(if (forceVueWebMode) "标准视图查看" else "网页视图查看") },
-                                enabled = !hasUnsavedChanges && !isSavingConfig,
-                                leadingIcon = {
-                                    Icon(
-                                        if (forceVueWebMode) Icons.Rounded.Tune else Icons.Rounded.Language,
-                                        contentDescription = null,
-                                    )
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    forceVueWebMode = !forceVueWebMode
-                                },
-                            )
-                        }
                         DropdownMenuItem(
                             text = { Text("查看插件日志") },
                             leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null) },
@@ -2657,7 +2468,7 @@ private fun PluginDetailContent(
                         DropdownMenuItem(
                             text = { Text("重新加载插件") },
                             enabled = !hasUnsavedChanges && !isSavingConfig,
-                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
                             onClick = {
                                 showOverflowMenu = false
                                 scope.launch {
@@ -2667,15 +2478,6 @@ private fun PluginDetailContent(
                                     if (ok) requestPluginRefresh()
                                     snackbar?.showSnackbar(msg)
                                 }
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("刷新插件数据") },
-                            enabled = !hasUnsavedChanges && !isSavingConfig,
-                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                            onClick = {
-                                showOverflowMenu = false
-                                scope.launch { requestPluginRefresh() }
                             },
                         )
                         DropdownMenuItem(

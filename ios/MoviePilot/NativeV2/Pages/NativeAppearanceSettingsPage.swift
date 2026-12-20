@@ -11,7 +11,6 @@ struct NativeAppearanceSettingsPage: View {
       CinematicBackground()
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          livePreviewCard
           themeModeSection
           backgroundGradientSection
           foregroundColorSection
@@ -29,106 +28,6 @@ struct NativeAppearanceSettingsPage: View {
     .navigationTitle("主题与外观")
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
-  }
-
-  /// 顶部实时预览卡片：遵循外圆角 24pt / 内边距 12pt / 内卡 12pt 的同心秩序，即时呈现主题色、背景与播放胶囊层次。
-  private var livePreviewCard: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      sectionHeader("实时预览")
-      ZStack {
-        CinematicAmbientGradient()
-        VStack(alignment: .leading, spacing: 10) {
-          HStack(spacing: 10) {
-            Image("DiscoverCards")
-              .resizable()
-              .scaledToFit()
-              .frame(width: 18, height: 18)
-              .foregroundStyle(.white)
-              .frame(width: 32, height: 32)
-              .background(
-                appearance.accentColor, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-              Text("MoviePilot")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-              Text(appearance.summaryText())
-                .font(.caption2)
-                .foregroundStyle(.primary.opacity(0.68))
-            }
-            Spacer(minLength: 0)
-            Text(appearance.accentPreset.title)
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.white)
-              .padding(.horizontal, 9)
-              .padding(.vertical, 4)
-              .background(appearance.accentColor, in: Capsule())
-          }
-
-          HStack(spacing: 6) {
-            Text("发现")
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.white)
-              .padding(.horizontal, 10)
-              .padding(.vertical, 4)
-              .background(appearance.accentColor, in: Capsule())
-            Text("订阅")
-              .font(.caption2.weight(.medium))
-              .foregroundStyle(.primary.opacity(0.75))
-              .padding(.horizontal, 10)
-              .padding(.vertical, 4)
-              .background(NativeTheme.chipFill, in: Capsule())
-            Text("媒体库")
-              .font(.caption2.weight(.medium))
-              .foregroundStyle(.primary.opacity(0.75))
-              .padding(.horizontal, 10)
-              .padding(.vertical, 4)
-              .background(NativeTheme.chipFill, in: Capsule())
-            Spacer(minLength: 0)
-          }
-
-          GeometryReader { bar in
-            ZStack(alignment: .leading) {
-              Capsule().fill(.primary.opacity(0.16))
-              Capsule()
-                .fill(
-                  LinearGradient(
-                    colors: [appearance.accentColor, appearance.accentColor.opacity(0.72)],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                  )
-                )
-                .frame(width: bar.size.width * 0.68)
-            }
-          }
-          .frame(height: 5)
-        }
-        .padding(14)
-        .background {
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(
-              colorScheme == .light
-                ? Color.white.opacity(0.72)
-                : (appearance.pureBlackDark
-                  ? Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.92)
-                  : Color.white.opacity(0.065))
-            )
-            .overlay {
-              RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(
-                  colorScheme == .light ? Color.black.opacity(0.08) : Color.white.opacity(0.13),
-                  lineWidth: 0.65)
-            }
-        }
-        .padding(12)
-      }
-      .frame(maxWidth: .infinity)
-      .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-      .overlay {
-        RoundedRectangle(cornerRadius: 24, style: .continuous)
-          .strokeBorder(.primary.opacity(0.14), lineWidth: 0.7)
-      }
-      .accessibilityIdentifier("native-appearance-preview")
-    }
   }
 
   /// 外观模式分区：深色、浅色与跟随系统，以及深色下的 OLED 纯黑开关。
@@ -192,7 +91,7 @@ struct NativeAppearanceSettingsPage: View {
         columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3),
         spacing: 10
       ) {
-        ForEach(NativeBackgroundPreset.allCases) { preset in
+        ForEach(NativeBackgroundPreset.allCases.filter { $0 != .custom }) { preset in
           let selected = appearance.backgroundPreset == preset
           Button {
             withAnimation(.easeInOut(duration: 0.22)) {
@@ -231,58 +130,10 @@ struct NativeAppearanceSettingsPage: View {
           .accessibilityIdentifier("native-appearance-bg-\(preset.rawValue)")
         }
       }
-
-      CinematicPanel(padding: 14, cornerRadius: 20, style: .subtle) {
-        VStack(spacing: 12) {
-          if appearance.backgroundPreset == .custom {
-            ColorPicker(
-              "起始过渡色",
-              selection: customBgBinding(
-                get: { appearance.customBackgroundStartColor },
-                setHex: { appearance.customBackgroundStartHex = $0 }
-              ),
-              supportsOpacity: false
-            )
-            .font(.subheadline)
-            Divider().overlay(.primary.opacity(0.10))
-            ColorPicker(
-              "中间过渡色",
-              selection: customBgBinding(
-                get: { appearance.customBackgroundMidColor },
-                setHex: { appearance.customBackgroundMidHex = $0 }
-              ),
-              supportsOpacity: false
-            )
-            .font(.subheadline)
-            Divider().overlay(.primary.opacity(0.10))
-            ColorPicker(
-              "结束过渡色",
-              selection: customBgBinding(
-                get: { appearance.customBackgroundEndColor },
-                setHex: { appearance.customBackgroundEndHex = $0 }
-              ),
-              supportsOpacity: false
-            )
-            .font(.subheadline)
-            Divider().overlay(.primary.opacity(0.10))
-          }
-          Toggle(isOn: $appearance.animateBackground) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text("动态流光背景")
-                .font(.subheadline)
-              Text("在当前配色范围内缓慢流动，纯黑模式、低电量或减弱动态时自动静止")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-          }
-          .tint(appearance.accentColor)
-          .accessibilityIdentifier("native-appearance-animate-bg")
-        }
-      }
     }
   }
 
-  /// 前景色分区：主题强调色（图标、开关、高亮控件）+ 可选自定义全局文字前景色。
+  /// 前景色分区：预设主题强调色（图标、开关、高亮控件）。
   private var foregroundColorSection: some View {
     VStack(alignment: .leading, spacing: 10) {
       sectionHeader("前景色")
@@ -320,46 +171,6 @@ struct NativeAppearanceSettingsPage: View {
             }
             Spacer(minLength: 0)
           }
-
-          Divider().overlay(.primary.opacity(0.10))
-
-          ColorPicker(
-            "自定义强调前景色",
-            selection: Binding(
-              get: { appearance.accentColor },
-              set: { color in
-                appearance.customAccentHex = NativeAppearanceStore.hexString(from: color)
-                appearance.accentPreset = .custom
-              }
-            ),
-            supportsOpacity: false
-          )
-          .font(.subheadline)
-
-          Divider().overlay(.primary.opacity(0.10))
-
-          Toggle("自定义文字前景色", isOn: $appearance.useCustomTextColor)
-            .font(.subheadline)
-            .tint(appearance.accentColor)
-            .accessibilityIdentifier("native-appearance-custom-text-toggle")
-
-          if appearance.useCustomTextColor {
-            ColorPicker(
-              colorScheme == .light ? "浅色主题文字颜色" : "深色主题文字颜色",
-              selection: Binding(
-                get: { appearance.customTextColor(for: colorScheme) },
-                set: { color in
-                  appearance.setCustomTextColor(color, for: colorScheme)
-                }
-              ),
-              supportsOpacity: false
-            )
-            .font(.subheadline)
-          } else {
-            Text("默认随深色/浅色主题自动保持高对比可读文字（浅色深灰 / 深色柔白）。")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
         }
       }
     }
@@ -394,13 +205,6 @@ struct NativeAppearanceSettingsPage: View {
   }
 
   private func previewStops(for preset: NativeBackgroundPreset) -> [Gradient.Stop] {
-    if preset == .custom {
-      return [
-        .init(color: appearance.customBackgroundStartColor, location: 0),
-        .init(color: appearance.customBackgroundMidColor, location: 0.5),
-        .init(color: appearance.customBackgroundEndColor, location: 1),
-      ]
-    }
     let colors = colorScheme == .light ? preset.lightStops : preset.darkStops
     return [
       .init(color: colors[0], location: 0),
@@ -408,17 +212,5 @@ struct NativeAppearanceSettingsPage: View {
       .init(color: colors[2], location: 0.70),
       .init(color: colors[3], location: 1),
     ]
-  }
-
-  private func customBgBinding(
-    get: @escaping () -> Color, setHex: @escaping (String) -> Void
-  ) -> Binding<Color> {
-    Binding(
-      get: get,
-      set: { color in
-        setHex(NativeAppearanceStore.hexString(from: color))
-        appearance.backgroundPreset = .custom
-      }
-    )
   }
 }

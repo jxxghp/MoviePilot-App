@@ -2193,15 +2193,11 @@ export struct HarmonyPluginsPage {
         if (!this.shouldHideAppTopBar()) {
           NativeBackHeader({
             title: this.chromeTitle || this.activePlugin.pluginName,
-            trailingText: this.chromeActions.length > 0
-              ? this.chromeActions[0].title
-              : (this.forceWebView ? '原生视图' : '网页视图'),
+            trailingText: this.chromeActions.length > 0 ? this.chromeActions[0].title : '',
             onBack: () => this.closePluginDetail(),
             onTrailingClick: () => {
               if (this.chromeActions.length > 0) {
                 this.vueChromeController.invokeAction(this.chromeActions[0].id);
-              } else {
-                this.forceWebView = !this.forceWebView;
               }
             }
           })
@@ -4957,23 +4953,6 @@ export struct HarmonySettingsHubPage {
 
       Scroll() {
         Column({ space: 14 }) {
-          Column({ space: 10 }) {
-            Row() {
-              Text('MoviePilot').fontSize(17).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-              NativeAdaptiveBadge({ text: HarmonyAppearanceStore.paletteById(this.paletteId).titleZh, tintHex: this.accentHex, filled: true })
-            }.width('100%')
-            Row({ space: 8 }) {
-              NativeAdaptiveBadge({ text: '发现', tintHex: this.accentHex, filled: true })
-              NativeAdaptiveBadge({ text: '媒体库', tintHex: this.accentHex })
-              NativeAdaptiveBadge({ text: '订阅', tintHex: this.accentHex })
-            }.width('100%')
-          }
-          .width('100%')
-          .padding(16)
-          .borderRadius(20)
-          .backgroundColor(HarmonyThemeColors.headerTint(this.isDark, this.paletteId))
-          .border({ width: 0.8, color: HarmonyAppearanceStore.withAlpha(this.accentHex, '44'), radius: 20 })
-
           Text('显示模式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           HarmonySegmentedSwitch({
             options: ['深色', '浅色', '跟随系统'],
@@ -5042,39 +5021,6 @@ export struct HarmonySettingsHubPage {
           .columnsGap(10)
           .rowsGap(10)
           .width('100%')
-
-          Text('动态光感引擎').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-            Column({ space: 10 }) {
-              Row({ space: 10 }) {
-                Column({ space: 3 }) {
-                  Text('HarmonyOS 7 动态光感材质').fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-                  Text(HarmonyDynamicLight.tierLabel()).fontSize(11.5).fontColor(this.accentHex)
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.dynamicLight })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => {
-                    this.dynamicLight = v;
-                    this.persistAppearanceToDisk();
-                  })
-              }.width('100%')
-
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-              Row({ space: 10 }) {
-                Column({ space: 2 }) {
-                  Text('顶部光感微光').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                  Text('随当前鸿蒙色板柔化顶部光影层次').fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
-                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.animateBg })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => {
-                    this.animateBg = v;
-                    this.persistAppearanceToDisk();
-                  })
-              }.width('100%')
-            }
-          }
         }.width('100%').padding({ bottom: 28 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
     }.padding(20).width('100%').height('100%')

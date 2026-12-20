@@ -1977,11 +1977,19 @@ struct NativeV2MainShell: View {
         return
       }
       guard let domain = Self.systemModuleDomain(for: rawDomain) else { return }
-      if domain == .siteScope, !policyStore.isResourceSearchEnabled {
-        routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
-        return
+      switch domain {
+      case .siteScope, .rules:
+        if domain == .siteScope, !policyStore.isResourceSearchEnabled {
+          routeHub.postBanner(t("当前服务器已关闭 APP 资源搜索功能。"))
+          return
+        }
+        openSettingsDestination(.subscribeSearchSettings)
+      case .nettest:
+        selectedTab = .more
+        morePath = [.diagnostics(.nettest)]
+      default:
+        openSettingsDestination(.systemModule(domain))
       }
-      openSettingsDestination(.systemModule(domain))
 
     case .diagnostics(let rawTool):
       guard snapshot.user.isSuperuser else {

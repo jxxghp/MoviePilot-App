@@ -180,6 +180,7 @@ struct DiscoverMediaShelf {
   @Prop showWatchState: boolean = false;
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onOpenExplore: (src: string) => void = () => {};
+  onQuickEditSub: (sub: MpSubscribeItem) => void = () => {};
 
   /** 海报架按模块传递角标语义，最新入库不复用已入库勾选。 */
   build() {
@@ -209,7 +210,8 @@ struct DiscoverMediaShelf {
                 item: it,
                 cardWidth: 116,
                 showWatchState: this.showWatchState,
-                onTap: () => this.onOpenMedia(it)
+                onTap: () => this.onOpenMedia(it),
+                onQuickEditSub: (sub: MpSubscribeItem) => this.onQuickEditSub(sub)
               })
             }, (it: MpMediaItem) => it.id)
           }
@@ -269,9 +271,8 @@ struct PosterCard {
   @Prop showPlayBadge: boolean = false;
   @Prop showWatchState: boolean = false;
   onTap: () => void = () => {};
+  onQuickEditSub: (sub: MpSubscribeItem) => void = () => {};
   private readonly zoomAnchorId: string = HarmonyMediaZoomStore.nextAnchorId('poster');
-  @State private activeQuickEditor: MpSubscribeItem | null = null;
-  @State private showQuickEditorSheet: boolean = false;
 
   /** 只在整部剧或季上显示已有未看集数；未支持的数据保持未知。 */
   private unplayedEpisodeCount(): number | undefined {
@@ -301,8 +302,7 @@ struct PosterCard {
             if (res.ok && res.id > 0 && await repo.shouldShowEditDialogOnSubscribe(this.item.type)) {
               const loadedSub = await repo.fetchSubscriptionDetail(res.id);
               if (loadedSub !== null) {
-                this.activeQuickEditor = loadedSub;
-                this.showQuickEditorSheet = true;
+                this.onQuickEditSub(loadedSub);
               } else {
                 try { promptAction.showToast({ message: this.label('已订阅，规则读取失败，请到我的订阅中编辑'), duration: 2500 }); } catch { /* 页面已离开 */ }
               }
@@ -424,7 +424,18 @@ struct PosterCard {
       this.onTap();
     })
     .bindContextMenu(this.posterContextMenuBuilder(), ResponseType.LongPress)
-    .bindSheet($$this.showQuickEditorSheet, this.quickEditorSheetBuilder(), {
+  }
+}
+
+/** 单实例托管海报快捷订阅规则编辑半屏弹窗，避免每张海报各自挂载隐藏 bindSheet。 */
+@Component
+struct QuickSubscribeEditorSheetHost {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @Link visible: boolean;
+  @Prop item: MpSubscribeItem | null = null;
+
+  build() {
+    Blank().width(0).height(0).bindSheet($$this.visible, this.sheetBuilder(), {
       detents: [SheetSize.LARGE],
       preferType: SheetType.BOTTOM,
       showClose: false,
@@ -433,14 +444,13 @@ struct PosterCard {
   }
 
   @Builder
-  private quickEditorSheetBuilder() {
-    if (this.activeQuickEditor !== null) {
+  private sheetBuilder() {
+    if (this.item !== null) {
       HarmonySubscribeEditorSheet({
-        item: this.activeQuickEditor,
+        item: this.item,
         isDefaultRule: false,
         onDismiss: () => {
-          this.showQuickEditorSheet = false;
-          this.activeQuickEditor = null;
+          this.visible = false;
         },
         onSaved: (_updated: MpSubscribeItem, msg: string) => {
           try { promptAction.showToast({ message: msg, duration: 2000 }); } catch { /* ignore */ }
@@ -490,10 +500,13 @@ export struct HarmonyDiscoverPage {
   @State private showMusicAlbumSheet: boolean = false;
   @State private selectedMusicAlbum: MpMusicAlbum | null = null;
   @State private musicSheetTrigger: number = 0;
+  @State private showQuickEditorSheet: boolean = false;
+  @State private activeQuickEditor: MpSubscribeItem | null = null;
   private hasLoadedRecommendSources: boolean = false;
   private scroller: Scroller = new Scroller();
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onOpenExplore: (src: string) => void = () => {};
+  onQuickEditSub: (sub: MpSubscribeItem) => void = () => {};
   onOpenLibrary: (libraryId: string, serverName: string) => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
 
@@ -934,7 +947,11 @@ export struct HarmonyDiscoverPage {
               PosterCard({
                 item: it,
                 cardWidth: 116,
-                onTap: () => this.onOpenMedia(it)
+                onTap: () => this.onOpenMedia(it),
+                onQuickEditSub: (sub: MpSubscribeItem) => {
+                  this.activeQuickEditor = sub;
+                  this.showQuickEditorSheet = true;
+                }
               })
             }, (it: MpMediaItem) => it.id)
           }
@@ -1373,7 +1390,8 @@ export struct HarmonyDiscoverPage {
         items: this.popularMovies,
         exploreKey: 'tmdb_movies',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
-        onOpenExplore: (src: string) => this.onOpenExplore(src)
+        onOpenExplore: (src: string) => this.onOpenExplore(src),
+        onQuickEditSub: (sub: MpSubscribeItem) => { this.activeQuickEditor = sub; this.showQuickEditorSheet = true; }
       })
     } else if (modId === 'tvs') {
       DiscoverMediaShelf({
@@ -1382,7 +1400,8 @@ export struct HarmonyDiscoverPage {
         items: this.popularTvs,
         exploreKey: 'tmdb_tvs',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
-        onOpenExplore: (src: string) => this.onOpenExplore(src)
+        onOpenExplore: (src: string) => this.onOpenExplore(src),
+        onQuickEditSub: (sub: MpSubscribeItem) => { this.activeQuickEditor = sub; this.showQuickEditorSheet = true; }
       })
     } else if (modId === 'trending') {
       this.trendingBackdropShelf()
@@ -1395,7 +1414,8 @@ export struct HarmonyDiscoverPage {
         items: this.doubanShowing,
         exploreKey: 'douban_movies',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
-        onOpenExplore: (src: string) => this.onOpenExplore(src)
+        onOpenExplore: (src: string) => this.onOpenExplore(src),
+        onQuickEditSub: (sub: MpSubscribeItem) => { this.activeQuickEditor = sub; this.showQuickEditorSheet = true; }
       })
     } else if (modId === 'douban_top250') {
       DiscoverMediaShelf({
@@ -1404,7 +1424,8 @@ export struct HarmonyDiscoverPage {
         items: this.doubanTop250,
         exploreKey: 'douban_movies',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
-        onOpenExplore: (src: string) => this.onOpenExplore(src)
+        onOpenExplore: (src: string) => this.onOpenExplore(src),
+        onQuickEditSub: (sub: MpSubscribeItem) => { this.activeQuickEditor = sub; this.showQuickEditorSheet = true; }
       })
     } else if (modId === 'latest') {
       DiscoverMediaShelf({
@@ -1427,7 +1448,8 @@ export struct HarmonyDiscoverPage {
         items: this.pluginRails[modId] ?? [],
         exploreKey: `${modId}|${this.modules.find((m: CustomModulePref) => m.id === modId)?.title ?? '推荐榜单'}`,
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
-        onOpenExplore: (src: string) => this.onOpenExplore(src)
+        onOpenExplore: (src: string) => this.onOpenExplore(src),
+        onQuickEditSub: (sub: MpSubscribeItem) => { this.activeQuickEditor = sub; this.showQuickEditorSheet = true; }
       })
     }
   }
@@ -1611,6 +1633,11 @@ export struct HarmonyDiscoverPage {
             seedAlbum: this.selectedMusicAlbum,
             openTrigger: this.musicSheetTrigger,
             onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req)
+          })
+
+          QuickSubscribeEditorSheetHost({
+            visible: $showQuickEditorSheet,
+            item: this.activeQuickEditor
           })
         }
         .padding({ bottom: this.isShortLandscape() ? 84 : 128 })
@@ -2253,6 +2280,8 @@ export struct HarmonyExplorePage {
   @State private showMusicAlbumSheet: boolean = false;
   @State private selectedMusicAlbum: MpMusicAlbum | null = null;
   @State private musicSheetTrigger: number = 0;
+  @State private showQuickEditorSheet: boolean = false;
+  @State private activeQuickEditor: MpSubscribeItem | null = null;
   private readonly bangumiYears: ExploreFilterOption[] = buildBangumiYears();
   onBack: () => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
@@ -2644,7 +2673,11 @@ export struct HarmonyExplorePage {
               PosterCard({
                 item: it,
                 fillWidth: true,
-                onTap: () => this.onOpenMedia(it)
+                onTap: () => this.onOpenMedia(it),
+                onQuickEditSub: (sub: MpSubscribeItem) => {
+                  this.activeQuickEditor = sub;
+                  this.showQuickEditorSheet = true;
+                }
               })
             }
           }, (it: MpMediaItem) => it.id)
@@ -2672,6 +2705,11 @@ export struct HarmonyExplorePage {
         openTrigger: this.musicSheetTrigger,
         onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req)
       })
+
+      QuickSubscribeEditorSheetHost({
+        visible: $showQuickEditorSheet,
+        item: this.activeQuickEditor
+      })
     }
     .width('100%')
     .height('100%')
@@ -2698,6 +2736,8 @@ export struct HarmonyGlobalSearchPage {
   @State private selectedMusicAlbum: MpMusicAlbum | null = null;
   @State private musicSheetTrigger: number = 0;
   @State private showEpisodePickerSheet: boolean = false;
+  @State private showQuickEditorSheet: boolean = false;
+  @State private activeQuickEditor: MpSubscribeItem | null = null;
   @State private selectedSeriesItem: MpMediaItem | null = null;
   @State private episodeSheetTrigger: number = 0;
   @State private mediaSources: MpMediaSearchSource[] = [];
@@ -3173,6 +3213,10 @@ export struct HarmonyGlobalSearchPage {
                     } else {
                       this.onOpenMedia(it);
                     }
+                  },
+                  onQuickEditSub: (sub: MpSubscribeItem) => {
+                    this.activeQuickEditor = sub;
+                    this.showQuickEditorSheet = true;
                   }
                 })
 
@@ -3262,6 +3306,11 @@ export struct HarmonyGlobalSearchPage {
         openTrigger: this.episodeSheetTrigger,
         onPlayMedia: (req: HarmonyPlaybackRequest) => this.onPlayMedia(req),
         onOpenDetail: (item: MpMediaItem) => this.onOpenMedia(item)
+      })
+
+      QuickSubscribeEditorSheetHost({
+        visible: $showQuickEditorSheet,
+        item: this.activeQuickEditor
       })
     }
     .width('100%')
