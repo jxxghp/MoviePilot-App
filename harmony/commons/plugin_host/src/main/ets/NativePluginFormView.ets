@@ -7,6 +7,12 @@ import { RustCoreBridge, MpRemoteImage } from '@moviepilot/core_rust_bridge';
 import { PluginDataImage, collectPluginDataImages, hasPluginDataImages, pluginDataChildren, pluginDataComponent, pluginDataCentersContent,
   resolvePluginDataImageSource } from './PluginDataImages';
 import {
+  NativePluginStyledPageView,
+  StyledPluginNode,
+  compileStyledPluginTree,
+  hasEmbeddedPluginStyles
+} from './PluginStyledPageView';
+import {
   CinematicPanel,
   NativeAdaptiveBadge,
   NativeAdaptivePill,
@@ -878,23 +884,30 @@ export struct NativePluginDataPageView {
   onLegacyFallbackChange: (legacy: boolean) => void = () => {};
   @State private renderMode: string = 'vuetify';
   @State private blocks: PluginDataBlock[] = [];
+  @State private styledNodes: StyledPluginNode[] = [];
 
-  /** 解析插件展示文档，原生模式保留图片和结构化数据块。 */
+  /** 解析插件展示文档，内嵌 `<style>` 页面走原生样式树渲染，其余保留结构化数据块。 */
   aboutToAppear(): void {
     const unwrapped = unwrapV3Envelope(this.documentJson);
     const mode = readStr(unwrapped, 'render_mode', 'vuetify').toLowerCase();
     this.renderMode = mode;
     if (mode !== 'vue' && unwrapped) {
       const pageNodes = asList(unwrapped['page']);
-      const parsed: PluginDataBlock[] = [];
-      extractDataBlocks(pageNodes, parsed, this.serverUrl);
-      this.blocks = parsed;
+      if (hasEmbeddedPluginStyles(pageNodes)) {
+        const contentWidth = Math.max(200, Math.min(828, this.windowWidthVp - 32));
+        this.styledNodes = compileStyledPluginTree(pageNodes, this.serverUrl, contentWidth, this.accentHex, this.isDark);
+      }
+      if (this.styledNodes.length === 0) {
+        const parsed: PluginDataBlock[] = [];
+        extractDataBlocks(pageNodes, parsed, this.serverUrl);
+        this.blocks = parsed;
+      }
     }
   }
 
   /** 构建原生插件数据页，或在页面使用 Vue 联邦模式时显示隔离容器。 */
   build() {
-    if (this.renderMode === 'vue' || this.blocks.length === 0) {
+    if (this.renderMode === 'vue' || (this.styledNodes.length === 0 && this.blocks.length === 0)) {
       IsolatedVuePluginWebView({
         pluginId: this.pluginId,
         serverUrl: this.serverUrl,
@@ -909,6 +922,20 @@ export struct NativePluginDataPageView {
         onRequestDismiss: this.onRequestDismiss,
         onLegacyFallbackChange: this.onLegacyFallbackChange
       })
+    } else if (this.styledNodes.length > 0) {
+      Scroll() {
+        Column() {
+          NativePluginStyledPageView({ nodes: this.styledNodes })
+            .constraintSize({ maxWidth: 860 })
+            .padding({ left: 16, right: 16, top: 8, bottom: 28 })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+      }
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
     } else {
       Scroll() {
         Column() {

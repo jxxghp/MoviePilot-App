@@ -542,7 +542,8 @@ struct NativePluginIconView: View {
   }
 }
 
-/// 插件卡片顶部染色背景层：深色采用克制平面主色渐染（零镜面高光与零立体压暗），浅色走轻柔渐变 + 右侧图标局部径向氛围光晕。
+/// 插件卡片顶部染色背景层：深色采用透光染色玻璃（轻量对角主色 + 图标局部径向光晕 + 细微顶部玻璃高光），
+/// 浅色保持纯净卡面，叠加极轻品牌过渡与右侧图标径向氛围光晕。
 @MainActor
 struct NativePluginBannerBackground: View {
   let accent: Color
@@ -551,37 +552,89 @@ struct NativePluginBannerBackground: View {
 
   var body: some View {
     if colorScheme == .dark {
-      // 纯平面主色渐染：零顶部白色镜面高光与零纵向压暗立体阴影，保持明亮通透的扁平层次
-      LinearGradient(
-        stops: [
-          .init(color: accent.opacity(isInactive ? 0.16 : 0.36), location: 0.0),
-          .init(color: accent.opacity(isInactive ? 0.08 : 0.18), location: 0.58),
-          .init(color: accent.opacity(isInactive ? 0.03 : 0.07), location: 1.0),
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
+      ZStack {
+        // 轻度深色玻璃吸收层（对标 Web rgba(23,24,28) 压暗衬底），防止背景高光透出导致发灰发白
+        LinearGradient(
+          colors: [
+            Color(red: 14.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0).opacity(0.28),
+            Color(red: 14.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0).opacity(0.52),
+          ],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+        // 轻量 135° 主色透光渐染，保持色相通透饱满且层次细腻
+        LinearGradient(
+          stops: [
+            .init(color: accent.opacity(isInactive ? 0.11 : 0.28), location: 0.0),
+            .init(color: accent.opacity(isInactive ? 0.05 : 0.12), location: 0.52),
+            .init(color: accent.opacity(isInactive ? 0.01 : 0.03), location: 1.0),
+          ],
+          startPoint: .topLeading,
+          endPoint: .bottomTrailing
+        )
+        // 右侧图标锚定柔光光晕，营造呼吸感与光学景深
+        RadialGradient(
+          stops: [
+            .init(color: accent.opacity(isInactive ? 0.12 : 0.30), location: 0.0),
+            .init(color: accent.opacity(isInactive ? 0.04 : 0.10), location: 0.50),
+            .init(color: .clear, location: 1.0),
+          ],
+          center: UnitPoint(x: 0.86, y: 0.50),
+          startRadius: 2,
+          endRadius: 140
+        )
+        // 顶部极轻镜面折光，勾勒玻璃通透感而不形成厚重白带
+        LinearGradient(
+          stops: [
+            .init(color: Color.white.opacity(isInactive ? 0.02 : 0.055), location: 0.0),
+            .init(color: Color.white.opacity(isInactive ? 0.004 : 0.012), location: 0.26),
+            .init(color: .clear, location: 0.52),
+          ],
+          startPoint: .top,
+          endPoint: .bottom
+        )
+        // 顶边 0.5pt 内高光细线，呼应 Web glass banner ::before inset highlight
+        VStack(spacing: 0) {
+          LinearGradient(
+            colors: [
+              Color.white.opacity(isInactive ? 0.06 : 0.14),
+              accent.opacity(isInactive ? 0.05 : 0.16),
+              Color.white.opacity(isInactive ? 0.02 : 0.05),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+          )
+          .frame(height: 0.5)
+          Spacer(minLength: 0)
+        }
+      }
     } else {
       ZStack {
         // 浅色下保持纯净卡面，仅铺极轻对角品牌过渡与右侧图标局部径向光晕
         LinearGradient(
-          colors: [
-            accent.opacity(isInactive ? 0.045 : 0.11),
-            accent.opacity(isInactive ? 0.015 : 0.03),
+          stops: [
+            .init(color: accent.opacity(isInactive ? 0.03 : 0.075), location: 0.0),
+            .init(color: accent.opacity(isInactive ? 0.008 : 0.018), location: 0.70),
+            .init(color: .clear, location: 1.0),
           ],
           startPoint: .topLeading,
           endPoint: .bottomTrailing
         )
         RadialGradient(
           stops: [
-            .init(color: accent.opacity(isInactive ? 0.09 : 0.22), location: 0.0),
-            .init(color: accent.opacity(isInactive ? 0.03 : 0.06), location: 0.58),
+            .init(color: accent.opacity(isInactive ? 0.07 : 0.18), location: 0.0),
+            .init(color: accent.opacity(isInactive ? 0.02 : 0.055), location: 0.56),
             .init(color: .clear, location: 1.0),
           ],
-          center: UnitPoint(x: 0.88, y: 0.56),
+          center: UnitPoint(x: 0.86, y: 0.52),
           startRadius: 4,
-          endRadius: 132
+          endRadius: 136
         )
+        VStack(spacing: 0) {
+          Color.white.opacity(isInactive ? 0.35 : 0.58)
+            .frame(height: 0.5)
+          Spacer(minLength: 0)
+        }
       }
     }
   }

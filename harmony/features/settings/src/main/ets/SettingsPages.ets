@@ -635,18 +635,53 @@ struct HarmonyPluginCard {
   @Builder
   private cardInnerBody() {
     Column() {
-      // 上半区：图标主色渐变 Banner（深色采用纯平面渐变染色，零顶部高光与立体阴影；浅色轻柔过渡 + 右侧图标径向光晕）
+      // 上半区：透光染色玻璃 Banner（深色轻量对角渐变 + 图标锚定径向柔光 + 细微顶部折光；浅色纯净底面 + 图标径向光晕）
       if (this.isDark) {
-        Column() {
-          this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
+        Stack({ alignContent: Alignment.Top }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: [
+                ['#470E0F14', 0.0],
+                ['#850E0F14', 1.0]
+              ]
+            })
+            .hitTestBehavior(HitTestMode.None)
+          Column() {
+            this.bannerContent(this.resolvedAccentHex(), this.isCardInactive())
+          }
+          .width('100%')
+          .radialGradient({
+            center: ['86%', '50%'],
+            radius: 140,
+            colors: [
+              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.12 : 0.30), 0.0],
+              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.04 : 0.10), 0.50],
+              ['#00000000', 1.0]
+            ]
+          })
+          Row()
+            .width('100%')
+            .height(0.5)
+            .linearGradient({
+              angle: 90,
+              colors: [
+                [this.isCardInactive() ? '#0FFFFFFF' : '#24FFFFFF', 0.0],
+                [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.05 : 0.16), 0.5],
+                [this.isCardInactive() ? '#05FFFFFF' : '#0DFFFFFF', 1.0]
+              ]
+            })
+            .hitTestBehavior(HitTestMode.None)
         }
         .width('100%')
         .linearGradient({
           angle: 135,
           colors: [
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.16 : 0.36), 0.0],
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.08 : 0.18), 0.58],
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.03 : 0.07), 1.0]
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.11 : 0.28), 0.0],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.05 : 0.12), 0.52],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.01 : 0.03), 1.0]
           ]
         })
         .animation({ duration: 220, curve: Curve.EaseInOut })
@@ -657,11 +692,11 @@ struct HarmonyPluginCard {
           }
           .width('100%')
           .radialGradient({
-            center: ['88%', '56%'],
-            radius: 132,
+            center: ['86%', '52%'],
+            radius: 136,
             colors: [
-              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.09 : 0.22), 0.0],
-              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.03 : 0.06), 0.58],
+              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.07 : 0.18), 0.0],
+              [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.02 : 0.055), 0.56],
               ['#00000000', 1.0]
             ]
           })
@@ -670,8 +705,9 @@ struct HarmonyPluginCard {
         .linearGradient({
           angle: 135,
           colors: [
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.045 : 0.11), 0.0],
-            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.015 : 0.03), 1.0]
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.03 : 0.075), 0.0],
+            [PluginCardAccentColor.hexWithAlpha(this.resolvedAccentHex(), this.isCardInactive() ? 0.008 : 0.018), 0.70],
+            ['#00000000', 1.0]
           ]
         })
         .animation({ duration: 220, curve: Curve.EaseInOut })

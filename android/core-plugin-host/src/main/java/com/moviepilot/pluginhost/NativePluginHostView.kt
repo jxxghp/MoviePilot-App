@@ -1255,16 +1255,36 @@ fun NativePluginDataPageView(
             nodes.isEmpty() -> CinematicPanel(padding = 16.dp, showsShadow = false) {
                 Text("暂无插件数据内容", color = colors.textSecondary, fontSize = 14.sp)
             }
-            else -> nodes.forEach { el ->
-                RenderVuetifyNode(
-                    element = el,
-                    resolveImageUrl = resolveImageUrl,
-                    onInvokeApi = { api, method, params ->
-                        if (onTriggerAction != null) {
-                            scope.launch { actionFeedback = onTriggerAction(api, method, params) }
-                        }
-                    },
-                )
+            else -> {
+                val styleSheet = remember(nodes) { NativePluginCssStyleSheet.fromNodes(nodes) }
+                val invokeAction: (String, String, String?) -> Unit = { api, method, params ->
+                    if (onTriggerAction != null) {
+                        scope.launch { actionFeedback = onTriggerAction(api, method, params) }
+                    }
+                }
+                if (!styleSheet.isEmpty) {
+                    RenderStyledVuetifyTree(
+                        nodes = nodes.mapNotNull { it.safeObj() },
+                        styleSheet = styleSheet,
+                        resolveImageUrl = resolveImageUrl,
+                        onInvokeApi = invokeAction,
+                        fallbackNode = { childObj ->
+                            RenderVuetifyNode(
+                                element = childObj,
+                                resolveImageUrl = resolveImageUrl,
+                                onInvokeApi = invokeAction,
+                            )
+                        },
+                    )
+                } else {
+                    nodes.forEach { el ->
+                        RenderVuetifyNode(
+                            element = el,
+                            resolveImageUrl = resolveImageUrl,
+                            onInvokeApi = invokeAction,
+                        )
+                    }
+                }
             }
         }
     }

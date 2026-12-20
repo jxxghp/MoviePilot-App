@@ -290,8 +290,8 @@ object PluginIconAccentCache {
 }
 
 /**
- * 插件卡片顶部染色背景修饰器（对标 Web `.plugin-card__banner`）：
- * - 深色模式：135° 品牌主色柔光渐变 + 纵向读字压暗遮罩 + 顶部柔和镜面高光；
+ * 插件卡片顶部染色背景修饰器（对标 Web `.plugin-card__banner` 透光染色玻璃）：
+ * - 深色模式：轻量 135° 主色透光渐染 + 右侧图标锚定径向光晕 + 细微顶部玻璃折光与 0.5dp 内高光；
  * - 浅色模式：保持纯净卡面，叠加极轻对角品牌过渡与右侧图标局部径向光晕。
  */
 fun Modifier.pluginCardBannerBackground(
@@ -301,24 +301,20 @@ fun Modifier.pluginCardBannerBackground(
 ): Modifier = drawBehind {
     if (size.width <= 0f || size.height <= 0f) return@drawBehind
     if (isDark) {
-        // 深色采用通透明亮的纯平面渐变染色，去除顶部白色高光与纵向压暗立体阴影
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0xFF0E0F14).copy(alpha = 0.28f),
+                    Color(0xFF0E0F14).copy(alpha = 0.52f),
+                ),
+            ),
+        )
         drawRect(
             brush = Brush.linearGradient(
                 colorStops = arrayOf(
-                    0.0f to accent.copy(alpha = if (isInactive) 0.16f else 0.36f),
-                    0.58f to accent.copy(alpha = if (isInactive) 0.08f else 0.18f),
-                    1.0f to accent.copy(alpha = if (isInactive) 0.03f else 0.07f),
-                ),
-                start = Offset.Zero,
-                end = Offset(size.width, size.height),
-            ),
-        )
-    } else {
-        drawRect(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    accent.copy(alpha = if (isInactive) 0.045f else 0.11f),
-                    accent.copy(alpha = if (isInactive) 0.015f else 0.03f),
+                    0.0f to accent.copy(alpha = if (isInactive) 0.11f else 0.28f),
+                    0.52f to accent.copy(alpha = if (isInactive) 0.05f else 0.12f),
+                    1.0f to accent.copy(alpha = if (isInactive) 0.01f else 0.03f),
                 ),
                 start = Offset.Zero,
                 end = Offset(size.width, size.height),
@@ -327,12 +323,56 @@ fun Modifier.pluginCardBannerBackground(
         drawRect(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
-                    0.0f to accent.copy(alpha = if (isInactive) 0.09f else 0.22f),
-                    0.58f to accent.copy(alpha = if (isInactive) 0.03f else 0.06f),
+                    0.0f to accent.copy(alpha = if (isInactive) 0.12f else 0.30f),
+                    0.50f to accent.copy(alpha = if (isInactive) 0.04f else 0.10f),
                     1.0f to Color.Transparent,
                 ),
-                center = Offset(size.width * 0.88f, size.height * 0.56f),
-                radius = maxOf(size.height * 1.15f, 132.dp.toPx()),
+                center = Offset(size.width * 0.86f, size.height * 0.50f),
+                radius = maxOf(size.height * 1.25f, 140.dp.toPx()),
+            ),
+        )
+        drawRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0.0f to Color.White.copy(alpha = if (isInactive) 0.02f else 0.055f),
+                    0.26f to Color.White.copy(alpha = if (isInactive) 0.004f else 0.012f),
+                    0.52f to Color.Transparent,
+                ),
+            ),
+        )
+        drawLine(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isInactive) 0.06f else 0.14f),
+                    accent.copy(alpha = if (isInactive) 0.05f else 0.16f),
+                    Color.White.copy(alpha = if (isInactive) 0.02f else 0.05f),
+                ),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, 0f),
+            strokeWidth = 0.5.dp.toPx(),
+        )
+    } else {
+        drawRect(
+            brush = Brush.linearGradient(
+                colorStops = arrayOf(
+                    0.0f to accent.copy(alpha = if (isInactive) 0.03f else 0.075f),
+                    0.70f to accent.copy(alpha = if (isInactive) 0.008f else 0.018f),
+                    1.0f to Color.Transparent,
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to accent.copy(alpha = if (isInactive) 0.07f else 0.18f),
+                    0.56f to accent.copy(alpha = if (isInactive) 0.02f else 0.055f),
+                    1.0f to Color.Transparent,
+                ),
+                center = Offset(size.width * 0.86f, size.height * 0.52f),
+                radius = maxOf(size.height * 1.2f, 136.dp.toPx()),
             ),
         )
     }

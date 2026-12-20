@@ -1870,26 +1870,29 @@ private struct NativePluginCardSurface: View {
 
     return Group {
       if isDark {
-        // 深色采用原生磨砂玻璃平面卡面（.ultraThinMaterial + 极细平边，零斜向高光、零投影立体感）
+        // 深色采用通透染色玻璃卡面（.ultraThinMaterial + 极轻底色 + 单层渐变细边，避免双层描边发闷）
         cardInner
           .background {
             ZStack {
               cardShape.fill(.ultraThinMaterial)
-              cardShape.fill(Color.white.opacity(appearance.pureBlackDark ? 0.03 : 0.055))
+              cardShape.fill(
+                Color(red: 14.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0)
+                  .opacity(appearance.pureBlackDark ? 0.72 : 0.46))
             }
           }
           .clipShape(cardShape)
           .overlay {
             cardShape.strokeBorder(
-              Color.white.opacity(0.14),
-              lineWidth: 0.75
-            )
-            .allowsHitTesting(false)
-          }
-          .overlay {
-            cardShape.strokeBorder(
-              accent.opacity(isInactive ? 0.12 : 0.22),
-              lineWidth: 0.75
+              LinearGradient(
+                stops: [
+                  .init(color: Color.white.opacity(0.16), location: 0.0),
+                  .init(color: Color.white.opacity(0.065), location: 0.5),
+                  .init(color: accent.opacity(isInactive ? 0.08 : 0.18), location: 1.0),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+              ),
+              lineWidth: 0.65
             )
             .allowsHitTesting(false)
           }

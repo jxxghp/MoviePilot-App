@@ -775,8 +775,24 @@ public final class APIClient: Sendable {
     if APIImageSettings.shouldLoadViaBackendFirst(
       sourceURL, settings: settings, useCookies: useCookies, serverHost: address.url.host)
     {
-      return try await requestImage(
-        sourceURL, maximumWidth: maximumWidth, useCookies: useCookies)
+      do {
+        return try await requestImage(
+          sourceURL, maximumWidth: maximumWidth, useCookies: useCookies)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        // 插件页面等公开 HTTPS 外链图源在后端开启 GLOBAL_IMAGE_CACHE 但未加入 SECURITY_IMAGE_DOMAINS 时，
+        // 后端代理会拒绝该域名；此处仅对无凭据公开 HTTPS 源回退至隔离直连会话加载。
+        guard !useCookies,
+          !APIImageSettings.isDoubanImageURL(sourceURL),
+          !APIImageSettings.isInternalOrSameHost(sourceURL, serverHost: address.url.host),
+          sourceURL.scheme?.lowercased() == "https"
+        else { throw error }
+        let fallbackURL = APIImageSettings.rewriteImageSourceURL(
+          sourceURL, settings: settings, maximumWidth: maximumWidth)
+        guard Self.isValidImageSource(fallbackURL) else { throw error }
+        return try await receiveDirectExternalImage(fallbackURL)
+      }
     }
     let rewrittenURL = APIImageSettings.rewriteImageSourceURL(
       sourceURL, settings: settings, maximumWidth: maximumWidth)
@@ -1076,8 +1092,7 @@ public final class APIClient: Sendable {
       "image/avif, image/webp, image/apng, image/jpeg, image/png, image/*;q=0.8",
       forHTTPHeaderField: "Accept")
     do {
-      let (bytes, raw) = try await directExternalImageSession.bytes(for: request)
-      defer { bytes.task.cancel() }
+      let (data, raw) = try await directExternalImageSession.data(for: request)
       guard let http = raw as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
         throw APIError.invalidResponse
       }
@@ -1086,14 +1101,8 @@ public final class APIClient: Sendable {
         throw APIError.invalidResponse
       }
       let mimeType = APIImage.normalizedMIMEType(rawContentType)
-      guard http.expectedContentLength <= APIImage.maximumBytes else {
+      guard data.count <= APIImage.maximumBytes else {
         throw APIError.responseTooLarge
-      }
-      var data = Data()
-      for try await byte in bytes {
-        try Task.checkCancellation()
-        guard data.count < APIImage.maximumBytes else { throw APIError.responseTooLarge }
-        data.append(byte)
       }
       try Task.checkCancellation()
       return try APIImage(data: data, mimeType: mimeType)

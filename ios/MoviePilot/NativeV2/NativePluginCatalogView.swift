@@ -345,21 +345,23 @@ private struct NativePluginCatalogCardRow: View {
           .background {
             ZStack {
               cardShape.fill(.ultraThinMaterial)
-              cardShape.fill(Color.white.opacity(0.055))
+              cardShape.fill(
+                Color(red: 14.0 / 255.0, green: 15.0 / 255.0, blue: 20.0 / 255.0).opacity(0.46))
             }
           }
           .clipShape(cardShape)
           .overlay {
             cardShape.strokeBorder(
-              Color.white.opacity(0.14),
-              lineWidth: 0.75
-            )
-            .allowsHitTesting(false)
-          }
-          .overlay {
-            cardShape.strokeBorder(
-              accent.opacity(isInactive ? 0.12 : 0.22),
-              lineWidth: 0.75
+              LinearGradient(
+                stops: [
+                  .init(color: Color.white.opacity(0.16), location: 0.0),
+                  .init(color: Color.white.opacity(0.065), location: 0.5),
+                  .init(color: accent.opacity(isInactive ? 0.08 : 0.18), location: 1.0),
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+              ),
+              lineWidth: 0.65
             )
             .allowsHitTesting(false)
           }
@@ -369,8 +371,16 @@ private struct NativePluginCatalogCardRow: View {
         }
         .overlay {
           cardShape.strokeBorder(
-            accent.opacity(isInactive ? 0.08 : 0.18),
-            lineWidth: 0.75
+            LinearGradient(
+              colors: [
+                Color.white.opacity(0.75),
+                accent.opacity(isInactive ? 0.06 : 0.14),
+                Color.black.opacity(0.05),
+              ],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            ),
+            lineWidth: 0.65
           )
           .allowsHitTesting(false)
         }
