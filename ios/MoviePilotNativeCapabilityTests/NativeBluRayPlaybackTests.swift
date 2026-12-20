@@ -1,3 +1,4 @@
+import AetherEngine
 import Foundation
 import UIKit
 import XCTest
@@ -108,6 +109,121 @@ final class NativeBluRayPlaybackTests: XCTestCase {
     let information = engine.samplePlaybackInfo()
     XCTAssertNotNil(information[.videoCodec])
     XCTAssertNotNil(information[.audioCodec])
+  }
+
+  /// 验证中文字幕采用先描边后填充的双通道绘制，字形内部保持纯白且不被黑边污染。
+  func testSubtitleOverlayRendersPureWhiteFillWithOuterOutline() throws {
+    let overlay = AetherSubtitleOverlayView(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+    let sample = "你有了目标\n你把它放在你的愿景板上"
+    overlay.render([SubtitleCue(id: 1, startTime: 0, endTime: 5, body: .text(sample))])
+    overlay.layoutIfNeeded()
+
+    let label = try XCTUnwrap(overlay.subviews.compactMap { $0 as? UILabel }.first)
+    XCTAssertEqual(label.text, sample)
+
+    let attributed = try XCTUnwrap(label.attributedText)
+    var hasStrokeAttribute = false
+    attributed.enumerateAttribute(
+      .strokeWidth, in: NSRange(location: 0, length: attributed.length)
+    ) { value, _, _ in
+      if value != nil { hasStrokeAttribute = true }
+    }
+    XCTAssertFalse(hasStrokeAttribute, "填充层文本不应携带 strokeWidth，避免重叠字形内部被黑边污染")
+
+    // 与纯填充基准对比：在相同画布内将描边层与纯白基准对齐采样，内部纯白像素不得变暗。
+    let scale: CGFloat = 3
+    let renderSize = label.bounds.size
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = false
+
+    let actualImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { ctx in
+      label.layer.render(in: ctx.cgContext)
+    }
+
+    let plainLabel = UILabel(frame: label.bounds)
+    plainLabel.numberOfLines = label.numberOfLines
+    plainLabel.textAlignment = label.textAlignment
+    plainLabel.lineBreakMode = label.lineBreakMode
+    plainLabel.attributedText = attributed
+    let referenceImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { ctx in
+      plainLabel.layer.render(in: ctx.cgContext)
+    }
+
+    let actual = try rgbaPixels(of: actualImage)
+    let reference = try rgbaPixels(of: referenceImage)
+    XCTAssertEqual(actual.width, reference.width)
+    XCTAssertEqual(actual.height, reference.height)
+
+    // 检查纯白核心像素：在 3×3 邻域均为不透明白字的位置，实际渲染必须保持纯白。
+    var coreChecked = 0
+    var pollutedCore = 0
+    var darkOutlinePixels = 0
+    for y in 1..<(reference.height - 1) {
+      for x in 1..<(reference.width - 1) {
+        let idx = (y * reference.width + x) * 4
+        let ar = actual.bytes[idx]
+        let ag = actual.bytes[idx + 1]
+        let ab = actual.bytes[idx + 2]
+        let aa = actual.bytes[idx + 3]
+        if aa >= 200 && ar <= 25 && ag <= 25 && ab <= 25 {
+          darkOutlinePixels += 1
+        }
+        var isCore = true
+        for dy in -1...1 where isCore {
+          for dx in -1...1 {
+            let nIdx = ((y + dy) * reference.width + (x + dx)) * 4
+            if reference.bytes[nIdx + 3] < 250 || reference.bytes[nIdx] < 250 {
+              isCore = false
+              break
+            }
+          }
+        }
+        if isCore {
+          coreChecked += 1
+          if ar < 250 || ag < 250 || ab < 250 {
+            pollutedCore += 1
+          }
+        }
+      }
+    }
+    XCTAssertGreaterThan(coreChecked, 500, "应采样到足够多的中文字形纯白核心像素")
+    XCTAssertGreaterThan(darkOutlinePixels, 500, "应存在清晰的外侧黑色描边像素")
+    XCTAssertEqual(pollutedCore, 0, "中文字形核心区域应保持纯白，不得被黑边或轮廓线污染")
+
+    // 同时在模拟亮黄/蓝背景上导出预览图附件，便于人工复核最终视觉效果。
+    let previewSize = CGSize(width: renderSize.width + 48, height: renderSize.height + 40)
+    let preview = UIGraphicsImageRenderer(size: previewSize, format: format).image { ctx in
+      UIColor(red: 0.90, green: 0.65, blue: 0.25, alpha: 1).setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      UIColor(red: 0.15, green: 0.55, blue: 0.78, alpha: 1).setFill()
+      ctx.fill(
+        CGRect(
+          x: previewSize.width / 2, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      actualImage.draw(at: CGPoint(x: 24, y: 20))
+    }
+    let attachment = XCTAttachment(image: preview)
+    attachment.name = "subtitle-pure-white-outline-preview"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  /// 读取 UIImage 的 RGBA8 字节数组用于像素级字幕描边校验。
+  private func rgbaPixels(of image: UIImage) throws -> (width: Int, height: Int, bytes: [UInt8]) {
+    let cgImage = try XCTUnwrap(image.cgImage)
+    let width = cgImage.width
+    let height = cgImage.height
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    let context = try XCTUnwrap(
+      bytes.withUnsafeMutableBytes { pointer in
+        CGContext(
+          data: pointer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmapInfo)
+      })
+    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return (width, height, bytes)
   }
 
   /// 等待解码时钟实际前进，排除仅在请求 seek 时写入的目标时间。

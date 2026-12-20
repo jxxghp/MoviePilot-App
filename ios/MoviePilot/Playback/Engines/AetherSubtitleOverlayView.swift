@@ -133,7 +133,7 @@ final class AetherSubtitleOverlayView: UIView {
 
   /// 渲染解析后的 ASS 属性，简化模式和普通文本采用同一字号与字色。
   private func makeLabel(for cue: SubtitleCue, height: CGFloat) -> UILabel {
-    let label = UILabel()
+    let label = OutlinedSubtitleLabel()
     label.numberOfLines = 0
     label.textAlignment = .center
     let size = min(38, max(15, height * 0.054)) * scale
@@ -141,15 +141,18 @@ final class AetherSubtitleOverlayView: UIView {
       fonts.flatMap { UIFont.fontNames(forFamilyName: $0.family).first }
       .flatMap { UIFont(name: $0, size: size) }
       ?? UIFont.systemFont(ofSize: size, weight: .semibold)
-    let text = NSMutableAttributedString()
+    let fillText = NSMutableAttributedString()
+    let strokeText = NSMutableAttributedString()
     let runs: [SubtitleTextRun]
     if !plainText, case .richText(let tagged) = cue.body {
       runs = tagged
     } else {
       runs = [SubtitleTextRun(text: cue.text ?? "", color: nil)]
     }
+    var maxPointSize = size
     for run in runs {
       let pointSize = run.fontSize.map { size * max(0.6, min(2, CGFloat($0) / 24)) } ?? size
+      maxPointSize = max(maxPointSize, pointSize)
       let base =
         run.fontName.flatMap { UIFont(name: $0, size: pointSize) }
         ?? fallback.withSize(pointSize)
@@ -166,16 +169,84 @@ final class AetherSubtitleOverlayView: UIView {
             red: CGFloat($0.r) / 255, green: CGFloat($0.g) / 255,
             blue: CGFloat($0.b) / 255, alpha: 1)
         } ?? .white
-      text.append(
+      fillText.append(
         NSAttributedString(
           string: run.text,
           attributes: [
-            .font: font, .foregroundColor: color, .strokeColor: UIColor.black, .strokeWidth: -3.0,
+            .font: font, .foregroundColor: color,
             .underlineStyle: run.isUnderlined ? NSUnderlineStyle.single.rawValue : 0,
             .strikethroughStyle: run.isStruckThrough ? NSUnderlineStyle.single.rawValue : 0,
           ]))
+      // 仅描边层使用正 strokeWidth，避免 PingFang SC 重叠字形轮廓被负描边盖在纯白填充上。
+      strokeText.append(
+        NSAttributedString(
+          string: run.text,
+          attributes: [
+            .font: font, .foregroundColor: UIColor.clear, .strokeColor: UIColor.black,
+            .strokeWidth: OutlinedSubtitleLabel.outlineStrokeWidth,
+          ]))
     }
-    label.attributedText = text
+    label.configure(fillText: fillText, strokeText: strokeText, maxFontSize: maxPointSize)
     return label
+  }
+}
+
+/// 先绘制圆角黑边与柔和阴影，再覆盖纯净字色填充，防止中文字形内部出现黑线污染。
+@MainActor
+private final class OutlinedSubtitleLabel: UILabel {
+  static let outlineStrokeWidth: CGFloat = 8.0
+  private static let shadowOffset = CGSize(width: 0, height: 1)
+  private static let shadowBlur: CGFloat = 2.0
+  private static let shadowColor = UIColor.black.withAlphaComponent(0.6)
+
+  private let strokeLabel = UILabel()
+  private var outlineInsets = UIEdgeInsets.zero
+
+  /// 同步填充文本与描边文本，并根据最大字号预留外描边和阴影边距。
+  func configure(
+    fillText: NSAttributedString, strokeText: NSAttributedString, maxFontSize: CGFloat
+  ) {
+    attributedText = fillText
+    strokeLabel.numberOfLines = numberOfLines
+    strokeLabel.textAlignment = textAlignment
+    strokeLabel.lineBreakMode = lineBreakMode
+    strokeLabel.attributedText = strokeText
+    let horizontal = ceil(maxFontSize * Self.outlineStrokeWidth / 200 + Self.shadowBlur + 1)
+    let vertical = ceil(
+      maxFontSize * Self.outlineStrokeWidth / 200 + Self.shadowBlur + abs(Self.shadowOffset.height)
+        + 1)
+    outlineInsets = UIEdgeInsets(
+      top: vertical, left: horizontal, bottom: vertical, right: horizontal)
+  }
+
+  /// 为外描边和阴影扩展测量区域，避免首尾笔画和底边被裁剪。
+  override func textRect(forBounds bounds: CGRect, limitedToNumberOfLines numberOfLines: Int)
+    -> CGRect
+  {
+    let inner = super.textRect(
+      forBounds: bounds.inset(by: outlineInsets), limitedToNumberOfLines: numberOfLines)
+    return inner.inset(
+      by: UIEdgeInsets(
+        top: -outlineInsets.top, left: -outlineInsets.left,
+        bottom: -outlineInsets.bottom, right: -outlineInsets.right))
+  }
+
+  /// 以相同的内缩区域和行布局先后绘制描边层与纯色填充层。
+  override func drawText(in rect: CGRect) {
+    let insetRect = rect.inset(by: outlineInsets)
+    if let context = UIGraphicsGetCurrentContext() {
+      strokeLabel.bounds = bounds
+      strokeLabel.numberOfLines = numberOfLines
+      strokeLabel.textAlignment = textAlignment
+      strokeLabel.lineBreakMode = lineBreakMode
+      context.saveGState()
+      context.setLineJoin(.round)
+      context.setLineCap(.round)
+      context.setShadow(
+        offset: Self.shadowOffset, blur: Self.shadowBlur, color: Self.shadowColor.cgColor)
+      strokeLabel.drawText(in: insetRect)
+      context.restoreGState()
+    }
+    super.drawText(in: insetRect)
   }
 }
