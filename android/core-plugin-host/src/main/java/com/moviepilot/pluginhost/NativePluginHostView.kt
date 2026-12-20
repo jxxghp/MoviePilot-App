@@ -1219,11 +1219,11 @@ fun NativePluginDataPageView(
                     put("allowRefresh", true)
                 },
                 onRequestExit = onRequestExit,
-                modifier = modifier.fillMaxWidth().then(if (scrollable) Modifier else Modifier.heightIn(min = 240.dp, max = 480.dp)),
+                modifier = modifier.fillMaxWidth().then(if (scrollable) Modifier else Modifier.heightIn(max = 640.dp)),
             )
         } else {
             Box(
-                modifier = modifier.fillMaxWidth().then(if (scrollable) Modifier else Modifier.heightIn(min = 240.dp, max = 480.dp)),
+                modifier = modifier.fillMaxWidth().then(if (scrollable) Modifier else Modifier.height(72.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("插件仪表盘已暂停", color = colors.textMuted, fontSize = 12.sp)

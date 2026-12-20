@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +74,7 @@ import com.moviepilot.rustbridge.RustCoreBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -133,6 +135,8 @@ fun LocalPluginShellWebView(
     var reloadNonce by remember { mutableIntStateOf(0) }
     var activeSlot by remember { mutableStateOf<PooledAndroidPluginWebView?>(null) }
     var isMounted by remember(pluginId, surface, reloadNonce) { mutableStateOf(false) }
+    val isEmbeddedDashboard = surface == VuePluginSurface.Dashboard
+    var measuredDashboardHeightDp by remember(pluginId, surface, reloadNonce) { mutableStateOf<Float?>(null) }
     var errorMessage by remember(pluginId, surface, reloadNonce) { mutableStateOf<String?>(null) }
     var activeToast by remember { mutableStateOf<AndroidPluginToast?>(null) }
     var standaloneConfirm by remember { mutableStateOf<VuePluginConfirmation?>(null) }
@@ -282,6 +286,9 @@ fun LocalPluginShellWebView(
 
         activeSlot?.let { old ->
             activeSlot = null
+            if (isEmbeddedDashboard) {
+                clearDashboardEmbedStyle(old.webView)
+            }
             if (!AndroidPluginCapsuleManager.isSlotParked(old)) {
                 AndroidPluginWebViewPool.release(old, context)
             }
@@ -447,6 +454,32 @@ fun LocalPluginShellWebView(
         }
     }
 
+    // 内嵌仪表板按真实 DOM 内容高度收缩，避免 `100vh` / `fillMaxSize` 造成底部大面积强制留白。
+    LaunchedEffect(isEmbeddedDashboard, isMounted, dashboardActive, activeSlot) {
+        val slot = activeSlot
+        if (!isEmbeddedDashboard || !isMounted || !dashboardActive || slot == null) return@LaunchedEffect
+        val measureOnce = {
+            slot.webView.evaluateJavascript(DASHBOARD_MEASURE_JS) { raw ->
+                val measured = raw?.trim()?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
+                if (!measured.isFinite() || measured <= 0f) return@evaluateJavascript
+                val clamped = measured.coerceIn(DASHBOARD_MIN_HEIGHT_DP, DASHBOARD_MAX_HEIGHT_DP)
+                val previous = measuredDashboardHeightDp
+                if (previous == null || abs(clamped - previous) >= 2f) {
+                    measuredDashboardHeightDp = clamped
+                }
+            }
+        }
+        measureOnce()
+        for (waitMs in longArrayOf(120L, 300L, 650L, 1200L)) {
+            delay(waitMs)
+            measureOnce()
+        }
+        while (true) {
+            delay(1500L)
+            measureOnce()
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             pickerLauncher.dispose()
@@ -458,6 +491,9 @@ fun LocalPluginShellWebView(
             chromeController?.respondConfirmationHandler = null
             activeSlot?.let { slot ->
                 activeSlot = null
+                if (isEmbeddedDashboard) {
+                    clearDashboardEmbedStyle(slot.webView)
+                }
                 if (!AndroidPluginCapsuleManager.isSlotParked(slot)) {
                     AndroidPluginWebViewPool.release(slot, context)
                 }
@@ -466,12 +502,20 @@ fun LocalPluginShellWebView(
     }
 
     // 联邦入口缺失、组件加载或渲染失败均不在仪表板内展示网页错误页。
-    if (surface == VuePluginSurface.Dashboard && onDashboardUnavailable != null && errorMessage != null) {
+    if (isEmbeddedDashboard && onDashboardUnavailable != null && errorMessage != null) {
         LaunchedEffect(pluginId, mountProps) { onDashboardUnavailable() }
         return
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    val containerModifier = if (isEmbeddedDashboard) {
+        modifier
+            .fillMaxWidth()
+            .height((measuredDashboardHeightDp ?: DASHBOARD_INITIAL_HEIGHT_DP).dp)
+    } else {
+        modifier.fillMaxSize()
+    }
+
+    Box(modifier = containerModifier) {
         val currentSlot = activeSlot
         if (currentSlot != null) {
             AndroidView(
@@ -550,7 +594,7 @@ fun LocalPluginShellWebView(
         } else if (!isMounted) {
             NativeCardListSkeleton(
                 style = SkeletonCardStyle.FormPanel,
-                count = 3,
+                count = if (isEmbeddedDashboard) 1 else 3,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 modifier = Modifier.fillMaxSize(),
             )
@@ -620,6 +664,67 @@ fun LocalPluginShellWebView(
                     Text(conf.cancelText)
                 }
             },
+        )
+    }
+}
+
+/** 内嵌仪表板最小/初始/最大高度（dp），避免矮卡片被强制拉高或极端高度撑爆页面。 */
+private const val DASHBOARD_MIN_HEIGHT_DP = 48f
+private const val DASHBOARD_INITIAL_HEIGHT_DP = 140f
+private const val DASHBOARD_MAX_HEIGHT_DP = 640f
+
+/**
+ * 注入到内嵌仪表板 WebView 的自适应高度脚本：
+ * - 解除 `plugin-shell` 面向独立页面的 `100vh` 最小高度与多余上下留白；
+ * - 返回 `.mp-shell-mount-stage` 真实渲染高度（CSS px ≈ dp），供外层 Compose 容器收缩贴合内容。
+ */
+private const val DASHBOARD_MEASURE_JS = """
+(function() {
+  try {
+    var id = 'mp-dashboard-embed-style';
+    if (!document.getElementById(id)) {
+      var style = document.createElement('style');
+      style.id = id;
+      style.textContent = [
+        'html,body,#app,.v-application,.v-application__wrap,.v-main,.mp-shell-root{min-height:0!important;min-block-size:0!important;height:auto!important;}',
+        '.mp-shell-root{padding-block:0 4px!important;}',
+        '.mp-shell-mount-stage{display:flow-root!important;}'
+      ].join('');
+      (document.head || document.documentElement).appendChild(style);
+    }
+    var target = document.querySelector('.mp-shell-mount-stage') || document.querySelector('.mp-shell-root') || document.body;
+    if (!target) return 0;
+    var h = 0;
+    if (target.classList && target.classList.contains('mp-shell-mount-stage')) {
+      var root = target.closest('.mp-shell-root');
+      var padTop = 0, padBottom = 0;
+      if (root && window.getComputedStyle) {
+        var cs = window.getComputedStyle(root);
+        padTop = parseFloat(cs.paddingTop) || 0;
+        padBottom = parseFloat(cs.paddingBottom) || 0;
+      }
+      h = target.getBoundingClientRect().height + padTop + padBottom;
+      var firstChild = target.firstElementChild;
+      if (firstChild) {
+        h = Math.max(h, firstChild.getBoundingClientRect().height + padTop + padBottom);
+      }
+    } else {
+      h = Math.max(target.getBoundingClientRect().height, target.scrollHeight || 0);
+    }
+    if (!isFinite(h) || h <= 0) return 0;
+    return Math.ceil(h);
+  } catch (e) {
+    return 0;
+  }
+})();
+"""
+
+/** 回收共享 WebView 槽位前清理仪表板内嵌样式，防止影响后续复用的全屏插件页。 */
+private fun clearDashboardEmbedStyle(webView: android.webkit.WebView) {
+    runCatching {
+        webView.evaluateJavascript(
+            "(function(){try{var s=document.getElementById('mp-dashboard-embed-style');if(s&&s.parentNode)s.parentNode.removeChild(s);}catch(e){}})();",
+            null,
         )
     }
 }
@@ -738,7 +843,7 @@ private fun buildMountPayload(
             "safeArea",
             buildJsonObject {
                 put("top", 0)
-                put("bottom", 16)
+                put("bottom", if (surface == VuePluginSurface.Dashboard) 0 else 16)
                 put("left", 0)
                 put("right", 0)
             },

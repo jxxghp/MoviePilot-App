@@ -196,6 +196,8 @@ import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.WorkflowItemDto
 import com.moviepilot.rustcore.PermissionsFfi
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -413,6 +415,8 @@ fun MoviePilotRootShell(
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val saveableStateHolder = rememberSaveableStateHolder()
+    // 仅为底栏胶囊提供背板模糊源，内容区继续保持 LocalHazeState = null 以避免卡片滚动重绘开销。
+    val navHazeState = remember { HazeState() }
     val localHistoryStore = remember(context) { LocalPlaybackHistoryStore(context) }
     val medalJson = remember { Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true } }
 
@@ -1709,7 +1713,9 @@ fun MoviePilotRootShell(
                         ),
                 ) {
                     Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (showBottomNav) Modifier.hazeSource(state = navHazeState) else Modifier),
                     ) {
                         CinematicAmbientGradient()
 
@@ -2503,6 +2509,7 @@ fun MoviePilotRootShell(
                                     onSearchClick = { pushRoute(AppRoute.GlobalSearch()) },
                                     userAvatarUrl = repository.resolveImageUrl(authed.identity.avatar),
                                     userInitial = authed.identity.name.ifBlank { "M" },
+                                    hazeState = navHazeState,
                                 )
                             }
                         }
