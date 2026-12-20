@@ -5,8 +5,8 @@ import MoviePilotSession
 import SwiftUI
 
 /// 原生「更多」工作台：统一采用与「设置」一致的毛玻璃卡片与单色线性图标语言。
-/// 顶部承载双列管理状态卡（用户管理 / 渠道授权）与常用系统诊断工具；
-/// 下方合并为均衡的两组菜单（资源与整理 / 系统与扩展），避免单项孤立分组且零重复入口。
+/// 顶部承载 3×2 常用功能磁贴（管理员含渠道授权，风格完全一致且无额外备注）；
+/// 下方合并为均衡的两组菜单（资源与整理 / 系统与扩展，用户管理置末），避免单项孤立分组且零重复入口。
 @MainActor
 struct NativeMoreHubPage: View {
   let session: NativeSession
@@ -17,8 +17,6 @@ struct NativeMoreHubPage: View {
 
   @State private var siteCount: Int?
   @State private var userCount: Int?
-  @State private var pendingAuthCount: Int = 0
-  @State private var approvedAuthCount: Int = 0
   @State private var containerWidth: CGFloat = 0
 
   @Environment(\.colorScheme) private var colorScheme
@@ -62,8 +60,6 @@ struct NativeMoreHubPage: View {
     {
       _siteCount = State(initialValue: cached.siteCount)
       _userCount = State(initialValue: cached.userCount)
-      _pendingAuthCount = State(initialValue: cached.pendingAuthCount)
-      _approvedAuthCount = State(initialValue: cached.approvedAuthCount)
     }
   }
 
@@ -95,6 +91,14 @@ struct NativeMoreHubPage: View {
   private var quickToolItems: [QuickToolItem] {
     var list: [QuickToolItem] = []
     if snapshot.user.isSuperuser {
+      list.append(
+        QuickToolItem(
+          id: "native-workspace-channel-auth",
+          title: t("渠道授权"),
+          accessibilitySummary: t("渠道授权"),
+          symbol: "person.badge.key"
+        ) { onNavigate(.channelAuth) }
+      )
       list.append(
         QuickToolItem(
           id: "native-shortcut-系统检查",
@@ -218,6 +222,16 @@ struct NativeMoreHubPage: View {
         ) { onNavigate(.sites) }
       )
     }
+    if snapshot.user.isSuperuser {
+      list.append(
+        MenuEntryItem(
+          id: "native-workspace-users",
+          title: t("用户管理"),
+          subtitle: userCount.map { t("%d 位成员", $0) } ?? t("权限角色"),
+          symbol: "person.2"
+        ) { onNavigate(.users) }
+      )
+    }
     return list
   }
 
@@ -236,8 +250,6 @@ struct NativeMoreHubPage: View {
       CinematicBackground()
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
-          managementStatusGrid
-
           if !quickToolItems.isEmpty {
             quickToolsSection(columns: toolColumns)
           }
@@ -282,89 +294,7 @@ struct NativeMoreHubPage: View {
     }
   }
 
-  // MARK: - 1. 顶部双列状态卡（用户管理 / 渠道授权）
-
-  @ViewBuilder
-  private var managementStatusGrid: some View {
-    if snapshot.user.isSuperuser {
-      let columns =
-        dynamicTypeSize.isAccessibilitySize
-        ? [GridItem(.flexible())]
-        : [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-      LazyVGrid(columns: columns, spacing: 12) {
-        compactStatusCard(
-          title: t("用户管理"),
-          statusText: userCount.map { t("%d 位成员", $0) } ?? t("权限角色"),
-          symbol: "person.2",
-          iconTint: NativeTheme.info,
-          statusTint: NativeTheme.success,
-          id: "native-workspace-users"
-        ) { onNavigate(.users) }
-
-        compactStatusCard(
-          title: t("渠道授权"),
-          statusText: pendingAuthCount > 0
-            ? t("%d 待审批", pendingAuthCount) : t("已授 %d", approvedAuthCount),
-          symbol: "person.badge.key",
-          iconTint: appearance.accentColor,
-          statusTint: pendingAuthCount > 0 ? NativeTheme.warning : NativeTheme.success,
-          id: "native-workspace-channel-auth"
-        ) { onNavigate(.channelAuth) }
-      }
-    } else {
-      compactStatusCard(
-        title: t("渠道授权与绑定"),
-        statusText: t("生成 5 分钟渠道关联绑定码"),
-        symbol: "person.badge.key",
-        iconTint: appearance.accentColor,
-        statusTint: NativeTheme.success,
-        id: "native-workspace-channel-auth"
-      ) { onNavigate(.channelAuth) }
-    }
-  }
-
-  private func compactStatusCard(
-    title: String,
-    statusText: String,
-    symbol: String,
-    iconTint: Color,
-    statusTint: Color,
-    id: String,
-    action: @escaping () -> Void
-  ) -> some View {
-    Button(action: action) {
-      CinematicPanel(padding: 15, cornerRadius: 22) {
-        VStack(alignment: .leading, spacing: 16) {
-          Image(systemName: symbol)
-            .font(.system(size: 21, weight: .medium))
-            .foregroundStyle(iconTint)
-            .frame(width: 26, height: 26, alignment: .leading)
-          VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-              .font(.subheadline.weight(.semibold))
-              .foregroundStyle(.primary)
-              .lineLimit(1)
-              .minimumScaleFactor(0.85)
-            HStack(spacing: 5) {
-              Circle().fill(statusTint).frame(width: 6, height: 6)
-              Text(statusText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            }
-          }
-        }
-        .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
-      }
-    }
-    .buttonStyle(.plain)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(title)，\(statusText)")
-    .accessibilityIdentifier(id)
-  }
-
-  // MARK: - 3. 常用功能（原系统工具，统一 3×2 单色玻璃方块）
+  // MARK: - 1. 常用功能（含超级管理员专属渠道授权，统一 3×2 单色玻璃方块）
 
   private func quickToolsSection(columns: [GridItem]) -> some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -483,8 +413,6 @@ struct NativeMoreHubPage: View {
     {
       siteCount = cached.siteCount
       userCount = cached.userCount
-      pendingAuthCount = cached.pendingAuthCount
-      approvedAuthCount = cached.approvedAuthCount
       return
     }
 
@@ -502,23 +430,11 @@ struct NativeMoreHubPage: View {
         ep, as: [NativeSettingsIDBrief].self, requiring: .init(category: .admin)
       ).value
     }()
-    async let authTask: NativeChannelAuthListData? = {
-      guard let ep = try? APIEndpoint(path: ["authorization"], trailingSlash: true) else {
-        return nil
-      }
-      return try? await session.request(
-        ep, as: NativeChannelAuthListData.self, requiring: .init(category: .admin)
-      ).value
-    }()
 
-    let (sites, users, auth) = await (sitesTask, usersTask, authTask)
+    let (sites, users) = await (sitesTask, usersTask)
     guard !Task.isCancelled else { return }
     if let sites { siteCount = sites.filter(\.isActive).count }
     if let users { userCount = users.count }
-    if let auth {
-      pendingAuthCount = auth.members.filter { $0.status == "pending" }.count
-      approvedAuthCount = auth.members.filter { $0.status == "approved" }.count
-    }
 
     let previous: NativeSettingsHubOverviewCache? = NativePageDataCache.shared.get(
       cacheKey, session: session)
@@ -527,8 +443,8 @@ struct NativeMoreHubPage: View {
         storage: previous?.storage,
         siteCount: siteCount,
         userCount: userCount,
-        pendingAuthCount: pendingAuthCount,
-        approvedAuthCount: approvedAuthCount,
+        pendingAuthCount: previous?.pendingAuthCount ?? 0,
+        approvedAuthCount: previous?.approvedAuthCount ?? 0,
         downloaderCount: previous?.downloaderCount,
         mediaServerCount: previous?.mediaServerCount),
       for: cacheKey, session: session)

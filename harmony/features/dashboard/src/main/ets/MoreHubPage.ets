@@ -1,15 +1,11 @@
 import {
   MoviePilotRepository,
-  MpAuthorizationItem,
-  MpSiteItem,
-  formatByteSize
+  MpSiteItem
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
   HarmonyAppearanceStore,
   HarmonyPageHeader,
-  HarmonySkeletonBlock,
-  HarmonySkeletonHost,
   HarmonyThemeColors,
   harmonyText,
   mpPrimaryText,
@@ -30,6 +26,7 @@ interface HarmonyMenuRowItem {
 }
 
 const HARMONY_ADMIN_QUICK_TOOLS: HarmonyQuickToolItem[] = [
+  { id: 'authorizations', title: '渠道授权', symbolName: 'sys.symbol.key' },
   { id: 'diag_check', title: '系统检查', symbolName: 'sys.symbol.checkmark_shield' },
   { id: 'diag_logs', title: '实时日志', symbolName: 'sys.symbol.doc_text' },
   { id: 'diag_words', title: '词表管理', symbolName: 'sys.symbol.bookmark' },
@@ -39,8 +36,8 @@ const HARMONY_ADMIN_QUICK_TOOLS: HarmonyQuickToolItem[] = [
 
 /**
  * 鸿蒙「更多」工作台一级主页面：统一采用与「设置」一致的毛玻璃卡片与单色线性图标语言。
- * 顶部承载实时存储空间概览、双列管理状态卡（用户管理 / 渠道授权）与 3×2 常用功能（系统工具）；
- * 下方严格对齐 Web 端菜单分类（开始 / 订阅 / 整理 / 系统）收纳全部功能与管理入口，无重复入口。
+ * 顶部承载 3×2 常用功能磁贴（管理员含渠道授权，样式一致且无额外备注）；
+ * 下方合并为均衡的两组菜单（资源与整理 / 系统与扩展，用户管理置末），无重复入口。
  */
 @Component
 export struct HarmonyMoreHubPage {
@@ -61,15 +58,13 @@ export struct HarmonyMoreHubPage {
 
   @State private siteCount: number = 0;
   @State private userCount: number = 0;
-  @State private pendingAuthCount: number = 0;
-  @State private approvedAuthCount: number = 0;
   private overviewSeq: number = 0;
 
   aboutToAppear(): void {
     this.loadOverview();
   }
 
-  /** 读取当前实例用户、渠道授权与站点启用数；失败时保留默认占位不阻塞入口渲染。 */
+  /** 读取当前实例用户与站点启用数；失败时保留默认占位不阻塞入口渲染。 */
   private async loadOverview(): Promise<void> {
     if (!this.canAdmin) {
       return;
@@ -79,22 +74,16 @@ export struct HarmonyMoreHubPage {
     const owner = repo.settingsSessionGeneration();
     try {
       const usersTask = repo.fetchUsers().catch(() => null);
-      const authTask = repo.fetchAuthorizations().catch(() => null);
       const sitesTask = this.resourceSearchEnable
         ? repo.fetchSites(false).catch(() => null)
         : Promise.resolve(null);
       const users = await usersTask;
-      const auths = await authTask;
       const sites = await sitesTask;
       if (seq !== this.overviewSeq || owner !== repo.settingsSessionGeneration()) {
         return;
       }
       if (users) {
         this.userCount = users.length;
-      }
-      if (auths) {
-        this.pendingAuthCount = auths.filter((a: MpAuthorizationItem) => a.status === 'pending').length;
-        this.approvedAuthCount = auths.filter((a: MpAuthorizationItem) => a.approved).length;
       }
       if (sites) {
         this.siteCount = sites.filter((s: MpSiteItem) => s.isActive).length;
@@ -149,42 +138,11 @@ export struct HarmonyMoreHubPage {
       const sub = this.siteCount > 0 ? this.t('%d 启用', this.siteCount) : this.t('索引与流量');
       items.push({ routeId: 'sites', title: this.t('站点管理'), subtitle: sub, symbolName: 'sys.symbol.worldclock' });
     }
-    return items;
-  }
-
-  @Builder
-  private statusCard(routeId: string, title: string, subtitle: string, symbolName: string, iconTint: string, dotColor: string) {
-    Column() {
-      CinematicPanel({ panelPadding: 15, cornerRadius: 22, interactive: true }) {
-        Column({ space: 14 }) {
-          SymbolGlyph($r(symbolName))
-            .fontSize(22)
-            .fontColor([iconTint])
-          Column({ space: 4 }) {
-            Text(title)
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(mpPrimaryText(this.isDark))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Row({ space: 6 }) {
-              Circle({ width: 6, height: 6 }).fill(dotColor)
-              Text(subtitle)
-                .fontSize(12)
-                .fontColor(mpSecondaryText(this.isDark))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-          }.alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-        .constraintSize({ minHeight: 72 })
-        .alignItems(HorizontalAlign.Start)
-      }
+    if (this.canAdmin) {
+      const sub = this.userCount > 0 ? this.t('%d 位成员', this.userCount) : this.t('权限角色');
+      items.push({ routeId: 'users', title: this.t('用户管理'), subtitle: sub, symbolName: 'sys.symbol.person_2' });
     }
-    .layoutWeight(1)
-    .accessibilityText(`${title}，${subtitle}`)
-    .onClick(() => this.onSelectRoute(routeId))
+    return items;
   }
 
   @Builder
@@ -250,40 +208,6 @@ export struct HarmonyMoreHubPage {
 
       Scroll() {
         Column({ space: 18 }) {
-          if (this.canAdmin) {
-            Row({ space: 12 }) {
-              this.statusCard(
-                'users',
-                this.t('用户管理'),
-                this.userCount > 0 ? this.t('%d 位成员', this.userCount) : this.t('权限角色'),
-                'sys.symbol.person_2',
-                '#5B8DF9',
-                '#34C759'
-              )
-              this.statusCard(
-                'authorizations',
-                this.t('渠道授权'),
-                this.pendingAuthCount > 0
-                  ? this.t('%d 待审批', this.pendingAuthCount)
-                  : this.t('已授 %d', this.approvedAuthCount),
-                'sys.symbol.checkmark_shield',
-                this.accentHex,
-                this.pendingAuthCount > 0 ? '#F29B38' : '#34C759'
-              )
-            }.width('100%')
-          } else {
-            Row() {
-              this.statusCard(
-                'authorizations',
-                this.t('渠道授权与绑定'),
-                this.t('生成 5 分钟渠道关联绑定码'),
-                'sys.symbol.checkmark_shield',
-                this.accentHex,
-                '#34C759'
-              )
-            }.width('100%')
-          }
-
           if (this.quickTools().length > 0) {
             Column({ space: 8 }) {
               Text(this.t('常用功能'))

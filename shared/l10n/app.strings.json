@@ -2161,6 +2161,11 @@
       "zh-Hant": "媒體辨識與定位（選填）",
       "en": "Media recognition (optional)"
     },
+    "媒体链路": {
+      "zh-Hans": "媒体链路",
+      "zh-Hant": "媒體鏈路",
+      "en": "Media Pipeline"
+    },
     "媒体项": {
       "zh-Hans": "媒体项",
       "zh-Hant": "媒體項目",
@@ -2760,6 +2765,11 @@
       "zh-Hans": "已清理 Vue 插件本地缓存",
       "zh-Hant": "已清理 Vue 外掛本地快取",
       "en": "Cleared local Vue plugin cache"
+    },
+    "已清理本地缓存": {
+      "zh-Hans": "已清理本地缓存",
+      "zh-Hant": "已清理本機快取",
+      "en": "Local cache cleared"
     },
     "已清除「%@」的保存密码": {
       "zh-Hans": "已清除「%@」的保存密码",
@@ -5576,6 +5586,11 @@
       "zh-Hant": "訊息推播設定",
       "en": "Notification Channels"
     },
+    "消息通知": {
+      "zh-Hans": "消息通知",
+      "zh-Hant": "訊息通知",
+      "en": "Notifications"
+    },
     "深海极光": {
       "zh-Hans": "深海极光",
       "zh-Hant": "深海極光",
@@ -6375,6 +6390,11 @@
       "zh-Hans": "系统没有提供有效本地文件",
       "zh-Hant": "系統未提供有效的本機檔案",
       "en": "The system did not provide a valid local file"
+    },
+    "系统维护": {
+      "zh-Hans": "系统维护",
+      "zh-Hant": "系統維護",
+      "en": "Maintenance"
     },
     "系统通知": {
       "zh-Hans": "系统通知",
@@ -7211,6 +7231,11 @@
       "zh-Hant": "帳號資訊僅發送到當前服務。記住的帳號密碼僅保存在本機，驗證碼不會保存。",
       "en": "Credentials are sent only to this server. Saved credentials stay on this device. Verification codes are never saved."
     },
+    "账号安全": {
+      "zh-Hans": "账号安全",
+      "zh-Hant": "帳號安全",
+      "en": "Account & Security"
+    },
     "账号未启用，请联系管理员。": {
       "zh-Hans": "账号未启用，请联系管理员。",
       "zh-Hant": "帳號未啟用，請聯絡管理員。",
@@ -7656,6 +7681,11 @@
       "zh-Hant": "以逗號或換行分隔；新增項目會保留現有標籤。",
       "en": "Separate with commas or new lines. Existing tags are kept."
     },
+    "通用偏好": {
+      "zh-Hans": "通用偏好",
+      "zh-Hant": "通用偏好",
+      "en": "Preferences"
+    },
     "通知": {
       "zh-Hans": "通知",
       "zh-Hant": "通知",
@@ -7760,6 +7790,11 @@
       "zh-Hans": "配置已保存",
       "zh-Hant": "設定已儲存",
       "en": "Settings saved"
+    },
+    "释放图片与插件缓存": {
+      "zh-Hans": "释放图片与插件缓存",
+      "zh-Hant": "釋放圖片與外掛快取",
+      "en": "Clear cached images and plugin files"
     },
     "释放联邦分片缓存": {
       "zh-Hans": "释放联邦分片缓存",

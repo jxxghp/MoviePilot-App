@@ -489,6 +489,10 @@
       "value": "No widget content is available for this account."
     },
     {
+      "name": "mp_17877464",
+      "value": "Account & Security"
+    },
+    {
       "name": "mp_178fcbda",
       "value": "Danmaku Settings"
     },
@@ -2481,6 +2485,10 @@
       "value": "Music entity type"
     },
     {
+      "name": "mp_6d48c4a8",
+      "value": "Preferences"
+    },
+    {
       "name": "mp_6d941b90",
       "value": "Leave blank to use %s"
     },
@@ -2977,6 +2985,10 @@
       "value": "Kids"
     },
     {
+      "name": "mp_8752c650",
+      "value": "Notifications"
+    },
+    {
       "name": "mp_875b23e9",
       "value": "Media recognition (optional)"
     },
@@ -3053,6 +3065,14 @@
       "value": "Stretch"
     },
     {
+      "name": "mp_8ade4163",
+      "value": "Local cache cleared"
+    },
+    {
+      "name": "mp_8b8045a0",
+      "value": "Clear cached images and plugin files"
+    },
+    {
       "name": "mp_8b826b8b",
       "value": "First-time Setup"
     },
@@ -3107,6 +3127,10 @@
     {
       "name": "mp_8f468b9f",
       "value": "Copy task name"
+    },
+    {
+      "name": "mp_8f7aed73",
+      "value": "Maintenance"
     },
     {
       "name": "mp_8f8c2c22",
@@ -5415,6 +5439,10 @@
     {
       "name": "mp_eb88ff57",
       "value": "Installed"
+    },
+    {
+      "name": "mp_ebef74a0",
+      "value": "Media Pipeline"
     },
     {
       "name": "mp_ebf0f69d",

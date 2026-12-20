@@ -1096,8 +1096,8 @@ test('高级设置保留未知模块，兼容旧更新开关并在部分成功�
   await assert.rejects(() => repo.readSystemPolicy(repo.settingsSessionGeneration()))
 })
 
-test('高级设置位于核心配置分组底部，播放偏好位于体验与本机，且枚举与非长文本字段统一右对齐布局', () => {
-  assert.match(pageSource, /核心配置[\s\S]*?title:\s*this\.settingsText\('整理与目录'\)[\s\S]*?title:\s*this\.settingsText\('高级设置'\)[\s\S]*?通知与智能[\s\S]*?体验与本机[\s\S]*?title:\s*this\.settingsText\('播放偏好'\)/)
+test('设置首页按方案 B 聚焦五组（媒体链路 / 消息通知 / 通用偏好 / 系统维护 / 账号安全），且枚举与非长文本字段统一右对齐布局', () => {
+  assert.match(pageSource, /媒体链路[\s\S]*?title:\s*this\.settingsText\('整理与目录'\)[\s\S]*?消息通知[\s\S]*?通用偏好[\s\S]*?title:\s*this\.settingsText\('播放偏好'\)[\s\S]*?title:\s*this\.settingsText\('智能助手'\)[\s\S]*?系统维护[\s\S]*?title:\s*this\.settingsText\('高级设置'\)[\s\S]*?账号安全/)
   assert.match(pageSource, /isSystemMultilineField\(row\)/)
   assert.match(pageSource, /HarmonyFormValueRow\(\{[\s\S]*?value:\s*this\.systemOptionLabel\(row\),[\s\S]*?isPicker:\s*true[\s\S]*?bindMenu\(this\.systemOptionMenuBuilder\(row\)\)/)
   assert.match(pageSource, /HarmonyFormMultilineRow\(\{[\s\S]*?label:\s*row\.title/)

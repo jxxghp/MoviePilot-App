@@ -89,6 +89,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -264,13 +265,52 @@ fun SettingsHubScreen(
     }
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
-    val host = serverUrl.substringAfter("://").substringBefore("/")
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val siteOwner by repository.globalSearchSession.collectAsState()
     val siteSession by repository.session.collectAsState()
     val showSites = resourceSearchEnabled && siteSession == repository.session.value && repository.canManageSites(siteOwner)
+
+    val updateRepository = remember(context) { AppUpdateRepository(context) }
+    val installedAppVersion = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull()?.removePrefix("v")?.takeIf(String::isNotBlank) ?: ""
+    }
+    var showClientUpdateSheet by remember { mutableStateOf(false) }
+    var cacheClearedNotice by remember { mutableStateOf(false) }
+    if (showClientUpdateSheet) {
+        NativeGlassSheet(onDismissRequest = { showClientUpdateSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.text("客户端更新"),
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(onClick = { showClientUpdateSheet = false }) {
+                        Text(strings.text("完成"), color = colors.textSecondary)
+                    }
+                }
+                AppUpdateSettingsPanel(
+                    updateRepository = updateRepository,
+                    onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
+                )
+            }
+        }
+    }
 
     var showGitHubAuthorization by remember(siteOwner) { mutableStateOf(false) }
     val canAuthorizeGitHub = isAdmin && repository.canConfigureSystem(siteOwner)
@@ -341,13 +381,8 @@ fun SettingsHubScreen(
     val serverUpdateSummary = serverUpdate?.let {
         formatServerUpdateEntrySummary(it, resourceSearchEnabled, { key -> strings.text(key) })
     } ?: strings.text("检查服务端版本与更新")
-    val serverVersionText = serverUpdate?.currentVersion?.trim().orEmpty()
-    val roleLabel = strings.text(if (isAdmin) "超级管理员" else "普通用户")
-    val instanceSubtitle = if (serverVersionText.isNotEmpty()) "$roleLabel · $serverVersionText" else roleLabel
-
     ExpressiveTintedScaffold(
         title = strings.text("设置"),
-        subtitle = host.ifBlank { strings.text("MoviePilot 实例配置") },
         onBack = onBack,
     ) {
         PullToRefreshBox(
@@ -371,60 +406,11 @@ fun SettingsHubScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // 1. 顶部轻量实例身份卡（无存储空间卡与管理入口）
-                item(key = "settings_instance_identity") {
-                    CinematicPanel(padding = 15.dp, cornerRadius = 22.dp) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(colors.chipFill),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Dns,
-                                        contentDescription = null,
-                                        tint = colors.textPrimary,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = host.ifBlank { "MoviePilot" },
-                                        color = colors.textPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = instanceSubtitle,
-                                        color = colors.textSecondary,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2. 核心配置（仅管理员；播放偏好迁入「体验与本机」）
+                // 1. 媒体链路（仅管理员）
                 if (isAdmin) {
-                    item(key = "settings_core_config") {
+                    item(key = "settings_media_pipeline") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(strings.text("核心配置"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                            Text(strings.text("媒体链路"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                             CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                                 Column {
                                     if (resourceSearchEnabled) {
@@ -438,8 +424,6 @@ fun SettingsHubScreen(
                                     SettingsRow(Icons.Outlined.Dns, strings.text("媒体服务器"), strings.text("%d 个", mediaServersCount), onOpenMediaServers, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
                                     SettingsRow(Icons.Outlined.Folder, strings.text("整理与目录"), strings.text("目录映射与刮削"), onOpenDirectories)
-                                    NativeSettingsDivider()
-                                    SettingsRow(Icons.Outlined.Settings, strings.text("高级设置"), strings.text("网络、更新与系统参数"), onOpenSystemSettings)
                                 }
                             }
                             Text(
@@ -452,10 +436,10 @@ fun SettingsHubScreen(
                     }
                 }
 
-                // 3. 通知与智能
-                item(key = "settings_notify_assistant") {
+                // 2. 消息通知
+                item(key = "settings_notifications") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("通知与智能"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        Text(strings.text("消息通知"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
                                 val notifActive = systemNotifPrefs.systemBarNotificationsEnabled && osNotifGranted
@@ -554,12 +538,26 @@ fun SettingsHubScreen(
                                         }
                                     },
                                 )
-                                NativeSettingsDivider()
                                 if (isAdmin) {
-                                    SettingsRow(Icons.Outlined.Notifications, strings.text("服务端通知渠道"), strings.text("%d 个已启用", notificationsCount), onOpenNotifications, isLoadingValue = showInlineShimmer)
                                     NativeSettingsDivider()
+                                    SettingsRow(Icons.Outlined.Notifications, strings.text("服务端通知渠道"), strings.text("%d 个已启用", notificationsCount), onOpenNotifications, isLoadingValue = showInlineShimmer)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // 3. 通用偏好
+                item(key = "settings_preferences") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.text("通用偏好"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
+                            Column {
+                                SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
+                                NativeSettingsDivider()
+                                SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
                                 if (isAdmin || canShowFloatingAssistant) {
+                                    NativeSettingsDivider()
                                     SettingsRow(
                                         icon = Icons.Outlined.SmartToy,
                                         title = strings.text("智能助手"),
@@ -573,31 +571,41 @@ fun SettingsHubScreen(
                                         onClick = onOpenAssistantSettings,
                                     )
                                 }
+                                NativeSettingsDivider()
+                                NativeLanguageSettingsRow()
                             }
                         }
                     }
                 }
 
-                // 4. 体验与本机
-                item(key = "settings_experience_device") {
+                // 4. 系统维护
+                item(key = "settings_maintenance") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("体验与本机"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        Text(strings.text("系统维护"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
-                                SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
-                                NativeSettingsDivider()
-                                SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
-                                NativeSettingsDivider()
-                                NativeLanguageSettingsRow()
+                                if (isAdmin) {
+                                    SettingsRow(Icons.Outlined.Settings, strings.text("高级设置"), strings.text("网络、更新与系统参数"), onOpenSystemSettings)
+                                    NativeSettingsDivider()
+                                    SettingsRow(Icons.Rounded.Refresh, strings.text("服务器更新"), serverUpdateSummary, onOpenServerUpdate)
+                                    NativeSettingsDivider()
+                                }
+                                SettingsRow(
+                                    icon = Icons.Rounded.SystemUpdateAlt,
+                                    title = strings.text("客户端更新"),
+                                    value = if (installedAppVersion.isNotBlank()) "v$installedAppVersion" else "",
+                                    onClick = { showClientUpdateSheet = true },
+                                )
                                 NativeSettingsDivider()
                                 SettingsRow(
                                     icon = Icons.Outlined.CleaningServices,
-                                    title = strings.text("清理 Vue 插件本地缓存"),
-                                    value = strings.text("释放联邦分片缓存"),
+                                    title = strings.text("本地缓存清理"),
+                                    value = if (cacheClearedNotice) strings.text("已清理") else strings.text("释放图片与插件缓存"),
                                     onClick = {
                                         AndroidPluginWebViewPool.resetForSessionChange()
                                         PluginRemoteDiskCache.clearAll(context)
-                                        scope.launch { snackbar?.showSnackbar(strings.text("已清理 Vue 插件本地缓存")) }
+                                        cacheClearedNotice = true
+                                        scope.launch { snackbar?.showSnackbar(strings.text("已清理本地缓存")) }
                                     },
                                 )
                             }
@@ -605,27 +613,12 @@ fun SettingsHubScreen(
                     }
                 }
 
-                // 5. 客户端版本与更新（独立卡片分组，彻底消除嵌套面板与错位标题）
-                item {
+                // 5. 账号安全
+                item(key = "settings_account_security") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("客户端版本"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
-                        AppUpdateSettingsPanel(
-                            updateRepository = remember(context) { AppUpdateRepository(context) },
-                            onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
-                        )
-                    }
-                }
-
-                // 6. 服务与账号
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("服务与账号"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
-                        CinematicPanel(padding = 0.dp, showsShadow = false) {
+                        Text(strings.text("账号安全"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
-                                if (isAdmin) {
-                                    SettingsRow(Icons.Rounded.Refresh, strings.text("服务器更新"), serverUpdateSummary, onOpenServerUpdate)
-                                    NativeSettingsDivider()
-                                }
                                 SettingsRow(Icons.Outlined.Key, strings.text("通行密钥"), strings.text("管理当前账号的登录密钥"), onClick = { showPasskeySettings = true })
                                 if (canAuthorizeGitHub) {
                                     NativeSettingsDivider()

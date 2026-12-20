@@ -8633,51 +8633,11 @@ export struct HarmonySettingsHubPage {
       Scroll() {
         Column() {
           Column({ space: 18 }) {
-            // 1. 顶部轻量实例身份卡（无存储空间卡与管理入口）
-            CinematicPanel({ panelPadding: 15, cornerRadius: 22 }) {
-              Row({ space: 12 }) {
-                Stack({ alignContent: Alignment.Center }) {
-                  SymbolGlyph($r('sys.symbol.link'))
-                    .fontSize(18)
-                    .fontColor([mpPrimaryText(this.isDark)])
-                }
-                .width(40)
-                .height(40)
-                .borderRadius(12)
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-
-                Column({ space: 3 }) {
-                  Text(this.serverUrl.replace(/^https?:\/\//, '').split('/')[0] || 'MoviePilot')
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  Text(this.settingsText(this.isSuperuser ? '超级管理员' : '普通用户'))
-                    .fontSize(12)
-                    .fontColor(mpSecondaryText(this.isDark))
-                    .maxLines(1)
-                }
-                .alignItems(HorizontalAlign.Start)
-                .layoutWeight(1)
-              }
-              .width('100%')
-            }
-
-            // 2. 核心配置（仅管理员；播放偏好移至「体验与本机」）
+            // 1. 媒体链路（仅管理员）
             if (this.isSuperuser) {
-              Text(this.settingsText('核心配置')).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+              Text(this.settingsText('媒体链路')).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
               CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
                 Column() {
-                  HarmonySettingsRow({
-                    title: this.settingsText('媒体数据源'),
-                    sub: this.recognizeSource === 'douban' ? '豆瓣' : 'TMDB',
-                    loadingSub: this.loadingSummary,
-                    logoKind: 'media_source',
-                    logoValue: this.recognizeSource,
-                    onTap: () => { this.openMediaSourcesSettings(); }
-                  })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
                   if (this.resourceSearchEnable) {
                     HarmonySettingsRow({
                       title: this.settingsText('订阅与搜索'),
@@ -8689,6 +8649,15 @@ export struct HarmonySettingsHubPage {
                     })
                     Divider().color(HarmonyThemeColors.divider(this.isDark))
                   }
+                  HarmonySettingsRow({
+                    title: this.settingsText('媒体数据源'),
+                    sub: this.recognizeSource === 'douban' ? '豆瓣' : 'TMDB',
+                    loadingSub: this.loadingSummary,
+                    logoKind: 'media_source',
+                    logoValue: this.recognizeSource,
+                    onTap: () => { this.openMediaSourcesSettings(); }
+                  })
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
                   if (this.resourceSearchEnable) {
                     HarmonySettingsRow({
                       title: this.settingsText('下载器'),
@@ -8720,24 +8689,22 @@ export struct HarmonySettingsHubPage {
                       this.loadAdminStoragesAndUsages();
                     }
                   })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
-                  HarmonySettingsRow({
-                    title: this.settingsText('高级设置'),
-                    sub: this.settingsText('代理 · 性能与日志'),
-                    symbolName: 'sys.symbol.slider_horizontal_2',
-                    symbolTint: '#AF52DE',
-                    onTap: () => { this.openSystemEnvSheet(); }
-                  })
                 }
               }
             }
 
-            // 3. 通知与智能
-            Text(this.settingsText('通知与智能'))
+            // 2. 消息通知
+            Text(this.settingsText('消息通知'))
               .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
               Column() {
+                HarmonyFormValueRow({
+                  label: this.settingsText('业务通知'),
+                  placeholder: '',
+                  onTap: () => { this.openBusinessNotificationSheet(); }
+                })
                 if (this.isSuperuser) {
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
                   HarmonySettingsRow({
                     title: this.settingsText('通知渠道'),
                     sub: this.settingsText('%d 个渠道', this.channelCount),
@@ -8746,28 +8713,12 @@ export struct HarmonySettingsHubPage {
                     logoValue: this.primaryNotificationType(),
                     onTap: () => { this.openNotifications(); }
                   })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
-                }
-                HarmonyFormValueRow({
-                  label: this.settingsText('业务通知'),
-                  placeholder: '',
-                  onTap: () => { this.openBusinessNotificationSheet(); }
-                })
-                if (this.isSuperuser || this.agentFloatingAvailable) {
-                  HarmonyFormDivider()
-                  HarmonySettingsRow({
-                    title: this.settingsText('智能助手'),
-                    sub: this.settingsText(this.isSuperuser ? '悬浮开关、模型与音频' : (this.showAiMascot ? '悬浮助手已开启' : '悬浮助手已关闭')),
-                    symbolName: 'sys.symbol.message',
-                    symbolTint: this.accentHex,
-                    onTap: () => { this.openAssistantSettingsSheet(); }
-                  })
                 }
               }
             }
 
-            // 4. 体验与本机
-            Text(this.settingsText('体验与本机'))
+            // 3. 通用偏好
+            Text(this.settingsText('通用偏好'))
               .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
               Column() {
@@ -8790,6 +8741,16 @@ export struct HarmonySettingsHubPage {
                   symbolTint: this.accentHex,
                   onTap: () => { this.showAppearanceSheet = true; }
                 })
+                if (this.isSuperuser || this.agentFloatingAvailable) {
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  HarmonySettingsRow({
+                    title: this.settingsText('智能助手'),
+                    sub: this.settingsText(this.isSuperuser ? '悬浮开关、模型与音频' : (this.showAiMascot ? '悬浮助手已开启' : '悬浮助手已关闭')),
+                    symbolName: 'sys.symbol.message',
+                    symbolTint: this.accentHex,
+                    onTap: () => { this.openAssistantSettingsSheet(); }
+                  })
+                }
                 HarmonyFormDivider()
                 HarmonyFormValueRow({
                   label: this.settingsText('小组件'),
@@ -8805,92 +8766,109 @@ export struct HarmonySettingsHubPage {
               }
             }
 
-          // 服务与账号
-          Text(this.settingsText('服务与账号')).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
-            Column() {
-              if (this.isSuperuser) {
+            // 4. 系统维护
+            Text(this.settingsText('系统维护'))
+              .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
+              Column() {
+                if (this.isSuperuser) {
+                  HarmonySettingsRow({
+                    title: this.settingsText('高级设置'),
+                    sub: this.settingsText('代理 · 性能与日志'),
+                    symbolName: 'sys.symbol.slider_horizontal_2',
+                    symbolTint: '#AF52DE',
+                    onTap: () => { this.openSystemEnvSheet(); }
+                  })
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  HarmonySettingsRow({
+                    title: this.settingsText('服务器更新'),
+                    sub: this.serverUpdateSummaryText(),
+                    symbolName: 'sys.symbol.arrow_down_circle',
+                    symbolTint: this.accentHex,
+                    onTap: () => { this.openServerUpdateSheet(); }
+                  })
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                }
                 HarmonySettingsRow({
-                  title: this.settingsText('服务器更新'),
-                  sub: this.serverUpdateSummaryText(),
+                  title: this.settingsText('客户端更新'),
+                  sub: this.clientInstallation.version.length > 0 ? 'v' + this.clientInstallation.version : '—',
                   symbolName: 'sys.symbol.arrow_down_circle',
                   symbolTint: this.accentHex,
-                  onTap: () => { this.openServerUpdateSheet(); }
+                  onTap: () => {
+                    this.showClientUpdateSheet = true;
+                    this.clientReleaseOpenFailed = false;
+                    this.checkClientUpdate();
+                  }
                 })
-                Divider().color(HarmonyThemeColors.divider(this.isDark))
               }
-              HarmonyFormValueRow({
-                label: this.settingsText('客户端更新'),
-                value: this.clientInstallation.version.length > 0 ? 'v' + this.clientInstallation.version : '—',
-                onTap: () => {
-                  this.showClientUpdateSheet = true;
-                  this.clientReleaseOpenFailed = false;
-                  this.checkClientUpdate();
-                }
-              })
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-              HarmonySettingsRow({
-                title: this.settingsText('通行密钥'),
-                sub: this.settingsText('管理当前账号的登录密钥'),
-                symbolName: 'sys.symbol.key',
-                symbolTint: this.accentHex,
-                onTap: () => { this.showPasskeySettingsSheet = true; }
-              })
-              if (this.isSuperuser) {
-                Divider().color(HarmonyThemeColors.divider(this.isDark))
+            }
+
+            // 5. 账号安全
+            Text(this.settingsText('账号安全')).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
+              Column() {
                 HarmonySettingsRow({
-                  title: this.settingsText('GitHub 授权'),
+                  title: this.settingsText('通行密钥'),
+                  sub: this.settingsText('管理当前账号的登录密钥'),
                   symbolName: 'sys.symbol.key',
                   symbolTint: this.accentHex,
-                  onTap: () => { this.openGitHubAuthorization(); }
+                  onTap: () => { this.showPasskeySettingsSheet = true; }
+                })
+                if (this.isSuperuser) {
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  HarmonySettingsRow({
+                    title: this.settingsText('GitHub 授权'),
+                    symbolName: 'sys.symbol.key',
+                    symbolTint: this.accentHex,
+                    onTap: () => { this.openGitHubAuthorization(); }
+                  })
+                }
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                Row({ space: 12 }) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    SymbolGlyph($r('sys.symbol.arrow_left_arrow_right')).fontSize(16).fontColor([this.accentHex])
+                  }
+                  .width(28).height(28).borderRadius(8)
+                  .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '26' : '18'))
+
+                  Text(this.settingsText('切换服务')).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Text(this.serverUrl.replace(/^https?:\/\//, '').split('/')[0] || this.settingsText('当前服务'))
+                    .fontSize(12.5)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(1)
+                  SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+                .hoverEffect(HoverEffect.Highlight)
+                .accessibilityText(this.settingsText('切换 MoviePilot 服务实例'))
+                .onClick(() => this.onSwitchServer())
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                Row({ space: 12 }) {
+                  Stack({ alignContent: Alignment.Center }) {
+                    SymbolGlyph($r('sys.symbol.power')).fontSize(16).fontColor(['#E84855'])
+                  }
+                  .width(28).height(28).borderRadius(8)
+                  .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+
+                  Text(this.settingsText('退出登录（%@）', this.userName)).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#E84855')
+                }
+                .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
+                .onClick(() => {
+                  this.getUIContext().showAlertDialog({
+                    title: this.settingsText('退出登录'),
+                    message: this.settingsText('确定要退出当前账号「%@」吗？', this.userName),
+                    autoCancel: true,
+                    primaryButton: { value: this.settingsText('取消'), action: () => {} },
+                    secondaryButton: {
+                      value: this.settingsText('退出登录'),
+                      fontColor: '#E84855',
+                      action: () => { this.onLogout(); }
+                    }
+                  });
                 })
               }
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-              Row({ space: 12 }) {
-                Stack({ alignContent: Alignment.Center }) {
-                  SymbolGlyph($r('sys.symbol.arrow_left_arrow_right')).fontSize(16).fontColor([this.accentHex])
-                }
-                .width(28).height(28).borderRadius(8)
-                .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '26' : '18'))
-
-                Text(this.settingsText('切换服务')).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                Text(this.serverUrl.replace(/^https?:\/\//, '').split('/')[0] || this.settingsText('当前服务'))
-                  .fontSize(12.5)
-                  .fontColor(mpSecondaryText(this.isDark))
-                  .maxLines(1)
-                SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
-              }
-              .width('100%')
-              .padding({ left: 16, right: 16, top: 14, bottom: 14 })
-              .hoverEffect(HoverEffect.Highlight)
-              .accessibilityText(this.settingsText('切换 MoviePilot 服务实例'))
-              .onClick(() => this.onSwitchServer())
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-              Row({ space: 12 }) {
-                Stack({ alignContent: Alignment.Center }) {
-                  SymbolGlyph($r('sys.symbol.power')).fontSize(16).fontColor(['#E84855'])
-                }
-                .width(28).height(28).borderRadius(8)
-                .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-
-                Text(this.settingsText('退出登录（%@）', this.userName)).fontSize(15).fontWeight(FontWeight.Medium).fontColor('#E84855')
-              }
-              .width('100%').padding({ left: 16, right: 16, top: 14, bottom: 14 })
-              .onClick(() => {
-                this.getUIContext().showAlertDialog({
-                  title: this.settingsText('退出登录'),
-                  message: this.settingsText('确定要退出当前账号「%@」吗？', this.userName),
-                  autoCancel: true,
-                  primaryButton: { value: this.settingsText('取消'), action: () => {} },
-                  secondaryButton: {
-                    value: this.settingsText('退出登录'),
-                    fontColor: '#E84855',
-                    action: () => { this.onLogout(); }
-                  }
-                });
-              })
             }
-          }
           }
           .width('100%')
           .constraintSize({ maxWidth: 820 })

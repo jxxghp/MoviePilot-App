@@ -6,7 +6,8 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// 原生设置主中心：仅保留纯粹配置项、偏好、更新与账号安全（无存储空间卡与管理控制台入口），统一采用 ScrollView + 毛玻璃分组列表卡片。
+/// 原生设置主中心：按职能聚焦为五组（媒体链路 / 消息通知 / 通用偏好 / 系统维护 / 账号安全），
+/// 移除顶部域名与版本身份卡，统一采用 ScrollView + 毛玻璃分组列表卡片。
 @MainActor
 struct NativeSettingsHubPage: View {
   let session: NativeSession
@@ -77,15 +78,14 @@ struct NativeSettingsHubPage: View {
       CinematicBackground()
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
-          instanceIdentityCard
-
           if snapshot.user.isSuperuser {
-            coreWorkflowSection
+            mediaPipelineSection
           }
 
-          notificationAndAssistantSection
-          appearanceAndDeviceSection
-          accountAndServerSection
+          notificationsSection
+          preferencesSection
+          systemMaintenanceSection
+          accountSecuritySection
           appVersionFooter
         }
         .frame(maxWidth: NativeDeviceLayout.isIPad ? 840 : 740, alignment: .leading)
@@ -171,55 +171,10 @@ struct NativeSettingsHubPage: View {
     }
   }
 
-  // MARK: - 1. 顶部轻量实例身份卡（无存储空间进度条与管理入口）
+  // MARK: - 1. 分组一：媒体链路
 
-  private var instanceIdentityCard: some View {
-    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
-    let roleText = snapshot.user.isSuperuser ? t("超级管理员") : t("普通用户")
-    let versionLabel =
-      serverUpdateStatus
-      .map { $0.currentVersion.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .flatMap { $0.isEmpty ? nil : $0 }
-    let subtitleText: String = {
-      if let versionLabel {
-        return "\(roleText) · \(versionLabel)"
-      }
-      return roleText
-    }()
-    return CinematicPanel(padding: 15, cornerRadius: 22) {
-      HStack(spacing: 12) {
-        ZStack {
-          RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(NativeTheme.chipFill)
-            .overlay {
-              RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
-            }
-          Image(systemName: "server.rack")
-            .font(.system(size: 18, weight: .medium))
-            .foregroundStyle(.primary)
-        }
-        .frame(width: 40, height: 40)
-        .accessibilityHidden(true)
-
-        VStack(alignment: .leading, spacing: 3) {
-          Text(host)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-          Text(subtitleText)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-        }
-      }
-    }
-  }
-
-  // MARK: - 2. 分组一：核心配置
-
-  private var coreWorkflowSection: some View {
-    settingsGroup(t("核心配置")) {
+  private var mediaPipelineSection: some View {
+    settingsGroup(t("媒体链路")) {
       if policyStore.isResourceSearchEnabled {
         navRow(
           title: t("订阅与搜索"), subtitle: t("站点范围 · 规则组"), symbol: "magnifyingglass.circle",
@@ -248,11 +203,6 @@ struct NativeSettingsHubPage: View {
         title: t("整理与目录"), subtitle: t("目录、存储与刮削"), symbol: "folder.badge.gearshape",
         id: "native-settings-hub-directories"
       ) { onNavigate(.systemModule(.directories)) }
-      settingsRowDivider
-      navRow(
-        title: t("高级设置"), subtitle: t("网络、更新与系统参数"), symbol: "slider.horizontal.3",
-        id: "native-workspace-settings"
-      ) { onNavigate(.settings) }
     }
   }
 
@@ -280,10 +230,10 @@ struct NativeSettingsHubPage: View {
     }
   }
 
-  // MARK: - 3. 分组二：通知与智能
+  // MARK: - 2. 分组二：消息通知
 
-  private var notificationAndAssistantSection: some View {
-    settingsGroup(t("通知与智能")) {
+  private var notificationsSection: some View {
+    settingsGroup(t("消息通知")) {
       navRow(
         title: t("本机推送通知"), subtitle: t("APNs 提醒"), symbol: "bell.and.waves.left.and.right",
         id: "native-settings-hub-push"
@@ -294,15 +244,6 @@ struct NativeSettingsHubPage: View {
           title: t("服务端通知渠道"), subtitle: t("连接、通知与交互"), symbol: "bell.badge",
           id: "native-settings-hub-notifications"
         ) { onNavigate(.systemModule(.notifications)) }
-      }
-      if snapshot.user.isSuperuser || petStore.canShowFloatingAssistant {
-        settingsRowDivider
-        navRow(
-          title: t("智能助手"),
-          subtitle: assistantSummaryText,
-          symbol: "text.bubble",
-          id: "native-settings-hub-assistant"
-        ) { onNavigate(.assistantSettings) }
       }
     }
   }
@@ -315,10 +256,10 @@ struct NativeSettingsHubPage: View {
     return showFloatingAssistant ? t("悬浮助手已开启") : t("悬浮助手已关闭")
   }
 
-  // MARK: - 4. 分组三：体验与本机
+  // MARK: - 3. 分组三：通用偏好
 
-  private var appearanceAndDeviceSection: some View {
-    settingsGroup(t("体验与本机")) {
+  private var preferencesSection: some View {
+    settingsGroup(t("通用偏好")) {
       navRow(
         title: t("播放偏好"), subtitle: playbackSummaryText, symbol: "play.rectangle",
         id: "native-settings-playback"
@@ -329,6 +270,15 @@ struct NativeSettingsHubPage: View {
         symbol: "paintpalette",
         id: "native-settings-hub-appearance"
       ) { onNavigate(.appearance) }
+      if snapshot.user.isSuperuser || petStore.canShowFloatingAssistant {
+        settingsRowDivider
+        navRow(
+          title: t("智能助手"),
+          subtitle: assistantSummaryText,
+          symbol: "text.bubble",
+          id: "native-settings-hub-assistant"
+        ) { onNavigate(.assistantSettings) }
+      }
       settingsRowDivider
       navRow(
         title: t("桌面小组件"), subtitle: t("实例与刷新"), symbol: "rectangle.3.group",
@@ -368,23 +318,19 @@ struct NativeSettingsHubPage: View {
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("native-v2-language")
-      settingsRowDivider
-      navRow(
-        title: t("本地缓存清理"),
-        subtitle: cacheClearedNotice ? t("已清理") : Self.formatBytes(Double(cacheBytes)),
-        symbol: "internaldrive",
-        id: "native-settings-clear-cache"
-      ) { showsClearCacheConfirm = true }
     }
   }
 
-  // MARK: - 5. 分组四：服务与账号
+  // MARK: - 4. 分组四：系统维护
 
-  /// 服务更新和授权入口按当前用户权限放在设置首页。
-  private var accountAndServerSection: some View {
-    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
-    return settingsGroup(t("服务与账号")) {
+  private var systemMaintenanceSection: some View {
+    settingsGroup(t("系统维护")) {
       if snapshot.user.isSuperuser {
+        navRow(
+          title: t("高级设置"), subtitle: t("网络、更新与系统参数"), symbol: "slider.horizontal.3",
+          id: "native-workspace-settings"
+        ) { onNavigate(.settings) }
+        settingsRowDivider
         navRow(
           title: t("服务器更新"),
           subtitle: serverUpdateStatus?.entrySummary(
@@ -400,6 +346,21 @@ struct NativeSettingsHubPage: View {
         symbol: "arrow.down.app", id: "native-settings-client-update"
       ) { showsClientUpdate = true }
       settingsRowDivider
+      navRow(
+        title: t("本地缓存清理"),
+        subtitle: cacheClearedNotice ? t("已清理") : Self.formatBytes(Double(cacheBytes)),
+        symbol: "internaldrive",
+        id: "native-settings-clear-cache"
+      ) { showsClearCacheConfirm = true }
+    }
+  }
+
+  // MARK: - 5. 分组五：账号安全
+
+  /// 账号身份、授权与实例切换入口按当前用户权限与系统能力展示。
+  private var accountSecuritySection: some View {
+    let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
+    return settingsGroup(t("账号安全")) {
       if NativePasskeyAuthenticator.isAvailable {
         navRow(
           title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",

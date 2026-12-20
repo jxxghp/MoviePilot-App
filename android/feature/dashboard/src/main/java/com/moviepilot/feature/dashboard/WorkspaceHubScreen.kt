@@ -1,6 +1,5 @@
 package com.moviepilot.feature.dashboard
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Book
@@ -48,10 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,15 +62,12 @@ import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.designsystem.NativeSettingsDivider
 import com.moviepilot.designsystem.NativeSettingsItemRow
-import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
-import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.rustbridge.DashboardStatsDto
 import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SettingsSummarySnapshot
 import com.moviepilot.rustcore.PermissionsFfi
-import kotlin.math.roundToInt
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
@@ -93,8 +86,8 @@ private data class HubMenuEntry(
 
 /**
  * Android「更多（工作台）」一级主 Tab：统一采用与「设置」一致的毛玻璃卡片与单色线性图标语言。
- * 顶部展示实时存储空间概览、双列管理状态卡（用户管理 / 渠道授权）与 3×2 常用功能（系统工具）；
- * 下方严格对齐 Web 端菜单分类（开始 / 订阅 / 整理 / 系统）收纳全部功能与管理入口，无重复入口。
+ * 顶部展示 3×2 常用功能（管理员含渠道授权，样式一致且无额外备注）；
+ * 下方合并为均衡的两组菜单（资源与整理 / 系统与扩展，用户管理置末），无重复入口。
  */
 @Composable
 fun WorkspaceHubScreen(
@@ -120,7 +113,6 @@ fun WorkspaceHubScreen(
     val toolCols = if (contentWidth >= 820) 6 else 3
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val listState = rememberLazyListState()
-    val host = serverUrl.substringAfter("://").substringBefore("/")
 
     val canDiscover = permissions?.discovery != false
     val canSearch = permissions?.search != false
@@ -136,8 +128,6 @@ fun WorkspaceHubScreen(
     val initialSummary = remember { repository.cachedSettingsSummary }
     var activeSitesCount by remember { mutableIntStateOf(initialSummary?.activeSitesCount ?: 0) }
     var usersCount by remember { mutableIntStateOf(initialSummary?.usersCount ?: 0) }
-    var approvedAuthCount by remember { mutableIntStateOf(initialSummary?.authorizedCount ?: 0) }
-    var pendingAuthCount by remember { mutableIntStateOf(initialSummary?.pendingAuthorizedCount ?: 0) }
 
     LaunchedEffect(isAdmin, resourceSearchEnabled) {
         if (!isAdmin) {
@@ -148,13 +138,8 @@ fun WorkspaceHubScreen(
         coroutineScope {
             val sitesDef = if (allowSites) async { runCatching { repository.fetchSites().count { it.isActive } }.getOrNull() } else null
             val usersDef = async { runCatching { repository.fetchUsers().size }.getOrNull() }
-            val authDef = async { runCatching { repository.fetchChannelAuthorizations() }.getOrNull() }
             sitesDef?.await()?.let { activeSitesCount = it }
             usersDef.await()?.let { usersCount = it }
-            authDef.await()?.let { list ->
-                pendingAuthCount = list.count { it.status == "pending" }
-                approvedAuthCount = list.count { it.status == "approved" }
-            }
         }
         repository.cachedSettingsSummary = SettingsSummarySnapshot(
             stats = previous?.stats ?: repository.cachedDashboard?.stats ?: DashboardStatsDto(),
@@ -162,13 +147,14 @@ fun WorkspaceHubScreen(
             usersCount = usersCount.coerceAtLeast(previous?.usersCount ?: 1),
             mediaServersCount = previous?.mediaServersCount ?: 0,
             notificationsCount = previous?.notificationsCount ?: 0,
-            authorizedCount = approvedAuthCount,
-            pendingAuthorizedCount = pendingAuthCount,
+            authorizedCount = previous?.authorizedCount ?: 0,
+            pendingAuthorizedCount = previous?.pendingAuthorizedCount ?: 0,
         )
     }
 
     val quickTools = buildList {
         if (isAdmin) {
+            add(QuickToolTileItem(strings.text("渠道授权"), Icons.Outlined.Key, onOpenChannelAuth))
             add(QuickToolTileItem(strings.text("系统检查"), Icons.Outlined.Shield) { onOpenDiagnosticTab("健康检查") })
             add(QuickToolTileItem(strings.text("实时日志"), Icons.Outlined.Terminal) { onOpenDiagnosticTab("实时日志") })
             add(QuickToolTileItem(strings.text("词表管理"), Icons.Outlined.Book) { onOpenDiagnosticTab("词表") })
@@ -204,6 +190,10 @@ fun WorkspaceHubScreen(
             val sitesSub = if (activeSitesCount > 0) strings.text("%d 启用", activeSitesCount) else strings.text("索引与流量")
             add(HubMenuEntry(strings.text("站点管理"), sitesSub, Icons.Outlined.Language, onOpenSites))
         }
+        if (isAdmin) {
+            val usersSub = if (usersCount > 0) strings.text("%d 位成员", usersCount) else strings.text("权限角色")
+            add(HubMenuEntry(strings.text("用户管理"), usersSub, Icons.Outlined.Group, onOpenUsers))
+        }
     }
 
     ExpressiveTintedScaffold(
@@ -229,52 +219,7 @@ fun WorkspaceHubScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    // 1. 顶部双列状态卡：用户管理 / 渠道授权（非管理员仅保留渠道授权与绑定单卡）
-                    item(key = "more_status_grid") {
-                        if (isAdmin) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                HubStatusCard(
-                                    title = strings.text("用户管理"),
-                                    subtitle = if (usersCount > 0) strings.text("%d 位成员", usersCount) else strings.text("权限角色"),
-                                    icon = Icons.Outlined.Group,
-                                    iconTint = colors.info,
-                                    dotColor = colors.success,
-                                    isLoading = false,
-                                    onClick = onOpenUsers,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                HubStatusCard(
-                                    title = strings.text("渠道授权"),
-                                    subtitle = if (pendingAuthCount > 0) {
-                                        strings.text("%d 待审批", pendingAuthCount)
-                                    } else {
-                                        strings.text("已授 %d", approvedAuthCount)
-                                    },
-                                    icon = Icons.Outlined.Key,
-                                    iconTint = colors.accent,
-                                    dotColor = if (pendingAuthCount > 0) colors.warning else colors.success,
-                                    isLoading = false,
-                                    onClick = onOpenChannelAuth,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        } else {
-                            HubStatusCard(
-                                title = strings.text("渠道授权与绑定"),
-                                subtitle = strings.text("生成 5 分钟渠道关联绑定码"),
-                                icon = Icons.Outlined.Key,
-                                iconTint = colors.accent,
-                                dotColor = colors.success,
-                                onClick = onOpenChannelAuth,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-
-                    // 3. 常用功能（原系统工具 6 项，统一 3×2 单色玻璃方块）
+                    // 1. 常用功能（含超级管理员专属渠道授权，统一 3×2 单色玻璃方块）
                     if (quickTools.isNotEmpty()) {
                         item(key = "more_quick_tools") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -317,68 +262,6 @@ fun WorkspaceHubScreen(
                         item(key = "more_group_system_extensions") {
                             HubMenuGroup(strings.text("系统与扩展"), systemExtensionEntries)
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HubStatusCard(
-    title: String,
-    subtitle: String,
-    icon: ImageVector,
-    iconTint: Color,
-    dotColor: Color,
-    modifier: Modifier = Modifier,
-    isLoading: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val colors = LocalMoviePilotColors.current
-    CinematicPanel(
-        padding = 15.dp,
-        cornerRadius = 22.dp,
-        modifier = modifier.clickable(onClick = onClick),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 74.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(23.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = title,
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-                    if (isLoading) {
-                        NativeSkeletonBlock(
-                            cornerRadius = 4.dp,
-                            role = SkeletonSurfaceRole.Bar,
-                            modifier = Modifier.size(width = 52.dp, height = 11.dp),
-                        )
-                    } else {
-                        Text(
-                            text = subtitle,
-                            color = colors.textSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }

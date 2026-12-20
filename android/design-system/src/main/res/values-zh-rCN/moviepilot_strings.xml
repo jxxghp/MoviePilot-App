@@ -123,6 +123,7 @@
     <string name="mp_16b5bb58" formatted="false">插件运行、配置与数据页</string>
     <string name="mp_16e959bb" formatted="false">新目录名称</string>
     <string name="mp_178375d9" formatted="false">当前账号没有可用的小组件内容。</string>
+    <string name="mp_17877464" formatted="false">账号安全</string>
     <string name="mp_178fcbda" formatted="false">弹幕设置</string>
     <string name="mp_17e519c5" formatted="false">提交中…</string>
     <string name="mp_17f73df7" formatted="false">此处只编辑一个字段；完整自定义值可在上一页输入。</string>
@@ -621,6 +622,7 @@
     <string name="mp_6cbb7335" formatted="false">端口</string>
     <string name="mp_6d09dc34" formatted="false">插件中心</string>
     <string name="mp_6d1ef961" formatted="false">音乐整理模式</string>
+    <string name="mp_6d48c4a8" formatted="false">通用偏好</string>
     <string name="mp_6d941b90" formatted="false">留空使用 %1$s</string>
     <string name="mp_6da021f2" formatted="false">硬链接</string>
     <string name="mp_6db9e6f1" formatted="false">启动与后台定期检查新版提醒，不自动下载</string>
@@ -745,6 +747,7 @@
     <string name="mp_86e11829" formatted="false">服务地址</string>
     <string name="mp_871ca4ff" formatted="false">内存占用</string>
     <string name="mp_873fc984" formatted="false">儿童</string>
+    <string name="mp_8752c650" formatted="false">消息通知</string>
     <string name="mp_875b23e9" formatted="false">媒体识别与定位（可选）</string>
     <string name="mp_878af01d" formatted="false">底部弹幕</string>
     <string name="mp_886237e7" formatted="false">西部</string>
@@ -764,6 +767,8 @@
     <string name="mp_8a391350" formatted="false">标准分层</string>
     <string name="mp_8a895958" formatted="false">尝试修改搜索关键词或下拉刷新。</string>
     <string name="mp_8ac75bab" formatted="false">拉伸</string>
+    <string name="mp_8ade4163" formatted="false">已清理本地缓存</string>
+    <string name="mp_8b8045a0" formatted="false">释放图片与插件缓存</string>
     <string name="mp_8b826b8b" formatted="false">首次设置</string>
     <string name="mp_8b867a6b" formatted="false">此下载器暂不支持高级设置</string>
     <string name="mp_8b86ab2c" formatted="false">操作失败，请检查网络后重试</string>
@@ -778,6 +783,7 @@
     <string name="mp_8de89067" formatted="false">通知与智能</string>
     <string name="mp_8f085bab" formatted="false">已保存的服务</string>
     <string name="mp_8f468b9f" formatted="false">复制任务名称</string>
+    <string name="mp_8f7aed73" formatted="false">系统维护</string>
     <string name="mp_8f8c2c22" formatted="false">服务器更新</string>
     <string name="mp_8feb9308" formatted="false">科幻奇幻</string>
     <string name="mp_8ff09352" formatted="false">媒体分类</string>
@@ -1355,6 +1361,7 @@
     <string name="mp_eb4289d8" formatted="false">媒体服务器直连优先</string>
     <string name="mp_eb562977" formatted="false">自动内核</string>
     <string name="mp_eb88ff57" formatted="false">已安装</string>
+    <string name="mp_ebef74a0" formatted="false">媒体链路</string>
     <string name="mp_ebf0f69d" formatted="false">渲染视图</string>
     <string name="mp_ec37c5dd" formatted="false">暂时无法载入发现内容</string>
     <string name="mp_ec7d9afe" formatted="false">无法读取任务设置，请确认下载器支持并刷新后重试</string>

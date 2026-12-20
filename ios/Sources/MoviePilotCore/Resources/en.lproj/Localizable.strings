@@ -431,6 +431,7 @@
 "媒体类型" = "Media type";
 "媒体识别" = "Media recognition";
 "媒体识别与定位（可选）" = "Media recognition (optional)";
+"媒体链路" = "Media Pipeline";
 "媒体项" = "Media item";
 "字体文件或字库超过容量上限。" = "The font file or library exceeds its size limit.";
 "字体设置暂不可用，请重试。" = "Font settings are unavailable. Try again.";
@@ -551,6 +552,7 @@
 "已添加 NAS「%@」" = "Added NAS “%@”";
 "已清理" = "Cleared";
 "已清理 Vue 插件本地缓存" = "Cleared local Vue plugin cache";
+"已清理本地缓存" = "Local cache cleared";
 "已清除「%@」的保存密码" = "Cleared the saved password for “%@”";
 "已生效" = "Applied";
 "已用" = "Used";
@@ -1114,6 +1116,7 @@
 "海报暂不可用" = "Poster unavailable";
 "消息中心" = "Message center";
 "消息推送配置" = "Notification Channels";
+"消息通知" = "Notifications";
 "深海极光" = "Ocean Aurora";
 "深海蓝调" = "Deep Ocean Blue";
 "深色" = "Dark";
@@ -1274,6 +1277,7 @@
 "系统概览" = "System overview";
 "系统没有提供可读取的文件表示" = "The system did not provide a readable file";
 "系统没有提供有效本地文件" = "The system did not provide a valid local file";
+"系统维护" = "Maintenance";
 "系统通知" = "System notifications";
 "系统通知未开启，可前往设置允许通知。" = "System notifications are disabled. Allow them in Settings.";
 "系统通知权限未开启，可在系统设置中允许通知" = "Notifications are off. You can enable them in system settings.";
@@ -1441,6 +1445,7 @@
 "账号与服务" = "Account & Service";
 "账号与绑定" = "Account & Bindings";
 "账号信息仅发送到当前服务。记住的账号密码仅保存在本机，验证码不会保存。" = "Credentials are sent only to this server. Saved credentials stay on this device. Verification codes are never saved.";
+"账号安全" = "Account & Security";
 "账号未启用，请联系管理员。" = "This account is inactive. Please contact an administrator.";
 "资源" = "Torrents";
 "资源与媒体流转" = "Resources & Media";
@@ -1530,6 +1535,7 @@
 "递归智能重命名目录内媒体" = "Smart rename media in subfolders";
 "逗号或换行分隔" = "Comma or newline separated";
 "逗号或换行分隔；只增量添加，不会覆盖现有标签" = "Separate with commas or new lines. Existing tags are kept.";
+"通用偏好" = "Preferences";
 "通知" = "Notifications";
 "通知与个性化" = "Notifications and Personalization";
 "通知与智能" = "Notifications & AI";
@@ -1551,6 +1557,7 @@
 "避免重复整理已经成功入库的文件" = "Keep already organized files as they are";
 "部分配置暂不支持原生编辑，保存已停用。" = "Some settings aren’t supported yet. Saving is disabled.";
 "配置已保存" = "Settings saved";
+"释放图片与插件缓存" = "Clear cached images and plugin files";
 "释放联邦分片缓存" = "Clear cached plugin modules";
 "重命名" = "Rename";
 "重命名失败" = "Couldn’t rename";
