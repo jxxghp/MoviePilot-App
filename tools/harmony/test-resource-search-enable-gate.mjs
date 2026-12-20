@@ -380,11 +380,10 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(navSrc, /private visibleTabs\(\): HarmonyMainTab\[\]/)
   assert.match(navSrc, /if \(this\.canSearch\) \{\s*Stack\(\{ alignContent: Alignment\.Center \}\)/)
 
-  // 2. MoreHubPage.ets 按 Web 分类分组，隐藏站点资源、下载管理与站点管理，保留文件管理与整理历史
+  // 2. MoreHubPage.ets 合并为资源与整理 / 系统与扩展两组，隐藏站点资源、下载管理与站点管理，保留文件管理与整理历史
   assert.match(moreSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(moreSrc, /private startEntries\(\):[\s\S]*?if \(!this\.resourceSearchEnable \|\| !this\.canSearch\)[\s\S]*?routeId:\s*'resources'/)
-  assert.match(moreSrc, /private organizeEntries\(\):[\s\S]*?if \(this\.resourceSearchEnable\)[\s\S]*?routeId:\s*'downloads'[\s\S]*?routeId:\s*'history'[\s\S]*?routeId:\s*'files'/)
-  assert.match(moreSrc, /private systemEntries\(\):[\s\S]*?const canSites = this\.resourceSearchEnable &&[\s\S]*?routeId:\s*'sites'/)
+  assert.match(moreSrc, /private mediaEntries\(\):[\s\S]*?if \(this\.resourceSearchEnable && this\.canSearch\)[\s\S]*?routeId:\s*'resources'[\s\S]*?if \(this\.resourceSearchEnable\)[\s\S]*?routeId:\s*'downloads'[\s\S]*?routeId:\s*'history'[\s\S]*?routeId:\s*'files'/)
+  assert.match(moreSrc, /private systemExtensionEntries\(\):[\s\S]*?const canSites = this\.resourceSearchEnable &&[\s\S]*?routeId:\s*'sites'/)
 
   // 3. MediaDetailPage.ets 隐藏搜索资源、搜索本季、搜本集
   assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)

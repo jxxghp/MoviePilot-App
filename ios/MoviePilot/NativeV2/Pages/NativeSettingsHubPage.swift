@@ -532,12 +532,15 @@ struct NativeSettingsHubPage: View {
         Text(title)
           .font(.body)
           .foregroundStyle(.primary)
+          .lineLimit(1)
+          .layoutPriority(1)
         Spacer(minLength: 8)
         if let subtitle, !subtitle.isEmpty {
           Text(subtitle)
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .lineLimit(1)
+            .truncationMode(.tail)
         }
         Image(systemName: "chevron.right")
           .font(.footnote.weight(.semibold))

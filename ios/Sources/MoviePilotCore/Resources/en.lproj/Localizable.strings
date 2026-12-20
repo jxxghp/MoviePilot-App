@@ -1266,6 +1266,7 @@
 "类型过滤" = "Danmaku Types";
 "类型（按扩展名）" = "Type (by extension)";
 "系统" = "System";
+"系统与扩展" = "System & Extensions";
 "系统原生" = "System player";
 "系统原生内核" = "System Native";
 "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。" = "APNs registration failed. Check signing capabilities or use Home Screen notifications.";
@@ -1443,6 +1444,7 @@
 "账号未启用，请联系管理员。" = "This account is inactive. Please contact an administrator.";
 "资源" = "Torrents";
 "资源与媒体流转" = "Resources & Media";
+"资源与整理" = "Resources & Organize";
 "起始目录" = "Starting Folder";
 "起点" = "Starting value";
 "超级管理员" = "Administrator";

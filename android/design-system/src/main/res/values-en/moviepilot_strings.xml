@@ -85,6 +85,7 @@
     <string name="mp_10_f9e98b75" formatted="false">Forward 10 seconds</string>
     <string name="mp_10b7d8ec" formatted="false">Test Connection</string>
     <string name="mp_10e20c82" formatted="false">This service is already set up. Please sign in.</string>
+    <string name="mp_111e93bc" formatted="false">System &amp; Extensions</string>
     <string name="mp_112c8584" formatted="false">Enhanced Engine</string>
     <string name="mp_1135a57a" formatted="false">Now showing on Douban</string>
     <string name="mp_115_bd886121" formatted="false">115 Cloud Drive</string>
@@ -495,6 +496,7 @@
     <string name="mp_567cb450" formatted="false">No danmaku matched</string>
     <string name="mp_56807dfa" formatted="false">Notification channels</string>
     <string name="mp_5692388b" formatted="false">Quick Tools &amp; Diagnostics</string>
+    <string name="mp_569cc602" formatted="false">Resources &amp; Organize</string>
     <string name="mp_56c841b2" formatted="false">Season number</string>
     <string name="mp_56e68f31" formatted="false">Reused subscription “%1$s”</string>
     <string name="mp_5799d90a" formatted="false">Auto (directory settings)</string>

@@ -85,6 +85,7 @@
     <string name="mp_10_f9e98b75" formatted="false">前进 10 秒</string>
     <string name="mp_10b7d8ec" formatted="false">测试连接</string>
     <string name="mp_10e20c82" formatted="false">服务已初始化，请登录。</string>
+    <string name="mp_111e93bc" formatted="false">系统与扩展</string>
     <string name="mp_112c8584" formatted="false">全能增强内核</string>
     <string name="mp_1135a57a" formatted="false">豆瓣热映</string>
     <string name="mp_115_bd886121" formatted="false">115网盘</string>
@@ -495,6 +496,7 @@
     <string name="mp_567cb450" formatted="false">未匹配到弹幕</string>
     <string name="mp_56807dfa" formatted="false">通知渠道</string>
     <string name="mp_5692388b" formatted="false">快捷工具与系统诊断</string>
+    <string name="mp_569cc602" formatted="false">资源与整理</string>
     <string name="mp_56c841b2" formatted="false">指定季号</string>
     <string name="mp_56e68f31" formatted="false">已复用订阅「%1$s」</string>
     <string name="mp_5799d90a" formatted="false">自动（跟随目录配置）</string>

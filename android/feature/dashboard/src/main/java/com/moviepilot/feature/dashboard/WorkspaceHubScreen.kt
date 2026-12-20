@@ -195,17 +195,10 @@ fun WorkspaceHubScreen(
         }
     }
 
-    val startEntries = buildList {
+    val mediaEntries = buildList {
         if (canShowResources) {
             add(HubMenuEntry(strings.text("站点资源"), strings.text("多站检索"), Icons.Outlined.Search, onOpenResources))
         }
-    }
-    val subscribeEntries = buildList {
-        if (canManage) {
-            add(HubMenuEntry(strings.text("工作流"), strings.text("节点自动化"), Icons.Outlined.Hub, onOpenWorkflows))
-        }
-    }
-    val organizeEntries = buildList {
         if (canManage) {
             if (resourceSearchEnabled) {
                 add(HubMenuEntry(strings.text("下载管理"), strings.text("任务与传输"), Icons.Outlined.Download, onOpenDownloads))
@@ -214,9 +207,12 @@ fun WorkspaceHubScreen(
             add(HubMenuEntry(strings.text("文件管理"), strings.text("目录与文件"), Icons.Outlined.Folder, onOpenFiles))
         }
     }
-    val systemEntries = buildList {
+    val systemExtensionEntries = buildList {
         if (isAdmin) {
             add(HubMenuEntry(strings.text("插件中心"), strings.text("已安装 · 市场"), Icons.Outlined.Extension, onOpenPlugins))
+        }
+        if (canManage) {
+            add(HubMenuEntry(strings.text("工作流"), strings.text("节点自动化"), Icons.Outlined.Hub, onOpenWorkflows))
         }
         if (canShowSites) {
             val sitesSub = if (activeSitesCount > 0) strings.text("%d 启用", activeSitesCount) else strings.text("索引与流量")
@@ -428,25 +424,15 @@ fun WorkspaceHubScreen(
                         }
                     }
 
-                    // 4. Web 菜单分类分组列表（开始 / 订阅 / 整理 / 系统）
-                    if (startEntries.isNotEmpty()) {
-                        item(key = "more_group_start") {
-                            HubMenuGroup(strings.text("开始"), startEntries)
+                    // 4. 均衡两组菜单列表（资源与整理 / 系统与扩展，无单项孤立分组）
+                    if (mediaEntries.isNotEmpty()) {
+                        item(key = "more_group_media") {
+                            HubMenuGroup(strings.text("资源与整理"), mediaEntries)
                         }
                     }
-                    if (subscribeEntries.isNotEmpty()) {
-                        item(key = "more_group_subscribe") {
-                            HubMenuGroup(strings.text("订阅"), subscribeEntries)
-                        }
-                    }
-                    if (organizeEntries.isNotEmpty()) {
-                        item(key = "more_group_organize") {
-                            HubMenuGroup(strings.text("整理"), organizeEntries)
-                        }
-                    }
-                    if (systemEntries.isNotEmpty()) {
-                        item(key = "more_group_system") {
-                            HubMenuGroup(strings.text("系统"), systemEntries)
+                    if (systemExtensionEntries.isNotEmpty()) {
+                        item(key = "more_group_system_extensions") {
+                            HubMenuGroup(strings.text("系统与扩展"), systemExtensionEntries)
                         }
                     }
                 }

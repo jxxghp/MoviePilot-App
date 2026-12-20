@@ -148,41 +148,28 @@ export struct HarmonyMoreHubPage {
     return this.breakpoint === 'lg' ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr';
   }
 
-  private startEntries(): HarmonyMenuRowItem[] {
-    if (!this.resourceSearchEnable || !this.canSearch) {
-      return [];
-    }
-    return [
-      { routeId: 'resources', title: this.t('站点资源'), subtitle: this.t('多站检索'), symbolName: 'sys.symbol.magnifyingglass' }
-    ];
-  }
-
-  private subscribeEntries(): HarmonyMenuRowItem[] {
-    if (!this.canManage) {
-      return [];
-    }
-    return [
-      { routeId: 'workflows', title: this.t('工作流'), subtitle: this.t('节点自动化'), symbolName: 'sys.symbol.share' }
-    ];
-  }
-
-  private organizeEntries(): HarmonyMenuRowItem[] {
-    if (!this.canManage) {
-      return [];
-    }
+  private mediaEntries(): HarmonyMenuRowItem[] {
     const items: HarmonyMenuRowItem[] = [];
-    if (this.resourceSearchEnable) {
-      items.push({ routeId: 'downloads', title: this.t('下载管理'), subtitle: this.t('任务与传输'), symbolName: 'sys.symbol.arrow_down_circle' });
+    if (this.resourceSearchEnable && this.canSearch) {
+      items.push({ routeId: 'resources', title: this.t('站点资源'), subtitle: this.t('多站检索'), symbolName: 'sys.symbol.magnifyingglass' });
     }
-    items.push({ routeId: 'history', title: this.t('整理历史'), subtitle: this.t('入库与重整理'), symbolName: 'sys.symbol.clock' });
-    items.push({ routeId: 'files', title: this.t('文件管理'), subtitle: this.t('目录与文件'), symbolName: 'sys.symbol.folder' });
+    if (this.canManage) {
+      if (this.resourceSearchEnable) {
+        items.push({ routeId: 'downloads', title: this.t('下载管理'), subtitle: this.t('任务与传输'), symbolName: 'sys.symbol.arrow_down_circle' });
+      }
+      items.push({ routeId: 'history', title: this.t('整理历史'), subtitle: this.t('入库与重整理'), symbolName: 'sys.symbol.clock' });
+      items.push({ routeId: 'files', title: this.t('文件管理'), subtitle: this.t('目录与文件'), symbolName: 'sys.symbol.folder' });
+    }
     return items;
   }
 
-  private systemEntries(): HarmonyMenuRowItem[] {
+  private systemExtensionEntries(): HarmonyMenuRowItem[] {
     const items: HarmonyMenuRowItem[] = [];
     if (this.canAdmin) {
       items.push({ routeId: 'plugins', title: this.t('插件中心'), subtitle: this.t('已安装 · 市场'), symbolName: 'sys.symbol.puzzle' });
+    }
+    if (this.canManage) {
+      items.push({ routeId: 'workflows', title: this.t('工作流'), subtitle: this.t('节点自动化'), symbolName: 'sys.symbol.share' });
     }
     const canSites = this.resourceSearchEnable &&
       (this.canAdmin || MoviePilotRepository.shared().canManageSites(MoviePilotRepository.shared().settingsSessionGeneration()));
@@ -415,17 +402,11 @@ export struct HarmonyMoreHubPage {
             }.width('100%')
           }
 
-          if (this.startEntries().length > 0) {
-            this.menuGroup(this.t('开始'), this.startEntries())
+          if (this.mediaEntries().length > 0) {
+            this.menuGroup(this.t('资源与整理'), this.mediaEntries())
           }
-          if (this.subscribeEntries().length > 0) {
-            this.menuGroup(this.t('订阅'), this.subscribeEntries())
-          }
-          if (this.organizeEntries().length > 0) {
-            this.menuGroup(this.t('整理'), this.organizeEntries())
-          }
-          if (this.systemEntries().length > 0) {
-            this.menuGroup(this.t('系统'), this.systemEntries())
+          if (this.systemExtensionEntries().length > 0) {
+            this.menuGroup(this.t('系统与扩展'), this.systemExtensionEntries())
           }
         }
         .padding({ left: 16, right: 16, top: 8, bottom: 128 })

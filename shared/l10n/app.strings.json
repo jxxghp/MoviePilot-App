@@ -6336,6 +6336,11 @@
       "zh-Hant": "系統",
       "en": "System"
     },
+    "系统与扩展": {
+      "zh-Hans": "系统与扩展",
+      "zh-Hant": "系統與擴充",
+      "en": "System & Extensions"
+    },
     "系统原生": {
       "zh-Hans": "系统原生",
       "zh-Hant": "系統原生",
@@ -7220,6 +7225,11 @@
       "zh-Hans": "资源与媒体流转",
       "zh-Hant": "資源與媒體流轉",
       "en": "Resources & Media"
+    },
+    "资源与整理": {
+      "zh-Hans": "资源与整理",
+      "zh-Hant": "資源與整理",
+      "en": "Resources & Organize"
     },
     "起始目录": {
       "zh-Hans": "起始目录",

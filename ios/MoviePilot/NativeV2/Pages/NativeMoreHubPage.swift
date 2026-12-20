@@ -6,7 +6,7 @@ import SwiftUI
 
 /// 原生「更多」工作台：统一采用与「设置」一致的毛玻璃卡片与单色线性图标语言。
 /// 顶部承载实时存储空间概览、双列管理状态卡（用户管理 / 渠道授权）与 3×2 常用功能（系统诊断工具）；
-/// 下方严格对齐 Web 端菜单分类（开始 / 订阅 / 整理 / 系统）收纳全部功能与管理入口，无重复入口。
+/// 下方合并为均衡的两组菜单（资源与整理 / 系统与扩展），避免单项孤立分组且零重复入口。
 @MainActor
 struct NativeMoreHubPage: View {
   let session: NativeSession
@@ -157,63 +157,50 @@ struct NativeMoreHubPage: View {
     return list
   }
 
-  private var startEntries: [MenuEntryItem] {
-    guard canSearchResources else { return [] }
-    return [
-      MenuEntryItem(
-        id: "native-workspace-resources",
-        title: t("站点资源"),
-        subtitle: t("多站检索"),
-        symbol: "magnifyingglass"
-      ) { onNavigate(.resources) }
-    ]
-  }
-
-  private var subscribeEntries: [MenuEntryItem] {
-    guard canManageDownloads else { return [] }
-    return [
-      MenuEntryItem(
-        id: "native-workspace-workflows",
-        title: t("工作流"),
-        subtitle: t("节点自动化"),
-        symbol: "flowchart"
-      ) { onNavigate(.workflows) }
-    ]
-  }
-
-  private var organizeEntries: [MenuEntryItem] {
-    guard canManageDownloads else { return [] }
+  private var mediaEntries: [MenuEntryItem] {
     var list: [MenuEntryItem] = []
-    if policyStore.isResourceSearchEnabled {
+    if canSearchResources {
       list.append(
         MenuEntryItem(
-          id: "native-workspace-downloads",
-          title: t("下载管理"),
-          subtitle: t("任务与传输"),
-          symbol: "arrow.down.circle"
-        ) { onNavigate(.downloads) }
+          id: "native-workspace-resources",
+          title: t("站点资源"),
+          subtitle: t("多站检索"),
+          symbol: "magnifyingglass"
+        ) { onNavigate(.resources) }
       )
     }
-    list.append(
-      MenuEntryItem(
-        id: "native-workspace-history",
-        title: t("整理历史"),
-        subtitle: t("入库与重整理"),
-        symbol: "clock.arrow.circlepath"
-      ) { onNavigate(.history) }
-    )
-    list.append(
-      MenuEntryItem(
-        id: "native-workspace-files",
-        title: t("文件管理"),
-        subtitle: t("目录与文件"),
-        symbol: "folder"
-      ) { onNavigate(.files) }
-    )
+    if canManageDownloads {
+      if policyStore.isResourceSearchEnabled {
+        list.append(
+          MenuEntryItem(
+            id: "native-workspace-downloads",
+            title: t("下载管理"),
+            subtitle: t("任务与传输"),
+            symbol: "arrow.down.circle"
+          ) { onNavigate(.downloads) }
+        )
+      }
+      list.append(
+        MenuEntryItem(
+          id: "native-workspace-history",
+          title: t("整理历史"),
+          subtitle: t("入库与重整理"),
+          symbol: "clock.arrow.circlepath"
+        ) { onNavigate(.history) }
+      )
+      list.append(
+        MenuEntryItem(
+          id: "native-workspace-files",
+          title: t("文件管理"),
+          subtitle: t("目录与文件"),
+          symbol: "folder"
+        ) { onNavigate(.files) }
+      )
+    }
     return list
   }
 
-  private var systemEntries: [MenuEntryItem] {
+  private var systemExtensionEntries: [MenuEntryItem] {
     var list: [MenuEntryItem] = []
     if snapshot.user.isSuperuser {
       list.append(
@@ -223,6 +210,16 @@ struct NativeMoreHubPage: View {
           subtitle: t("已安装 · 市场"),
           symbol: "puzzlepiece.extension"
         ) { onNavigate(.pluginMarket) }
+      )
+    }
+    if canManageDownloads {
+      list.append(
+        MenuEntryItem(
+          id: "native-workspace-workflows",
+          title: t("工作流"),
+          subtitle: t("节点自动化"),
+          symbol: "flowchart"
+        ) { onNavigate(.workflows) }
       )
     }
     if canManageSites {
@@ -267,17 +264,11 @@ struct NativeMoreHubPage: View {
             quickToolsSection(columns: toolColumns)
           }
 
-          if !startEntries.isEmpty {
-            menuGroup(t("开始"), items: startEntries)
+          if !mediaEntries.isEmpty {
+            menuGroup(t("资源与整理"), items: mediaEntries)
           }
-          if !subscribeEntries.isEmpty {
-            menuGroup(t("订阅"), items: subscribeEntries)
-          }
-          if !organizeEntries.isEmpty {
-            menuGroup(t("整理"), items: organizeEntries)
-          }
-          if !systemEntries.isEmpty {
-            menuGroup(t("系统"), items: systemEntries)
+          if !systemExtensionEntries.isEmpty {
+            menuGroup(t("系统与扩展"), items: systemExtensionEntries)
           }
         }
         .frame(maxWidth: maxCanvasWidth, alignment: .leading)

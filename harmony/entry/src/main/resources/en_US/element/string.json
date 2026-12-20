@@ -337,6 +337,10 @@
       "value": "This service is already set up. Please sign in."
     },
     {
+      "name": "mp_111e93bc",
+      "value": "System & Extensions"
+    },
+    {
       "name": "mp_112c8584",
       "value": "Enhanced Engine"
     },
@@ -1975,6 +1979,10 @@
     {
       "name": "mp_5692388b",
       "value": "Quick Tools & Diagnostics"
+    },
+    {
+      "name": "mp_569cc602",
+      "value": "Resources & Organize"
     },
     {
       "name": "mp_56c841b2",
