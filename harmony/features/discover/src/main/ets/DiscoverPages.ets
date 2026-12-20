@@ -475,6 +475,7 @@ export struct HarmonyDiscoverPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private scrollOffsetY: number = 0;
   @State private heroItems: MpMediaItem[] = [];
   @State private heroRatings: Record<string, MpMediaRatingBadge[]> = {};
@@ -1438,6 +1439,7 @@ export struct HarmonyDiscoverPage {
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
+      Refresh({ refreshing: $$this.refreshing }) {
       Scroll(this.scroller) {
         Column({ space: this.isShortLandscape() ? 16 : 22 }) {
           if (this.loading && this.heroItems.length === 0) {
@@ -1631,6 +1633,12 @@ export struct HarmonyDiscoverPage {
         ) {
           this.scrollOffsetY = clamped;
         }
+      })
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadData().finally(() => { this.refreshing = false; });
       })
       .width('100%')
       .height('100%')
@@ -2246,6 +2254,7 @@ export struct HarmonyExplorePage {
   @State private items: MpMediaItem[] = [];
   @State private albums: MpMusicAlbum[] = [];
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private showMusicAlbumSheet: boolean = false;
   @State private selectedMusicAlbum: MpMusicAlbum | null = null;
   @State private musicSheetTrigger: number = 0;
@@ -2540,16 +2549,27 @@ export struct HarmonyExplorePage {
             bottomPadding: 44
           })
         }
-      } else if (this.musicEnabled && this.activeSource === 'music') {
-        if (this.albums.length === 0) {
-          Column({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.music')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
-            Text('当前榜单暂无音乐专辑').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+      } else if (this.musicEnabled && this.activeSource === 'music' && this.albums.length === 0) {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.music')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+              Text('当前榜单暂无音乐专辑').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
-          .layoutWeight(1)
-          .justifyContent(FlexAlign.Center)
-        } else {
+          .height('100%')
+          .scrollBar(BarState.Off)
+        }
+        .onRefreshing(() => {
+          this.fetchCurrent().finally(() => { this.refreshing = false; });
+        })
+        .layoutWeight(1)
+      } else if (this.musicEnabled && this.activeSource === 'music') {
+        Refresh({ refreshing: $$this.refreshing }) {
           Grid() {
             ForEach(this.albums, (al: MpMusicAlbum) => {
               GridItem() {
@@ -2595,18 +2615,35 @@ export struct HarmonyExplorePage {
           .rowsGap(16)
           .padding({ left: 16, right: 16, bottom: 44 })
           .scrollBar(BarState.Off)
-          .layoutWeight(1)
+          .width('100%')
+          .height('100%')
         }
-      } else if (this.items.length === 0) {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.compass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
-          Text('暂无探索条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
-        }
-        .width('100%')
+        .onRefreshing(() => {
+          this.fetchCurrent().finally(() => { this.refreshing = false; });
+        })
         .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
+      } else if (this.items.length === 0) {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.compass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
+              Text('暂无探索条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+        }
+        .onRefreshing(() => {
+          this.fetchCurrent().finally(() => { this.refreshing = false; });
+        })
+        .layoutWeight(1)
       } else {
-        Grid() {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Grid() {
           ForEach(this.items, (it: MpMediaItem) => {
             GridItem() {
               PosterCard({
@@ -2622,10 +2659,16 @@ export struct HarmonyExplorePage {
         .rowsGap(14)
         .padding({ left: 16, right: 16, bottom: 44 })
         .scrollBar(BarState.Off)
-        .layoutWeight(1)
+        .width('100%')
+        .height('100%')
         .onReachEnd(() => {
           this.loadNextPage();
         })
+        }
+        .onRefreshing(() => {
+          this.fetchCurrent().finally(() => { this.refreshing = false; });
+        })
+        .layoutWeight(1)
       }
 
       MusicAlbumArtistSheetHost({

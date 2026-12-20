@@ -1911,13 +1911,6 @@ fun MediaSeasonDetailScreen(
         title = seasonTitle,
         subtitle = seriesItem.title,
         onBack = onBack,
-        actions = {
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.Refresh,
-                contentDescription = "刷新本季信息",
-                onClick = { reloadTrigger += 1 },
-            )
-        },
     ) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,

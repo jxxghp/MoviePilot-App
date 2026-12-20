@@ -51,6 +51,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -2874,6 +2875,11 @@ fun PlaybackPreferencesScreen(
         subtitle = store.summaryText(rememberMoviePilotStrings()),
         onBack = onBack,
     ) {
+        PullToRefreshBox(
+            isRefreshing = repository != null && bindingsLoading && bindings.isNotEmpty(),
+            onRefresh = { if (repository != null) scope.launch { reloadBindings() } },
+            modifier = Modifier.fillMaxSize(),
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -3316,18 +3322,6 @@ fun PlaybackPreferencesScreen(
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            IconButton(
-                                onClick = { scope.launch { reloadBindings() } },
-                                enabled = !bindingsLoading,
-                                modifier = Modifier.size(30.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Refresh,
-                                    contentDescription = "刷新媒体服务器绑定状态",
-                                    tint = colors.textMuted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
                         }
                         CinematicPanel(padding = 0.dp, showsShadow = false) {
                             when {
@@ -3459,6 +3453,7 @@ fun PlaybackPreferencesScreen(
                     }
                 }
             }
+        }
         }
     }
 
@@ -4037,18 +4032,12 @@ fun MediaServerAccountBindingsScreen(
         title = "绑定媒体服务器账号",
         subtitle = "Emby · Jellyfin · Plex 实时播放会话同步",
         onBack = onBack,
-        actions = {
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.Refresh,
-                contentDescription = "刷新媒体服务器绑定状态",
-                onClick = {
-                    if (!bindingsLoading) {
-                        scope.launch { reloadBindings() }
-                    }
-                },
-            )
-        },
     ) {
+        PullToRefreshBox(
+            isRefreshing = bindingsLoading && bindings.isNotEmpty(),
+            onRefresh = { if (!bindingsLoading) scope.launch { reloadBindings() } },
+            modifier = Modifier.fillMaxSize(),
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -4132,6 +4121,7 @@ fun MediaServerAccountBindingsScreen(
                     )
                 }
             }
+        }
         }
     }
 

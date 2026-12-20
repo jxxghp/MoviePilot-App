@@ -212,6 +212,7 @@ export struct HarmonyDashboardPage {
   private dashboardRequest: number = 0;
   private pluginRequest: number = 0;
   @State private loadingMessages: boolean = false;
+  @State private refreshingMessages: boolean = false;
   @State private loadingMoreMessages: boolean = false;
   @State private messagesHaveMore: boolean = false;
   @State private failedMessagePage: number = 0;
@@ -867,10 +868,8 @@ export struct HarmonyDashboardPage {
       HarmonySheetHeader({
         title: '消息中心',
         cancelText: '关闭',
-        actionText: this.loadingMessages ? '加载中' : '刷新',
-        actionEnabled: !this.loadingMessages,
-        onCancel: () => { this.showMessagesSheet = false; },
-        onAction: () => { this.loadMessages(true); }
+        actionText: '',
+        onCancel: () => { this.showMessagesSheet = false; }
       })
 
       HarmonyPillTabBar({
@@ -884,6 +883,7 @@ export struct HarmonyDashboardPage {
         Text(this.msgFeedback).fontSize(11.5).fontColor('#34C759').width('100%')
       }
 
+      Refresh({ refreshing: $$this.refreshingMessages }) {
       Scroll() {
         Column({ space: 10 }) {
           if (this.loadingMessages && this.messages.length === 0) {
@@ -936,7 +936,14 @@ export struct HarmonyDashboardPage {
               .onClick(() => { this.loadMessages(this.failedMessagePage === 1); })
           }
         }.padding({ bottom: 8 })
-      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }.align(Alignment.Top).scrollBar(BarState.Off).width('100%').height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadMessages(true).finally(() => {
+          if (this.dashboardMounted) { this.refreshingMessages = false; }
+        });
+      })
+      .layoutWeight(1)
 
       // 交互式回复输入栏（POST /api/v1/message/web）
       Row({ space: 8 }) {
@@ -1058,6 +1065,21 @@ export struct HarmonyDashboardPage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  private async refreshSelectedMedalData(): Promise<void> {
+    this.medalBusy = true;
+    try {
+      const nextState = await MoviePilotRepository.shared().refreshCommunityMedals();
+      if (!this.dashboardMounted) { return; }
+      this.community = nextState;
+      const curId = this.selectedMedal ? this.selectedMedal.id : '';
+      const refreshed = nextState.medals.find((x: MpCommunityMedal) => x.id === curId);
+      if (refreshed) { this.selectedMedal = refreshed; }
+      this.medalFeedback = '已同步最新社区勋章数据';
+    } finally {
+      if (this.dashboardMounted) { this.medalBusy = false; }
+    }
+  }
+
   @Builder
   medalShowcaseSheetBuilder() {
     Column({ space: 12 }) {
@@ -1065,19 +1087,8 @@ export struct HarmonyDashboardPage {
         HarmonySheetHeader({
           title: this.selectedMedal.title,
           cancelText: '关闭',
-          actionText: this.medalBusy ? '刷新中' : '刷新勋章',
-          actionEnabled: !this.medalBusy,
-          onCancel: () => { this.showMedalSheet = false; },
-          onAction: async () => {
-            this.medalBusy = true;
-            const nextState = await MoviePilotRepository.shared().refreshCommunityMedals();
-            this.community = nextState;
-            const curId = this.selectedMedal ? this.selectedMedal.id : '';
-            const refreshed = nextState.medals.find((x: MpCommunityMedal) => x.id === curId);
-            if (refreshed) { this.selectedMedal = refreshed; }
-            this.medalFeedback = '已同步最新社区勋章数据';
-            this.medalBusy = false;
-          }
+          actionText: '',
+          onCancel: () => { this.showMedalSheet = false; }
         })
 
         if (this.community.medals.length > 1) {
@@ -1137,6 +1148,7 @@ export struct HarmonyDashboardPage {
             .width(204)
             .height('100%')
 
+            Refresh({ refreshing: $$this.medalBusy }) {
             Scroll() {
               Column({ space: 12 }) {
                 this.medalDetailActionBodyBuilder(this.selectedMedal)
@@ -1146,12 +1158,17 @@ export struct HarmonyDashboardPage {
             }
             .align(Alignment.Top)
             .scrollBar(BarState.Off)
+            .width('100%')
+            .height('100%')
+            }
+            .onRefreshing(() => { this.refreshSelectedMedalData(); })
             .layoutWeight(1)
             .height('100%')
           }
           .width('100%')
           .layoutWeight(1)
         } else {
+          Refresh({ refreshing: $$this.medalBusy }) {
           Scroll() {
             Column({ space: 14 }) {
               CommunityMedal3DComponent({
@@ -1172,6 +1189,10 @@ export struct HarmonyDashboardPage {
           }
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+          }
+          .onRefreshing(() => { this.refreshSelectedMedalData(); })
           .layoutWeight(1)
           .width('100%')
         }
@@ -1740,6 +1761,7 @@ export struct HarmonyDiagnosticsPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @Prop initialSection: string = 'schedulers'; // 'check' | 'schedulers' | 'logs' | 'words' | 'recognize' | 'network'
   @State private loading: boolean = true;
+  @State private refreshingSection: boolean = false;
   @State private notice: string = '';
   @State private noticeIsError: boolean = false;
 
@@ -2181,6 +2203,7 @@ export struct HarmonyDiagnosticsPage {
 
   @Builder
   healthCheckSectionBuilder() {
+    Refresh({ refreshing: $$this.refreshingSection }) {
     Scroll() {
       Column() {
         Column({ space: 12 }) {
@@ -2464,8 +2487,15 @@ export struct HarmonyDiagnosticsPage {
     }
     .align(Alignment.Top)
     .scrollBar(BarState.Off)
-    .layoutWeight(1)
     .width('100%')
+    .height('100%')
+    }
+    .onRefreshing(() => {
+      this.loadCurrentSection().finally(() => {
+        if (!this.disposed) { this.refreshingSection = false; }
+      });
+    })
+    .layoutWeight(1)
   }
 
   @Builder
@@ -2552,6 +2582,7 @@ export struct HarmonyDiagnosticsPage {
       }
       .padding({ left: 16, right: 16 })
 
+      Refresh({ refreshing: $$this.refreshingSection }) {
       Scroll() {
         Column({ space: 8 }) {
           if (this.loading && this.logEntries.length === 0) {
@@ -2636,6 +2667,14 @@ export struct HarmonyDiagnosticsPage {
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadCurrentSection().finally(() => {
+          if (!this.disposed) { this.refreshingSection = false; }
+        });
+      })
       .layoutWeight(1)
     }
     .layoutWeight(1)
@@ -3056,10 +3095,7 @@ export struct HarmonyDiagnosticsPage {
       } else {
         NativeBackHeader({
           title: this.pageTitle(),
-          trailingSymbol: this.initialSection === 'recognize' ? '' : 'sys.symbol.arrow_clockwise',
-          trailingAccessibility: '刷新',
-          onBack: () => this.onBack(),
-          onTrailingClick: () => this.loadCurrentSection()
+          onBack: () => this.onBack()
         })
       }
 
@@ -3186,12 +3222,29 @@ export struct HarmonyDiagnosticsPage {
             bottomPadding: 44
           })
         } else if (this.netRows.length === 0) {
-          Column({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.worldclock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-            Text('暂无网络测试目标').fontSize(14).fontColor(mpSecondaryText(this.isDark))
-          }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+          Refresh({ refreshing: $$this.refreshingSection }) {
+            Scroll() {
+              Column({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.worldclock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+                Text('暂无网络测试目标').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+              }
+              .width('100%')
+              .constraintSize({ minHeight: '100%' })
+              .justifyContent(FlexAlign.Center)
+            }
+            .width('100%')
+            .height('100%')
+            .scrollBar(BarState.Off)
+          }
+          .onRefreshing(() => {
+            this.loadCurrentSection().finally(() => {
+              if (!this.disposed) { this.refreshingSection = false; }
+            });
+          })
+          .layoutWeight(1)
         } else {
-          Grid() {
+          Refresh({ refreshing: $$this.refreshingSection }) {
+            Grid() {
             ForEach(this.netRows, (row: HarmonyNetTestRow) => {
               GridItem() {
                 CinematicPanel({ panelPadding: 13, cornerRadius: 16 }) {
@@ -3259,6 +3312,14 @@ export struct HarmonyDiagnosticsPage {
           .rowsGap(10)
           .padding({ left: 16, right: 16, bottom: 44 })
           .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+          }
+          .onRefreshing(() => {
+            this.loadCurrentSection().finally(() => {
+              if (!this.disposed) { this.refreshingSection = false; }
+            });
+          })
           .layoutWeight(1)
         }
       } else if (this.initialSection === 'check') {
@@ -3273,12 +3334,29 @@ export struct HarmonyDiagnosticsPage {
             bottomPadding: 44
           })
         } else if (this.schedulers.length === 0) {
-          Column({ space: 8 }) {
-            SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-            Text('暂无后台定时服务记录').fontSize(14).fontColor(mpSecondaryText(this.isDark))
-          }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+          Refresh({ refreshing: $$this.refreshingSection }) {
+            Scroll() {
+              Column({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+                Text('暂无后台定时服务记录').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+              }
+              .width('100%')
+              .constraintSize({ minHeight: '100%' })
+              .justifyContent(FlexAlign.Center)
+            }
+            .width('100%')
+            .height('100%')
+            .scrollBar(BarState.Off)
+          }
+          .onRefreshing(() => {
+            this.loadCurrentSection().finally(() => {
+              if (!this.disposed) { this.refreshingSection = false; }
+            });
+          })
+          .layoutWeight(1)
         } else {
-          Grid() {
+          Refresh({ refreshing: $$this.refreshingSection }) {
+            Grid() {
             ForEach(this.schedulers, (s: MpSchedulerItem) => {
               GridItem() {
                 CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
@@ -3307,6 +3385,14 @@ export struct HarmonyDiagnosticsPage {
           .rowsGap(10)
           .padding({ left: 16, right: 16, bottom: 44 })
           .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+          }
+          .onRefreshing(() => {
+            this.loadCurrentSection().finally(() => {
+              if (!this.disposed) { this.refreshingSection = false; }
+            });
+          })
           .layoutWeight(1)
         }
       }

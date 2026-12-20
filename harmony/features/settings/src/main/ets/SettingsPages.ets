@@ -885,6 +885,8 @@ export struct HarmonyPluginsPage {
   @State private marketPlugins: MpPluginItem[] = [];
   @State private marketLoadedOnce: boolean = false;
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
+  @State private refreshingPluginLogs: boolean = false;
   @State private installingId: string = '';
   @State private listNotice: string = '';
   @State private activePlugin: MpPluginItem | null = null;
@@ -1647,6 +1649,21 @@ export struct HarmonyPluginsPage {
     }
   }
 
+  private async refreshPluginLogs(): Promise<void> {
+    const pl = this.logTargetPlugin;
+    if (!pl) {
+      this.refreshingPluginLogs = false;
+      return;
+    }
+    this.loadingPluginLogs = true;
+    try {
+      this.pluginLogLines = await MoviePilotRepository.shared().fetchPluginLogs(pl.id, 200);
+    } finally {
+      this.loadingPluginLogs = false;
+      this.refreshingPluginLogs = false;
+    }
+  }
+
   /** 用日志级别区分正文颜色，保留原始文本内容。 */
   private logLineColor(line: string): ResourceColor {
     const upper = line.toUpperCase();
@@ -1802,14 +1819,8 @@ export struct HarmonyPluginsPage {
       HarmonySheetHeader({
         title: this.logTargetPlugin ? `${this.logTargetPlugin.pluginName} · 日志` : '插件日志',
         cancelText: '关闭',
-        actionText: this.loadingPluginLogs ? '加载中' : '刷新',
-        actionEnabled: !this.loadingPluginLogs,
-        onCancel: () => { this.showPluginLogSheet = false; },
-        onAction: () => {
-          if (this.logTargetPlugin) {
-            this.openLogsForPlugin(this.logTargetPlugin);
-          }
-        }
+        actionText: '',
+        onCancel: () => { this.showPluginLogSheet = false; }
       })
 
       if (this.loadingPluginLogs && this.pluginLogLines.length === 0) {
@@ -1821,32 +1832,45 @@ export struct HarmonyPluginsPage {
         .layoutWeight(1)
         .justifyContent(FlexAlign.Center)
       } else if (this.pluginLogLines.length === 0) {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(34).fontColor([mpSecondaryText(this.isDark)])
-          Text('当前插件暂无输出日志记录').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-      } else {
-        Scroll() {
-          Column({ space: 6 }) {
-            ForEach(this.pluginLogLines, (ln: string, idx: number) => {
-              Text(ln)
-                .fontSize(11.5)
-                .fontColor(this.logLineColor(ln))
-                .width('100%')
-            }, (ln: string, idx: number) => `${idx}_${ln.length}`)
+        Refresh({ refreshing: $$this.refreshingPluginLogs }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(34).fontColor([mpSecondaryText(this.isDark)])
+              Text('当前插件暂无输出日志记录').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
           }
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
-          .padding(12)
+          .height('100%')
+          .scrollBar(BarState.Off)
         }
-        .align(Alignment.TopStart)
-        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-        .borderRadius(16)
+        .onRefreshing(() => { this.refreshPluginLogs(); })
         .layoutWeight(1)
-        .width('100%')
+      } else {
+        Refresh({ refreshing: $$this.refreshingPluginLogs }) {
+          Scroll() {
+            Column({ space: 6 }) {
+              ForEach(this.pluginLogLines, (ln: string, idx: number) => {
+                Text(ln)
+                  .fontSize(11.5)
+                  .fontColor(this.logLineColor(ln))
+                  .width('100%')
+              }, (ln: string, idx: number) => `${idx}_${ln.length}`)
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding(12)
+          }
+          .align(Alignment.TopStart)
+          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          .borderRadius(16)
+          .width('100%')
+          .height('100%')
+        }
+        .onRefreshing(() => { this.refreshPluginLogs(); })
+        .layoutWeight(1)
       }
     }
     .padding({ left: 20, right: 20, top: 14, bottom: 24 })
@@ -2087,26 +2111,39 @@ export struct HarmonyPluginsPage {
   @Builder
   private pluginListBodyBuilder(items: MpPluginItem[]) {
     if (items.length === 0) {
-      Column({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.puzzle')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-        Text(this.activeTabIdx === 1 && pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0
-          ? '当前筛选条件下没有匹配的插件' : '暂无匹配的插件条目')
-          .fontSize(14).fontColor(mpSecondaryText(this.isDark))
-        if (this.activeTabIdx === 1 && pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0) {
-          Text('请调整作者、标签或仓库；搜索关键词会继续叠加筛选。')
-            .fontSize(12).fontColor(mpSecondaryText(this.isDark))
-          Button('清空全部筛选')
-            .height(36)
-            .fontColor(this.accentHex)
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .onClick(() => { this.clearAllMarketFacets(); })
+      Refresh({ refreshing: $$this.refreshing }) {
+        Scroll() {
+          Column({ space: 8 }) {
+            SymbolGlyph($r('sys.symbol.puzzle')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+            Text(this.activeTabIdx === 1 && pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0
+              ? '当前筛选条件下没有匹配的插件' : '暂无匹配的插件条目')
+              .fontSize(14).fontColor(mpSecondaryText(this.isDark))
+            if (this.activeTabIdx === 1 && pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0) {
+              Text('请调整作者、标签或仓库；搜索关键词会继续叠加筛选。')
+                .fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              Button('清空全部筛选')
+                .height(36)
+                .fontColor(this.accentHex)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .onClick(() => { this.clearAllMarketFacets(); })
+            }
+          }
+          .width('100%')
+          .constraintSize({ minHeight: '100%' })
+          .justifyContent(FlexAlign.Center)
         }
+        .width('100%')
+        .height('100%')
+        .scrollBar(BarState.Off)
       }
-      .width('100%')
+      .onRefreshing(() => {
+        const task = this.activeTabIdx === 0 ? this.loadInstalled() : this.loadMarketIfNeeded(true);
+        task.finally(() => { this.refreshing = false; });
+      })
       .layoutWeight(1)
-      .justifyContent(FlexAlign.Center)
     } else {
-      Grid() {
+      Refresh({ refreshing: $$this.refreshing }) {
+        Grid() {
         ForEach(items, (pl: MpPluginItem) => {
           GridItem() {
             HarmonyPluginCard({
@@ -2146,6 +2183,13 @@ export struct HarmonyPluginsPage {
       .rowsGap(10)
       .padding({ left: 16, right: 16, top: 2, bottom: 44 })
       .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        const task = this.activeTabIdx === 0 ? this.loadInstalled() : this.loadMarketIfNeeded(true);
+        task.finally(() => { this.refreshing = false; });
+      })
       .layoutWeight(1)
     }
   }
@@ -2276,16 +2320,7 @@ export struct HarmonyPluginsPage {
       Column({ space: 10 }) {
         NativeBackHeader({
           title: '插件中心',
-          trailingSymbol: 'sys.symbol.arrow_clockwise',
-          trailingAccessibility: '刷新插件列表',
-          onBack: () => this.onBack(),
-          onTrailingClick: () => {
-            if (this.activeTabIdx === 0) {
-              this.loadInstalled();
-            } else {
-              this.loadMarketIfNeeded(true);
-            }
-          }
+          onBack: () => this.onBack()
         })
 
         HarmonyPillTabBar({
@@ -2609,6 +2644,7 @@ export struct HarmonySettingsHubPage {
   @State private showMediaServerBindingsSheet: boolean = false;
   @State private mediaServerBindings: MpMediaServerAccountBinding[] = [];
   @State private loadingBindings: boolean = false;
+  @State private refreshingBindings: boolean = false;
   @State private bindingsNotice: string = '';
   @State private showAccountBindSheet: boolean = false;
   @State private bindTargetServer: string = '';
@@ -7431,15 +7467,6 @@ export struct HarmonySettingsHubPage {
               .fontSize(13)
               .fontColor(mpSecondaryText(this.isDark))
               .layoutWeight(1)
-            Text(this.loadingBindings ? '刷新中…' : '刷新')
-              .fontSize(12.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.accentHex)
-              .onClick(() => {
-                if (!this.loadingBindings) {
-                  this.loadMediaServerBindings();
-                }
-              })
           }.width('100%')
 
           if (this.bindingsNotice.length > 0) {
@@ -7998,8 +8025,10 @@ export struct HarmonySettingsHubPage {
     MoviePilotRepository.shared().fetchMediaServerAccountBindings().then((list: MpMediaServerAccountBinding[]) => {
       this.mediaServerBindings = list;
       this.loadingBindings = false;
+      this.refreshingBindings = false;
     }).catch(() => {
       this.loadingBindings = false;
+      this.refreshingBindings = false;
     });
   }
 
@@ -8204,12 +8233,11 @@ export struct HarmonySettingsHubPage {
       HarmonySheetHeader({
         title: '绑定媒体服务器账号',
         cancelText: '关闭',
-        actionText: this.loadingBindings ? '刷新中' : '刷新',
-        actionEnabled: !this.loadingBindings,
-        onCancel: () => { this.showMediaServerBindingsSheet = false; },
-        onAction: () => { this.loadMediaServerBindings(); }
+        actionText: '',
+        onCancel: () => { this.showMediaServerBindingsSheet = false; }
       })
 
+      Refresh({ refreshing: $$this.refreshingBindings }) {
       Scroll() {
         Column({ space: 12 }) {
           if (this.bindingsNotice.length > 0) {
@@ -8299,7 +8327,10 @@ export struct HarmonySettingsHubPage {
             .fontColor(mpSecondaryText(this.isDark))
             .width('100%')
         }.width('100%').padding({ bottom: 24 })
-      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+      }.align(Alignment.Top).scrollBar(BarState.Off).width('100%').height('100%')
+      }
+      .onRefreshing(() => { this.loadMediaServerBindings(); })
+      .layoutWeight(1)
     }
     .padding(20)
     .width('100%')
@@ -8386,6 +8417,16 @@ export struct HarmonySettingsHubPage {
     .alignItems(HorizontalAlign.Start)
   }
 
+  private async refreshMedalsSheet(): Promise<void> {
+    this.medalBusy = true;
+    try {
+      this.community = await MoviePilotRepository.shared().refreshCommunityMedals();
+      this.medalNotice = '已同步最新社区勋章解锁状态';
+    } finally {
+      this.medalBusy = false;
+    }
+  }
+
   @Builder
   medalsSheetBuilder() {
     Column({ space: 10 }) {
@@ -8394,15 +8435,8 @@ export struct HarmonySettingsHubPage {
           ? '社区勋章'
           : `社区勋章 (${this.community.earnedCount}/${this.community.totalCount})`,
         cancelText: '关闭',
-        actionText: this.medalBusy ? '刷新中' : '刷新勋章',
-        actionEnabled: !this.medalBusy,
-        onCancel: () => { this.showMedalsSheet = false; },
-        onAction: async () => {
-          this.medalBusy = true;
-          this.community = await MoviePilotRepository.shared().refreshCommunityMedals();
-          this.medalBusy = false;
-          this.medalNotice = '已同步最新社区勋章解锁状态';
-        }
+        actionText: '',
+        onCancel: () => { this.showMedalsSheet = false; }
       })
 
       if (this.medalNotice.length > 0) {
@@ -8440,6 +8474,7 @@ export struct HarmonySettingsHubPage {
             .width(204)
             .height('100%')
 
+            Refresh({ refreshing: $$this.medalBusy }) {
             Scroll() {
               Column({ space: 12 }) {
                 Scroll() {
@@ -8469,6 +8504,10 @@ export struct HarmonySettingsHubPage {
             }
             .align(Alignment.Top)
             .scrollBar(BarState.Off)
+            .width('100%')
+            .height('100%')
+            }
+            .onRefreshing(() => { this.refreshMedalsSheet(); })
             .layoutWeight(1)
             .height('100%')
           }
@@ -8492,6 +8531,7 @@ export struct HarmonySettingsHubPage {
             }
           }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
 
+          Refresh({ refreshing: $$this.medalBusy }) {
           Scroll() {
             Column({ space: 14 }) {
               CommunityMedal3DComponent({
@@ -8512,6 +8552,10 @@ export struct HarmonySettingsHubPage {
           }
           .align(Alignment.Top)
           .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+          }
+          .onRefreshing(() => { this.refreshMedalsSheet(); })
           .layoutWeight(1)
           .width('100%')
         }

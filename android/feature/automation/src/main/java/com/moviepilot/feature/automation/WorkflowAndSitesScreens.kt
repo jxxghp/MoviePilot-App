@@ -2361,6 +2361,11 @@ private fun SiteDataDetailSheet(
     val updatedDay = latest?.updatedDay?.ifBlank { null } ?: site.updatedDay.ifBlank { "--" }
 
     NativeGlassSheet(onDismissRequest = onDismiss) {
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = { scope.launch { loadHistory(refresh = true) } },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2395,13 +2400,6 @@ private fun SiteDataDetailSheet(
                         Text(site.name, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text(site.url.ifBlank { "https://${site.domain}/" }, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    NativeAdaptivePill(
-                        title = if (refreshing) "刷新中" else "刷新数据",
-                        selected = true,
-                        icon = Icons.Rounded.Refresh,
-                        enabled = !refreshing,
-                        onClick = { scope.launch { loadHistory(refresh = true) } },
-                    )
                 }
             }
 
@@ -2602,6 +2600,7 @@ private fun SiteDataDetailSheet(
                 }
             }
             Spacer(Modifier.height(22.dp))
+        }
         }
     }
 }

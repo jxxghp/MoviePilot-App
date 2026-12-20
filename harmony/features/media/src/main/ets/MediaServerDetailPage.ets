@@ -99,6 +99,7 @@ export struct HarmonyMediaServerDetailPage {
   };
 
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private detail: MpMediaServerDetail | null = null;
   @State private partDetail: MpMediaServerDetail | null = null;
   private partDetailSeq: number = 0;
@@ -1684,6 +1685,7 @@ export struct HarmonyMediaServerDetailPage {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      Refresh({ refreshing: $$this.refreshing }) {
       Scroll(this.scroller) {
         Column({ space: this.isShortLandscape() ? 14 : 20 }) {
           // 1. 顶部响应式 Hero 背景
@@ -2124,6 +2126,12 @@ export struct HarmonyMediaServerDetailPage {
         const off = this.scroller.currentOffset();
         this.scrollOffsetY = off ? off.yOffset : 0;
         HarmonyMediaZoomStore.setDetailAtTop(this.scrollOffsetY <= 1);
+      })
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadAll().finally(() => { this.refreshing = false; });
       })
       .width('100%')
       .height('100%')

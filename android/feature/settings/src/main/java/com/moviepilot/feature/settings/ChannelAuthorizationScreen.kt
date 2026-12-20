@@ -44,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -212,13 +213,13 @@ fun ChannelAuthorizationScreen(
                     onClick = { showCreateSheet = true },
                 )
             }
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.Refresh,
-                contentDescription = "刷新授权列表",
-                onClick = { scope.launch { reloadRecords() } },
-            )
         },
     ) {
+        PullToRefreshBox(
+            isRefreshing = isLoadingRecords && records.isNotEmpty(),
+            onRefresh = { scope.launch { reloadRecords() } },
+            modifier = Modifier.fillMaxSize(),
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
@@ -597,6 +598,7 @@ fun ChannelAuthorizationScreen(
                     }
                 }
             }
+        }
         }
     }
 

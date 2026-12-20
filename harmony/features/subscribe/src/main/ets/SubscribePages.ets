@@ -157,6 +157,9 @@ export struct HarmonySubscriptionsPage {
   @State private forkingShareId: number = -1;
   @State private feedbackMsg: string = '';
   @State private refreshing: boolean = false;
+  @State private refreshingFiles: boolean = false;
+  @State private refreshingHistory: boolean = false;
+  @State private refreshingShares: boolean = false;
   @State private airRefreshToken: number = 0;
 
   // 订阅历史状态（对齐 Web SubscribeHistoryDialog）
@@ -1258,16 +1261,11 @@ export struct HarmonySubscriptionsPage {
       HarmonySheetHeader({
         title: '订阅文件详情',
         cancelText: '关闭',
-        actionText: this.loadingFiles ? '加载中' : '刷新',
-        actionEnabled: !this.loadingFiles && this.filesTargetSub !== null,
-        onCancel: () => { this.showFilesSheet = false; },
-        onAction: () => {
-          if (this.filesTargetSub) {
-            this.reloadFilesSheet(this.filesTargetSub.id);
-          }
-        }
+        actionText: '',
+        onCancel: () => { this.showFilesSheet = false; }
       })
 
+      Refresh({ refreshing: $$this.refreshingFiles }) {
       Scroll() {
         Column({ space: 14 }) {
           // 1. 顶部订阅摘要与三项统计卡片
@@ -1533,8 +1531,19 @@ export struct HarmonySubscriptionsPage {
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
-      .layoutWeight(1)
+      .height('100%')
       .width('100%')
+      }
+      .onRefreshing(() => {
+        if (this.filesTargetSub) {
+          this.reloadFilesSheet(this.filesTargetSub.id).finally(() => {
+            this.refreshingFiles = false;
+          });
+        } else {
+          this.refreshingFiles = false;
+        }
+      })
+      .layoutWeight(1)
     }
     .padding(20)
     .width('100%')
@@ -1719,18 +1728,27 @@ export struct HarmonySubscriptionsPage {
         .onRefreshing(() => { this.loadPopularPage(true); })
         .layoutWeight(1)
       } else {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.flame')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          Text(harmonyText(this.locale, this.getUIContext(), this.failedPopularPage === 1 ? '暂时无法载入热门推荐' : '暂无热门推荐'))
-            .fontSize(14).fontColor(mpSecondaryText(this.isDark))
-          if (this.failedPopularPage === 1) {
-            NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '重试'),
-              onTap: () => { this.loadPopularPage(true); } })
+        Refresh({ refreshing: $$this.refreshingPopular }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.flame')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+              Text(harmonyText(this.locale, this.getUIContext(), this.failedPopularPage === 1 ? '暂时无法载入热门推荐' : '暂无热门推荐'))
+                .fontSize(14).fontColor(mpSecondaryText(this.isDark))
+              if (this.failedPopularPage === 1) {
+                NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '重试'),
+                  onTap: () => { this.loadPopularPage(true); } })
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
           }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
         }
-        .width('100%')
+        .onRefreshing(() => { this.loadPopularPage(true); })
         .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
       }
     }
   }
@@ -1866,30 +1884,57 @@ export struct HarmonySubscriptionsPage {
           bottomPadding: 44
         })
       } else if (this.historyLoadFailed && this.historyItems.length === 0) {
-        Column({ space: 10 }) {
-          SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          Text('暂时无法载入订阅历史').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-          Text('请检查网络连接或点击重试').fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
-          NativeAdaptivePill({
-            title: '重试',
-            selected: true,
-            onTap: () => { this.reloadHistoryFirstPage(); }
-          })
+        Refresh({ refreshing: $$this.refreshingHistory }) {
+          Scroll() {
+            Column({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+              Text('暂时无法载入订阅历史').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              Text('请检查网络连接或点击重试').fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
+              NativeAdaptivePill({
+                title: '重试',
+                selected: true,
+                onTap: () => { this.reloadHistoryFirstPage(); }
+              })
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
         }
-        .width('100%')
+        .onRefreshing(() => {
+          this.reloadHistoryFirstPage().finally(() => {
+            this.refreshingHistory = false;
+          });
+        })
         .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
       } else if (this.historyItems.length === 0) {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          Text('没有已完成的订阅').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-          Text('完成的订阅会显示在这里').fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
+        Refresh({ refreshing: $$this.refreshingHistory }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+              Text('没有已完成的订阅').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+              Text('完成的订阅会显示在这里').fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
         }
-        .width('100%')
+        .onRefreshing(() => {
+          this.reloadHistoryFirstPage().finally(() => {
+            this.refreshingHistory = false;
+          });
+        })
         .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
       } else {
-        Grid() {
+        Refresh({ refreshing: $$this.refreshingHistory }) {
+          Grid() {
           ForEach(this.historyItems, (sub: MpSubscribeItem) => {
             GridItem() {
               Column() {
@@ -2013,10 +2058,18 @@ export struct HarmonySubscriptionsPage {
         .rowsGap(12)
         .padding({ left: 16, right: 16, top: 4, bottom: 44 })
         .scrollBar(BarState.Off)
-        .layoutWeight(1)
+        .width('100%')
+        .height('100%')
         .onReachEnd(() => {
           this.loadMoreHistoryIfNeeded();
         })
+        }
+        .onRefreshing(() => {
+          this.reloadHistoryFirstPage().finally(() => {
+            this.refreshingHistory = false;
+          });
+        })
+        .layoutWeight(1)
       }
     }
     .width('100%')
@@ -2081,18 +2134,7 @@ export struct HarmonySubscriptionsPage {
               : (this.initialMode === 'history'
                 ? '订阅历史'
                 : (this.loading && this.items.length === 0 ? this.initialTitle : `${this.initialTitle} (${this.items.length})`))),
-          trailingSymbol: (this.initialMode === 'calendar' || this.initialMode === 'history') ? 'sys.symbol.arrow_clockwise' : '',
-          trailingAccessibility: this.initialMode === 'calendar'
-            ? '刷新日历'
-            : (this.initialMode === 'history' ? '刷新订阅历史' : ''),
-          onBack: () => this.onBack(),
-          onTrailingClick: () => {
-            if (this.initialMode === 'calendar') {
-              this.calendarRefreshRevision += 1;
-            } else if (this.initialMode === 'history') {
-              this.reloadHistoryFirstPage();
-            }
-          }
+          onBack: () => this.onBack()
         })
       } else {
         HarmonyPageHeader({
@@ -2154,13 +2196,22 @@ export struct HarmonySubscriptionsPage {
               bottomPadding: this.showBack ? 40 : 128
             })
           } else if (this.filteredItems().length === 0) {
-            Column({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.bookmark')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-              Text('暂无匹配的订阅条目').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+            Refresh({ refreshing: $$this.refreshing }) {
+              Scroll() {
+                Column({ space: 8 }) {
+                  SymbolGlyph($r('sys.symbol.bookmark')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+                  Text('暂无匹配的订阅条目').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+                }
+                .width('100%')
+                .constraintSize({ minHeight: '100%' })
+                .justifyContent(FlexAlign.Center)
+              }
+              .width('100%')
+              .height('100%')
+              .scrollBar(BarState.Off)
             }
-            .width('100%')
+            .onRefreshing(() => { this.refreshSubscriptions(); })
             .layoutWeight(1)
-            .justifyContent(FlexAlign.Center)
           } else {
             Refresh({ refreshing: $$this.refreshing }) {
             Grid() {
@@ -2218,10 +2269,12 @@ export struct HarmonySubscriptionsPage {
                 },
                 onSubmit: () => { this.loadSharePage(true); }
               }).layoutWeight(1)
-              NativeAdaptivePill({
-                title: harmonyText(this.locale, this.getUIContext(), this.shareDraft.trim().length > 0 ? '搜索' : '刷新'),
-                onTap: () => { this.loadSharePage(true); }
-              })
+              if (this.shareDraft.trim().length > 0) {
+                NativeAdaptivePill({
+                  title: harmonyText(this.locale, this.getUIContext(), '搜索'),
+                  onTap: () => { this.loadSharePage(true); }
+                })
+              }
             }.padding({ left: 16, right: 16, top: 6 }).width('100%')
           }
 
@@ -2234,19 +2287,31 @@ export struct HarmonySubscriptionsPage {
               bottomPadding: this.showBack ? 40 : 128
             })
           } else if (this.shares.length === 0) {
-            Column({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.flame')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-              Text(harmonyText(this.locale, this.getUIContext(),
-                this.failedSharePage === 1 ? '暂时无法载入订阅分享' : '暂无匹配的订阅分享'))
-                .fontSize(14).fontColor(mpSecondaryText(this.isDark))
-              if (this.failedSharePage === 1) {
-                NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '重试'), onTap: () => { this.loadSharePage(true); } })
+            Refresh({ refreshing: $$this.refreshingShares }) {
+              Scroll() {
+                Column({ space: 8 }) {
+                  SymbolGlyph($r('sys.symbol.flame')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+                  Text(harmonyText(this.locale, this.getUIContext(),
+                    this.failedSharePage === 1 ? '暂时无法载入订阅分享' : '暂无匹配的订阅分享'))
+                    .fontSize(14).fontColor(mpSecondaryText(this.isDark))
+                  if (this.failedSharePage === 1) {
+                    NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '重试'), onTap: () => { this.loadSharePage(true); } })
+                  }
+                }
+                .width('100%')
+                .constraintSize({ minHeight: '100%' })
+                .justifyContent(FlexAlign.Center)
               }
+              .width('100%')
+              .height('100%')
+              .scrollBar(BarState.Off)
             }
-            .width('100%')
+            .onRefreshing(() => {
+              this.loadSharePage(true).finally(() => { this.refreshingShares = false; });
+            })
             .layoutWeight(1)
-            .justifyContent(FlexAlign.Center)
           } else {
+            Refresh({ refreshing: $$this.refreshingShares }) {
             Grid(this.shareGridScroller) {
               ForEach(this.shares, (sh: MpSubscribeShareItem) => {
                 GridItem() {
@@ -2365,8 +2430,14 @@ export struct HarmonySubscriptionsPage {
             .rowsGap(10)
             .padding({ left: 16, right: 16, top: 6, bottom: this.showBack ? 40 : 128 })
             .scrollBar(BarState.Off)
-            .layoutWeight(1)
+            .width('100%')
+            .height('100%')
             .onReachEnd(() => { this.loadSharePage(false); })
+            }
+            .onRefreshing(() => {
+              this.loadSharePage(true).finally(() => { this.refreshingShares = false; });
+            })
+            .layoutWeight(1)
           }
         } else {
           this.calendarListBuilder()

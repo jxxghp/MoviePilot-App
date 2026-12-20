@@ -57,6 +57,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -705,22 +706,6 @@ fun NativeCommunityMedalShowcaseOverlay(
                                     icon = Icons.Outlined.Info,
                                     onClick = { showDetailSheet = true },
                                 )
-                                if (onRefreshProfile != null) {
-                                    NativeAdaptivePill(
-                                        title = if (isRefreshing) "刷新中…" else "刷新数据",
-                                        selected = false,
-                                        icon = Icons.Rounded.Refresh,
-                                        onClick = {
-                                            if (!isRefreshing) {
-                                                scope.launch {
-                                                    isRefreshing = true
-                                                    onRefreshProfile()?.let { currentProfile = it }
-                                                    isRefreshing = false
-                                                }
-                                            }
-                                        },
-                                    )
-                                }
                             }
                         }
 
@@ -835,6 +820,11 @@ private fun NativeCommunityMedalDetailSheet(
     var showAllPlugins by remember { mutableStateOf(false) }
 
     NativeGlassSheet(onDismissRequest = onDismiss) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1028,29 +1018,17 @@ private fun NativeCommunityMedalDetailSheet(
                 }
             }
 
-            // 底部数据来源与刷新
+            // 底部数据来源说明（刷新改为下拉手势触发）
             CinematicPanel(padding = 12.dp) {
-                Row(
+                Text(
+                    "数据来自 MoviePilot Wiki 社区荣誉名单。",
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("数据来自 MoviePilot Wiki 社区荣誉名单。", color = colors.textSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.chipFill)
-                            .clickable(enabled = !isRefreshing, onClick = onRefresh)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(14.dp))
-                        Text(if (isRefreshing) "刷新中…" else "刷新", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
+                )
             }
             Spacer(Modifier.height(24.dp))
+        }
         }
     }
 }

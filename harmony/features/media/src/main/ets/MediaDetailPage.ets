@@ -73,6 +73,7 @@ export struct HarmonyMediaDetailPage {
   @State private activeSeasonNumber: number = 1;
   @State private tmdbEpisodes: MpTmdbEpisodeItem[] = [];
   @State private loadingDetail: boolean = true;
+  @State private refreshing: boolean = false;
   @State private loadingEpisodes: boolean = false;
   @State private playableSeriesMap: Record<string, Record<string, string>> = {};
   @State private remoteExistsMap: Record<string, number[]> = {};
@@ -863,6 +864,7 @@ export struct HarmonyMediaDetailPage {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      Refresh({ refreshing: $$this.refreshing }) {
       Scroll(this.scroller) {
         Column({ space: this.isShortLandscape() ? 14 : 18 }) {
           // 全幅主视觉
@@ -1212,6 +1214,12 @@ export struct HarmonyMediaDetailPage {
       })
       .width('100%')
       .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadDetail().finally(() => { this.refreshing = false; });
+      })
+      .width('100%')
+      .height('100%')
 
       NativeTopStatusBarBlur({ visibilityProgress: Math.min(1, Math.max(0, this.scrollOffsetY / 150)) })
 
@@ -1508,6 +1516,7 @@ export struct HarmonyMediaSeasonDetailPage {
   @State private playingEpisodeNum: number = -1;
   @State private overviewExpanded: boolean = false;
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private statusMsg: string = '';
   @State private statusIsError: boolean = false;
   @State private activeSubscribeEditor: MpSubscribeItem | null = null;
@@ -1773,12 +1782,10 @@ export struct HarmonyMediaSeasonDetailPage {
     Column({ space: 10 }) {
       NativeBackHeader({
         title: `${this.seriesItem.title} · ${this.seasonDisplayTitle()}`,
-        trailingSymbol: 'sys.symbol.arrow_clockwise',
-        trailingAccessibility: '刷新本季信息',
-        onBack: () => this.onBack(),
-        onTrailingClick: () => { this.loadSeasonAll(); }
+        onBack: () => this.onBack()
       })
 
+      Refresh({ refreshing: $$this.refreshing }) {
       Scroll() {
         Column({ space: 14 }) {
           // 1. 本季媒体信息头卡
@@ -2176,6 +2183,12 @@ export struct HarmonyMediaSeasonDetailPage {
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadSeasonAll().finally(() => { this.refreshing = false; });
+      })
       .layoutWeight(1)
 
       Blank().width(0).height(0).bindSheet($$this.showSubscribeEditorSheet, this.seasonSubscribeEditorSheetBuilder(), {

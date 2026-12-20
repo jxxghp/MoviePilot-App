@@ -1530,6 +1530,7 @@ export struct HarmonyDownloadsPage {
   @State private tasks: MpDownloadTask[] = [];
   @State private downloaders: DownloadClient[] = [];
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private failed: boolean = false;
   @State private notice: string = '';
   @State private busy: boolean = false;
@@ -1582,7 +1583,10 @@ export struct HarmonyDownloadsPage {
     } catch {
       if (id === this.generation) { this.failed = true; }
     } finally {
-      if (id === this.generation) { this.loading = false; }
+      if (id === this.generation) {
+        this.loading = false;
+        this.refreshing = false;
+      }
     }
   }
 
@@ -1849,11 +1853,8 @@ export struct HarmonyDownloadsPage {
     Column({ space: 12 }) {
       NativeBackHeader({
         title: (this.loading && this.tasks.length === 0) ? this.t('下载管理') : this.t('下载管理 (%d)', this.tasks.length),
-        trailingSymbol: 'sys.symbol.arrow_clockwise',
         backAccessibility: this.t('返回上一级'),
-        trailingAccessibility: this.t('刷新下载任务'),
-        onBack: () => this.onBack(),
-        onTrailingClick: () => this.loadDownloads()
+        onBack: () => this.onBack()
       })
 
       if (this.notice.length > 0) {
@@ -1867,22 +1868,48 @@ export struct HarmonyDownloadsPage {
           bottomPadding: 40
         })
       } else if (this.failed) {
-        Button(this.t('读取失败，点击重试')).onClick(() => { this.loadDownloads(); })
-      } else if (this.tasks.length === 0) {
-        Column() {
-          CinematicPanel({ panelPadding: 28, cornerRadius: 20 }) {
-            Column({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.arrow_down_circle')).fontSize(42).fontColor([mpSecondaryText(this.isDark)])
-              Text(this.t('当前没有正在进行的下载任务')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-              Text(this.t('从站点资源或订阅命中推送后将在此实时显示进度。')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column() {
+              Button(this.t('读取失败，点击重试')).onClick(() => { this.loadDownloads(); })
             }
             .width('100%')
-            .alignItems(HorizontalAlign.Center)
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
           }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
         }
-        .padding({ left: 16, right: 16, top: 20 })
+        .onRefreshing(() => { this.loadDownloads(); })
+        .layoutWeight(1)
+      } else if (this.tasks.length === 0) {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column() {
+              CinematicPanel({ panelPadding: 28, cornerRadius: 20 }) {
+                Column({ space: 10 }) {
+                  SymbolGlyph($r('sys.symbol.arrow_down_circle')).fontSize(42).fontColor([mpSecondaryText(this.isDark)])
+                  Text(this.t('当前没有正在进行的下载任务')).fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                  Text(this.t('从站点资源或订阅命中推送后将在此实时显示进度。')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                }
+                .width('100%')
+                .alignItems(HorizontalAlign.Center)
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .padding({ left: 16, right: 16, top: 20, bottom: 40 })
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+        }
+        .onRefreshing(() => { this.loadDownloads(); })
+        .layoutWeight(1)
       } else {
-        Grid() {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Grid() {
           ForEach(this.tasks, (task: MpDownloadTask) => {
             GridItem() {
               Column() {
@@ -1933,11 +1960,17 @@ export struct HarmonyDownloadsPage {
             }
           }, (task: MpDownloadTask, index: number) => JSON.stringify([String(this.generation), task.downloader, task.hash, String(index)]))
         }
-        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
-        .columnsGap(12)
-        .rowsGap(12)
-        .padding({ left: 16, right: 16, bottom: 40 })
-        .scrollBar(BarState.Off)
+            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+            .columnsGap(12)
+            .rowsGap(12)
+            .padding({ left: 16, right: 16, bottom: 40 })
+            .scrollBar(BarState.Off)
+            .width('100%')
+            .height('100%')
+        }
+        .onRefreshing(() => {
+          this.loadDownloads();
+        })
         .layoutWeight(1)
       }
       Blank().width(0).height(0).bindSheet($$this.showEditor, this.editorSheet(), {

@@ -765,7 +765,7 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
         onBack = onBack,
         actions = {
             ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.Refresh,
+                icon = Icons.Rounded.RestartAlt,
                 contentDescription = "恢复默认外观",
                 onClick = { store.resetToDefaults() },
             )
@@ -3168,12 +3168,6 @@ private fun PluginLogsSheet(
                     Text("${plugin.name} · 运行日志", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("plugins/${plugin.id.lowercase()}.log", color = colors.textMuted, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
                 }
-                NativeAdaptivePill(
-                    title = if (loading) "刷新中" else "刷新",
-                    selected = false,
-                    icon = Icons.Rounded.Refresh,
-                    onClick = { if (!loading) scope.launch { reloadLogs() } },
-                )
             }
 
             if (loading && lines.isEmpty()) {
@@ -3181,11 +3175,24 @@ private fun PluginLogsSheet(
                     CircularProgressIndicator(color = colors.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
                 }
             } else if (lines.isEmpty()) {
-                CinematicPanel(padding = 20.dp, showsShadow = false) {
-                    Text("当前插件暂无输出日志记录。", color = colors.textSecondary, fontSize = 13.5.sp)
+                PullToRefreshBox(
+                    isRefreshing = loading,
+                    onRefresh = { if (!loading) scope.launch { reloadLogs() } },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                        CinematicPanel(padding = 20.dp, showsShadow = false) {
+                            Text("当前插件暂无输出日志记录。", color = colors.textSecondary, fontSize = 13.5.sp)
+                        }
+                    }
                 }
             } else {
-                CinematicPanel(padding = 10.dp, showsShadow = false, modifier = Modifier.weight(1f, fill = false)) {
+                PullToRefreshBox(
+                    isRefreshing = loading,
+                    onRefresh = { if (!loading) scope.launch { reloadLogs() } },
+                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                ) {
+                CinematicPanel(padding = 10.dp, showsShadow = false, modifier = Modifier.fillMaxWidth()) {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         items(lines.size) { i ->
                             val ln = lines[i]
@@ -3205,6 +3212,7 @@ private fun PluginLogsSheet(
                             )
                         }
                     }
+                }
                 }
             }
             Spacer(Modifier.height(14.dp))

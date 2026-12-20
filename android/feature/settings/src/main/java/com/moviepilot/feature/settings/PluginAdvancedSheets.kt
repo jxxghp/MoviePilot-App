@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -172,13 +173,18 @@ internal fun PluginInstanceManagementSheet(
     }
     LaunchedEffect(state) { state.refresh() }
     NativeGlassSheet(onDismissRequest = { session.close(); onDismiss() }) {
+        PullToRefreshBox(
+            isRefreshing = state.busy,
+            onRefresh = state::refresh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                PluginAdvancedHeader("实例管理", plugin.name.ifBlank { plugin.id }, state.busy, state::refresh) {
+                PluginAdvancedHeader("实例管理", plugin.name.ifBlank { plugin.id }) {
                     session.close(); onDismiss()
                 }
                 Text("源插件：$sourceId", style = MaterialTheme.typography.bodySmall)
@@ -209,6 +215,7 @@ internal fun PluginInstanceManagementSheet(
                 )
             }
             item { Text("同一插件最多有一个默认调用目标；本体不可在此停用。停用分身可在本面板重新启用；旧版后端若未列出停用实例，也可从“分身”入口恢复。", style = MaterialTheme.typography.bodySmall) }
+        }
         }
     }
 }
@@ -304,13 +311,18 @@ private fun <T> PluginAdvancedReadSheet(
 ) {
     LaunchedEffect(reader) { reader.refresh() }
     NativeGlassSheet(onDismissRequest = { session.close(); onDismiss() }) {
+        PullToRefreshBox(
+            isRefreshing = reader.loading && reader.data != null,
+            onRefresh = reader::refresh,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                PluginAdvancedHeader(title, plugin.name.ifBlank { plugin.id }, reader.loading, reader::refresh) {
+                PluginAdvancedHeader(title, plugin.name.ifBlank { plugin.id }) {
                     session.close(); onDismiss()
                 }
                 Text(description, style = MaterialTheme.typography.bodyMedium)
@@ -319,24 +331,22 @@ private fun <T> PluginAdvancedReadSheet(
             reader.error?.let { message -> item { PluginAdvancedNotice(message, isError = true) } }
             reader.data?.let { content(it) }
         }
+        }
     }
 }
 
-/** 面板标题与允许换行的操作栏，不依赖固定宽度或单行省略。 */
+/** 面板标题与允许换行的关闭操作栏；刷新统一交由内容区下拉手势触发。 */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PluginAdvancedHeader(
     title: String,
     name: String,
-    busy: Boolean,
-    onRefresh: () -> Unit,
     onClose: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
         Text(name, style = MaterialTheme.typography.titleMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onRefresh, enabled = !busy) { Text(if (busy) "处理中…" else "刷新") }
             TextButton(onClick = onClose) { Text("关闭") }
         }
     }

@@ -2745,21 +2745,21 @@ fun SubscribeFilesSheet(
                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 textAlign = TextAlign.Center,
             )
-            IconButton(
-                onClick = { scope.launch { reloadFiles() } },
-                modifier = Modifier.size(36.dp),
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "刷新文件状态", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
-            }
+            Spacer(Modifier.size(36.dp))
         }
 
         val isInitialFilesLoading = loading && filesInfo == null
 
         ProvideSkeletonShimmer {
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = loading && filesInfo != null,
+            onRefresh = { scope.launch { reloadFiles() } },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false),
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -3089,6 +3089,7 @@ fun SubscribeFilesSheet(
             item(key = "sub_files_bottom_spacer") {
                 Spacer(Modifier.height(18.dp))
             }
+        }
         }
         }
     }
@@ -3557,13 +3558,6 @@ fun SubscribeHistoryScreen(
     ExpressiveTintedScaffold(
         title = "订阅历史",
         onBack = onBack,
-        actions = {
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.Refresh,
-                contentDescription = "刷新订阅历史",
-                onClick = { reloadTrigger += 1 },
-            )
-        },
         headerExtra = {
             ExpressivePillTabRow(
                 tabs = historyTypes,

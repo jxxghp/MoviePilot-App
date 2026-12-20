@@ -2665,13 +2665,6 @@ private fun BoxScope.MediaServerDetailTopBar(
                     },
                 )
             }
-            DropdownMenuItem(
-                text = { Text("刷新详情") },
-                onClick = {
-                    onShowMoreMenuChange(false)
-                    onRefresh()
-                },
-            )
         }
     }
 }

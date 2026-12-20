@@ -53,6 +53,7 @@ export struct ChannelAuthorizationSheet {
   @State private bindingGenerating: boolean = false;
 
   // 成员与通道数据
+  @State private refreshing: boolean = false;
   @State private members: MpAuthorizationItem[] = [];
   @State private channels: MpAuthorizationChannel[] = [];
   // 0: 待审批, 1: 已授权, 2: 已停用/拒绝, 3: 全部
@@ -103,7 +104,10 @@ export struct ChannelAuthorizationSheet {
         this.feedback = (error as Error).message || '加载渠道授权失败';
       }
     } finally {
-      if (!this.disposed) { this.loading = false; }
+      if (!this.disposed) {
+        this.loading = false;
+        this.refreshing = false;
+      }
     }
   }
 
@@ -359,8 +363,8 @@ export struct ChannelAuthorizationSheet {
         cancelText: this.formMode.length > 0 ? '返回' : '关闭',
         actionText: this.formMode.length > 0
           ? (this.busy ? '保存中' : '保存')
-          : (this.isSuperuser ? (this.loading ? '加载中' : '刷新') : ''),
-        actionEnabled: this.formMode.length > 0 ? !this.busy : (this.isSuperuser && !this.loading),
+          : '',
+        actionEnabled: this.formMode.length > 0 ? !this.busy : false,
         onCancel: () => {
           if (this.formMode.length > 0) {
             this.formMode = '';
@@ -372,8 +376,6 @@ export struct ChannelAuthorizationSheet {
         onAction: () => {
           if (this.formMode.length > 0) {
             this.submitMemberForm();
-          } else {
-            this.reloadSnapshot();
           }
         }
       })
@@ -385,24 +387,44 @@ export struct ChannelAuthorizationSheet {
           .width('100%')
       }
 
-      Scroll() {
-        Column({ space: 12 }) {
-          if (this.formMode.length > 0) {
+      if (this.formMode.length > 0) {
+        Scroll() {
+          Column({ space: 12 }) {
             this.buildMemberForm()
-          } else {
-            this.buildBindingCard()
-            if (this.isSuperuser) {
-              this.buildMembersSection()
-            }
           }
+          .width('100%')
+          .padding({ bottom: 24 })
         }
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
+        .layoutWeight(1)
         .width('100%')
-        .padding({ bottom: 24 })
+      } else {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column({ space: 12 }) {
+              this.buildBindingCard()
+              if (this.isSuperuser) {
+                this.buildMembersSection()
+              }
+            }
+            .width('100%')
+            .padding({ bottom: 24 })
+          }
+          .align(Alignment.Top)
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
+        }
+        .onRefreshing(() => {
+          if (this.isSuperuser) {
+            this.reloadSnapshot();
+          } else {
+            this.refreshing = false;
+          }
+        })
+        .layoutWeight(1)
       }
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
-      .layoutWeight(1)
-      .width('100%')
     }
     .padding(20)
     .width('100%')

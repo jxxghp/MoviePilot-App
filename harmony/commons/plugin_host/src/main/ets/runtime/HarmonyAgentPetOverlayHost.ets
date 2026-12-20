@@ -1009,6 +1009,7 @@ export struct HarmonyAgentPetPickerSheet {
   @State private draftPluginId: string = '';
   @State private draftKey: string = '';
   @State private hasEditedDraft: boolean = false;
+  @State private refreshingPets: boolean = false;
   onClose: () => void = () => {};
 
   /** 初始化页面可见期间所需的助手数据和宿主桥。 */
@@ -1074,6 +1075,7 @@ export struct HarmonyAgentPetPickerSheet {
           .width('100%')
       }
 
+      Refresh({ refreshing: $$this.refreshingPets }) {
       Scroll() {
         Column({ space: 10 }) {
           if (this.mgr().getAdminDefaultPetId().length > 0) {
@@ -1136,10 +1138,6 @@ export struct HarmonyAgentPetPickerSheet {
               .fontWeight(FontWeight.Medium)
               .fontColor(mpSecondaryText(this.isDark))
               .layoutWeight(1)
-            Text('刷新列表')
-              .fontSize(12)
-              .fontColor(this.accentHex)
-              .onClick(() => { HarmonyAgentPetManager.shared().refresh(true); })
           }
           .width('100%')
           .padding({ left: 4, right: 4, top: 2 })
@@ -1190,6 +1188,15 @@ export struct HarmonyAgentPetPickerSheet {
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.refreshingPets = true;
+        HarmonyAgentPetManager.shared().refresh(true).finally(() => {
+          this.refreshingPets = false;
+        });
+      })
       .layoutWeight(1)
     }
     .padding(20)

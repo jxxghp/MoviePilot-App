@@ -1029,7 +1029,7 @@ fun DashboardScreen(
                             item(key = "plugin-widget-${mod.id}") {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     NativeSectionHeader(title = meta.name.ifBlank { meta.id }, subtitle = "插件仪表盘")
-                                    // 刷新/失败不卸载最后成功的正文，首刷失败的卡也保留状态和重试入口。
+                                    // 刷新/失败不卸载最后成功的正文；正常状态交给外层下拉刷新，仅在失败时保留重试入口。
                                     card.body?.let { widgetJson ->
                                         NativePluginDataPageView(
                                             rawPageJson = widgetJson,
@@ -1042,24 +1042,26 @@ fun DashboardScreen(
                                             onRequestExit = onBackToDiscover,
                                         )
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Text(
-                                            pluginDashboardStatusLabel(card, pluginsActive),
-                                            modifier = Modifier.weight(1f),
-                                            color = if (card.error) colors.warning else colors.textMuted,
-                                            fontSize = 11.sp,
-                                        )
-                                        TextButton(
-                                            onClick = { pluginMonitor.retry(mod.id) },
-                                            enabled = pluginsActive && !card.loading,
+                                    if (card.error && pluginsActive) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(if (card.error || card.body == null) "重试" else "刷新", fontSize = 12.sp)
+                                            Text(
+                                                pluginDashboardStatusLabel(card, pluginsActive),
+                                                modifier = Modifier.weight(1f),
+                                                color = colors.warning,
+                                                fontSize = 11.sp,
+                                            )
+                                            TextButton(
+                                                onClick = { pluginMonitor.retry(mod.id) },
+                                                enabled = !card.loading,
+                                            ) {
+                                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("重试", fontSize = 12.sp)
+                                            }
                                         }
                                     }
                                 }
@@ -2033,21 +2035,7 @@ fun ShortcutsDiagnosticsScreen(
                     }
                 }
             }
-            "实时日志" -> {
-                {
-                    ExpressiveHeaderActionButton(
-                        icon = Icons.Rounded.Refresh,
-                        contentDescription = "刷新日志",
-                        onClick = {
-                            scope.launch {
-                                isRefreshingLogs = true
-                                liveLogs = repository.fetchSystemLogs(150)
-                                isRefreshingLogs = false
-                            }
-                        },
-                    )
-                }
-            }
+            "实时日志" -> null
             "网络测试" -> {
                 {
                     Surface(
@@ -2101,6 +2089,87 @@ fun ShortcutsDiagnosticsScreen(
                 Text(it, color = colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
             }
 
+            if (activeTool == "实时日志") {
+                PullToRefreshBox(
+                    isRefreshing = isRefreshingLogs && liveLogs.isNotEmpty(),
+                    onRefresh = {
+                        scope.launch {
+                            isRefreshingLogs = true
+                            liveLogs = repository.fetchSystemLogs(150)
+                            isRefreshingLogs = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(
+                            start = margin,
+                            end = margin,
+                            top = 14.dp,
+                            bottom = bottomOverlayInset + 28.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        item(key = "live_log_filter_bar") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val levels = listOf("全部", "INFO", "WARNING", "ERROR", "DEBUG")
+                                    items(levels) { lv ->
+                                        NativeAdaptivePill(
+                                            title = lv,
+                                            selected = logLevelFilter == lv,
+                                            onClick = { logLevelFilter = lv },
+                                        )
+                                    }
+                                }
+                                NativeFormSearchBar(
+                                    value = logKeyword,
+                                    onValueChange = { logKeyword = it },
+                                    placeholder = "过滤日志关键字（模块名 / 异常信息）",
+                                )
+                            }
+                        }
+                        if (isRefreshingLogs && liveLogs.isEmpty()) {
+                            item(key = "logs_skeleton") {
+                                NativeCardListSkeleton(
+                                    style = SkeletonCardStyle.LogLines,
+                                    count = 8,
+                                    contentPadding = PaddingValues(0.dp),
+                                    scrollable = false,
+                                )
+                            }
+                        } else if (filteredLogs.isEmpty()) {
+                            item {
+                                CinematicPanel(padding = 18.dp, showsShadow = false) {
+                                    Text(
+                                        text = if (liveLogs.isEmpty()) "暂无服务端实时日志输出" else "当前筛选条件下无匹配日志",
+                                        color = colors.textSecondary,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(filteredLogs) { idx, line ->
+                                val tint = when {
+                                    line.contains("ERROR", true) || line.contains("CRITICAL", true) -> colors.danger
+                                    line.contains("WARN", true) -> colors.warning
+                                    line.contains("DEBUG", true) -> colors.textMuted
+                                    else -> colors.textSecondary
+                                }
+                                CinematicPanel(padding = 10.dp, showsShadow = false) {
+                                    Text(
+                                        text = line,
+                                        color = tint,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
             LazyColumn(
                 contentPadding = PaddingValues(
                     start = margin,
@@ -2609,6 +2678,7 @@ fun ShortcutsDiagnosticsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

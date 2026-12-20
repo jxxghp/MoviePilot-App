@@ -28,6 +28,7 @@ export struct HarmonySubscribeCalendar {
   @State private showingDatePicker: boolean = false;
   @State private items: MpCalendarEpisodeItem[] = [];
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private failure: string = '';
   private loadGeneration: number = 0;
   onOpenSubscription: (subscription: MpSubscribeItem) => void = () => {};
@@ -277,30 +278,48 @@ export struct HarmonySubscribeCalendar {
           bottomPadding: this.bottomPadding
         })
       } else if (this.selectedItems().length > 0) {
-        Grid() {
-          ForEach(this.selectedItems(), (item: MpCalendarEpisodeItem) => {
-            GridItem() {
-              this.episodeCard(item)
-            }
-            .onClick(() => this.onOpenSubscription(item.subscription))
-          }, (item: MpCalendarEpisodeItem) => item.id)
+        Refresh({ refreshing: $$this.refreshing }) {
+          Grid() {
+            ForEach(this.selectedItems(), (item: MpCalendarEpisodeItem) => {
+              GridItem() {
+                this.episodeCard(item)
+              }
+              .onClick(() => this.onOpenSubscription(item.subscription))
+            }, (item: MpCalendarEpisodeItem) => item.id)
+          }
+          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+          .columnsGap(12)
+          .rowsGap(12)
+          .padding({ left: 16, right: 16, top: 4, bottom: this.bottomPadding })
+          .scrollBar(BarState.Off)
+          .width('100%')
+          .height('100%')
         }
-        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
-        .columnsGap(12)
-        .rowsGap(12)
-        .padding({ left: 16, right: 16, top: 4, bottom: this.bottomPadding })
-        .scrollBar(BarState.Off)
+        .onRefreshing(() => {
+          this.loadWeek().finally(() => { this.refreshing = false; });
+        })
         .layoutWeight(1)
       } else {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.calendar')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          if (this.failure.length === 0) {
-            Text('当天暂无订阅排期').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.calendar')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+              if (this.failure.length === 0) {
+                Text('当天暂无订阅排期').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
           }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
         }
-        .width('100%')
+        .onRefreshing(() => {
+          this.loadWeek().finally(() => { this.refreshing = false; });
+        })
         .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
       }
       Blank().width(0).height(0).bindSheet($$this.showingDatePicker, this.datePickerSheet(), {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)

@@ -176,6 +176,7 @@ export struct HarmonyLibraryPage {
   private historyReadSequence: number = 0;
   private historySearchTimer: number = -1;
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private notice: string = '';
   @State private playingStoragePath: string = '';
 
@@ -2714,8 +2715,8 @@ export struct HarmonyLibraryPage {
         secondaryAccessibility: this.t(this.selectMode ? '全选' : '添加文件夹'),
         trailingSymbol: this.activeTabIdx === 0
           ? (this.selectMode ? 'sys.symbol.xmark' : 'sys.symbol.checkmark_circle_fill')
-          : 'sys.symbol.arrow_clockwise',
-        trailingAccessibility: this.t(this.activeTabIdx === 1 ? '刷新' : (this.selectMode ? '退出多选' : '多选')),
+          : '',
+        trailingAccessibility: this.t(this.activeTabIdx === 0 ? (this.selectMode ? '退出多选' : '多选') : ''),
         onBack: () => {
           if (this.selectMode) {
             this.exitSelectionMode();
@@ -2739,10 +2740,7 @@ export struct HarmonyLibraryPage {
             ? [] : all.map((f: MpStorageFile) => this.fileSelectionKey(f));
         },
         onTrailingClick: () => {
-          if (this.activeTabIdx !== 0) {
-            this.loadData();
-            return;
-          }
+          if (this.activeTabIdx !== 0) { return; }
           if (this.selectMode) {
             this.exitSelectionMode();
           } else {
@@ -2857,35 +2855,75 @@ export struct HarmonyLibraryPage {
           })
         }
       } else if (this.activeTabIdx === 0 && this.fileReadErrorKey.length > 0) {
-        Column({ space: 8 }) {
-          Text(this.t(this.fileReadErrorKey)).fontSize(14).fontColor(mpSecondaryText(this.isDark))
-          NativeAdaptivePill({ title: this.t('重试'), onTap: () => { this.loadData(); } })
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-      } else if (this.activeTabIdx === 0 && this.sortedFiles().length === 0) {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.folder')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          Text(this.t(this.files.length === 0 ? '当前目录为空' : '无符合筛选条件的项目')).fontSize(14).fontColor(mpSecondaryText(this.isDark))
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-      } else if (this.activeTabIdx === 1 && this.history.length === 0) {
-        Column({ space: 8 }) {
-          SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-          if (this.historyReadError) {
-            NativeAdaptivePill({ title: this.t('读取失败，重试'), onTap: () => this.loadHistoryPage(true) })
-          } else {
-            Text(this.t('暂无匹配的整理记录')).fontSize(14).fontColor(mpSecondaryText(this.isDark))
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              Text(this.t(this.fileReadErrorKey)).fontSize(14).fontColor(mpSecondaryText(this.isDark))
+              NativeAdaptivePill({ title: this.t('重试'), onTap: () => { this.loadData(); } })
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
           }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
         }
-        .width('100%')
+        .onRefreshing(() => {
+          this.loadData().finally(() => {
+            if (this.pageActive) { this.refreshing = false; }
+          });
+        })
         .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
+      } else if (this.activeTabIdx === 0 && this.sortedFiles().length === 0) {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.folder')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+              Text(this.t(this.files.length === 0 ? '当前目录为空' : '无符合筛选条件的项目')).fontSize(14).fontColor(mpSecondaryText(this.isDark))
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+        }
+        .onRefreshing(() => {
+          this.loadData().finally(() => {
+            if (this.pageActive) { this.refreshing = false; }
+          });
+        })
+        .layoutWeight(1)
+      } else if (this.activeTabIdx === 1 && this.history.length === 0) {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Scroll() {
+            Column({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+              if (this.historyReadError) {
+                NativeAdaptivePill({ title: this.t('读取失败，重试'), onTap: () => this.loadHistoryPage(true) })
+              } else {
+                Text(this.t('暂无匹配的整理记录')).fontSize(14).fontColor(mpSecondaryText(this.isDark))
+              }
+            }
+            .width('100%')
+            .constraintSize({ minHeight: '100%' })
+            .justifyContent(FlexAlign.Center)
+          }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+        }
+        .onRefreshing(() => {
+          this.loadData().finally(() => {
+            if (this.pageActive) { this.refreshing = false; }
+          });
+        })
+        .layoutWeight(1)
       } else {
-        Grid() {
+        Refresh({ refreshing: $$this.refreshing }) {
+          Grid() {
           if (this.activeTabIdx === 0) {
             ForEach(this.sortedFiles(), (f: MpStorageFile) => {
               GridItem() {
@@ -3122,6 +3160,14 @@ export struct HarmonyLibraryPage {
         .rowsGap(10)
         .padding({ left: 16, right: 16, bottom: 40 })
         .scrollBar(BarState.Off)
+        .width('100%')
+        .height('100%')
+        }
+        .onRefreshing(() => {
+          this.loadData().finally(() => {
+            if (this.pageActive) { this.refreshing = false; }
+          });
+        })
         .layoutWeight(1)
       }
 
