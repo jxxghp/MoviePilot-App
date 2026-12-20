@@ -1096,8 +1096,8 @@ test('高级设置保留未知模块，兼容旧更新开关并在部分成功�
   await assert.rejects(() => repo.readSystemPolicy(repo.settingsSessionGeneration()))
 })
 
-test('高级设置位于基础配置分组底部，且枚举与非长文本字段统一右对齐布局', () => {
-  assert.match(pageSource, /title:\s*this\.settingsText\('播放偏好'\)[\s\S]*?if \(this\.isSuperuser\)\s*\{[\s\S]*?title:\s*this\.settingsText\('高级设置'\)[\s\S]*?通知与个性化/)
+test('高级设置位于核心配置分组底部，播放偏好位于体验与本机，且枚举与非长文本字段统一右对齐布局', () => {
+  assert.match(pageSource, /核心配置[\s\S]*?title:\s*this\.settingsText\('整理与目录'\)[\s\S]*?title:\s*this\.settingsText\('高级设置'\)[\s\S]*?通知与智能[\s\S]*?体验与本机[\s\S]*?title:\s*this\.settingsText\('播放偏好'\)/)
   assert.match(pageSource, /isSystemMultilineField\(row\)/)
   assert.match(pageSource, /HarmonyFormValueRow\(\{[\s\S]*?value:\s*this\.systemOptionLabel\(row\),[\s\S]*?isPicker:\s*true[\s\S]*?bindMenu\(this\.systemOptionMenuBuilder\(row\)\)/)
   assert.match(pageSource, /HarmonyFormMultilineRow\(\{[\s\S]*?label:\s*row\.title/)

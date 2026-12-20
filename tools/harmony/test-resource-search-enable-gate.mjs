@@ -380,9 +380,11 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(navSrc, /private visibleTabs\(\): HarmonyMainTab\[\]/)
   assert.match(navSrc, /if \(this\.canSearch\) \{\s*Stack\(\{ alignContent: Alignment\.Center \}\)/)
 
-  // 2. MoreHubPage.ets 隐藏站点资源与下载管理，保留文件管理与整理历史
+  // 2. MoreHubPage.ets 按 Web 分类分组，隐藏站点资源、下载管理与站点管理，保留文件管理与整理历史
   assert.match(moreSrc, /@StorageProp\(MoviePilotRepository\.KEY_APP_RESOURCE_SEARCH_ENABLE\)\s+resourceSearchEnable:\s*boolean\s*=\s*true/)
-  assert.match(moreSrc, /if \(this\.resourceSearchEnable && this\.canSearch\)\s*\{[\s\S]*?this\.resourcesHeroBentoCard\(\)[\s\S]*?compactHorizontalBentoCard\('downloads',\s*harmonyText\(this\.locale, this\.getUIContext\(\), '下载管理'\)[\s\S]*?\}\s*else if \(this\.canManage\)\s*\{[\s\S]*?compactHorizontalBentoCard\('files',\s*harmonyText\(this\.locale, this\.getUIContext\(\), '文件管理'\)[\s\S]*?this\.historyStripBentoCard\(\)/)
+  assert.match(moreSrc, /private startEntries\(\):[\s\S]*?if \(!this\.resourceSearchEnable \|\| !this\.canSearch\)[\s\S]*?routeId:\s*'resources'/)
+  assert.match(moreSrc, /private organizeEntries\(\):[\s\S]*?if \(this\.resourceSearchEnable\)[\s\S]*?routeId:\s*'downloads'[\s\S]*?routeId:\s*'history'[\s\S]*?routeId:\s*'files'/)
+  assert.match(moreSrc, /private systemEntries\(\):[\s\S]*?const canSites = this\.resourceSearchEnable &&[\s\S]*?routeId:\s*'sites'/)
 
   // 3. MediaDetailPage.ets 隐藏搜索资源、搜索本季、搜本集
   assert.match(mediaDetailSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\('搜索资源'\)/)
@@ -425,7 +427,6 @@ test('源码接线约束：根壳路由/深链、更多页、仪表盘、媒体�
   assert.match(settingsSrc, /ForEach\(userCategories\.filter\(\(item: string\[\]\) => item\[0\] !== 'search' \|\| this\.resourceSearchEnable\)/)
   assert.match(settingsSrc, /feature\[0\] !== 'search\.resource' \|\| this\.resourceSearchEnable/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*this\.serverUpdateVersionRow\(\s*'认证资源'/)
-  assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{[\s\S]*?Text\(this\.settingsText\('站点管理'\)\)/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*this\.settingsText\('订阅与搜索'\)/)
   assert.match(settingsSrc, /if \(this\.resourceSearchEnable\)\s*\{\s*HarmonySettingsRow\(\{\s*title:\s*this\.settingsText\('下载器'\)[\s\S]*?onTap:\s*\(\)\s*=>\s*\{\s*this\.openDownloadersSheet\(\);\s*\}[\s\S]*?Divider\(\)/)
 
