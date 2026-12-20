@@ -1,5 +1,6 @@
 import AetherEngine
 import Foundation
+import MoviePilotCore
 import UIKit
 import XCTest
 import zlib
@@ -204,6 +205,98 @@ final class NativeBluRayPlaybackTests: XCTestCase {
     }
     let attachment = XCTAttachment(image: preview)
     attachment.name = "subtitle-pure-white-outline-preview"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  /// 验证弹幕采用单图层先描边后填充的双通道绘制，字形内部保持纯白且不被黑线污染。
+  func testDanmakuOverlayRendersPureWhiteFillWithOuterOutline() throws {
+    let overlay = DanmakuOverlayView(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+    let sample = "你有了目标 你把它放在你的愿景板上"
+    let item = DanmakuItem(timeMs: 0, mode: .top, colorRgb: 0xFFFFFF, text: sample)
+    overlay.layoutIfNeeded()
+    overlay.engine.opacity = 1.0
+    overlay.load(
+      timeline: PreparedDanmakuTimeline(rawCount: 1, filteredCount: 1, items: [item]),
+      currentPositionMs: 0)
+    defer { overlay.stopAndClear() }
+    overlay.syncPlayback(positionMs: 0, isPlaying: true, playbackRate: 1.0)
+    overlay.stepFrame(dt: 1.0 / 60.0)
+
+    let danmakuLayer = try XCTUnwrap(overlay.layer.sublayers?.first)
+    XCTAssertFalse(danmakuLayer is CATextLayer, "弹幕应使用双通道自绘图层而非负描边 CATextLayer")
+
+    let scale: CGFloat = 3
+    let renderSize = danmakuLayer.bounds.size
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = false
+
+    let actualImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { ctx in
+      danmakuLayer.render(in: ctx.cgContext)
+    }
+
+    let font = UIFont.systemFont(ofSize: overlay.engine.effectiveFontSize, weight: .semibold)
+    let fill = NSAttributedString(
+      string: sample, attributes: [.font: font, .foregroundColor: UIColor.white])
+    let textSize = fill.size()
+    let horizontal = ceil(overlay.engine.effectiveFontSize * 6.0 / 200 + 2.0 + 1)
+    let referenceImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { _ in
+      fill.draw(at: CGPoint(x: horizontal, y: (renderSize.height - textSize.height) / 2))
+    }
+
+    let actual = try rgbaPixels(of: actualImage)
+    let reference = try rgbaPixels(of: referenceImage)
+    XCTAssertEqual(actual.width, reference.width)
+    XCTAssertEqual(actual.height, reference.height)
+
+    var coreChecked = 0
+    var pollutedCore = 0
+    var darkOutlinePixels = 0
+    for y in 1..<(reference.height - 1) {
+      for x in 1..<(reference.width - 1) {
+        let idx = (y * reference.width + x) * 4
+        let ar = actual.bytes[idx]
+        let ag = actual.bytes[idx + 1]
+        let ab = actual.bytes[idx + 2]
+        let aa = actual.bytes[idx + 3]
+        if aa >= 150 && ar <= 35 && ag <= 35 && ab <= 35 {
+          darkOutlinePixels += 1
+        }
+        var isCore = true
+        for dy in -1...1 where isCore {
+          for dx in -1...1 {
+            let nIdx = ((y + dy) * reference.width + (x + dx)) * 4
+            if reference.bytes[nIdx + 3] < 250 || reference.bytes[nIdx] < 250 {
+              isCore = false
+              break
+            }
+          }
+        }
+        if isCore {
+          coreChecked += 1
+          if ar < 250 || ag < 250 || ab < 250 {
+            pollutedCore += 1
+          }
+        }
+      }
+    }
+    XCTAssertGreaterThan(coreChecked, 300, "应采样到足够多的弹幕中文字形纯白核心像素")
+    XCTAssertGreaterThan(darkOutlinePixels, 300, "弹幕应存在清晰的外侧黑色描边像素")
+    XCTAssertEqual(pollutedCore, 0, "弹幕中文字形核心区域应保持纯白，不得被黑线污染")
+
+    let previewSize = CGSize(width: renderSize.width + 48, height: renderSize.height + 40)
+    let preview = UIGraphicsImageRenderer(size: previewSize, format: format).image { ctx in
+      UIColor(red: 0.90, green: 0.65, blue: 0.25, alpha: 1).setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      UIColor(red: 0.15, green: 0.55, blue: 0.78, alpha: 1).setFill()
+      ctx.fill(
+        CGRect(
+          x: previewSize.width / 2, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      actualImage.draw(at: CGPoint(x: 24, y: 20))
+    }
+    let attachment = XCTAttachment(image: preview)
+    attachment.name = "danmaku-pure-white-outline-preview"
     attachment.lifetime = .keepAlways
     add(attachment)
   }
