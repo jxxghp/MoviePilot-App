@@ -1278,12 +1278,12 @@ export struct HarmonyPluginsPage {
     }
   }
 
-  private async loadMarketIfNeeded(force: boolean = false): Promise<boolean> {
+  private async loadMarketIfNeeded(force: boolean = false, forceRemote?: boolean): Promise<boolean> {
     if (!force && this.marketPlugins.length > 0) { return true; }
     const generation = this.marketSessionGeneration;
     this.loading = true;
     try {
-      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('market', force);
+      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('market', forceRemote ?? force);
       if (generation !== this.marketSessionGeneration) { return false; }
       if (loaded !== null) {
         this.marketPlugins = loaded;
@@ -1336,7 +1336,7 @@ export struct HarmonyPluginsPage {
       }
       if (!taskFinished) { throw new Error('scheduler timed out'); }
       if (!isCurrent()) { return; }
-      const marketRefreshed = await this.loadMarketIfNeeded(true);
+      const marketRefreshed = await this.loadMarketIfNeeded(true, false);
       if (!marketRefreshed) { throw new Error('market refresh failed'); }
       const installedRefreshed = await this.loadInstalled();
       if (!installedRefreshed) { throw new Error('installed list refresh failed'); }

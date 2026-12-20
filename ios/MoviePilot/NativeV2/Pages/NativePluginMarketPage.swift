@@ -162,7 +162,9 @@ struct NativePluginMarketPage: View {
         if let activeDestination {
           switch activeDestination {
           case .store:
-            NativePluginStorePage(session: session) { updatedID, updatedSourceID in
+            NativePluginStorePage(session: session, refreshInstalledPlugins: {
+              await loadInstalled(forceRefresh: true)
+            }) { updatedID, updatedSourceID in
               if let updatedID {
                 recordPluginUpdated(id: updatedID, sourcePluginID: updatedSourceID)
               }
@@ -648,7 +650,7 @@ struct NativePluginMarketPage: View {
     }
   }
 
-  private func loadInstalled(forceRefresh: Bool = false) async {
+  private func loadInstalled(forceRefresh: Bool = false) async -> Bool {
     let cacheKey = "plugins|installed"
     let marketCacheKey = "plugins|market"
     let remotesCacheKey = "plugins|remotes"
@@ -682,7 +684,7 @@ struct NativePluginMarketPage: View {
           await loadPluginStatsAndRatings(pluginIDs: installedPlugins.map(\.id))
         }
       }
-      return
+      return true
     }
     if installedPlugins.isEmpty { isLoading = true }
     loadFailed = false
@@ -723,10 +725,12 @@ struct NativePluginMarketPage: View {
       Task(priority: .utility) {
         await loadPluginStatsAndRatings(pluginIDs: merged.map { $0.sourcePluginID ?? $0.id })
       }
+      return true
     } catch is CancellationError {
-      return
+      return false
     } catch {
       if installedPlugins.isEmpty { loadFailed = true }
+      return false
     }
   }
 
@@ -1153,6 +1157,7 @@ private struct NativePluginStorePage: View {
   }
 
   let session: NativeSession
+  let refreshInstalledPlugins: @MainActor () async -> Bool
   let onMutated: (_ updatedPluginID: String?, _ updatedSourcePluginID: String?) -> Void
 
   @Environment(\.openURL) private var openURL
@@ -1170,6 +1175,7 @@ private struct NativePluginStorePage: View {
   @State private var selectedRepositories: Set<String> = []
   @State private var activeSessionScope: NativeSessionScope?
   @State private var isLoading = true
+  @State private var isRefreshingUpstream = false
   @State private var loadFailed = false
   @State private var reloadToken = 0
   @State private var detailTarget: NativeMarketPluginRecord?
@@ -1325,10 +1331,17 @@ private struct NativePluginStorePage: View {
             }
           }
           Divider()
-          Button {
-            Task { await load(forceMarket: true, forceRefresh: true) }
-          } label: {
-            Label("同步最新市场索引", systemImage: "arrow.triangle.2.circlepath")
+          if session.user.isSuperuser {
+            Button {
+              Task { await refreshUpstreamMarket() }
+            } label: {
+              if isRefreshingUpstream {
+                Label("正在刷新上游仓库…", systemImage: "arrow.triangle.2.circlepath")
+              } else {
+                Label("刷新上游插件仓库", systemImage: "arrow.triangle.2.circlepath")
+              }
+            }
+            .disabled(isRefreshingUpstream)
           }
         } label: {
           Image(
@@ -1578,7 +1591,7 @@ private struct NativePluginStorePage: View {
     return nil
   }
 
-  private func load(forceMarket: Bool, forceRefresh: Bool) async {
+  private func load(forceMarket: Bool, forceRefresh: Bool) async -> Bool {
     let cacheKey = "plugins|market"
     if !forceRefresh && !forceMarket,
       let cached: [NativeMarketPluginRecord] = NativePageDataCache.shared.get(
@@ -1592,7 +1605,7 @@ private struct NativePluginStorePage: View {
       if installStats.isEmpty || ratings.isEmpty {
         Task { await loadStatsAndRatings(ids: cached.map(\.id)) }
       }
-      return
+      return true
     }
     if marketPlugins.isEmpty { isLoading = true }
     loadFailed = false
@@ -1618,9 +1631,79 @@ private struct NativePluginStorePage: View {
       marketHasMore = false
       NativePageDataCache.shared.set(valid, for: cacheKey, session: session)
       Task { await loadStatsAndRatings(ids: valid.map(\.id)) }
+      return true
     } catch {
       if marketPlugins.isEmpty { loadFailed = true }
+      return false
     }
+  }
+
+  /// 触发服务端上游刷新，等待任务完成后同步市场和已安装列表。
+  private func refreshUpstreamMarket() async {
+    guard !isRefreshingUpstream else { return }
+    let expectedScope = session.scope
+    isRefreshingUpstream = true
+    defer { isRefreshingUpstream = false }
+    do {
+      let previousFinishedAt = try await fetchPluginMarketRefreshSchedule()?
+        .progressDetail?.finishedAt
+      let trigger = try APIEndpoint(
+        path: ["system", "runscheduler"],
+        query: [URLQueryItem(name: "jobid", value: "plugin_market_refresh")])
+      try await session.perform(trigger, requiring: PermissionRequirement(category: .admin))
+
+      var sawRunning = false
+      var completed = false
+      for _ in 0..<300 {
+        try await Task.sleep(for: .seconds(1))
+        try Task.checkCancellation()
+        guard session.scope == expectedScope else { return }
+        guard let schedule = try await fetchPluginMarketRefreshSchedule() else { continue }
+        if schedule.isRunning { sawRunning = true }
+        let completedSinceRequest = previousFinishedAt.map { previous in
+          guard !previous.isEmpty, let finishedAt = schedule.progressDetail?.finishedAt else {
+            return false
+          }
+          return !finishedAt.isEmpty && finishedAt != previous
+        } ?? false
+        if (sawRunning && !schedule.isRunning) || completedSinceRequest {
+          if schedule.progressDetail?.success == false {
+            feedback = NativePluginMarketFeedback(
+              isError: true, message: "上游插件仓库刷新失败，请稍后重试。")
+            return
+          }
+          completed = true
+          break
+        }
+      }
+      guard completed else {
+        feedback = NativePluginMarketFeedback(isError: true, message: "等待上游插件仓库刷新超时，请稍后重试。")
+        return
+      }
+      guard session.scope == expectedScope else { return }
+      let marketRefreshed = await load(forceMarket: false, forceRefresh: true)
+      let installedRefreshed = await refreshInstalledPlugins()
+      guard session.scope == expectedScope else { return }
+      guard marketRefreshed && installedRefreshed else {
+        feedback = NativePluginMarketFeedback(isError: true, message: "插件列表刷新失败，请稍后重试。")
+        return
+      }
+      feedback = NativePluginMarketFeedback(
+        isError: false, message: "上游插件仓库已刷新，插件列表已更新。")
+    } catch is CancellationError {
+      return
+    } catch {
+      feedback = NativePluginMarketFeedback(isError: true, message: "刷新插件仓库失败，请稍后重试。")
+    }
+  }
+
+  /// 读取指定调度任务的最新运行状态。
+  private func fetchPluginMarketRefreshSchedule() async throws -> NativeDashboardSchedule? {
+    let endpoint = try APIEndpoint(path: ["dashboard", "schedule"])
+    return try await session.request(
+      endpoint, as: [NativeDashboardSchedule].self,
+      requiring: PermissionRequirement(category: .admin)
+    ).value.first { $0.id == "plugin_market_refresh" }
   }
 
   private func loadMore() async {
