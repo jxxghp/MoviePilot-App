@@ -156,10 +156,10 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import java.net.URLEncoder
 
-private fun JsonElement?.safeObj(): JsonObject? = this as? JsonObject
+internal fun JsonElement?.safeObj(): JsonObject? = this as? JsonObject
 private fun JsonElement?.safeArr(): JsonArray? = this as? JsonArray
-private fun JsonElement?.safePrim(): JsonPrimitive? = this as? JsonPrimitive
-private fun JsonObject.safeStr(key: String): String? = this[key].safePrim()?.content?.takeIf { it != "null" }
+internal fun JsonElement?.safePrim(): JsonPrimitive? = this as? JsonPrimitive
+internal fun JsonObject.safeStr(key: String): String? = this[key].safePrim()?.content?.takeIf { it != "null" }
 
 /** 将 Vuetify 进度值限制到 0..100；Vuetify 的数字始终表示百分比。 */
 internal fun normalizeVuetifyProgressPercent(value: Double): Float =
