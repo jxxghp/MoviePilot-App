@@ -143,6 +143,7 @@ import com.moviepilot.designsystem.NativeTopStatusBarProgressiveBlur
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
+import com.moviepilot.designsystem.petCardEdge
 import com.moviepilot.designsystem.rememberIsTelevision
 import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.media.MediaPlaybackRequest
@@ -1527,6 +1528,7 @@ fun DiscoverScreen(
                                                     modifier = Modifier
                                                         .width(landscapeCardWidth)
                                                         .aspectRatio(16f / 9f)
+                                                        .petCardEdge()
                                                         .clip(RoundedCornerShape(18.dp))
                                                         .background(colors.surfaceContainerHigh)
                                                         .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
