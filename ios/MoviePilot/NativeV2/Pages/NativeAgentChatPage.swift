@@ -42,6 +42,7 @@ final class NativeAgentChatStore: ObservableObject {
   @Published fileprivate var hasOlderSessions = false
   @Published fileprivate var failedSessionPage: Int?
   @Published fileprivate var feedback: NativeAgentFeedback?
+  @Published fileprivate var restoredDraft: String?
   @Published fileprivate var processingStatus: String?
   @Published fileprivate var unconfirmedStart: String?
   @Published fileprivate var pendingSessionIDs: [String] = []
@@ -110,6 +111,7 @@ final class NativeAgentChatStore: ObservableObject {
       historyVersion = nil
       conversation.invalidate()
       messages = []
+      restoredDraft = nil
     }
     conversationGeneration = UUID()
     historyRequestID = UUID()
@@ -671,6 +673,7 @@ final class NativeAgentChatStore: ObservableObject {
     UserDefaults.standard.removeObject(forKey: lastSessionStorageKey)
     messages = []
     feedback = nil
+    restoredDraft = nil
   }
 
   /// 停止当前任务，并拒绝已取消运行的后续回执；保留本会话未确认行归属以便后续同步。
@@ -914,15 +917,29 @@ final class NativeAgentChatStore: ObservableObject {
     } catch {
       guard conversation.isCurrent(context), !Task.isCancelled else { return }
       if !dispatched {
+        // 准备阶段失败说明请求从未到达服务端：纯文本消息撤回并还给输入框，只保留真正已有的未确认历史。
+        if let draft = conversation.rollbackUnsentRequest(context: context, messages: &messages),
+          !draft.isEmpty
+        {
+          restoredDraft = draft
+        } else {
+          _ = conversation.failRequest(message: "", context: context, messages: &messages)
+        }
         unconfirmedStart = conversation.pendingRows(in: messages).first?.id
-      } else if conversation.isRequestOpen(context) {
+        let reason = (error as? APIError)?.userVisibleDescription
+        let text =
+          reason.map { "消息未发送：\($0)" } ?? "未能确认会话版本，消息未发送，请稍后重试。"
+        feedback = NativeAgentFeedback(isError: true, message: text)
+        contentRevision &+= 1
+        return
+      }
+      if conversation.isRequestOpen(context) {
         recoveryRequired = true
         if !conversation.isSteeringRequest(context) { requireProcessingConfirmation() }
       }
       let text =
-        dispatched
-        ? ((error as? APIError)?.userVisibleDescription
-          ?? "智能助手连接中断，请检查服务状态或大模型配置。") : "未能确认会话版本，消息未发送。"
+        (error as? APIError)?.userVisibleDescription
+        ?? "智能助手连接中断，请检查服务状态或大模型配置。"
       publishConversationResult(
         conversation.failRequest(message: text, context: context, messages: &messages))
       contentRevision &+= 1
@@ -1232,6 +1249,13 @@ struct NativeAgentChatPage: View {
     .onAppear {
       store.setProtectedPresentationActive(true)
     }
+    .onChange(of: store.restoredDraft) { draft in
+      guard let draft else { return }
+      if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        draftText = draft
+      }
+      Task { @MainActor in store.restoredDraft = nil }
+    }
     .onChange(of: activeSessionID) { _ in
       endMediaActions()
       previewImageItem = nil
@@ -1259,50 +1283,142 @@ struct NativeAgentChatPage: View {
     }
   }
 
-  /// 独立呈现后台状态与重读入口，仅在存在待确认内容时提供放弃选项。
+  /// 统一收口错误提示、后台状态与历史恢复入口，避免多段提示堆叠并保持清晰的视觉层级。
   @ViewBuilder private var historyFeedback: some View {
-    if let feedback {
-      feedbackBanner(feedback)
-        .padding(.horizontal, CinematicStyle.margin)
-        .padding(.top, 8)
-    }
-    if let status = store.processingStatus {
-      Text(status)
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, CinematicStyle.margin)
-        .padding(.top, 8)
-        .accessibilityIdentifier("native-agent-processing-status")
-    }
     let hasUnconfirmed = store.unconfirmedStart != nil || store.pendingReceipts
-    if (hasUnconfirmed || store.historyRetryAvailable) && !isSending
-      && !store.isLoadingHistory
-    {
-      VStack(alignment: .leading, spacing: 6) {
-        if hasUnconfirmed {
-          Text("服务器未确认部分消息，已保留本地内容。")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+    let showsRecoveryActions =
+      (hasUnconfirmed || store.historyRetryAvailable) && !isSending && !store.isLoadingHistory
+    let status = store.processingStatus
+    if feedback != nil || status != nil || showsRecoveryActions {
+      let accentColor: Color =
+        if let feedback {
+          feedback.isError ? NativeTheme.warning : NativeTheme.success
+        } else if hasUnconfirmed {
+          NativeTheme.warning
+        } else {
+          appearance.accentColor
         }
-        HStack(spacing: 12) {
-          Button("重新读取") {
-            Task { await openSession(activeSessionID) }
-          }
-          .font(.caption.weight(.medium))
-          .accessibilityIdentifier("native-agent-reload-history")
-          if hasUnconfirmed {
-            Button("放弃未确认内容，仅看服务器记录", role: .destructive) {
-              Task { await store.showServerHistory() }
+      let iconName: String =
+        if let feedback {
+          feedback.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        } else if hasUnconfirmed {
+          "clock.badge.exclamationmark"
+        } else {
+          "arrow.triangle.2.circlepath"
+        }
+      let primaryMessage: String? =
+        feedback?.message ?? (hasUnconfirmed ? "服务器未确认部分消息，已保留本地内容。" : nil)
+      let secondaryMessage: String? =
+        feedback != nil && hasUnconfirmed ? "部分消息尚未确认保存，已保留本地内容。" : nil
+
+      CinematicPanel(padding: 12, cornerRadius: 18, style: .subtle, showsShadow: false) {
+        VStack(alignment: .leading, spacing: 10) {
+          if primaryMessage != nil || status != nil {
+            HStack(alignment: .top, spacing: 10) {
+              Image(systemName: iconName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accentColor)
+                .padding(.top, 1)
+              VStack(alignment: .leading, spacing: 3) {
+                if let primaryMessage {
+                  Text(primaryMessage)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("native-agent-feedback")
+                }
+                if let secondaryMessage {
+                  Text(secondaryMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                if let status {
+                  Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("native-agent-processing-status")
+                }
+              }
+              Spacer(minLength: 4)
+              if feedback != nil {
+                Button {
+                  store.feedback = nil
+                } label: {
+                  Image(systemName: "xmark")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("关闭提示")
+              }
             }
-            .font(.caption.weight(.medium))
-            .accessibilityIdentifier("native-agent-discard-unconfirmed")
+          }
+          if showsRecoveryActions {
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 8) {
+                recoveryActionButtons(hasUnconfirmed: hasUnconfirmed)
+              }
+              VStack(alignment: .leading, spacing: 8) {
+                recoveryActionButtons(hasUnconfirmed: hasUnconfirmed)
+              }
+            }
           }
         }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .overlay {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+          .strokeBorder(accentColor.opacity(0.28), lineWidth: 0.8)
+          .allowsHitTesting(false)
+      }
       .padding(.horizontal, CinematicStyle.margin)
-      .padding(.top, 6)
+      .padding(.top, 8)
+    }
+  }
+
+  /// 历史恢复操作按钮组：区分主操作「重新读取」与破坏性操作「放弃未确认内容」。
+  @ViewBuilder private func recoveryActionButtons(hasUnconfirmed: Bool) -> some View {
+    Button {
+      Task { await openSession(activeSessionID) }
+    } label: {
+      Label("重新读取", systemImage: "arrow.clockwise")
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(appearance.accentColor)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(minHeight: 36)
+        .background(appearance.accentColor.opacity(0.14), in: Capsule())
+        .overlay {
+          Capsule()
+            .strokeBorder(appearance.accentColor.opacity(0.32), lineWidth: 0.7)
+        }
+        .contentShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("native-agent-reload-history")
+
+    if hasUnconfirmed {
+      Button(role: .destructive) {
+        Task { await store.showServerHistory() }
+      } label: {
+        Text("放弃未确认内容")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(NativeTheme.danger)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .frame(minHeight: 36)
+          .background(NativeTheme.danger.opacity(0.10), in: Capsule())
+          .overlay {
+            Capsule()
+              .strokeBorder(NativeTheme.danger.opacity(0.26), lineWidth: 0.7)
+          }
+          .contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("native-agent-discard-unconfirmed")
     }
   }
 
@@ -1319,11 +1435,25 @@ struct NativeAgentChatPage: View {
           } else {
             ForEach(messages) { message in
               if message.id == store.unconfirmedStart {
-                Text("以下消息尚未确认保存")
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .accessibilityIdentifier("native-agent-unconfirmed-divider")
+                HStack(spacing: 10) {
+                  Rectangle()
+                    .fill(NativeTheme.warning.opacity(0.28))
+                    .frame(height: 0.5)
+                  Label("以下消息尚未确认保存", systemImage: "clock.badge.exclamationmark")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(NativeTheme.warning.opacity(0.95))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(NativeTheme.warning.opacity(0.10), in: Capsule())
+                    .fixedSize()
+                  Rectangle()
+                    .fill(NativeTheme.warning.opacity(0.28))
+                    .frame(height: 0.5)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("native-agent-unconfirmed-divider")
               }
               if message.isUser || message.hasVisibleContent {
                 messageRow(message)
@@ -1467,7 +1597,7 @@ struct NativeAgentChatPage: View {
           Button {
             sendMessage(prompt)
           } label: {
-            CinematicPanel(padding: 12) {
+            CinematicPanel(padding: 12, cornerRadius: 18, style: .subtle, showsShadow: false) {
               HStack(spacing: 10) {
                 Image(systemName: "text.bubble")
                   .font(.subheadline)
@@ -2058,29 +2188,6 @@ struct NativeAgentChatPage: View {
     }
     .nativeGlassSheet()
     .nativeAdaptiveSheetSizing()
-  }
-
-  /// 显示当前操作的成功提示或恢复错误。
-  private func feedbackBanner(_ feedback: NativeAgentFeedback) -> some View {
-    CinematicPanel(padding: 10) {
-      HStack(spacing: 8) {
-        Image(
-          systemName: feedback.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
-        )
-        .foregroundStyle(feedback.isError ? NativeTheme.warning : NativeTheme.success)
-        Text(feedback.message).font(.caption).foregroundStyle(.primary)
-          .accessibilityIdentifier("native-agent-feedback")
-        Spacer(minLength: 0)
-        Button {
-          store.feedback = nil
-        } label: {
-          Image(systemName: "xmark").font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary).frame(minWidth: 28, minHeight: 28)
-        }
-        .buttonStyle(.plain)
-      }
-    }
-    .accessibilityIdentifier("native-agent-feedback")
   }
 
   // MARK: - 代理至会话常驻 Store（关闭弹窗不中断正在运行的 SSE 流与历史消息状态）

@@ -796,6 +796,27 @@ public struct AgentConversationAdapter: Sendable {
     return .feedback(message, isError: true)
   }
 
+  /// 准备阶段失败且尚未分配 client_turn_id 或发出流请求时，撤回纯文本本地占位并返回草稿，避免误标为服务端未确认。
+  public mutating func rollbackUnsentRequest(
+    context: AgentConversationRunContext, messages: inout [AgentConversationMessage]
+  ) -> String? {
+    guard isRequestOpen(context), var state = requests[context.runID],
+      state.clientID == nil, state.choice == nil
+    else { return nil }
+    var restoredDraft: String?
+    if let userID = state.userUIID,
+      let index = messages.firstIndex(where: { $0.id == userID && $0.isUser }),
+      messages[index].attachments.isEmpty
+    {
+      restoredDraft = messages[index].content
+      messages.remove(at: index)
+      unconfirmed.remove(userID)
+    }
+    close(&state, messages: &messages, failed: true)
+    requests[context.runID] = state
+    return restoredDraft
+  }
+
   /// 返回本地尚未被服务端历史确认的消息行，用于会话切换暂存，绝不复制无关历史。
   public func pendingRows(in messages: [AgentConversationMessage]) -> [AgentConversationMessage] {
     messages.filter { unconfirmed.contains($0.id) }

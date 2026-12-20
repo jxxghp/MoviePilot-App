@@ -411,4 +411,53 @@ struct AgentHistoryRecoveryTests {
     let query = adapter.nextHistoryQuery()
     #expect(query == [next])
   }
+
+  /// 准备阶段失败且尚未分配轮次身份时撤回纯文本消息并返回草稿，不误标为服务端未确认。
+  @Test func rollbackUnsentRequestRestoresPlainDraftAndPreservesEarlierPendingOrAttachments()
+    throws
+  {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: "seed")
+    var rows: [AgentConversationMessage] = [
+      .init(
+        id: "earlier", isUser: true, content: "上一条未确认", tools: [], segments: [.text("上一条未确认")],
+        attachments: [], choices: [], isProtected: false, createdAt: 1, status: "done"),
+      .init(
+        id: "unsent", isUser: true, content: "在嘛", tools: [], segments: [.text("在嘛")],
+        attachments: [], choices: [], isProtected: false, createdAt: 2, status: "done"),
+    ]
+    let earlier = adapter.registerRequest(assistantUIID: "a1", userUIID: "earlier", messages: &rows)
+    _ = adapter.failRequest(message: "中断", context: earlier, messages: &rows)
+    let unsent = adapter.registerRequest(assistantUIID: "a2", userUIID: "unsent", messages: &rows)
+    let draft = adapter.rollbackUnsentRequest(context: unsent, messages: &rows)
+    #expect(draft == "在嘛")
+    #expect(rows.map(\.id) == ["earlier"])
+    #expect(adapter.pendingRows(in: rows).map(\.id) == ["earlier"])
+
+    // 带附件的未发送消息保留气泡，不静默丢失附件。
+    let attachment = AgentConversationAttachment(
+      kind: "image", url: "/tmp/a.png", downloadURL: nil, name: "a.png", mimeType: "image/png",
+      size: 12, sha256: nil, ref: "ref-1", localPath: nil)
+    rows.append(
+      .init(
+        id: "with-att", isUser: true, content: "看图", tools: [], segments: [.text("看图")],
+        attachments: [attachment], choices: [], isProtected: false, createdAt: 3, status: "done"))
+    let withAtt = adapter.registerRequest(
+      assistantUIID: "a3", userUIID: "with-att", messages: &rows)
+    #expect(adapter.rollbackUnsentRequest(context: withAtt, messages: &rows) == nil)
+    #expect(rows.map(\.id) == ["earlier", "with-att"])
+
+    // 已分配 client_turn_id 后禁止撤回，交由版本回执恢复。
+    let initial = try initialSnapshot([], alias: "seed")
+    #expect(
+      adapter.restoreSnapshot(initial, requestedSessionID: "seed", messages: &rows) == .applied)
+    rows.append(
+      .init(
+        id: "bound", isUser: true, content: "已绑定", tools: [], segments: [.text("已绑定")],
+        attachments: [], choices: [], isProtected: false, createdAt: 4, status: "done"))
+    let bound = adapter.registerRequest(assistantUIID: "a4", userUIID: "bound", messages: &rows)
+    _ = try adapter.beginHistoryTurn(
+      ["text": .string("已绑定")], context: bound, messages: &rows)
+    #expect(adapter.rollbackUnsentRequest(context: bound, messages: &rows) == nil)
+    #expect(rows.contains { $0.id == "bound" })
+  }
 }
