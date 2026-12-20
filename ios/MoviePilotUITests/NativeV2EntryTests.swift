@@ -3707,6 +3707,68 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 智能助手在 sheet 内通过「+」菜单打开系统相册与文件选择器后，悬浮助手窗口应隐藏且选择器均可正常响应取消并返回对话页。
+  func testNativeAgentPhotoAndFilePickersInteractive() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(
+      extra: ["-nativeV2.showFloatingAssistant", "YES", "-nativeV2.mascot.x", "0.5"])
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+
+    let mascot = app.buttons["native-agent-floating-mascot"]
+    let sheetClose = app.buttons["native-agent-sheet-close"]
+    let addButton = app.buttons["添加图片或文件"]
+    XCTAssertTrue(addButton.waitForExistence(timeout: 12))
+    XCTAssertFalse(mascot.exists, "打开智能助手弹窗后悬浮助手窗口应隐藏")
+
+    // 通过「+」打开「发送图片」，验证菜单退场后相册选择器可正常取消返回且悬浮窗隐藏。
+    addButton.tap()
+    let sendPhoto = app.buttons["发送图片"]
+    XCTAssertTrue(sendPhoto.waitForExistence(timeout: 8))
+    sendPhoto.tap()
+
+    let photoCancel = app.buttons.matching(
+      NSPredicate(
+        format: "identifier != 'native-agent-sheet-close' AND label IN %@",
+        ["取消", "Cancel"])
+    ).firstMatch
+    XCTAssertTrue(photoCancel.waitForExistence(timeout: 15), "系统相册选择器应显示可点击的取消按钮")
+    XCTAssertFalse(mascot.exists, "系统相册选择器显示期间悬浮助手窗口不应挂载在上层")
+    XCTAssertTrue(photoCancel.isHittable, "系统相册取消按钮应可点击")
+    photoCancel.tap()
+    XCTAssertTrue(
+      sheetClose.waitForExistence(timeout: 10),
+      "取消相册选择器后应返回智能助手对话页")
+    XCTAssertTrue(sheetClose.isHittable, "取消相册选择器后对话页应恢复可交互")
+
+    // 再次通过「+」打开「发送文件」，验证文件选择器可正常取消返回，且可连续打开。
+    XCTAssertTrue(addButton.waitForExistence(timeout: 8))
+    addButton.tap()
+    let sendFile = app.buttons["发送文件"]
+    XCTAssertTrue(sendFile.waitForExistence(timeout: 8))
+    sendFile.tap()
+
+    let fileCancel = app.buttons.matching(
+      NSPredicate(
+        format: "identifier != 'native-agent-sheet-close' AND label IN %@",
+        ["取消", "Cancel"])
+    ).firstMatch
+    XCTAssertTrue(fileCancel.waitForExistence(timeout: 15), "系统文件选择器应显示可点击的取消按钮")
+    XCTAssertFalse(mascot.exists, "系统文件选择器显示期间悬浮助手窗口不应挂载在上层")
+    XCTAssertTrue(fileCancel.isHittable, "系统文件取消按钮应可点击")
+    fileCancel.tap()
+    XCTAssertTrue(
+      sheetClose.waitForExistence(timeout: 10),
+      "取消文件选择器后应返回智能助手对话页")
+    XCTAssertTrue(sheetClose.isHittable, "取消文件选择器后对话页应恢复可交互")
+
+    // 关闭智能助手弹窗后悬浮助手窗口应自动恢复显示并可再次点击打开对话页。
+    sheetClose.tap()
+    XCTAssertTrue(mascot.waitForExistence(timeout: 10), "关闭弹窗后悬浮助手应恢复显示")
+    try await openAgentConversation(app)
+    XCTAssertTrue(sheetClose.waitForExistence(timeout: 10), "恢复显示的悬浮助手应可再次点击打开对话页")
+  }
+
   /// 仅有服务端历史时仍可在连续四次失败后手动重读，且不提供放弃本地内容的按钮。
   func testNativeAgentManualReadAfterRepeatedFailures() async throws {
     continueAfterFailure = false

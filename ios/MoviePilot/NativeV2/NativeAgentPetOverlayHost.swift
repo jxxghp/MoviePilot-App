@@ -639,10 +639,15 @@ final class NativeAgentPetWindowCoordinator {
     }
   }
 
-  /// 把当前命中区域配置应用到实际悬浮窗口。
+  /// 把当前命中区域配置应用到实际悬浮窗口，并在主窗口存在系统弹窗或选择器时隐藏悬浮窗以免干扰窗口层级。
   private func applyDesiredHitRegion() {
     guard let overlayWindow else { return }
     let occluded = windowState.isModalOccluded
+    let hasOwnModal = overlayWindow.rootViewController?.presentedViewController != nil
+    let shouldHide = occluded && !hasOwnModal
+    if overlayWindow.isHidden != shouldHide {
+      overlayWindow.isHidden = shouldHide
+    }
     overlayWindow.isCaptureEnabled = (desiredCaptureEnabled || isContextMenuVisible) && !occluded
     overlayWindow.interactiveRect = desiredInteractiveRect
     overlayWindow.forceFullCapture = (desiredForceFullCapture || isContextMenuVisible) && !occluded
@@ -696,7 +701,6 @@ final class NativeAgentPetWindowCoordinator {
         if existingWindow.frame != targetBounds {
           existingWindow.frame = targetBounds
         }
-        existingWindow.isHidden = false
       } else if let rootView {
         self.detachWindowOnly()
         let win = NativeAgentPetPassthroughWindow(windowScene: liveScene)
@@ -712,7 +716,7 @@ final class NativeAgentPetWindowCoordinator {
           hc.safeAreaRegions = []
         }
         win.rootViewController = hc
-        win.isHidden = false
+        win.isHidden = self.windowState.isModalOccluded
         self.overlayWindow = win
         self.hostingController = hc
         self.applyDesiredHitRegion()
