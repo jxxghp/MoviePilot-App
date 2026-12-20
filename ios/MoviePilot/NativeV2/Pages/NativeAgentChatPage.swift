@@ -3,7 +3,6 @@ import Foundation
 import MoviePilotAPI
 import MoviePilotCore
 import MoviePilotSession
-import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -1121,7 +1120,7 @@ struct NativeAgentChatPage: View {
   @State private var pendingDeleteSession: NativeAgentSessionSummary?
 
   // 多模态输入与附件预览
-  @StateObject private var systemPicker = NativeAgentSystemPickerPresenter()
+  @StateObject private var systemPicker = NativeSystemPickerPresenter()
   @State private var previewImageItem: NativeAgentImagePreviewItem?
   @State private var shareFileItem: NativeAgentShareFileItem?
   @State private var downloadingAttachmentURL: String?
@@ -1969,8 +1968,15 @@ struct NativeAgentChatPage: View {
           Label("发送图片", systemImage: "photo.on.rectangle")
         }
         Button {
-          systemPicker.presentFilePicker { url in
-            Task { await handleImportedFile(url) }
+          systemPicker.presentFilePicker(
+            contentTypes: [.item],
+            allowsMultipleSelection: false,
+            asCopy: true,
+            waitForMenuDismissal: true
+          ) { urls in
+            if let url = urls.first {
+              Task { await handleImportedFile(url) }
+            }
           }
         } label: {
           Label("发送文件", systemImage: "doc")
@@ -2340,7 +2346,7 @@ struct NativeAgentChatPage: View {
   // MARK: - 图片 / 文件 / 语音上传与下载
 
   /// 读取系统相册回传并压缩后的图片数据后上传，失败或空结果时及时复位上传状态。
-  private func handleSelectedPhoto(_ result: Result<NativeAgentPickedPhoto, Error>) async {
+  private func handleSelectedPhoto(_ result: Result<NativePickedPhoto, Error>) async {
     isUploadingAttachment = true
     defer { isUploadingAttachment = false }
     switch result {
@@ -2924,236 +2930,6 @@ private struct NativeAgentActivityShareView: UIViewControllerRepresentable {
 
   /// 分享内容在创建时确定，无需增量更新控制器。
   func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
-}
-
-/// 经由系统相册选择器读取并压缩后的待上传图片载荷。
-private struct NativeAgentPickedPhoto: Sendable {
-  let data: Data
-  let fileName: String
-  let mimeType: String
-}
-
-/// 智能助手系统选择器读取错误。
-private enum NativeAgentSystemPickerError: Error {
-  case missingImageRepresentation
-}
-
-/// 以 UIKit 原生控制器在智能助手弹窗内串行呈现系统相册与文件选择器：
-/// - 先收起键盘并等待来源 `Menu` 退场完成，避免菜单转场与跨进程系统选择器发生模态呈现冲突；
-/// - 统一绕开嵌套 `.sheet` + `.nativeGlassSheet()` 上叠加 SwiftUI `.photosPicker` / `.fileImporter` 的响应死锁风险；
-/// - 在取消、完成或下拉关闭全部路径中显式收口控制器所有权。
-@MainActor
-private final class NativeAgentSystemPickerPresenter: NSObject, ObservableObject,
-  PHPickerViewControllerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate
-{
-  private weak var activePicker: UIViewController?
-  private var presentationTask: Task<Void, Never>?
-  private var onPhotoSelectionStarted: (() -> Void)?
-  private var onPhotoPicked: ((Result<NativeAgentPickedPhoto, Error>) -> Void)?
-  private var onFilePicked: ((URL) -> Void)?
-
-  /// 延迟等待来源菜单收起后呈现单张图片选择器。
-  func presentPhotoPicker(
-    onSelectionStarted: @escaping () -> Void,
-    completion: @escaping (Result<NativeAgentPickedPhoto, Error>) -> Void
-  ) {
-    guard activePicker == nil, presentationTask == nil else { return }
-    onPhotoSelectionStarted = onSelectionStarted
-    onPhotoPicked = completion
-    prepareAndPresent { [weak self] in
-      guard let self else { return nil }
-      var config = PHPickerConfiguration(photoLibrary: .shared())
-      config.selectionLimit = 1
-      config.filter = .images
-      config.preferredAssetRepresentationMode = .current
-      let picker = PHPickerViewController(configuration: config)
-      picker.delegate = self
-      return picker
-    }
-  }
-
-  /// 延迟等待来源菜单收起后呈现文件选择器，使用 `asCopy` 避免跨进程 iCloud 文档长期占用安全作用域。
-  func presentFilePicker(completion: @escaping (URL) -> Void) {
-    guard activePicker == nil, presentationTask == nil else { return }
-    onFilePicked = completion
-    prepareAndPresent { [weak self] in
-      guard let self else { return nil }
-      let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
-      picker.allowsMultipleSelection = false
-      picker.delegate = self
-      return picker
-    }
-  }
-
-  /// 聊天弹窗本身退场时取消尚未开始的延迟呈现任务，不影响已弹出的系统选择器。
-  func cancelPendingPresentation() {
-    presentationTask?.cancel()
-    presentationTask = nil
-    if activePicker == nil {
-      clearCallbacks()
-    }
-  }
-
-  /// 先收起输入法并等待来源菜单与当前转场彻底空闲，再由顶层控制器呈现系统选择器。
-  private func prepareAndPresent(build: @escaping () -> UIViewController?) {
-    UIApplication.shared.sendAction(
-      #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    presentationTask = Task { @MainActor [weak self] in
-      defer { self?.presentationTask = nil }
-      // 给 SwiftUI Menu 收起和输入法失焦留出一个完整的转场周期，避免与系统选择器同时占用呈现栈。
-      try? await Task.sleep(for: .milliseconds(200))
-      guard !Task.isCancelled, let self else { return }
-
-      var readyPresenter: UIViewController?
-      for _ in 0..<25 {
-        if let presenter = Self.topPresentingViewController(),
-          presenter.viewIfLoaded?.window != nil,
-          !presenter.isBeingPresented,
-          !presenter.isBeingDismissed,
-          presenter.transitionCoordinator == nil,
-          presenter.presentedViewController == nil
-        {
-          readyPresenter = presenter
-          break
-        }
-        try? await Task.sleep(for: .milliseconds(50))
-        guard !Task.isCancelled else { return }
-      }
-
-      guard let presenter = readyPresenter, let picker = build() else {
-        clearCallbacks()
-        return
-      }
-      picker.presentationController?.delegate = self
-      activePicker = picker
-      presenter.present(picker, animated: true)
-    }
-  }
-
-  /// 查找当前活跃场景中真正承载弹窗的顶层控制器，跳过助手穿透悬浮窗。
-  private static func topPresentingViewController() -> UIViewController? {
-    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-    let activeScene =
-      scenes.first { $0.activationState == .foregroundActive }
-      ?? scenes.first { $0.activationState == .foregroundInactive }
-      ?? scenes.first
-    guard
-      let window = activeScene?.windows.first(where: {
-        $0.isKeyWindow && !($0 is NativeAgentPetPassthroughWindow)
-      })
-        ?? activeScene?.windows.first(where: {
-          !$0.isHidden && !($0 is NativeAgentPetPassthroughWindow)
-        })
-    else { return nil }
-    var current = window.rootViewController
-    while let presented = current?.presentedViewController {
-      current = presented
-    }
-    return current
-  }
-
-  /// 清理本次选择器所有权与回调引用。
-  private func clearState() {
-    activePicker = nil
-    clearCallbacks()
-  }
-
-  /// 仅清理回调闭包，供等待超时或页面退场时复用。
-  private func clearCallbacks() {
-    onPhotoSelectionStarted = nil
-    onPhotoPicked = nil
-    onFilePicked = nil
-  }
-
-  /// 在后台线程读取系统提供的临时图片副本并压缩为 JPEG，避免大图解码阻塞主线程。
-  nonisolated private static func readPickedPhoto(from url: URL)
-    -> Result<NativeAgentPickedPhoto, Error>
-  {
-    do {
-      let values = try url.resourceValues(forKeys: [.isRegularFileKey])
-      guard values.isRegularFile == true else {
-        return .failure(NativeAgentSystemPickerError.missingImageRepresentation)
-      }
-      let data = try Data(contentsOf: url)
-      guard !data.isEmpty else {
-        return .failure(NativeAgentSystemPickerError.missingImageRepresentation)
-      }
-      let compressed = UIImage(data: data)?.jpegData(compressionQuality: 0.85) ?? data
-      return .success(
-        NativeAgentPickedPhoto(
-          data: compressed,
-          fileName: "photo_\(Int(Date().timeIntervalSince1970)).jpg",
-          mimeType: "image/jpeg"
-        ))
-    } catch {
-      return .failure(error)
-    }
-  }
-
-  /// 无论用户取消（空结果）还是选中图片，均由宿主立即收起 `PHPickerViewController`，防止界面滞留。
-  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-    guard activePicker === picker else { return }
-    let started = onPhotoSelectionStarted
-    let callback = onPhotoPicked
-    clearState()
-    picker.dismiss(animated: true)
-    guard let result = results.first else { return }
-    started?()
-    let provider = result.itemProvider
-    guard
-      let typeIdentifier = provider.registeredTypeIdentifiers.first(where: {
-        UTType($0)?.conforms(to: .image) == true
-      })
-    else {
-      callback?(.failure(NativeAgentSystemPickerError.missingImageRepresentation))
-      return
-    }
-    Task { @MainActor in
-      let outcome = await Self.loadPickedPhoto(from: provider, typeIdentifier: typeIdentifier)
-      callback?(outcome)
-    }
-  }
-
-  /// 通过 `withCheckedContinuation` 桥接 `NSItemProvider` 文件回调，避免跨隔离域捕获主线程闭包。
-  private static func loadPickedPhoto(
-    from provider: NSItemProvider, typeIdentifier: String
-  ) async -> Result<NativeAgentPickedPhoto, Error> {
-    await withCheckedContinuation { continuation in
-      provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, error in
-        let outcome: Result<NativeAgentPickedPhoto, Error>
-        if let error {
-          outcome = .failure(error)
-        } else if let url {
-          outcome = Self.readPickedPhoto(from: url)
-        } else {
-          outcome = .failure(NativeAgentSystemPickerError.missingImageRepresentation)
-        }
-        continuation.resume(returning: outcome)
-      }
-    }
-  }
-
-  /// 文件选择完成后释放状态并交回对话页做大小预检与上传。
-  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL])
-  {
-    guard activePicker === controller else { return }
-    let callback = onFilePicked
-    clearState()
-    guard let url = urls.first else { return }
-    callback?(url)
-  }
-
-  /// 用户取消文件选择时立即清理状态，保证后续可再次打开选择器。
-  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-    guard activePicker === controller else { return }
-    clearState()
-  }
-
-  /// 用户通过下拉手势关闭系统选择器时同步释放所有权。
-  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-    guard activePicker === presentationController.presentedViewController else { return }
-    clearState()
-  }
 }
 
 // MARK: - 原生录音与 TTS 语音播放控制器

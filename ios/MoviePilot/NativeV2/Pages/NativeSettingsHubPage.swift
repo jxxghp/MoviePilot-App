@@ -4040,7 +4040,7 @@ private struct NativeSubtitleFontsSheet: View {
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var contents: SubtitleFontLibrary.State?
   @State private var busy = false
-  @State private var showsImporter = false
+  @StateObject private var systemPicker = NativeSystemPickerPresenter()
   @State private var errorMessage: String?
   @State private var pendingRemoval: SubtitleFontLibrary.Font?
 
@@ -4087,18 +4087,8 @@ private struct NativeSubtitleFontsSheet: View {
       .onAppear {
         if contents == nil && errorMessage == nil { update { try SubtitleFontLibrary.shared.state() } }
       }
-      .fileImporter(
-        isPresented: $showsImporter,
-        allowedContentTypes: SubtitleFontLibrary.formats.sorted().compactMap {
-          UTType(filenameExtension: $0)
-        }
-      ) { result in
-        switch result {
-        case .success(let url):
-          update { try SubtitleFontLibrary.shared.importFont(from: url) }
-        case .failure:
-          errorMessage = L10n.text("无法读取所选字体。")
-        }
+      .onDisappear {
+        systemPicker.cancelPendingPresentation()
       }
       .confirmationDialog(
         L10n.text("删除字幕字体？"),
@@ -4152,7 +4142,28 @@ private struct NativeSubtitleFontsSheet: View {
         if busy {
           ProgressView()
         } else {
-          Button { showsImporter = true } label: {
+          Button {
+            systemPicker.presentFilePicker(
+              contentTypes: SubtitleFontLibrary.formats.sorted().compactMap {
+                UTType(filenameExtension: $0)
+              },
+              allowsMultipleSelection: false,
+              asCopy: true,
+              waitForMenuDismissal: false
+            ) { urls in
+              guard let url = urls.first else { return }
+              update {
+                let tempRoot = FileManager.default.temporaryDirectory.standardizedFileURL.path
+                let isTemporaryCopy = url.standardizedFileURL.path.hasPrefix(tempRoot)
+                defer {
+                  if isTemporaryCopy {
+                    try? FileManager.default.removeItem(at: url)
+                  }
+                }
+                return try SubtitleFontLibrary.shared.importFont(from: url)
+              }
+            }
+          } label: {
             Image(systemName: "plus")
           }
           .accessibilityLabel(L10n.text("导入字体"))

@@ -84,7 +84,7 @@ struct NativeFileManagerPage: View {
   @State private var feedback: NativeFileFeedback?
   @State private var isSelecting = false
   @State private var selectedIDs: Set<String> = []
-  @State private var showsLocalMediaImporter = false
+  @StateObject private var systemPicker = NativeSystemPickerPresenter()
   @State private var showsDeviceSmb = false
   @State private var showsBluRaySheet = false
   @State private var batchTransferRequest: NativeFileBatchTransferRequest?
@@ -269,29 +269,8 @@ struct NativeFileManagerPage: View {
     }
     .sheet(isPresented: $showsDeviceSmb) { NativeDeviceSmbPage() }
     .sheet(isPresented: $showsBluRaySheet) { NativeBluRaySheet() }
-    .fileImporter(
-      isPresented: $showsLocalMediaImporter,
-      allowedContentTypes: [.movie, .video, .audio],
-      allowsMultipleSelection: false
-    ) { result in
-      switch result {
-      case .success(let urls):
-        guard let url = urls.first,
-          let kind = PlayableMediaFormat.kind(
-            forExtension: url.pathExtension, includeStreaming: false)
-        else {
-          feedback = NativeFileFeedback(isError: true, message: t("无法识别所选本地媒体格式。"))
-          return
-        }
-        let lease = SecurityScopedResourceLease(url: url)
-        Task { @MainActor in
-          NativeMediaPlaybackLauncher.shared.enqueueOrPlayLocalFile(
-            url: url, title: url.lastPathComponent, kind: kind,
-            securityScopeLease: lease, deleteAfterClose: false)
-        }
-      case .failure:
-        feedback = NativeFileFeedback(isError: true, message: t("无法读取所选本地媒体文件。"))
-      }
+    .onDisappear {
+      systemPicker.cancelPendingPresentation()
     }
     .confirmationDialog(
       t("删除选中项目"),
@@ -755,7 +734,27 @@ struct NativeFileManagerPage: View {
                 }
                 Divider()
                 Button {
-                  showsLocalMediaImporter = true
+                  // 本地视频可能体积较大，保持 `asCopy: false` 并由 `SecurityScopedResourceLease` 原地授权播放。
+                  systemPicker.presentFilePicker(
+                    contentTypes: [.movie, .video, .audio],
+                    allowsMultipleSelection: false,
+                    asCopy: false,
+                    waitForMenuDismissal: true
+                  ) { urls in
+                    guard let url = urls.first,
+                      let kind = PlayableMediaFormat.kind(
+                        forExtension: url.pathExtension, includeStreaming: false)
+                    else {
+                      feedback = NativeFileFeedback(isError: true, message: t("无法识别所选本地媒体格式。"))
+                      return
+                    }
+                    let lease = SecurityScopedResourceLease(url: url)
+                    Task { @MainActor in
+                      NativeMediaPlaybackLauncher.shared.enqueueOrPlayLocalFile(
+                        url: url, title: url.lastPathComponent, kind: kind,
+                        securityScopeLease: lease, deleteAfterClose: false)
+                    }
+                  }
                 } label: {
                   Label(t("本机媒体"), systemImage: "iphone")
                 }

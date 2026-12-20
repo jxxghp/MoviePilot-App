@@ -14,8 +14,7 @@ struct NativeBluRaySheet: View {
   }
 
   @Environment(\.dismiss) private var dismiss
-  @State private var showsImporter = false
-  @State private var importTarget: ImportTarget = .iso
+  @StateObject private var systemPicker = NativeSystemPickerPresenter()
   @State private var selection: URL?
   @State private var selectionRevision = 0
   @State private var disc: NativeBluRayDisc?
@@ -34,8 +33,7 @@ struct NativeBluRaySheet: View {
           CinematicFormSection {
             CinematicFormRow {
               Button {
-                importTarget = .iso
-                showsImporter = true
+                openImporter(for: .iso)
               } label: {
                 Label(L10n.text("选择 ISO 镜像"), systemImage: "opticaldisc")
               }
@@ -46,8 +44,7 @@ struct NativeBluRaySheet: View {
             #if !AETHER_ENGINE_LEGACY
               CinematicFormRow {
                 Button {
-                  importTarget = .folder
-                  showsImporter = true
+                  openImporter(for: .folder)
                 } label: {
                   Label(L10n.text("选择蓝光文件夹"), systemImage: "folder")
                 }
@@ -107,13 +104,9 @@ struct NativeBluRaySheet: View {
     }
     .nativeGlassSheet()
     .nativeAdaptiveSheetSizing()
-    .fileImporter(
-      isPresented: $showsImporter,
-      // 文件提供者可能将 ISO 标为通用文件，返回后再按文件后缀与盘结构确认。
-      allowedContentTypes: importTarget == .folder ? [.folder] : [.item],
-      allowsMultipleSelection: importTarget == .subtitles,
-      onCompletion: finishImport
-    )
+    .onDisappear {
+      systemPicker.cancelPendingPresentation()
+    }
     .task(id: selectionRevision) {
       if let selection { await read(selection) }
     }
@@ -122,8 +115,7 @@ struct NativeBluRaySheet: View {
   /// 字幕选择沿用同一组表单行，右侧显示已带入的文件。
   private var subtitlePickerRow: some View {
     Button {
-      importTarget = .subtitles
-      showsImporter = true
+      openImporter(for: .subtitles)
     } label: {
       CinematicFormRow {
         Label(L10n.text("选择字幕"), systemImage: "captions.bubble")
@@ -151,17 +143,23 @@ struct NativeBluRaySheet: View {
         .prefix(NativeBluRayDisc.subtitleLimit))
   }
 
-  /// 光盘选取成功后才替换当前来源，字幕权限不写入磁盘。
-  private func finishImport(_ result: Result<[URL], Error>) {
-    guard case .success(let urls) = result else {
-      errorMessage =
-        importTarget == .subtitles
-        ? L10n.text("无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。")
-        : L10n.text("无法读取蓝光光盘，请检查文件或文件夹。")
-      return
+  /// 按目标类型使用 UIKit 文件选择器原地授权访问，避免拷贝大体积 ISO 或原盘目录。
+  private func openImporter(for target: ImportTarget) {
+    systemPicker.presentFilePicker(
+      // 文件提供者可能将 ISO 标为通用文件，返回后再按文件后缀与盘结构确认。
+      contentTypes: target == .folder ? [.folder] : [.item],
+      allowsMultipleSelection: target == .subtitles,
+      asCopy: false,
+      waitForMenuDismissal: false
+    ) { urls in
+      finishImport(urls, for: target)
     }
+  }
+
+  /// 光盘选取成功后才替换当前来源，字幕权限不写入磁盘。
+  private func finishImport(_ urls: [URL], for target: ImportTarget) {
     guard !urls.isEmpty else { return }
-    if importTarget == .subtitles {
+    if target == .subtitles {
       var accepted: [URL: SecurityScopedResourceLease] = [:]
       for url in urls where accepted.count < NativeBluRayDisc.subtitleLimit {
         let fileLease = SecurityScopedResourceLease(url: url)
@@ -172,7 +170,7 @@ struct NativeBluRaySheet: View {
         accepted.count == urls.count
         ? nil : L10n.text("无法读取部分字幕，请选择 SRT、ASS、SSA 或 VTT 文件。")
     } else if let url = urls.first,
-      importTarget == .folder || url.pathExtension.caseInsensitiveCompare("iso") == .orderedSame
+      target == .folder || url.pathExtension.caseInsensitiveCompare("iso") == .orderedSame
     {
       selection = url
       selectionRevision += 1
