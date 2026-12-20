@@ -1084,6 +1084,12 @@ export interface MpSchedulerItem {
   progressTextI18n?: string;
   progressEnable?: boolean;
   isRunning?: boolean;
+  /** 最近一次运行的结束时间，用于识别快速完成的刷新任务。 */
+  progressFinishedAt?: string;
+  /** 最近一次运行是否成功。 */
+  progressSuccess?: boolean;
+  /** 最近一次运行的错误信息。 */
+  progressError?: string;
 }
 
 export interface MpSimpleSettingItem {
@@ -6553,9 +6559,10 @@ export class MoviePilotRepository {
   }
 
   /** 查询插件列表；网络错误或非 200 时返回 `null`，避免调用方把拉取失败当作空市场覆盖更新状态。 */
-  async fetchPluginsOrNull(state: string = 'installed'): Promise<MpPluginItem[] | null> {
+  async fetchPluginsOrNull(state: string = 'installed', forceRefresh: boolean = false): Promise<MpPluginItem[] | null> {
     const q: Record<string, string> = {};
     q['state'] = state;
+    if (forceRefresh) { q['force'] = 'true'; }
     const remotesPromise: Promise<Set<string>> = state === 'installed'
       ? this.get(['plugin', 'remotes'], { 'token': 'moviepilot' })
         .then((remResp) => {
@@ -7343,7 +7350,11 @@ export class MoviePilotRepository {
         progressText: strVal(r, 'progress_text'),
         progressTextI18n: strVal(r, 'progress_text_i18n'),
         progressEnable: boolVal(r, 'progress_enable', false),
-        isRunning: running
+        isRunning: running,
+        progressFinishedAt: strVal(asRec(r['progress_detail']) ?? {}, 'finished_at'),
+        progressSuccess: boolVal(asRec(r['progress_detail']) ?? {}, 'success', true),
+        progressError: strVal(asRec(r['progress_detail']) ?? {}, 'error_i18n') ||
+          strVal(asRec(r['progress_detail']) ?? {}, 'error')
       });
     }
     return out;

@@ -848,6 +848,7 @@ export struct HarmonyPluginsPage {
   private pluginPageVisible: boolean = false;
   @State private marketPlugins: MpPluginItem[] = [];
   @State private marketLoadedOnce: boolean = false;
+  @State private refreshingUpstreamMarket: boolean = false;
   @State private loading: boolean = true;
   @State private installingId: string = '';
   @State private listNotice: string = '';
@@ -1193,7 +1194,7 @@ export struct HarmonyPluginsPage {
   }
 
   /** 列表响应只属于读取时的页面和登录，较旧响应不能覆盖新刷新。 */
-  private async loadInstalled(): Promise<void> {
+  private async loadInstalled(): Promise<boolean> {
     const generation = this.marketSessionGeneration;
     const sequence = ++this.installedReadSequence;
     const repo = MoviePilotRepository.shared();
@@ -1206,6 +1207,7 @@ export struct HarmonyPluginsPage {
       if (current() && loaded !== null) {
         this.setInstalledPlugins(this.marketPlugins.length > 0
           ? this.mergeMarketUpdatesOntoInstalled(loaded, this.marketPlugins) : loaded);
+        return true;
       }
     } catch {
       // 暂时读取失败时保留当前展示和排序草稿。
@@ -1215,6 +1217,7 @@ export struct HarmonyPluginsPage {
         this.consumePendingOpenPluginIfNeeded();
       }
     }
+    return false;
   }
 
   /** 插件变更后的回读使用当前页和原认证，期间保留排序槽位。 */
@@ -1275,13 +1278,13 @@ export struct HarmonyPluginsPage {
     }
   }
 
-  private async loadMarketIfNeeded(force: boolean = false): Promise<void> {
-    if (!force && this.marketPlugins.length > 0) { return; }
+  private async loadMarketIfNeeded(force: boolean = false): Promise<boolean> {
+    if (!force && this.marketPlugins.length > 0) { return true; }
     const generation = this.marketSessionGeneration;
     this.loading = true;
     try {
-      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('market');
-      if (generation !== this.marketSessionGeneration) { return; }
+      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('market', force);
+      if (generation !== this.marketSessionGeneration) { return false; }
       if (loaded !== null) {
         this.marketPlugins = loaded;
         this.reconcileMarketFacets(loaded);
@@ -1289,11 +1292,60 @@ export struct HarmonyPluginsPage {
         if (this.installedPlugins.length > 0) {
           this.installedPlugins = this.mergeMarketUpdatesOntoInstalled(this.installedPlugins, loaded);
         }
+        this.loading = false;
+        return true;
       }
     } catch {
       // 拉取失败保留既有市场缓存，避免覆盖已安装列表的更新状态
     }
     this.loading = false;
+    return false;
+  }
+
+  /** 请求服务端运行插件市场刷新任务，重新拉取上游仓库。 */
+  private async refreshUpstreamPluginMarket(): Promise<void> {
+    if (this.refreshingUpstreamMarket) { return; }
+    const generation = this.marketSessionGeneration;
+    const repo = MoviePilotRepository.shared();
+    const auth = repo.settingsSessionGeneration();
+    const isCurrent = (): boolean => this.pluginPageVisible && generation === this.marketSessionGeneration &&
+      auth === repo.settingsSessionGeneration();
+    this.refreshingUpstreamMarket = true;
+    try {
+      const previousFinishedAt = (await repo.fetchSchedulers())
+        .find((item: MpSchedulerItem) => item.id === 'plugin_market_refresh')?.progressFinishedAt;
+      if (!isCurrent()) { return; }
+      const ok = await repo.runScheduler('plugin_market_refresh');
+      if (!ok) { throw new Error('scheduler request failed'); }
+      let taskStarted = false;
+      let taskFinished = false;
+      for (let attempt = 0; attempt < 300; attempt++) {
+        await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 1000); });
+        if (!isCurrent()) { return; }
+        const task = (await repo.fetchSchedulers()).find((item: MpSchedulerItem) => item.id === 'plugin_market_refresh');
+        const running = task !== undefined &&
+          (task.isRunning === true || task.progressEnable === true || task.status === '正在运行');
+        if (running) { taskStarted = true; }
+        const completedSinceRequest = task !== undefined && task.progressFinishedAt !== undefined &&
+          task.progressFinishedAt !== previousFinishedAt;
+        if ((taskStarted && !running) || completedSinceRequest) {
+          if (task?.progressSuccess === false) { throw new Error(task.progressError ?? 'scheduler task failed'); }
+          taskFinished = true;
+          break;
+        }
+      }
+      if (!taskFinished) { throw new Error('scheduler timed out'); }
+      if (!isCurrent()) { return; }
+      const marketRefreshed = await this.loadMarketIfNeeded(true);
+      if (!marketRefreshed) { throw new Error('market refresh failed'); }
+      const installedRefreshed = await this.loadInstalled();
+      if (!installedRefreshed) { throw new Error('installed list refresh failed'); }
+      if (isCurrent()) { this.listNotice = '上游插件仓库已刷新，插件列表已更新'; }
+    } catch {
+      if (isCurrent()) { this.listNotice = '刷新插件仓库失败，请稍后重试'; }
+    } finally {
+      this.refreshingUpstreamMarket = false;
+    }
   }
 
   private isInstalledInList(pluginId: string): boolean {
@@ -2024,6 +2076,30 @@ export struct HarmonyPluginsPage {
       .scrollBar(BarState.Off)
       .align(Alignment.Start)
       .layoutWeight(1)
+      if (this.isSuperuser) {
+        Button({ type: ButtonType.Circle }) {
+          Stack() {
+            if (this.refreshingUpstreamMarket) {
+              LoadingProgress().width(18).height(18).color(this.accentHex)
+            } else {
+              SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                .fontSize(18)
+                .fontColor([this.accentHex])
+            }
+          }
+          .width(34)
+          .height(34)
+          .borderRadius(17)
+          .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '16'))
+        }
+        .width(44)
+        .height(44)
+        .padding(5)
+        .backgroundColor(Color.Transparent)
+        .enabled(!this.refreshingUpstreamMarket)
+        .accessibilityText(this.refreshingUpstreamMarket ? '正在请求刷新上游插件仓库' : '刷新上游插件仓库')
+        .onClick(() => { this.refreshUpstreamPluginMarket(); })
+      }
       if (pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0) {
         Button({ type: ButtonType.Circle }) {
           Stack() {
