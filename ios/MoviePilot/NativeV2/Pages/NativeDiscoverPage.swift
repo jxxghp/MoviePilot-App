@@ -599,10 +599,12 @@ struct NativeDiscoverPage: View {
         .modifier(NativeSoftTopScrollEdge(isActive: eased > 0.01))
         .ignoresSafeArea(edges: .top)
         .modifier(NativeDiscoverScrollObservation(offset: $scrollOffset))
-        if eased > 0.005 {
+        if #available(iOS 26, *) {
+          // iOS 26+ 统一由 NativeSoftTopScrollEdge 提供纯通透系统软边缘模糊，不再叠加静态染色蒙层。
+        } else if eased > 0.005, viewport.safeAreaInsets.top > 0 {
           topSafeAreaVeil(
             progress: eased,
-            height: viewport.safeAreaInsets.top > 0 ? viewport.safeAreaInsets.top + 42 : 44
+            height: viewport.safeAreaInsets.top + 18
           )
         }
       }
@@ -776,26 +778,23 @@ struct NativeDiscoverPage: View {
     .accessibilityHidden(true)
   }
 
-  /// 滚动离顶后在状态栏安全区呈现渐进柔化过渡：iOS 26 以下叠加真实超薄毛玻璃雾面防止状态栏与海报文字重叠，浅/深色自动匹配当前背景主题色。
+  /// iOS 26 以下滚动离顶后在状态栏安全区呈现轻柔毛玻璃雾面：因发现页无标题栏，仅覆盖状态栏及下方 18pt 羽化过渡。
   @ViewBuilder
   private func topSafeAreaVeil(progress: CGFloat, height: CGFloat) -> some View {
     let opacity = Double(progress)
     let surface = NativeTheme.topVeilColor(for: colorScheme, appearance: appearance)
-    let tintGradient = LinearGradient(
-      stops: [
-        .init(color: surface.opacity(opacity), location: 0),
-        .init(color: surface.opacity(0.94 * opacity), location: 0.44),
-        .init(color: surface.opacity(0.62 * opacity), location: 0.72),
-        .init(color: .clear, location: 1),
-      ],
-      startPoint: .top,
-      endPoint: .bottom
-    )
+    let featherStart = min(max(Double(max(height - 18, 0) / max(height, 1)), 0.5), 0.85)
     Group {
-      if #available(iOS 26, *) {
-        tintGradient
-      } else if reduceTransparency {
-        surface.opacity(min(1, opacity * 1.15))
+      if reduceTransparency {
+        LinearGradient(
+          stops: [
+            .init(color: surface.opacity(min(1, opacity * 1.15)), location: 0),
+            .init(color: surface.opacity(min(1, opacity * 1.05)), location: featherStart),
+            .init(color: .clear, location: 1),
+          ],
+          startPoint: .top,
+          endPoint: .bottom
+        )
       } else {
         ZStack {
           Rectangle()
@@ -804,7 +803,7 @@ struct NativeDiscoverPage: View {
               LinearGradient(
                 stops: [
                   .init(color: .white, location: 0),
-                  .init(color: .white.opacity(0.84), location: 0.56),
+                  .init(color: .white.opacity(0.84), location: featherStart),
                   .init(color: .clear, location: 1),
                 ],
                 startPoint: .top,
@@ -814,7 +813,7 @@ struct NativeDiscoverPage: View {
           LinearGradient(
             stops: [
               .init(color: surface.opacity(0.52), location: 0),
-              .init(color: surface.opacity(0.24), location: 0.58),
+              .init(color: surface.opacity(0.24), location: featherStart),
               .init(color: .clear, location: 1),
             ],
             startPoint: .top,
@@ -825,6 +824,7 @@ struct NativeDiscoverPage: View {
       }
     }
     .frame(height: height)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .ignoresSafeArea(edges: [.top, .horizontal])
     .allowsHitTesting(false)
     .accessibilityHidden(true)
