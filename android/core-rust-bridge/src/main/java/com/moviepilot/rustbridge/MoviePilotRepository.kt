@@ -7489,6 +7489,18 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         pluginId: String, repoUrl: String = "", force: Boolean = false,
     ): Result<PluginReleasesDto> = PluginMenuApi(this).releases(pluginId, repoUrl, force)
 
+    /** 查询物理源插件的可信身份与来源候选，不从卡片 repoUrl 推断绑定状态。 */
+    suspend fun fetchPluginSourceOptions(pluginId: String, force: Boolean = false): Result<PluginSourceOptionsDto> =
+        PluginMenuApi(this).sourceOptions(pluginId, force)
+
+    /** 为未绑定插件明确选择在线仓库并安装其当前版本。 */
+    suspend fun bindPluginSource(pluginId: String, repoUrl: String): Result<PluginSourceInstallOutcomeDto> =
+        PluginMenuApi(this).sourceInstall(pluginId, repoUrl, expectedRevision = null)
+
+    /** 更换在线仓库并安装其当前版本；revision 必须来自用户确认时的来源快照。 */
+    suspend fun changePluginSource(pluginId: String, repoUrl: String, expectedRevision: Long): Result<PluginSourceInstallOutcomeDto> =
+        PluginMenuApi(this).sourceInstall(pluginId, repoUrl, expectedRevision)
+
     /** 当前认证代次的插件变更保留旧列表供失败回退，并通知插件中心强刷。 */
     internal fun invalidatePluginMenuCaches(expectedSession: SessionState.Authenticated): Boolean = synchronized(sessionLock) {
         if (_session.value !== expectedSession) return@synchronized false

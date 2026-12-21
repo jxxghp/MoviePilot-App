@@ -168,4 +168,24 @@ internal object PluginMenuProtocol {
                     boolean(it, "is_latest") == true, boolean(it, "is_current") == true)
             })
     }
+
+    /** 来源端点支持裸对象和标准 envelope；格式损坏时不伪装成未绑定。 */
+    fun sourceOptions(data: JsonElement, pluginId: String): PluginSourceOptionsDto {
+        val obj = objectData(data)
+        require(text(obj, "plugin_id") == pluginId) { "插件来源响应 ID 不匹配，请重新读取" }
+        require(obj["candidates"] is JsonArray) { "插件来源候选响应格式异常" }
+        val identity = when (val raw = obj["identity"]) {
+            null, JsonNull -> null
+            else -> objectData(raw).let {
+                PluginSourceIdentityDto(text(it, "trusted_source_type") ?: "unknown", text(it, "trusted_source_key"),
+                    text(it, "payload_source_type") ?: "unknown", text(it, "payload_source_key"), count(it, "revision"))
+            }
+        }
+        return PluginSourceOptionsDto(pluginId, boolean(obj, "inventory_complete") == true,
+            text(obj, "selection_status") ?: "incomplete", text(obj, "selection_reason").orEmpty(), identity,
+            objects(obj, "candidates").map {
+                PluginSourceCandidateDto(text(it, "source_type") ?: "unknown", text(it, "source_key"),
+                    text(it, "repo_url"), text(it, "package_generation").orEmpty(), text(it, "plugin_version"))
+            })
+    }
 }
