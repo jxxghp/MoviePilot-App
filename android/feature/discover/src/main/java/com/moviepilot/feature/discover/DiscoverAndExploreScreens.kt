@@ -618,18 +618,25 @@ fun DiscoverScreen(
      * 静默补拉媒体服务器内容（「最新入库」+「我的媒体库」），不重拉豆瓣、热门与插件推荐栏，
      * 也不改动滚动位置。空响应保留旧数据：接口层无法区分「库内确实为空」与「网络/服务器失败」，
      * 直接覆盖会让整栏消失（比旧内容更糟）。
+     * 前台恢复或通知失效触发时可同时补拉「继续观看」。
      */
-    suspend fun syncMediaContent() {
+    suspend fun syncMediaContent(includeContinueWatching: Boolean = false) {
         if (isSyncingMediaContent) return
         isSyncingMediaContent = true
         try {
             coroutineScope {
                 val latestDef = async { repository.fetchMediaServerLatest() }
                 val libsDef = async { repository.fetchMediaServerLibraries() }
+                val continueDef = if (includeContinueWatching) {
+                    async { repository.fetchContinueWatching() }
+                } else {
+                    null
+                }
                 val loadedLatest = latestDef.await()
                 val loadedLibraries = libsDef.await()
                 if (loadedLatest.isNotEmpty()) latestItems = loadedLatest
                 if (loadedLibraries.isNotEmpty()) mediaLibraries = loadedLibraries
+                if (continueDef != null) continueItems = continueDef.await()
                 mediaSyncedAtMs = System.currentTimeMillis()
                 syncDiscoverCache()
             }
@@ -649,9 +656,14 @@ fun DiscoverScreen(
 
     LaunchedEffect(repository) {
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
-            val refreshed = repository.fetchContinueWatching()
-            continueItems = refreshed
-            syncDiscoverCache()
+            coroutineScope {
+                val latestDef = async { repository.fetchMediaServerLatest() }
+                val refreshed = repository.fetchContinueWatching()
+                continueItems = refreshed
+                latestItems = latestDef.await()
+                // 不推进全量媒体同步时间，媒体库仍按自身过期策略刷新。
+                syncDiscoverCache()
+            }
         }
     }
 
@@ -661,7 +673,7 @@ fun DiscoverScreen(
         if (!isResumed) return@LaunchedEffect
         repository.contentInvalidationEvents.collect {
             if (repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isEmpty()) return@collect
-            if (trending.isEmpty()) loadAll() else syncMediaContent()
+            if (trending.isEmpty()) loadAll() else syncMediaContent(includeContinueWatching = true)
         }
     }
 
@@ -671,7 +683,7 @@ fun DiscoverScreen(
         if (trending.isEmpty()) {
             loadAll()
         } else if (invalidated || System.currentTimeMillis() - mediaSyncedAtMs > MEDIA_CONTENT_STALE_MS) {
-            syncMediaContent()
+            syncMediaContent(includeContinueWatching = true)
         }
     }
 
