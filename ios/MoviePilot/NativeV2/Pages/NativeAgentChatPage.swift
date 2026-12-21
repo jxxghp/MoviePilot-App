@@ -1950,6 +1950,47 @@ struct NativeAgentChatPage: View {
     }
   }
 
+  private static let composerButtonFill = NativeTheme.adaptive(
+    light: UIColor(white: 0.0, alpha: 0.08),
+    dark: UIColor(white: 1.0, alpha: 0.16))
+  private static let composerButtonBorder = NativeTheme.adaptive(
+    light: UIColor(white: 0.0, alpha: 0.14),
+    dark: UIColor(white: 1.0, alpha: 0.24))
+  private static let composerButtonForeground = NativeTheme.adaptive(
+    light: UIColor(white: 0.12, alpha: 0.94),
+    dark: UIColor(white: 1.0, alpha: 0.94))
+  private static let composerDisabledFill = NativeTheme.adaptive(
+    light: UIColor(white: 0.0, alpha: 0.055),
+    dark: UIColor(white: 1.0, alpha: 0.11))
+  private static let composerDisabledBorder = NativeTheme.adaptive(
+    light: UIColor(white: 0.0, alpha: 0.11),
+    dark: UIColor(white: 1.0, alpha: 0.18))
+  private static let composerDisabledForeground = NativeTheme.adaptive(
+    light: UIColor(white: 0.18, alpha: 0.56),
+    dark: UIColor(white: 1.0, alpha: 0.56))
+
+  /// 在液态玻璃输入栏中渲染高对比度圆形按钮图标，避免 `.secondary` 或低透明度前景被材质进一步冲淡。
+  private func composerActionIcon(
+    systemName: String,
+    foreground: Color,
+    background: Color,
+    border: Color? = nil,
+    symbolSize: CGFloat = 15,
+    weight: Font.Weight = .semibold
+  ) -> some View {
+    Image(systemName: systemName)
+      .font(.system(size: symbolSize, weight: weight))
+      .foregroundStyle(foreground)
+      .frame(width: 34, height: 34)
+      .background(background, in: Circle())
+      .overlay {
+        if let border {
+          Circle().strokeBorder(border, lineWidth: 0.6)
+        }
+      }
+      .contentShape(Circle())
+  }
+
   private var composerBar: some View {
     let trimmed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
     let canSend = !trimmed.isEmpty || !pendingUploads.isEmpty
@@ -1982,11 +2023,14 @@ struct NativeAgentChatPage: View {
           Label("发送文件", systemImage: "doc")
         }
       } label: {
-        Image(systemName: "plus.circle.fill")
-          .font(.system(size: 26))
-          .foregroundStyle(.secondary)
-          .frame(width: 34, height: 34)
+        composerActionIcon(
+          systemName: "plus",
+          foreground: Self.composerButtonForeground,
+          background: Self.composerButtonFill,
+          border: Self.composerButtonBorder
+        )
       }
+      .tint(Self.composerButtonForeground)
       .accessibilityLabel("添加图片或文件")
 
       TextField(
@@ -2007,9 +2051,12 @@ struct NativeAgentChatPage: View {
       Button {
         Task { await toggleVoiceRecording() }
       } label: {
-        Image(systemName: audioBridge.isRecording ? "waveform.circle.fill" : "mic.circle.fill")
-          .font(.system(size: 28))
-          .foregroundStyle(audioBridge.isRecording ? NativeTheme.danger : .secondary)
+        composerActionIcon(
+          systemName: audioBridge.isRecording ? "waveform" : "mic.fill",
+          foreground: audioBridge.isRecording ? .white : Self.composerButtonForeground,
+          background: audioBridge.isRecording ? NativeTheme.danger : Self.composerButtonFill,
+          border: audioBridge.isRecording ? nil : Self.composerButtonBorder
+        )
       }
       .buttonStyle(.plain)
       .accessibilityLabel(audioBridge.isRecording ? "停止并发送语音" : "语音输入")
@@ -2018,9 +2065,13 @@ struct NativeAgentChatPage: View {
         Button {
           Task { await stopCurrentTask() }
         } label: {
-          Image(systemName: "stop.circle.fill")
-            .font(.system(size: 31))
-            .foregroundStyle(NativeTheme.danger)
+          composerActionIcon(
+            systemName: "stop.fill",
+            foreground: .white,
+            background: NativeTheme.danger,
+            symbolSize: 13,
+            weight: .bold
+          )
         }
         .buttonStyle(.plain)
         .accessibilityLabel("停止生成")
@@ -2029,9 +2080,13 @@ struct NativeAgentChatPage: View {
         Button {
           sendMessage(draftText)
         } label: {
-          Image(systemName: "arrow.up.circle.fill")
-            .font(.system(size: 31))
-            .foregroundStyle(canSend ? appearance.accentColor : .primary.opacity(0.24))
+          composerActionIcon(
+            systemName: "arrow.up",
+            foreground: canSend ? .white : Self.composerDisabledForeground,
+            background: canSend ? appearance.accentColor : Self.composerDisabledFill,
+            border: canSend ? nil : Self.composerDisabledBorder,
+            weight: .bold
+          )
         }
         .buttonStyle(.plain)
         .disabled(!canSend)
