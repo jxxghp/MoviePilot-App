@@ -186,6 +186,9 @@ import com.moviepilot.pluginhost.runtime.PluginRemoteDiskCache
 import com.moviepilot.rustbridge.DashboardStatsDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.PluginItemDto
+import com.moviepilot.rustbridge.PluginMarketRefreshPollOutcome
+import com.moviepilot.rustbridge.PluginMarketRefreshScheduleSnapshot
+import com.moviepilot.rustbridge.PluginMarketRefreshTracker
 import com.moviepilot.rustbridge.RustCoreBridge
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SystemUpdateStatusDto
@@ -194,6 +197,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -965,6 +969,7 @@ fun PluginsCenterScreen(
     var isLoadingInstalled by remember(repository, pluginSession) { mutableStateOf(initialInstalledCache == null) }
     var isLoadingMarket by remember(repository, pluginSession) { mutableStateOf(initialMarketCache == null) }
     var isRefreshing by remember(repository, pluginSession) { mutableStateOf(false) }
+    var isRefreshingUpstream by remember(repository, pluginSession) { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     val facetSession by repository.session.collectAsState()
     val facetScope = (facetSession as? SessionState.Authenticated)?.let {
@@ -1022,26 +1027,28 @@ fun PluginsCenterScreen(
         ).associateBy { it.id }.let { byId -> installedOrder.mapNotNull(byId::get) }
     }
 
-    suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean) {
-        val expectedSession = pluginSession ?: return
-        if (!repository.isPluginFormSessionCurrent(expectedSession)) return
+    suspend fun readLists(installed: Boolean, market: Boolean, forceRefresh: Boolean): Boolean {
+        val expectedSession = pluginSession ?: return false
+        if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
         val (next, ticket) = readState.begin(installed, market)
         readState = next
         isRefreshing = true
         if (installed) isLoadingInstalled = true
         if (market) isLoadingMarket = true
+        var successful = false
+        var accepted = true
         try {
-            val loadedMarket = coroutineScope {
+            val (loadedInstalled, loadedMarket) = coroutineScope {
                 val installedRead = async {
                     if (installed) repository.fetchPluginsOrNull(installedOnly = true, forceRefresh = forceRefresh) else null
                 }
                 val marketRead = async {
                     if (market) repository.fetchPluginsOrNull(installedOnly = false, forceRefresh = forceRefresh) else null
                 }
-                installedRead.await()
-                marketRead.await()
+                installedRead.await() to marketRead.await()
             }
-            if (!repository.isPluginFormSessionCurrent(expectedSession)) return
+            if (!repository.isPluginFormSessionCurrent(expectedSession)) return false
+            successful = (!installed || loadedInstalled != null) && (!market || loadedMarket != null)
             if (readState.acceptsMarket(ticket)) {
                 marketSnapshotIsFresh = loadedMarket != null
                 if (loadedMarket != null) {
@@ -1049,6 +1056,8 @@ fun PluginsCenterScreen(
                     hasMarketSnapshot = true
                     completedUpdateIds = emptySet()
                 }
+            } else if (market) {
+                accepted = false
             }
         } finally {
             // 取消也释放本次票据；旧页面/旧认证代次不能触碰新页面的状态。
@@ -1059,6 +1068,7 @@ fun PluginsCenterScreen(
                 isRefreshing = readState.isRefreshing
             }
         }
+        return successful && accepted
     }
 
     suspend fun loadTab(installedOnly: Boolean, forceRefresh: Boolean = true) {
@@ -1069,7 +1079,7 @@ fun PluginsCenterScreen(
         forceRefresh: Boolean = false,
         updatedPluginId: String? = null,
         updatedSourcePluginId: String = "",
-    ) {
+    ): Boolean {
         if (!updatedPluginId.isNullOrBlank()) {
             completedUpdateIds = completedUpdateIds + buildSet {
                 add(updatedPluginId.trim())
@@ -1081,7 +1091,58 @@ fun PluginsCenterScreen(
                 sourcePluginId = updatedSourcePluginId,
             )
         }
-        readLists(installed = true, market = true, forceRefresh = forceRefresh)
+        return readLists(installed = true, market = true, forceRefresh = forceRefresh)
+    }
+
+    /** 触发服务端刷新上游插件仓库任务，等待结束后再同步本地市场和已安装快照。 */
+    suspend fun refreshUpstreamPluginMarket(): Boolean {
+        if (isRefreshingUpstream) return false
+        val expectedAuth = facetSession as? SessionState.Authenticated ?: return false
+        isRefreshingUpstream = true
+        isRefreshing = true
+        try {
+            val baseline = repository.fetchScheduledServicesOrNull(expectedAuth)
+                ?: throw IllegalStateException("无法读取刷新任务状态")
+            val tracker = PluginMarketRefreshTracker(
+                baseline.firstOrNull { it.id == PluginMarketRefreshTracker.JOB_ID }
+                    ?.let(PluginMarketRefreshScheduleSnapshot::from),
+            )
+            repository.triggerScheduler(PluginMarketRefreshTracker.JOB_ID, expectedAuth).getOrThrow()
+
+            var completed = false
+            for (attempt in 0 until 300) {
+                delay(1_000)
+                if (repository.session.value != expectedAuth) return false
+                val services = repository.fetchScheduledServicesOrNull(expectedAuth)
+                    ?: throw IllegalStateException("读取刷新任务状态失败，请稍后重试")
+                val task = services.firstOrNull { it.id == PluginMarketRefreshTracker.JOB_ID }
+                when (val outcome = tracker.observe(task?.let(PluginMarketRefreshScheduleSnapshot::from))) {
+                    PluginMarketRefreshPollOutcome.Pending -> Unit
+                    is PluginMarketRefreshPollOutcome.Failed -> throw IllegalStateException(outcome.message)
+                    PluginMarketRefreshPollOutcome.Succeeded -> {
+                        completed = true
+                        break
+                    }
+                }
+            }
+            if (!completed) throw IllegalStateException(PluginMarketRefreshTracker.TIMEOUT_MESSAGE)
+            if (repository.session.value != expectedAuth) return false
+            if (!reloadBoth(forceRefresh = true)) throw IllegalStateException("插件列表刷新失败，请稍后重试")
+            snackbar?.showSnackbar("上游插件仓库已刷新，插件列表已更新")
+            return true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            if (repository.session.value == expectedAuth) {
+                val message = error.message?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "刷新插件仓库失败，请稍后重试"
+                snackbar?.showSnackbar(message)
+            }
+            return false
+        } finally {
+            isRefreshingUpstream = false
+            isRefreshing = readState.isRefreshing
+        }
     }
 
     LaunchedEffect(repository, pluginSession, installedListSync?.revision ?: 0L) {
@@ -1251,24 +1312,46 @@ fun PluginsCenterScreen(
             Spacer(Modifier.height(12.dp))
 
             if (pagerState.currentPage == 1) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = margin),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    item {
-                        MarketFacetPill("author", "作者", marketAuthors.map { it to it }, selectedMarketAuthors) {
-                            selectedMarketAuthors = it
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(
+                            start = margin,
+                            end = if ((facetSession as? SessionState.Authenticated)?.identity?.isSuperuser == true) 8.dp else margin,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        item {
+                            MarketFacetPill("author", "作者", marketAuthors.map { it to it }, selectedMarketAuthors) {
+                                selectedMarketAuthors = it
+                            }
+                        }
+                        item {
+                            MarketFacetPill("label", "标签", marketLabels.map { it to it }, selectedMarketLabels) {
+                                selectedMarketLabels = it
+                            }
+                        }
+                        item {
+                            MarketFacetPill("repository", "仓库", marketRepositories.map { it.key to it.label }, selectedMarketRepositories) {
+                                selectedMarketRepositories = it
+                            }
                         }
                     }
-                    item {
-                        MarketFacetPill("label", "标签", marketLabels.map { it to it }, selectedMarketLabels) {
-                            selectedMarketLabels = it
-                        }
-                    }
-                    item {
-                        MarketFacetPill("repository", "仓库", marketRepositories.map { it.key to it.label }, selectedMarketRepositories) {
-                            selectedMarketRepositories = it
+                    if ((facetSession as? SessionState.Authenticated)?.identity?.isSuperuser == true) {
+                        IconButton(
+                            modifier = Modifier.padding(end = (margin - 6.dp).coerceAtLeast(0.dp)),
+                            enabled = !isRefreshingUpstream && !isRefreshing,
+                            onClick = { scope.launch { refreshUpstreamPluginMarket() } },
+                        ) {
+                            if (isRefreshingUpstream) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "刷新上游插件仓库", tint = colors.accent)
+                            }
                         }
                     }
                 }
