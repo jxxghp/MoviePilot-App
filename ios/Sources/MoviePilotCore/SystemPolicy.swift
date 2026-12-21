@@ -57,11 +57,26 @@ public struct SystemField: Sendable {
       }.joined(separator: ",")
     case ("text", .string(let text)), ("optional", .string(let text)),
       ("secret", .string(let text)):
+      if key == "LLM_THINKING_LEVEL" {
+        return Self.normalizeThinkingLevel(text)
+      }
       return text
-    case ("secret", .null), ("optional", .null), ("decimal", .null): return ""
+    case ("secret", .null), ("optional", .null), ("decimal", .null):
+      if key == "LLM_THINKING_LEVEL" { return "off" }
+      return ""
     default: break
     }
     throw SystemPolicy.Failure.invalid
+  }
+
+  /// 将历史思考等级别名统一为当前配置值（对齐 Web `normalizeThinkingLevelValue`）。
+  private static func normalizeThinkingLevel(_ raw: String) -> String {
+    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch normalized {
+    case "", "none", "disabled", "disable": return "off"
+    case "enabled", "enable", "default", "dynamic": return "auto"
+    default: return normalized
+    }
   }
 
   /// 仅编码用户改动的合法值，支持零、可空路径和逗号分隔列表。

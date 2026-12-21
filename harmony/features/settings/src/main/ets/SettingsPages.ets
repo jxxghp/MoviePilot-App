@@ -7,6 +7,7 @@ import { StorageEditorSheet } from './StorageEditorSheet';
 import { ChannelSettingsSheet } from './ChannelSettingsSheet';
 import { ChannelAuthorizationSheet } from './ChannelAuthorizationSheet';
 import { GitHubAuthorizationSheet } from './GitHubAuthorizationSheet';
+import { AgentMcpSettingsSheet, LlmModelPickerSheet, LlmProviderAuthSheet } from './AssistantSettingsSheets';
 import {
   buildStorageInstancesPayload,
   reorderStorageItems,
@@ -50,6 +51,20 @@ import {
   scrapingFields,
   SystemField,
   SystemPolicy,
+  AgentMcpServerConfig,
+  buildLlmSnapshot,
+  canRefreshLlmModels,
+  canTestLlmSnapshot,
+  llmSnapshotKey,
+  LlmModelInfo,
+  LlmProviderAuthMethod,
+  LlmProviderAuthSession,
+  LlmProviderInfo,
+  LlmProviderUrlPreset,
+  matchingLlmPresetId,
+  modelSupportsBuiltinWebSearch,
+  MpAgentPetDeclaration,
+  showsLlmApiProtocolField,
   NativeHuksStore,
   MpDashboardStats,
   MpSchedulerItem,
@@ -2881,6 +2896,25 @@ export struct HarmonySettingsHubPage {
   private sysEnvLoadSeq: number = 0;
   @State private sysPolicy: SystemPolicy | null = null;
   @State private sysDraft: Record<string, string> = {};
+  // 智能助手增强状态：供应商目录、模型目录、OAuth 授权、可用性测试与 MCP 服务器。
+  @State private llmProviders: LlmProviderInfo[] = [];
+  @State private llmModels: LlmModelInfo[] = [];
+  @State private loadingLlmProviders: boolean = false;
+  @State private loadingLlmModels: boolean = false;
+  @State private llmModelsError: string = '';
+  private llmModelRequestId: number = 0;
+  @State private activeLlmAuthSession: LlmProviderAuthSession | null = null;
+  @State private showLlmAuthSheet: boolean = false;
+  @State private llmAuthBusy: boolean = false;
+  @State private showLlmModelPicker: boolean = false;
+  @State private testingLlm: boolean = false;
+  private llmTestRequestId: number = 0;
+  @State private llmTestMessage: string = '';
+  @State private llmTestIsError: boolean = false;
+  @State private agentMcpServers: AgentMcpServerConfig[] = [];
+  @State private loadingAgentMcp: boolean = false;
+  @State private showAgentMcpSheet: boolean = false;
+  @State private llmOwner: number = -1;
 
   // 服务/目录 CRUD 编辑态
   @State private showCrudEditor: boolean = false;
@@ -4144,6 +4178,12 @@ export struct HarmonySettingsHubPage {
     this.sysEnvNotice = '';
     this.sysPolicy = null;
     this.sysDraft = {};
+    this.llmOwner = owner;
+    this.llmProviders = [];
+    this.llmModels = [];
+    this.llmModelsError = '';
+    this.llmTestMessage = '';
+    this.agentMcpServers = [];
     if (scope === 'assistant') {
       HarmonyAgentPetManager.shared().refresh(false).catch(() => {});
     }
@@ -4160,6 +4200,10 @@ export struct HarmonySettingsHubPage {
       for (const key of Object.keys(snapshot.initial)) { draft[key] = snapshot.initial[key]; }
       this.sysDraft = draft;
       this.sysEnvLoaded = true;
+      if (scope === 'assistant') {
+        this.loadLlmProviders(owner, true);
+        this.loadAgentMcpServers(owner);
+      }
     } catch {
       if (sequence === this.sysEnvLoadSeq) {
         this.sysEnvNotice = scope === 'assistant' ? '加载智能助手设置失败，请重试' : '加载高级系统设置失败，请重试';
@@ -4172,12 +4216,248 @@ export struct HarmonySettingsHubPage {
   /** 主动关闭和下滑退出均释放草稿与敏感配置。 */
   private closeSystemEnvSheet(): void {
     this.sysEnvLoadSeq++;
+    this.llmModelRequestId++;
+    this.llmTestRequestId++;
     this.showSystemEnvSheet = false;
+    this.showLlmAuthSheet = false;
+    this.showLlmModelPicker = false;
+    this.showAgentMcpSheet = false;
+    this.activeLlmAuthSession = null;
     this.sysEnvLoaded = false;
     this.sysEnvSaving = false;
     this.sysEnvLoading = false;
+    this.testingLlm = false;
+    this.loadingLlmModels = false;
+    this.llmTestMessage = '';
+    this.llmModelsError = '';
     this.sysPolicy = null;
     this.sysDraft = {};
+  }
+
+  private selectedLlmProvider(): LlmProviderInfo | null {
+    const id = (this.sysDraft['LLM_PROVIDER'] ?? '').trim();
+    for (let i = 0; i < this.llmProviders.length; i++) {
+      if (this.llmProviders[i].id === id) { return this.llmProviders[i]; }
+    }
+    return null;
+  }
+
+  private selectedLlmModel(): LlmModelInfo | null {
+    const id = (this.sysDraft['LLM_MODEL'] ?? '').trim();
+    for (let i = 0; i < this.llmModels.length; i++) {
+      if (this.llmModels[i].id === id) { return this.llmModels[i]; }
+    }
+    return null;
+  }
+
+  private showsLlmBaseUrl(): boolean {
+    if (this.sysEnvScope !== 'assistant') { return true; }
+    const p = this.selectedLlmProvider();
+    return p === null || p.oauthMethods.length === 0;
+  }
+
+  private showsLlmApiKey(): boolean {
+    if (this.sysEnvScope !== 'assistant') { return true; }
+    const p = this.selectedLlmProvider();
+    return p === null || p.supportsApiKey;
+  }
+
+  private showsLlmApiProtocol(): boolean {
+    if (this.sysEnvScope !== 'assistant') { return true; }
+    return showsLlmApiProtocolField(this.selectedLlmProvider(), this.selectedLlmModel());
+  }
+
+  private async loadLlmProviders(owner: number, preserveBaseUrl: boolean): Promise<void> {
+    this.loadingLlmProviders = true;
+    try {
+      const providers = await MoviePilotRepository.shared().listLlmProviders(owner);
+      if (owner !== this.llmOwner || !this.showSystemEnvSheet) { return; }
+      this.llmProviders = providers;
+      const p = this.selectedLlmProvider();
+      if (p) {
+        const next: Record<string, string> = {};
+        for (const k of Object.keys(this.sysDraft)) { next[k] = this.sysDraft[k]; }
+        const curUrl = (next['LLM_BASE_URL'] ?? '').trim();
+        if ((!preserveBaseUrl || (!curUrl.length && p.defaultBaseUrl.length > 0)) && next['LLM_BASE_URL'] !== undefined) {
+          next['LLM_BASE_URL'] = p.defaultBaseUrl;
+        }
+        if (next['LLM_BASE_URL_PRESET'] !== undefined && !(next['LLM_BASE_URL_PRESET'] ?? '').trim().length) {
+          const matched = matchingLlmPresetId(p, next['LLM_BASE_URL'] ?? '');
+          next['LLM_BASE_URL_PRESET'] = matched || (p.baseUrlPresets.length > 0 ? p.baseUrlPresets[0].id : '');
+        }
+        this.sysDraft = next;
+      }
+    } catch {
+      // 目录不可用时保持普通表单编辑可用
+    } finally {
+      this.loadingLlmProviders = false;
+    }
+  }
+
+  private async loadLlmModels(forceRefresh: boolean): Promise<void> {
+    const p = this.selectedLlmProvider();
+    if (!p) { return; }
+    const reqId = ++this.llmModelRequestId;
+    this.loadingLlmModels = true;
+    this.llmModelsError = '';
+    try {
+      const payload = await MoviePilotRepository.shared().listLlmModels(this.llmOwner, p.id, this.sysDraft, forceRefresh);
+      if (reqId !== this.llmModelRequestId || !this.showSystemEnvSheet) { return; }
+      this.llmModels = payload.models;
+      if (payload.authStatus) {
+        const updated: LlmProviderInfo[] = [];
+        for (let i = 0; i < this.llmProviders.length; i++) {
+          const item = this.llmProviders[i];
+          if (item.id === p.id) {
+            updated.push({
+              id: item.id, name: item.name, runtime: item.runtime, defaultBaseUrl: item.defaultBaseUrl,
+              baseUrlPresets: item.baseUrlPresets, baseUrlEditable: item.baseUrlEditable,
+              requiresBaseUrl: item.requiresBaseUrl, supportsApiKey: item.supportsApiKey,
+              apiKeyLabel: item.apiKeyLabel, apiKeyHint: item.apiKeyHint,
+              supportsModelRefresh: item.supportsModelRefresh, oauthMethods: item.oauthMethods,
+              description: item.description, authStatus: payload.authStatus
+            });
+          } else { updated.push(item); }
+        }
+        this.llmProviders = updated;
+      }
+      const curModel = (this.sysDraft['LLM_MODEL'] ?? '').trim();
+      let matched: LlmModelInfo | null = null;
+      for (let i = 0; i < payload.models.length; i++) {
+        if (payload.models[i].id === curModel) { matched = payload.models[i]; break; }
+      }
+      if (!matched && payload.models.length > 0) { matched = payload.models[0]; }
+      if (matched) {
+        const next: Record<string, string> = {};
+        for (const k of Object.keys(this.sysDraft)) { next[k] = this.sysDraft[k]; }
+        if (next['LLM_MODEL'] !== undefined) { next['LLM_MODEL'] = matched.id; }
+        if (matched.contextTokensK !== null && next['LLM_MAX_CONTEXT_TOKENS'] !== undefined) {
+          next['LLM_MAX_CONTEXT_TOKENS'] = String(matched.contextTokensK);
+        }
+        this.sysDraft = next;
+      }
+    } catch (err) {
+      if (reqId === this.llmModelRequestId) {
+        this.llmModelsError = err instanceof Error ? err.message : '获取模型列表失败';
+      }
+    } finally {
+      if (reqId === this.llmModelRequestId) { this.loadingLlmModels = false; }
+    }
+  }
+
+  private selectLlmProvider(p: LlmProviderInfo): void {
+    const next: Record<string, string> = {};
+    for (const k of Object.keys(this.sysDraft)) { next[k] = this.sysDraft[k]; }
+    next['LLM_PROVIDER'] = p.id;
+    if (next['LLM_BASE_URL'] !== undefined) { next['LLM_BASE_URL'] = p.defaultBaseUrl; }
+    if (next['LLM_BASE_URL_PRESET'] !== undefined) {
+      next['LLM_BASE_URL_PRESET'] = p.baseUrlPresets.length > 0 ? p.baseUrlPresets[0].id : '';
+    }
+    if (next['LLM_API_KEY'] !== undefined) { next['LLM_API_KEY'] = ''; }
+    if (next['LLM_MODEL'] !== undefined) { next['LLM_MODEL'] = ''; }
+    if (next['LLM_MAX_CONTEXT_TOKENS'] !== undefined) { next['LLM_MAX_CONTEXT_TOKENS'] = '128'; }
+    if (next['LLM_API_PROTOCOL'] !== undefined) { next['LLM_API_PROTOCOL'] = 'auto'; }
+    this.sysDraft = next;
+    this.llmModelRequestId++;
+    this.llmTestRequestId++;
+    this.loadingLlmModels = false;
+    this.testingLlm = false;
+    this.llmModels = [];
+    this.llmModelsError = '';
+    this.llmTestMessage = '';
+    if (canRefreshLlmModels(p, next)) {
+      this.loadLlmModels(false);
+    }
+  }
+
+  private async startLlmAuth(methodId: string): Promise<void> {
+    const p = this.selectedLlmProvider();
+    if (!p || this.llmAuthBusy) { return; }
+    this.llmAuthBusy = true;
+    try {
+      const session = await MoviePilotRepository.shared().startLlmAuth(this.llmOwner, p.id, methodId);
+      if (this.showSystemEnvSheet) {
+        this.activeLlmAuthSession = session;
+        this.showLlmAuthSheet = true;
+      }
+    } catch (err) {
+      this.sysEnvNotice = err instanceof Error ? err.message : '发起授权失败';
+    } finally {
+      this.llmAuthBusy = false;
+    }
+  }
+
+  private confirmDisconnectLlmAuth(): void {
+    const p = this.selectedLlmProvider();
+    if (!p || this.llmAuthBusy) { return; }
+    this.getUIContext().showAlertDialog({
+      title: '断开授权',
+      message: `确认断开 ${p.name} 的 OAuth 授权？`,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: {
+        value: '断开授权',
+        fontColor: '#E84855',
+        action: async () => {
+          this.llmAuthBusy = true;
+          try {
+            await MoviePilotRepository.shared().disconnectLlmAuth(this.llmOwner, p.id);
+            await this.loadLlmProviders(this.llmOwner, true);
+            this.sysEnvNotice = '已断开提供商授权';
+          } catch (err) {
+            this.sysEnvNotice = err instanceof Error ? err.message : '断开授权失败';
+          } finally {
+            this.llmAuthBusy = false;
+          }
+        }
+      }
+    });
+  }
+
+  private async testLlmConnection(): Promise<void> {
+    const p = this.selectedLlmProvider();
+    const snap = buildLlmSnapshot(this.sysDraft);
+    if (!canTestLlmSnapshot(snap, p !== null && p.authStatus.connected) || this.testingLlm || this.sysEnvSaving) { return; }
+    const snapKey = llmSnapshotKey(snap);
+    const reqId = ++this.llmTestRequestId;
+    this.testingLlm = true;
+    this.llmTestMessage = '';
+    try {
+      const res = await MoviePilotRepository.shared().testLlmConnection(this.llmOwner, snap);
+      if (reqId !== this.llmTestRequestId || llmSnapshotKey(buildLlmSnapshot(this.sysDraft)) !== snapKey) { return; }
+      this.llmTestIsError = false;
+      let msg = 'LLM 调用测试成功';
+      if (res.durationMs !== null) { msg += `（${res.durationMs}ms）`; }
+      if (res.replyPreview.trim().length > 0) { msg += `：${res.replyPreview.trim().slice(0, 40)}`; }
+      this.llmTestMessage = msg;
+    } catch (err) {
+      if (reqId !== this.llmTestRequestId || llmSnapshotKey(buildLlmSnapshot(this.sysDraft)) !== snapKey) { return; }
+      this.llmTestIsError = true;
+      this.llmTestMessage = err instanceof Error ? err.message : 'LLM 调用测试失败';
+    } finally {
+      if (reqId === this.llmTestRequestId) { this.testingLlm = false; }
+    }
+  }
+
+  private async loadAgentMcpServers(owner: number): Promise<void> {
+    this.loadingAgentMcp = true;
+    try {
+      const servers = await MoviePilotRepository.shared().fetchAgentMcpServers(owner);
+      if (owner === this.llmOwner && this.showSystemEnvSheet) {
+        this.agentMcpServers = servers;
+      }
+    } catch {
+      // MCP 列表失败不阻塞基础设置编辑
+    } finally {
+      this.loadingAgentMcp = false;
+    }
+  }
+
+  private enabledMcpCount(): number {
+    let count = 0;
+    for (let i = 0; i < this.agentMcpServers.length; i++) {
+      if (this.agentMcpServers[i].enabled) { count++; }
+    }
+    return count;
   }
 
   /** 判断服务端分组是否属于当前打开的设置页作用域（智能助手与模型音频收口至智能助手页）。 */
@@ -4189,8 +4469,17 @@ export struct HarmonySettingsHubPage {
   /** 只为后端返回且当前可用的字段创建控件。 */
   private systemRows(group: string): SystemField[] {
     if (!this.isSystemGroupInScope(group)) { return []; }
-    return this.sysPolicy?.fields.filter((field: SystemField) => field.group === group &&
-      field.visible(this.sysDraft, this.resourceSearchEnable)) ?? [];
+    return this.sysPolicy?.fields.filter((field: SystemField) => {
+      if (field.group !== group || !field.visible(this.sysDraft, this.resourceSearchEnable)) { return false; }
+      if (this.sysEnvScope === 'assistant') {
+        if (field.key === 'LLM_BASE_URL_PRESET') { return false; }
+        if (field.key === 'LLM_BASE_URL' || field.key === 'LLM_USER_AGENT') { return this.showsLlmBaseUrl(); }
+        if (field.key === 'LLM_API_KEY') { return this.showsLlmApiKey(); }
+        if (field.key === 'LLM_API_PROTOCOL') { return this.showsLlmApiProtocol(); }
+        if (field.key === 'AI_AGENT_PET' && this.sysDraft['AI_AGENT_HIDE_ENTRY'] === 'true') { return false; }
+      }
+      return true;
+    }) ?? [];
   }
 
   /** 依赖开关变化时自动隐藏不再包含控件的分组。 */
@@ -4243,12 +4532,25 @@ export struct HarmonySettingsHubPage {
     for (const name of Object.keys(this.sysDraft)) { next[name] = name === key ? value : this.sysDraft[name]; }
     this.sysDraft = next;
     this.sysEnvNotice = '';
+    if (key === 'LLM_PROVIDER' || key === 'LLM_API_KEY' || key === 'LLM_BASE_URL' ||
+      key === 'LLM_BASE_URL_PRESET' || key === 'LLM_USE_PROXY' || key === 'LLM_USER_AGENT') {
+      this.llmModelRequestId++;
+      this.loadingLlmModels = false;
+    }
+    if (key.startsWith('LLM_') || key === 'AI_AGENT_ENABLE') {
+      this.llmTestRequestId++;
+      this.testingLlm = false;
+      this.llmTestMessage = '';
+    }
   }
 
-  /** 仅有可见字段改变时允许提交。 */
+  /** 仅有可见字段改变时允许提交；`LLM_BASE_URL_PRESET` 由基础地址预设联动写入。 */
   private systemChanged(): boolean {
     const policy = this.sysPolicy;
     if (!policy) { return false; }
+    if (this.sysEnvScope === 'assistant' && this.sysDraft['LLM_BASE_URL_PRESET'] !== policy.initial['LLM_BASE_URL_PRESET']) {
+      return true;
+    }
     return policy.fields.some((field: SystemField) => this.isSystemGroupInScope(field.group) &&
       field.visible(this.sysDraft, this.resourceSearchEnable) &&
       this.sysDraft[field.key] !== policy.initial[field.key]);
@@ -5013,6 +5315,30 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').enabled(!this.savingSubSearch).padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }.padding(20).width('100%').height('100%')
   }
 
@@ -5149,6 +5475,30 @@ export struct HarmonySettingsHubPage {
           .width('100%')
         }.width('100%').padding({ bottom: 28 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }.padding(20).width('100%').height('100%')
   }
 
@@ -5886,6 +6236,30 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').padding({ bottom: 24 }).enabled(!this.crudSaving)
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }.padding(20).width('100%').height('100%')
   }
 
@@ -6322,6 +6696,30 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }.padding(20).width('100%').height('100%')
   }
 
@@ -8637,6 +9035,122 @@ export struct HarmonySettingsHubPage {
     })
   }
 
+  @Builder
+  private llmProviderMenuBuilder() {
+    Menu() {
+      ForEach(this.llmProviders, (item: LlmProviderInfo) => {
+        MenuItem({ content: `${item.authStatus.connected ? `${item.name} · 已连接` : item.name}${this.sysDraft['LLM_PROVIDER'] === item.id ? ' ✓' : ''}` })
+          .onClick(() => { this.selectLlmProvider(item); })
+      }, (item: LlmProviderInfo) => item.id)
+    }
+  }
+
+  @Builder
+  private llmBaseUrlPresetMenuBuilder() {
+    Menu() {
+      ForEach(this.selectedLlmProvider()?.baseUrlPresets ?? [], (preset: LlmProviderUrlPreset) => {
+        MenuItem({ content: `${preset.label} · ${preset.value}${this.sysDraft['LLM_BASE_URL_PRESET'] === preset.id ? ' ✓' : ''}` })
+          .onClick(() => {
+            this.setSystemValue('LLM_BASE_URL_PRESET', preset.id);
+            this.setSystemValue('LLM_BASE_URL', preset.value);
+          })
+      }, (preset: LlmProviderUrlPreset) => preset.id || preset.value)
+    }
+  }
+
+  @Builder
+  private llmWebSearchMenuBuilder(row: SystemField) {
+    Menu() {
+      ForEach(row.options, (option: string, i: number) => {
+        MenuItem({
+          content: `${row.labels[i]}${option === 'builtin' && !modelSupportsBuiltinWebSearch(this.selectedLlmModel()) ? '（当前模型不支持）' : ''}${this.sysDraft[row.key] === option ? ' ✓' : ''}`
+        })
+          .enabled(option !== 'builtin' || modelSupportsBuiltinWebSearch(this.selectedLlmModel()))
+          .onClick(() => { this.setSystemValue(row.key, option); })
+      }, (option: string) => `web_search_${option}`)
+    }
+  }
+
+  @Builder
+  private agentPetMenuBuilder() {
+    Menu() {
+      MenuItem({ content: `内置机器人${!(this.sysDraft['AI_AGENT_PET'] ?? '').length ? ' ✓' : ''}` })
+        .onClick(() => { this.setSystemValue('AI_AGENT_PET', ''); })
+      ForEach(HarmonyAgentPetManager.shared().getDeclarations(), (pet: MpAgentPetDeclaration) => {
+        MenuItem({ content: `${pet.name}${this.sysDraft['AI_AGENT_PET'] === pet.id ? ' ✓' : ''}` })
+          .onClick(() => { this.setSystemValue('AI_AGENT_PET', pet.id); })
+      }, (pet: MpAgentPetDeclaration) => pet.id)
+    }
+  }
+
+  private agentPetLabel(): string {
+    const id = this.sysDraft['AI_AGENT_PET'] ?? '';
+    if (!id.length) { return '内置机器人'; }
+    const decls = HarmonyAgentPetManager.shared().getDeclarations();
+    for (let i = 0; i < decls.length; i++) {
+      if (decls[i].id === id) { return decls[i].name; }
+    }
+    return id;
+  }
+
+  @Builder
+  private llmAuthSheetBuilder() {
+    LlmProviderAuthSheet({
+      isDark: this.isDark,
+      accentHex: this.accentHex,
+      owner: this.llmOwner,
+      providerId: (this.sysDraft['LLM_PROVIDER'] ?? '').trim(),
+      providerName: this.selectedLlmProvider()?.name ?? (this.sysDraft['LLM_PROVIDER'] ?? '').trim(),
+      initialSession: this.activeLlmAuthSession,
+      onFinished: (status: string) => {
+        this.loadLlmProviders(this.llmOwner, true);
+        if (status === 'authorized') {
+          this.loadLlmModels(true);
+          this.sysEnvNotice = '提供商授权成功';
+        }
+      },
+      onClose: () => {
+        this.showLlmAuthSheet = false;
+        this.activeLlmAuthSession = null;
+      }
+    })
+  }
+
+  @Builder
+  private llmModelPickerSheetBuilder() {
+    LlmModelPickerSheet({
+      isDark: this.isDark,
+      accentHex: this.accentHex,
+      models: this.llmModels,
+      selectedId: this.sysDraft['LLM_MODEL'] ?? '',
+      isLoading: this.loadingLlmModels,
+      canRefresh: canRefreshLlmModels(this.selectedLlmProvider(), this.sysDraft),
+      onRefresh: () => { this.loadLlmModels(true); },
+      onSelect: (modelId: string, model: LlmModelInfo | null) => {
+        this.setSystemValue('LLM_MODEL', modelId);
+        if (model && model.contextTokensK !== null && this.sysDraft['LLM_MAX_CONTEXT_TOKENS'] !== undefined) {
+          this.setSystemValue('LLM_MAX_CONTEXT_TOKENS', String(model.contextTokensK));
+        }
+      },
+      onClose: () => { this.showLlmModelPicker = false; }
+    })
+  }
+
+  @Builder
+  private agentMcpSheetBuilder() {
+    AgentMcpSettingsSheet({
+      isDark: this.isDark,
+      accentHex: this.accentHex,
+      owner: this.llmOwner,
+      initialServers: this.agentMcpServers,
+      onSaved: (servers: AgentMcpServerConfig[]) => {
+        this.agentMcpServers = servers;
+        this.sysEnvNotice = 'MCP 配置已保存';
+      },
+      onClose: () => { this.showAgentMcpSheet = false; }
+    })
+  }
+
   /** 高级配置按共享目录分组，并在单独的系统弹层内编辑。 */
   @Builder
   systemEnvSheetBuilder() {
@@ -8699,7 +9213,133 @@ export struct HarmonySettingsHubPage {
                 Column() {
                   ForEach(this.systemRows(group), (row: SystemField, index: number) => {
                     if (index > 0) { HarmonyFormDivider() }
-                    if (row.kind === 'toggle') {
+                    if (this.sysEnvScope === 'assistant' && row.key === 'LLM_PROVIDER' && this.llmProviders.length > 0) {
+                      Row() {
+                        HarmonyFormValueRow({
+                          label: row.title,
+                          value: this.selectedLlmProvider()?.name ?? (this.sysDraft[row.key] || '未选择'),
+                          isPicker: true
+                        })
+                      }.width('100%').bindMenu(this.llmProviderMenuBuilder())
+                      if (this.selectedLlmProvider() && this.selectedLlmProvider()!.oauthMethods.length > 0) {
+                        HarmonyFormDivider()
+                        Column({ space: 8 }) {
+                          Row() {
+                            Text('提供商授权').fontSize(13.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                            Text(this.selectedLlmProvider()!.authStatus.connected ?
+                              `已连接：${this.selectedLlmProvider()!.authStatus.label || this.selectedLlmProvider()!.name}` : '未授权')
+                              .fontSize(12)
+                              .fontColor(this.selectedLlmProvider()!.authStatus.connected ? '#34C759' : mpSecondaryText(this.isDark))
+                          }.width('100%')
+                          if (this.selectedLlmProvider()!.description.length > 0) {
+                            Text(this.selectedLlmProvider()!.description).fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                          }
+                          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+                            ForEach(this.selectedLlmProvider()!.oauthMethods, (method: LlmProviderAuthMethod) => {
+                              Button(method.label)
+                                .fontSize(12.5)
+                                .backgroundColor(this.accentHex)
+                                .enabled(!this.llmAuthBusy)
+                                .onClick(() => { this.startLlmAuth(method.id); })
+                            }, (method: LlmProviderAuthMethod) => method.id)
+                            if (this.selectedLlmProvider()!.authStatus.connected) {
+                              Button('断开授权')
+                                .fontSize(12.5)
+                                .backgroundColor(this.isDark ? '#2C2C2E' : '#E5E5EA')
+                                .fontColor('#E84855')
+                                .enabled(!this.llmAuthBusy)
+                                .onClick(() => { this.confirmDisconnectLlmAuth(); })
+                            }
+                          }.width('100%')
+                        }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
+                      }
+                    } else if (this.sysEnvScope === 'assistant' && row.key === 'LLM_BASE_URL') {
+                      Column({ space: 6 }) {
+                        if (this.selectedLlmProvider() && this.selectedLlmProvider()!.baseUrlPresets.length > 0) {
+                          Row() {
+                            Text('预设地址').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+                            Button('选择预设')
+                              .fontSize(12)
+                              .backgroundColor(this.isDark ? '#2C2C2E' : '#E5E5EA')
+                              .fontColor(mpPrimaryText(this.isDark))
+                              .bindMenu(this.llmBaseUrlPresetMenuBuilder())
+                          }.width('100%').padding({ left: 16, right: 16, top: 8 })
+                        }
+                        HarmonyFormInputRow({
+                          label: row.title,
+                          value: this.sysDraft[row.key],
+                          placeholder: this.selectedLlmProvider()?.defaultBaseUrl || '请输入 LLM API 基础 URL',
+                          enabledInput: !this.sysEnvSaving,
+                          onChange: (value: string) => {
+                            this.setSystemValue(row.key, value);
+                            const matched = matchingLlmPresetId(this.selectedLlmProvider(), value);
+                            if (this.sysDraft['LLM_BASE_URL_PRESET'] !== undefined) {
+                              this.setSystemValue('LLM_BASE_URL_PRESET', matched);
+                            }
+                          }
+                        })
+                      }.width('100%')
+                    } else if (this.sysEnvScope === 'assistant' && row.key === 'LLM_MODEL') {
+                      Column({ space: 4 }) {
+                        HarmonyFormInputRow({
+                          label: row.title,
+                          value: this.sysDraft[row.key],
+                          placeholder: '请输入或选择模型',
+                          enabledInput: !this.sysEnvSaving,
+                          onChange: (value: string) => { this.setSystemValue(row.key, value); }
+                        })
+                        Row({ space: 8 }) {
+                          Button('选择模型')
+                            .fontSize(12)
+                            .backgroundColor(this.isDark ? '#2C2C2E' : '#E5E5EA')
+                            .fontColor(mpPrimaryText(this.isDark))
+                            .onClick(() => {
+                              this.showLlmModelPicker = true;
+                              if (this.llmModels.length === 0 && canRefreshLlmModels(this.selectedLlmProvider(), this.sysDraft)) {
+                                this.loadLlmModels(false);
+                              }
+                            })
+                          Button(this.loadingLlmModels ? '刷新中…' : '刷新模型')
+                            .fontSize(12)
+                            .backgroundColor(this.isDark ? '#2C2C2E' : '#E5E5EA')
+                            .fontColor(mpPrimaryText(this.isDark))
+                            .enabled(canRefreshLlmModels(this.selectedLlmProvider(), this.sysDraft) && !this.loadingLlmModels && !this.sysEnvSaving)
+                            .onClick(() => { this.loadLlmModels(true); })
+                        }.width('100%').padding({ left: 16, right: 16, bottom: 6 })
+                        if (this.selectedLlmModel() && this.selectedLlmModel()!.contextTokensK !== null) {
+                          Text(`已根据模型目录自动回填最大上下文为 ${this.selectedLlmModel()!.contextTokensK}K，来源：${this.selectedLlmModel()!.source || 'models.dev'}`)
+                            .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                            .padding({ left: 16, right: 16, bottom: 6 })
+                        }
+                        if (this.llmModelsError.length > 0) {
+                          Text(this.llmModelsError).fontSize(11.5).fontColor('#E84855').width('100%')
+                            .padding({ left: 16, right: 16, bottom: 6 })
+                        }
+                      }.width('100%')
+                    } else if (this.sysEnvScope === 'assistant' && row.key === 'LLM_API_KEY') {
+                      Column({ space: 4 }) {
+                        HarmonyFormInputRow({
+                          label: this.selectedLlmProvider()?.apiKeyLabel || row.title,
+                          value: this.sysDraft[row.key],
+                          isPassword: true,
+                          placeholder: '未设置',
+                          enabledInput: !this.sysEnvSaving,
+                          onChange: (value: string) => { this.setSystemValue(row.key, value); }
+                        })
+                        if (this.selectedLlmProvider() && this.selectedLlmProvider()!.apiKeyHint.length > 0) {
+                          Text(this.selectedLlmProvider()!.apiKeyHint).fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                            .width('100%').padding({ left: 16, right: 16, bottom: 6 })
+                        }
+                      }.width('100%')
+                    } else if (this.sysEnvScope === 'assistant' && row.key === 'AI_AGENT_PET') {
+                      Row() {
+                        HarmonyFormValueRow({ label: '默认助手形象', value: this.agentPetLabel(), isPicker: true })
+                      }.width('100%').bindMenu(this.agentPetMenuBuilder())
+                    } else if (this.sysEnvScope === 'assistant' && row.key === 'LLM_WEB_SEARCH_MODE' && row.options.length > 0) {
+                      Row() {
+                        HarmonyFormValueRow({ label: row.title, value: this.systemOptionLabel(row), isPicker: true })
+                      }.width('100%').bindMenu(this.llmWebSearchMenuBuilder(row))
+                    } else if (row.kind === 'toggle') {
                       HarmonyFormToggleRow({ label: row.title, checked: this.sysDraft[row.key] === 'true',
                         onChange: (value: boolean) => { this.setSystemValue(row.key, String(value)); } })
                     } else if (row.options.length > 0) {
@@ -8730,12 +9370,66 @@ export struct HarmonySettingsHubPage {
                       })
                     }
                   }, (row: SystemField) => row.key)
+                  if (this.sysEnvScope === 'assistant' && group === '模型与音频' && this.sysDraft['AI_AGENT_ENABLE'] === 'true') {
+                    HarmonyFormDivider()
+                    Column({ space: 6 }) {
+                      Row() {
+                        Text('模型可用性测试').fontSize(14.5).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                        Button(this.testingLlm ? '测试中…' : '测试调用')
+                          .fontSize(12.5)
+                          .backgroundColor(this.isDark ? '#2C2C2E' : '#E5E5EA')
+                          .fontColor(mpPrimaryText(this.isDark))
+                          .enabled(canTestLlmSnapshot(buildLlmSnapshot(this.sysDraft), this.selectedLlmProvider()?.authStatus.connected === true) && !this.testingLlm && !this.sysEnvSaving)
+                          .onClick(() => { this.testLlmConnection(); })
+                      }.width('100%')
+                      if (this.llmTestMessage.length > 0) {
+                        Text(this.llmTestMessage)
+                          .fontSize(12)
+                          .fontColor(this.llmTestIsError ? '#E84855' : '#34C759')
+                          .width('100%')
+                      }
+                    }.width('100%').padding({ left: 16, right: 16, top: 10, bottom: 10 })
+                  }
+                  if (this.sysEnvScope === 'assistant' && group === '智能助手' && this.sysDraft['AI_AGENT_ENABLE'] === 'true') {
+                    HarmonyFormDivider()
+                    Row() {
+                      HarmonyFormValueRow({
+                        label: '外部 MCP 工具',
+                        value: this.loadingAgentMcp ? '读取中…' : `已配置 ${this.agentMcpServers.length} 个，启用 ${this.enabledMcpCount()} 个`,
+                        isPicker: true
+                      })
+                    }.width('100%').onClick(() => { this.showAgentMcpSheet = true; })
+                  }
                 }.width('100%').enabled(!this.sysEnvSaving)
               }
             }, (group: string) => group)
           }
         }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }.padding(20).width('100%').height('100%')
   }
 

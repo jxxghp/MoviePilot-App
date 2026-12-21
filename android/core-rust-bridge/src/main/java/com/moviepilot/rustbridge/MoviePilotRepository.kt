@@ -5317,6 +5317,150 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         saved
     }
 
+    /** 调用 `POST /api/v1/llm/manage`，透传服务端 `message` 以便准确提示失败原因。 */
+    private suspend fun llmManageRequest(
+        owner: Any,
+        target: String,
+        action: String,
+        params: JsonObject = JsonObject(emptyMap()),
+    ): JsonObject {
+        require(canConfigureSystem(owner))
+        val payload = buildJsonObject {
+            put("target", target)
+            put("action", action)
+            put("params", params)
+        }
+        val reply = authedRequest(
+            listOf("llm", "manage"),
+            method = "POST",
+            body = payload.toString(),
+            cancellable = true,
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "操作失败" })
+        }
+        return envelope
+    }
+
+    /** 查询全部 LLM 提供商目录及当前授权状态。 */
+    suspend fun listLlmProviders(owner: Any): Result<List<LlmProviderInfo>> = runCatching {
+        val data = llmManageRequest(owner, "", "list_providers")["data"] as? JsonArray ?: JsonArray(emptyList())
+        data.mapNotNull { (it as? JsonObject)?.let(LlmProviderInfo::fromJson) }
+    }
+
+    /** 按当前草稿查询指定供应商的可用模型目录。 */
+    suspend fun listLlmModels(
+        owner: Any,
+        providerId: String,
+        draft: Map<String, String>,
+        forceRefresh: Boolean,
+    ): Result<LlmModelCatalogData> = runCatching {
+        val params = buildJsonObject {
+            put("force_refresh", forceRefresh)
+            put("use_proxy", draft["LLM_USE_PROXY"] == "true")
+            listOf(
+                "LLM_API_KEY" to "api_key",
+                "LLM_BASE_URL" to "base_url",
+                "LLM_BASE_URL_PRESET" to "base_url_preset",
+                "LLM_USER_AGENT" to "user_agent",
+            ).forEach { (draftKey, paramKey) ->
+                val value = draft[draftKey].orEmpty().trim()
+                if (value.isNotEmpty()) put(paramKey, value)
+            }
+        }
+        val data = llmManageRequest(owner, providerId, "list_models", params)["data"] as? JsonObject
+            ?: throw IllegalStateException("获取模型列表失败")
+        LlmModelCatalogData.fromJson(data)
+    }
+
+    /** 启动指定供应商的 OAuth / 设备码授权会话。 */
+    suspend fun startLlmAuth(owner: Any, providerId: String, methodId: String): Result<LlmProviderAuthSession> = runCatching {
+        val params = buildJsonObject { put("method", methodId) }
+        val data = llmManageRequest(owner, providerId, "start_auth", params)["data"] as? JsonObject
+            ?: throw IllegalStateException("发起授权失败")
+        LlmProviderAuthSession.fromJson(data)
+    }
+
+    /** 查询或轮询授权会话进度；浏览器 OAuth 使用只读 `auth_status`。 */
+    suspend fun checkLlmAuth(
+        owner: Any,
+        providerId: String,
+        session: LlmProviderAuthSession,
+    ): Result<LlmProviderAuthSession> = runCatching {
+        val params = buildJsonObject { put("session_id", session.sessionId) }
+        val data = llmManageRequest(owner, providerId, session.pollActionName, params)["data"] as? JsonObject
+            ?: throw IllegalStateException("检查授权状态失败")
+        session.merging(LlmProviderAuthSession.fromJson(data))
+    }
+
+    /** 断开指定供应商的已保存 OAuth 授权。 */
+    suspend fun disconnectLlmAuth(owner: Any, providerId: String): Result<Unit> = runCatching {
+        llmManageRequest(owner, providerId, "disconnect")
+    }
+
+    /** 使用当前冻结配置快照执行一次最小 LLM 可用性测试。 */
+    suspend fun testLlmConnection(owner: Any, snapshot: LlmSettingsSnapshot): Result<LlmTestResult> = runCatching {
+        val data = llmManageRequest(owner, snapshot.provider, "test", snapshot.toTestParams())["data"] as? JsonObject
+        LlmTestResult.fromJson(data)
+    }
+
+    /** 读取已配置的外部 MCP 服务器列表。 */
+    suspend fun fetchAgentMcpServers(owner: Any): Result<List<AgentMcpServerConfig>> = runCatching {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(
+            listOf("message", "agent", "mcp", "servers"),
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "读取 MCP 服务器失败" })
+        }
+        val servers = (envelope["data"] as? JsonObject)?.get("servers") as? JsonArray ?: JsonArray(emptyList())
+        servers.mapNotNull { (it as? JsonObject)?.let(AgentMcpServerConfig::fromJson) }
+    }
+
+    /** 保存外部 MCP 服务器列表。 */
+    suspend fun saveAgentMcpServers(owner: Any, servers: List<AgentMcpServerConfig>): Result<Unit> = runCatching {
+        require(canConfigureSystem(owner))
+        val payload = buildJsonObject {
+            put("servers", JsonArray(servers.map { it.toJson() }))
+        }
+        val reply = authedRequest(
+            listOf("message", "agent", "mcp", "servers"),
+            method = "POST",
+            body = payload.toString(),
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "MCP 配置保存失败" })
+        }
+    }
+
+    /** 测试单个 MCP 服务器连接并返回发现的工具清单。 */
+    suspend fun testAgentMcpServer(owner: Any, server: AgentMcpServerConfig): Result<AgentMcpTestResult> = runCatching {
+        require(canConfigureSystem(owner))
+        val payload = buildJsonObject { put("server", server.toJson()) }
+        val reply = authedRequest(
+            listOf("message", "agent", "mcp", "servers", "test"),
+            method = "POST",
+            body = payload.toString(),
+            cancellable = true,
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "MCP 连接测试失败" })
+        }
+        AgentMcpTestResult.fromJson(envelope["data"] as? JsonObject)
+    }
+
     /** 站点系统配置仅供当前实例的超级管理员使用。 */
     fun canConfigureSites(owner: Any): Boolean = synchronized(sessionLock) {
         canManageSites(owner) && (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true

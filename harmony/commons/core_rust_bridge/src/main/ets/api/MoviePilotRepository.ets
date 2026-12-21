@@ -1,5 +1,24 @@
 import { ScrapingPolicy } from './ScrapingPolicy';
 import { SystemPolicy } from './SystemPolicy';
+import {
+  AgentMcpServerConfig,
+  AgentMcpTestResult,
+  llmAuthPollAction,
+  LlmModelCatalogData,
+  LlmProviderAuthSession,
+  LlmProviderInfo,
+  LlmSettingsSnapshot,
+  llmTestParams,
+  LlmTestResult,
+  mergeLlmAuthSession,
+  parseAgentMcpServers,
+  parseAgentMcpTestResult,
+  parseLlmAuthSession,
+  parseLlmModelCatalog,
+  parseLlmProviders,
+  parseLlmTestResult,
+  serializeAgentMcpServer
+} from './LlmProviderSettings';
 import { SitePolicy } from './SitePolicy';
 import { userChannels, userCategories, userFeatures } from './UserFormOptions';
 import { NativePasskeyAuthenticator } from './NativePasskeyAuthenticator';
@@ -11338,6 +11357,140 @@ export class MoviePilotRepository {
     if (Object.keys(policy.patch(draft, saved, MoviePilotRepository.isResourceSearchEnabled())).length) {
       throw new Error('部分配置未生效');
     }
+  }
+
+  /** 调用 `POST /api/v1/llm/manage`，透传服务端失败说明。 */
+  private async llmManageRequest(
+    owner: number,
+    target: string,
+    action: string,
+    params: Record<string, Object | null> = {}
+  ): Promise<Object | null> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    const body: Record<string, Object | null> = {};
+    body['target'] = target;
+    body['action'] = action;
+    body['params'] = params;
+    const resp = await this.postJson(['llm', 'manage'], JSON.stringify(body));
+    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
+      throw new Error(`操作失败（HTTP ${resp.status}）`);
+    }
+    const envelope = asRec(parseJsonSafe(resp.body));
+    if (!envelope || envelope['success'] !== true) {
+      const message = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
+      throw new Error(message || '操作失败');
+    }
+    return envelope['data'] ?? null;
+  }
+
+  /** 查询全部 LLM 提供商目录及当前授权状态。 */
+  async listLlmProviders(owner: number): Promise<LlmProviderInfo[]> {
+    const data = await this.llmManageRequest(owner, '', 'list_providers');
+    return parseLlmProviders(data);
+  }
+
+  /** 按当前草稿查询指定供应商的可用模型目录。 */
+  async listLlmModels(
+    owner: number,
+    providerId: string,
+    draft: Record<string, string>,
+    forceRefresh: boolean
+  ): Promise<LlmModelCatalogData> {
+    const params: Record<string, Object | null> = {};
+    params['force_refresh'] = forceRefresh;
+    params['use_proxy'] = draft['LLM_USE_PROXY'] === 'true';
+    const apiKey = (draft['LLM_API_KEY'] ?? '').trim();
+    const baseUrl = (draft['LLM_BASE_URL'] ?? '').trim();
+    const preset = (draft['LLM_BASE_URL_PRESET'] ?? '').trim();
+    const userAgent = (draft['LLM_USER_AGENT'] ?? '').trim();
+    if (apiKey.length > 0) { params['api_key'] = apiKey; }
+    if (baseUrl.length > 0) { params['base_url'] = baseUrl; }
+    if (preset.length > 0) { params['base_url_preset'] = preset; }
+    if (userAgent.length > 0) { params['user_agent'] = userAgent; }
+    const data = await this.llmManageRequest(owner, providerId, 'list_models', params);
+    return parseLlmModelCatalog(data);
+  }
+
+  /** 启动指定供应商的 OAuth / 设备码授权会话。 */
+  async startLlmAuth(owner: number, providerId: string, methodId: string): Promise<LlmProviderAuthSession> {
+    const params: Record<string, Object | null> = {};
+    params['method'] = methodId;
+    const data = await this.llmManageRequest(owner, providerId, 'start_auth', params);
+    return parseLlmAuthSession(data);
+  }
+
+  /** 查询或轮询授权会话进度；浏览器 OAuth 使用只读 `auth_status`。 */
+  async checkLlmAuth(
+    owner: number,
+    providerId: string,
+    session: LlmProviderAuthSession
+  ): Promise<LlmProviderAuthSession> {
+    const params: Record<string, Object | null> = {};
+    params['session_id'] = session.sessionId;
+    const data = await this.llmManageRequest(owner, providerId, llmAuthPollAction(session), params);
+    return mergeLlmAuthSession(session, parseLlmAuthSession(data));
+  }
+
+  /** 断开指定供应商的已保存 OAuth 授权。 */
+  async disconnectLlmAuth(owner: number, providerId: string): Promise<void> {
+    await this.llmManageRequest(owner, providerId, 'disconnect');
+  }
+
+  /** 使用当前冻结配置快照执行一次最小 LLM 可用性测试。 */
+  async testLlmConnection(owner: number, snapshot: LlmSettingsSnapshot): Promise<LlmTestResult> {
+    const data = await this.llmManageRequest(owner, snapshot.provider, 'test', llmTestParams(snapshot));
+    return parseLlmTestResult(data);
+  }
+
+  /** 读取已配置的外部 MCP 服务器列表。 */
+  async fetchAgentMcpServers(owner: number): Promise<AgentMcpServerConfig[]> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    const resp = await this.get(['message', 'agent', 'mcp', 'servers']);
+    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
+      throw new Error(`读取 MCP 服务器失败（HTTP ${resp.status}）`);
+    }
+    const envelope = asRec(parseJsonSafe(resp.body));
+    if (!envelope || envelope['success'] !== true) {
+      const msg = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
+      throw new Error(msg || '读取 MCP 服务器失败');
+    }
+    const dataObj = asRec(envelope['data']);
+    return parseAgentMcpServers(dataObj ? dataObj['servers'] : null);
+  }
+
+  /** 保存外部 MCP 服务器列表。 */
+  async saveAgentMcpServers(owner: number, servers: AgentMcpServerConfig[]): Promise<void> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    const list: Record<string, Object | null>[] = [];
+    for (let i = 0; i < servers.length; i++) { list.push(serializeAgentMcpServer(servers[i])); }
+    const body: Record<string, Object> = {};
+    body['servers'] = list;
+    const resp = await this.postJson(['message', 'agent', 'mcp', 'servers'], JSON.stringify(body));
+    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
+      throw new Error(`MCP 配置保存失败（HTTP ${resp.status}）`);
+    }
+    const envelope = asRec(parseJsonSafe(resp.body));
+    if (!envelope || envelope['success'] !== true) {
+      const msg = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
+      throw new Error(msg || 'MCP 配置保存失败');
+    }
+  }
+
+  /** 测试单个 MCP 服务器连接并返回发现的工具清单。 */
+  async testAgentMcpServer(owner: number, server: AgentMcpServerConfig): Promise<AgentMcpTestResult> {
+    if (!this.canConfigureSystem(owner)) { throw new Error('会话已变化'); }
+    const body: Record<string, Object> = {};
+    body['server'] = serializeAgentMcpServer(server);
+    const resp = await this.postJson(['message', 'agent', 'mcp', 'servers', 'test'], JSON.stringify(body));
+    if (!this.canConfigureSystem(owner) || resp.status < 200 || resp.status >= 300) {
+      throw new Error(`MCP 连接测试失败（HTTP ${resp.status}）`);
+    }
+    const envelope = asRec(parseJsonSafe(resp.body));
+    if (!envelope || envelope['success'] !== true) {
+      const msg = envelope && typeof envelope['message'] === 'string' ? envelope['message'] as string : '';
+      throw new Error(msg || 'MCP 连接测试失败');
+    }
+    return parseAgentMcpTestResult(envelope['data']);
   }
 
   /** 读取系统环境变量配置（`GET /api/v1/system/env`）。 */

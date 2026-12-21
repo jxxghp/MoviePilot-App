@@ -873,11 +873,11 @@
       "choices": [
         [
           "auto",
-          "自动"
+          "自动 (auto)"
         ],
         [
           "chat_completions",
-          "ChatCompletions"
+          "Chat Completions"
         ],
         [
           "responses",
@@ -923,19 +923,19 @@
       "choices": [
         [
           "local",
-          "本地"
+          "MoviePilot 本地搜索"
         ],
         [
           "builtin",
-          "内置"
+          "模型服务端搜索"
         ],
         [
           "auto",
-          "自动"
+          "自动（服务端优先）"
         ],
         [
           "disabled",
-          "关闭"
+          "关闭联网搜索"
         ]
       ],
       "when": {
@@ -950,35 +950,35 @@
       "choices": [
         [
           "off",
-          "关闭"
+          "关闭 (off)"
         ],
         [
           "auto",
-          "自动"
+          "自动 (auto)"
         ],
         [
           "minimal",
-          "minimal"
+          "最小 (minimal)"
         ],
         [
           "low",
-          "low"
+          "低 (low)"
         ],
         [
           "medium",
-          "medium"
+          "中 (medium)"
         ],
         [
           "high",
-          "high"
+          "高 (high)"
         ],
         [
           "max",
-          "max"
+          "极高 (max)"
         ],
         [
           "xhigh",
-          "xhigh"
+          "超高 (xhigh)"
         ]
       ],
       "when": {
@@ -1058,23 +1058,24 @@
       "choices": [
         [
           "openai",
-          "openai"
+          "OpenAI Audio 兼容"
         ],
         [
           "openai_chat_audio",
-          "openai_chat_audio"
+          "Chat Audio 兼容"
         ],
         [
           "mimo",
-          "mimo"
+          "小米 MiMo"
         ],
         [
           "minimax",
-          "minimax"
+          "MiniMax"
         ]
       ],
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_INPUT": "true"
       }
     },
     {
@@ -1083,7 +1084,8 @@
       "title": "识别模型",
       "kind": "text",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_INPUT": "true"
       }
     },
     {
@@ -1092,7 +1094,8 @@
       "title": "识别密钥",
       "kind": "secret",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_INPUT": "true"
       }
     },
     {
@@ -1101,7 +1104,8 @@
       "title": "识别接口地址",
       "kind": "optional",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_INPUT": "true"
       }
     },
     {
@@ -1110,7 +1114,8 @@
       "title": "识别语言",
       "kind": "text",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_INPUT": "true"
       }
     },
     {
@@ -1121,23 +1126,24 @@
       "choices": [
         [
           "openai",
-          "openai"
+          "OpenAI Audio 兼容"
         ],
         [
           "openai_chat_audio",
-          "openai_chat_audio"
+          "Chat Audio 兼容"
         ],
         [
           "mimo",
-          "mimo"
+          "小米 MiMo"
         ],
         [
           "minimax",
-          "minimax"
+          "MiniMax"
         ]
       ],
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_OUTPUT": "true"
       }
     },
     {
@@ -1146,7 +1152,8 @@
       "title": "合成模型",
       "kind": "text",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_OUTPUT": "true"
       }
     },
     {
@@ -1155,7 +1162,8 @@
       "title": "合成密钥",
       "kind": "secret",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_OUTPUT": "true"
       }
     },
     {
@@ -1164,7 +1172,8 @@
       "title": "合成接口地址",
       "kind": "optional",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_OUTPUT": "true"
       }
     },
     {
@@ -1173,7 +1182,8 @@
       "title": "音色",
       "kind": "text",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_OUTPUT": "true"
       }
     },
     {
@@ -1182,7 +1192,8 @@
       "title": "附带文字",
       "kind": "toggle",
       "when": {
-        "AI_AGENT_ENABLE": "true"
+        "AI_AGENT_ENABLE": "true",
+        "LLM_SUPPORT_AUDIO_OUTPUT": "true"
       }
     },
     {

@@ -30,7 +30,7 @@ class SystemField internal constructor(
         require(raw is JsonPrimitive)
         if (raw == JsonNull) {
             require(kind in setOf("secret", "optional", "decimal"))
-            return ""
+            return if (key == "LLM_THINKING_LEVEL") "off" else ""
         }
         return when (kind) {
             "toggle" -> when {
@@ -42,9 +42,19 @@ class SystemField internal constructor(
             }
             "integer" -> raw.content.toInt().toString()
             "decimal" -> requireNotNull(raw.doubleOrNull).also { require(!raw.isString && it.isFinite()) }.toString()
-            else -> raw.content.also { require(raw.isString) }
+            else -> raw.content.also { require(raw.isString) }.let {
+                if (key == "LLM_THINKING_LEVEL") normalizeThinkingLevel(it) else it
+            }
         }
     }
+
+    /** 将历史思考等级别名统一为当前配置值（对齐 Web `normalizeThinkingLevelValue`）。 */
+    private fun normalizeThinkingLevel(raw: String): String =
+        when (val normalized = raw.trim().lowercase()) {
+            "", "none", "disabled", "disable" -> "off"
+            "enabled", "enable", "default", "dynamic" -> "auto"
+            else -> normalized
+        }
 
     /** 按服务端真实类型发送，空路径、空列表和零有不同语义。 */
     internal fun encode(value: String): JsonElement {

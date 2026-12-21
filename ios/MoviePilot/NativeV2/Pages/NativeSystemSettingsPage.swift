@@ -85,6 +85,23 @@ private struct NativeSystemEnvSettingsView: View {
   @State private var isSaving = false
   @State private var attempt = 0
   @State private var feedback: NativeSettingsFeedback?
+  // 智能助手增强状态：供应商目录、模型目录、OAuth 授权、可用性测试与 MCP 服务器。
+  @State private var llmProviders: [LlmProviderInfo] = []
+  @State private var llmModels: [LlmModelInfo] = []
+  @State private var loadingLlmProviders = false
+  @State private var loadingLlmModels = false
+  @State private var llmModelsError: String?
+  @State private var llmModelRequestId = 0
+  @State private var activeAuthSession: LlmProviderAuthSession?
+  @State private var authActionBusy = false
+  @State private var confirmDisconnectAuth = false
+  @State private var showModelPicker = false
+  @State private var testingLlm = false
+  @State private var llmTestRequestId = 0
+  @State private var llmTestFeedback: NativeSettingsFeedback?
+  @State private var mcpServers: [AgentMcpServerConfig] = []
+  @State private var loadingMcpServers = false
+  @State private var showMcpSheet = false
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   @AppStorage("nativeV2.showFloatingAssistant") private var showFloatingAssistant = true
   @ObservedObject private var petStore: NativeAgentPetStore
@@ -186,13 +203,150 @@ private struct NativeSystemEnvSettingsView: View {
         isLoading = false
       }
     }
+    .sheet(
+      isPresented: Binding(
+        get: { activeAuthSession != nil },
+        set: { if !$0 { activeAuthSession = nil } }
+      )
+    ) {
+      if let authSession = activeAuthSession {
+        NativeLlmProviderAuthSheet(
+          session: session,
+          providerName: selectedLlmProvider?.name ?? (draft["LLM_PROVIDER"] ?? ""),
+          providerId: draft["LLM_PROVIDER"] ?? "",
+          authSession: authSession
+        ) { status in
+          Task {
+            await loadLlmProviders(preserveBaseUrl: true)
+            if status == "authorized" {
+              await loadLlmModels(forceRefresh: true)
+              feedback = NativeSettingsFeedback(isError: false, message: "提供商授权成功")
+            }
+          }
+        }
+      }
+    }
+    .sheet(isPresented: $showModelPicker) {
+      NativeLlmModelPickerSheet(
+        models: llmModels,
+        selectedId: draft["LLM_MODEL"] ?? "",
+        isLoading: loadingLlmModels,
+        canRefresh: canRefreshLlmModels,
+        onRefresh: { await loadLlmModels(forceRefresh: true) },
+        onSelect: { modelId, modelInfo in
+          updateDraft("LLM_MODEL", value: modelId)
+          applyModelMetadata(modelInfo)
+        }
+      )
+    }
+    .sheet(isPresented: $showMcpSheet) {
+      NativeAgentMcpSettingsSheet(
+        session: session,
+        initialServers: mcpServers,
+        onSaved: { saved in
+          mcpServers = saved
+          feedback = NativeSettingsFeedback(isError: false, message: "MCP 配置已保存")
+        }
+      )
+    }
+    .confirmationDialog(
+      "断开当前提供商授权？",
+      isPresented: $confirmDisconnectAuth,
+      titleVisibility: .visible
+    ) {
+      Button("断开授权", role: .destructive) {
+        Task { await disconnectLlmAuth() }
+      }
+      Button("取消", role: .cancel) {}
+    }
+    .onDisappear {
+      llmTestRequestId += 1
+      llmModelRequestId += 1
+      testingLlm = false
+    }
+  }
+
+  /// 当前草稿匹配的 LLM 供应商定义。
+  private var selectedLlmProvider: LlmProviderInfo? {
+    let target = (draft["LLM_PROVIDER"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return llmProviders.first { $0.id == target }
+  }
+
+  /// 当前草稿匹配的 LLM 模型目录项。
+  private var selectedLlmModel: LlmModelInfo? {
+    let target = (draft["LLM_MODEL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return llmModels.first { $0.id == target }
+  }
+
+  /// 对齐 Web：存在 OAuth 授权方式时隐藏 Base URL 与 User-Agent。
+  private var showsLlmBaseUrlField: Bool {
+    guard scope == .assistant, let provider = selectedLlmProvider else { return true }
+    return provider.showsBaseUrlField
+  }
+
+  /// 对齐 Web：`supports_api_key == false` 时隐藏密钥输入。
+  private var showsLlmApiKeyField: Bool {
+    guard scope == .assistant, let provider = selectedLlmProvider else { return true }
+    return provider.supportsApiKey
+  }
+
+  /// 对齐 Web：仅 OpenAI 兼容入口或要求 Responses 的服务端工具显示协议选择。
+  private var showsLlmApiProtocolField: Bool {
+    guard scope == .assistant else { return true }
+    return LlmSettingsSnapshot.showsApiProtocolField(
+      provider: selectedLlmProvider,
+      selectedModel: selectedLlmModel
+    )
+  }
+
+  private var supportsBuiltinWebSearch: Bool {
+    selectedLlmModel?.builtinWebSearchCapability != nil
+  }
+
+  private var canRefreshLlmModels: Bool {
+    LlmSettingsSnapshot.canRefreshModels(provider: selectedLlmProvider, draft: draft)
+  }
+
+  private var canTestLlm: Bool {
+    let snapshot = LlmSettingsSnapshot(draft: draft)
+    return snapshot.canTest(providerConnected: selectedLlmProvider?.authStatus.connected == true)
+      && !isSaving && !testingLlm
+  }
+
+  /// 更新单项草稿并在配置变化时使在途的模型刷新与测试结果失效。
+  private func updateDraft(_ key: String, value: String) {
+    draft[key] = value
+    feedback = nil
+    if [
+      "LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL", "LLM_BASE_URL_PRESET",
+      "LLM_USE_PROXY", "LLM_USER_AGENT",
+    ].contains(key) {
+      llmModelRequestId += 1
+      loadingLlmModels = false
+    }
+    if key.hasPrefix("LLM_") || key == "AI_AGENT_ENABLE" {
+      llmTestRequestId += 1
+      testingLlm = false
+      llmTestFeedback = nil
+    }
   }
 
   /// 根据当前作用域、草稿和资源开关动态决定可见项与保存范围。
   private var visibleFields: [SystemField] {
-    (loaded?.fields ?? []).filter {
-      scope.includes(group: $0.group)
-        && $0.visible(in: draft, search: policyStore.isResourceSearchEnabled)
+    (loaded?.fields ?? []).filter { field in
+      guard scope.includes(group: field.group)
+        && field.visible(in: draft, search: policyStore.isResourceSearchEnabled)
+      else { return false }
+      if scope == .assistant {
+        if field.key == "LLM_BASE_URL_PRESET" { return false }
+        if field.key == "LLM_BASE_URL" || field.key == "LLM_USER_AGENT" {
+          return showsLlmBaseUrlField
+        }
+        if field.key == "LLM_API_KEY" { return showsLlmApiKeyField }
+        if field.key == "LLM_API_PROTOCOL" { return showsLlmApiProtocolField }
+        if field.key == "AI_AGENT_PET" && draft["AI_AGENT_HIDE_ENTRY"] == "true" { return false }
+      }
+      return true
     }
   }
 
@@ -202,9 +356,13 @@ private struct NativeSystemEnvSettingsView: View {
     return visibleFields.map(\.group).filter { seen.insert($0).inserted }
   }
 
-  /// 隐藏值不会单独触发提交。
+  /// 隐藏值不会单独触发提交；`LLM_BASE_URL_PRESET` 由基础地址预设联动写入。
   private var hasChanges: Bool {
-    visibleFields.contains { draft[$0.key] != loaded?.initial[$0.key] }
+    if visibleFields.contains(where: { draft[$0.key] != loaded?.initial[$0.key] }) { return true }
+    if scope == .assistant, draft["LLM_BASE_URL_PRESET"] != loaded?.initial["LLM_BASE_URL_PRESET"] {
+      return true
+    }
+    return false
   }
 
   /// 客户端悬浮智能助手入口开关；仅当后端启用了 Agent 且未隐藏入口时展示，变更即时生效。
@@ -348,7 +506,7 @@ private struct NativeSystemEnvSettingsView: View {
       .accessibilityIdentifier(id)
   }
 
-  /// 使用设置页既有分隔行和卡片，避免出现空分组。
+  /// 使用设置页既有分隔行和卡片，并在智能助手页挂载 OAuth 授权、可用性测试与 MCP 入口。
   private func fieldSection(_ group: String) -> some View {
     let rows = visibleFields.filter { $0.group == group }
     return VStack(alignment: .leading, spacing: 8) {
@@ -358,10 +516,151 @@ private struct NativeSystemEnvSettingsView: View {
           ForEach(rows, id: \.key) { field in
             if field.key != rows.first?.key { rowDivider }
             settingRow(field)
+            if scope == .assistant && field.key == "LLM_PROVIDER",
+              let provider = selectedLlmProvider, !provider.oauthMethods.isEmpty
+            {
+              rowDivider
+              providerAuthInlineCard(provider)
+            }
+          }
+          if scope == .assistant && group == "模型与音频" && draft["AI_AGENT_ENABLE"] == "true" {
+            rowDivider
+            llmTestActionRow
+          }
+          if scope == .assistant && group == "智能助手" && draft["AI_AGENT_ENABLE"] == "true" {
+            rowDivider
+            mcpSummaryRow
           }
         }
       }
     }
+  }
+
+  /// 提供商 OAuth / 设备码授权区域。
+  private func providerAuthInlineCard(_ provider: LlmProviderInfo) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Label("提供商授权", systemImage: "person.badge.key")
+          .font(.subheadline.weight(.semibold))
+        Spacer()
+        if provider.authStatus.connected {
+          Text(provider.authStatus.label ?? provider.name)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(NativeTheme.success)
+        } else {
+          Text("未授权")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+      }
+      if let desc = provider.description, !desc.isEmpty {
+        Text(desc)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      if provider.authStatus.connected {
+        Text("当前已连接：\(provider.authStatus.label ?? provider.name)")
+          .font(.caption)
+          .foregroundStyle(NativeTheme.success)
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(provider.oauthMethods) { method in
+            Button {
+              Task { await startLlmAuth(methodId: method.id) }
+            } label: {
+              if authActionBusy {
+                ProgressView().controlSize(.small)
+              } else {
+                Text(method.label)
+                  .font(.subheadline.weight(.medium))
+              }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(authActionBusy)
+          }
+          if provider.authStatus.connected {
+            Button(role: .destructive) {
+              confirmDisconnectAuth = true
+            } label: {
+              Text("断开授权")
+                .font(.subheadline.weight(.medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(authActionBusy)
+          }
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// LLM 可用性测试按钮与结果反馈。
+  private var llmTestActionRow: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("模型可用性测试")
+          .font(.body)
+          .foregroundStyle(.primary)
+        Spacer()
+        Button {
+          Task { await testLlmConnection() }
+        } label: {
+          if testingLlm {
+            ProgressView().controlSize(.small)
+          } else {
+            Label("测试调用", systemImage: "bolt.horizontal")
+              .font(.subheadline.weight(.medium))
+          }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!canTestLlm)
+        .accessibilityIdentifier("native-llm-test-button")
+      }
+      if let llmTestFeedback {
+        Label(
+          llmTestFeedback.message,
+          systemImage: llmTestFeedback.isError
+            ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        )
+        .font(.caption)
+        .foregroundStyle(llmTestFeedback.isError ? .orange : NativeTheme.success)
+        .accessibilityIdentifier("native-llm-test-feedback")
+      }
+    }
+  }
+
+  /// 外部 MCP 服务器摘要与配置入口。
+  private var mcpSummaryRow: some View {
+    let enabledCount = mcpServers.filter(\.enabled).count
+    return Button {
+      showMcpSheet = true
+    } label: {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("外部 MCP 工具")
+            .font(.body)
+            .foregroundStyle(.primary)
+          Text(
+            loadingMcpServers
+              ? "正在读取 MCP 配置…"
+              : "已配置 \(mcpServers.count) 个服务器，启用 \(enabledCount) 个"
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Image(systemName: "chevron.right")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary.opacity(0.65))
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("native-agent-mcp-entry")
   }
 
   /// 判断字段是否属于需要独立多行编辑区的长文本或逗号分隔列表。
@@ -389,11 +688,49 @@ private struct NativeSystemEnvSettingsView: View {
       ][key] ?? key.lowercased().replacingOccurrences(of: "_", with: "-"))
     let value = Binding<String>(
       get: { draft[key] ?? "" },
-      set: {
-        draft[key] = $0
-        feedback = nil
-      })
-    if field.kind == "toggle" {
+      set: { updateDraft(key, value: $0) })
+    if scope == .assistant && key == "LLM_PROVIDER" && !llmProviders.isEmpty {
+      llmProviderPickerRow(field: field, id: id)
+    } else if scope == .assistant && key == "LLM_BASE_URL" {
+      llmBaseUrlRow(field: field, value: value, id: id)
+    } else if scope == .assistant && key == "LLM_MODEL" {
+      llmModelRow(field: field, value: value, id: id)
+    } else if scope == .assistant && key == "LLM_API_KEY" {
+      let label = selectedLlmProvider?.apiKeyLabel ?? field.title
+      let hint = selectedLlmProvider?.apiKeyHint
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 12) {
+          Text(label).font(.body).foregroundStyle(.primary).layoutPriority(1)
+          SecureField("未设置", text: value)
+            .accessibilityIdentifier(id)
+            .multilineTextAlignment(.trailing)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.subheadline)
+            .frame(minWidth: 72, maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(minHeight: 30)
+        if let hint, !hint.isEmpty {
+          Text(hint).font(.caption2).foregroundStyle(.secondary)
+        }
+      }
+    } else if scope == .assistant && key == "AI_AGENT_PET" {
+      let options: [(value: String, label: String)] =
+        [("", "内置机器人")]
+        + petStore.declarations.map { (value: $0.id, label: $0.name) }
+      let selectedLabel =
+        options.first(where: { $0.value == value.wrappedValue })?.label
+        ?? (value.wrappedValue.isEmpty ? "内置机器人" : value.wrappedValue)
+      menuSettingRow(
+        title: "默认助手形象",
+        value: selectedLabel,
+        options: options,
+        selection: value,
+        id: id
+      )
+    } else if scope == .assistant && key == "LLM_WEB_SEARCH_MODE" && !field.options.isEmpty {
+      webSearchModeRow(field: field, selection: value, id: id)
+    } else if field.kind == "toggle" {
       toggleSettingRow(
         field.title,
         isOn: Binding(
@@ -497,6 +834,349 @@ private struct NativeSystemEnvSettingsView: View {
     return try SystemPolicy(environment: env, catalog: modules)
   }
 
+  /// LLM 供应商下拉菜单，切换时重置默认地址/预设/协议/上下文并按需拉取模型。
+  private func llmProviderPickerRow(field: SystemField, id: String) -> some View {
+    let current = draft["LLM_PROVIDER"] ?? ""
+    let selectedLabel =
+      llmProviders.first(where: { $0.id == current })?.name
+      ?? (current.isEmpty ? "未选择" : current)
+    return Menu {
+      ForEach(llmProviders) { item in
+        Button {
+          selectLlmProvider(item)
+        } label: {
+          let label = item.authStatus.connected ? "\(item.name) · 已连接" : item.name
+          if item.id == current {
+            Label(label, systemImage: "checkmark")
+          } else {
+            Text(label)
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: 10) {
+        Text(field.title).font(.body).foregroundStyle(.primary)
+        Spacer(minLength: 8)
+        if loadingLlmProviders {
+          ProgressView().controlSize(.small)
+        }
+        Text(selectedLabel).font(.subheadline).foregroundStyle(.secondary)
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary.opacity(0.65))
+      }
+      .frame(minHeight: 30)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
+  }
+
+  /// LLM 基础地址编辑行，支持供应商预设菜单快捷切换。
+  private func llmBaseUrlRow(field: SystemField, value: Binding<String>, id: String) -> some View {
+    let presets = selectedLlmProvider?.baseUrlPresets ?? []
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Text(field.title).font(.body).foregroundStyle(.primary).layoutPriority(1)
+        Spacer(minLength: 8)
+        if !presets.isEmpty {
+          Menu {
+            ForEach(presets) { preset in
+              Button {
+                updateDraft("LLM_BASE_URL_PRESET", value: preset.id)
+                updateDraft("LLM_BASE_URL", value: preset.value)
+              } label: {
+                if draft["LLM_BASE_URL_PRESET"] == preset.id {
+                  Label("\(preset.label) · \(preset.value)", systemImage: "checkmark")
+                } else {
+                  Text("\(preset.label) · \(preset.value)")
+                }
+              }
+            }
+          } label: {
+            Label("预设", systemImage: "list.bullet")
+              .font(.caption.weight(.medium))
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
+        }
+      }
+      TextField(
+        selectedLlmProvider?.defaultBaseUrl.isEmpty == false
+          ? selectedLlmProvider!.defaultBaseUrl : "请输入 LLM API 基础 URL",
+        text: Binding(
+          get: { value.wrappedValue },
+          set: { next in
+            updateDraft("LLM_BASE_URL", value: next)
+            let matchedId = LlmSettingsSnapshot.matchingPresetId(
+              in: selectedLlmProvider, baseUrl: next)
+            draft["LLM_BASE_URL_PRESET"] = matchedId
+          }
+        )
+      )
+      .accessibilityIdentifier(id)
+      .textInputAutocapitalization(.never)
+      .autocorrectionDisabled()
+      .keyboardType(.URL)
+      .font(.subheadline)
+    }
+  }
+
+  /// LLM 模型编辑行，支持手动输入、刷新与打开可搜索模型选择器。
+  private func llmModelRow(field: SystemField, value: Binding<String>, id: String) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Text(field.title).font(.body).foregroundStyle(.primary).layoutPriority(1)
+        TextField("请输入或选择模型", text: value)
+          .accessibilityIdentifier(id)
+          .multilineTextAlignment(.trailing)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .font(.subheadline)
+          .frame(minWidth: 72, maxWidth: .infinity, alignment: .trailing)
+        Button {
+          showModelPicker = true
+          if llmModels.isEmpty && canRefreshLlmModels {
+            Task { await loadLlmModels(forceRefresh: false) }
+          }
+        } label: {
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.caption.weight(.semibold))
+            .frame(minWidth: 28, minHeight: 28)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .accessibilityIdentifier("native-llm-model-picker")
+        Button {
+          Task { await loadLlmModels(forceRefresh: true) }
+        } label: {
+          if loadingLlmModels {
+            ProgressView().controlSize(.mini)
+          } else {
+            Image(systemName: "arrow.clockwise")
+              .font(.caption.weight(.semibold))
+              .frame(minWidth: 28, minHeight: 28)
+          }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .disabled(!canRefreshLlmModels || loadingLlmModels)
+        .accessibilityIdentifier("native-llm-model-refresh")
+      }
+      if let ctx = selectedLlmModel?.contextTokensK {
+        Text("已根据模型目录自动回填最大上下文为 \(ctx)K，来源：\(selectedLlmModel?.source ?? "models.dev")")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+      if let llmModelsError, !llmModelsError.isEmpty {
+        Text(llmModelsError)
+          .font(.caption2)
+          .foregroundStyle(.orange)
+      }
+    }
+  }
+
+  /// 联网搜索模式下拉菜单，模型不支持服务端搜索时禁用 `builtin` 选项。
+  private func webSearchModeRow(
+    field: SystemField, selection: Binding<String>, id: String
+  ) -> some View {
+    let options = Array(zip(field.options, field.labels))
+    let selectedLabel =
+      field.options.firstIndex(of: selection.wrappedValue).map { field.labels[$0] }
+      ?? selection.wrappedValue
+    return Menu {
+      ForEach(options, id: \.0) { optionValue, optionLabel in
+        let disabled = optionValue == "builtin" && !supportsBuiltinWebSearch
+        Button {
+          selection.wrappedValue = optionValue
+        } label: {
+          if selection.wrappedValue == optionValue {
+            Label(optionLabel, systemImage: "checkmark")
+          } else {
+            Text(disabled ? "\(optionLabel)（当前模型不支持）" : optionLabel)
+          }
+        }
+        .disabled(disabled)
+      }
+    } label: {
+      HStack(spacing: 10) {
+        Text(field.title).font(.body).foregroundStyle(.primary)
+        Spacer(minLength: 8)
+        Text(selectedLabel).font(.subheadline).foregroundStyle(.secondary)
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary.opacity(0.65))
+      }
+      .frame(minHeight: 30)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
+  }
+
+  /// 选择供应商后重置默认地址、预设、密钥、上下文与协议，并在有凭据时自动拉取模型。
+  private func selectLlmProvider(_ provider: LlmProviderInfo) {
+    updateDraft("LLM_PROVIDER", value: provider.id)
+    draft["LLM_BASE_URL"] = provider.defaultBaseUrl
+    draft["LLM_BASE_URL_PRESET"] = provider.baseUrlPresets.first?.id ?? ""
+    draft["LLM_API_KEY"] = ""
+    draft["LLM_MODEL"] = ""
+    if draft["LLM_MAX_CONTEXT_TOKENS"] != nil { draft["LLM_MAX_CONTEXT_TOKENS"] = "128" }
+    if draft["LLM_API_PROTOCOL"] != nil { draft["LLM_API_PROTOCOL"] = "auto" }
+    llmModels = []
+    llmModelsError = nil
+    if LlmSettingsSnapshot.canRefreshModels(provider: provider, draft: draft) {
+      Task { await loadLlmModels(forceRefresh: false) }
+    }
+  }
+
+  /// 回填模型目录返回的精确上下文窗口（K）。
+  private func applyModelMetadata(_ model: LlmModelInfo?) {
+    if let ctx = model?.contextTokensK, draft["LLM_MAX_CONTEXT_TOKENS"] != nil {
+      draft["LLM_MAX_CONTEXT_TOKENS"] = String(ctx)
+    }
+  }
+
+  /// 加载 LLM 供应商目录，并在首次加载时自动匹配基础地址预设。
+  private func loadLlmProviders(preserveBaseUrl: Bool) async {
+    loadingLlmProviders = true
+    defer { loadingLlmProviders = false }
+    do {
+      let providers = try await NativeLlmManageAPI.listProviders(session: session)
+      llmProviders = providers
+      if let provider = selectedLlmProvider {
+        let currentBaseUrl = (draft["LLM_BASE_URL"] ?? "").trimmingCharacters(
+          in: .whitespacesAndNewlines)
+        if !preserveBaseUrl || (currentBaseUrl.isEmpty && !provider.defaultBaseUrl.isEmpty) {
+          draft["LLM_BASE_URL"] = provider.defaultBaseUrl
+        }
+        if (draft["LLM_BASE_URL_PRESET"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+          .isEmpty
+        {
+          let matched = LlmSettingsSnapshot.matchingPresetId(
+            in: provider, baseUrl: draft["LLM_BASE_URL"] ?? "")
+          draft["LLM_BASE_URL_PRESET"] =
+            matched.isEmpty ? (provider.baseUrlPresets.first?.id ?? "") : matched
+        }
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      // 供应商目录不可用时保持普通表单编辑可用。
+    }
+  }
+
+  /// 拉取指定供应商模型目录并丢弃过期响应。
+  private func loadLlmModels(forceRefresh: Bool) async {
+    guard let provider = selectedLlmProvider else { return }
+    llmModelRequestId += 1
+    let requestId = llmModelRequestId
+    loadingLlmModels = true
+    llmModelsError = nil
+    defer { if requestId == llmModelRequestId { loadingLlmModels = false } }
+    do {
+      let payload = try await NativeLlmManageAPI.listModels(
+        providerId: provider.id,
+        draft: draft,
+        forceRefresh: forceRefresh,
+        session: session
+      )
+      guard requestId == llmModelRequestId else { return }
+      llmModels = payload.models
+      if let authStatus = payload.authStatus,
+        let index = llmProviders.firstIndex(where: { $0.id == provider.id })
+      {
+        llmProviders[index].authStatus = authStatus
+      }
+      let currentModel = (draft["LLM_MODEL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if let matched = payload.models.first(where: { $0.id == currentModel }) {
+        applyModelMetadata(matched)
+      } else if let first = payload.models.first {
+        draft["LLM_MODEL"] = first.id
+        applyModelMetadata(first)
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard requestId == llmModelRequestId else { return }
+      llmModelsError = error.localizedDescription
+    }
+  }
+
+  /// 发起提供商 OAuth 或设备码授权会话。
+  private func startLlmAuth(methodId: String) async {
+    guard let provider = selectedLlmProvider, !authActionBusy else { return }
+    authActionBusy = true
+    defer { authActionBusy = false }
+    do {
+      let sessionResult = try await NativeLlmManageAPI.startAuth(
+        providerId: provider.id,
+        methodId: methodId,
+        session: session
+      )
+      activeAuthSession = sessionResult
+    } catch {
+      feedback = NativeSettingsFeedback(isError: true, message: error.localizedDescription)
+    }
+  }
+
+  /// 断开当前提供商授权并刷新目录状态。
+  private func disconnectLlmAuth() async {
+    guard let provider = selectedLlmProvider, !authActionBusy else { return }
+    authActionBusy = true
+    defer { authActionBusy = false }
+    do {
+      try await NativeLlmManageAPI.disconnect(providerId: provider.id, session: session)
+      await loadLlmProviders(preserveBaseUrl: true)
+      feedback = NativeSettingsFeedback(isError: false, message: "已断开提供商授权")
+    } catch {
+      feedback = NativeSettingsFeedback(isError: true, message: error.localizedDescription)
+    }
+  }
+
+  /// 使用冻结配置快照测试 LLM 连通性，忽略已过期结果。
+  private func testLlmConnection() async {
+    guard canTestLlm else { return }
+    let snapshot = LlmSettingsSnapshot(draft: draft)
+    llmTestRequestId += 1
+    let requestId = llmTestRequestId
+    testingLlm = true
+    llmTestFeedback = nil
+    defer { if requestId == llmTestRequestId { testingLlm = false } }
+    do {
+      let result = try await NativeLlmManageAPI.testConnection(snapshot: snapshot, session: session)
+      guard requestId == llmTestRequestId, LlmSettingsSnapshot(draft: draft) == snapshot else {
+        return
+      }
+      var detail = "LLM 调用测试成功"
+      if let duration = result?.durationMs { detail += "（\(duration)ms）" }
+      if let preview = result?.replyPreview?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !preview.isEmpty
+      {
+        detail += "：\(preview.prefix(40))"
+      }
+      llmTestFeedback = NativeSettingsFeedback(isError: false, message: detail)
+    } catch is CancellationError {
+      return
+    } catch {
+      guard requestId == llmTestRequestId, LlmSettingsSnapshot(draft: draft) == snapshot else {
+        return
+      }
+      llmTestFeedback = NativeSettingsFeedback(isError: true, message: error.localizedDescription)
+    }
+  }
+
+  /// 静默加载外部 MCP 服务器列表。
+  private func loadMcpServers() async {
+    loadingMcpServers = true
+    defer { loadingMcpServers = false }
+    do {
+      mcpServers = try await NativeLlmManageAPI.fetchMcpServers(session: session)
+    } catch {
+      // MCP 列表失败不阻塞基础智能助手设置编辑。
+    }
+  }
+
   /// 首次加载或没有草稿时刷新，避免下拉刷新覆盖输入。
   private func load() async {
     guard !isSaving, !hasChanges else { return }
@@ -508,6 +1188,11 @@ private struct NativeSystemEnvSettingsView: View {
       draft = snapshot.initial
       loadFailed = false
       feedback = nil
+      if scope == .assistant {
+        async let providersTask: Void = loadLlmProviders(preserveBaseUrl: true)
+        async let mcpTask: Void = loadMcpServers()
+        _ = await (providersTask, mcpTask)
+      }
     } catch is CancellationError { return } catch {
       loadFailed = true
       if loaded != nil { feedback = NativeSettingsFeedback(isError: true, message: "刷新设置失败") }

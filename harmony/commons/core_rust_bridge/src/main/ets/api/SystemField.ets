@@ -32,9 +32,11 @@ export class SystemField {
       this.parents.every((key: string, index: number) => draft[key] === this.expected[index]);
   }
 
-  /** 不以默认值替代错误类型，兼容旧更新模式和旧布尔字符串。 */
+  /** 不以默认值替代错误类型，兼容旧更新模式、旧布尔字符串与思考强度别名。 */
   decode(value: Object | null): string {
-    if (value === null && ['secret', 'optional', 'decimal'].includes(this.kind)) { return ''; }
+    if (value === null && ['secret', 'optional', 'decimal'].includes(this.kind)) {
+      return this.key === 'LLM_THINKING_LEVEL' ? 'off' : '';
+    }
     if (this.kind === 'toggle') {
       if (typeof value === 'boolean' || value === 'true' || value === 'false') { return String(value); }
       if (value === '1' || value === '0') { return String(value === '1'); }
@@ -50,8 +52,23 @@ export class SystemField {
       if (Array.isArray(value) && (value as Object[]).every((item: Object) => typeof item === 'string')) {
         return (value as string[]).join(',');
       }
-    } else if (typeof value === 'string') { return value; }
+    } else if (typeof value === 'string') {
+      if (this.key === 'LLM_THINKING_LEVEL') { return SystemField.normalizeThinkingLevel(value); }
+      return value;
+    }
     throw new Error('配置类型不正确');
+  }
+
+  /** 将历史思考等级别名统一为当前配置值（对齐 Web `normalizeThinkingLevelValue`）。 */
+  private static normalizeThinkingLevel(raw: string): string {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === '' || normalized === 'none' || normalized === 'disabled' || normalized === 'disable') {
+      return 'off';
+    }
+    if (normalized === 'enabled' || normalized === 'enable' || normalized === 'default' || normalized === 'dynamic') {
+      return 'auto';
+    }
+    return normalized;
   }
 
   /** 显式区分空值、空列表与零，保留合法的选项值。 */

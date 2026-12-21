@@ -46,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -104,15 +105,21 @@ import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.rustbridge.AdminStorageConfigDto
+import com.moviepilot.rustbridge.AgentMcpServerConfig
 import com.moviepilot.rustbridge.ChannelAuthRecordDto
 import com.moviepilot.rustbridge.ChannelBindingCodeDto
 import com.moviepilot.rustbridge.DanmakuConfigDto
 import com.moviepilot.rustbridge.DirectoryCategory
 import com.moviepilot.rustbridge.DirectoryConfigDto
+import com.moviepilot.rustbridge.LlmModelInfo
+import com.moviepilot.rustbridge.LlmProviderAuthSession
+import com.moviepilot.rustbridge.LlmProviderInfo
+import com.moviepilot.rustbridge.LlmSettingsSnapshot
 import com.moviepilot.rustbridge.MediaServerAccountBindingDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.ScrapingForm
 import com.moviepilot.rustbridge.ScrapingPolicy
+import com.moviepilot.rustbridge.SystemField
 import com.moviepilot.rustbridge.SystemPolicy
 import com.moviepilot.rustbridge.DownloaderSettings
 import com.moviepilot.rustbridge.DownloaderMapping
@@ -534,6 +541,7 @@ fun AssistantSettingsScreen(
 }
 
 /** 共享系统环境变量设置脚手架，按作用域分别承载高级系统设置与智能助手设置。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SystemEnvSettingsScaffold(
     repository: MoviePilotRepository,
@@ -556,6 +564,128 @@ private fun SystemEnvSettingsScaffold(
     var saving by remember(owner, assistantOnly) { mutableStateOf(false) }
     var loading by remember(owner, assistantOnly) { mutableStateOf(isAdmin) }
     var attempt by remember(owner, assistantOnly) { mutableStateOf(0) }
+    // 智能助手增强状态：供应商目录、模型目录、OAuth 授权、可用性测试与 MCP 服务器。
+    var llmProviders by remember(owner, assistantOnly) { mutableStateOf<List<LlmProviderInfo>>(emptyList()) }
+    var llmModels by remember(owner, assistantOnly) { mutableStateOf<List<LlmModelInfo>>(emptyList()) }
+    var loadingLlmProviders by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var loadingLlmModels by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var llmModelsError by remember(owner, assistantOnly) { mutableStateOf("") }
+    var llmModelRequestId by remember(owner, assistantOnly) { mutableIntStateOf(0) }
+    var activeAuthSession by remember(owner, assistantOnly) { mutableStateOf<LlmProviderAuthSession?>(null) }
+    var authBusy by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var confirmDisconnectAuth by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var showModelPicker by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var testingLlm by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var llmTestRequestId by remember(owner, assistantOnly) { mutableIntStateOf(0) }
+    var llmTestMessage by remember(owner, assistantOnly) { mutableStateOf("") }
+    var llmTestError by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var mcpServers by remember(owner, assistantOnly) { mutableStateOf<List<AgentMcpServerConfig>>(emptyList()) }
+    var loadingMcp by remember(owner, assistantOnly) { mutableStateOf(false) }
+    var showMcpSheet by remember(owner, assistantOnly) { mutableStateOf(false) }
+
+    val selectedProvider = llmProviders.firstOrNull { it.id == draft["LLM_PROVIDER"].orEmpty().trim() }
+    val selectedModel = llmModels.firstOrNull { it.id == draft["LLM_MODEL"].orEmpty().trim() }
+    val showsBaseUrlField = !assistantOnly || (selectedProvider?.showsBaseUrlField ?: true)
+    val showsApiKeyField = !assistantOnly || (selectedProvider?.supportsApiKey ?: true)
+    val showsApiProtocolField = !assistantOnly || LlmSettingsSnapshot.showsApiProtocolField(selectedProvider, selectedModel)
+    val supportsBuiltinWebSearch = selectedModel?.builtinWebSearchCapability != null
+    val canRefreshModels = LlmSettingsSnapshot.canRefreshModels(selectedProvider, draft)
+    val canTestLlm = LlmSettingsSnapshot.fromDraft(draft).canTest(selectedProvider?.authStatus?.connected == true) && !saving && !testingLlm
+
+    fun updateDraftField(key: String, value: String) {
+        draft = draft + (key to value)
+        notice = ""
+        if (key in setOf("LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL", "LLM_BASE_URL_PRESET", "LLM_USE_PROXY", "LLM_USER_AGENT")) {
+            llmModelRequestId++
+            loadingLlmModels = false
+        }
+        if (key.startsWith("LLM_") || key == "AI_AGENT_ENABLE") {
+            llmTestRequestId++
+            testingLlm = false
+            llmTestMessage = ""
+        }
+    }
+
+    suspend fun loadProviders(preserveBaseUrl: Boolean) {
+        loadingLlmProviders = true
+        try {
+            repository.listLlmProviders(owner).onSuccess { providers ->
+                llmProviders = providers
+                val provider = providers.firstOrNull { it.id == draft["LLM_PROVIDER"].orEmpty().trim() }
+                if (provider != null) {
+                    val currentUrl = draft["LLM_BASE_URL"].orEmpty().trim()
+                    if (!preserveBaseUrl || (currentUrl.isEmpty() && provider.defaultBaseUrl.isNotEmpty())) {
+                        draft = draft + ("LLM_BASE_URL" to provider.defaultBaseUrl)
+                    }
+                    if (draft["LLM_BASE_URL_PRESET"].orEmpty().trim().isEmpty()) {
+                        val matched = LlmSettingsSnapshot.matchingPresetId(provider, draft["LLM_BASE_URL"].orEmpty())
+                        val presetId = matched.ifEmpty { provider.baseUrlPresets.firstOrNull()?.id.orEmpty() }
+                        if (presetId.isNotEmpty() && "LLM_BASE_URL_PRESET" in draft) {
+                            draft = draft + ("LLM_BASE_URL_PRESET" to presetId)
+                        }
+                    }
+                }
+            }
+        } finally {
+            loadingLlmProviders = false
+        }
+    }
+
+    suspend fun loadModels(forceRefresh: Boolean) {
+        val provider = selectedProvider ?: return
+        val requestId = ++llmModelRequestId
+        loadingLlmModels = true
+        llmModelsError = ""
+        try {
+            repository.listLlmModels(owner, provider.id, draft, forceRefresh).fold(
+                onSuccess = { payload ->
+                    if (requestId != llmModelRequestId) return@fold
+                    llmModels = payload.models
+                    payload.authStatus?.let { status ->
+                        llmProviders = llmProviders.map {
+                            if (it.id == provider.id) it.copy(authStatus = status) else it
+                        }
+                    }
+                    val currentModel = draft["LLM_MODEL"].orEmpty().trim()
+                    val matched = payload.models.firstOrNull { it.id == currentModel } ?: payload.models.firstOrNull()
+                    if (matched != null) {
+                        var next = draft
+                        if (matched.id != currentModel) next = next + ("LLM_MODEL" to matched.id)
+                        if (matched.contextTokensK != null && "LLM_MAX_CONTEXT_TOKENS" in next) {
+                            next = next + ("LLM_MAX_CONTEXT_TOKENS" to matched.contextTokensK.toString())
+                        }
+                        draft = next
+                    }
+                },
+                onFailure = { err ->
+                    if (requestId == llmModelRequestId) {
+                        llmModelsError = err.message ?: "获取模型列表失败"
+                    }
+                },
+            )
+        } finally {
+            if (requestId == llmModelRequestId) loadingLlmModels = false
+        }
+    }
+
+    fun selectProvider(provider: LlmProviderInfo) {
+        updateDraftField("LLM_PROVIDER", provider.id)
+        val next = draft.toMutableMap()
+        next["LLM_PROVIDER"] = provider.id
+        if ("LLM_BASE_URL" in next) next["LLM_BASE_URL"] = provider.defaultBaseUrl
+        if ("LLM_BASE_URL_PRESET" in next) next["LLM_BASE_URL_PRESET"] = provider.baseUrlPresets.firstOrNull()?.id.orEmpty()
+        if ("LLM_API_KEY" in next) next["LLM_API_KEY"] = ""
+        if ("LLM_MODEL" in next) next["LLM_MODEL"] = ""
+        if ("LLM_MAX_CONTEXT_TOKENS" in next) next["LLM_MAX_CONTEXT_TOKENS"] = "128"
+        if ("LLM_API_PROTOCOL" in next) next["LLM_API_PROTOCOL"] = "auto"
+        draft = next
+        llmModels = emptyList()
+        llmModelsError = ""
+        if (LlmSettingsSnapshot.canRefreshModels(provider, next)) {
+            scope.launch { loadModels(forceRefresh = false) }
+        }
+    }
+
     LaunchedEffect(owner, attempt, isAdmin, assistantOnly) {
         if (!isAdmin) {
             loading = false
@@ -564,7 +694,17 @@ private fun SystemEnvSettingsScaffold(
         loading = true
         notice = ""
         repository.readSystemPolicy(owner).fold(
-            onSuccess = { policy = it; draft = it.initial },
+            onSuccess = {
+                policy = it
+                draft = it.initial
+                if (assistantOnly) {
+                    AndroidAgentPetManager.refresh(repository)
+                    loadProviders(preserveBaseUrl = true)
+                    loadingMcp = true
+                    repository.fetchAgentMcpServers(owner).onSuccess { servers -> mcpServers = servers }
+                    loadingMcp = false
+                }
+            },
             onFailure = { notice = if (assistantOnly) "无法读取智能助手设置，请重试" else "无法读取高级设置，请重试" },
         )
         loading = false
@@ -576,9 +716,22 @@ private fun SystemEnvSettingsScaffold(
         } else {
             field.group !in ASSISTANT_SYSTEM_GROUPS
         }
-        matchesScope && field.visible(draft, search)
+        if (!matchesScope || !field.visible(draft, search)) return@filter false
+        if (assistantOnly) {
+            when (field.key) {
+                "LLM_BASE_URL_PRESET" -> return@filter false
+                "LLM_BASE_URL", "LLM_USER_AGENT" -> return@filter showsBaseUrlField
+                "LLM_API_KEY" -> return@filter showsApiKeyField
+                "LLM_API_PROTOCOL" -> return@filter showsApiProtocolField
+                "AI_AGENT_PET" -> if (draft["AI_AGENT_HIDE_ENTRY"] == "true") return@filter false
+            }
+        }
+        true
     }
-    val changed = isAdmin && snapshot != null && visible.any { draft[it.key] != snapshot.initial[it.key] }
+    val changed = isAdmin && snapshot != null && (
+        visible.any { draft[it.key] != snapshot.initial[it.key] } ||
+            (assistantOnly && draft["LLM_BASE_URL_PRESET"] != snapshot.initial["LLM_BASE_URL_PRESET"])
+        )
     ExpressiveTintedScaffold(
         title = title,
         onBack = onBack,
@@ -655,8 +808,159 @@ private fun SystemEnvSettingsScaffold(
                                     androidx.compose.runtime.key(field.key) {
                                         if (index > 0) NativeFormDivider()
                                         val value = draft.getValue(field.key)
-                                        val edit: (String) -> Unit = { draft = draft + (field.key to it); notice = "" }
+                                        val edit: (String) -> Unit = { updateDraftField(field.key, it) }
                                         when {
+                                            assistantOnly && field.key == "LLM_PROVIDER" && llmProviders.isNotEmpty() -> {
+                                                val options = llmProviders.associate {
+                                                    it.id to if (it.authStatus.connected) "${it.name} · 已连接" else it.name
+                                                }
+                                                SubscriptionChoice(field.title, value, options, !saving) { nextId ->
+                                                    llmProviders.firstOrNull { it.id == nextId }?.let(::selectProvider)
+                                                }
+                                            }
+                                            assistantOnly && field.key == "LLM_BASE_URL" -> {
+                                                val presets = selectedProvider?.baseUrlPresets.orEmpty()
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    if (presets.isNotEmpty()) {
+                                                        var presetExpanded by remember { mutableStateOf(false) }
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            Text("预设地址", color = colors.textSecondary, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                                                            Box {
+                                                                OutlinedButton(onClick = { presetExpanded = true }, enabled = !saving) {
+                                                                    val activeLabel = presets.firstOrNull { it.id == draft["LLM_BASE_URL_PRESET"] }?.label ?: "选择预设"
+                                                                    Text(activeLabel, fontSize = 12.sp)
+                                                                }
+                                                                DropdownMenu(expanded = presetExpanded, onDismissRequest = { presetExpanded = false }) {
+                                                                    presets.forEach { preset ->
+                                                                        DropdownMenuItem(
+                                                                            text = { Text("${preset.label} · ${preset.value}") },
+                                                                            onClick = {
+                                                                                presetExpanded = false
+                                                                                updateDraftField("LLM_BASE_URL_PRESET", preset.id)
+                                                                                updateDraftField("LLM_BASE_URL", preset.value)
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    NativeFormInputRow(
+                                                        label = field.title,
+                                                        value = value,
+                                                        onValueChange = { nextUrl ->
+                                                            updateDraftField("LLM_BASE_URL", nextUrl)
+                                                            val matched = LlmSettingsSnapshot.matchingPresetId(selectedProvider, nextUrl)
+                                                            if ("LLM_BASE_URL_PRESET" in draft) {
+                                                                draft = draft + ("LLM_BASE_URL_PRESET" to matched)
+                                                            }
+                                                        },
+                                                        placeholder = selectedProvider?.defaultBaseUrl?.takeIf { it.isNotEmpty() } ?: "请输入 LLM API 基础 URL",
+                                                        enabled = !saving,
+                                                    )
+                                                }
+                                            }
+                                            assistantOnly && field.key == "LLM_MODEL" -> {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    NativeFormInputRow(
+                                                        label = field.title,
+                                                        value = value,
+                                                        onValueChange = edit,
+                                                        placeholder = "请输入或选择模型",
+                                                        enabled = !saving,
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                showModelPicker = true
+                                                                if (llmModels.isEmpty() && canRefreshModels) {
+                                                                    scope.launch { loadModels(forceRefresh = false) }
+                                                                }
+                                                            },
+                                                            enabled = !saving,
+                                                        ) { Text("选择模型", fontSize = 12.sp) }
+                                                        OutlinedButton(
+                                                            onClick = { scope.launch { loadModels(forceRefresh = true) } },
+                                                            enabled = canRefreshModels && !loadingLlmModels && !saving,
+                                                        ) { Text(if (loadingLlmModels) "刷新中" else "刷新模型", fontSize = 12.sp) }
+                                                    }
+                                                    selectedModel?.contextTokensK?.let { ctx ->
+                                                        Text(
+                                                            "已根据模型目录自动回填最大上下文为 ${ctx}K，来源：${selectedModel.source ?: "models.dev"}",
+                                                            color = colors.textSecondary,
+                                                            fontSize = 11.5.sp,
+                                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                                        )
+                                                    }
+                                                    if (llmModelsError.isNotEmpty()) {
+                                                        Text(
+                                                            llmModelsError,
+                                                            color = colors.danger,
+                                                            fontSize = 11.5.sp,
+                                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            assistantOnly && field.key == "LLM_API_KEY" -> {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    NativeFormInputRow(
+                                                        label = selectedProvider?.apiKeyLabel ?: field.title,
+                                                        value = value,
+                                                        onValueChange = edit,
+                                                        placeholder = "未设置",
+                                                        enabled = !saving,
+                                                        isPassword = true,
+                                                    )
+                                                    selectedProvider?.apiKeyHint?.takeIf { it.isNotBlank() }?.let { hint ->
+                                                        Text(
+                                                            hint,
+                                                            color = colors.textSecondary,
+                                                            fontSize = 11.5.sp,
+                                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            assistantOnly && field.key == "AI_AGENT_PET" -> {
+                                                val petOptions = buildMap {
+                                                    put("", "内置机器人")
+                                                    AndroidAgentPetManager.declarations.forEach { pet ->
+                                                        put(pet.id, pet.name)
+                                                    }
+                                                }
+                                                SubscriptionChoice("默认助手形象", value, petOptions, !saving, onChoose = edit)
+                                            }
+                                            assistantOnly && field.key == "LLM_WEB_SEARCH_MODE" && field.options.isNotEmpty() -> {
+                                                var expanded by remember { mutableStateOf(false) }
+                                                Box {
+                                                    SimpleSettingRow(field.title, field.options[value] ?: value) {
+                                                        if (!saving) expanded = true
+                                                    }
+                                                    DropdownMenu(expanded = expanded && !saving, onDismissRequest = { expanded = false }) {
+                                                        field.options.forEach { (optKey, optLabel) ->
+                                                            val disabled = optKey == "builtin" && !supportsBuiltinWebSearch
+                                                            DropdownMenuItem(
+                                                                text = { Text(if (disabled) "$optLabel（当前模型不支持）" else optLabel) },
+                                                                enabled = !disabled,
+                                                                onClick = {
+                                                                    expanded = false
+                                                                    edit(optKey)
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             field.kind == "toggle" -> NativeFormToggleRow(field.title, value == "true",
                                                 { edit(it.toString()) }, enabled = !saving)
                                             field.options.isNotEmpty() -> SubscriptionChoice(field.title, value, field.options,
@@ -677,7 +981,114 @@ private fun SystemEnvSettingsScaffold(
                                                 },
                                             )
                                         }
+                                        if (assistantOnly && field.key == "LLM_PROVIDER" && selectedProvider != null && selectedProvider.oauthMethods.isNotEmpty()) {
+                                            NativeFormDivider()
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                                    Text("提供商授权", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                                                    Text(
+                                                        if (selectedProvider.authStatus.connected) {
+                                                            "已连接：${selectedProvider.authStatus.label ?: selectedProvider.name}"
+                                                        } else "未授权",
+                                                        color = if (selectedProvider.authStatus.connected) colors.success else colors.textSecondary,
+                                                        fontSize = 12.sp,
+                                                    )
+                                                }
+                                                selectedProvider.description?.takeIf { it.isNotBlank() }?.let {
+                                                    Text(it, color = colors.textSecondary, fontSize = 12.sp)
+                                                }
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    selectedProvider.oauthMethods.forEach { method ->
+                                                        Button(
+                                                            onClick = {
+                                                                if (authBusy) return@Button
+                                                                authBusy = true
+                                                                scope.launch {
+                                                                    try {
+                                                                        repository.startLlmAuth(owner, selectedProvider.id, method.id).fold(
+                                                                            onSuccess = { activeAuthSession = it },
+                                                                            onFailure = { notice = it.message ?: "发起授权失败" },
+                                                                        )
+                                                                    } finally {
+                                                                        authBusy = false
+                                                                    }
+                                                                }
+                                                            },
+                                                            enabled = !authBusy,
+                                                        ) { Text(method.label, fontSize = 12.5.sp) }
+                                                    }
+                                                    if (selectedProvider.authStatus.connected) {
+                                                        OutlinedButton(
+                                                            onClick = { confirmDisconnectAuth = true },
+                                                            enabled = !authBusy,
+                                                        ) { Text("断开授权", color = colors.danger, fontSize = 12.5.sp) }
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
+                                }
+                                if (assistantOnly && name == "模型与音频" && draft["AI_AGENT_ENABLE"] == "true") {
+                                    NativeFormDivider()
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                            Text("模型可用性测试", color = colors.textPrimary, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (!canTestLlm) return@OutlinedButton
+                                                    val testSnap = LlmSettingsSnapshot.fromDraft(draft)
+                                                    val reqId = ++llmTestRequestId
+                                                    testingLlm = true
+                                                    llmTestMessage = ""
+                                                    scope.launch {
+                                                        try {
+                                                            repository.testLlmConnection(owner, testSnap).fold(
+                                                                onSuccess = { res ->
+                                                                    if (reqId != llmTestRequestId || LlmSettingsSnapshot.fromDraft(draft) != testSnap) return@fold
+                                                                    llmTestError = false
+                                                                    val parts = mutableListOf("LLM 调用测试成功")
+                                                                    res.durationMs?.let { parts.add("（${it}ms）") }
+                                                                    res.replyPreview?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                                                                        parts.add("：${it.take(40)}")
+                                                                    }
+                                                                    llmTestMessage = parts.joinToString("")
+                                                                },
+                                                                onFailure = { err ->
+                                                                    if (reqId != llmTestRequestId || LlmSettingsSnapshot.fromDraft(draft) != testSnap) return@fold
+                                                                    llmTestError = true
+                                                                    llmTestMessage = err.message ?: "LLM 调用测试失败"
+                                                                },
+                                                            )
+                                                        } finally {
+                                                            if (reqId == llmTestRequestId) testingLlm = false
+                                                        }
+                                                    }
+                                                },
+                                                enabled = canTestLlm,
+                                            ) { Text(if (testingLlm) "测试中" else "测试调用", fontSize = 12.5.sp) }
+                                        }
+                                        if (llmTestMessage.isNotEmpty()) {
+                                            Text(
+                                                llmTestMessage,
+                                                color = if (llmTestError) colors.danger else colors.success,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (assistantOnly && name == "智能助手" && draft["AI_AGENT_ENABLE"] == "true") {
+                                    NativeFormDivider()
+                                    val enabledCount = mcpServers.count { it.enabled }
+                                    SimpleSettingRow(
+                                        "外部 MCP 工具",
+                                        if (loadingMcp) "读取中…" else "已配置 ${mcpServers.size} 个，启用 $enabledCount 个",
+                                    ) { showMcpSheet = true }
                                 }
                             }
                         }
@@ -685,6 +1096,89 @@ private fun SystemEnvSettingsScaffold(
                 }
             }
         }
+    }
+
+    activeAuthSession?.let { authSession ->
+        LlmProviderAuthSheet(
+            repository = repository,
+            owner = owner,
+            providerId = draft["LLM_PROVIDER"].orEmpty().trim(),
+            providerName = selectedProvider?.name ?: draft["LLM_PROVIDER"].orEmpty().trim(),
+            initialSession = authSession,
+            onFinished = { status ->
+                scope.launch {
+                    loadProviders(preserveBaseUrl = true)
+                    if (status == "authorized") {
+                        loadModels(forceRefresh = true)
+                        notice = "提供商授权成功"
+                    }
+                }
+            },
+            onDismiss = { activeAuthSession = null },
+        )
+    }
+
+    if (showModelPicker) {
+        LlmModelPickerSheet(
+            models = llmModels,
+            selectedId = draft["LLM_MODEL"].orEmpty(),
+            isLoading = loadingLlmModels,
+            canRefresh = canRefreshModels,
+            onRefresh = { scope.launch { loadModels(forceRefresh = true) } },
+            onSelect = { modelId, modelInfo ->
+                updateDraftField("LLM_MODEL", modelId)
+                modelInfo?.contextTokensK?.let { ctx ->
+                    if ("LLM_MAX_CONTEXT_TOKENS" in draft) {
+                        draft = draft + ("LLM_MAX_CONTEXT_TOKENS" to ctx.toString())
+                    }
+                }
+            },
+            onDismiss = { showModelPicker = false },
+        )
+    }
+
+    if (showMcpSheet) {
+        AgentMcpSettingsSheet(
+            repository = repository,
+            owner = owner,
+            initialServers = mcpServers,
+            onSaved = { saved ->
+                mcpServers = saved
+                notice = "MCP 配置已保存"
+            },
+            onDismiss = { showMcpSheet = false },
+        )
+    }
+
+    if (confirmDisconnectAuth) {
+        AlertDialog(
+            onDismissRequest = { confirmDisconnectAuth = false },
+            title = { Text("断开授权") },
+            text = { Text("确认断开当前提供商的 OAuth 授权？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDisconnectAuth = false
+                    val providerId = selectedProvider?.id ?: return@TextButton
+                    authBusy = true
+                    scope.launch {
+                        try {
+                            repository.disconnectLlmAuth(owner, providerId).fold(
+                                onSuccess = {
+                                    loadProviders(preserveBaseUrl = true)
+                                    notice = "已断开提供商授权"
+                                },
+                                onFailure = { notice = it.message ?: "断开授权失败" },
+                            )
+                        } finally {
+                            authBusy = false
+                        }
+                    }
+                }) { Text("断开授权", color = colors.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDisconnectAuth = false }) { Text("取消") }
+            },
+        )
     }
 }
 

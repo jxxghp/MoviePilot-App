@@ -34,6 +34,7 @@
 		26EA21BAF0EB0F9D663FE97F /* MoviePilotWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E9D58111CB3F6D0CC5F8EB /* MoviePilotWidgets.swift */; };
 		27FEBC717A28BE0BC2FB8DD2 /* PluginScanCameraDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 311A535F262B1DB61D293513 /* PluginScanCameraDriver.swift */; };
 		294C4094CB253DA9248498BE /* NativeSystemPickerPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 732FBBAC9B2BA0E5C411A2F0 /* NativeSystemPickerPresenter.swift */; };
+		A1B2C3D4E5F60718293A4B5D /* NativeAssistantSettingsComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* NativeAssistantSettingsComponents.swift */; };
 		29D3DF44DA14967EB9C79979 /* NativeSystemSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68C6FA6CA18037E7B4A18B47 /* NativeSystemSettingsPage.swift */; };
 		29E6D5DE3717F6EBA7D36D69 /* NativeDynamicActionCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06C61A153F85D5CD1A2B2698 /* NativeDynamicActionCenter.swift */; };
 		2A5E94457B40E700075E68D0 /* NativeBluRayPlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9ECE9CE03D98A57A2AFB14 /* NativeBluRayPlaybackTests.swift */; };
@@ -251,6 +252,7 @@
 		625134881F6CC70434618F45 /* NativeBluRayDisc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeBluRayDisc.swift; sourceTree = "<group>"; };
 		64E08B040825C4BB1B965C7E /* NativeDiscoverPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeDiscoverPage.swift; sourceTree = "<group>"; };
 		653BEAB4EDFE9E01287C342B /* AetherSubtitleOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AetherSubtitleOverlayView.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5C /* NativeAssistantSettingsComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAssistantSettingsComponents.swift; sourceTree = "<group>"; };
 		68C6FA6CA18037E7B4A18B47 /* NativeSystemSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSystemSettingsPage.swift; sourceTree = "<group>"; };
 		6B019370E7C96C25F376ED46 /* PluginHTMLFilePanelCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginHTMLFilePanelCoordinator.swift; sourceTree = "<group>"; };
 		6B4DBE0109BEFD6AF7362B5F /* NativeStorageManagementSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStorageManagementSheets.swift; sourceTree = "<group>"; };
@@ -470,6 +472,7 @@
 				DA6542A83716C651A9A5510B /* NativeSubscriptionsPage.swift */,
 				4A47B559552B90D83BE13166 /* NativeSystemIntegrationSheets.swift */,
 				82505BCAA1DF4DB8495B8348 /* NativeSystemModulesPage.swift */,
+				A1B2C3D4E5F60718293A4B5C /* NativeAssistantSettingsComponents.swift */,
 				68C6FA6CA18037E7B4A18B47 /* NativeSystemSettingsPage.swift */,
 				DD83F9ADCEC4810F8AB5FA50 /* NativeTransferHistoryPage.swift */,
 				92FC46BA3B51393FE1CBD566 /* NativeUsersPage.swift */,
@@ -984,6 +987,7 @@
 				D3F8AFBC464110DB485BC873 /* NativeSystemModulesPage.swift in Sources */,
 				294C4094CB253DA9248498BE /* NativeSystemPickerPresenter.swift in Sources */,
 				A7450D804DFEC7AA7069C158 /* NativeSystemRouteHub.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5D /* NativeAssistantSettingsComponents.swift in Sources */,
 				29D3DF44DA14967EB9C79979 /* NativeSystemSettingsPage.swift in Sources */,
 				C38CDC369F7BE7AB52EF08E5 /* NativeTransferHistoryPage.swift in Sources */,
 				3C9C4AF98C14ECF412DD19A5 /* NativeUsersPage.swift in Sources */,
