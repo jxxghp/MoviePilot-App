@@ -10378,7 +10378,7 @@ export class MoviePilotRepository {
   }
 
   /** 触发指定调度任务，并校验 HTTP 状态与响应体 `success` 字段。 */
-  async runSchedulerResult(jobId: string): Promise<{ ok: boolean; message: string }> {
+  async runSchedulerResult(jobId: string): Promise<MpOperationOutcome> {
     const q: Record<string, string> = {};
     q['jobid'] = jobId;
     const resp = await this.get(['system', 'runscheduler'], q);
