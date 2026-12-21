@@ -783,6 +783,14 @@ data class ScheduledServiceDto(
     val provider: String = "",
     val status: String = "等待",
     val nextRun: String = "",
+    val statusI18n: String = "",
+    val isRunning: Boolean = false,
+    val progressEnabled: Boolean = false,
+    val progressStatus: String = "",
+    val progressStartedAt: String = "",
+    val progressFinishedAt: String = "",
+    val progressSuccess: Boolean? = null,
+    val progressError: String = "",
 )
 
 /** AI 智能助手结构化工具调用条目（支持分组折叠与运行/完成/出错状态）。 */

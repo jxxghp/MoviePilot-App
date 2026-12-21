@@ -2200,6 +2200,8 @@ struct NativeDashboardSchedule: Decodable, Sendable {
   var isRunning: Bool {
     status == "正在运行" || progressEnable == true
       || progressDetail?.enable == true || progressDetail?.status == "running"
+      || status?.localizedCaseInsensitiveContains("running") == true
+      || statusI18n?.localizedCaseInsensitiveContains("running") == true
   }
 
   var runningFraction: Double? {
@@ -2223,10 +2225,18 @@ struct NativeDashboardSchedule: Decodable, Sendable {
     let value: Double?
     let text: String?
     let textI18n: String?
+    let startedAt: String?
+    let finishedAt: String?
+    let success: Bool?
+    let error: String?
+    let errorI18n: String?
 
     private enum CodingKeys: String, CodingKey {
-      case enable, status, value, text
+      case enable, status, value, text, success, error
       case textI18n = "text_i18n"
+      case startedAt = "started_at"
+      case finishedAt = "finished_at"
+      case errorI18n = "error_i18n"
     }
   }
 }

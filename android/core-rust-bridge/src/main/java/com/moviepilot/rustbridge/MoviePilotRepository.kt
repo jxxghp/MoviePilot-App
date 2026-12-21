@@ -4967,19 +4967,66 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         )
     }
 
-    /** 获取可供管理的定时服务。 */
-    suspend fun fetchScheduledServices(): List<ScheduledServiceDto> {
-        val resp = authedRequest(listOf("dashboard", "schedule")).getOrNull()
-        return extractArray(resp?.body).mapNotNull { el ->
+    /** 获取可供管理的定时服务；网络错误或非 2xx 返回空列表以兼容既有调用方。 */
+    suspend fun fetchScheduledServices(
+        expectedSession: SessionState.Authenticated? = null,
+    ): List<ScheduledServiceDto> = fetchScheduledServicesOrNull(expectedSession).orEmpty()
+
+    /** 获取可供管理的定时服务；网络错误、非 2xx 或非数组响应返回 `null`，供轮询调用方及时报错。 */
+    suspend fun fetchScheduledServicesOrNull(
+        expectedSession: SessionState.Authenticated? = null,
+    ): List<ScheduledServiceDto>? {
+        val resp = authedRequest(listOf("dashboard", "schedule"), expectedSession = expectedSession).getOrNull()
+            ?: return null
+        if (resp.status !in 200..299) return null
+        val rows = runCatching { json.parseToJsonElement(resp.body) as? JsonArray }.getOrNull() ?: return null
+        return rows.mapNotNull { el ->
             val obj = el.asObj() ?: return@mapNotNull null
+            val progress = obj["progress_detail"].asObj()
+            val status = obj.str("status") ?: "等待"
+            val statusI18n = obj.str("status_i18n").orEmpty()
+            val progressError = progress?.str("error_i18n")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: progress?.str("error")?.trim().orEmpty()
             ScheduledServiceDto(
                 id = obj.str("id") ?: return@mapNotNull null,
                 name = obj.str("name") ?: "",
                 provider = obj.str("provider") ?: "",
-                status = obj.str("status") ?: "等待",
+                status = status,
                 nextRun = obj.str("next_run") ?: "",
+                statusI18n = statusI18n,
+                isRunning = status.contains("运行") || statusI18n.contains("运行") ||
+                    status.lowercase().contains("running") || statusI18n.lowercase().contains("running"),
+                progressEnabled = obj.bool("progress_enable") == true || progress?.bool("enable") == true ||
+                    progress?.str("status")?.equals("running", ignoreCase = true) == true,
+                progressStatus = progress?.str("status").orEmpty(),
+                progressStartedAt = progress?.str("started_at").orEmpty(),
+                progressFinishedAt = progress?.str("finished_at").orEmpty(),
+                progressSuccess = progress?.bool("success"),
+                progressError = progressError,
             )
         }
+    }
+
+    /** 触发指定服务端调度任务，同时校验 HTTP 状态与响应体 `success` 字段。 */
+    suspend fun triggerScheduler(
+        jobId: String,
+        expectedSession: SessionState.Authenticated? = null,
+    ): Result<Unit> {
+        val resp = authedRequest(
+            segments = listOf("system", "runscheduler"),
+            query = listOf("jobid" to jobId),
+            expectedSession = expectedSession,
+        ).getOrElse { return Result.failure(it) }
+        if (resp.status !in 200..299) {
+            return Result.failure(IllegalStateException("无法启动上游插件仓库刷新（HTTP ${resp.status}）"))
+        }
+        val envelope = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        if (envelope?.bool("success") == false) {
+            val message = envelope.str("message")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "无法启动上游插件仓库刷新"
+            return Result.failure(IllegalStateException(message))
+        }
+        return Result.success(Unit)
     }
 
     /** 读取插件仪表板组件的元数据。 */

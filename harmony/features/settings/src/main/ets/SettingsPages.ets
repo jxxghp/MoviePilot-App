@@ -14,6 +14,12 @@ import {
 } from './StorageManagementHelper';
 import { orderedChannelConnections } from './ChannelSettingsHelper';
 import {
+  PLUGIN_MARKET_REFRESH_JOB_ID,
+  PLUGIN_MARKET_REFRESH_TIMEOUT_MESSAGE,
+  PluginMarketRefreshScheduleSnapshot,
+  PluginMarketRefreshTracker
+} from './PluginMarketRefreshState';
+import {
   PluginMarketFacetOption,
   PluginMarketFacetSelection,
   PluginMarketFacetSnapshot,
@@ -46,6 +52,7 @@ import {
   SystemPolicy,
   NativeHuksStore,
   MpDashboardStats,
+  MpSchedulerItem,
   MpSystemUpdateStatus,
   MpSystemUpdateItem,
   MpUserItem,
@@ -884,11 +891,13 @@ export struct HarmonyPluginsPage {
   private pluginPageVisible: boolean = false;
   @State private marketPlugins: MpPluginItem[] = [];
   @State private marketLoadedOnce: boolean = false;
+  @State private refreshingUpstreamMarket: boolean = false;
   @State private loading: boolean = true;
   @State private refreshing: boolean = false;
   @State private refreshingPluginLogs: boolean = false;
   @State private installingId: string = '';
   @State private listNotice: string = '';
+  @State private listNoticeIsError: boolean = false;
   @State private activePlugin: MpPluginItem | null = null;
   @State private detailTabIndex: number = 0; // 0: 数据页, 1: 参数配置
   @State private forceWebView: boolean = false;
@@ -1231,7 +1240,7 @@ export struct HarmonyPluginsPage {
   }
 
   /** 列表响应只属于读取时的页面和登录，较旧响应不能覆盖新刷新。 */
-  private async loadInstalled(): Promise<void> {
+  private async loadInstalled(): Promise<boolean> {
     const generation = this.marketSessionGeneration;
     const sequence = ++this.installedReadSequence;
     const repo = MoviePilotRepository.shared();
@@ -1244,6 +1253,7 @@ export struct HarmonyPluginsPage {
       if (current() && loaded !== null) {
         this.setInstalledPlugins(this.marketPlugins.length > 0
           ? this.mergeMarketUpdatesOntoInstalled(loaded, this.marketPlugins) : loaded);
+        return true;
       }
     } catch {
       // 暂时读取失败时保留当前展示和排序草稿。
@@ -1253,6 +1263,7 @@ export struct HarmonyPluginsPage {
         this.consumePendingOpenPluginIfNeeded();
       }
     }
+    return false;
   }
 
   /** 插件变更后的回读使用当前页和原认证，期间保留排序槽位。 */
@@ -1313,13 +1324,13 @@ export struct HarmonyPluginsPage {
     }
   }
 
-  private async loadMarketIfNeeded(force: boolean = false): Promise<void> {
-    if (!force && this.marketPlugins.length > 0) { return; }
+  private async loadMarketIfNeeded(force: boolean = false, forceRemote: boolean = false): Promise<boolean> {
+    if (!force && this.marketPlugins.length > 0) { return true; }
     const generation = this.marketSessionGeneration;
     this.loading = true;
     try {
-      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('market');
-      if (generation !== this.marketSessionGeneration) { return; }
+      const loaded = await MoviePilotRepository.shared().fetchPluginsOrNull('market', forceRemote);
+      if (generation !== this.marketSessionGeneration) { return false; }
       if (loaded !== null) {
         this.marketPlugins = loaded;
         this.reconcileMarketFacets(loaded);
@@ -1327,11 +1338,97 @@ export struct HarmonyPluginsPage {
         if (this.installedPlugins.length > 0) {
           this.installedPlugins = this.mergeMarketUpdatesOntoInstalled(this.installedPlugins, loaded);
         }
+        this.loading = false;
+        return true;
       }
     } catch {
       // 拉取失败保留既有市场缓存，避免覆盖已安装列表的更新状态
     }
     this.loading = false;
+    return false;
+  }
+
+  /** 将调度条目转换为状态机快照。 */
+  private static toRefreshSnapshot(item: MpSchedulerItem): PluginMarketRefreshScheduleSnapshot {
+    return {
+      isRunning: item.isRunning === true || item.progressEnable === true,
+      startedAt: item.progressStartedAt,
+      finishedAt: item.progressFinishedAt,
+      success: item.progressSuccess,
+      progressStatus: item.progressStatus,
+      errorMessage: item.progressError
+    };
+  }
+
+  /** 触发服务端运行上游插件市场刷新任务，等待结束后仅读取后端缓存快照。 */
+  private async refreshUpstreamPluginMarket(): Promise<void> {
+    if (this.refreshingUpstreamMarket) { return; }
+    const generation = this.marketSessionGeneration;
+    const repo = MoviePilotRepository.shared();
+    const auth = repo.settingsSessionGeneration();
+    const isCurrent = (): boolean => this.pluginPageVisible && generation === this.marketSessionGeneration &&
+      auth === repo.settingsSessionGeneration();
+    this.refreshingUpstreamMarket = true;
+    try {
+      const baseline = await repo.fetchSchedulersOrNull();
+      if (!isCurrent()) { return; }
+      if (baseline === null) {
+        throw new Error('无法读取刷新任务状态');
+      }
+      const baselineItem = baseline.find((item: MpSchedulerItem) => item.id === PLUGIN_MARKET_REFRESH_JOB_ID);
+      const tracker = new PluginMarketRefreshTracker(
+        baselineItem ? HarmonyPluginsPage.toRefreshSnapshot(baselineItem) : undefined
+      );
+      const trigger = await repo.runSchedulerResult(PLUGIN_MARKET_REFRESH_JOB_ID);
+      if (!isCurrent()) { return; }
+      if (!trigger.ok) {
+        throw new Error(trigger.message || '无法启动上游插件仓库刷新');
+      }
+      let taskFinished = false;
+      for (let attempt = 0; attempt < 300; attempt++) {
+        await new Promise<void>((resolve: () => void) => { setTimeout(resolve, 1000); });
+        if (!isCurrent()) { return; }
+        const schedulers = await repo.fetchSchedulersOrNull();
+        if (!isCurrent()) { return; }
+        if (schedulers === null) {
+          throw new Error('读取刷新任务状态失败，请稍后重试');
+        }
+        const task = schedulers.find((item: MpSchedulerItem) => item.id === PLUGIN_MARKET_REFRESH_JOB_ID);
+        const outcome = tracker.observe(task ? HarmonyPluginsPage.toRefreshSnapshot(task) : undefined);
+        if (outcome.kind === 'failed') {
+          throw new Error(outcome.message);
+        }
+        if (outcome.kind === 'succeeded') {
+          taskFinished = true;
+          break;
+        }
+      }
+      if (!taskFinished) {
+        throw new Error(PLUGIN_MARKET_REFRESH_TIMEOUT_MESSAGE);
+      }
+      if (!isCurrent()) { return; }
+      const marketRefreshed = await this.loadMarketIfNeeded(true, false);
+      if (!isCurrent()) { return; }
+      if (!marketRefreshed) {
+        throw new Error('插件市场列表刷新失败，请稍后重试');
+      }
+      const installedRefreshed = await this.loadInstalled();
+      if (!isCurrent()) { return; }
+      if (!installedRefreshed) {
+        throw new Error('已安装插件列表刷新失败，请稍后重试');
+      }
+      this.listNoticeIsError = false;
+      this.listNotice = '上游插件仓库已刷新，插件列表已更新';
+    } catch (err) {
+      if (isCurrent()) {
+        const rawMessage = (err as Error).message;
+        const message = typeof rawMessage === 'string' ? rawMessage.trim() : '';
+        this.listNoticeIsError = true;
+        this.listNotice = message.length > 0 ? message : '刷新插件仓库失败，请稍后重试';
+      }
+    } finally {
+      this.refreshingUpstreamMarket = false;
+    }
   }
 
   private isInstalledInList(pluginId: string): boolean {
@@ -1463,9 +1560,11 @@ export struct HarmonyPluginsPage {
     const isUpdate = Boolean(pl.hasUpdate);
     this.installingId = pl.id;
     this.listNotice = '';
+    this.listNoticeIsError = false;
     const ok = await MoviePilotRepository.shared().installPlugin(pl.id, pl.repoUrl ?? '', force);
     this.installingId = '';
     const verb = isUpdate ? '更新' : (force ? '重新安装' : '安装');
+    this.listNoticeIsError = !ok;
     this.listNotice = ok ? `已${verb}插件「${pl.pluginName}」` : `${verb}插件「${pl.pluginName}」失败`;
     if (ok) {
       this.showMarketDetailSheet = false;
@@ -1500,6 +1599,7 @@ export struct HarmonyPluginsPage {
         fontColor: '#F29B38',
         action: () => {
           MoviePilotRepository.shared().resetPlugin(pl.id).then((ok: boolean) => {
+            this.listNoticeIsError = !ok;
             this.listNotice = ok ? `已重置插件「${pl.pluginName}」` : `重置插件「${pl.pluginName}」失败`;
           });
         }
@@ -1539,6 +1639,7 @@ export struct HarmonyPluginsPage {
     if (ok) {
       this.activePlugin = null;
       this.syncDetailBackFlag(false);
+      this.listNoticeIsError = false;
       this.listNotice = `已卸载插件「${pl.pluginName}」`;
       await Promise.all([this.loadInstalled(), this.marketPlugins.length > 0 ? this.loadMarketIfNeeded(true) : Promise.resolve()]);
     } else {
@@ -1630,6 +1731,7 @@ export struct HarmonyPluginsPage {
     this.actionBusy = true;
     const res = await MoviePilotRepository.shared().reloadPlugin(pl.id);
     this.actionBusy = false;
+    this.listNoticeIsError = !res.ok;
     this.listNotice = res.ok ? `已重新加载插件「${pl.pluginName}」` : res.message;
     if (res.ok) {
       await this.loadInstalled();
@@ -2084,6 +2186,30 @@ export struct HarmonyPluginsPage {
       .scrollBar(BarState.Off)
       .align(Alignment.Start)
       .layoutWeight(1)
+      if (this.isSuperuser) {
+        Button({ type: ButtonType.Circle }) {
+          Stack() {
+            if (this.refreshingUpstreamMarket) {
+              LoadingProgress().width(18).height(18).color(this.accentHex)
+            } else {
+              SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+                .fontSize(18)
+                .fontColor([this.accentHex])
+            }
+          }
+          .width(34)
+          .height(34)
+          .borderRadius(17)
+          .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '28' : '16'))
+        }
+        .width(44)
+        .height(44)
+        .padding(5)
+        .backgroundColor(Color.Transparent)
+        .enabled(!this.refreshingUpstreamMarket)
+        .accessibilityText(this.refreshingUpstreamMarket ? '正在刷新上游插件仓库' : '刷新上游插件仓库')
+        .onClick(() => { this.refreshUpstreamPluginMarket(); })
+      }
       if (pluginMarketFacetSelectionCount(this.currentMarketFacetSelection()) > 0) {
         Button({ type: ButtonType.Circle }) {
           Stack() {
@@ -2361,7 +2487,7 @@ export struct HarmonyPluginsPage {
         if (this.listNotice.length > 0) {
           Text(this.listNotice)
             .fontSize(12)
-            .fontColor('#34C759')
+            .fontColor(this.listNoticeIsError ? (this.isDark ? '#FF453A' : '#D93025') : '#34C759')
             .padding({ left: 16, right: 16 })
             .width('100%')
         }

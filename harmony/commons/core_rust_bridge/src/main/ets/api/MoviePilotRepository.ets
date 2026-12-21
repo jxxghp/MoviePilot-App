@@ -1090,6 +1090,16 @@ export interface MpSchedulerItem {
   progressTextI18n?: string;
   progressEnable?: boolean;
   isRunning?: boolean;
+  /** 最近一次运行状态（waiting/running/success/failed）。 */
+  progressStatus?: string;
+  /** 最近一次运行开始时间。 */
+  progressStartedAt?: string;
+  /** 最近一次运行结束时间，用于识别快速完成的刷新任务。 */
+  progressFinishedAt?: string;
+  /** 最近一次运行是否成功；未知或运行中时保持 undefined。 */
+  progressSuccess?: boolean;
+  /** 最近一次运行的错误信息。 */
+  progressError?: string;
 }
 
 export interface MpSimpleSettingItem {
@@ -6559,9 +6569,10 @@ export class MoviePilotRepository {
   }
 
   /** 查询插件列表；网络错误或非 200 时返回 `null`，避免调用方把拉取失败当作空市场覆盖更新状态。 */
-  async fetchPluginsOrNull(state: string = 'installed'): Promise<MpPluginItem[] | null> {
+  async fetchPluginsOrNull(state: string = 'installed', forceRefresh: boolean = false): Promise<MpPluginItem[] | null> {
     const q: Record<string, string> = {};
     q['state'] = state;
+    if (forceRefresh) { q['force'] = 'true'; }
     const remotesPromise: Promise<Set<string>> = state === 'installed'
       ? this.get(['plugin', 'remotes'], { 'token': 'moviepilot' })
         .then((remResp) => {
@@ -7324,18 +7335,37 @@ export class MoviePilotRepository {
     return resp.status >= 200 && resp.status < 300;
   }
 
+  /** 获取可供管理的定时服务；网络错误或非 200 返回空数组以兼容既有调用方。 */
   async fetchSchedulers(): Promise<MpSchedulerItem[]> {
+    return (await this.fetchSchedulersOrNull()) ?? [];
+  }
+
+  /** 获取可供管理的定时服务；非 200 或非数组响应返回 `null`，供轮询调用方及时报错。 */
+  async fetchSchedulersOrNull(): Promise<MpSchedulerItem[] | null> {
     const resp = await this.get(['dashboard', 'schedule']);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    if (resp.status !== 200) { return null; }
+    const parsed = parseJsonSafe(resp.body);
+    if (!Array.isArray(parsed)) { return null; }
     const out: MpSchedulerItem[] = [];
-    for (let i = 0; i < arr.length; i++) {
-      const r = asRec(arr[i]);
+    for (let i = 0; i < parsed.length; i++) {
+      const r = asRec(parsed[i]);
       if (!r) { continue; }
+      const detail = asRec(r['progress_detail']);
       const rawStatus = strVal(r, 'status', '等待');
       const rawStatusI18n = strVal(r, 'status_i18n');
       const statusLower = rawStatus.toLowerCase();
-      const running = statusLower.includes('run') || rawStatus.includes('运行') || rawStatusI18n.includes('运行');
+      const statusI18nLower = rawStatusI18n.toLowerCase();
+      const progressEnable = boolVal(r, 'progress_enable', false);
+      const detailEnable = detail ? boolVal(detail, 'enable', false) : false;
+      const detailStatus = strVal(detail, 'status');
+      const running = statusLower.includes('running') || statusI18nLower.includes('running') ||
+        rawStatus.includes('运行') || rawStatusI18n.includes('运行') ||
+        progressEnable || detailEnable || detailStatus.toLowerCase() === 'running';
+      const rawSuccess = detail ? detail['success'] : undefined;
+      const progressSuccess: boolean | undefined = typeof rawSuccess === 'boolean' ? rawSuccess : undefined;
+      const rawStartedAt = strVal(detail, 'started_at').trim();
+      const rawFinishedAt = strVal(detail, 'finished_at').trim();
+      const rawError = strVal(detail, 'error_i18n').trim() || strVal(detail, 'error').trim();
       out.push({
         id: strVal(r, 'id', String(i)),
         name: strVal(r, 'name'),
@@ -7348,8 +7378,13 @@ export class MoviePilotRepository {
         progress: numVal(r, 'progress', 0),
         progressText: strVal(r, 'progress_text'),
         progressTextI18n: strVal(r, 'progress_text_i18n'),
-        progressEnable: boolVal(r, 'progress_enable', false),
-        isRunning: running
+        progressEnable: progressEnable,
+        isRunning: running,
+        progressStatus: detailStatus.length > 0 ? detailStatus : undefined,
+        progressStartedAt: rawStartedAt.length > 0 ? rawStartedAt : undefined,
+        progressFinishedAt: rawFinishedAt.length > 0 ? rawFinishedAt : undefined,
+        progressSuccess: progressSuccess,
+        progressError: rawError.length > 0 ? rawError : undefined
       });
     }
     return out;
@@ -10339,10 +10374,23 @@ export class MoviePilotRepository {
 
   /** 手动触发定时任务。 */
   async runScheduler(jobId: string): Promise<boolean> {
+    return (await this.runSchedulerResult(jobId)).ok;
+  }
+
+  /** 触发指定调度任务，并校验 HTTP 状态与响应体 `success` 字段。 */
+  async runSchedulerResult(jobId: string): Promise<MpOperationOutcome> {
     const q: Record<string, string> = {};
     q['jobid'] = jobId;
     const resp = await this.get(['system', 'runscheduler'], q);
-    return resp.status >= 200 && resp.status < 300;
+    if (resp.status < 200 || resp.status >= 300) {
+      return { ok: false, message: `无法启动上游插件仓库刷新（HTTP ${resp.status}）` };
+    }
+    const obj = asRec(parseJsonSafe(resp.body));
+    if (obj && obj['success'] === false) {
+      const msg = strVal(obj, 'message').trim();
+      return { ok: false, message: msg.length > 0 ? msg : '无法启动上游插件仓库刷新' };
+    }
+    return { ok: true, message: '' };
   }
 
   /** 在线识别种子/文件名（对标 Web `NameTestView.vue` / iOS：支持指定数据源与临时自定义识别词及完整元信息链路）。 */
