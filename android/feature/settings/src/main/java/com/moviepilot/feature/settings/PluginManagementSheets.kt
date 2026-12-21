@@ -39,7 +39,7 @@ internal fun PluginManagementSheet(
     if (session !== openedSession) return
     key(plugin.id, page) {
         when (page) {
-            PluginManagementPage.About -> PluginAboutSheet(plugin, repository, onDismiss)
+            PluginManagementPage.About -> PluginAboutSheet(plugin, repository, onDismiss, onChanged = onChanged)
             PluginManagementPage.History -> PluginAboutSheet(plugin, repository, onDismiss, historyOnly = true)
             PluginManagementPage.Clone -> PluginCloneSheet(plugin, repository, onDismiss, onChanged)
             PluginManagementPage.Capabilities -> PluginRuntimeCapabilitiesSheet(plugin, repository, onDismiss)
@@ -66,6 +66,7 @@ private fun PluginAboutSheet(
     repository: MoviePilotRepository,
     onDismiss: () -> Unit,
     historyOnly: Boolean = false,
+    onChanged: () -> Unit = {},
 ) {
     val colors = LocalMoviePilotColors.current
     val scope = rememberCoroutineScope()
@@ -74,6 +75,8 @@ private fun PluginAboutSheet(
     var releaseError by remember { mutableStateOf<String?>(null) }
     var about by remember { mutableStateOf<PluginAboutDto?>(null) }
     var releases by remember { mutableStateOf<PluginReleasesDto?>(null) }
+    var sourceBusy by remember { mutableStateOf(false) }
+    var sourceRefreshKey by remember { mutableStateOf(0) }
     suspend fun load() {
         loading = true
         error = null
@@ -100,7 +103,7 @@ private fun PluginAboutSheet(
     val history = releasesHistory.toMap()
     val versions = history.keys.sortedWith { a, b -> comparePluginHistoryVersions(b, a) }
     val isInstance = plugin.isInstance || (plugin.sourcePluginId.isNotBlank() && !plugin.sourcePluginId.equals(plugin.id, ignoreCase = true))
-    NativeGlassSheet(onDismissRequest = onDismiss) {
+    NativeGlassSheet(onDismissRequest = { if (!sourceBusy) onDismiss() }) {
         LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text(if (historyOnly) "版本历史 · ${plugin.name}" else "关于 · ${plugin.name}", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
@@ -123,6 +126,13 @@ private fun PluginAboutSheet(
                     }
                 }
                 if (plugin.labels.isNotEmpty()) item { Text("标签：${plugin.labels.joinToString(" · ")}", color = colors.textSecondary) }
+                if (plugin.installed) item {
+                    PluginSourceBindingSection(
+                        plugin = plugin, repository = repository, refreshKey = sourceRefreshKey,
+                        onBusyChanged = { sourceBusy = it },
+                        onChanged = { onChanged(); scope.launch { load() } },
+                    )
+                }
                 item {
                     Column {
                         PluginExternalLink("使用说明", about?.readmeUrl ?: plugin.readmeUrl)
@@ -147,7 +157,7 @@ private fun PluginAboutSheet(
                 }
             }
             if (!loading && versions.isEmpty()) item { Text("暂无版本历史", color = colors.textMuted) }
-            item { TextButton(enabled = !loading, onClick = { scope.launch { load() } }) { Text("重新读取") } }
+            item { TextButton(enabled = !loading && !sourceBusy, onClick = { sourceRefreshKey++; scope.launch { load() } }) { Text(if (historyOnly) "重新读取" else "重新读取详情") } }
         }
     }
 }

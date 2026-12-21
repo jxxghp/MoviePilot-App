@@ -383,3 +383,26 @@ export {
   mcpDictToLines,
   mcpLinesToDict
 } from './src/main/ets/api/LlmProviderSettings';
+export {
+  PluginSourceIdentity,
+  PluginSourceCandidate,
+  PluginSourceOptions,
+  PluginSourceInstallOutcome,
+  PluginSourceConfirmation,
+  safePluginSourceUrl,
+  isValidPluginSourceId,
+  resolvePluginManagementSourceId,
+  pluginSourceKeyLabel,
+  pluginSourceTypeLabel,
+  hasTrustedOnlinePluginSource,
+  hasUnsupportedPluginSourceType,
+  hasValidPluginSourceRevision,
+  shouldShowPluginPayloadSource,
+  isOnlinePluginSourceCandidate,
+  localPluginSourceDisplayPath,
+  pluginSourceActionCandidates,
+  pluginSourceLocalCandidate,
+  buildPluginSourceConfirmation,
+  parsePluginSourceOptionsResponse,
+  parsePluginSourceInstallResponse
+} from './src/main/ets/api/PluginSourceBinding';

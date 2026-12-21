@@ -1,4 +1,5 @@
 import { PlaybackInfoSheet } from './PlaybackInfoSheet';
+import { PluginAboutSheet } from './PluginAboutSheet';
 import { SubtitleFontsSheet } from './SubtitleFontsSheet';
 import { WidgetBackgroundSheet } from './WidgetBackgroundSheet';
 import { LengthMetrics } from '@kit.ArkUI';
@@ -926,6 +927,9 @@ export struct HarmonyPluginsPage {
   @State private saveNotice: string = '';
   @State private showPluginActionSheet: boolean = false;
   @State private actionTargetPlugin: MpPluginItem | null = null;
+  @State private showPluginAboutSheet: boolean = false;
+  @State private aboutTargetPlugin: MpPluginItem | null = null;
+  @State private aboutTargetOwner: number = -1;
   @State private showPluginLogSheet: boolean = false;
   @State private logTargetPlugin: MpPluginItem | null = null;
   @State private pluginLogLines: string[] = [];
@@ -943,6 +947,8 @@ export struct HarmonyPluginsPage {
     this.showInstalledOrderSheet = false;
     this.installedPlugins = [];
     this.installedOrder = [];
+    this.showPluginAboutSheet = false;
+    this.aboutTargetPlugin = null;
     this.clearAllMarketFacets();
     this.showMarketFacetSheet = false;
     this.marketPlugins = [];
@@ -1838,6 +1844,23 @@ export struct HarmonyPluginsPage {
               Divider().color(HarmonyThemeColors.divider(this.isDark))
             }
 
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_shield')).fontSize(17).fontColor([mpPrimaryText(this.isDark)])
+              Text('关于与来源绑定').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 13, bottom: 13 })
+            .onClick(() => {
+              const target = this.actionTargetPlugin;
+              this.showPluginActionSheet = false;
+              if (target) {
+                this.aboutTargetPlugin = target;
+                this.aboutTargetOwner = MoviePilotRepository.shared().settingsSessionGeneration();
+                setTimeout(() => { this.showPluginAboutSheet = true; }, 140);
+              }
+            })
+            Divider().color(HarmonyThemeColors.divider(this.isDark))
+
             if (this.actionTargetPlugin.hasPage) {
               Row({ space: 10 }) {
                 SymbolGlyph($r('sys.symbol.doc_plaintext')).fontSize(17).fontColor([this.accentHex])
@@ -1928,6 +1951,21 @@ export struct HarmonyPluginsPage {
     }
     .padding({ left: 20, right: 20, top: 14, bottom: 28 })
     .width('100%')
+  }
+
+  @Builder
+  private pluginAboutSheetBuilder() {
+    if (this.aboutTargetPlugin) {
+      PluginAboutSheet({
+        isDark: this.isDark,
+        accentHex: this.accentHex,
+        owner: this.aboutTargetOwner,
+        isSuperuser: this.isSuperuser,
+        plugin: this.aboutTargetPlugin,
+        onClose: () => { this.showPluginAboutSheet = false; },
+        onChanged: () => { this.loadInstalled(); }
+      })
+    }
   }
 
   @Builder
@@ -2536,6 +2574,15 @@ export struct HarmonyPluginsPage {
         })
 
         Blank().width(0).height(0).bindSheet($$this.showPluginActionSheet, this.pluginActionSheetBuilder(), {
+          detents: [SheetSize.LARGE],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_THIN,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        })
+
+        Blank().width(0).height(0).bindSheet($$this.showPluginAboutSheet, this.pluginAboutSheetBuilder(), {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,

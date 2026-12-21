@@ -2112,8 +2112,15 @@ private struct NativePluginMarketDetailSheet: View {
   @Environment(\.openURL) private var openURL
   @ObservedObject var appearance = NativeAppearanceStore.shared
 
-  @State private var sourceOptions: NativePluginSourceOptions?
+  @State private var sourceOptions: PluginSourceOptions?
   @State private var selectedSourceRepo: String = ""
+  @State private var selectedBindingKey: String?
+  @State private var sourceChoicesOpen = false
+  @State private var pendingSourceConfirmation: PluginSourceConfirmation?
+  @State private var sourceError: String?
+  @State private var sourceOutcome: PluginSourceInstallOutcome?
+  @State private var sourceLoading = false
+  @State private var isSourceBusy = false
   @State private var docURL: URL?
   @State private var liveRating: NativePluginRatingSummary?
   @State private var userStars = 0
@@ -2123,6 +2130,8 @@ private struct NativePluginMarketDetailSheet: View {
   @State private var isRatingSubmitting = false
   @State private var bannerMessage: String?
   @State private var bannerIsError = false
+
+  private var canManageSource: Bool { session.user.isSuperuser }
 
   private var sourcePluginID: String {
     plugin.sourcePluginID?.isEmpty == false ? plugin.sourcePluginID! : plugin.id
@@ -2170,6 +2179,7 @@ private struct NativePluginMarketDetailSheet: View {
             Image(systemName: "xmark")
           }
           .tint(.primary)
+          .disabled(isSourceBusy)
           .accessibilityLabel("关闭")
         }
         if let onOpenVersionHistory {
@@ -2180,10 +2190,29 @@ private struct NativePluginMarketDetailSheet: View {
               Image(systemName: "clock.arrow.circlepath")
             }
             .tint(.primary)
+            .disabled(isSourceBusy)
             .accessibilityLabel("版本历史")
             .accessibilityIdentifier("native-plugin-detail-version-history")
           }
         }
+      }
+      .interactiveDismissDisabled(isSourceBusy)
+      .alert(
+        pendingSourceConfirmation?.title ?? "确认仓库操作",
+        isPresented: Binding(
+          get: { pendingSourceConfirmation != nil },
+          set: { if !$0 && !isSourceBusy { pendingSourceConfirmation = nil } }
+        ),
+        presenting: pendingSourceConfirmation
+      ) { pending in
+        Button("取消", role: .cancel) {
+          pendingSourceConfirmation = nil
+        }
+        Button(pending.actionLabel, role: pending.isThirdParty ? .destructive : nil) {
+          Task { await applySourceConfirmation(pending) }
+        }
+      } message: { pending in
+        Text(pending.description(pluginName: plugin.displayName))
       }
       .task { await bootstrap() }
     }
@@ -2283,114 +2312,467 @@ private struct NativePluginMarketDetailSheet: View {
 
   /// 插件源识别、绑定与显式换源区域（`GET /plugin/source/{id}/options`, `POST /plugin/source/{id}`）。
   private var sourceBindingSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text("插件源与仓库绑定")
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 4)
-      CinematicPanel(padding: 13) {
-        VStack(alignment: .leading, spacing: 10) {
-          if isLoading && sourceOptions == nil {
-            HStack(spacing: 8) {
-              ProgressView().controlSize(.small)
-              Text("正在查询可用插件源…").font(.caption).foregroundStyle(.secondary)
+    let identity = sourceOptions?.identity
+    let unsupportedType = identity?.hasUnsupportedTrustedType == true
+    let isBound = identity?.hasTrustedOnlineSource == true && !unsupportedType
+    let actionCandidates = sourceOptions?.actionCandidates ?? []
+    let localCandidate = sourceOptions?.localCandidate
+    let controlsEnabled = canManageSource && !sourceLoading && !isSourceBusy && !unsupportedType
+
+    return CinematicPanel(padding: 15) {
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 8) {
+          Image(systemName: isBound ? "checkmark.shield.fill" : "shield.lefthalf.filled")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(
+              unsupportedType
+                ? NativeTheme.warning : (isBound ? NativeTheme.success : appearance.accentColor))
+          Text("来源绑定")
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(.primary)
+          if canManageSource {
+            if unsupportedType {
+              NativeAdaptiveBadge("需更新客户端", tint: NativeTheme.warning)
+            } else if sourceOptions != nil {
+              NativeAdaptiveBadge(
+                isBound ? "已绑定" : "未绑定",
+                tint: isBound ? NativeTheme.success : NativeTheme.warning)
+            } else if sourceError != nil {
+              NativeAdaptiveBadge("读取失败", tint: NativeTheme.danger)
             }
-          } else if let opts = sourceOptions {
-            if let identity = opts.identity {
-              HStack {
-                Text("当前绑定源").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Text(Self.cleanSourceKey(identity.trustedSourceKey ?? identity.trustedSourceType))
-                  .font(.caption.monospaced().weight(.semibold))
-                  .foregroundStyle(NativeTheme.brand)
+          }
+          Spacer(minLength: 0)
+          if canManageSource {
+            if sourceLoading || isSourceBusy {
+              ProgressView()
+                .controlSize(.small)
+                .frame(width: 32, height: 32)
+            } else {
+              Button {
+                Task { await loadSourceOptions(force: true, clearOutcome: true) }
+              } label: {
+                Image(systemName: "arrow.clockwise")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.secondary)
+                  .frame(width: 32, height: 32)
+              }
+              .buttonStyle(.borderless)
+              .accessibilityLabel("重新读取来源")
+            }
+          }
+        }
+
+        if !canManageSource {
+          sourceCallout(
+            icon: "lock.fill",
+            tint: .secondary,
+            message: "仅管理员可查看和修改插件仓库绑定。"
+          )
+        } else if !plugin.installed {
+          uninstalledSourceContent
+        } else {
+          if sourceLoading && sourceOptions == nil {
+            HStack(spacing: 10) {
+              ProgressView().controlSize(.small)
+              Text("正在读取插件来源信息…")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+            .background(
+              RoundedRectangle(cornerRadius: 12, style: .continuous).fill(NativeTheme.chipFill))
+          }
+
+          if let sourceError {
+            sourceCallout(
+              icon: "exclamationmark.circle.fill",
+              tint: NativeTheme.danger,
+              message: sourceError,
+              actionTitle: !sourceLoading && !isSourceBusy ? "重试" : nil
+            ) {
+              Task { await loadSourceOptions(force: true, clearOutcome: true) }
+            }
+          }
+
+          if let opts = sourceOptions {
+            VStack(spacing: 8) {
+              HStack(spacing: 8) {
+                Text("绑定仓库").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                if isBound, let identity {
+                  NativeAdaptiveBadge(
+                    identity.trustedSourceType == "official" ? "官方" : "第三方",
+                    tint: identity.trustedSourceType == "official"
+                      ? NativeTheme.success : NativeTheme.warning)
+                  Text(PluginSourceBinding.sourceKeyLabel(identity.trustedSourceKey))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                } else if unsupportedType, let identity {
+                  Text(identity.trustedSourceType)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(NativeTheme.warning)
+                    .lineLimit(1)
+                } else {
+                  Text("未绑定")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                }
+              }
+
+              if let identity, identity.shouldShowPayloadSource {
+                Divider().overlay(NativeTheme.divider)
+                HStack(spacing: 8) {
+                  Text("运行来源").font(.caption).foregroundStyle(.secondary)
+                  Spacer(minLength: 8)
+                  if identity.payloadSourceType == "local" {
+                    NativeAdaptiveBadge("本地", tint: NativeTheme.success)
+                  } else {
+                    Text(PluginSourceBinding.sourceKeyLabel(identity.payloadSourceKey))
+                      .font(.caption)
+                      .foregroundStyle(.primary)
+                      .lineLimit(1)
+                  }
+                }
+              }
+
+              if let localCandidate {
+                Divider().overlay(NativeTheme.divider)
+                HStack(spacing: 8) {
+                  Text("本地路径").font(.caption).foregroundStyle(.secondary)
+                  Spacer(minLength: 8)
+                  Label(
+                    localCandidate.localDisplayPath ?? "已配置本地来源",
+                    systemImage: "folder"
+                  )
+                  .font(.caption.monospaced())
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+                }
               }
             }
-            if !opts.selectionReason.isEmpty {
-              Text(opts.selectionReason)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+              RoundedRectangle(cornerRadius: 12, style: .continuous).fill(NativeTheme.chipFill))
+
+            Text(
+              unsupportedType
+                ? "检测到新的来源类型，请升级客户端后再修改绑定。"
+                : (isBound ? "插件只会从已绑定仓库接收更新。" : "当前插件尚未绑定在线仓库，请从下方选择后确认绑定。")
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+
+            if localCandidate != nil {
+              Text("本地载荷与在线仓库绑定分别管理，本地来源不可作为在线绑定目标。")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             }
-            let candidates = opts.sortedCandidates
-            if !candidates.isEmpty {
-              Divider().overlay(NativeTheme.divider)
-              ForEach(Array(candidates.enumerated()), id: \.offset) { _, candidate in
-                let repo = candidate.repoURL ?? ""
-                let isSelected = !repo.isEmpty && selectedSourceRepo == repo
-                let isBound =
-                  opts.identity?.trustedSourceKey != nil
-                  && candidate.sourceKey == opts.identity?.trustedSourceKey
-                Button {
-                  selectedSourceRepo = repo
-                } label: {
-                  HStack(spacing: 10) {
-                    Image(
-                      systemName: isSelected ? "largecircle.fill.circle" : "circle"
-                    )
-                    .foregroundStyle(isSelected ? NativeTheme.brand : Color.secondary)
-                    VStack(alignment: .leading, spacing: 2) {
-                      HStack(spacing: 6) {
-                        Text(candidate.displayLabel)
-                          .font(.caption.weight(.semibold))
-                          .foregroundStyle(.primary)
-                          .lineLimit(1)
-                        NativeAdaptiveBadge(
-                          candidate.sourceTypeLabel,
-                          tint: candidate.sourceType == "official"
-                            ? NativeTheme.success : NativeTheme.info)
-                        if isBound {
-                          NativeAdaptiveBadge("已绑定", tint: NativeTheme.brand)
-                        }
-                      }
-                      HStack(spacing: 6) {
-                        Text(candidate.packageGeneration.uppercased())
-                          .font(.caption2.monospaced())
-                          .foregroundStyle(.secondary)
-                        if let ver = candidate.pluginVersion, !ver.isEmpty {
-                          Text("v\(ver)")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                        }
-                      }
-                    }
-                    Spacer(minLength: 0)
-                  }
-                  .padding(.vertical, 4)
-                }
-                .buttonStyle(.plain)
-              }
 
-              if plugin.installed, !selectedSourceRepo.isEmpty,
-                !selectedSourceRepo.hasPrefix("local://")
+            if unsupportedType, let identity {
+              sourceCallout(
+                icon: "exclamationmark.triangle.fill",
+                tint: NativeTheme.warning,
+                message: "当前来源类型（\(identity.trustedSourceType)）暂不受此版本支持，已禁用修改以避免误操作。"
+              )
+            }
+
+            if !opts.selectionReason.isEmpty {
+              if opts.selectionStatus == "unavailable"
+                || opts.selectionStatus == "incomplete"
+                || opts.selectionStatus == "conflict"
               {
-                let needsChange = opts.identity != nil
-                Button {
-                  Task { await applySourceSelection(isSourceChange: needsChange) }
-                } label: {
-                  Text(needsChange ? "切换到所选在线源" : "绑定并从所选在线源安装")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(appearance.accentColor)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background {
-                      RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(appearance.accentColor.opacity(0.16))
-                        .overlay {
-                          RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(appearance.accentColor.opacity(0.32), lineWidth: 0.7)
-                        }
-                    }
-                }
-                .buttonStyle(.borderless)
-                .disabled(isInstalling)
+                sourceCallout(
+                  icon: "exclamationmark.triangle.fill",
+                  tint: NativeTheme.warning,
+                  message: opts.selectionReason
+                )
+              } else {
+                Text(opts.selectionReason)
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
               }
             }
-          } else {
-            Text("当前未检测到多源配置，将使用默认市场源安装。")
-              .font(.caption)
-              .foregroundStyle(.secondary)
+
+            if !unsupportedType {
+              if isBound && identity?.hasValidRevision != true {
+                sourceCallout(
+                  icon: "exclamationmark.triangle.fill",
+                  tint: NativeTheme.warning,
+                  message: "来源版本缺失或无效，请重新读取后再更换仓库。",
+                  actionTitle: !sourceLoading && !isSourceBusy ? "重新读取" : nil
+                ) {
+                  Task { await loadSourceOptions(force: true, clearOutcome: true) }
+                }
+              } else if actionCandidates.isEmpty {
+                Text(isBound ? "暂无其他可用在线仓库" : "当前没有可用于绑定的在线仓库")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+              } else if !sourceChoicesOpen {
+                Button {
+                  selectedBindingKey = nil
+                  sourceChoicesOpen = true
+                } label: {
+                  Label(
+                    isBound ? "更换仓库" : "绑定仓库",
+                    systemImage: isBound ? "arrow.left.arrow.right" : "checkmark.shield"
+                  )
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(appearance.accentColor)
+                  .frame(maxWidth: .infinity)
+                  .frame(minHeight: 44)
+                  .background {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                      .fill(appearance.accentColor.opacity(0.14))
+                  }
+                }
+                .buttonStyle(.borderless)
+                .disabled(!controlsEnabled)
+              } else {
+                VStack(alignment: .leading, spacing: 8) {
+                  Text("选择目标在线仓库")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                  ForEach(Array(actionCandidates.enumerated()), id: \.offset) { _, candidate in
+                    let isSelected = selectedBindingKey == candidate.sourceKey
+                    let isOfficial = candidate.sourceType == "official"
+                    Button {
+                      selectedBindingKey = candidate.sourceKey
+                    } label: {
+                      HStack(spacing: 10) {
+                        Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                          .font(.body)
+                          .foregroundStyle(isSelected ? appearance.accentColor : Color.secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                          HStack(spacing: 6) {
+                            Text(candidate.displayLabel)
+                              .font(.subheadline.weight(.semibold))
+                              .foregroundStyle(.primary)
+                              .lineLimit(1)
+                            NativeAdaptiveBadge(
+                              isOfficial ? "官方" : "第三方",
+                              tint: isOfficial ? NativeTheme.success : NativeTheme.warning)
+                          }
+                          Text(
+                            "v\(candidate.pluginVersion ?? "-") · \(candidate.packageGeneration.uppercased())"
+                          )
+                          .font(.caption2.monospaced())
+                          .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                      }
+                      .padding(.horizontal, 12)
+                      .padding(.vertical, 10)
+                      .frame(minHeight: 56)
+                      .background {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                          .fill(
+                            isSelected
+                              ? appearance.accentColor.opacity(0.12) : NativeTheme.chipFill
+                          )
+                          .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                              .strokeBorder(
+                                isSelected
+                                  ? appearance.accentColor.opacity(0.55) : NativeTheme.divider,
+                                lineWidth: isSelected ? 1 : 0.6)
+                          }
+                      }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!controlsEnabled)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                  }
+
+                  HStack(spacing: 10) {
+                    Button {
+                      sourceChoicesOpen = false
+                      selectedBindingKey = nil
+                    } label: {
+                      Text("取消")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .background {
+                          RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .strokeBorder(NativeTheme.divider, lineWidth: 1)
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(isSourceBusy)
+
+                    Button {
+                      pendingSourceConfirmation = PluginSourceBinding.confirmation(
+                        options: opts, selectedKey: selectedBindingKey)
+                    } label: {
+                      Text(isBound ? "更换仓库" : "绑定仓库")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 44)
+                        .background {
+                          let canConfirm =
+                            controlsEnabled
+                            && PluginSourceBinding.confirmation(
+                              options: opts, selectedKey: selectedBindingKey) != nil
+                          RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(appearance.accentColor.opacity(canConfirm ? 1.0 : 0.40))
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(
+                      !controlsEnabled
+                        || PluginSourceBinding.confirmation(
+                          options: opts, selectedKey: selectedBindingKey) == nil)
+                  }
+                }
+              }
+            }
+          }
+
+          if sourcePluginID != plugin.id {
+            sourceCallout(
+              icon: "info.circle.fill",
+              tint: NativeTheme.warning,
+              message: "此绑定属于源插件 \(sourcePluginID)，更改将影响同源插件的所有实例。"
+            )
+          }
+
+          if let sourceOutcome {
+            sourceCallout(
+              icon: sourceOutcome.restartRequired
+                ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+              tint: sourceOutcome.restartRequired ? NativeTheme.warning : NativeTheme.success,
+              title: sourceOutcome.restartRequired ? "已完成，需重启生效" : "仓库操作已完成",
+              message: sourceOutcome.message?.isEmpty == false
+                ? sourceOutcome.message!
+                : (sourceOutcome.restartRequired ? "请重启 MoviePilot 后完成依赖更新。" : "插件来源与当前版本已更新。")
+            )
           }
         }
       }
+    }
+  }
+
+  /// 未安装插件在市场详情中展示候选来源并用于显式安装。
+  @ViewBuilder
+  private var uninstalledSourceContent: some View {
+    if sourceLoading && sourceOptions == nil {
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text("正在查询可用插件源…").font(.caption).foregroundStyle(.secondary)
+      }
+    } else if let sourceError {
+      sourceCallout(
+        icon: "exclamationmark.circle.fill",
+        tint: NativeTheme.danger,
+        message: sourceError,
+        actionTitle: "重试"
+      ) {
+        Task { await loadSourceOptions(force: true, clearOutcome: true) }
+      }
+    } else if let opts = sourceOptions, !opts.installCandidates.isEmpty {
+      if !opts.selectionReason.isEmpty {
+        Text(opts.selectionReason).font(.caption2).foregroundStyle(.secondary)
+      }
+      ForEach(Array(opts.installCandidates.enumerated()), id: \.offset) { _, candidate in
+        let repo = candidate.repoURL ?? ""
+        let isSelected = !repo.isEmpty && selectedSourceRepo == repo
+        let isOfficial = candidate.sourceType == "official"
+        let isLocal = candidate.sourceType == "local"
+        Button {
+          selectedSourceRepo = repo
+        } label: {
+          HStack(spacing: 10) {
+            Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+              .foregroundStyle(isSelected ? appearance.accentColor : Color.secondary)
+            VStack(alignment: .leading, spacing: 3) {
+              HStack(spacing: 6) {
+                Text(candidate.displayLabel)
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.primary)
+                  .lineLimit(1)
+                NativeAdaptiveBadge(
+                  candidate.sourceTypeLabel,
+                  tint: isOfficial || isLocal ? NativeTheme.success : NativeTheme.warning)
+              }
+              Text(
+                "v\(candidate.pluginVersion ?? "-") · \(candidate.packageGeneration.uppercased())"
+              )
+              .font(.caption2.monospaced())
+              .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 12)
+          .padding(.vertical, 10)
+          .frame(minHeight: 54)
+          .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+              .fill(isSelected ? appearance.accentColor.opacity(0.12) : NativeTheme.chipFill)
+              .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                  .strokeBorder(
+                    isSelected ? appearance.accentColor.opacity(0.55) : NativeTheme.divider,
+                    lineWidth: isSelected ? 1 : 0.6)
+              }
+          }
+        }
+        .buttonStyle(.plain)
+      }
+    } else {
+      Text("当前未检测到多源配置，将使用默认市场源安装。")
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+  }
+
+  /// 统一的语义提示条（错误/警告/说明/成功），提供图标与可选恢复动作。
+  private func sourceCallout(
+    icon: String,
+    tint: Color,
+    message: String,
+    title: String? = nil,
+    actionTitle: String? = nil,
+    onAction: (() -> Void)? = nil
+  ) -> some View {
+    HStack(alignment: .top, spacing: 8) {
+      Image(systemName: icon)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(tint)
+        .padding(.top, 2)
+      VStack(alignment: .leading, spacing: 2) {
+        if let title, !title.isEmpty {
+          Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint)
+        }
+        Text(message)
+          .font(.caption)
+          .foregroundStyle(title == nil ? .primary : .secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer(minLength: 0)
+      if let actionTitle, let onAction {
+        Button(actionTitle, action: onAction)
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(tint)
+          .buttonStyle(.borderless)
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 10)
+    .background {
+      RoundedRectangle(cornerRadius: 12, style: .continuous)
+        .fill(tint.opacity(0.12))
+        .overlay {
+          RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(tint.opacity(0.30), lineWidth: 0.6)
+        }
     }
   }
 
@@ -2489,25 +2871,54 @@ private struct NativePluginMarketDetailSheet: View {
     isLoading = true
     defer { isLoading = false }
     selectedSourceRepo = plugin.repoURL ?? ""
-    async let sourcesTask: Void = loadSourceOptions()
+    async let sourcesTask: Void = loadSourceOptions(force: false, clearOutcome: true)
     async let ratingTask: Void = loadRating()
     async let docTask: Void = loadDocumentation()
     _ = await (sourcesTask, ratingTask, docTask)
   }
 
-  private func loadSourceOptions() async {
-    guard
-      let ep = try? APIEndpoint(
-        path: ["plugin", "source", sourcePluginID, "options"], responseContract: .payload),
-      let resp = try? await session.request(
-        ep, as: NativePluginEnvelope<NativePluginSourceOptions>.self,
+  private func loadSourceOptions(force: Bool, clearOutcome: Bool) async {
+    guard canManageSource else {
+      sourceOptions = nil
+      sourceError = nil
+      sourceLoading = false
+      return
+    }
+    sourceLoading = true
+    sourceError = nil
+    if clearOutcome { sourceOutcome = nil }
+    selectedBindingKey = nil
+    pendingSourceConfirmation = nil
+    defer { sourceLoading = false }
+    do {
+      let query = force ? [URLQueryItem(name: "force", value: "true")] : []
+      let ep = try APIEndpoint(
+        path: ["plugin", "source", sourcePluginID, "options"], query: query,
+        responseContract: .payload)
+      let resp = try await session.request(
+        ep, as: PluginSourceOptionsResponse.self,
         requiring: PermissionRequirement(category: .admin)
-      ).value,
-      let data = resp.data
-    else { return }
-    sourceOptions = data
-    if selectedSourceRepo.isEmpty, let first = data.sortedCandidates.first?.repoURL {
-      selectedSourceRepo = first
+      ).value
+      guard resp.success != false, let data = resp.options else {
+        sourceOptions = nil
+        sourceError = resp.message ?? "来源信息暂时无法读取，请稍后重试"
+        return
+      }
+      guard data.pluginID == sourcePluginID else {
+        sourceOptions = nil
+        sourceError = "插件来源响应 ID 不匹配，请重新读取"
+        return
+      }
+      sourceOptions = data
+      if !plugin.installed, selectedSourceRepo.isEmpty,
+        let first = data.installCandidates.first?.repoURL
+      {
+        selectedSourceRepo = first
+      }
+    } catch {
+      sourceOptions = nil
+      sourceError = error.localizedDescription.isEmpty
+        ? "来源信息暂时无法读取，请稍后重试" : error.localizedDescription
     }
   }
 
@@ -2590,52 +3001,67 @@ private struct NativePluginMarketDetailSheet: View {
     }
   }
 
-  private func applySourceSelection(isSourceChange: Bool) async {
-    guard !selectedSourceRepo.isEmpty, !selectedSourceRepo.hasPrefix("local://") else { return }
-    isInstalling = true
+  private func applySourceConfirmation(_ pending: PluginSourceConfirmation) async {
+    guard canManageSource, !isSourceBusy else { return }
+    guard let repo = PluginSourceBinding.safeURL(pending.target.repoURL) else {
+      sourceError = "请选择有效的在线仓库，本地来源不能用于在线绑定"
+      pendingSourceConfirmation = nil
+      return
+    }
+    if let rev = pending.expectedRevision, rev < 1 {
+      sourceError = "来源版本无效，请重新读取后再更换仓库"
+      pendingSourceConfirmation = nil
+      return
+    }
+    isSourceBusy = true
+    sourceError = nil
+    sourceOutcome = nil
     bannerMessage = nil
-    defer { isInstalling = false }
+    defer { isSourceBusy = false }
     do {
-      if isSourceChange, let revision = sourceOptions?.identity?.revision {
+      let body: Data
+      let path: [String]
+      if let revision = pending.expectedRevision {
         let payload = NativePluginSourceChangePayload(
-          repoURL: selectedSourceRepo, expectedRevision: revision, releaseVersion: nil)
-        let body = try JSONEncoder().encode(payload)
-        let ep = try APIEndpoint(
-          path: ["plugin", "source", sourcePluginID],
-          method: .post, body: body, responseContract: .payload, timeout: 90)
-        let resp = try await session.request(
-          ep, as: NativePluginSimpleResponse.self,
-          requiring: PermissionRequirement(category: .admin)
-        ).value
-        if resp.success == false {
-          bannerIsError = true
-          bannerMessage = resp.message ?? "切换插件源失败。"
-          return
-        }
-        onCompleted("已切换「\(plugin.displayName)」的插件源。")
-        dismiss()
+          repoURL: repo, expectedRevision: revision, releaseVersion: nil)
+        body = try JSONEncoder().encode(payload)
+        path = ["plugin", "source", sourcePluginID]
       } else {
         let payload = NativePluginSourceInstallPayload(
-          repoURL: selectedSourceRepo, releaseVersion: nil, force: true)
-        let body = try JSONEncoder().encode(payload)
-        let ep = try APIEndpoint(
-          path: ["plugin", "source", sourcePluginID, "install"],
-          method: .post, body: body, responseContract: .payload, timeout: 90)
-        let resp = try await session.request(
-          ep, as: NativePluginSimpleResponse.self,
-          requiring: PermissionRequirement(category: .admin)
-        ).value
-        if resp.success == false {
-          bannerIsError = true
-          bannerMessage = resp.message ?? "绑定插件源失败。"
-          return
-        }
-        onCompleted("已为「\(plugin.displayName)」绑定在线插件源。")
-        dismiss()
+          repoURL: repo, releaseVersion: nil, force: true)
+        body = try JSONEncoder().encode(payload)
+        path = ["plugin", "source", sourcePluginID, "install"]
       }
+      let ep = try APIEndpoint(
+        path: path, method: .post, body: body, responseContract: .payload, timeout: 90)
+      let resp = try await session.request(
+        ep, as: NativePluginEnvelope<PluginSourceInstallOutcome>.self,
+        requiring: PermissionRequirement(category: .admin)
+      ).value
+      pendingSourceConfirmation = nil
+      sourceChoicesOpen = false
+      selectedBindingKey = nil
+      if resp.success == false {
+        sourceOptions = nil
+        sourceError = "\(resp.message ?? "仓库操作未能确认")。请重新读取来源信息确认结果，不要重复提交。"
+        return
+      }
+      let outcome = PluginSourceInstallOutcome(
+        restartRequired: resp.data?.restartRequired == true,
+        message: resp.message
+      )
+      sourceOutcome = outcome
+      onCompleted(
+        outcome.restartRequired
+          ? "「\(plugin.displayName)」仓库操作已完成，重启 MoviePilot 后完成依赖更新。"
+          : "「\(plugin.displayName)」仓库操作已完成。")
+      await loadSourceOptions(force: true, clearOutcome: false)
     } catch {
-      bannerIsError = true
-      bannerMessage = "来源操作失败：\(error.localizedDescription)"
+      pendingSourceConfirmation = nil
+      sourceChoicesOpen = false
+      selectedBindingKey = nil
+      sourceOptions = nil
+      sourceError = "\(error.localizedDescription)。请重新读取来源信息确认结果，不要重复提交。"
     }
   }
 
@@ -2664,10 +3090,6 @@ private struct NativePluginMarketDetailSheet: View {
       bannerIsError = true
       bannerMessage = "评分提交失败：\(error.localizedDescription)"
     }
-  }
-
-  private static func cleanSourceKey(_ raw: String) -> String {
-    raw.hasPrefix("github:") ? String(raw.dropFirst("github:".count)) : raw
   }
 }
 
@@ -3885,74 +4307,6 @@ private struct NativeMarketPluginRecord: Codable, Sendable, Identifiable, Equata
     case averageRating = "average_rating"
     case ratingCount = "rating_count"
     case history
-  }
-}
-
-private struct NativePluginSourceIdentity: Decodable, Sendable {
-  let pluginID: String
-  let trustedSourceType: String
-  let trustedSourceKey: String?
-  let revision: Int
-
-  private enum CodingKeys: String, CodingKey {
-    case pluginID = "plugin_id"
-    case trustedSourceType = "trusted_source_type"
-    case trustedSourceKey = "trusted_source_key"
-    case revision
-  }
-}
-
-private struct NativePluginSourceCandidate: Decodable, Sendable {
-  let sourceType: String
-  let sourceKey: String?
-  let repoURL: String?
-  let packageGeneration: String
-  let pluginVersion: String?
-
-  var sourceTypeLabel: String {
-    switch sourceType {
-    case "official": "官方源"
-    case "local": "本地"
-    default: "第三方源"
-    }
-  }
-
-  var displayLabel: String {
-    if let key = sourceKey, !key.isEmpty {
-      return key.hasPrefix("github:") ? String(key.dropFirst("github:".count)) : key
-    }
-    return repoURL ?? sourceTypeLabel
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case sourceType = "source_type"
-    case sourceKey = "source_key"
-    case repoURL = "repo_url"
-    case packageGeneration = "package_generation"
-    case pluginVersion = "plugin_version"
-  }
-}
-
-private struct NativePluginSourceOptions: Decodable, Sendable {
-  let pluginID: String
-  let selectionStatus: String
-  let selectionReason: String
-  let identity: NativePluginSourceIdentity?
-  let candidates: [NativePluginSourceCandidate]
-
-  var sortedCandidates: [NativePluginSourceCandidate] {
-    candidates.sorted { lhs, rhs in
-      if lhs.sourceType == "official" && rhs.sourceType != "official" { return true }
-      if rhs.sourceType == "official" && lhs.sourceType != "official" { return false }
-      return lhs.displayLabel < rhs.displayLabel
-    }
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case pluginID = "plugin_id"
-    case selectionStatus = "selection_status"
-    case selectionReason = "selection_reason"
-    case identity, candidates
   }
 }
 

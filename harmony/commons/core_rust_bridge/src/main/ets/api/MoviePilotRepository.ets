@@ -1,6 +1,14 @@
 import { ScrapingPolicy } from './ScrapingPolicy';
 import { SystemPolicy } from './SystemPolicy';
 import {
+  PluginSourceInstallOutcome,
+  PluginSourceOptions,
+  isValidPluginSourceId,
+  parsePluginSourceInstallResponse,
+  parsePluginSourceOptionsResponse,
+  safePluginSourceUrl
+} from './PluginSourceBinding';
+import {
   AgentMcpServerConfig,
   AgentMcpTestResult,
   llmAuthPollAction,
@@ -6737,6 +6745,87 @@ export class MoviePilotRepository {
       : (resp.status >= 200 && resp.status < 300);
     const msg = strVal(rec, 'message') || (ok ? '插件已重新加载' : '重新加载插件失败，请查看插件日志');
     return { ok: ok, message: msg };
+  }
+
+  /** 查询物理源插件的可信身份与来源候选；仅管理员可调用且不从卡片地址推断绑定状态。 */
+  async fetchPluginSourceOptions(
+    pluginId: string,
+    owner: number,
+    force: boolean = false
+  ): Promise<PluginSourceOptions> {
+    if (!this.canConfigureSystem(owner)) {
+      throw new Error('仅管理员可查看插件仓库绑定');
+    }
+    const cleanId = pluginId.trim();
+    if (!isValidPluginSourceId(cleanId)) {
+      throw new Error('插件或实例 ID 格式不正确');
+    }
+    const query: Record<string, string> = {};
+    if (force) {
+      query['force'] = 'true';
+    }
+    const resp = await this.get(['plugin', 'source', cleanId, 'options'], query);
+    if (!this.canConfigureSystem(owner)) {
+      throw new Error('请求所属会话已切换，请在当前实例重新打开插件菜单');
+    }
+    return parsePluginSourceOptionsResponse(resp.status, resp.body, cleanId);
+  }
+
+  /** 为未绑定插件明确选择在线仓库并安装其当前版本（不降级到旧安装接口）。 */
+  async bindPluginSource(
+    pluginId: string,
+    repoUrl: string,
+    owner: number
+  ): Promise<PluginSourceInstallOutcome> {
+    return this.executePluginSourceInstall(pluginId, repoUrl, null, owner);
+  }
+
+  /** 更换在线仓库并安装其当前版本；revision 必须来自用户确认时的来源快照（>= 1）。 */
+  async changePluginSource(
+    pluginId: string,
+    repoUrl: string,
+    expectedRevision: number,
+    owner: number
+  ): Promise<PluginSourceInstallOutcome> {
+    return this.executePluginSourceInstall(pluginId, repoUrl, expectedRevision, owner);
+  }
+
+  /** 执行首次绑定或 CAS 换源安装事务，固定到调用时的管理员会话。 */
+  private async executePluginSourceInstall(
+    pluginId: string,
+    repoUrl: string,
+    expectedRevision: number | null,
+    owner: number
+  ): Promise<PluginSourceInstallOutcome> {
+    if (!this.canConfigureSystem(owner)) {
+      throw new Error('仅管理员可绑定或更换插件仓库');
+    }
+    const cleanId = pluginId.trim();
+    if (!isValidPluginSourceId(cleanId)) {
+      throw new Error('插件或实例 ID 格式不正确');
+    }
+    const safeRepo = safePluginSourceUrl(repoUrl);
+    if (safeRepo === null) {
+      throw new Error('请选择有效的在线仓库，本地来源不能用于在线绑定');
+    }
+    if (expectedRevision !== null && (!Number.isInteger(expectedRevision) || expectedRevision < 1)) {
+      throw new Error('来源版本无效，请重新读取');
+    }
+    const body: Record<string, Object> = {};
+    body['repo_url'] = safeRepo;
+    if (expectedRevision !== null) {
+      body['expected_revision'] = expectedRevision;
+    } else {
+      body['force'] = true;
+    }
+    const segments: string[] = expectedRevision === null
+      ? ['plugin', 'source', cleanId, 'install']
+      : ['plugin', 'source', cleanId];
+    const resp = await this.postJson(segments, JSON.stringify(body));
+    if (!this.canConfigureSystem(owner)) {
+      throw new Error('请求所属会话已切换，请在当前实例重新打开插件菜单');
+    }
+    return parsePluginSourceInstallResponse(resp.status, resp.body);
   }
 
   /** 读取有限插件日志快照；正数 length 会开启持续 SSE，使用 -1 后在本地截取最新行。 */

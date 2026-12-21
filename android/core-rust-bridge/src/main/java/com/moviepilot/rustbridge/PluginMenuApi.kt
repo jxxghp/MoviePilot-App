@@ -193,4 +193,32 @@ internal class PluginMenuApi(private val repository: MoviePilotRepository) {
         (PluginMenuProtocol.root(response.body) as? JsonObject)?.let { PluginMenuProtocol.text(it, "message") }
             ?: "插件已重新加载"
     }
+
+    suspend fun sourceOptions(pluginId: String, force: Boolean): Result<PluginSourceOptionsDto> = result {
+        val clean = sourceId(pluginId)
+        PluginMenuProtocol.sourceOptions(data(listOf("plugin", "source", clean, "options"),
+            query = if (force) listOf("force" to "true") else emptyList(), envelope = false), clean)
+    }
+
+    /** 首次绑定走显式安装，换源携带确认时的 CAS revision；均不降级到旧安装接口。 */
+    suspend fun sourceInstall(
+        pluginId: String, repoUrl: String, expectedRevision: Long?,
+    ): Result<PluginSourceInstallOutcomeDto> = result {
+        check(auth?.identity?.isSuperuser == true) { "仅管理员可绑定或更换插件仓库" }
+        val clean = sourceId(pluginId)
+        val repo = PluginMenuProtocol.safeUrl(repoUrl)
+        require(repo != null) { "请选择有效的在线仓库，本地来源不能用于在线绑定" }
+        require(expectedRevision == null || expectedRevision >= 1L) { "来源版本无效，请重新读取" }
+        val body = buildJsonObject {
+            put("repo_url", repo)
+            if (expectedRevision != null) put("expected_revision", expectedRevision) else put("force", true)
+        }.toString()
+        val segments = listOf("plugin", "source", clean) + if (expectedRevision == null) listOf("install") else emptyList()
+        val response = request(segments, "POST", body = body)
+        val data = PluginMenuProtocol.checked(response.status, response.body, envelope = true)
+        changed()
+        PluginSourceInstallOutcomeDto(
+            (data as? JsonObject)?.let { PluginMenuProtocol.boolean(it, "restart_required") } == true,
+            (PluginMenuProtocol.root(response.body) as? JsonObject)?.let { PluginMenuProtocol.text(it, "message") })
+    }
 }
