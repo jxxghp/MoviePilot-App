@@ -34,7 +34,7 @@ vm.runInNewContext(compile(fs.readFileSync(path.join(root,
   'harmony/commons/core_rust_bridge/src/main/ets/api/UserFormOptions.ets'), 'utf8')), { exports: userOptions })
 
 const systemTypes = {}
-for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField', 'ScrapingForm', 'ScrapingPolicy', 'LlmProviderSettings']) {
+for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField', 'ScrapingForm', 'ScrapingPolicy', 'LlmProviderSettings', 'PluginSourceBinding']) {
   const source = fs.readFileSync(path.join(root, 'harmony/commons/core_rust_bridge/src/main/ets/api', name + '.ets'), 'utf8')
   vm.runInNewContext(compile(source), { exports: systemTypes, require: () => systemTypes })
 }
@@ -42,7 +42,7 @@ for (const name of ['SystemField', 'SystemForm', 'SystemPolicy', 'ScrapingField'
 /** 提供合成传输回执，读取/解析/写入保护执行真实仓库实现。 */
 function repository() {
   const exports = {}
-  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : ['./SystemPolicy', './ScrapingPolicy', './LlmProviderSettings'].includes(module) ? systemTypes : {} })
+  vm.runInNewContext(compiledRepo, { exports, require: module => module === '@kit.ArkTS' ? { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } } : module === './UserFormOptions' ? userOptions : ['./SystemPolicy', './ScrapingPolicy', './LlmProviderSettings', './PluginSourceBinding'].includes(module) ? systemTypes : {} })
   const repo = Object.create(exports.MoviePilotRepository.prototype)
   repo.resolveImageUrl = value => value ?? ''
   const values = {

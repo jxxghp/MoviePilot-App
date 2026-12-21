@@ -2647,10 +2647,10 @@ private struct NativePluginMarketDetailSheet: View {
               icon: sourceOutcome.restartRequired
                 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
               tint: sourceOutcome.restartRequired ? NativeTheme.warning : NativeTheme.success,
-              title: sourceOutcome.restartRequired ? "已完成，需重启生效" : "仓库操作已完成",
               message: sourceOutcome.message?.isEmpty == false
                 ? sourceOutcome.message!
-                : (sourceOutcome.restartRequired ? "请重启 MoviePilot 后完成依赖更新。" : "插件来源与当前版本已更新。")
+                : (sourceOutcome.restartRequired ? "请重启 MoviePilot 后完成依赖更新。" : "插件来源与当前版本已更新。"),
+              title: sourceOutcome.restartRequired ? "已完成，需重启生效" : "仓库操作已完成"
             )
           }
         }
