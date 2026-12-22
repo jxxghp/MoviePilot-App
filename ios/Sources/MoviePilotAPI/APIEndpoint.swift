@@ -11,16 +11,18 @@ public struct APIEndpoint: Sendable {
   public let maximumResponseBytes: Int
   public let timeout: TimeInterval
   public let trailingSlash: Bool
+  /// 只有已协商的智能助手请求才携带历史版本头，并要求服务端响应确认。
+  let agentHistoryV2: Bool
 
   /// 限制路径、JSON 请求体、超时和响应上限；文件、媒体和 SSE 应使用专用传输。
   public init(
     path: [String], method: APIMethod = .get, query: [URLQueryItem] = [],
     body: Data? = nil, responseContract: APIResponseContract = .envelope,
     maximumResponseBytes: Int = 4 * 1024 * 1024, timeout: TimeInterval = 20,
-    trailingSlash: Bool = false
+    trailingSlash: Bool = false, agentHistoryV2: Bool = false
   ) throws {
     guard !path.isEmpty, path.count <= 64, path.allSatisfy(Self.validSegment),
-      (1...16 * 1024 * 1024).contains(maximumResponseBytes),
+      (1...32 * 1024 * 1024).contains(maximumResponseBytes),
       timeout.isFinite, timeout > 0, timeout <= 120,
       body.map({ $0.count <= 16 * 1024 * 1024 }) ?? true,
       body == nil || method != .get && method != .head
@@ -32,7 +34,25 @@ public struct APIEndpoint: Sendable {
     self.responseContract = responseContract
     self.maximumResponseBytes = maximumResponseBytes
     self.timeout = timeout
+    if agentHistoryV2 {
+      guard path.starts(with: ["message", "agent"]),
+        (method == .post
+          && (path == ["message", "agent", "sessions", "prepare"]
+            || path == ["message", "agent", "callback"] || path == ["message", "agent", "stream"]))
+          || (method == .get && path.count == 4 && path[2] == "sessions")
+      else { throw APIError.invalidEndpoint }
+    }
+    self.agentHistoryV2 = agentHistoryV2
     self.trailingSlash = trailingSlash
+  }
+
+  /// 已存在的会话只使用 GET，按原始顺序重复编码每个待查轮次。
+  public static func agentHistory(sessionID: String, turnIDs: [String]) throws -> Self {
+    try AgentHistoryProtocol.checkQuery(turnIDs)
+    return try Self(
+      path: ["message", "agent", "sessions", sessionID],
+      query: turnIDs.map { URLQueryItem(name: "client_turn_id", value: $0) },
+      responseContract: .payload, agentHistoryV2: true)
   }
 
   /// 保留反向代理部署前缀及显式尾斜杠，不依赖携带认证的重定向修正路径。

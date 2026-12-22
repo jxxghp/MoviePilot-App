@@ -130,9 +130,15 @@ test('最多三路查询且失败释放槽位', async () => {
 
 /** 用真实 Repository 接口组装逻辑，仅替换原生传输和安全存储。 */
 function repository(get) {
+  /** 排期测试只替换系统传输，认证代次使用独立专项覆盖。 */
   class Transport {
+    /** 记录实例的行为不属于排期计算测试。 */
     setBaseUrl() {}
+    /** 满足真实仓库的会话同步接口。 */
+    setSessionToken() {}
+    /** 本夹具不访问证书或真实网络。 */
     setAllowSelfSigned() {}
+    /** 本夹具不持有真实 Cookie。 */
     clearCookies() {}
   }
   const exports = {}
@@ -143,6 +149,7 @@ function repository(get) {
       if (name.endsWith('/SubscribeAirSchedule')) return model
       if (name.endsWith('/RustCoreBridge')) return { RustCoreBridge: { normalizeServerAddress: value => value } }
       if (name.endsWith('/NativeRcpTransport')) return { NativeRcpTransport: Transport }
+      if (name.endsWith('/NativeHuksStore')) return { NativeHuksStore: { shared: () => ({ invalidateAuthWrites() {} }) } }
       if (name.endsWith('/CloudflareAccessOAuthManager')) return { CloudflareAccessOAuthManager: { shared: () => ({ hydrateOrigin: async () => {} }) } }
       return {}
     },

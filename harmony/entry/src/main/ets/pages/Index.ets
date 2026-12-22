@@ -7,6 +7,7 @@ import {
   HarmonySideNavRail,
   HarmonyAppearanceStore,
   HarmonyThemeColors,
+  HarmonyAdaptiveLayout,
   HarmonyMainTab,
   HarmonySkeletonHost,
   HarmonySkeletonBlock,
@@ -29,12 +30,18 @@ import {
   RustCoreBridge,
   NativeHuksStore,
   SavedServerEntry,
-  PersistedAuthSession,
+  MpLoginResult,
   MpImageLoader,
   MpMediaItem,
   MpCastMember,
   MpSeasonInfo,
+  MpStorageFile,
   MoviePilotRepository,
+  HarmonyBusinessNotifications,
+  HarmonyBusinessNotificationIntent,
+  HarmonyPermissionState,
+  harmonyPermissionsUnknown,
+  harmonyRouteDeniedReason,
   resolveStorage,
   findStorage,
   HarmonyUsageReporter
@@ -62,10 +69,13 @@ import {
   HarmonyAgentPetPickerSheet,
   HarmonyGlobalVuePluginOverlay,
   HarmonyPluginCapsuleManager,
-  HarmonyPluginFloatingCapsule
+  HarmonyPluginFloatingCapsule,
+  HarmonyPluginScannerOverlay,
+  HarmonyPluginScanManager
 } from '@moviepilot/plugin_host';
 
 import EntryAbility from '../entryability/EntryAbility';
+import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 
 const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 'settings'];
 
@@ -78,7 +88,9 @@ const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 
 @Entry
 @Component
 struct Index {
+  private readonly resourceSearchEnable: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) @Watch('onDarkChanged') isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) @Watch('onLanguageChanged') locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) @Watch('onAppearanceModeChanged') appearanceMode: string = 'dark';
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -94,7 +106,9 @@ struct Index {
   @StorageProp(HarmonyAgentPetManager.KEY_ENABLED) @Watch('onAgentPolicyChanged') agentEnabled: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) @Watch('onAgentPolicyChanged') agentFloatingAvailable: boolean = false;
   @StorageProp('mp_pending_deeplink') @Watch('onPendingDeepLinkChanged') pendingDeepLink: string = '';
+  @StorageProp(HarmonyBusinessNotifications.PENDING_INTENT) @Watch('consumeBusinessNotification') pendingBusinessNotification: string = '';
   @StorageProp('mp_pending_media_uri') @Watch('onPendingMediaUriChanged') pendingMediaUri: string = '';
+  @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageProp('mp_audio_is_playing') audioIsPlaying: boolean = false;
 
   @State private hydratingSession: boolean = true;
@@ -104,7 +118,8 @@ struct Index {
   @State private serverUrl: string = '';
   @State private userName: string = 'admin';
   @State private userAvatar: string = '';
-  @State private isSuperuser: boolean = true;
+  @State private isSuperuser: boolean = false;
+  @State private permissionState: HarmonyPermissionState = harmonyPermissionsUnknown();
   @State private userLevel: number = 1;
   @State private savedServers: SavedServerEntry[] = [];
   @State private selectedTab: HarmonyMainTab = 'discover';
@@ -124,6 +139,8 @@ struct Index {
   @State private selectedSeasonServer: string = '';
   @State private selectedPerson: MpCastMember | null = null;
   @State private activePlayer: HarmonyPlaybackRequest | null = null;
+  @State private showDeviceSmb: boolean = false;
+  @State private showBluRay: boolean = false;
   @State private miniMusic: HarmonyPlaybackRequest | null = null;
   private tabsController: TabsController = new TabsController();
   private lastUsageLookupMs: number = 0;
@@ -137,12 +154,52 @@ struct Index {
     }
   };
 
+  /** 应用资源语言变化后，用同一标识请求后端的固定提示。 */
+  private onLanguageChanged(): void {
+    const language = AppStorage.get<string>(HarmonyAppearanceStore.KEY_LOCALE) ?? this.locale;
+    MoviePilotRepository.shared().transport.setRequestLanguage(language);
+  }
+
+  /** 深浅切换后同步窗口外观。 */
   private onDarkChanged(): void {
     EntryAbility.syncWindowAppearance(this.isDark);
   }
 
   private onAppearanceModeChanged(): void {
     EntryAbility.syncAppearanceMode(this.appearanceMode);
+  }
+
+  /** 清除前一会话的小组件私有快照并即时刷新为登录提示，保留用户的卡片布局偏好。 */
+  private clearWidgetSnapshotsForCurrentSession(): void {
+    const hostCtx = this.getUIContext().getHostContext();
+    if (hostCtx) {
+      HarmonyWidgetSyncService.shared().clearWidgetPrivateSnapshots(hostCtx as common.Context).catch(() => {
+        this.getUIContext().showAlertDialog({
+          title: '卡片隐私状态清理失败',
+          message: '卡片隐私状态清理未全部确认。请重试退出；持续失败时请移除桌面卡片并清除应用数据。',
+          primaryButton: { value: '知道了', action: () => {} }
+        });
+      });
+    }
+  }
+
+  /** 认证恢复或新登录完成后立即采集当前账号卡片，不等待下一次前台生命周期。 */
+  private refreshWidgetSnapshotsForCurrentSession(): void {
+    const hostCtx = this.getUIContext().getHostContext();
+    if (hostCtx) { HarmonyWidgetSyncService.shared().syncAll(hostCtx as common.Context, true).catch(() => {}); }
+  }
+
+  /** 通知服务在根页面提交已恢复或新登录的会话后切换归属。 */
+  private updateBusinessNotificationSession(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (context) { HarmonyBusinessNotifications.shared().sessionDidChange(context); }
+  }
+
+  /** 清除主会话前立即撤销现有业务通知与尚未消费的点击。 */
+  private endBusinessNotificationSession(): void {
+    AppStorage.setOrCreate(HarmonyBusinessNotifications.PENDING_INTENT, '');
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+    if (context) { HarmonyBusinessNotifications.shared().sessionWillEnd(context); }
   }
 
   aboutToAppear(): void {
@@ -155,6 +212,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    HarmonyPluginScanManager.shared().interrupt('主窗口已关闭');
     HarmonyAudioSession.shared().unsubscribe(this.audioSyncListener);
   }
 
@@ -177,6 +235,8 @@ struct Index {
   }
 
   private async bootstrapSessionAndAppearance(): Promise<void> {
+    const repoAtStart = MoviePilotRepository.shared();
+    const generation = repoAtStart.authLifecycleGeneration();
     const store = NativeHuksStore.shared();
     try {
       if (EntryAbility.storeInitPromise) {
@@ -193,30 +253,55 @@ struct Index {
         EntryAbility.markAppearanceHydratedAndSync();
       }
 
-      this.savedServers = await store.loadServersList();
+      const savedServers = await store.loadServersList();
       const activeSess = await store.loadActiveSession();
+      if (generation !== repoAtStart.authLifecycleGeneration()) { this.hydratingSession = false; return; }
+      this.savedServers = savedServers;
       if (activeSess && activeSess.serverUrl.length > 0 && activeSess.token.length > 0 && activeSess.keepLogin) {
         this.serverUrl = activeSess.serverUrl;
         this.userName = activeSess.userName || 'admin';
-        this.isSuperuser = activeSess.isSuperuser;
+        // 持久化快照只用于恢复连接，不作为当前权限授权来源；等待 /user/current。
+        this.isSuperuser = false;
+        this.permissionState = harmonyPermissionsUnknown();
         this.userAvatar = activeSess.userAvatar || '';
         this.userLevel = activeSess.userLevel ?? MoviePilotRepository.parseJwtLevel(activeSess.token) ?? 1;
         this.allowSelfSigned = activeSess.allowSelfSigned;
         const repo = MoviePilotRepository.shared();
+        const beforeLanguageRestore = HarmonyAppearanceStore.exportSnapshot();
+        HarmonyAppearanceStore.activateLanguage(RustCoreBridge.normalizeServerAddress(activeSess.serverUrl), false);
+        this.onLanguageChanged();
+        const languageSnapshot = HarmonyAppearanceStore.exportSnapshot();
+        if (languageSnapshot !== beforeLanguageRestore) { store.saveAppearanceJson(languageSnapshot).catch(() => {}); }
         repo.configureServer(activeSess.serverUrl, activeSess.allowSelfSigned);
         repo.setAuthToken(activeSess.token);
         repo.userLevel = this.userLevel;
-        repo.hydrateSession().catch(() => {});
+        await repo.hydrateSession();
+        this.permissionState = repo.permissionState;
+        this.userName = repo.userName || this.userName;
+        this.userAvatar = repo.userAvatar;
+        this.isSuperuser = repo.isSuperuser;
+        this.userLevel = repo.userLevel;
+        this.normalizeNavigationForPermissions();
         this.authStage = 'main';
+        this.updateBusinessNotificationSession();
+        this.refreshWidgetSnapshotsForCurrentSession();
         HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
         this.triggerUsageReportIfAdmin();
         this.consumePendingIntents();
-      } else if (this.savedServers.length > 0) {
-        this.serverUrl = this.savedServers[0].url;
-        this.allowSelfSigned = Boolean(this.savedServers[0].allowSelfSigned);
+      } else {
+        this.updateBusinessNotificationSession();
+        this.clearWidgetSnapshotsForCurrentSession();
+        if (this.savedServers.length > 0) {
+          this.serverUrl = this.savedServers[0].url;
+          this.allowSelfSigned = Boolean(this.savedServers[0].allowSelfSigned);
+        }
       }
-    } catch {
-      // fallback to connect stage
+    } catch (error) {
+      if (generation === repoAtStart.authLifecycleGeneration()) {
+        this.updateBusinessNotificationSession();
+        this.clearWidgetSnapshotsForCurrentSession();
+      }
+      if (((error as Error).message || '').includes('存储')) { this.showAuthCleanupFailure(); }
     }
     this.hydratingSession = false;
     this.consumePendingIntents();
@@ -236,10 +321,12 @@ struct Index {
   }
 
   onPendingDeepLinkChanged(): void {
+    HarmonyPluginScanManager.shared().interrupt('外部导航已接管当前页面');
     this.consumePendingIntents();
   }
 
   onPendingMediaUriChanged(): void {
+    HarmonyPluginScanManager.shared().interrupt('外部媒体已接管当前页面');
     this.consumePendingIntents();
   }
 
@@ -255,6 +342,7 @@ struct Index {
   }
 
   private consumePendingIntents(): void {
+    this.consumeBusinessNotification();
     // 1. 外部文件关联（want.uri）无需登录会话即可直接本地播放
     const rawMedia = AppStorage.get<string>('mp_pending_media_uri') ?? '';
     if (rawMedia.length > 0) {
@@ -289,7 +377,7 @@ struct Index {
       if (String(peek['kind'] ?? '') === 'playDirect') {
         AppStorage.setOrCreate('mp_pending_deeplink', '');
         AppStorage.setOrCreate('mp_pending_deeplink_origin', '');
-        this.applyDeepLinkJson(rawDl);
+        MoviePilotRepository.shared().fetchGlobalAgentPolicy().finally(() => { this.applyDeepLinkJson(rawDl); });
         return;
       }
     } catch {
@@ -313,28 +401,52 @@ struct Index {
     if (this.serverSwitchReturnStage === 'main') {
       this.serverSwitchReturnStage = '';
     }
-    this.applyDeepLinkJson(rawDl);
+    MoviePilotRepository.shared().fetchGlobalAgentPolicy().finally(() => { this.applyDeepLinkJson(rawDl); });
+  }
+
+  /** 冷启动先等认证恢复，再校验通知所属账号，用现有权限规则打开消息落点。 */
+  private consumeBusinessNotification(): void {
+    if (this.hydratingSession || this.authStage !== 'main') { return; }
+    const raw = AppStorage.get<string>(HarmonyBusinessNotifications.PENDING_INTENT) ?? '';
+    if (raw.length === 0) { return; }
+    AppStorage.setOrCreate(HarmonyBusinessNotifications.PENDING_INTENT, '');
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
+      if (!context) { return; }
+      const intent = JSON.parse(raw) as HarmonyBusinessNotificationIntent;
+      const service = HarmonyBusinessNotifications.shared();
+      const route = service.routeForCurrentAccount(context, intent);
+      if (route.length > 0) { this.applyDeepLinkJson(route); }
+    } catch {
+      // Ignore stale or malformed system entries.
+    }
   }
 
   /** 原生深链保留文件实例与路径，并通过代次支持相同入口重复打开。 */
   private applyDeepLinkJson(rawJson: string): void {
     try {
       const obj = JSON.parse(rawJson) as Record<string, Object>;
-      const kind = String(obj['kind'] ?? 'discover');
+      const target = String(obj['kind'] ?? 'discover');
+      const kind = target === 'settings' && obj['sub'] === 'system' ? 'systemSettings' : target;
+      const denied = this.deepLinkDeniedReason(kind, String(obj['source'] ?? ''));
+      if (denied.length > 0) {
+        this.showPermissionToast(denied);
+        return;
+      }
       if (kind === 'discover') {
-        this.switchTab('discover');
+        this.switchTab('discover', true);
       } else if (kind === 'explore') {
         const src = String(obj['source'] ?? '');
         if (src.length > 0) {
           this.exploreSource = src;
         }
-        this.routeStack = ['explore'];
+        this.pushRoute('explore');
       } else if (kind === 'subscriptions') {
-        this.switchTab('subscribe');
+        this.switchTab('subscribe', true);
       } else if (kind === 'subscribeCommunity') {
-        this.routeStack = ['subscribe_square'];
+        this.pushRoute('subscribe_square');
       } else if (kind === 'calendar') {
-        this.routeStack = ['calendar'];
+        this.pushRoute('calendar');
       } else if (kind === 'dashboard') {
         this.routeStack = [];
         this.switchTab('dashboard');
@@ -345,22 +457,28 @@ struct Index {
         this.routeStack = ['search'];
       } else if (kind === 'agent') {
         if (this.agentEnabled || HarmonyAgentPetManager.shared().isAgentEnabled()) {
-          this.routeStack = ['agent'];
+          this.pushRoute('agent');
         }
-      } else if (kind === 'music') {
+      } else if (kind === 'music' && this.musicEnabled) {
         this.exploreSource = 'music';
-        this.routeStack = ['explore'];
+        this.pushRoute('music');
       } else if (kind === 'playbackSettings') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'playback');
-        this.routeStack = ['settings'];
+        this.discardCurrentTabRoutes();
+        this.pushRoute('settings');
       } else if (kind === 'appearance') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'appearance');
-        this.routeStack = ['settings'];
+        this.discardCurrentTabRoutes();
+        this.pushRoute('settings');
       } else if (kind === 'users') {
         AppStorage.setOrCreate('mp_open_settings_sheet', 'users');
-        this.routeStack = ['settings'];
+        this.discardCurrentTabRoutes();
+        this.pushRoute('users');
       } else if (kind === 'settings' || kind === 'systemSettings') {
-        this.routeStack = ['settings'];
+        this.discardCurrentTabRoutes();
+        const advanced = kind === 'systemSettings';
+        AppStorage.setOrCreate('mp_open_settings_sheet', advanced && this.isSuperuser ? 'system' : '');
+        this.pushRoute(advanced ? 'systemSettings' : 'settings');
       } else if (kind === 'playDirect') {
         const directUrl = String(obj['direct_url'] ?? '').trim();
         if (directUrl.length > 0) {
@@ -410,7 +528,7 @@ struct Index {
             serverName: '',
             playUrl: ''
           };
-          this.routeStack = ['detail'];
+          this.pushRoute('detail');
         }
       }
     } catch {
@@ -422,9 +540,124 @@ struct Index {
     return this.routeStack.length > 0 ? this.routeStack[this.routeStack.length - 1] : 'tab';
   }
 
+  /** 将深链动作映射到同一套路由权限门禁，拒绝时不修改导航栈。 */
+  private deepLinkDeniedReason(kind: string, source: string = ''): string {
+    if (kind === 'explore' && source.trim().toLowerCase() === 'music' && !this.musicEnabled) {
+      return '当前服务器已关闭音乐功能';
+    }
+    const routeByKind: Map<string, string> = new Map<string, string>();
+    routeByKind.set('explore', 'explore');
+    routeByKind.set('subscriptions', 'subscriptions');
+    routeByKind.set('subscribeCommunity', 'subscribe_square');
+    routeByKind.set('calendar', 'calendar');
+    routeByKind.set('search', 'search');
+    routeByKind.set('resources', 'resources');
+    routeByKind.set('downloads', 'downloads');
+    routeByKind.set('files', 'files');
+    routeByKind.set('history', 'history');
+    routeByKind.set('workflows', 'workflows');
+    routeByKind.set('sites', 'sites');
+    routeByKind.set('plugins', 'plugins');
+    routeByKind.set('pluginDetail', 'pluginDetail');
+    routeByKind.set('users', 'users');
+    routeByKind.set('authorizations', 'authorizations');
+    routeByKind.set('systemSettings', 'systemSettings');
+    routeByKind.set('diagnostics', 'diag_check');
+    routeByKind.set('mediaDetail', 'detail');
+    routeByKind.set('playMediaServerItem', 'mediaserver_detail');
+    routeByKind.set('playStorageFile', 'files');
+    routeByKind.set('music', 'music');
+    const route = routeByKind.get(kind) ?? '';
+    return route ? harmonyRouteDeniedReason(route, this.permissionState, this.resourceSearchEnable, this.musicEnabled) : '';
+  }
+
+  /** 只接受诊断页面已注册的分区，未知值按无效深链拒绝。 */
+  private normalizedDiagnosticSection(raw: string): string {
+    const section = raw.trim().toLowerCase();
+    return DIAGNOSTIC_SECTIONS.indexOf(section) >= 0 ? section : '';
+  }
+
+  /** 使用鸿蒙原生提示明确告知被权限或实例策略拦截的动作。 */
+  private showPermissionToast(message: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: message, duration: 2200 });
+    } catch {
+      // 页面退出时无法显示提示，不改变拒绝结果。
+    }
+  }
+
   private activeMainTabIndex(): number {
     const idx = MAIN_TAB_ORDER.indexOf(this.selectedTab);
     return idx >= 0 ? idx : 0;
+  }
+
+  /** 只有权限已解析且分类明确为 true 时，才允许挂载会主动请求数据的主页面。 */
+  private canUsePermissionCategory(category: string): boolean {
+    if (this.permissionState.status !== 'resolved' || !this.permissionState.permissions) {
+      return false;
+    }
+    if (category === 'discovery') { return this.permissionState.permissions.discovery === true; }
+    if (category === 'search') { return this.permissionState.permissions.search === true; }
+    if (category === 'subscribe') { return this.permissionState.permissions.subscribe === true; }
+    if (category === 'manage') { return this.permissionState.permissions.manage === true; }
+    if (category === 'admin') { return this.permissionState.permissions.admin === true; }
+    return false;
+  }
+
+  /** 按路由所属 Tab 的内容源判断探索页是否需要音乐权限。 */
+  private permissionRouteName(route: string, source: string = this.exploreSource): string {
+    return route === 'explore' && source.trim().toLowerCase() === 'music' ? 'music' : route;
+  }
+
+  /** 权限解析完成后将默认发现页回退到仍可用的安全主 Tab。 */
+  private normalizeNavigationForPermissions(): void {
+    const discoveryAllowed = this.canUsePermissionCategory('discovery');
+    const subscribeAllowed = this.canUsePermissionCategory('subscribe');
+    if ((this.selectedTab === 'discover' && !discoveryAllowed) ||
+      (this.selectedTab === 'subscribe' && !subscribeAllowed)) {
+      this.discardCurrentTabRoutes();
+      this.selectedTab = 'dashboard';
+      this.restoreSavedTabRoutes('dashboard', false);
+      this.tabsController.changeIndex(MAIN_TAB_ORDER.indexOf('dashboard'));
+    }
+    for (const route of this.routeStack) {
+      const denied = harmonyRouteDeniedReason(this.permissionRouteName(route), this.permissionState,
+        this.resourceSearchEnable, this.musicEnabled);
+      if (denied.length > 0) {
+        this.discardCurrentTabRoutes();
+        this.showPermissionToast(denied);
+        break;
+      }
+    }
+  }
+
+  /** 将仓库最新的已验证权限与身份回写根页面，供登录后的导航和入口立即使用。 */
+  private syncRootSessionFromRepository(result: MpLoginResult): void {
+    const repo = MoviePilotRepository.shared();
+    if (this.authStage !== 'main' || !repo.isCommittedLogin(result)) { return; }
+    this.permissionState = repo.permissionState;
+    this.userName = repo.userName || this.userName;
+    this.userAvatar = repo.userAvatar;
+    this.isSuperuser = repo.isSuperuser;
+    this.userLevel = repo.userLevel;
+    this.normalizeNavigationForPermissions();
+  }
+
+  /** 无权主页面显示明确反馈，并避免挂载会发起受保护请求的页面。 */
+  @Builder
+  permissionBlockedTabBuilder(message: string) {
+    Column({ space: 12 }) {
+      Text(message)
+        .fontSize(16)
+        .fontColor(HarmonyThemeColors.primaryText(this.isDark))
+      Text('请联系实例管理员调整账号权限。')
+        .fontSize(13)
+        .fontColor(HarmonyThemeColors.secondaryText(this.isDark))
+    }
+    .justifyContent(FlexAlign.Center)
+    .width('100%')
+    .height('100%')
+    .padding(24)
   }
 
   private currentZoomKey(): string {
@@ -461,11 +694,111 @@ struct Index {
     }
   }
 
-  private switchTab(tab: HarmonyMainTab): void {
-    this.selectedTab = tab;
-    this.routeStack = [];
-    this.routeZoomKeys = [];
+  /** 将当前二级路由和入口参数保存在其所属 Tab。 */
+  private snapshotTabRoutes(): HarmonyTabRouteState {
+    return {
+      routes: this.routeStack,
+      zoomKeys: this.routeZoomKeys,
+      fileRequest: this.fileResumeRequest || this.fileOpenRequest,
+      exploreSource: this.exploreSource,
+      libraryId: this.activeLibraryId,
+      libraryServer: this.activeLibraryServer,
+      searchKeyword: this.resourceSearchKeyword,
+      subscribeHistoryType: this.subscribeHistoryType,
+      media: this.selectedMedia,
+      seasonSeries: this.selectedSeasonSeries,
+      season: this.selectedSeasonInfo,
+      seasonSeriesItemId: this.selectedSeasonSeriesItemId,
+      seasonServer: this.selectedSeasonServer,
+      person: this.selectedPerson
+    };
+  }
+
+  /** 同时恢复路由和入口参数；首次进入时将二级页面清空。 */
+  private restoreTabRoutes(state?: HarmonyTabRouteState): void {
+    this.routeStack = state?.routes ?? [];
+    this.routeZoomKeys = state?.zoomKeys ?? [];
+    this.fileOpenRequest = state?.fileRequest ?? '';
+    this.fileResumeRequest = '';
+    this.exploreSource = state?.exploreSource ?? 'tmdb_movies';
+    this.activeLibraryId = state?.libraryId ?? '';
+    this.activeLibraryServer = state?.libraryServer ?? '';
+    this.resourceSearchKeyword = state?.searchKeyword ?? '';
+    const historyType = state?.subscribeHistoryType ?? '电影';
+    this.subscribeHistoryType = historyType === '音乐' && !this.musicEnabled ? '电影' : historyType;
+    this.selectedMedia = state?.media ?? null;
+    this.selectedSeasonSeries = state?.seasonSeries ?? null;
+    this.selectedSeasonInfo = state?.season ?? {
+      seasonNumber: 1, name: '第 1 季', episodeCount: 0, airDate: '', posterUrl: '', overview: ''
+    };
+    this.selectedSeasonSeriesItemId = state?.seasonSeriesItemId ?? '';
+    this.selectedSeasonServer = state?.seasonServer ?? '';
+    this.selectedPerson = state?.person ?? null;
+  }
+
+  /** 返回被停用的 Tab 时重新验证其每个页面的权限和当前功能开关。 */
+  private deniedSavedRoute(state: HarmonyTabRouteState): string {
+    for (const route of state.routes) {
+      if (route === 'agent' && !this.agentEnabled) { return '智能助手已停用'; }
+      const denied = harmonyRouteDeniedReason(this.permissionRouteName(route, state.exploreSource),
+        this.permissionState, this.resourceSearchEnable, this.musicEnabled);
+      if (denied.length > 0) { return denied; }
+    }
+    return '';
+  }
+
+  /** 记录当前文件目录及其远端标识，保持恢复请求独立于正在工作的文件页。 */
+  private rememberFileLocation(request: string, storage: string, path: string, directories: MpStorageFile[]): void {
+    if (this.currentRoute() !== 'files' || request !== this.fileOpenRequest) { return; }
+    this.fileResumeRequest = JSON.stringify({ storage, path, directories, revision: ++this.fileOpenSequence });
+  }
+
+  /** 根路由操作回到当前栏目的一级页并释放其二级转场。 */
+  private discardCurrentTabRoutes(): void {
+    this.routeZoomKeys.forEach((key: string) => HarmonyMediaZoomStore.releaseRoute(key));
+    this.restoreTabRoutes();
+    HarmonyMediaZoomStore.resetActiveInteraction();
+  }
+
+  /** 回到暂存栏目时重新检查权限；指向一级页的深链只清除目标栏目的历史。 */
+  private restoreSavedTabRoutes(tab: HarmonyMainTab, reset: boolean): void {
+    const saved = this.tabRouteStates.get(tab);
+    this.tabRouteStates.delete(tab);
+    if (saved && (reset || this.deniedSavedRoute(saved).length > 0)) {
+      saved.zoomKeys.forEach((key: string) => HarmonyMediaZoomStore.releaseRoute(key));
+      this.restoreTabRoutes();
+      return;
+    }
+    this.restoreTabRoutes(saved);
+  }
+
+  /** 身份变更时清空当前及所有停用中的 Tab 页面和转场数据。 */
+  private clearSessionNavigation(): void {
+    this.tabRouteStates.clear();
+    this.restoreTabRoutes();
     HarmonyMediaZoomStore.clear();
+  }
+
+  /** 切换时恢复目标 Tab 自己的二级栈，再点当前 Tab 保留返回一级页的入口。 */
+  private switchTab(tab: HarmonyMainTab, reset: boolean = false): void {
+    const tabRoute = tab === 'discover' ? 'explore' : (tab === 'subscribe' ? 'subscriptions' : '');
+    if (tabRoute.length > 0) {
+      const denied = harmonyRouteDeniedReason(tabRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
+      if (denied.length > 0) {
+        this.showPermissionToast(denied);
+        return;
+      }
+    }
+    if (tab === this.selectedTab) {
+      this.discardCurrentTabRoutes();
+    } else {
+      if (this.routeStack.length > 0) {
+        this.tabRouteStates.set(this.selectedTab, this.snapshotTabRoutes());
+      }
+      this.selectedTab = tab;
+      this.restoreSavedTabRoutes(tab, reset);
+      HarmonyMediaZoomStore.resetActiveInteraction();
+    }
     const idx = MAIN_TAB_ORDER.indexOf(tab);
     if (idx >= 0) {
       this.tabsController.changeIndex(idx);
@@ -495,8 +828,9 @@ struct Index {
     }
   }
 
+  /** 仅远程播放按偏好弹出移动网络确认，本机媒体流直接起播。 */
   private playMedia(req: HarmonyPlaybackRequest): void {
-    const isRemoteHttp = (req.fdPath ?? '').trim().length === 0 && /^https?:\/\//i.test(req.url.trim());
+    const isRemoteHttp = !req.localStreamToken && (req.fdPath ?? '').trim().length === 0 && /^https?:\/\//i.test(req.url.trim());
     if (isRemoteHttp && PlaybackPreferencesStore.getCellularWarn() && this.isOnCellularNetwork()) {
       try {
         this.getUIContext().showAlertDialog({
@@ -605,7 +939,49 @@ struct Index {
     }
   }
 
+  /** 只接受同一实例已落盘的会话证明，根页不再重新关联可变地址或异步保存令牌。 */
+  private acceptCommittedLogin(result: MpLoginResult): void {
+    const repo = MoviePilotRepository.shared();
+    if (this.authStage !== 'login' || result.serverUrl !== this.serverUrl || !repo.isCommittedLogin(result)) { return; }
+    const serverUrl = result.serverUrl ?? '';
+    this.userName = result.userName; this.isSuperuser = result.isSuperuser; this.userAvatar = result.avatar;
+    this.permissionState = result.permissionState ?? harmonyPermissionsUnknown();
+    this.userLevel = result.userLevel ?? MoviePilotRepository.parseJwtLevel(result.token) ?? 1;
+    const updatedServers = this.savedServers.map((s: SavedServerEntry): SavedServerEntry => {
+      if (s.url === serverUrl) {
+        return {
+          id: s.id,
+          name: s.name,
+          url: s.url,
+          username: result.userName,
+          lastUsedMs: Date.now(),
+          allowSelfSigned: this.allowSelfSigned
+        };
+      }
+      return s;
+    });
+    this.savedServers = updatedServers;
+    NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
+    this.serverSwitchReturnStage = '';
+    this.authStage = 'main';
+    this.updateBusinessNotificationSession();
+    this.refreshWidgetSnapshotsForCurrentSession();
+    this.normalizeNavigationForPermissions();
+    HarmonyAgentPetManager.shared().ensureLoaded(`${serverUrl}|${this.userName}`).catch(() => {});
+    this.triggerUsageReportIfAdmin();
+    this.consumePendingIntents();
+    repo.hydrateSession().then(() => {
+      this.syncRootSessionFromRepository(result);
+      this.consumeBusinessNotification();
+    }).catch(() => {
+      this.syncRootSessionFromRepository(result);
+    });
+  }
+
+  /** 从地址选择返回时保留既有页面阶段。 */
   private restoreFromServerSwitch(): void {
+    HarmonyAppearanceStore.cancelPendingLanguage();
+    NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
     const prev = this.serverSwitchReturnStage;
     this.serverSwitchReturnStage = '';
     if (prev === 'login') {
@@ -615,7 +991,12 @@ struct Index {
     }
   }
 
+  /** 地址连接先撤销旧认证，确保迟到结果不能重新切回旧地址。 */
   private commitConnectedServer(url: string, selfSigned: boolean): void {
+    HarmonyPluginScanManager.shared().interrupt('实例连接已变更');
+    HarmonyAppearanceStore.activateLanguage(RustCoreBridge.normalizeServerAddress(url), true);
+    this.onLanguageChanged();
+    NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
     const returningFromMain = this.serverSwitchReturnStage === 'main';
     const sameAuthenticatedServer = returningFromMain &&
       url === this.serverUrl &&
@@ -624,6 +1005,7 @@ struct Index {
     if (sameAuthenticatedServer) {
       this.allowSelfSigned = selfSigned;
       MoviePilotRepository.shared().configureServer(url, selfSigned);
+      this.updateBusinessNotificationSession();
       this.serverSwitchReturnStage = '';
       this.authStage = 'main';
       return;
@@ -638,8 +1020,10 @@ struct Index {
       if (this.activePlayer && this.activePlayer.isSessionBound !== false) {
         this.activePlayer = null;
       }
+      this.endBusinessNotificationSession();
       MoviePilotRepository.shared().clearSession();
-      NativeHuksStore.shared().clearActiveSession().catch(() => {});
+      this.clearWidgetSnapshotsForCurrentSession();
+      this.clearPersistedLogin();
       MpImageLoader.clearCache();
       clearEntityLogoCache();
       try {
@@ -652,7 +1036,7 @@ struct Index {
       } catch {
         // ignore web domStorage cleanup error
       }
-      this.routeStack = [];
+      this.clearSessionNavigation();
       this.selectedTab = 'discover';
     }
 
@@ -663,7 +1047,35 @@ struct Index {
     this.authStage = 'login';
   }
 
+  /** 内存立即注销；磁盘清理失败明确提示并提供重试，不承诺重启即可解决。 */
+  private clearPersistedLogin(retry: boolean = false): void {
+    const repo = MoviePilotRepository.shared();
+    if (retry) {
+      // 旧提示的按钮不得清除用户后来已经建立的新会话。
+      if (repo.token.length > 0 || this.authStage === 'main') { return; }
+      repo.cancelLoginAttempt();
+    }
+    const store = NativeHuksStore.shared();
+    const task = retry ? store.retryAuthCleanup() : store.clearActiveSession();
+    task.catch(() => { this.showAuthCleanupFailure(); });
+  }
+
+  /** 清理或冷启动恢复失败时给出准确后果及用户可执行的恢复动作。 */
+  private showAuthCleanupFailure(): void {
+    const repo = MoviePilotRepository.shared();
+    if (repo.token.length > 0 || this.authStage === 'main') { return; }
+    this.getUIContext().showAlertDialog({
+      title: '登录信息清理失败',
+      message: '当前界面已退出登录，但设备上的登录信息尚未确认清除。请重试清理；如果持续失败，请先清除应用数据，避免重新打开时恢复旧登录。',
+      autoCancel: false,
+      primaryButton: { value: '稍后处理', action: () => {} },
+      secondaryButton: { value: '重试清理', action: () => { this.clearPersistedLogin(true); } }
+    });
+  }
+
+  /** 同步撤销内存身份和旧提交，再排队清理持久化会话。 */
   private handleLogout(_fromSessionExpired: boolean = false): void {
+    HarmonyPluginScanManager.shared().interrupt('认证会话已结束');
     if (this.authStage !== 'main' && _fromSessionExpired) {
       return;
     }
@@ -677,7 +1089,8 @@ struct Index {
       this.activePlayer = null;
     }
     MoviePilotRepository.shared().clearSession();
-    NativeHuksStore.shared().clearActiveSession().catch(() => {});
+    this.clearWidgetSnapshotsForCurrentSession();
+    this.clearPersistedLogin();
     MpImageLoader.clearCache();
     clearEntityLogoCache();
     try {
@@ -690,7 +1103,7 @@ struct Index {
     } catch {
       // ignore web domStorage cleanup error
     }
-    this.routeStack = [];
+    this.clearSessionNavigation();
     this.selectedTab = 'discover';
     this.authStage = this.serverUrl.length > 0 ? 'login' : 'connect';
   }
@@ -705,13 +1118,23 @@ struct Index {
     this.activePlayer = null;
   }
 
+  /** 先退出当前半模态或播放器，再处理应用导航。 */
   onBackPress(): boolean {
+    if (HarmonyPluginScanManager.shared().consumeBack()) { return true; }
     if (this.activePlayer) {
       if (this.activePlayer.isAudio) {
         this.dismissAudioPlayerRespectingPreference();
       } else {
         this.activePlayer = null;
       }
+      return true;
+    }
+    if (this.showDeviceSmb) {
+      this.showDeviceSmb = false;
+      return true;
+    }
+    if (this.showBluRay) {
+      this.showBluRay = false;
       return true;
     }
     if (this.authStage === 'main' && HarmonyPluginCapsuleManager.shared().handleSystemBackPress()) {
@@ -748,19 +1171,25 @@ struct Index {
   preservedTabsBuilder() {
     Tabs({ index: this.activeMainTabIndex(), controller: this.tabsController }) {
       TabContent() {
-        HarmonyDiscoverPage({
-          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onOpenExplore: (src: string) => {
-            this.exploreSource = src;
-            this.pushRoute('explore');
-          },
-          onOpenLibrary: (libId: string, srv: string) => {
-            this.activeLibraryId = libId;
-            this.activeLibraryServer = srv;
-            this.pushRoute('media_library');
-          },
-          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
-        })
+        if (this.canUsePermissionCategory('discovery')) {
+          HarmonyDiscoverPage({
+            onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
+            onOpenExplore: (src: string) => {
+              this.exploreSource = src;
+              this.pushRoute('explore');
+            },
+            onOpenLibrary: (libId: string, srv: string) => {
+              this.activeLibraryId = libId;
+              this.activeLibraryServer = srv;
+              this.pushRoute('media_library');
+            },
+            onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
+          })
+        } else {
+          this.permissionBlockedTabBuilder(this.permissionState.status === 'error'
+            ? (this.permissionState.message ?? '当前用户权限读取失败，请稍后重试。')
+            : '当前账号无探索与发现权限')
+        }
       }
 
       TabContent() {
@@ -810,8 +1239,46 @@ struct Index {
     .height('100%')
   }
 
+  /** 搜索仍在子路由栈中时复用同一页面实例，避免详情返回后丢失关键词和结果。 */
+  private shouldKeepGlobalSearchMounted(): boolean {
+    return this.routeStack.indexOf('search') >= 0;
+  }
+
+  /** 将搜索页留在覆盖层底部，详情可覆盖显示并在返回时恢复原页面状态。 */
   @Builder
   subRouteOverlayBuilder() {
+    Stack() {
+      if (this.shouldKeepGlobalSearchMounted()) {
+        HarmonyGlobalSearchPage({
+          onBack: () => this.popRoute(),
+          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
+          onOpenPerson: (person: MpCastMember) => {
+            this.selectedPerson = person;
+            this.pushRoute('person');
+          },
+          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
+        })
+          .width('100%')
+          .height('100%')
+          .visibility(this.currentRoute() === 'search' ? Visibility.Visible : Visibility.Hidden)
+      }
+
+      if (this.currentRoute() !== 'search') {
+        this.activeSubRouteBuilder()
+      }
+    }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(
+        this.currentRoute() === 'search'
+          ? HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
+          : Color.Transparent
+      )
+  }
+
+  /** 绘制当前活动的子页面，搜索根页由覆盖栈单独保留。 */
+  @Builder
+  activeSubRouteBuilder() {
     Column() {
       if (this.currentRoute() === 'media_library') {
         HarmonyMediaServerLibraryPage({
@@ -829,16 +1296,6 @@ struct Index {
           initialSource: this.exploreSource,
           onBack: () => this.popRoute(),
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
-        })
-      } else if (this.currentRoute() === 'search') {
-        HarmonyGlobalSearchPage({
-          onBack: () => this.popRoute(),
-          onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it),
-          onOpenPerson: (person: MpCastMember) => {
-            this.selectedPerson = person;
-            this.pushRoute('person');
-          },
           onPlayMedia: (req: HarmonyPlaybackRequest) => this.playMedia(req)
         })
       } else if (this.currentRoute() === 'mediaserver_detail' && this.selectedMedia) {
@@ -940,17 +1397,20 @@ struct Index {
           onSwitchServer: () => {
             this.serverSwitchReturnStage = 'main';
           },
+          onWidgetBackgroundChange: (context: common.Context) => {
+            HarmonyWidgetSyncService.shared().refreshAllActiveForms(context).catch(() => {});
+          },
           onLogout: () => this.handleLogout(false)
         })
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor(
-      (this.currentRoute() === 'detail' || this.currentRoute() === 'mediaserver_detail')
-        ? Color.Transparent
-        : HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
-    )
+      .width('100%')
+      .height('100%')
+      .backgroundColor(
+        (this.currentRoute() === 'detail' || this.currentRoute() === 'mediaserver_detail')
+          ? Color.Transparent
+          : HarmonyThemeColors.canvas(this.isDark, this.paletteId, this.pureBlack)
+      )
   }
 
   build() {
@@ -1011,6 +1471,7 @@ struct Index {
         HarmonyServerConnectionPage({
           savedServers: this.savedServers,
           canGoBack: this.serverSwitchReturnStage.length > 0,
+          onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
           onBack: () => this.restoreFromServerSwitch(),
           onConnectSuccess: (url: string, selfSigned: boolean) => {
             const existing = this.savedServers.find((s: SavedServerEntry) => s.url === url);
@@ -1032,53 +1493,22 @@ struct Index {
           },
           onDeleteSaved: (entry: SavedServerEntry) => {
             this.savedServers = this.savedServers.filter((s: SavedServerEntry) => s.url !== entry.url);
-            NativeHuksStore.shared().removeSavedServer(entry.url).catch(() => {});
+            NativeHuksStore.shared().removeSavedServer(entry.url).then(() => {
+              HarmonyAppearanceStore.forgetLanguage(RustCoreBridge.normalizeServerAddress(entry.url));
+              return NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot());
+            }).catch(() => {});
           }
         })
       } else if (this.authStage === 'login') {
         HarmonyLoginPage({
           serverUrl: this.serverUrl,
+          onOpenDeviceSmb: () => { this.showDeviceSmb = true; },
           onSwitchServer: () => {
             this.serverSwitchReturnStage = 'login';
             this.authStage = 'connect';
           },
-          onLoginSuccess: (token: string, name: string, isSu: boolean, avatar: string, keepLogin: boolean, userLv?: number) => {
-            const resolvedLevel = userLv ?? MoviePilotRepository.parseJwtLevel(token) ?? 1;
-            this.userName = name;
-            this.isSuperuser = isSu;
-            this.userAvatar = avatar;
-            this.userLevel = resolvedLevel;
-            const sess: PersistedAuthSession = {
-              serverUrl: this.serverUrl,
-              token: token,
-              userName: name,
-              isSuperuser: isSu,
-              userAvatar: avatar,
-              keepLogin: keepLogin,
-              allowSelfSigned: this.allowSelfSigned,
-              userLevel: resolvedLevel
-            };
-            NativeHuksStore.shared().saveActiveSession(sess).catch(() => {});
-            const updatedServers = this.savedServers.map((s: SavedServerEntry): SavedServerEntry => {
-              if (s.url === this.serverUrl) {
-                return {
-                  id: s.id,
-                  name: s.name,
-                  url: s.url,
-                  username: name,
-                  lastUsedMs: Date.now(),
-                  allowSelfSigned: this.allowSelfSigned
-                };
-              }
-              return s;
-            });
-            this.savedServers = updatedServers;
-            NativeHuksStore.shared().saveServersList(updatedServers).catch(() => {});
-            this.serverSwitchReturnStage = '';
-            this.authStage = 'main';
-            HarmonyAgentPetManager.shared().ensureLoaded(`${this.serverUrl}|${this.userName}`).catch(() => {});
-            this.triggerUsageReportIfAdmin();
-            this.consumePendingIntents();
+          onLoginSuccess: (result: MpLoginResult) => {
+            this.acceptCommittedLogin(result);
           }
         })
       } else if (this.isWideLayout()) {
@@ -1087,6 +1517,9 @@ struct Index {
             selectedTab: this.selectedTab,
             userInitial: this.userName.substring(0, 1).toUpperCase(),
             userAvatar: MoviePilotRepository.shared().resolveImageUrl(this.userAvatar),
+            canDiscover: this.canUsePermissionCategory('discovery'),
+            canSubscribe: this.canUsePermissionCategory('subscribe'),
+            canSearch: this.canUsePermissionCategory('search'),
             onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
             onSearchClick: () => this.pushRoute('search')
           })
@@ -1151,7 +1584,10 @@ struct Index {
               HarmonyBottomNavBar({
                 selectedTab: this.selectedTab,
                 userInitial: this.userName.substring(0, 1).toUpperCase(),
-                userAvatar: MoviePilotRepository.shared().resolveImageUrl(this.userAvatar),
+                userAvatar: this.safeNavAvatarUrl(),
+                canDiscover: this.canUsePermissionCategory('discovery'),
+                canSubscribe: this.canUsePermissionCategory('subscribe'),
+                canSearch: this.canUsePermissionCategory('search'),
                 onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
                 onSearchClick: () => this.pushRoute('search')
               })
@@ -1202,8 +1638,7 @@ struct Index {
             userAvatar: this.userAvatar,
             isSuperuser: this.isSuperuser,
             isVisible: !this.showAgentPetPicker &&
-              this.currentRoute() !== 'messages' &&
-              this.currentRoute() !== 'workflowCanvas' &&
+              this.currentRoute() !== 'workflows' &&
               this.currentRoute() !== 'plugins',
             panelOpen: this.currentRoute() === 'agent',
             dockVisible: !this.isWideLayout(),
@@ -1235,17 +1670,15 @@ struct Index {
           onFallbackToLegacy: (_pid: string, _surf: string) => {}
         })
       }
-      if (this.showAgentPetPicker && this.authStage === 'main' && this.agentFloatingAvailable) {
-        Column() {
-          HarmonyAgentPetPickerSheet({
-            onClose: () => { this.showAgentPetPicker = false; }
-          })
-        }
-        .width('100%')
-        .height('78%')
-        .borderRadius({ topLeft: 24, topRight: 24 })
-        .backgroundColor(HarmonyThemeColors.cardElevated(this.isDark))
-        .shadow({ radius: 24, color: '#44000000', offsetY: -6 })
+      if (this.authStage === 'main' && this.agentFloatingAvailable) {
+        Row().width(0).height(0).bindSheet($$this.showAgentPetPicker, this.agentPetPickerSheetBuilder(), {
+          detents: [SheetSize.LARGE],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_REGULAR,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        })
       }
 
       if (this.activePlayer) {
@@ -1258,6 +1691,23 @@ struct Index {
           }
         })
       }
+      Row().width(0).height(0).bindSheet($$this.showDeviceSmb, this.deviceSmbSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Row().width(0).height(0).bindSheet($$this.showBluRay, this.bluRaySheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      HarmonyPluginScannerOverlay()
     }
     .width('100%')
     .height('100%')
@@ -1265,5 +1715,41 @@ struct Index {
       [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
       [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END]
     )
+  }
+
+  /** 设备共享入口对登录页和文件管理器复用同一系统弹层。 */
+  private safeNavAvatarUrl(): string {
+    const resolved = MoviePilotRepository.shared().resolveImageUrl(this.userAvatar);
+    if (resolved.length === 0) {
+      return '';
+    }
+    if (resolved.startsWith('data:') || resolved.startsWith('file:')) {
+      return resolved;
+    }
+    return RustCoreBridge.serverAddressContains(this.serverUrl, resolved) ? resolved : '';
+  }
+
+  @Builder
+  private agentPetPickerSheetBuilder() {
+    HarmonyAgentPetPickerSheet({
+      onClose: () => { this.showAgentPetPicker = false; }
+    })
+  }
+
+  @Builder
+  private deviceSmbSheetBuilder() {
+    HarmonyDeviceSmbSheet({
+      onCancel: () => { this.showDeviceSmb = false; },
+      onPlay: (req: HarmonyPlaybackRequest) => { this.playMedia(req); }
+    })
+  }
+
+  /** 从文件管理弹出原生光盘列表，播放交给现有播放器。 */
+  @Builder
+  private bluRaySheetBuilder() {
+    HarmonyBluRaySheet({
+      onCancel: () => { this.showBluRay = false; },
+      onPlay: (req: HarmonyPlaybackRequest) => { this.playMedia(req); }
+    })
   }
 }

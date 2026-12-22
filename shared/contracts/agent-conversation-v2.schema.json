@@ -1,0 +1,1419 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moviepilot.local/contracts/agent-conversation-v2.schema.json",
+  "title": "Agent 版本历史协商合同 v2（未启用）",
+  "description": "共享协议设计和独立黄金预期；不是当前后端/三端已实现声明。GET 是展示提交确认来源，done/queued/processing=false 均不是提交事实。v1 形状不变，v2 消费必须明确请求并验证响应确认头。",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Event"
+    },
+    {
+      "$ref": "#/$defs/SessionDetail"
+    },
+    {
+      "$ref": "#/$defs/CallbackResponse"
+    },
+    {
+      "$ref": "#/$defs/CapabilitiesResponse"
+    }
+  ],
+  "$defs": {
+    "UUID": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "规范小写带连字符 UUID；禁止大写、无连字符和尾换行。"
+    },
+    "Revision": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)$",
+      "not": {
+        "pattern": "[^0-9]"
+      },
+      "description": "无前导零的 ASCII 十进制非负字符串；客户端不得先转 JS number 比较。"
+    },
+    "MessageIDs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "RequestedTurnIDs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/UUID"
+      },
+      "uniqueItems": true,
+      "maxItems": 100
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "history_versions": {
+          "type": "array",
+          "items": {
+            "const": 2
+          },
+          "uniqueItems": true,
+          "maxItems": 1
+        }
+      },
+      "required": [
+        "history_versions"
+      ],
+      "additionalProperties": false,
+      "description": "[] 为当前未启用；[2] 只在全部发送/写者路径接齐且验收后宣告。"
+    },
+    "NegotiatedHeaders": {
+      "type": "object",
+      "properties": {
+        "X-MoviePilot-Agent-History": {
+          "const": "2"
+        }
+      },
+      "required": [
+        "X-MoviePilot-Agent-History"
+      ],
+      "additionalProperties": false
+    },
+    "PrepareRequest": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "显式会话种子必须包含非空白字符，不能依赖随机生成身份。"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "UnknownReceipt": {
+      "type": "object",
+      "properties": {
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_state": {
+          "const": "unknown"
+        }
+      },
+      "required": [
+        "client_turn_id",
+        "display_state"
+      ],
+      "additionalProperties": false
+    },
+    "AcceptedReceipt": {
+      "type": "object",
+      "properties": {
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_state": {
+          "const": "accepted"
+        },
+        "server_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "message_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 0
+        },
+        "commit_revision": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "client_turn_id",
+        "display_state",
+        "server_turn_id",
+        "message_ids",
+        "commit_revision"
+      ],
+      "additionalProperties": false
+    },
+    "CommittedReceipt": {
+      "type": "object",
+      "properties": {
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_state": {
+          "const": "committed"
+        },
+        "server_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "message_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "commit_revision": {
+          "$ref": "#/$defs/Revision"
+        }
+      },
+      "required": [
+        "client_turn_id",
+        "display_state",
+        "server_turn_id",
+        "message_ids",
+        "commit_revision"
+      ],
+      "additionalProperties": false
+    },
+    "TurnReceipt": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/UnknownReceipt"
+        },
+        {
+          "$ref": "#/$defs/AcceptedReceipt"
+        },
+        {
+          "$ref": "#/$defs/CommittedReceipt"
+        }
+      ]
+    },
+    "HistoryMeta": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "display_epoch": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "turn_receipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TurnReceipt"
+          },
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "version",
+        "display_epoch",
+        "display_revision",
+        "turn_receipts"
+      ],
+      "additionalProperties": false,
+      "description": "同一数据库行快照的版本和请求指定回执；不得携带输入摘要、凭据或正文副本。"
+    },
+    "AcceptedTurn": {
+      "type": "object",
+      "properties": {
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_state": {
+          "const": "accepted"
+        },
+        "server_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "message_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "maxItems": 0
+        },
+        "commit_revision": {
+          "type": "null"
+        },
+        "display_epoch": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
+        "input_message_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "client_turn_id",
+        "display_state",
+        "server_turn_id",
+        "message_ids",
+        "commit_revision",
+        "display_epoch",
+        "display_revision",
+        "replayed"
+      ],
+      "additionalProperties": false
+    },
+    "CommittedTurn": {
+      "type": "object",
+      "properties": {
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_state": {
+          "const": "committed"
+        },
+        "server_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "message_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "commit_revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "display_epoch": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "replayed": {
+          "const": true
+        },
+        "input_message_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "client_turn_id",
+        "display_state",
+        "server_turn_id",
+        "message_ids",
+        "commit_revision",
+        "display_epoch",
+        "display_revision",
+        "replayed"
+      ],
+      "additionalProperties": false
+    },
+    "Turn": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AcceptedTurn"
+        },
+        {
+          "$ref": "#/$defs/CommittedTurn"
+        }
+      ]
+    },
+    "SessionDetail": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "client_session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "preview": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "channel": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "user_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "username": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_chat_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+          }
+        },
+        "is_processing": {
+          "type": "boolean"
+        },
+        "history_meta": {
+          "$ref": "#/$defs/HistoryMeta"
+        }
+      },
+      "required": [
+        "session_id",
+        "messages",
+        "is_processing",
+        "history_meta"
+      ],
+      "additionalProperties": false
+    },
+    "PrepareResponse": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/SessionDetail"
+        }
+      },
+      "required": [
+        "success",
+        "message",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "HistoryResponse": {
+      "$ref": "#/$defs/PrepareResponse"
+    },
+    "HistoryReadExchange": {
+      "type": "object",
+      "properties": {
+        "request_headers": {
+          "$ref": "#/$defs/NegotiatedHeaders"
+        },
+        "query": {
+          "$ref": "#/$defs/HistoryQuery"
+        },
+        "response_headers": {
+          "$ref": "#/$defs/NegotiatedHeaders"
+        },
+        "response": {
+          "$ref": "#/$defs/HistoryResponse"
+        }
+      },
+      "required": [
+        "request_headers",
+        "query",
+        "response_headers",
+        "response"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilitiesResponse": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/Capabilities"
+        }
+      },
+      "required": [
+        "success",
+        "message",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "FailureResponse": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "const": false
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "data": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "success",
+        "message",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "HistoryQuery": {
+      "type": "object",
+      "properties": {
+        "client_turn_id": {
+          "$ref": "#/$defs/RequestedTurnIDs"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "StreamFile": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mime_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "local_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "StreamRequest": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "expected_display_epoch": {
+          "$ref": "#/$defs/UUID"
+        },
+        "text": {
+          "type": "string"
+        },
+        "display_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "images": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "audio_refs": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "files": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/StreamFile"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "choice_selection": {
+          "anyOf": [
+            {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/Selection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_message_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "original_chat_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "echo_user": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "session_id",
+        "client_turn_id",
+        "expected_display_epoch"
+      ],
+      "additionalProperties": false
+    },
+    "CallbackRequest": {
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "callback_data": {
+          "type": "string",
+          "minLength": 1
+        },
+        "original_message_id": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_chat_id": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "expected_display_epoch": {
+          "$ref": "#/$defs/UUID"
+        }
+      },
+      "required": [
+        "callback_data",
+        "session_id",
+        "client_turn_id",
+        "expected_display_epoch"
+      ],
+      "additionalProperties": false
+    },
+    "DisplaySaveRequest": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+          }
+        },
+        "expected_display_epoch": {
+          "$ref": "#/$defs/UUID"
+        },
+        "expected_display_revision": {
+          "$ref": "#/$defs/Revision"
+        }
+      },
+      "required": [
+        "messages",
+        "expected_display_epoch",
+        "expected_display_revision"
+      ],
+      "additionalProperties": false
+    },
+    "DisplaySaveResponse": {
+      "$ref": "#/$defs/HistoryResponse"
+    },
+    "ModernCallbackData": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "already_selected": {
+          "type": "boolean"
+        },
+        "display_message": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "traditional": {
+          "const": false
+        },
+        "original_message_id": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "original_chat_id": {
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "integer"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "choice_selection": {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/Selection"
+        },
+        "feedback": {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/Feedback"
+        },
+        "selection_message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "history_meta": {
+          "$ref": "#/$defs/HistoryMeta"
+        }
+      },
+      "required": [
+        "message",
+        "display_message",
+        "traditional",
+        "session_id",
+        "already_selected",
+        "choice_selection",
+        "feedback",
+        "selection_message_id",
+        "history_meta"
+      ],
+      "additionalProperties": false
+    },
+    "TraditionalCallbackData": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "display_message": {
+          "type": "string"
+        },
+        "traditional": {
+          "const": true
+        },
+        "original_message_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        "original_chat_id": {
+          "type": [
+            "string",
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "message",
+        "traditional"
+      ],
+      "additionalProperties": false
+    },
+    "CallbackResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "success": {
+              "const": true
+            },
+            "message": {
+              "type": "string"
+            },
+            "data": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/ModernCallbackData"
+                },
+                {
+                  "$ref": "#/$defs/TraditionalCallbackData"
+                }
+              ]
+            }
+          },
+          "required": [
+            "success",
+            "message",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/FailureResponse"
+        }
+      ]
+    },
+    "startEvent": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "start"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "assistant_message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turn": {
+          "$ref": "#/$defs/Turn"
+        }
+      },
+      "required": [
+        "type",
+        "session_id",
+        "turn"
+      ],
+      "additionalProperties": false
+    },
+    "steeringEvent": {
+      "type": "object",
+      "if": {
+        "properties": {
+          "status": {
+            "const": "applied"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "display_message",
+          "continuation_message_id"
+        ],
+        "properties": {
+          "display_message": {
+            "properties": {
+              "role": {
+                "const": "user"
+              }
+            }
+          }
+        }
+      },
+      "properties": {
+        "type": {
+          "const": "steering"
+        },
+        "assistant_message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "applied"
+          ]
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content": {
+          "type": "string"
+        },
+        "display_message": {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+        },
+        "continuation_message_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "turn": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/AcceptedTurn"
+            },
+            {
+              "properties": {
+                "replayed": {
+                  "const": false
+                }
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "status",
+        "message_id",
+        "turn"
+      ],
+      "additionalProperties": false
+    },
+    "SSEFrame": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "enum": [
+                "message",
+                ""
+              ]
+            },
+            "data": {
+              "$ref": "#/$defs/Event"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "const": "interaction-protected"
+            },
+            "data": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/Protected"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "event",
+            "data"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "event": {
+              "enum": [
+                "message",
+                ""
+              ]
+            },
+            "data": {
+              "const": "[DONE]"
+            },
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "data"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Event": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/startEvent"
+        },
+        {
+          "$ref": "#/$defs/steeringEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/deltaEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/toolEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/choiceEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/attachmentEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/message_updateEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/thinkingEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/doneEvent"
+        },
+        {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/errorEvent"
+        }
+      ]
+    },
+    "LocalMessage": {
+      "type": "object",
+      "properties": {
+        "ui_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "$ref": "agent-conversation-v1.schema.json#/$defs/Message"
+        }
+      },
+      "required": [
+        "ui_id",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "PendingTurn": {
+      "type": "object",
+      "properties": {
+        "client_turn_id": {
+          "$ref": "#/$defs/UUID"
+        },
+        "message_ui_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "anchor_message_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "client_turn_id",
+        "message_ui_ids",
+        "anchor_message_id"
+      ],
+      "additionalProperties": false
+    },
+    "RecoveryState": {
+      "type": "object",
+      "properties": {
+        "scope_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "display_epoch": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalMessage"
+          }
+        },
+        "pending_turns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingTurn"
+          }
+        }
+      },
+      "required": [
+        "scope_id",
+        "session_id",
+        "display_epoch",
+        "display_revision",
+        "messages",
+        "pending_turns"
+      ],
+      "additionalProperties": false
+    },
+    "RecoveryExpectation": {
+      "type": "object",
+      "properties": {
+        "display_epoch": {
+          "$ref": "#/$defs/UUID"
+        },
+        "display_revision": {
+          "$ref": "#/$defs/Revision"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalMessage"
+          }
+        },
+        "pending_client_turn_ids": {
+          "$ref": "#/$defs/RequestedTurnIDs"
+        },
+        "outcome": {
+          "enum": [
+            "applied",
+            "ignored_stale",
+            "conflict",
+            "unconfirmed",
+            "legacy_unconfirmed"
+          ]
+        },
+        "feedback_code": {
+          "enum": [
+            "none",
+            "revision_conflict",
+            "epoch_conflict",
+            "receipt_unknown",
+            "legacy_confirmation_unavailable"
+          ]
+        },
+        "automatic_post_count": {
+          "const": 0
+        },
+        "automatic_put_count": {
+          "const": 0
+        }
+      },
+      "required": [
+        "display_epoch",
+        "display_revision",
+        "messages",
+        "pending_client_turn_ids",
+        "outcome",
+        "feedback_code",
+        "automatic_post_count",
+        "automatic_put_count"
+      ],
+      "additionalProperties": false
+    },
+    "RecoveryAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "history"
+            },
+            "requested_client_turn_ids": {
+              "$ref": "#/$defs/RequestedTurnIDs"
+            },
+            "request_headers": {
+              "$ref": "#/$defs/NegotiatedHeaders"
+            },
+            "response_headers": {
+              "$ref": "#/$defs/NegotiatedHeaders"
+            },
+            "value": {
+              "$ref": "#/$defs/SessionDetail"
+            },
+            "expected": {
+              "$ref": "#/$defs/RecoveryExpectation"
+            }
+          },
+          "required": [
+            "kind",
+            "requested_client_turn_ids",
+            "request_headers",
+            "response_headers",
+            "value",
+            "expected"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "legacy_history"
+            },
+            "value": {
+              "$ref": "agent-conversation-v1.schema.json#/$defs/SessionDetail"
+            },
+            "expected": {
+              "$ref": "#/$defs/RecoveryExpectation"
+            }
+          },
+          "required": [
+            "kind",
+            "value",
+            "expected"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "RecoverySequence": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "const": "agent-history-v2"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1
+        },
+        "implementation_status": {
+          "const": "pending"
+        },
+        "initial": {
+          "$ref": "#/$defs/RecoveryState"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecoveryAction"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "id",
+        "domain",
+        "purpose",
+        "implementation_status",
+        "initial",
+        "actions"
+      ],
+      "additionalProperties": false
+    },
+    "Fixture": {
+      "type": "object",
+      "properties": {
+        "contractVersion": {
+          "const": 2
+        },
+        "implementation_status": {
+          "const": "pending"
+        },
+        "capabilities": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Capabilities"
+            },
+            {
+              "properties": {
+                "history_versions": {
+                  "maxItems": 0
+                }
+              }
+            }
+          ]
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "$ref": "contract-fixtures-v1.schema.json#/$defs/Case"
+          },
+          "minItems": 1
+        },
+        "sequences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecoverySequence"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "contractVersion",
+        "implementation_status",
+        "capabilities",
+        "cases",
+        "sequences"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -30,6 +30,6 @@
 ## 验证入口
 
 - 后端：`tests/integration/mediaserver/` 覆盖协议映射、无效时间、版本隔离和流清单契约。
-- iOS：`testNativePlaybackEngineSettingsAndMultiEngineSwitch` 覆盖真实受控视频起播、章节点击、竖屏分行、手动旋转、锁定/解锁及三内核热切换。夹具使用独立回环服务，不代表真实媒体服务器验收。
-- `tools/ios/test-api-smoke.py --only-test testNativePlaybackEngineSettingsAndMultiEngineSwitch --export-attachments` 可复用编译产物，在独立模拟器运行并导出界面截图。
+- iOS：`testNativeAetherPlayback` 覆盖受控视频起播、章节点击、竖屏分行、手动旋转、锁定与解锁，以及单内核播放菜单。夹具使用独立回环服务，不代表真实媒体服务器验收。
+- `tools/ios/test-api-smoke.py --only-test testNativeAetherPlayback --export-attachments` 可复用编译产物，在独立模拟器运行并导出界面截图。
 - `testNativeVideoChapterSeekKeepsCurrentMarker` 验证继续观看入口的章节即时高亮、铺满切换不改变方向/进度/暂停状态、三个独立入口，并导出横竖屏与实际展开的更多菜单截图。

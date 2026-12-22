@@ -5,6 +5,7 @@ members = [
   "crates/mp-core-api",
   "crates/mp-core-session",
   "crates/mp-core-plugin",
+  "crates/mp-device-smb",
   "crates/mp-ffi-uniffi",
   "crates/mp-ffi-ohos",
 ]

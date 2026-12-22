@@ -1,0 +1,357 @@
+import AetherEngine
+import Foundation
+import MoviePilotCore
+import UIKit
+import XCTest
+import zlib
+
+@testable import MoviePilot
+
+/// 使用两段无保护的合成原盘验收标题、章节和实际解码。
+@MainActor
+final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 只聚合已授权文件夹内的可用字幕，单个镜像不能隐式读取同目录的文件。
+  func testSidecarDiscoveryUsesAuthorizedFolderOnly() throws {
+    let files = FileManager.default
+    let sandbox = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let disc = sandbox.appendingPathComponent("Disc")
+    let subs = disc.appendingPathComponent("字幕")
+    defer { try? files.removeItem(at: sandbox) }
+    try files.createDirectory(at: subs, withIntermediateDirectories: true)
+    let rootSubtitle = disc.appendingPathComponent("Original.srt")
+    let nestedSubtitle = subs.appendingPathComponent("繁體.ass")
+    let outside = sandbox.appendingPathComponent("Unrelated.srt")
+    let bytes = Data("测试字幕".utf8)
+    for file in [rootSubtitle, nestedSubtitle, outside] {
+      try bytes.write(to: file)
+    }
+    try files.createSymbolicLink(
+      at: subs.appendingPathComponent("外链.srt"), withDestinationURL: outside)
+    try files.createSymbolicLink(
+      at: disc.appendingPathComponent("subs"), withDestinationURL: sandbox)
+    let iso = sandbox.appendingPathComponent("single.iso")
+    try bytes.write(to: iso)
+    XCTAssertEqual(NativeBluRayDisc.sidecarSubtitles(in: disc), [rootSubtitle, nestedSubtitle])
+    XCTAssertTrue(NativeBluRayDisc.sidecarSubtitles(in: iso).isEmpty)
+  }
+
+  /// 原盘列表含 4 秒和 8 秒章节，第二章在第二段视频内。
+  func testMultiClipDiscPlaysAndSeeksPastTheClipBoundary() async throws {
+    continueAfterFailure = false
+    let file = try unpackDisc()
+    let engine = try AetherPlaybackEngine()
+    let subtitle = file.deletingPathExtension().appendingPathExtension("srt")
+    try "1\n00:00:07,500 --> 00:00:11,800\n光盘外挂字幕\n".write(
+      to: subtitle, atomically: true, encoding: .utf8)
+    let scene = try XCTUnwrap(
+      UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+    let previousWindow = scene.windows.first { $0.isKeyWindow }
+    let window = UIWindow(windowScene: scene)
+    let presenter = UIViewController()
+    window.rootViewController = presenter
+    window.makeKeyAndVisible()
+    presenter.view.layoutIfNeeded()
+    defer {
+      let pending = engine.stop()
+      Task {
+        await pending?.value
+        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: subtitle)
+      }
+      window.isHidden = true
+      previousWindow?.makeKey()
+    }
+
+    let disc = try NativeBluRayDisc.read(file)
+    let main = try XCTUnwrap(disc.playlists.first { $0.id == disc.mainPlaylistID })
+    XCTAssertEqual(main.durationMs, 12_000)
+    XCTAssertEqual(main.chapterPositionsMs, [4_000, 8_000])
+
+    engine.attachVideoContainer(presenter.view)
+    engine.load(
+      source: EngineMediaSource(
+        url: disc.location, bluRayPlaylistID: main.id, bluRayDurationMs: main.durationMs),
+      isAudio: false, startPositionMs: 0, autoPlay: true, aspectFill: false, rate: 1,
+      subtitle: nil)
+    try await waitForPlayback(engine, after: 600, before: 5_000, timeout: .seconds(45))
+    XCTAssertEqual(engine.durationMs, 12_000)
+    XCTAssertTrue(engine.isSeekable)
+    XCTAssertTrue(engine.hasRenderedFrame)
+    XCTAssertFalse(engine.audioTracks.isEmpty)
+
+    engine.pause()
+    let pausedBy = ContinuousClock.now + .seconds(5)
+    while engine.isPlaying, ContinuousClock.now < pausedBy {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertFalse(engine.isPlaying)
+    engine.addExternalSubtitle(fileURL: subtitle)
+    engine.seek(toMs: main.chapterPositionsMs[1])
+    let seekDeadline = ContinuousClock.now + .seconds(8)
+    while abs(engine.currentTimeMs - 8_000) > 1_000, ContinuousClock.now < seekDeadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertEqual(engine.currentTimeMs, 8_000, accuracy: 1_000)
+    XCTAssertFalse(engine.isPlaying)
+    engine.play()
+    try await waitForPlayback(engine, after: 8_300, before: 11_900)
+    let overlay = try XCTUnwrap(
+      presenter.view.subviews.compactMap { $0 as? AetherSubtitleOverlayView }.first)
+    let subtitleDeadline = ContinuousClock.now + .seconds(2)
+    while !overlay.subviews.contains(where: { ($0 as? UILabel)?.text == "光盘外挂字幕" }),
+      ContinuousClock.now < subtitleDeadline
+    {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTAssertTrue(
+      overlay.subviews.contains { ($0 as? UILabel)?.text == "光盘外挂字幕" },
+      "应在原盘第二段显示按播放时间标记的外挂字幕")
+    let information = engine.samplePlaybackInfo()
+    XCTAssertNotNil(information[.videoCodec])
+    XCTAssertNotNil(information[.audioCodec])
+  }
+
+  /// 验证中文字幕采用先描边后填充的双通道绘制，字形内部保持纯白且不被黑边污染。
+  func testSubtitleOverlayRendersPureWhiteFillWithOuterOutline() throws {
+    let overlay = AetherSubtitleOverlayView(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+    let sample = "你有了目标\n你把它放在你的愿景板上"
+    overlay.render([SubtitleCue(id: 1, startTime: 0, endTime: 5, body: .text(sample))])
+    overlay.layoutIfNeeded()
+
+    let label = try XCTUnwrap(overlay.subviews.compactMap { $0 as? UILabel }.first)
+    XCTAssertEqual(label.text, sample)
+
+    let attributed = try XCTUnwrap(label.attributedText)
+    var hasStrokeAttribute = false
+    attributed.enumerateAttribute(
+      .strokeWidth, in: NSRange(location: 0, length: attributed.length)
+    ) { value, _, _ in
+      if value != nil { hasStrokeAttribute = true }
+    }
+    XCTAssertFalse(hasStrokeAttribute, "填充层文本不应携带 strokeWidth，避免重叠字形内部被黑边污染")
+
+    // 与纯填充基准对比：在相同画布内将描边层与纯白基准对齐采样，内部纯白像素不得变暗。
+    let scale: CGFloat = 3
+    let renderSize = label.bounds.size
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = false
+
+    let actualImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { ctx in
+      label.layer.render(in: ctx.cgContext)
+    }
+
+    let plainLabel = UILabel(frame: label.bounds)
+    plainLabel.numberOfLines = label.numberOfLines
+    plainLabel.textAlignment = label.textAlignment
+    plainLabel.lineBreakMode = label.lineBreakMode
+    plainLabel.attributedText = attributed
+    let referenceImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { ctx in
+      plainLabel.layer.render(in: ctx.cgContext)
+    }
+
+    let actual = try rgbaPixels(of: actualImage)
+    let reference = try rgbaPixels(of: referenceImage)
+    XCTAssertEqual(actual.width, reference.width)
+    XCTAssertEqual(actual.height, reference.height)
+
+    // 检查纯白核心像素：在 3×3 邻域均为不透明白字的位置，实际渲染必须保持纯白。
+    var coreChecked = 0
+    var pollutedCore = 0
+    var darkOutlinePixels = 0
+    for y in 1..<(reference.height - 1) {
+      for x in 1..<(reference.width - 1) {
+        let idx = (y * reference.width + x) * 4
+        let ar = actual.bytes[idx]
+        let ag = actual.bytes[idx + 1]
+        let ab = actual.bytes[idx + 2]
+        let aa = actual.bytes[idx + 3]
+        if aa >= 200 && ar <= 25 && ag <= 25 && ab <= 25 {
+          darkOutlinePixels += 1
+        }
+        var isCore = true
+        for dy in -1...1 where isCore {
+          for dx in -1...1 {
+            let nIdx = ((y + dy) * reference.width + (x + dx)) * 4
+            if reference.bytes[nIdx + 3] < 250 || reference.bytes[nIdx] < 250 {
+              isCore = false
+              break
+            }
+          }
+        }
+        if isCore {
+          coreChecked += 1
+          if ar < 250 || ag < 250 || ab < 250 {
+            pollutedCore += 1
+          }
+        }
+      }
+    }
+    XCTAssertGreaterThan(coreChecked, 500, "应采样到足够多的中文字形纯白核心像素")
+    XCTAssertGreaterThan(darkOutlinePixels, 500, "应存在清晰的外侧黑色描边像素")
+    XCTAssertEqual(pollutedCore, 0, "中文字形核心区域应保持纯白，不得被黑边或轮廓线污染")
+
+    // 同时在模拟亮黄/蓝背景上导出预览图附件，便于人工复核最终视觉效果。
+    let previewSize = CGSize(width: renderSize.width + 48, height: renderSize.height + 40)
+    let preview = UIGraphicsImageRenderer(size: previewSize, format: format).image { ctx in
+      UIColor(red: 0.90, green: 0.65, blue: 0.25, alpha: 1).setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      UIColor(red: 0.15, green: 0.55, blue: 0.78, alpha: 1).setFill()
+      ctx.fill(
+        CGRect(
+          x: previewSize.width / 2, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      actualImage.draw(at: CGPoint(x: 24, y: 20))
+    }
+    let attachment = XCTAttachment(image: preview)
+    attachment.name = "subtitle-pure-white-outline-preview"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  /// 验证弹幕采用单图层先描边后填充的双通道绘制，字形内部保持纯白且不被黑线污染。
+  func testDanmakuOverlayRendersPureWhiteFillWithOuterOutline() throws {
+    let overlay = DanmakuOverlayView(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+    let sample = "你有了目标 你把它放在你的愿景板上"
+    let item = DanmakuItem(timeMs: 0, mode: .top, colorRgb: 0xFFFFFF, text: sample)
+    overlay.layoutIfNeeded()
+    overlay.engine.opacity = 1.0
+    overlay.load(
+      timeline: PreparedDanmakuTimeline(rawCount: 1, filteredCount: 1, items: [item]),
+      currentPositionMs: 0)
+    defer { overlay.stopAndClear() }
+    overlay.syncPlayback(positionMs: 0, isPlaying: true, playbackRate: 1.0)
+    overlay.stepFrame(dt: 1.0 / 60.0)
+
+    let danmakuLayer = try XCTUnwrap(overlay.layer.sublayers?.first)
+    XCTAssertFalse(danmakuLayer is CATextLayer, "弹幕应使用双通道自绘图层而非负描边 CATextLayer")
+
+    let scale: CGFloat = 3
+    let renderSize = danmakuLayer.bounds.size
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = scale
+    format.opaque = false
+
+    let actualImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { ctx in
+      danmakuLayer.render(in: ctx.cgContext)
+    }
+
+    let font = UIFont.systemFont(ofSize: overlay.engine.effectiveFontSize, weight: .semibold)
+    let fill = NSAttributedString(
+      string: sample, attributes: [.font: font, .foregroundColor: UIColor.white])
+    let textSize = fill.size()
+    let horizontal = ceil(overlay.engine.effectiveFontSize * 6.0 / 200 + 2.0 + 1)
+    let referenceImage = UIGraphicsImageRenderer(size: renderSize, format: format).image { _ in
+      fill.draw(at: CGPoint(x: horizontal, y: (renderSize.height - textSize.height) / 2))
+    }
+
+    let actual = try rgbaPixels(of: actualImage)
+    let reference = try rgbaPixels(of: referenceImage)
+    XCTAssertEqual(actual.width, reference.width)
+    XCTAssertEqual(actual.height, reference.height)
+
+    var coreChecked = 0
+    var pollutedCore = 0
+    var darkOutlinePixels = 0
+    for y in 1..<(reference.height - 1) {
+      for x in 1..<(reference.width - 1) {
+        let idx = (y * reference.width + x) * 4
+        let ar = actual.bytes[idx]
+        let ag = actual.bytes[idx + 1]
+        let ab = actual.bytes[idx + 2]
+        let aa = actual.bytes[idx + 3]
+        if aa >= 150 && ar <= 35 && ag <= 35 && ab <= 35 {
+          darkOutlinePixels += 1
+        }
+        var isCore = true
+        for dy in -1...1 where isCore {
+          for dx in -1...1 {
+            let nIdx = ((y + dy) * reference.width + (x + dx)) * 4
+            if reference.bytes[nIdx + 3] < 250 || reference.bytes[nIdx] < 250 {
+              isCore = false
+              break
+            }
+          }
+        }
+        if isCore {
+          coreChecked += 1
+          if ar < 250 || ag < 250 || ab < 250 {
+            pollutedCore += 1
+          }
+        }
+      }
+    }
+    XCTAssertGreaterThan(coreChecked, 300, "应采样到足够多的弹幕中文字形纯白核心像素")
+    XCTAssertGreaterThan(darkOutlinePixels, 300, "弹幕应存在清晰的外侧黑色描边像素")
+    XCTAssertEqual(pollutedCore, 0, "弹幕中文字形核心区域应保持纯白，不得被黑线污染")
+
+    let previewSize = CGSize(width: renderSize.width + 48, height: renderSize.height + 40)
+    let preview = UIGraphicsImageRenderer(size: previewSize, format: format).image { ctx in
+      UIColor(red: 0.90, green: 0.65, blue: 0.25, alpha: 1).setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      UIColor(red: 0.15, green: 0.55, blue: 0.78, alpha: 1).setFill()
+      ctx.fill(
+        CGRect(
+          x: previewSize.width / 2, y: 0, width: previewSize.width / 2, height: previewSize.height))
+      actualImage.draw(at: CGPoint(x: 24, y: 20))
+    }
+    let attachment = XCTAttachment(image: preview)
+    attachment.name = "danmaku-pure-white-outline-preview"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
+  /// 读取 UIImage 的 RGBA8 字节数组用于像素级字幕描边校验。
+  private func rgbaPixels(of image: UIImage) throws -> (width: Int, height: Int, bytes: [UInt8]) {
+    let cgImage = try XCTUnwrap(image.cgImage)
+    let width = cgImage.width
+    let height = cgImage.height
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    let context = try XCTUnwrap(
+      bytes.withUnsafeMutableBytes { pointer in
+        CGContext(
+          data: pointer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+          bytesPerRow: width * 4, space: colorSpace, bitmapInfo: bitmapInfo)
+      })
+    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return (width, height, bytes)
+  }
+
+  /// 等待解码时钟实际前进，排除仅在请求 seek 时写入的目标时间。
+  private func waitForPlayback(
+    _ engine: AetherPlaybackEngine, after start: Int, before end: Int,
+    timeout: Duration = .seconds(15)
+  ) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+      if engine.isPlaying, (start..<end).contains(engine.currentTimeMs), engine.durationMs > 0 {
+        return
+      }
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    XCTFail("未到达光盘播放区间 \(start)..<\(end)，当前 \(engine.currentTimeMs)，总时长 \(engine.durationMs)")
+  }
+
+  /// 解压测试包内由 FFmpeg 和 tsMuxeR 生成的 12 秒 H.264/AC-3 合成光盘。
+  private func unpackDisc() throws -> URL {
+    let asset = try XCTUnwrap(
+      Bundle(for: Self.self).url(forResource: "TwoClips", withExtension: "iso.gz"))
+    let handle = try XCTUnwrap(gzopen(asset.path, "rb"))
+    defer { gzclose(handle) }
+    var data = Data()
+    var bytes = [UInt8](repeating: 0, count: 65_536)
+    let blockSize = UInt32(bytes.count)
+    while true {
+      let count = bytes.withUnsafeMutableBytes { gzread(handle, $0.baseAddress, blockSize) }
+      guard count >= 0, data.count < 8 * 1024 * 1024 else { throw CocoaError(.fileReadCorruptFile) }
+      if count == 0 { break }
+      data.append(contentsOf: bytes.prefix(Int(count)))
+    }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      .appendingPathExtension("iso")
+    try data.write(to: file, options: .atomic)
+    return file
+  }
+}

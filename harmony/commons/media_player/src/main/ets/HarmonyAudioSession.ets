@@ -25,6 +25,7 @@ import {
   HARMONY_SPEED_VALUES,
   DEFAULT_AUDIO_SPEED_INDEX,
   buildPlaybackResumeKey,
+  closeLocalPlaybackStream,
   hasNonEmptyHeaders
 } from './MediaPlayerModels';
 import {
@@ -440,12 +441,19 @@ export class HarmonyAudioSession {
     await this.loadTrackInternal(req, true);
   }
 
+  /** 切换音频时先释放旧播放器及本次切换独占的设备流。 */
   private async loadTrackInternal(req: HarmonyPlaybackRequest, resetSpeedToNormal: boolean): Promise<void> {
     const gen = ++this.loadGeneration;
-    if (this.activeReq) {
+    const previous = this.activeReq;
+    if (previous) {
       this.dispatchAudioSync('stop', true);
     }
     await this.releasePlayerOnly();
+    if (previous?.localStreamToken !== req.localStreamToken) { closeLocalPlaybackStream(previous); }
+    if (gen !== this.loadGeneration) {
+      if (this.activeReq?.localStreamToken !== req.localStreamToken) { closeLocalPlaybackStream(req); }
+      return;
+    }
     this.releaseArtworkPixelMap();
     this.audioSyncTracker.reset(req.playSessionId ?? '');
     this.audioStartedSent = false;
@@ -457,6 +465,7 @@ export class HarmonyAudioSession {
 
     const enrichedReq: HarmonyPlaybackRequest = {
       url: req.url,
+      localStreamToken: req.localStreamToken,
       fdPath: req.fdPath,
       cleanupTempOnClose: req.cleanupTempOnClose,
       headers: req.headers,
@@ -1502,6 +1511,7 @@ export class HarmonyAudioSession {
   stopAndRelease(): void {
     this.loadGeneration++;
     this.dispatchAudioSync('stop', true);
+    const stopped = this.activeReq;
     this.playing = false;
     this.buffering = false;
     this.activeSourceKey = '';
@@ -1514,7 +1524,7 @@ export class HarmonyAudioSession {
     this.lyricCues = [];
     this.plainLyricsLines = [];
     this.currentLyricIdx = -1;
-    this.releasePlayerOnly();
+    this.releasePlayerOnly().finally(() => { closeLocalPlaybackStream(stopped); });
     this.releaseArtworkPixelMap();
     this.stopBackgroundPlaybackIfNeeded();
     const sess = this.session;

@@ -6,6 +6,22 @@ import MoviePilotSession
 import SwiftUI
 import UIKit
 
+/// 为 iPad 标签提供固定大小的类型边界，避免 TabSection 在真机约 1 MB 的主线程栈上同时展开全部业务导航树。
+@MainActor
+private struct NativeIPadTabRoot: View {
+  private let makeContent: () -> AnyView
+
+  /// 只保存页面构建闭包，待标签根视图求值时再构建业务导航栈，释放 TabView / TabSection 的构建栈帧。
+  init<Content: View>(@ViewBuilder content: @escaping () -> Content) {
+    makeContent = { AnyView(content()) }
+  }
+
+  /// 在标签自己的更新阶段构建页面，并截断庞大导航树向 TabContent 泛型类型的传播。
+  var body: some View {
+    makeContent()
+  }
+}
+
 /// 已认证 MoviePilot 的原生主导航：统一 4+1 主架构（发现 / 订阅 / 我的 / 设置 + 右侧独立动态或全局搜索按钮），跨 iPhone、iPad 与 iPhone Duo 自适应呈现。
 @MainActor
 struct NativeV2MainShell: View {
@@ -32,6 +48,8 @@ struct NativeV2MainShell: View {
   @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @Environment(\.scenePhase) private var scenePhase
   @ObservedObject private var petStore: NativeAgentPetStore
+  @ObservedObject private var dashboardScheduleCoordinator:
+    NativeDashboardScheduleRefreshCoordinator
   @ObservedObject private var playbackLauncher = NativeMediaPlaybackLauncher.shared
   @ObservedObject private var pluginCapsuleManager = PluginCapsuleManager.shared
   @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -98,6 +116,8 @@ struct NativeV2MainShell: View {
     self.onLogout = onLogout
     _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
+    _dashboardScheduleCoordinator = ObservedObject(
+      wrappedValue: NativeDashboardScheduleRefreshCoordinator.shared(for: session))
     _selectedTab = State(
       initialValue: snapshot.user.allows(.init(category: .discovery)) ? .discover : .mine)
   }
@@ -118,7 +138,7 @@ struct NativeV2MainShell: View {
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .zIndex(40)
         }
-        if let miniMusic = playbackLauncher.miniMusicState {
+        if policyStore.isMusicEnabled, let miniMusic = playbackLauncher.miniMusicState {
           floatingMiniMusicBar(miniMusic)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .zIndex(45)
@@ -180,7 +200,12 @@ struct NativeV2MainShell: View {
       }
     }
     .environmentObject(dynamicActionCenter)
-    .onAppear { consumeSystemRouteIfNeeded() }
+    .onAppear {
+      consumeSystemRouteIfNeeded()
+      dashboardScheduleCoordinator.setActive(
+        selectedTab == .mine && UIApplication.shared.applicationState == .active)
+    }
+    .onDisappear { dashboardScheduleCoordinator.setActive(false) }
     .onChange(of: routeHub.pendingTarget) { _ in consumeSystemRouteIfNeeded() }
     .onChange(of: pluginCapsuleManager.restoreRequestNonce) { _ in
       if let target = pluginCapsuleManager.currentSession {
@@ -196,8 +221,59 @@ struct NativeV2MainShell: View {
         policyStore.refresh()
       }
     }
+    .onChange(of: selectedTab) { next in
+      dashboardScheduleCoordinator.setActive(
+        next == .mine && UIApplication.shared.applicationState == .active)
+    }
     .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
       policyStore.refresh()
+      dashboardScheduleCoordinator.setActive(selectedTab == .mine)
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
+    ) {
+      _ in
+      dashboardScheduleCoordinator.setActive(false)
+    }
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled {
+        minePath.removeAll { Self.isMusicDestination($0) }
+        subscriptionsPath.removeAll { Self.isMusicDestination($0) }
+        discoverPath = []
+        searchPath = []
+        if case .sidebarWorkspace(let destination) = selectedTab,
+          Self.isMusicDestination(destination)
+        {
+          selectedTab = .mine
+        }
+        playbackLauncher.dismissSessionBoundMusic()
+        let musicRailIDs = Set(
+          discoverModules.filter {
+            $0.id == .doubanMusic
+              || ["音乐", "music"].contains($0.customCategory?.lowercased() ?? "")
+          }.map { $0.id.rawValue })
+        discovery = NativeDiscoverContent(
+          featuredItems: discovery.featuredItems,
+          rails: discovery.rails.filter { !musicRailIDs.contains($0.id) }.map { rail in
+            NativeDiscoverRail(
+              id: rail.id, title: rail.title,
+              items: rail.items.filter {
+                policyStore.policy.allowsMediaType($0.mediaServerItemType)
+              }, hasMore: rail.hasMore, style: rail.style)
+          },
+          continueWatching: discovery.continueWatching.filter {
+            policyStore.policy.allowsMediaType($0.media.mediaServerItemType)
+          },
+          providers: discovery.providers.filter {
+            policyStore.policy.allowsMediaType($0.libraryType)
+              && $0.serverType?.lowercased() != "navidrome"
+          },
+          categories: discovery.categories.filter { $0.id != "music" },
+          moduleOrder: discovery.moduleOrder.filter { !musicRailIDs.contains($0.rawValue) },
+          isLoading: discovery.isLoading, loadFailed: discovery.loadFailed)
+        musicSeeds = [:]
+      }
+      discoveryAttempt += 1
     }
     .onChange(of: petStore.canShowFloatingAssistant) { allowed in
       if !allowed {
@@ -264,6 +340,7 @@ struct NativeV2MainShell: View {
       .presentationDragIndicator(.visible)
       .nativeAdaptiveSheetSizing()
       .nativeGlassSheet()
+      .environmentObject(policyStore)
     }
     .sheet(
       isPresented: $showsModuleSheet,
@@ -274,7 +351,9 @@ struct NativeV2MainShell: View {
         }
       }
     ) {
-      NativeDiscoverModulesSheet(initialModules: discoverModules) { updated in
+      NativeDiscoverModulesSheet(
+        initialModules: discoverModules, currentLanguage: currentLanguage
+      ) { updated in
         await saveDiscoverModules(updated)
       }
       .nativeAdaptiveSheetSizing()
@@ -729,18 +808,18 @@ struct NativeV2MainShell: View {
     TabView(selection: tabSelection) {
       if canDiscover {
         Tab(t("发现"), image: "DiscoverCards", value: Page.discover) {
-          discoveryTab
+          NativeIPadTabRoot { discoveryTab }
         }
         .accessibilityIdentifier("native-v2-tab-发现")
       }
       if canSubscribe {
         Tab(t("订阅"), systemImage: "bookmark", value: Page.subscriptions) {
-          subscriptionsTab
+          NativeIPadTabRoot { subscriptionsTab }
         }
         .accessibilityIdentifier("native-v2-tab-订阅")
       }
       Tab(value: Page.mine) {
-        mineTab
+        NativeIPadTabRoot { mineTab }
       } label: {
         if let avatar = displayedMineTabAvatar {
           Label {
@@ -755,7 +834,7 @@ struct NativeV2MainShell: View {
       .accessibilityIdentifier("native-v2-tab-我的")
 
       Tab(t("设置"), systemImage: "gearshape", value: Page.settings) {
-        settingsTab
+        NativeIPadTabRoot { settingsTab }
       }
       .accessibilityIdentifier("native-v2-tab-设置")
 
@@ -766,7 +845,7 @@ struct NativeV2MainShell: View {
           value: Page.search,
           role: trailingTabRole
         ) {
-          searchTab
+          NativeIPadTabRoot { searchTab }
         }
         .accessibilityIdentifier("native-v2-search-tab-item")
       }
@@ -775,18 +854,10 @@ struct NativeV2MainShell: View {
         TabSection(t("工作台")) {
           if canSubscribe {
             Tab(
-              t("我的订阅"), systemImage: "bookmark.fill",
-              value: Page.sidebarWorkspace(.subscriptions)
-            ) {
-              sidebarWorkspaceTab(.subscriptions)
-            }
-            .accessibilityIdentifier("native-sidebar-subscriptions")
-
-            Tab(
               t("订阅日历"), systemImage: "calendar",
               value: Page.sidebarWorkspace(.calendar)
             ) {
-              sidebarWorkspaceTab(.calendar)
+              NativeIPadTabRoot { sidebarWorkspaceTab(.calendar) }
             }
             .accessibilityIdentifier("native-sidebar-calendar")
           }
@@ -797,12 +868,12 @@ struct NativeV2MainShell: View {
       TabSection(t("快捷工具")) {
         if canDiscover {
           Tab(t("音乐"), systemImage: "music.note.list", value: Page.sidebarWorkspace(.music)) {
-            sidebarWorkspaceTab(.music)
+            NativeIPadTabRoot { sidebarWorkspaceTab(.music) }
           }
           .accessibilityIdentifier("native-sidebar-music")
         }
         Tab(t("智能助手"), systemImage: "text.bubble", value: Page.sidebarWorkspace(.agent)) {
-          sidebarWorkspaceTab(.agent)
+          NativeIPadTabRoot { sidebarWorkspaceTab(.agent) }
         }
         .accessibilityIdentifier("native-sidebar-agent")
       }
@@ -964,7 +1035,8 @@ struct NativeV2MainShell: View {
           NativeDashboardPage(
             session: session,
             snapshot: snapshot,
-            currentLanguage: currentLanguage
+            currentLanguage: currentLanguage,
+            scheduleCoordinator: dashboardScheduleCoordinator
           )
         } else {
           memberDashboardView
@@ -1147,6 +1219,7 @@ struct NativeV2MainShell: View {
       NativeDiscoverPage(
         session: session,
         content: discovery,
+        currentLanguage: currentLanguage,
         artwork: { reference, role, useCookies in
           AnyView(
             NativeMediaArtwork(
@@ -1202,6 +1275,7 @@ struct NativeV2MainShell: View {
         },
         onOpenCategory: { categoryID in
           let source = NativeExploreSourceKind(rawValue: categoryID) ?? .tmdbMovies
+          guard policyStore.isMusicEnabled || source != .music else { return }
           discoverPath.append(.explore(source))
         },
         onPlayContinueWatching: { item in
@@ -1267,7 +1341,9 @@ struct NativeV2MainShell: View {
           case .music(let seed):
             NativeMusicAlbumDetailPage(session: session, seed: seed)
           case .rail(let rail):
-            NativeDiscoverRailGrid(session: session, rail: rail) { page in
+            NativeDiscoverRailGrid(
+              session: session, rail: rail, currentLanguage: currentLanguage
+            ) { page in
               try await loadRailPage(rail.id, page: page)
             } destination: { identity in
               if identity.type == "音乐",
@@ -1333,7 +1409,7 @@ struct NativeV2MainShell: View {
     case .explore(let source):
       NativeExplorePage(session: session, initialSource: source)
     case .music:
-      NativeMusicPage(session: session)
+      if policyStore.isMusicEnabled { NativeMusicPage(session: session) }
     case .subscriptions:
       NativeSubscriptionsPage(
         session: session,
@@ -1365,10 +1441,10 @@ struct NativeV2MainShell: View {
       NativeChannelAuthorizationPage(session: session, isSuperuser: snapshot.user.isSuperuser)
     case .mediaServersManage:
       NativeMediaServersManagePage(session: session)
-    case .mediaServerBindings:
-      NativeMediaServerAccountBindingsPage(session: session)
     case .playbackSettings:
       NativePlaybackPreferencesPage(session: session)
+    case .assistantSettings:
+      NativeAssistantSettingsPage(session: session)
     }
   }
 
@@ -1472,7 +1548,22 @@ struct NativeV2MainShell: View {
       NativeMediaPlaybackLauncher.shared.dismissFullScreenPlayerIfNeeded(animated: false)
     }
     runAfterModalDismissal(for: target) {
-      applySystemRouteTarget(target)
+      if !policyStore.hasLoadedOnce {
+        Task { @MainActor in
+          _ = await policyStore.ensureLoaded()
+          applySystemRouteTarget(target)
+        }
+      } else {
+        applySystemRouteTarget(target)
+      }
+    }
+  }
+
+  /// 识别全局音乐开关约束的工作台页面与分类订阅。
+  private static func isMusicDestination(_ destination: NativeWorkspaceDestination) -> Bool {
+    switch destination {
+    case .music, .explore(.music), .subscriptionsFiltered(.music): true
+    default: false
     }
   }
 
@@ -1493,6 +1584,7 @@ struct NativeV2MainShell: View {
         return
       }
       let source = rawSource.flatMap(NativeExploreSourceKind.init(rawValue:)) ?? .tmdbMovies
+      guard policyStore.isMusicEnabled || source != .music else { return }
       selectedTab = .discover
       discoverPath = [.explore(source)]
 
@@ -1511,7 +1603,7 @@ struct NativeV2MainShell: View {
       }
       searchPath = []
       pendingSearchQuery = query
-      pendingSearchKind = kind
+      pendingSearchKind = !policyStore.isMusicEnabled && kind == "music" ? nil : kind
       selectedTab = .search
 
     case .mediaDetail(let source, let mediaID, let mediaType):
@@ -1572,7 +1664,7 @@ struct NativeV2MainShell: View {
       showsAgentSheet = true
 
     case .music:
-      guard canDiscover else {
+      guard canDiscover && policyStore.isMusicEnabled else {
         routeHub.postBanner(t("当前账号没有访问音乐中心的权限。"))
         return
       }
@@ -1603,7 +1695,6 @@ struct NativeV2MainShell: View {
       }
       guard let domain = Self.systemModuleDomain(for: rawDomain) else { return }
       openSettingsDestination(.systemModule(domain))
-
     case .channelAuth:
       openSettingsDestination(.channelAuth)
 
@@ -1823,11 +1914,16 @@ struct NativeV2MainShell: View {
 
   /// 从 MoviePilot 发现、推荐与媒体服务器端点读取真实海报与进度，已加载过则静默复用缓存，仅显式刷新时重拉。
   private func loadDiscovery(forceRefresh: Bool = false) async {
+    guard !Task.isCancelled else { return }
     if !forceRefresh && hasLoadedDiscoveryOnce && !discovery.rails.isEmpty {
+      _ = await policyStore.ensureLoaded()
       return
     }
     let generation = UUID()
     discoveryGeneration = generation
+    _ = await policyStore.ensureLoaded()
+    // 首次策略读取可能关闭音乐并触发新加载；旧等待者不得恢复后覆盖新一代资格。
+    guard !Task.isCancelled, discoveryGeneration == generation else { return }
     let showLoading = discovery.rails.isEmpty && discovery.featuredItems.isEmpty
     if showLoading {
       discovery = NativeDiscoverContent(
@@ -1853,13 +1949,15 @@ struct NativeV2MainShell: View {
     extraRecommendSources = loadedExtraSources
     let resolvedModules = NativeDiscoverModuleItem.merged(
       saved: loadedModules ?? discoverModules,
-      extraSources: loadedExtraSources
+      extraSources: loadedExtraSources, musicEnabled: policyStore.isMusicEnabled
     )
     discoverModules = resolvedModules
     let enabledSet = Set(resolvedModules.filter(\.enabled).map(\.id))
 
     let enabledPluginSources: [(NativeDiscoverModuleID, RecommendSource)] =
-      loadedExtraSources
+      loadedExtraSources.filter {
+        policyStore.isMusicEnabled || !["音乐", "music"].contains($0.type.lowercased())
+      }
       .compactMap { src in
         let modID = NativeDiscoverModuleID.pluginRecommend(src.apiPath)
         return enabledSet.contains(modID) ? (modID, src) : nil
@@ -1867,7 +1965,7 @@ struct NativeV2MainShell: View {
     async let pluginRailsTask = fetchEnabledPluginRecommendRails(enabledPluginSources)
 
     async let doubanMusicTask: [NativeDiscoverMusicItem]? =
-      enabledSet.contains(.doubanMusic)
+      policyStore.isMusicEnabled && enabledSet.contains(.doubanMusic)
       ? (try? requestRecommendMusic("music_douban", page: 1)) : nil
     async let doubanShowingTask: [NativeDiscoverAPIItem]? =
       enabledSet.contains(.doubanShowing)
@@ -2018,7 +2116,7 @@ struct NativeV2MainShell: View {
         posterReference: doubanMusic?.first?.coverURL
           ?? doubanMusic?.first?.posterPath
           ?? projectedMovies?.dropFirst(2).first?.posterReference),
-    ]
+    ].filter { policyStore.isMusicEnabled || $0.id != NativeExploreSourceKind.music.rawValue }
 
     let heroPool: [(NativeDiscoverAPIItem, String)] =
       (trending?.isEmpty == false
@@ -2403,12 +2501,16 @@ struct NativeV2MainShell: View {
     ).value
   }
 
-  /// 读取媒体服务器分类媒体库，展示库名、数量与封面。
+  /// 读取服务端同步范围内的媒体库，供发现页展示库名、数量与封面。
   private func requestMediaServerLibraries(server: String) async throws
     -> [NativeMediaServerLibrary]
   {
     let endpoint = try APIEndpoint(
-      path: ["mediaserver", "library"], query: [URLQueryItem(name: "server", value: server)])
+      path: ["mediaserver", "library"],
+      query: [
+        URLQueryItem(name: "server", value: server),
+        URLQueryItem(name: "hidden", value: "true"),
+      ])
     return try await session.request(
       endpoint, as: [NativeMediaServerLibrary].self, requiring: .init(category: .discovery)
     ).value
@@ -2493,9 +2595,13 @@ struct NativeV2MainShell: View {
       let body = try JSONSerialization.data(withJSONObject: payload)
       let endpoint = try APIEndpoint(
         path: ["subscribe"], method: .post, body: body, trailingSlash: true)
-      try await session.perform(endpoint, requiring: .init(category: .subscribe))
+      let created = try await session.request(
+        endpoint, as: NativeQuickSubscribeCreatedPayload?.self,
+        requiring: .init(category: .subscribe)
+      ).value
       NativePageDataCache.shared.remove("subscriptions|list", session: session)
       routeHub.postBanner("已添加订阅「\(media.title)」。")
+      routeHub.postBanner("已添加「\(media.title)」订阅。")
     } catch {
       routeHub.postBanner("添加订阅「\(media.title)」失败，请稍后重试。")
     }
@@ -2505,6 +2611,7 @@ struct NativeV2MainShell: View {
   private func requestRecommendMusic(
     _ source: String, page: Int
   ) async throws -> [NativeDiscoverMusicItem] {
+    guard policyStore.isMusicEnabled else { return [] }
     let endpoint = try APIEndpoint(
       path: ["recommend", source], query: [URLQueryItem(name: "page", value: String(page))])
     return try await session.request(
@@ -2593,15 +2700,13 @@ struct NativeV2MainShell: View {
   private func projectContinueWatching(_ item: NativeMediaServerPlayItem, server: String)
     -> NativeDiscoverProgress?
   {
-    guard let title = item.title, !title.isEmpty else { return nil }
+    guard policyStore.policy.allowsMediaType(item.type), let title = item.title, !title.isEmpty
+    else { return nil }
     let rawItemID = item.itemID?.value ?? item.id?.value
     let identifier = rawItemID ?? title
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)
     let rawPercent = item.percent ?? 0
     let normalized = rawPercent > 1 ? rawPercent / 100.0 : rawPercent
-    let label =
-      rawPercent > 0
-      ? "看到 \(Int(min(max(normalized * 100, 0), 100).rounded()))%" : (item.subtitle ?? "继续观看")
     let media = NativeDiscoverMedia(
       id: "playing|\(identifier)",
       title: title,
@@ -2614,7 +2719,7 @@ struct NativeV2MainShell: View {
       mediaServerItemType: item.type
     )
     return NativeDiscoverProgress(
-      media: media, progress: normalized, progressLabel: label,
+      media: media, progress: normalized,
       itemID: rawItemID, server: resolvedServer)
   }
 
@@ -2622,7 +2727,8 @@ struct NativeV2MainShell: View {
   private func projectLatestItem(_ item: NativeMediaServerPlayItem, server: String)
     -> NativeDiscoverMedia?
   {
-    guard let title = item.title, !title.isEmpty else { return nil }
+    guard policyStore.policy.allowsMediaType(item.type), let title = item.title, !title.isEmpty
+    else { return nil }
     let rawItemID = item.itemID?.value ?? item.id?.value
     let identifier = rawItemID ?? title
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)
@@ -2765,8 +2871,8 @@ enum NativeWorkspaceDestination: Hashable {
   case appearance
   case channelAuth
   case mediaServersManage
-  case mediaServerBindings
   case playbackSettings
+  case assistantSettings
 }
 
 /// 发现导航栈只接收已加载的分区、可验证媒体身份、媒体服务器目标或受控业务页面。
@@ -2953,6 +3059,8 @@ struct NativeMediaArtwork: View {
   let role: NativeDiscoverArtworkRole
   let maximumWidth: Int
   var useCookies: Bool = false
+  var contentMode: ContentMode = .fill
+  var alignment: Alignment = .center
   var onImageResolved: ((UIImage) -> Void)? = nil
   @Environment(\.colorScheme) private var colorScheme
   @State private var image: NativeImageAsset?
@@ -2970,14 +3078,15 @@ struct NativeMediaArtwork: View {
     return GeometryReader { bounds in
       Group {
         if let resolvedImage {
-          NativeImageView(asset: resolvedImage)
+          NativeImageView(asset: resolvedImage, contentMode: contentMode)
         } else {
           placeholder
         }
       }
-      .frame(width: bounds.size.width, height: bounds.size.height)
+      .frame(width: bounds.size.width, height: bounds.size.height, alignment: alignment)
       .clipped()
     }
+    .petCardEdge(role == .poster || role == .continueWatching)
     .task(id: key) { await load(for: key) }
     .accessibilityHidden(true)
   }
@@ -4469,4 +4578,16 @@ struct NativeLaunchSplashView: View {
     .ignoresSafeArea()
     .accessibilityIdentifier("native-launch-splash")
   }
+}
+
+/// 发现卡片快捷订阅新增成功返回的订阅主键载荷。
+private struct NativeQuickSubscribeCreatedPayload: Decodable, Sendable {
+  let id: Int?
+}
+
+/// 发现卡片快捷订阅后打开规则编辑器的目标载体。
+private struct NativeQuickSubscribeEditorTarget: Identifiable {
+  let subscribeID: Int
+  let title: String
+  var id: Int { subscribeID }
 }

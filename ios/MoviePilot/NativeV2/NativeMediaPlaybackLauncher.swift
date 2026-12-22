@@ -17,7 +17,7 @@ struct NativeMiniMusicState {
   let hasNext: Bool
 }
 
-/// 原生媒体播放调度器：脱离 WebCoordinator 直接拉起 `MediaPlaybackViewController`（VLCKit/AVKit/PiP），支持媒体服务器流、音乐队列、存储文件、系统打开的本地音视频文件与外部直链播放，以及可最小化悬浮音乐迷你条。
+/// 原生媒体播放调度器负责媒体服务器流、音乐队列、存储文件、外部直链和画中画。
 @MainActor
 final class NativeMediaPlaybackLauncher: ObservableObject {
   static let shared = NativeMediaPlaybackLauncher()
@@ -120,40 +120,65 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queue: [MediaPlaybackQueueItem] = [],
     queueIndex: Int = 0,
     trackSelection: MediaPlaybackTrackSelection? = nil,
-    resumeAutomatically: Bool = false
+    resumeAutomatically: Bool = false,
+    partItemID: String? = nil
   ) async -> String? {
     do {
       let auth = try session.playbackAuthorization()
       let client = MediaPlaybackClient(
         address: auth.address, accessToken: auth.accessToken, accountID: session.user.id)
-      let shouldResolveSiblingQueue = queue.isEmpty
-      async let manifestTask = client.loadManifest(
-        itemId: itemID, server: server, mediaSourceId: trackSelection?.mediaSourceID)
-      async let detailTask: MediaServerItemDetailDTO? =
-        shouldResolveSiblingQueue
-        ? Self.fetchMediaServerDetail(session: session, itemID: itemID, server: server)
-        : nil
-      let manifest = try await manifestTask
-      let detail = await detailTask
-
+      let detail = await Self.fetchMediaServerDetail(
+        session: session, itemID: itemID, server: server)
+      let detailID = MediaServerMultipart.detailItemID(
+        itemID: itemID, sourceID: trackSelection?.mediaSourceID, serverType: detail?.serverType)
+      let selectedDetail =
+        detailID == itemID ? detail : await client.loadDetail(itemId: detailID, server: server)
       var resolvedQueue = queue
       var resolvedQueueIndex = queueIndex
-      if resolvedQueue.isEmpty, manifest.mediaType != "audio", let detail {
-        if let resolved = await Self.resolveSiblingEpisodeQueue(
-          session: session,
-          detail: detail,
-          fallbackItemID: itemID,
-          fallbackServer: manifest.server ?? server
-        ) {
-          resolvedQueue = resolved.queue
-          resolvedQueueIndex = resolved.index
-        }
+      if resolvedQueue.isEmpty, let detail,
+        let resolved = await Self.resolveSiblingEpisodeQueue(
+          session: session, detail: detail, fallbackItemID: itemID, fallbackServer: server)
+      {
+        resolvedQueue = resolved.queue
+        resolvedQueueIndex = resolved.index
       }
+      var playID = itemID
+      var selection = trackSelection
+      if let selectedDetail {
+        let parts = MediaPlaybackQueueItem.parts(
+          detail: selectedDetail, title: title, artworkURL: artworkURL?.absoluteString)
+        if !parts.isEmpty {
+          let partIndex = partItemID.flatMap { id in parts.firstIndex { $0.itemId == id } } ?? 0
+          if let partItemID, parts[partIndex].itemId != partItemID { return "所选分段已不可用，请刷新详情后重试。" }
+          if resolvedQueue.isEmpty {
+            resolvedQueue = parts
+            resolvedQueueIndex = partIndex
+          } else if resolvedQueue.indices.contains(resolvedQueueIndex) {
+            resolvedQueue.replaceSubrange(resolvedQueueIndex...resolvedQueueIndex, with: parts)
+            resolvedQueueIndex += partIndex
+          }
+          let part = parts[partIndex]
+          playID = part.itemId
+          selection = trackSelection ?? MediaPlaybackTrackSelection()
+          selection?.mediaSourceID = part.mediaSourceId
+          if partIndex > 0 {
+            selection?.audioOrdinal = nil
+            selection?.subtitleOrdinal = nil
+            selection?.subtitleExternalID = nil
+          }
+        } else if partItemID != nil {
+          return "所选分段已不可用，请刷新详情后重试。"
+        }
+      } else if partItemID != nil {
+        return "无法读取分段详情，请稍后重试。"
+      }
+      let manifest = try await client.loadManifest(
+        itemId: playID, server: server, mediaSourceId: selection?.mediaSourceID)
       return present(
         manifest: manifest, client: client, instanceID: session.instance.id,
-        itemID: itemID, title: title.isEmpty ? manifest.title : title, artworkURL: artworkURL,
+        itemID: playID, title: title.isEmpty ? manifest.title : title, artworkURL: artworkURL,
         queue: resolvedQueue, queueIndex: resolvedQueueIndex,
-        initialTrackSelection: trackSelection,
+        initialTrackSelection: selection,
         resumeAutomatically: resumeAutomatically)
     } catch MediaPlaybackError.unauthorized {
       session.handleExternalUnauthorized()
@@ -239,6 +264,8 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     queue: [MediaPlaybackQueueItem] = [],
     queueIndex: Int = 0
   ) async -> String? {
+    let policy = await NativeGlobalUserPolicyStore.shared(for: session).ensureLoaded()
+    guard policy.isMusicEnabled else { return "当前服务器已关闭音乐功能。" }
     do {
       let auth = try session.playbackAuthorization()
       let client = MediaPlaybackClient(
@@ -306,6 +333,38 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     launchExternalPlayback(request)
   }
 
+  /// 播放授权光盘中的一个列表，直到解码结束才释放系统文件权限。
+  func playLocalBluRay(
+    _ disc: NativeBluRayDisc, playlist: NativeBluRayDisc.Playlist,
+    subtitles: [URL], preferredSubtitle: URL?, securityScopeLease: SecurityScopedResourceLease,
+    subtitleLeases: [SecurityScopedResourceLease]
+  ) -> String? {
+    let version = (try? disc.location.resourceValues(forKeys: [
+      .fileSizeKey, .contentModificationDateKey,
+    ]))
+    let modified = version?.contentModificationDate?.timeIntervalSince1970 ?? 0
+    let name = disc.location.lastPathComponent
+    let itemID = "disc:\(name):\(version?.fileSize ?? 0):\(modified):\(playlist.id)"
+    let subtitleTracks = subtitles.enumerated().map { index, url in
+      MediaPlaybackSubtitle(
+        subtitleId: "disc-subtitle-\(index)", title: url.lastPathComponent, language: nil, url: url)
+    }
+    let manifest = MediaPlaybackManifest(
+      itemId: itemID, server: nil, title: name, contentUrl: disc.location, mediaType: "video",
+      artist: nil, album: nil, subtitles: subtitleTracks,
+      chapters: playlist.chapterPositionsMs.map {
+        PlaybackChapter(startMs: $0, title: "", imageUrl: nil)
+      }, lyricsUrl: nil, durationMs: playlist.durationMs, bluRayPlaylistID: playlist.id)
+    let trackSelection = subtitleTracks.first { $0.url == preferredSubtitle }.map {
+      MediaPlaybackTrackSelection(subtitleExternalID: $0.subtitleId)
+    }
+    return present(
+      manifest: manifest, client: nil, instanceID: MediaPlaybackViewController.externalPlaybackNamespace,
+      itemID: itemID, title: name, artworkURL: nil, queue: [], queueIndex: 0,
+      initialTrackSelection: trackSelection,
+      securityScopeLease: securityScopeLease, subtitleLeases: subtitleLeases)
+  }
+
   /// 接收 `moviepilot://play?url=...` 外部直链流；无需登录 MoviePilot 且不附带任何账号凭据。
   func enqueueOrPlayExternalURL(
     url: URL,
@@ -319,6 +378,20 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     }
     pendingExternalPlayback = nil
     launchExternalPlayback(request)
+  }
+
+  /// 播放设备端 SMB 的临时 Range 流，结束时释放该文件的本地端口及远端句柄。
+  func playDeviceSmb(
+    url: URL, fileName: String, kind: PlayableMediaKind, itemID: String,
+    onClose: @escaping @MainActor () -> Void
+  ) -> String? {
+    let manifest = MediaPlaybackManifest(
+      itemId: itemID, server: nil, title: fileName, contentUrl: url, mediaType: kind.rawValue,
+      artist: nil, album: nil, subtitles: [], lyricsUrl: nil)
+    return present(
+      manifest: manifest, client: nil, instanceID: MediaPlaybackViewController.externalPlaybackNamespace,
+      itemID: itemID, title: fileName, artworkURL: nil, queue: [], queueIndex: 0,
+      onFinish: onClose)
   }
 
   /// 窗口完成挂载并可见后消费冷启动期间排队的本地文件或外部直链播放请求。
@@ -338,6 +411,19 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       minimizedPlayer = nil
       miniMusicState = nil
       dismissController(mini, animated: animated)
+    }
+  }
+
+  /// 音乐关闭后结束服务会话绑定的音频，独立文件和影视播放器继续运行。
+  func dismissSessionBoundMusic() {
+    if let player = activePlayer, player.isSessionBound && player.isMusicPlayback {
+      activePlayer = nil
+      dismissController(player, animated: false)
+    }
+    if let mini = minimizedPlayer, mini.isSessionBound {
+      minimizedPlayer = nil
+      miniMusicState = nil
+      dismissController(mini, animated: false)
     }
   }
 
@@ -606,7 +692,9 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
     initialTrackSelection: MediaPlaybackTrackSelection? = nil,
     resumeAutomatically: Bool = false,
     deleteContentFileOnClose: Bool = false,
-    securityScopeLease: SecurityScopedResourceLease? = nil
+    securityScopeLease: SecurityScopedResourceLease? = nil,
+    subtitleLeases: [SecurityScopedResourceLease] = [],
+    onFinish: (@MainActor () -> Void)? = nil
   ) -> String? {
     dismissActivePlayer(animated: false)
     guard let presenter = Self.topViewController() else {
@@ -626,6 +714,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
       resumeAutomatically: resumeAutomatically,
       deleteContentFileOnClose: deleteContentFileOnClose,
       securityScopeLease: securityScopeLease,
+      subtitleLeases: subtitleLeases,
       onMinimize: { [weak self] vc in
         guard let self else { return }
         self.minimizedPlayer = vc
@@ -647,6 +736,7 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
         }
       },
       onClosePlayback: { [weak self] vc in
+        onFinish?()
         if self?.activePlayer === vc { self?.activePlayer = nil }
         if self?.minimizedPlayer === vc {
           self?.minimizedPlayer = nil

@@ -1,7 +1,7 @@
 import Foundation
 
 /// 媒体服务器浏览支持的标准排序方式（与后端 `/api/v1/mediaserver/browse` 协议一致）。
-public enum MediaServerBrowseSort: String, CaseIterable, Identifiable, Hashable, Sendable {
+public enum MediaServerBrowseSort: String, CaseIterable, Codable, Identifiable, Hashable, Sendable {
   case dateCreated = "date_created"
   case premiereDate = "premiere_date"
   case rating = "rating"
@@ -28,7 +28,8 @@ public enum MediaServerBrowseSort: String, CaseIterable, Identifiable, Hashable,
 }
 
 /// 媒体服务器浏览的观看状态筛选条件。
-public enum MediaServerPlayedFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
+public enum MediaServerPlayedFilter: String, CaseIterable, Codable, Identifiable, Hashable, Sendable
+{
   case all = ""
   case unplayed = "unplayed"
   case played = "played"
@@ -702,12 +703,14 @@ public struct MediaServerBrowsePageDTO: Decodable, Sendable {
   public let startIndex: Int
   public let limit: Int
   public let hasMore: Bool
+  public let nextStartIndex: Int
 
   private enum CodingKeys: String, CodingKey {
     case items, limit
     case totalCount = "total_count"
     case startIndex = "start_index"
     case hasMore = "has_more"
+    case nextStartIndex = "next_start_index"
   }
 
   public init(from decoder: Decoder) throws {
@@ -717,7 +720,27 @@ public struct MediaServerBrowsePageDTO: Decodable, Sendable {
     startIndex = (try? container.decodeIfPresent(Int.self, forKey: .startIndex)) ?? 0
     limit = (try? container.decodeIfPresent(Int.self, forKey: .limit)) ?? 30
     hasMore = (try? container.decodeIfPresent(Bool.self, forKey: .hasMore)) ?? false
+    nextStartIndex =
+      (try? container.decodeIfPresent(Int.self, forKey: .nextStartIndex))
+      ?? (startIndex + items.count)
   }
+}
+
+/// 当前媒体库全部排序结果中某个字母的首条匹配位置。
+public struct MediaServerBrowseIndexEntry: Decodable, Equatable, Sendable {
+  public let letter: String
+  public let offset: Int
+  public let itemID: String
+
+  private enum CodingKeys: String, CodingKey {
+    case letter, offset
+    case itemID = "item_id"
+  }
+}
+
+/// 服务端索引只包含有实际条目的字母。
+public struct MediaServerBrowseIndex: Decodable, Sendable {
+  public let entries: [MediaServerBrowseIndexEntry]
 }
 
 /// 媒体库可用筛选项与排序键。
@@ -804,6 +827,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
   public let resumePositionMs: Int?
   public let useCookies: Bool?
   public let mediaSources: [MediaServerSourceDTO]
+  public let partCount: Int?
+  public let parts: [MediaServerPartDTO]
   public let playUrl: String?
   public let canPlay: Bool
 
@@ -884,10 +909,13 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     case resumePositionMs = "resume_position_ms"
     case useCookies = "use_cookies"
     case mediaSources = "media_sources"
+    case partCount = "part_count"
+    case parts
     case playUrl = "play_url"
     case canPlay = "can_play"
   }
 
+  /// 兼容旧后端缺少分卷字段的详情响应。
   public init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     itemId =
@@ -951,6 +979,8 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     useCookies = try container.decodeIfPresent(Bool.self, forKey: .useCookies)
     mediaSources =
       (try? container.decodeIfPresent([MediaServerSourceDTO].self, forKey: .mediaSources)) ?? []
+    partCount = try? container.decodeIfPresent(Int.self, forKey: .partCount)
+    parts = (try? container.decodeIfPresent([MediaServerPartDTO].self, forKey: .parts)) ?? []
     playUrl = try container.decodeIfPresent(String.self, forKey: .playUrl)
     canPlay = (try? container.decodeIfPresent(Bool.self, forKey: .canPlay)) ?? true
   }
@@ -1084,6 +1114,201 @@ public struct MediaPlaybackTrackSelection: Hashable, Sendable {
     copy.audioLanguage = stream.language
     copy.audioDisplayTitle = stream.resolvedLabel
     return copy
+  }
+}
+
+/// 媒体服务器详情页播前版本/音轨/字幕选择状态：
+/// 按条目 `itemID` 独立缓存媒体源列表与已选轨道，既支持电影/单集自带 `mediaSources`，
+/// 也支持剧集/分季容器页预加载分集多版本，确保绝不会将条目 A 的 `media_source_id` 串传给条目 B。
+public struct MediaServerPrePlaySelectionState: Equatable, Sendable {
+  public private(set) var ownItemID: String?
+  public private(set) var ownSources: [MediaServerSourceDTO] = []
+  public private(set) var previewedEpisodeID: String?
+  public private(set) var episodeSourcesByID: [String: [MediaServerSourceDTO]] = [:]
+  public private(set) var selectionsByItemID: [String: MediaPlaybackTrackSelection] = [:]
+  /// 记录用户在当前详情页明确确认过版本的条目 ID，避免多版本分集重复弹窗打扰。
+  public private(set) var userConfirmedVersionItemIDs: Set<String> = []
+
+  public init() {}
+
+  /// 当前播前选择器卡归属的条目 ID（条目自带媒体源时为条目自身，否则为当前预览分集）。
+  public var activeOwnerItemID: String? {
+    if !ownSources.isEmpty { return ownItemID }
+    return previewedEpisodeID
+  }
+
+  /// 当前播前选择器卡可展示的媒体源列表。
+  public var activeSources: [MediaServerSourceDTO] {
+    if !ownSources.isEmpty { return ownSources }
+    guard let previewedEpisodeID else { return [] }
+    return episodeSourcesByID[previewedEpisodeID] ?? []
+  }
+
+  /// 当前播前选择器卡选中的媒体源。
+  public var activeSource: MediaServerSourceDTO? {
+    guard let ownerID = activeOwnerItemID else { return nil }
+    return resolvedSource(for: ownerID)
+  }
+
+  /// 当前播前选择器卡对应的轨道选择快照。
+  public var activeTrackSelection: MediaPlaybackTrackSelection {
+    guard let ownerID = activeOwnerItemID,
+      let selection = selectionsByItemID[ownerID]
+    else {
+      return MediaPlaybackTrackSelection()
+    }
+    return selection
+  }
+
+  /// 返回指定条目已缓存的媒体源列表。
+  public func cachedSources(for itemID: String) -> [MediaServerSourceDTO]? {
+    if !ownSources.isEmpty, itemID == ownItemID {
+      return ownSources
+    }
+    return episodeSourcesByID[itemID]
+  }
+
+  /// 应用主详情页加载结果；若已有同条目有效版本选择则保留，否则按偏好初始化默认轨。
+  public mutating func applyDetail(
+    itemID: String,
+    mediaSources: [MediaServerSourceDTO],
+    preferChineseSub: Bool
+  ) {
+    ownItemID = itemID
+    ownSources = mediaSources
+    if !mediaSources.isEmpty {
+      reconcileSelection(
+        for: itemID, sources: mediaSources, preferChineseSub: preferChineseSub)
+    }
+  }
+
+  /// 切换当前活跃预览分集（例如切换季或定位新分集），不清除其他分集已缓存的版本选择。
+  public mutating func setPreviewedEpisodeID(_ episodeID: String?) {
+    previewedEpisodeID = episodeID
+  }
+
+  /// 写入指定分集的完整媒体源列表并按需激活为当前预览分集；保留仍然有效的已选版本，不无故回落首版。
+  public mutating func applyEpisodeSources(
+    _ sources: [MediaServerSourceDTO],
+    for episodeID: String,
+    activate: Bool = true,
+    preferChineseSub: Bool
+  ) {
+    episodeSourcesByID[episodeID] = sources
+    if activate {
+      previewedEpisodeID = episodeID
+    }
+    if !sources.isEmpty {
+      reconcileSelection(
+        for: episodeID, sources: sources, preferChineseSub: preferChineseSub)
+    } else {
+      selectionsByItemID.removeValue(forKey: episodeID)
+    }
+  }
+
+  /// 为指定条目（默认当前活跃条目）切换版本，并基于新媒体源重算音轨与字幕默认选择。
+  @discardableResult
+  public mutating func selectSource(
+    id sourceID: String,
+    for targetItemID: String? = nil,
+    preferChineseSub: Bool
+  ) -> MediaPlaybackTrackSelection? {
+    guard let ownerID = targetItemID ?? activeOwnerItemID,
+      let sources = cachedSources(for: ownerID),
+      let candidate = sources.first(where: { $0.id == sourceID })
+    else { return nil }
+    let updated = MediaPlaybackTrackSelection.defaultSelection(
+      for: candidate, preferChineseSub: preferChineseSub)
+    selectionsByItemID[ownerID] = updated
+    userConfirmedVersionItemIDs.insert(ownerID)
+    return updated
+  }
+
+  /// 为当前活跃条目切换音轨。
+  public mutating func selectAudio(_ stream: MediaServerStreamDTO) {
+    guard let ownerID = activeOwnerItemID,
+      let source = resolvedSource(for: ownerID)
+    else { return }
+    var current =
+      selectionsByItemID[ownerID]
+      ?? MediaPlaybackTrackSelection.defaultSelection(for: source)
+    current.mediaSourceID = source.id
+    selectionsByItemID[ownerID] = current.selectingAudio(stream, in: source)
+  }
+
+  /// 为当前活跃条目切换字幕（传入 nil 表示关闭字幕）。
+  public mutating func selectSubtitle(_ stream: MediaServerStreamDTO?) {
+    guard let ownerID = activeOwnerItemID,
+      let source = resolvedSource(for: ownerID)
+    else { return }
+    var current =
+      selectionsByItemID[ownerID]
+      ?? MediaPlaybackTrackSelection.defaultSelection(for: source)
+    current.mediaSourceID = source.id
+    selectionsByItemID[ownerID] = current.selectingSubtitle(stream, in: source)
+  }
+
+  /// 判断点击某分集起播前是否应弹出多版本选择器：仅当该集存在多个版本，且既不是当前播前卡已展示条目、用户也未曾为该集确认过版本时触发。
+  public func shouldPromptVersionPicker(
+    for episodeID: String,
+    wasAlreadyActivePreview: Bool
+  ) -> Bool {
+    guard let sources = cachedSources(for: episodeID), sources.count > 1 else {
+      return false
+    }
+    if wasAlreadyActivePreview || userConfirmedVersionItemIDs.contains(episodeID) {
+      return false
+    }
+    return true
+  }
+
+  /// 解析指定起播条目的有效播前轨道选择；若条目暂无已缓存媒体源则返回 nil，避免误传其他条目的 `media_source_id`。
+  public func resolvedTrackSelection(
+    for targetItemID: String,
+    preferChineseSub: Bool
+  ) -> MediaPlaybackTrackSelection? {
+    guard let sources = cachedSources(for: targetItemID), !sources.isEmpty else {
+      return nil
+    }
+    if let existing = selectionsByItemID[targetItemID],
+      let sid = existing.mediaSourceID,
+      sources.contains(where: { $0.id == sid })
+    {
+      return existing
+    }
+    return MediaPlaybackTrackSelection.defaultSelection(
+      for: sources.first, preferChineseSub: preferChineseSub)
+  }
+
+  private func resolvedSource(for itemID: String) -> MediaServerSourceDTO? {
+    guard let sources = cachedSources(for: itemID), !sources.isEmpty else {
+      return nil
+    }
+    if let selectedID = selectionsByItemID[itemID]?.mediaSourceID,
+      let matched = sources.first(where: { $0.id == selectedID })
+    {
+      return matched
+    }
+    return sources.first
+  }
+
+  private mutating func reconcileSelection(
+    for itemID: String,
+    sources: [MediaServerSourceDTO],
+    preferChineseSub: Bool
+  ) {
+    guard let first = sources.first else {
+      selectionsByItemID.removeValue(forKey: itemID)
+      return
+    }
+    if let existing = selectionsByItemID[itemID],
+      let selectedID = existing.mediaSourceID,
+      sources.contains(where: { $0.id == selectedID })
+    {
+      return
+    }
+    selectionsByItemID[itemID] = MediaPlaybackTrackSelection.defaultSelection(
+      for: first, preferChineseSub: preferChineseSub)
   }
 }
 

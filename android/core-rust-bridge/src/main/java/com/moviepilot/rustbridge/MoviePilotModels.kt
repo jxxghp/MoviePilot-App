@@ -78,6 +78,26 @@ data class MediaCardItem(
         get() = played == true && (unplayedEpisodeCount ?: 0) == 0
 }
 
+/** 社区分享的服务端标识与用于原生展示和复用的媒体信息。 */
+data class SubscribeCommunityShare(val id: String, val card: MediaCardItem)
+
+/** 热门推荐使用服务端排序枚举，界面标签不参与请求。 */
+enum class PopularSubscriptionSort(val value: String, val label: String) {
+    COUNT("count", "热度"),
+    TIME("time", "最新"),
+    RATING("rating", "评分"),
+}
+
+/** 同一电影或剧集分区发给服务端的热门推荐筛选。 */
+data class PopularSubscriptionFilters(
+    val sort: PopularSubscriptionSort = PopularSubscriptionSort.COUNT,
+    val genreId: Int? = null,
+    val minRating: Int = 0,
+)
+
+/** 热门推荐的一页结果，是否继续由服务端原始页决定。 */
+data class PopularSubscriptionPage(val items: List<MediaCardItem>, val hasMore: Boolean)
+
 /** 媒体服务器继续观看条目。 */
 @Serializable
 data class ContinueWatchingItem(
@@ -121,6 +141,7 @@ data class SubscribeItemDto(
     val sites: List<Int> = emptyList(),
     val filterGroups: List<String> = emptyList(),
     val searchImdbId: Boolean = false,
+    val showEditDialog: Boolean = false,
     val searchInterval: Int? = null,
     val keyword: String = "",
     val savePath: String = "",
@@ -173,6 +194,24 @@ data class DownloadTaskDto(
     val dlspeed: String = "0 B/s",
     @SerialName("left_time") val leftTime: String = "",
     val poster: String? = null,
+    /** 下载管理卡片的识别元数据；不替换既有 name / poster，避免改变其它页面。 */
+    val media: DownloadTaskMediaDto? = null,
+    /** 只保留首个可解析 Tracker 的主机名，绝不将完整地址或 passkey 传入展示层。 */
+    val trackerHost: String = "",
+)
+
+/** 下载任务中后端已识别的媒体信息；poster 已经过仓库的统一图片代理解析。 */
+@Serializable
+data class DownloadTaskMediaDto(
+    val title: String = "",
+    val type: String = "",
+    val season: String = "",
+    val episode: String = "",
+    @SerialName("site_name") val siteName: String = "",
+    val poster: String? = null,
+    /** JS 中空数字数组仍为真；单独保留，避免字符串化后丢失类型推断和 join 空位。 */
+    val seasonIsEmptyArray: Boolean = false,
+    val episodeIsEmptyArray: Boolean = false,
 )
 
 /** 整理历史记录。 */
@@ -230,6 +269,33 @@ data class StorageFileDto(
         return JsonObject(fields)
     }
 }
+
+/** 存储文件路径识别结果摘要（`GET /api/v1/media/recognize_file`）。 */
+data class StorageRecognizeResultDto(
+    val title: String = "",
+    val originalTitle: String = "",
+    val type: String = "",
+    val year: String = "",
+    val seasonEpisode: String = "",
+    val category: String = "",
+    val resolution: String = "",
+    val resourceType: String = "",
+    val resourceTeam: String = "",
+    val videoEncode: String = "",
+    val audioEncode: String = "",
+    val webSource: String = "",
+    val mediaSource: String = "",
+    val mediaId: String = "",
+    val overview: String = "",
+    /** 海报相对路径，交由仓库统一解析为可加载地址。 */
+    val posterPath: String = "",
+    /** 全剧总集数（TMDB 元数据），未知为 0。 */
+    val episodeCount: Int = 0,
+    /** 全剧季数，未知为 0。 */
+    val seasonCount: Int = 0,
+    /** 本次命中的具体季集，如 `S01E02`；文件夹或无集号时为空。 */
+    val itemEpisode: String = "",
+)
 
 /** 仪表盘核心统计。 */
 @Serializable
@@ -290,12 +356,6 @@ data class SiteItemDto(
     val joinAt: String = "",
     val updatedDay: String = "",
     val iconUrl: String? = null,
-    val cookie: String = "",
-    val ua: String = "",
-    val rss: String = "",
-    val proxy: Boolean = false,
-    val render: Boolean = false,
-    val rawJson: String = "",
 )
 
 /** 系统配置项：下载器 / 媒体服务器 / 目录映射 / 存储 / 通知渠道 / 规则组。 */
@@ -330,6 +390,15 @@ data class DirectoryConfigDto(
     val renaming: Boolean = true,
     val scraping: Boolean = true,
     val notify: Boolean = true,
+    val mediaType: String = "",
+    val mediaCategoryId: String = "",
+    val mediaCategory: String = "",
+    val monitorMode: String = "fast",
+    val overwriteMode: String = "size",
+    val downloadTypeFolder: Boolean = false,
+    val downloadCategoryFolder: Boolean = false,
+    val libraryTypeFolder: Boolean = false,
+    val libraryCategoryFolder: Boolean = false,
     val rawJson: String = "",
 )
 
@@ -343,6 +412,72 @@ data class StorageConfigDto(
     /** 实例身份不做大小写折叠，显示名称与提供方品牌不参与定位。 */
     val reference: String get() = id?.takeIf { it.isNotBlank() } ?: type
 }
+
+/** 管理员视角的完整存储配置（对应 `GET /api/v1/system/setting/Storages`）。 */
+@Serializable
+data class AdminStorageConfigDto(
+    val id: String = "",
+    val type: String = "local",
+    val name: String = "",
+    val config: Map<String, JsonElement> = emptyMap(),
+) {
+    /** 实例唯一引用标识：优先稳定 ID，旧数据回退类型。 */
+    val reference: String get() = id.ifBlank { type }
+
+    /** 本地存储始终视为已配置；远程存储以 config 非空为准。 */
+    val isConfigured: Boolean get() = type == "local" || config.isNotEmpty()
+
+    /** 转换为脱敏存储选项供目录选择与身份解析复用。 */
+    fun toStorageOption(): StorageConfigDto = StorageConfigDto(
+        name = name.ifBlank { type },
+        type = type,
+        id = id.ifBlank { null },
+    )
+}
+
+/** 可新增存储类型目录项（对应 `GET /api/v1/storage/catalog`）。 */
+@Serializable
+data class StorageCatalogOptionDto(
+    val type: String = "",
+    val name: String = "",
+    @SerialName("name_i18n") val nameI18n: String = "",
+    val icon: String = "",
+    val remote: Boolean = true,
+) {
+    /** 优先展示后端按语言返回的本地化名称。 */
+    val displayName: String get() = nameI18n.ifBlank { name }.ifBlank { type }
+}
+
+/**
+ * 存储实例元信息保存载荷（对应 `POST /api/v1/storage/instances`）。
+ * 严禁包含 `config` 字段，后端严格启用 `extra="forbid"`。
+ */
+@Serializable
+data class StorageInstancePayload(
+    val id: String,
+    val type: String,
+    val name: String,
+)
+
+/** 存储空间容量统计快照（对应 `POST /api/v1/storage/manage` `action="usage"`）。 */
+@Serializable
+data class StorageUsageDto(
+    val total: Double = 0.0,
+    val available: Double = 0.0,
+) {
+    /** 已用空间字节数。 */
+    val used: Double get() = (total - available).coerceAtLeast(0.0)
+
+    /** 已用比例（0f..1f）。 */
+    val usedRatio: Float get() = if (total > 0.0) (used / total).toFloat().coerceIn(0f, 1f) else 0f
+}
+
+/** 存储统一管理接口通用回执（对应 `POST /api/v1/storage/manage`）。 */
+data class StorageManageResultDto(
+    val success: Boolean = false,
+    val message: String = "",
+    val data: JsonElement? = null,
+)
 
 /** 原生消费者共享的实例引用规则：精确 ID 优先，旧类型只匹配配置中的首项。 */
 object StorageIdentity {
@@ -412,18 +547,102 @@ data class FilterRuleGroupDto(
     val ruleString: String = "",
 )
 
+/** 仅包含订阅页用到的环境字段，避免把整个系统配置保存在草稿中。 */
+@Serializable
+data class SubscriptionPolicy(
+    val mode: String? = null,
+    val refreshMinutes: Int? = null,
+    val timedSearch: Boolean? = null,
+    val searchHours: Int? = null,
+    val checkLibrary: Boolean? = null,
+    val multipleNames: Boolean? = null,
+    val downloadSubtitle: Boolean? = null,
+    val torrentTag: String? = null,
+) {
+    /** 以原始 JSON 类型比对，缺失或非法字段不参与提交。 */
+    fun values(): Map<String, String> = buildMap {
+        mode?.let { put("SUBSCRIBE_MODE", JsonPrimitive(it).toString()) }
+        refreshMinutes?.let { put("SUBSCRIBE_RSS_INTERVAL", it.toString()) }
+        timedSearch?.let { put("SUBSCRIBE_SEARCH", it.toString()) }
+        searchHours?.let { put("SUBSCRIBE_SEARCH_INTERVAL", it.toString()) }
+        checkLibrary?.let { put("LOCAL_EXISTS_SEARCH", it.toString()) }
+        multipleNames?.let { put("SEARCH_MULTIPLE_NAME", it.toString()) }
+        downloadSubtitle?.let { put("DOWNLOAD_SUBTITLE", it.toString()) }
+        torrentTag?.let { put("TORRENT_TAG", JsonPrimitive(it).toString()) }
+    }
+
+    /** 失败字段重读时只填空缺，不替换已编辑值。 */
+    fun mergeUnread(other: SubscriptionPolicy) = SubscriptionPolicy(
+        mode ?: other.mode, refreshMinutes ?: other.refreshMinutes, timedSearch ?: other.timedSearch,
+        searchHours ?: other.searchHours, checkLibrary ?: other.checkLibrary, multipleNames ?: other.multipleNames,
+        downloadSubtitle ?: other.downloadSubtitle, torrentTag ?: other.torrentTag,
+    )
+}
+
 /** 订阅与搜索系统设置聚合状态。 */
 @Serializable
 data class SubscribeSearchSettingsDto(
     val rssSiteIds: List<Int> = emptyList(),
     val indexerSiteIds: List<Int> = emptyList(),
-    val subscribeMode: String = "spider",
+    val musicIndexerSiteIds: List<Int> = emptyList(),
+    val musicRssSiteIds: List<Int> = emptyList(),
+    val policy: SubscriptionPolicy = SubscriptionPolicy(),
+    val strategy: String? = null,
+    @kotlinx.serialization.Transient internal val sessionOwner: Any? = null,
     val filterRuleGroups: List<FilterRuleGroupDto> = emptyList(),
     val subscribeRuleGroups: List<String> = emptyList(),
     val bestVersionRuleGroups: List<String> = emptyList(),
     val searchRuleGroups: List<String> = emptyList(),
     val ruleGroupsLoaded: Boolean = false,
-)
+    val loadedValues: Map<String, String> = emptyMap(),
+) {
+    /** 当前草稿的字段值；只与成功读取的原值比较，未知字段不可写回。 */
+    fun editableValues(): Map<String, String> = mapOf(
+        "RssSites" to kotlinx.serialization.json.JsonArray(rssSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "MusicIndexerSites" to kotlinx.serialization.json.JsonArray(musicIndexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "MusicRssSites" to kotlinx.serialization.json.JsonArray(musicRssSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "IndexerSites" to kotlinx.serialization.json.JsonArray(indexerSiteIds.map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "SubscribeSearchStrategy" to JsonPrimitive(strategy).toString(),
+        "SubscribeFilterRuleGroups" to kotlinx.serialization.json.JsonArray(subscribeRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "BestVersionFilterRuleGroups" to kotlinx.serialization.json.JsonArray(bestVersionRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+        "SearchFilterRuleGroups" to kotlinx.serialization.json.JsonArray(searchRuleGroups.distinct().map { kotlinx.serialization.json.JsonPrimitive(it) }).toString(),
+    ) + policy.values().filterKeys { it != "SUBSCRIBE_SEARCH_INTERVAL" || policy.timedSearch == true }
+
+    /** 规则、站点和各环境字段均可独立补读。 */
+    fun needsReload(music: Boolean): Boolean = !ruleGroupsLoaded || strategy == null ||
+        policy.values().size != 8 || "RssSites" !in loadedValues || "IndexerSites" !in loadedValues ||
+        (music && ("MusicIndexerSites" !in loadedValues || "MusicRssSites" !in loadedValues))
+
+    /** 仅返回已经成功读取且被用户改变的字段。 */
+    fun changedValues(): Map<String, String> = editableValues().filter { (key, value) -> loadedValues[key]?.let { it != value } == true }
+
+    /** 重试只补齐未知字段，保留已加载字段的原值和用户草稿。 */
+    fun mergeUnread(reloaded: SubscribeSearchSettingsDto): SubscribeSearchSettingsDto = when {
+        sessionOwner !== reloaded.sessionOwner -> reloaded
+        else -> copy(
+            rssSiteIds = if ("RssSites" in loadedValues) rssSiteIds else reloaded.rssSiteIds,
+            musicIndexerSiteIds = if ("MusicIndexerSites" in loadedValues) musicIndexerSiteIds else reloaded.musicIndexerSiteIds,
+            musicRssSiteIds = if ("MusicRssSites" in loadedValues) musicRssSiteIds else reloaded.musicRssSiteIds,
+            indexerSiteIds = if ("IndexerSites" in loadedValues) indexerSiteIds else reloaded.indexerSiteIds,
+            policy = policy.mergeUnread(reloaded.policy),
+            strategy = strategy ?: reloaded.strategy,
+            subscribeRuleGroups = if ("SubscribeFilterRuleGroups" in loadedValues) subscribeRuleGroups else reloaded.subscribeRuleGroups,
+            bestVersionRuleGroups = if ("BestVersionFilterRuleGroups" in loadedValues) bestVersionRuleGroups else reloaded.bestVersionRuleGroups,
+            searchRuleGroups = if ("SearchFilterRuleGroups" in loadedValues) searchRuleGroups else reloaded.searchRuleGroups,
+            filterRuleGroups = if (ruleGroupsLoaded) filterRuleGroups else reloaded.filterRuleGroups,
+            ruleGroupsLoaded = ruleGroupsLoaded || reloaded.ruleGroupsLoaded,
+            loadedValues = reloaded.loadedValues + loadedValues,
+        )
+    }
+}
+
+/** 逐字段保存回执，成功字段推进原值，失败字段继续保留待保存草稿。 */
+data class SubscribeSearchSettingsSaveResult(
+    val settings: SubscribeSearchSettingsDto,
+    val failedKeys: Set<String> = emptySet(),
+) {
+    val success: Boolean get() = failedKeys.isEmpty()
+}
 
 /** 插件仪表盘元信息。 */
 @Serializable
@@ -446,8 +665,10 @@ data class WorkflowActionDto(
     val dataJson: String = "{}",
     val timeout: Int? = null,
     val failPolicy: String? = null,
+    val rawJson: String = "{}",
 )
 
+/** 工作流完整定义中的有向连线。 */
 @Serializable
 data class WorkflowFlowEdgeDto(
     val id: String = "",
@@ -455,8 +676,10 @@ data class WorkflowFlowEdgeDto(
     val target: String = "",
     val animated: Boolean = true,
     val condition: String? = null,
+    val rawJson: String = "{}",
 )
 
+/** 可添加的工作流动作类型及默认参数。 */
 @Serializable
 data class WorkflowActionCatalogDto(
     val type: String = "",
@@ -465,9 +688,11 @@ data class WorkflowActionCatalogDto(
     val dataJson: String = "{}",
 )
 
+/** 工作流定义；只有详情成功读取后才允许整体写回。 */
 @Serializable
 data class WorkflowItemDto(
     val id: Int = 0,
+    @SerialName("definition_revision") val definitionRevision: Int? = null,
     val name: String = "",
     val description: String = "",
     val timer: String = "",
@@ -478,6 +703,15 @@ data class WorkflowItemDto(
     @SerialName("run_count") val runCount: Int = 0,
     val actions: List<WorkflowActionDto> = emptyList(),
     val flows: List<WorkflowFlowEdgeDto> = emptyList(),
+    val definitionLoaded: Boolean = false,
+    val rawJson: String = "{}",
+)
+
+/** 定义写入回执；成功时返回可供下一次保存使用的版本，无改动时保留原版本。 */
+data class WorkflowUpdateResult(
+    val success: Boolean,
+    val message: String,
+    val definitionRevision: Int? = null,
 )
 
 /** 插件列表条目。 */
@@ -502,6 +736,16 @@ data class PluginItemDto(
     @SerialName("add_time") val addTime: Int = 0,
     @SerialName("average_rating") val averageRating: Double = 0.0,
     @SerialName("rating_count") val ratingCount: Int = 0,
+    @SerialName("author_url") val authorUrl: String? = null,
+    @SerialName("plugin_readme") val readmeUrl: String? = null,
+    @SerialName("runtime_status") val runtimeState: String? = null,
+    @SerialName("runtime_message") val runtimeMessage: String? = null,
+    @SerialName("is_instance") val isInstance: Boolean = false,
+    @SerialName("instance_mode") val instanceMode: String? = null,
+    @SerialName("is_default_target") val isDefaultTarget: Boolean = false,
+    @SerialName("is_enabled") val isEnabled: Boolean = true,
+    @SerialName("log_level_effective") val logLevelEffective: String? = null,
+    @SerialName("release") val releaseSupported: Boolean = false,
 )
 
 /** 消息中心通知条目。 */
@@ -539,6 +783,14 @@ data class ScheduledServiceDto(
     val provider: String = "",
     val status: String = "等待",
     val nextRun: String = "",
+    val statusI18n: String = "",
+    val isRunning: Boolean = false,
+    val progressEnabled: Boolean = false,
+    val progressStatus: String = "",
+    val progressStartedAt: String = "",
+    val progressFinishedAt: String = "",
+    val progressSuccess: Boolean? = null,
+    val progressError: String = "",
 )
 
 /** AI 智能助手结构化工具调用条目（支持分组折叠与运行/完成/出错状态）。 */
@@ -561,6 +813,7 @@ data class AgentAttachmentDto(
     val name: String = "",
     val mimeType: String = "",
     val size: Long = 0L,
+    @SerialName("sha256") val sha256: String = "",
     val localPath: String = "",
 )
 
@@ -656,28 +909,30 @@ sealed interface AgentPetSelection {
     data class Plugin(val pluginId: String, val key: String) : AgentPetSelection
 }
 
-/** 手动整理预览条目与目标路径/历史匹配提示。 */
+/** 手动整理预览中的文件、路径和单条结果。 */
 @Serializable
 data class ManualTransferPreviewItemDto(
     val src: String = "",
     val dest: String = "",
     val title: String = "",
     val seasonEpisode: String = "",
+    val success: Boolean? = null,
     val status: String = "",
     val message: String = "",
 )
 
+/** 后端计算的目标路径、整理方式和目录策略。 */
 @Serializable
 data class ManualTransferTargetHintDto(
     val targetStorage: String = "",
     val targetPath: String = "",
     val transferType: String = "",
-    val overwriteMode: String = "",
     val scrape: Boolean? = null,
     val libraryTypeFolder: Boolean? = null,
     val libraryCategoryFolder: Boolean? = null,
 )
 
+/** 手动整理的历史匹配数量与重整建议。 */
 @Serializable
 data class ManualTransferHistoryHintDto(
     val historyCount: Int = 0,
@@ -805,7 +1060,7 @@ data class MediaEpisodeDto(
     val voteAverage: Double = 0.0,
 )
 
-/** 音乐专辑 / 榜单条目。 */
+/** 音乐专辑 / 榜单条目；区分服务端专辑身份与缺少 ID 时的展示后备信息。 */
 @Serializable
 data class MusicAlbumDto(
     val id: String = "",
@@ -821,11 +1076,35 @@ data class MusicAlbumDto(
     val source: String = "douban",
     val voteAverage: Double = 0.0,
     val overview: String = "",
+    /** 是否具有服务端 ID；解析器以标题兼容旧响应时必须显式设为 false。 */
+    val hasServerIdentity: Boolean = id.isNotBlank() || albumId.isNotBlank(),
 ) {
     /** 用于查询 `/api/v1/music/album/{id}` 的首选专辑标识。 */
     val lookupAlbumId: String
         get() = albumId.ifBlank { id }
+
+    /**
+     * 音乐列表和去重共用的稳定身份；真实专辑不依赖可变标题，具体发行版保持独立。
+     * 缺少服务端 ID 时按来源、标题、艺人、年份和专辑类型区分，长度前缀避免分隔符碰撞。
+     */
+    val listIdentity: String
+        get() = buildString {
+            append(if (hasServerIdentity) "music:server:" else "music:metadata:")
+            val components = if (hasServerIdentity) {
+                listOf(source, lookupAlbumId, releaseId.orEmpty())
+            } else {
+                listOf(source, title, artist, year, albumType)
+            }
+            for (component in components) {
+                append(component.length)
+                append(':')
+                append(component)
+            }
+        }
 }
+
+/** 按列表稳定身份保留首次出现的专辑与原榜单顺序，不合并不同来源或具体发行版本。 */
+fun List<MusicAlbumDto>.distinctMusicAlbums(): List<MusicAlbumDto> = distinctBy { it.listIdentity }
 
 /** 音乐专辑单首曲目信息。 */
 @Serializable
@@ -881,7 +1160,13 @@ data class WorkflowShareDto(
     val count: Int = 0,
     val date: String = "",
     val rawJson: String = "",
-)
+) {
+    /** 优先以分享记录 ID 去重，旧数据没有 ID 时保留名称对应的记录。 */
+    val listKey: String get() = if (id > 0) "id:$id" else "name:$name"
+}
+
+/** 社区工作流的一页结果，续页状态按服务端原始条数计算。 */
+data class WorkflowSharePageDto(val items: List<WorkflowShareDto>, val hasMore: Boolean)
 
 /** 整理队列任务条目。 */
 @Serializable
@@ -891,6 +1176,10 @@ data class TransferQueueItemDto(
     val dest: String = "",
     val state: String = "",
     val size: Long = 0L,
+    val storage: String = "",
+    val type: String = "dir",
+    val path: String = "",
+    val name: String = "",
 )
 
 /** 媒体服务器客户端摘要（对应 `GET /api/v1/mediaserver/clients`）。 */
@@ -1365,8 +1654,226 @@ data class ChannelAuthRecordDto(
     val channelUserId: String = "",
     val channelUsername: String = "",
     val boundUsername: String = "",
-    val status: String = "approved", // "pending" | "approved"
+    val status: String = "approved", // "pending" | "approved" | "disabled" | "rejected"
     val createdAt: String = "",
+    val notificationId: String = "",
+    val source: String = "",
+    val role: String = "member",
+    val scopes: List<String> = emptyList(),
+    val origin: String = "",
+    val updatedAt: Double = 0.0,
+    val channelEnabled: Boolean = true,
+)
+
+/** 渠道授权可选通知实例摘要（对应 `/api/v1/authorization/` 中 `channels` 项）。 */
+@Serializable
+data class AuthorizationChannelDto(
+    val id: String = "",
+    val name: String = "",
+    val channel: String = "",
+    val enabled: Boolean = true,
+)
+
+/** 渠道授权完整快照（成员列表与可用交互实例目录）。 */
+@Serializable
+data class ChannelAuthorizationSnapshotDto(
+    val members: List<ChannelAuthRecordDto> = emptyList(),
+    val channels: List<AuthorizationChannelDto> = emptyList(),
+)
+
+/** 渠道授权批量操作回执（对应 `POST /api/v1/authorization/batch`）。 */
+@Serializable
+data class ChannelMemberBatchResultDto(
+    val members: List<ChannelAuthRecordDto> = emptyList(),
+    val deletedIds: List<String> = emptyList(),
+)
+
+/** 渠道或授权资源乐观锁冲突异常（HTTP 409 Conflict）。 */
+class ChannelApiConflictException(message: String) : IllegalStateException(message)
+
+/** 共享渠道连接摘要（对应 `/api/v1/notification/channels` 中 `connections` 项）。 */
+@Serializable
+data class ChannelConnectionInfoDto(
+    val id: String = "",
+    val name: String = "",
+    val provider: String = "",
+    val mode: String = "standard",
+    @SerialName("identity_namespace") val identityNamespace: String = "",
+    val enabled: Boolean = true,
+    val revision: Int = 1,
+    @SerialName("credential_status") val credentialStatus: String = "ready",
+    @SerialName("inbound_token_configured") val inboundTokenConfigured: Boolean = false,
+    @SerialName("can_rotate_credential") val canRotateCredential: Boolean = false,
+) {
+    /** 当前连接凭据是否处于待核验暂停状态。 */
+    val requiresVerification: Boolean get() = credentialStatus == "verification_required"
+}
+
+/** 渠道连接可编辑表单（对应 `GET /api/v1/notification/channels/{id}/connection`）。 */
+@Serializable
+data class ChannelConnectionFormDto(
+    val revision: Int = 1,
+    val values: Map<String, JsonElement> = emptyMap(),
+    @SerialName("editable_fields") val editableFields: List<String> = emptyList(),
+)
+
+/** 删除渠道连接前的关联引用计数（对应 `GET /api/v1/notification/channels/{id}/references`）。 */
+@Serializable
+data class ChannelConnectionReferencesDto(
+    @SerialName("member_count") val memberCount: Int = 0,
+    @SerialName("task_count") val taskCount: Int = 0,
+)
+
+/** 平台模块公开的表单能力描述（对应 `ChannelSettingsView.capabilities` 项）。 */
+@Serializable
+data class ChannelPlatformCapabilitiesDto(
+    @SerialName("rule_kinds") val ruleKinds: List<String> = emptyList(),
+    @SerialName("target_kinds") val targetKinds: List<String> = emptyList(),
+    @SerialName("account_targets") val accountTargets: Boolean = false,
+    @SerialName("legacy_usernames") val legacyUsernames: Boolean = false,
+    @SerialName("thread_id") val threadId: Boolean = false,
+    @SerialName("rule_labels") val ruleLabels: Map<String, String> = emptyMap(),
+    @SerialName("target_labels") val targetLabels: Map<String, String> = emptyMap(),
+    @SerialName("interaction_form") val interactionForm: String? = null,
+    @SerialName("inbound_token") val inboundToken: Boolean = false,
+    @SerialName("login_management") val loginManagement: Boolean = false,
+    @SerialName("credential_label") val credentialLabel: String = "",
+    @SerialName("credential_action") val credentialAction: String = "",
+)
+
+/** 通知投递规则或全局通知的发送时间窗口（24 小时制 `HH:MM`，支持跨午夜）。 */
+@Serializable
+data class NotificationSendTimeDto(
+    val start: String = "00:00",
+    val end: String = "23:59",
+)
+
+/** 单条通知事件投递规则（对应 `NotificationRule`）。 */
+@Serializable
+data class NotificationRuleDto(
+    val name: String = "",
+    @SerialName("send_time") val sendTime: NotificationSendTimeDto? = null,
+    @SerialName("message_types") val messageTypes: List<String> = emptyList(),
+    val enabled: Boolean = true,
+    val audience: String = "any",
+    val audiences: List<String>? = null,
+    val kind: String = "bound",
+    val target: String? = null,
+    @SerialName("thread_id") val threadId: String? = null,
+    @SerialName("fallback_only") val fallbackOnly: Boolean = false,
+    @SerialName("legacy_usernames") val legacyUsernames: List<String> = emptyList(),
+    @SerialName("owner_identity") val ownerIdentity: String? = null,
+) {
+    /** 解析生效的多选通知范围；空列表表示沿用全局设置。 */
+    val effectiveAudiences: List<String>
+        get() = audiences ?: if (audience == "any" || audience.isBlank()) emptyList() else listOf(audience)
+}
+
+/** 渠道通知投递路由配置（对应 `NotificationRoute`）。 */
+@Serializable
+data class NotificationRouteDto(
+    @SerialName("connection_id") val connectionId: String = "",
+    @SerialName("identity_namespace") val identityNamespace: String = "",
+    val enabled: Boolean = true,
+    @SerialName("message_types") val messageTypes: List<String> = emptyList(),
+    val rules: List<NotificationRuleDto>? = null,
+    val revision: Int = 1,
+)
+
+/** 投递规则可选本地账号（对应 `GET /api/v1/notification/channels/notification-accounts`）。 */
+@Serializable
+data class NotificationRuleAccountDto(
+    val identity: String = "",
+    val name: String = "",
+)
+
+/** 交互匹配条件（用于自动下载规则，对应 `InteractionMatch`）。 */
+@Serializable
+data class InteractionMatchDto(
+    val name: String = "",
+    val kind: String = "user",
+    val target: String? = null,
+    val enabled: Boolean = true,
+)
+
+/** 交互准入规则（对应 `AdmissionRule`）。 */
+@Serializable
+data class AdmissionRuleDto(
+    val name: String = "",
+    val kind: String = "user",
+    val target: String? = null,
+    val enabled: Boolean = true,
+    val scopes: List<String> = listOf("search"),
+)
+
+/** 渠道机器人交互策略（对应 `InteractionPolicy`）。 */
+@Serializable
+data class InteractionPolicyDto(
+    @SerialName("connection_id") val connectionId: String = "",
+    @SerialName("identity_namespace") val identityNamespace: String = "",
+    val enabled: Boolean = false,
+    @SerialName("platform_options") val platformOptions: Map<String, JsonElement> = emptyMap(),
+    val admission: String = "manual",
+    @SerialName("admission_rules") val admissionRules: List<AdmissionRuleDto> = emptyList(),
+    @SerialName("auto_download") val autoDownload: String = "off",
+    @SerialName("auto_download_rules") val autoDownloadRules: List<InteractionMatchDto> = emptyList(),
+    val revision: Int = 1,
+)
+
+/** 通知与机器人交互聚合设置快照（对应 `GET /api/v1/notification/channels`）。 */
+@Serializable
+data class ChannelSettingsDto(
+    val connections: List<ChannelConnectionInfoDto> = emptyList(),
+    val notifications: List<NotificationRouteDto> = emptyList(),
+    val interactions: List<InteractionPolicyDto> = emptyList(),
+    @SerialName("notification_target_kinds") val notificationTargetKinds: Map<String, List<String>> = emptyMap(),
+    @SerialName("admission_modes") val admissionModes: Map<String, List<String>> = emptyMap(),
+    @SerialName("rule_kinds") val ruleKinds: Map<String, List<String>> = emptyMap(),
+    val orders: Map<String, List<String>> = emptyMap(),
+    val providers: Map<String, String> = emptyMap(),
+    val capabilities: Map<String, ChannelPlatformCapabilitiesDto> = emptyMap(),
+    @SerialName("can_edit_provider_config") val canEditProviderConfig: Boolean = true,
+    @SerialName("can_delete_connections") val canDeleteConnections: Boolean = true,
+) {
+    /** 按指定功能视图顺序排列共享连接，未出现在顺序表中的连接追加在末尾。 */
+    fun orderedConnections(feature: String = "notification"): List<ChannelConnectionInfoDto> {
+        val order = orders[feature].orEmpty()
+        if (order.isEmpty()) return connections
+        val byId = connections.associateBy { it.id }
+        val ordered = order.mapNotNull { byId[it] }
+        val seen = ordered.map { it.id }.toSet()
+        return ordered + connections.filter { it.id !in seen }
+    }
+
+    /** 查找指定连接的通知路由。 */
+    fun notificationFor(connectionId: String): NotificationRouteDto? =
+        notifications.firstOrNull { it.connectionId == connectionId }
+
+    /** 查找指定连接的机器人交互策略（不支持交互的平台返回 null）。 */
+    fun interactionFor(connectionId: String): InteractionPolicyDto? =
+        interactions.firstOrNull { it.connectionId == connectionId }
+}
+
+/** 全局通知消息类型开关配置（对应 `system/setting/NotificationSwitchs` 项）。 */
+@Serializable
+data class NotificationSwitchConfigDto(
+    val type: String = "",
+    val action: String = "admin",
+    @SerialName("missing_user") val missingUser: String = "admin",
+)
+
+/** 全局通知发送时段配置（对应 `system/setting/NotificationSendTime`）。 */
+@Serializable
+data class NotificationTimeConfigDto(
+    val start: String = "00:00",
+    val end: String = "23:59",
+)
+
+/** 通知渠道统一管理接口回执（对应 `POST /api/v1/notification/manage`）。 */
+data class ChannelManageResultDto(
+    val success: Boolean = false,
+    val message: String = "",
+    val data: JsonElement? = null,
 )
 
 /** 媒体库入库、订阅与可直放状态快照（对应 `POST /api/v1/media/status` 及媒体服务器匹配）。 */
@@ -1523,6 +2030,28 @@ data class MediaRatingBadgeDto(
     val label: String = "",
 )
 
+/** 分卷作品的一段，按后端返回顺序使用各自条目与媒体源播放。 */
+@Serializable
+data class MediaServerPartDto(
+    val itemId: String,
+    val index: Int,
+    val name: String = "",
+    val durationMs: Long? = null,
+    val path: String? = null,
+    val mediaSourceId: String? = null,
+)
+
+/** 分卷版本发现规则，媒体源不是独立条目的服务器保持原有语义。 */
+object MediaServerMultipart {
+    /** 对独立版本条目重新查询详情，禁止串接主版本分卷。 */
+    fun detailItemId(itemId: String, sourceId: String?, serverType: String): String =
+        if (serverType.lowercase() in setOf("emby", "jellyfin") && !sourceId.isNullOrBlank()) sourceId.trim() else itemId
+
+    /** 旧接口、空队列和不完整队列不展示选段，服务端排序保持原样。 */
+    fun playableParts(parts: List<MediaServerPartDto>): List<MediaServerPartDto> =
+        parts.takeIf { it.size > 1 && it.all { part -> part.itemId.isNotBlank() } && it.map { part -> part.itemId }.distinct().size == it.size }.orEmpty()
+}
+
 /** 媒体服务器条目完整详情（对应 `GET /api/v1/mediaserver/detail`）。 */
 @Serializable
 data class MediaServerItemDetailDto(
@@ -1572,6 +2101,8 @@ data class MediaServerItemDetailDto(
     val playedPercentage: Double = 0.0,
     val resumePositionMs: Long = 0L,
     val mediaSources: List<MediaServerSourceDto> = emptyList(),
+    val partCount: Int? = null,
+    val parts: List<MediaServerPartDto> = emptyList(),
     val playUrl: String? = null,
     val canPlay: Boolean = false,
 )

@@ -2,9 +2,6 @@ package com.moviepilot.designsystem
 
 import android.content.Context
 import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 
 /**
  * Android 手机系统通知栏推送偏好存储：
@@ -14,38 +11,41 @@ import androidx.compose.runtime.setValue
 class SystemNotificationPreferencesStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    var systemBarNotificationsEnabled by mutableStateOf(prefs.getBoolean(KEY_ENABLED, true))
-        private set
+    private val enabled = SharedBooleanPreference.get(prefs, KEY_ENABLED, true)
+    private val includePlugin = SharedBooleanPreference.get(prefs, KEY_INCLUDE_PLUGIN, true)
+    private val includeSystem = SharedBooleanPreference.get(prefs, KEY_INCLUDE_SYSTEM, true)
+    private val prompted = SharedBooleanPreference.get(prefs, KEY_PROMPTED_PERMISSION, false)
 
-    var includePluginNotifications by mutableStateOf(prefs.getBoolean(KEY_INCLUDE_PLUGIN, true))
-        private set
+    val systemBarNotificationsEnabled: Boolean
+        get() = enabled.value
 
-    var includeSystemNotifications by mutableStateOf(prefs.getBoolean(KEY_INCLUDE_SYSTEM, true))
-        private set
+    val includePluginNotifications: Boolean
+        get() = includePlugin.value
 
-    var hasPromptedPermission by mutableStateOf(prefs.getBoolean(KEY_PROMPTED_PERMISSION, false))
-        private set
+    val includeSystemNotifications: Boolean
+        get() = includeSystem.value
 
+    val hasPromptedPermission: Boolean
+        get() = prompted.value
+
+    /** 更新通知总开关，同步所有页面和服务的观察状态。 */
     fun updateEnabled(enabled: Boolean) {
-        systemBarNotificationsEnabled = enabled
-        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+        this.enabled.update(enabled)
     }
 
+    /** 更新是否包含插件通知。 */
     fun updateIncludePlugin(enabled: Boolean) {
-        includePluginNotifications = enabled
-        prefs.edit().putBoolean(KEY_INCLUDE_PLUGIN, enabled).apply()
+        includePlugin.update(enabled)
     }
 
+    /** 更新是否包含系统通知。 */
     fun updateIncludeSystem(enabled: Boolean) {
-        includeSystemNotifications = enabled
-        prefs.edit().putBoolean(KEY_INCLUDE_SYSTEM, enabled).apply()
+        includeSystem.update(enabled)
     }
 
+    /** 记录权限提示，避免页面切换后重复请求。 */
     fun markPermissionPrompted() {
-        if (!hasPromptedPermission) {
-            hasPromptedPermission = true
-            prefs.edit().putBoolean(KEY_PROMPTED_PERMISSION, true).apply()
-        }
+        if (!hasPromptedPermission) prompted.update(true)
     }
 
     companion object {

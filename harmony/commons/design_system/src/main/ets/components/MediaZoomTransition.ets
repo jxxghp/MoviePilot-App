@@ -85,9 +85,14 @@ export class HarmonyMediaZoomStore {
 
   /** 清空全部缩放源状态（切换账号、登出或重置导航栈时调用）。 */
   static clear(): void {
+    HarmonyMediaZoomStore.resetActiveInteraction();
+    HarmonyMediaZoomStore.routeRects.clear();
+  }
+
+  /** 切换主 Tab 时取消当前手势和未绑定的缩放源，保留各路由自己的源位置。 */
+  static resetActiveInteraction(): void {
     HarmonyMediaZoomStore.pendingRect = null;
     HarmonyMediaZoomStore.pendingTimestampMs = 0;
-    HarmonyMediaZoomStore.routeRects.clear();
     HarmonyMediaZoomStore.detailAtTop = true;
     HarmonyMediaZoomStore.activeDismissHandler = null;
   }

@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import test from 'node:test'
+import { createAuthJournalFileIo } from './fixtures/auth-journal-file-io.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const require = createRequire(import.meta.url)
@@ -40,6 +41,7 @@ const ColorMode = {
 
 /** 创建可跨“冷重启”共享磁盘存储的鸿蒙运行时沙箱。 */
 function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
+  const { fileIo } = createAuthJournalFileIo()
   const storage = new Map()
   const AppStorage = {
     has: key => storage.has(key),
@@ -115,7 +117,7 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
             HuksKeySize: { HUKS_AES_KEY_SIZE_256: 256 },
             HuksCipherMode: { HUKS_MODE_GCM: 32 },
             HuksKeyPadding: { HUKS_PADDING_NONE: 0 },
-            isKeyItemExist: async () => false,
+            hasKeyItem: async () => false,
             generateKeyItem: async () => {},
           },
         }
@@ -126,9 +128,8 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
       if (specifier === '@kit.ArkData') {
         return { preferences: { getPreferences: async () => fakePref } }
       }
-      if (specifier === '@kit.AbilityKit') {
-        return {}
-      }
+      if (specifier === '@kit.AbilityKit' || specifier === '@kit.BasicServicesKit') { return {} }
+      if (specifier === '@kit.CoreFileKit') { return { fileIo } }
       if (specifier === '@kit.ArkTS') {
         return {
           util: {
@@ -146,6 +147,7 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
   class FakeUIAbility {
     constructor() {
       this.context = {
+        filesDir: '/synthetic-private-files',
         config: { colorMode: ColorMode.COLOR_MODE_DARK },
         getApplicationContext: () => ({
           setColorMode() {},
@@ -159,7 +161,9 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
   const entryExports = {}
   vm.runInNewContext(entryAbilityCode, {
     exports: entryExports,
+    canIUse: () => false,
     require(specifier) {
+      if (specifier === '@kit.PushKit') return {}
       if (specifier === '@kit.AbilityKit') {
         return {
           UIAbility: FakeUIAbility,
@@ -178,12 +182,14 @@ function createSessionSandbox(diskBackingMap, { putDelayHook } = {}) {
         return {
           HarmonyAdaptiveLayout: { resolveBreakpoint: () => 'sm' },
           HarmonyAppearanceStore,
+          harmonySystemLanguages: language => [language ?? 'zh-CN'],
           PlaybackPreferencesStore: { ensureAppStorageDefaults() {}, init: () => Promise.resolve() },
         }
       }
       if (specifier === '@moviepilot/core_rust_bridge') {
         return {
           RustCoreBridge: { parseDeepLinkJson: () => '', detectPlayableMediaKind: () => '' },
+          HarmonyBusinessNotifications: { intentFromWant: () => null },
           NativeHuksStore,
           CloudflareAccessOAuthManager: { shared: () => ({ handleCallbackUrl() {} }) },
           PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() {}, handleCallbackUrl() {} }) },
@@ -375,8 +381,55 @@ test('源码接线约束：DiscoverPages 与 DashboardPages 均持久化模块�
   assert.match(discoverSrc, /NativeHuksStore\.shared\(\)\.saveAppearanceJson\(snapshot\)/)
   assert.match(discoverSrc, /onCancel:\s*\(\)\s*=>\s*\{\s*this\.flushModulesToDisk\(\);/)
 
-  assert.match(dashboardSrc, /@StorageLink\(HarmonyAppearanceStore\.KEY_DASHBOARD_MODULES\)\s+@Watch\('onModulesRawChanged'\)/)
-  assert.match(dashboardSrc, /HarmonyAppearanceStore\.saveDashboardModules\(this\.modules\)/)
+  assert.match(dashboardSrc, /@StorageProp\(HarmonyAppearanceStore\.KEY_DASHBOARD_SCOPES\)\s+@Watch\('onModulesRawChanged'\)/)
+  assert.match(dashboardSrc, /HarmonyAppearanceStore\.saveDashboardModules\(this\.modules, scope\)/)
   assert.match(dashboardSrc, /NativeHuksStore\.shared\(\)\.saveAppearanceJson\(snapshot\)/)
-  assert.match(dashboardSrc, /onCancel:\s*\(\)\s*=>\s*\{\s*this\.flushModulesToDisk\(\);/)
 })
+
+test('仪表盘模块偏好按实例和账号隔离，保留旧内置设置和暂时缺席插件的插槽', () => {
+  const { HarmonyAppearanceStore } = createSessionSandbox(new Map())
+  const legacy = JSON.stringify([{ id: 'medals', title: '社区勋章', enabled: false }])
+  const libraryCard = { id: 'plugin_dashboard:["Library",""]', title: '旧名称', enabled: true }
+  const secondCard = { id: 'plugin_dashboard:["Library","extra"]', title: '另一张卡片', enabled: true }
+  const scope = 'nas-a-account-10'
+  const initial = HarmonyAppearanceStore.dashboardModules(scope, '{}', legacy, [libraryCard])
+  assert.equal(initial[0].enabled, false)
+  const snapshot = JSON.parse(HarmonyAppearanceStore.saveDashboardModules([
+    { ...libraryCard, enabled: false }, ...initial.filter(item => item.id !== libraryCard.id),
+  ], scope))
+  const saved = snapshot.dashboardModuleScopes
+  assert.equal(saved.includes('旧名称'), false)
+  const missing = HarmonyAppearanceStore.dashboardModules(scope, saved, legacy, [secondCard])
+  assert.equal(missing[0].id, libraryCard.id)
+  assert.equal(missing[0].enabled, false)
+  assert.equal(missing[0].title, '')
+  const returned = HarmonyAppearanceStore.dashboardModules(scope, saved, legacy,
+    [{ ...libraryCard, title: '恢复后的名称' }, secondCard])
+  assert.equal(returned[0].title, '恢复后的名称')
+  assert.equal(returned[0].enabled, false)
+  for (const other of ['nas-a-account-20', 'nas-b-account-10']) {
+    const isolated = HarmonyAppearanceStore.dashboardModules(other, saved, legacy, [libraryCard])
+    assert.equal(isolated.find(item => item.id === libraryCard.id).enabled, true)
+    assert.equal(isolated[0].id, 'medals')
+  }
+})
+
+/** 音乐关闭时服务端不下发音乐插件源，保存其他模块后仍能恢复其原始偏好。 */
+test('关闭音乐期间编排模块保留隐藏插件榜单的顺序和开关', () => {
+  const { HarmonyAppearanceStore } = createSessionSandbox(new Map());
+  const raw = JSON.stringify([
+    { id: 'plugin_recommend:/music-picks', title: '音乐推荐', subtitle: '音乐', enabled: false, apiPath: '/music-picks' },
+    { id: 'latest', title: '最新入库', enabled: true },
+    { id: 'plugin_recommend:/deleted-video', title: '已移除榜单', subtitle: '电影', enabled: true }
+  ]);
+  const hidden = HarmonyAppearanceStore.mergeDiscoverModules(raw, [], false, false);
+  assert.equal(hidden[0].id, 'plugin_recommend:/music-picks');
+  assert.equal(hidden[0].enabled, false);
+  assert.equal(hidden.some(item => item.id === 'plugin_recommend:/deleted-video'), false);
+  const saved = HarmonyAppearanceStore.saveDiscoverModules(hidden);
+  const restored = HarmonyAppearanceStore.mergeDiscoverModules(
+    JSON.parse(saved).discoverModules,
+    [{ name: '音乐推荐', apiPath: '/music-picks', type: '音乐' }], false, true);
+  assert.equal(restored[0].id, 'plugin_recommend:/music-picks');
+  assert.equal(restored[0].enabled, false);
+});

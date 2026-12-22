@@ -1,17 +1,16 @@
 import AVFoundation
 import AVKit
+import AetherEngine
 import UIKit
-import VLCKit
 
-/// 统一桥接 `AVPlayerLayer`（系统原生）与 `AVSampleBufferDisplayLayer`（`MPV` / `VLCMediaPlayer`）的系统画中画控制器。
+/// 用 AetherEngine 的原生视频层或软解时钟接入系统画中画。
 @MainActor
 final class MediaPictureInPictureController: NSObject,
   @preconcurrency AVPictureInPictureControllerDelegate,
   @preconcurrency AVPictureInPictureSampleBufferPlaybackDelegate
 {
-  private weak var engine: (any PlaybackEngine)?
-  private weak var vlcPlayer: VLCMediaPlayer?
-  private weak var videoView: UIView?
+  private weak var engine: AetherPlaybackEngine?
+  private var softwareSource: SoftwarePiPSource?
   private var controller: AVPictureInPictureController?
   private var availability: NSKeyValueObservation?
   private var restored = false
@@ -22,6 +21,7 @@ final class MediaPictureInPictureController: NSObject,
   private let onAvailability: (Bool) -> Void
   private let onFailure: () -> Void
 
+  /// 保存全屏播放器恢复界面与同步按钮状态的回调。
   init(
     onStart: @escaping () -> Void,
     onRestore: @escaping () -> Void,
@@ -37,95 +37,50 @@ final class MediaPictureInPictureController: NSObject,
     super.init()
   }
 
-  /// 切核或初始化时重新绑定当前活动引擎；若引擎不支持 PiP 则优雅禁用按钮。
-  func bind(engine: (any PlaybackEngine)?) {
-    self.engine = engine
-    self.vlcPlayer = nil
-    self.videoView = nil
-    if !keepsPlaybackAlive {
-      availability = nil
+  /// 换片源时解除旧视频层。普通画中画返回仍使用当前片源。
+  func bind(engine: AetherPlaybackEngine?) {
+    guard self.engine !== engine else { return }
+    if keepsPlaybackAlive {
+      self.engine?.setPictureInPictureActive(false)
       controller?.delegate = nil
-      controller = nil
+      controller?.stopPictureInPicture()
+      onRestore()
     }
-    guard let engine, engine.capabilities.supportsPiP else {
-      onAvailability(false)
-      return
-    }
+    self.engine = engine
+    installController(nil)
     refresh()
   }
 
-  /// 正在转场或已进入系统窗口时保留源画面和解码会话。
+  /// 系统窗口活跃或暂挂时保持原播放会话。
   var keepsPlaybackAlive: Bool {
     controller?.isPictureInPictureActive == true || controller?.isPictureInPictureSuspended == true
   }
 
-  /// 视频输出晚于播放器创建；按当前引擎类型绑定 `AVPlayerLayer` 或公开的 `AVSampleBufferDisplayLayer`。
+  /// 画面就绪后接入当前输出。软解播放范围使用引擎的源时间轴。
   func refresh() {
     guard !closed, AVPictureInPictureController.isPictureInPictureSupported(), let engine else {
-      onAvailability(false)
       return
     }
-    guard engine.capabilities.supportsPiP else {
-      onAvailability(false)
-      return
-    }
-
-    switch engine.pipSource {
-    case .avPlayerLayer(let playerLayer):
-      vlcPlayer = nil
-      if controller?.playerLayer !== playerLayer, !keepsPlaybackAlive {
-        availability = nil
-        if let pictureInPicture = AVPictureInPictureController(playerLayer: playerLayer) {
-          pictureInPicture.delegate = self
-          pictureInPicture.canStartPictureInPictureAutomaticallyFromInline = true
-          controller = pictureInPicture
-          observeAvailability(for: pictureInPicture)
-        } else {
-          onAvailability(false)
+    if !keepsPlaybackAlive {
+      if let source = engine.softwarePiPSource {
+        if softwareSource !== source {
+          let content = AVPictureInPictureController.ContentSource(
+            sampleBufferDisplayLayer: source.layer, playbackDelegate: self)
+          installController(AVPictureInPictureController(contentSource: content), software: source)
         }
+      } else if let layer = engine.nativePlayerLayer {
+        if controller?.playerLayer !== layer {
+          installController(AVPictureInPictureController(playerLayer: layer))
+        }
+      } else if controller != nil {
+        installController(nil)
       }
-      controller?.requiresLinearPlayback = !engine.isSeekable
-
-    case .sampleBufferLayer(let layer):
-      vlcPlayer = nil
-      if controller?.contentSource?.sampleBufferDisplayLayer !== layer, !keepsPlaybackAlive {
-        availability = nil
-        let source = AVPictureInPictureController.ContentSource(
-          sampleBufferDisplayLayer: layer, playbackDelegate: self)
-        let pictureInPicture = AVPictureInPictureController(contentSource: source)
-        pictureInPicture.delegate = self
-        pictureInPicture.canStartPictureInPictureAutomaticallyFromInline = true
-        controller = pictureInPicture
-        observeAvailability(for: pictureInPicture)
-      }
-      controller?.requiresLinearPlayback = !engine.isSeekable
-      controller?.invalidatePlaybackState()
-
-    case .vlcSampleBuffer(let player, let view):
-      vlcPlayer = player
-      videoView = view
-      if let layer = Self.sampleBufferLayer(in: view.layer),
-        controller?.contentSource?.sampleBufferDisplayLayer !== layer,
-        !keepsPlaybackAlive
-      {
-        availability = nil
-        let source = AVPictureInPictureController.ContentSource(
-          sampleBufferDisplayLayer: layer, playbackDelegate: self)
-        let pictureInPicture = AVPictureInPictureController(contentSource: source)
-        pictureInPicture.delegate = self
-        pictureInPicture.canStartPictureInPictureAutomaticallyFromInline = true
-        controller = pictureInPicture
-        observeAvailability(for: pictureInPicture)
-      }
-      controller?.requiresLinearPlayback = !player.isSeekable
-      controller?.invalidatePlaybackState()
-
-    case .none:
-      onAvailability(false)
     }
+    controller?.requiresLinearPlayback = !engine.isSeekable
+    if softwareSource != nil { controller?.invalidatePlaybackState() }
   }
 
-  /// 只在系统确认可以呈现时发起画中画；失败仍保留全屏播放和原进度。
+  /// 系统确认支持当前画面后发起小窗。
   func start() {
     refresh()
     guard let controller, controller.isPictureInPicturePossible else {
@@ -134,26 +89,34 @@ final class MediaPictureInPictureController: NSObject,
     }
     guard !controller.isPictureInPictureActive else { return }
     restored = false
-    engine?.setPictureInPictureActive(true)
     controller.startPictureInPicture()
   }
 
-  /// 账号切换或关闭播放时解除观察及系统窗口，不让迟到回调恢复旧播放器。
+  /// 关闭播放器时停止系统窗口并使旧的恢复回调失效。
   func stop() {
     closed = true
-    availability = nil
     engine?.setPictureInPictureActive(false)
     controller?.delegate = nil
     controller?.stopPictureInPicture()
-    controller = nil
     engine = nil
-    vlcPlayer = nil
-    videoView = nil
-    onAvailability(false)
+    installController(nil)
   }
 
-  private func observeAvailability(for pictureInPicture: AVPictureInPictureController) {
-    availability = pictureInPicture.observe(
+  /// 同一时间只观察当前画面对应的可用状态。
+  private func installController(
+    _ newController: AVPictureInPictureController?, software: SoftwarePiPSource? = nil
+  ) {
+    controller?.delegate = nil
+    availability = nil
+    controller = newController
+    softwareSource = software
+    guard let newController else {
+      onAvailability(false)
+      return
+    }
+    newController.delegate = self
+    newController.canStartPictureInPictureAutomaticallyFromInline = true
+    availability = newController.observe(
       \.isPictureInPicturePossible, options: [.initial, .new]
     ) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -163,36 +126,30 @@ final class MediaPictureInPictureController: NSObject,
     }
   }
 
-  private static func sampleBufferLayer(in layer: CALayer) -> AVSampleBufferDisplayLayer? {
-    if let sample = layer as? AVSampleBufferDisplayLayer { return sample }
-    for child in layer.sublayers ?? [] {
-      if let sample = sampleBufferLayer(in: child) { return sample }
-    }
-    return nil
-  }
-
+  /// 转场开始时保留后台视频输出。
   func pictureInPictureControllerWillStartPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
-    guard !closed else { return }
+    guard !closed, controller === pictureInPictureController else { return }
     engine?.setPictureInPictureActive(true)
   }
 
+  /// 小窗呈现后最小化全屏控件。
   func pictureInPictureControllerDidStartPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
-    guard !closed else { return }
+    guard !closed, controller === pictureInPictureController else { return }
     restored = false
-    engine?.setPictureInPictureActive(true)
     onStart()
   }
 
+  /// 将同一播放会话恢复到全屏控制器。
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController,
     restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:
       @escaping (Bool) -> Void
   ) {
-    guard !closed else {
+    guard !closed, controller === pictureInPictureController else {
       completionHandler(false)
       return
     }
@@ -201,107 +158,69 @@ final class MediaPictureInPictureController: NSObject,
     completionHandler(true)
   }
 
+  /// 小窗结束后恢复内联渲染与字幕。
   func pictureInPictureControllerDidStopPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
-    guard !closed else { return }
+    guard !closed, controller === pictureInPictureController else { return }
     engine?.setPictureInPictureActive(false)
     onStop(restored)
     restored = false
   }
 
+  /// 系统小窗初始化失败时仍可继续全屏播放。
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController,
     failedToStartPictureInPictureWithError error: any Error
   ) {
-    guard !closed else { return }
+    guard !closed, controller === pictureInPictureController else { return }
     engine?.setPictureInPictureActive(false)
     onFailure()
   }
 
+  /// 将软解小窗的播放状态交给同一会话。
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool
   ) {
-    guard !closed else { return }
-    if let vlcPlayer {
-      if playing { vlcPlayer.play() } else { vlcPlayer.pause() }
-    } else if let engine {
-      if playing { engine.play() } else { engine.pause() }
-    }
+    guard !closed, controller === pictureInPictureController else { return }
+    if playing { engine?.play() } else { engine?.pause() }
     pictureInPictureController.invalidatePlaybackState()
   }
 
+  /// 系统询问采样帧的时间范围时使用引擎的回答。
   func pictureInPictureControllerTimeRangeForPlayback(
     _ pictureInPictureController: AVPictureInPictureController
   ) -> CMTimeRange {
-    let duration: Double
-    let elapsed: Double
-    if let vlcPlayer {
-      duration = Double(vlcPlayer.media?.length.intValue ?? 0) / 1000
-      elapsed = Double(vlcPlayer.time.intValue) / 1000
-    } else if let engine {
-      duration = Double(engine.durationMs) / 1000
-      elapsed = Double(engine.currentTimeMs) / 1000
-    } else {
-      duration = 0
-      elapsed = 0
-    }
-    guard duration > 0 else {
-      return CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
-    }
-    return CMTimeRange(
-      start: CMTime(seconds: CACurrentMediaTime() - elapsed, preferredTimescale: 1_000_000),
-      duration: CMTime(seconds: duration, preferredTimescale: 1_000_000))
+    softwareSource?.timeRange()
+      ?? CMTimeRange(start: .negativeInfinity, duration: .positiveInfinity)
   }
 
+  /// 系统小窗读取当前真实的播放状态。
   func pictureInPictureControllerIsPlaybackPaused(
     _ pictureInPictureController: AVPictureInPictureController
   ) -> Bool {
-    if let vlcPlayer {
-      return !vlcPlayer.isPlaying
-    }
-    return engine?.isPlaying != true
+    softwareSource?.isPaused ?? true
   }
 
+  /// 视频尺寸由引擎更新，系统转场使用自己的渲染尺寸。
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController,
     didTransitionToRenderSize newRenderSize: CMVideoDimensions
   ) {}
 
+  /// 小窗快进或快退完成后通知系统。
   func pictureInPictureController(
     _ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime,
     completion completionHandler: @escaping () -> Void
   ) {
-    guard !closed else {
+    guard !closed, controller === pictureInPictureController, let engine else {
       completionHandler()
       return
     }
-    let milliseconds = CMTimeGetSeconds(skipInterval) * 1000
-    guard milliseconds.isFinite else {
-      completionHandler()
-      return
-    }
-    if let vlcPlayer {
-      guard vlcPlayer.isSeekable else {
-        completionHandler()
-        return
-      }
-      if !vlcPlayer.jump(
-        withOffset: Int32(clamping: Int64(milliseconds)), completion: completionHandler)
-      {
-        completionHandler()
-      }
-      return
-    }
-    guard let engine, engine.isSeekable else {
-      completionHandler()
-      return
-    }
-    engine.jump(byOffsetMs: Int(milliseconds.rounded())) {
-      completionHandler()
-    }
+    engine.seekFromPictureInPicture(by: skipInterval.seconds, completion: completionHandler)
   }
 
+  /// 允许系统保持小窗播放的后台音频。
   func pictureInPictureControllerShouldProhibitBackgroundAudioPlayback(
     _ pictureInPictureController: AVPictureInPictureController
   ) -> Bool { false }

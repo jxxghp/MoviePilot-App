@@ -70,6 +70,8 @@ await audio?.play({ url: 'https://cdn.example.com/audio.mp3', title: '播客单�
 
 `play()` 还接受 `startPositionMs`、`volume`（0–1，播放器内部增益）、`rate`（0.5–2.0）、`loop` 以及 `spectrum`。倍速档位、容器格式和编码能力受平台限制。调用成功表示已受理播放，后续加载错误、进度、频谱和结束通过事件获知；新一次 `play()` 会替换当前插件音频。
 
+已知整曲时长时，可在 `play()` 传入 `durationMs`。流在曲尾前中断时，App 会用同一播放 ID 从断点重读一次。重读仍失败时，已开始播放的曲目进入暂停态，并发送 `audio.play.error` 事件，错误码为 `AUDIO_INTERRUPTED`。调用 `resume()` 可继续读取同一曲目。
+
 #### 常用播放控制、系统媒体音量与频谱动态开关
 
 ```js
@@ -136,8 +138,8 @@ await audio?.clearNowPlaying()
 三端对扩展字段的实际处理：
 
 - **Android 媒体通知图标与动作映射**：状态栏小图标统一采用单色实心爱心图标，`liked` 采用实心 / 空心爱心图标；`customActions` 的 `icon` 支持精确映射 `repeat` / `loop`（列表循环）、`repeat-one` / `repeat_one` / `loop-one`（单曲循环）、`shuffle` / `random`（随机播放）、`heart` / `like`（红心）、`lyric`（歌词）等专属单色矢量图标。
-- **歌词同步**：iOS / Android 会结合播放进度自动推进逐行歌词并同步至桌面小组件；HarmonyOS 按 `setNowPlaying()` 传入的 `positionMs` 匹配当前歌词行。
-- **平台控制中心差异**：iOS 将 `customActions` 第一项映射到系统书签命令；HarmonyOS 已转发收藏和系统 `commonCommand` 事件，当前不直接把 `customActions` 渲染为系统播控中心额外按钮。
+- 三端按播放位置更新当前歌词并同步桌面小组件。鸿蒙的原生播放以播放器位置为准，插件自播以上报位置、倍速和播放状态为准。插件自播暂停或拖动后，重新上报位置和状态。鸿蒙同时提交完整 LRC，API 17 起也提交系统单行歌词字段。
+- Android 媒体通知可展示自定义动作。iOS 将第一项映射到系统书签，鸿蒙转发与当前曲目动作 ID 匹配的系统 `commonCommand`。通过 `native.device.getCapabilities()` 的 `features['audio.setNowPlaying'].parameters` 查询 `timedLyrics`、`commandForwarding` 和 `customButtons`。方法结果 `registered` 表示系统播控是否成功注册。
 - `setNowPlaying()` 只注册播控信息，不负责开始播放；结束会话时显式调用 `stop()` 和 `clearNowPlaying()`。
 
 ---

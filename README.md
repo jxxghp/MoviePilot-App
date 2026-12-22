@@ -4,23 +4,30 @@ MoviePilot 官方单仓三端全原生移动与大屏客户端，基于单一事
 
 👉 **[查看三端实测界面图册](screenshots/README.md)**
 
+📦 下载地址：https://github.com/jxxghp/MoviePilot-App/releases/latest
+
+📱 iOS TestFlight： https://testflight.apple.com/join/S2F8nY8N
+
 ## 插件开发文档
 
 - **[App 插件开发者接入指南](docs/plugin-development-guide.md)**：JSON 表单与 Vue 联邦插件接入、宿主 SDK、鉴权请求、原生交互、返回键、最小化胶囊、录音、设备能力、原生播放及三端差异。
 - **[插件音频与系统播控接入指南](docs/plugin-audio-and-status-bar-guide.md)**：音频源选择、后台播放、锁屏与通知播控、歌词、收藏和自定义动作。
 - [内部设计与实现记录](docs/design/README.md)：运行时架构、播放器方案与 API 对接回归，供维护者追溯实现。
 
-Android 播放设置与使用限制见 [外部播放器说明](docs/android-external-playback.md)。
+各端的系统要求、播放、推送及小组件可用范围见 [三端能力与设备要求](docs/platform-capabilities.md)。Android 外部播放器的设置与限制另见 [外部播放器说明](docs/android-external-playback.md)。
 
 三端原生通行密钥的实例配置、旧凭据迁移、正式签名与域名部署要求见 [原生通行密钥说明](docs/design/passkey-authentication.md)。
 
 订阅卡片显示电影上映日期或当前首个缺集的播出日期：即将上线带倒计时、今天突出显示、已过日期弱化、无日期显示待定。点击卡片可查看媒体详情，长按可暂停/恢复及取消订阅；下拉刷新会重新查询排期。
 
+媒体服务器详情返回 `parts` 时，三端可在详情页选段起播，并按顺序自动连播；切换版本会读取该版本自己的分卷。播放器按同一作品累计显示进度和总时长，支持跨段拖动，续播与服务端进度仍按各段保存。旧后端未返回分卷或分卷查询不可用时，沿用单文件播放；分卷时长未知时显示当前段时间。以上能力适用于 App 内置播放器，外部播放器按其自身能力处理。
+
 ## 仓库目录结构
 
 ```text
 MoviePilot-App/
-├── VERSION                            # 三端统一语义化版本号唯一真相源
+├── VERSION                            # iOS / Rust 版本，Android 和鸿蒙的平台版本缺省值
+├── VERSION_{ANDROID,HARMONY}          # 可选的平台独立版本文件
 ├── shared/
 │   ├── design-tokens/                 # 深浅主题色板、强调色、表面材质、响应式断点与语义图标 Token
 │   ├── l10n/                          # 主界面与桌面小组件三语本地化词表（简体 / 繁体 / English）
@@ -28,7 +35,7 @@ MoviePilot-App/
 │   ├── fixtures/                      # 三端共享插件 UI、表单、DeepLink 与 Markdown 黄金测试夹具
 │   ├── contracts/                     # MoviePilot V3 API 端点、moviepilot:// 路由与动态插件 Schema
 │   └── core-rust/                     # Rust 共享业务内核（UniFFI -> iOS/Android，ohos-rs NAPI -> HarmonyOS）
-├── ios/                               # iOS 16+ / iPadOS / iOS 26+ 全原生 SwiftUI 客户端与 WidgetKit
+├── ios/                               # iOS / iPadOS 全原生 SwiftUI 客户端与 WidgetKit
 ├── android/                           # Android 10+（API 29~35）17 模块 Jetpack Compose 客户端与 Glance 微件
 ├── harmony/                           # HarmonyOS NEXT（API 12~26）16 模块纯血 ArkTS/ArkUI 客户端与服务卡片
 ├── docs/                              # 面向插件开发者的接入文档
@@ -40,9 +47,9 @@ MoviePilot-App/
 ## 核心特性与三端原生设计
 
 - **地道原生视觉与交互**：
-  - **iOS / iPadOS**：默认「深色 · 极简石墨」原生色板、iOS 26+ Liquid Glass 4+1 悬浮导航（发现、订阅、我的、更多 + 独立搜索）、iPad `sidebarAdaptable` 工作台与多列 Bento 栅格、SceneKit 3D 挤压社区勋章与背面三遍凹雕、MobileVLCKit + AVKit 全格式播放器与画中画、WidgetKit 多尺寸小组件与 APNs 推送。
-  - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、Media3 + FFmpeg 全格式音视频播放与 `MediaSessionService` 锁屏播控 / 自动画中画、Jetpack Glance 桌面微件。
-  - **HarmonyOS NEXT**：HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）与 4+1 分体式悬浮导航、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 多档半模态、一多自适应侧栏、3D 透视勋章与背面凹雕、`AVPlayer` + `PiPWindow` 画中画与 `AVSession` 后台长时音视频续播、`FormExtensionAbility` 桌面卡片。
+  - **iOS / iPadOS**：默认「深色 · 极简石墨」原生色板、iOS 26+ Liquid Glass 4+1 悬浮导航（发现、订阅、我的、更多 + 独立搜索）、iPad `sidebarAdaptable` 工作台与多列 Bento 栅格、SceneKit 3D 挤压社区勋章与背面三遍凹雕、AetherEngine 内置播放及画中画、WidgetKit 多尺寸小组件与 APNs 推送。
+  - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、Media3 与 MPV 音视频播放、`MediaSessionService` 锁屏播控与自动画中画、Jetpack Glance 桌面微件。
+  - **HarmonyOS NEXT**：HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）与 4+1 分体式悬浮导航、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 多档半模态、一多自适应侧栏、3D 透视勋章与背面凹雕、`AVPlayer` 与增强播放内核、`PiPWindow` 画中画、`AVSession` 后台播控、`FormExtensionAbility` 桌面卡片。
 - **Rust 共享核心（`shared/core-rust/`）**：
   - `mp-core-model`：实例地址规范化与同源边界校验、`moviepilot://` 全路由深度链接解析、音视频后缀判定、Agent Markdown AST 解析、订阅进度与 3D 勋章金属色板。
   - `mp-core-api`：复用各平台原生网络栈（`URLSession` / `OkHttp` / HarmonyOS 网络栈，兼容 NAS 自签名 HTTPS 与系统代理）、V3 端点安全编码、SSE 流式帧解析与 9 维站点资源筛选/同规格分组引擎。
@@ -55,8 +62,12 @@ MoviePilot-App/
 ### 1. SSOT 同步与 Rust 共享内核
 
 ```zsh
-# 同步版本号、Design Tokens、多语言与共享资产并校验零漂移
+# 使用项目虚拟环境；共享机器合同校验另需以下依赖
+python3 -m pip install -r tools/requirements.txt
+
+# 同步版本号、Design Tokens、多语言、共享资产与测试夹具并校验零漂移
 python3 tools/sync-all.py && python3 tools/sync-all.py --check
+python3 tools/check-contracts.py
 python3 -m unittest discover -s tools/tests
 
 # Rust 代码格式化、Clippy 静态检查与黄金夹具单元测试
@@ -68,15 +79,22 @@ cargo test --workspace
 
 ### 2. iOS（SwiftUI + Xcode）
 
+iOS 标准包使用 AetherEngine 7.83.1，支持 iOS / iPadOS 17.4 及以上。iOS / iPadOS 16 到 17.3 请安装使用 AetherEngine 6.89.1 的兼容包。两包使用相同的 App 标识，更新时保持相同的签名与 App Group。
+
+构建客户端需要 Rust 1.90 或以上。标准包使用 Xcode 27。兼容包可使用 Xcode 26，需用 XcodeGen 2.46 或以上生成工程并复制独立的 SwiftPM 锁文件。
+
 ```zsh
 # 运行 Swift 核心单元测试
 zsh tools/ios/test-core.sh
 
-# 构建并校验无签名真机 IPA 安装包
+# 构建并校验标准包和兼容包
 bash tools/ios/build-ipa.sh "$(cat VERSION)" artifacts
+MOVIEPILOT_IOS_VARIANT=legacy bash tools/ios/build-ipa.sh "$(cat VERSION)" artifacts
 ```
 
 ### 3. Android（Jetpack Compose + Rust UniFFI）
+
+在「设置 → 通知与个性化」中可开启默认关闭的「锁屏后台保活」。登录且通知同步开启时，服务以常驻通知尽力维持后台 30 秒轮询；关闭保活或退出登录后停止。Android 15+ 的 dataSync 后台运行受每 24 小时累计 6 小时配额限制，且不能绕过 Doze、强停或厂商后台限制；未开启或服务停止时由 WorkManager 低频兜底。
 
 ```zsh
 # 一键交叉编译 Rust 内核、运行单测并构建校验 Release APK
@@ -88,7 +106,7 @@ BUILD_UNIVERSAL=1 bash tools/android/build-android.sh artifacts
 
 ### 4. HarmonyOS NEXT（ArkTS / ArkUI + ohos-rs NAPI）
 
-需安装 **DevEco Studio** 或 **HarmonyOS Command Line Tools**（含 `hvigorw` / `ohpm` / OpenHarmony Native NDK）：
+需安装 **DevEco Studio** 或 **HarmonyOS Command Line Tools**（含 `hvigorw` / `ohpm` / OpenHarmony Native NDK），以及 Meson 和 Ninja。打包时按固定版本与校验值构建光盘解码依赖。
 
 ```zsh
 # 一键编译 Rust NAPI .so、打包 Release HAP 并校验字节码与共享资产
@@ -101,7 +119,7 @@ hdc shell aa start -a EntryAbility -b com.moviepilot.app
 
 ## GitHub Actions CI 与三端联合发布
 
-- **持续集成（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：代码提交或 PR 时自动并行校验 SSOT 零漂移、Rust Clippy/单测、iOS 核心测试与模拟器编译、Android 单测与 APK 校验、以及 HarmonyOS NEXT HAP 构建校验，不会自动创建或覆盖 Release。
+- **持续集成（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：推送分支或更新 PR 时自动并行校验 SSOT 零漂移、Rust Clippy 与单测、iOS 核心测试与模拟器编译、Android 单测与 APK、以及 HarmonyOS NEXT HAP。推送 `codex/` 临时分支由 PR 的合并结果检查覆盖。合入时可复用已通过的 PR 检查，前提是核对它覆盖实际合入的文件树。
 - **iOS 界面回归开关**：默认关闭。需要完整交互测试时，在 Actions → Multiplatform CI → Run workflow 中勾选 `run_ios_ui_tests`；关闭时仍执行 iOS 核心测试以及 App、小组件编译检查。复用该工作流时也可传入同名布尔参数。
 - **三端打包发布（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：更新 `BUILD_NUMBER` 或版本文件并推送到受支持分支时自动并行构建，也可推送标签或手动触发 `workflow_dispatch`。默认标签包含 Build 号（如 `v2.1.0-build48`），同一产品版本的每次递增 Build 都生成独立 Release，并保留旧标签、Release 和安装包。旧版纯语义版本标签仍兼容。每个 Release 附带以下产物与统一 `SHA256SUMS`：
   - `MoviePilot-{version}-build{build}-ios-unsigned.ipa`

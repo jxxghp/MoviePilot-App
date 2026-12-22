@@ -2,11 +2,14 @@ package com.moviepilot.feature.media
 
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -39,6 +42,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -63,6 +68,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -98,6 +104,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
@@ -121,26 +128,38 @@ import com.moviepilot.designsystem.PlaybackPreferencesStore
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.feature.subscribe.SubscribeFilesSheet
 import com.moviepilot.feature.subscribe.SubscribeEditorSheet
-import com.moviepilot.media.ChineseSubtitleMatcher
 import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
+import com.moviepilot.media.bluray.BlurayNative
+import com.moviepilot.media.bluray.BlurayProbe
+import com.moviepilot.media.bluray.BlurayProbeResult
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaLibraryStatusDto
 import com.moviepilot.rustbridge.MediaPersonDto
 import com.moviepilot.rustbridge.MediaRatingBadgeDto
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MediaServerMultipart
 import com.moviepilot.rustbridge.MediaServerItemDetailDto
 import com.moviepilot.rustbridge.MediaServerSourceDto
 import com.moviepilot.rustbridge.MediaServerStreamTrackDto
+import com.moviepilot.rustbridge.MediaPlaybackManifestDto
+import com.moviepilot.rustbridge.PlaybackChapterDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SubscribeItemDto
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /** 将新增订阅草稿收拢为一个页面状态，避免大型 Compose 详情方法产生超限的 DEX 寄存器。 */
 private class MediaLibrarySubscriptionState {
@@ -154,6 +173,134 @@ private data class ExternalLinkChipItem(
     val title: String,
     val url: String,
 )
+
+/** 详情页加载时预检到的蓝光信息；不依赖 MoviePilot 服务端蓝光接口。 */
+private typealias BlurayPresence = BlurayProbeResult
+
+private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
+    val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 5_000
+        readTimeout = 8_000
+        setRequestProperty("Accept", "application/json")
+        headers.forEach { (key, value) -> runCatching { setRequestProperty(key, value) } }
+    }
+    return try {
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            Log.i("BlurayProbe", "precheck http=$code $url body=${text.take(160)}")
+            null
+        } else {
+            JSONObject(text)
+        }
+    } finally {
+        conn.disconnect()
+    }
+}
+
+/** Emby 当前用户在该条目上选中的字幕。 */
+private data class EmbySubtitleSelection(
+    val off: Boolean,
+    val isExternal: Boolean,
+    val language: String,
+    val displayTitle: String,
+    val fileName: String,
+)
+
+/**
+ * 直连 Emby 读取当前用户选中的字幕轨（`DefaultSubtitleStreamIndex`），
+ * 用于媒体服务器详情页普通正片播放时继承 Emby 的选择。
+ */
+private suspend fun probeEmbySubtitleSelection(
+    itemId: String,
+    manifest: MediaPlaybackManifestDto,
+): EmbySubtitleSelection? = withContext(Dispatchers.IO) {
+    val contentUrl = manifest.contentUrl
+    if (contentUrl.isBlank()) return@withContext null
+    val uri = runCatching { java.net.URI(contentUrl) }.getOrNull() ?: return@withContext null
+    val origin = buildString {
+        append(uri.scheme ?: "http")
+        append("://")
+        append(uri.rawAuthority.orEmpty())
+    }
+    if (origin.endsWith("://")) return@withContext null
+    val contentPath = uri.path.orEmpty()
+    val videoMarker = contentPath.indexOf("/Videos/", ignoreCase = true)
+    val prefix = if (videoMarker > 0) contentPath.substring(0, videoMarker) else ""
+    val bases = listOf(origin + prefix, "$origin/emby", origin).distinct()
+    val headers = manifest.headers + manifest.sameOriginHeaders + manifest.streamHeaders
+    for (base in bases) {
+        val me = runCatching { httpGetJson("$base/Users/Me", headers) }.getOrNull() ?: continue
+        val userId = me.optString("Id").ifBlank { me.optString("UserId") }
+        if (userId.isBlank()) continue
+        val url = "$base/Users/${URLEncoder.encode(userId, "UTF-8")}/Items/" +
+            "${URLEncoder.encode(itemId, "UTF-8")}/PlaybackInfo"
+        val info = runCatching { httpGetJson(url, headers) }.getOrNull() ?: continue
+        val source = info.optJSONArray("MediaSources")?.optJSONObject(0) ?: continue
+        if (!source.has("DefaultSubtitleStreamIndex")) continue
+        val index = source.optInt("DefaultSubtitleStreamIndex", -1)
+        if (index < 0) {
+            Log.i("BlurayProbe", "emby subtitle selection: off")
+            return@withContext EmbySubtitleSelection(
+                off = true,
+                isExternal = false,
+                language = "",
+                displayTitle = "",
+                fileName = "",
+            )
+        }
+        val stream = source.optJSONArray("MediaStreams")?.let { streams ->
+            (0 until streams.length()).mapNotNull { streams.optJSONObject(it) }
+                .firstOrNull {
+                    it.optInt("Index", -1) == index &&
+                        it.optString("Type").equals("Subtitle", ignoreCase = true)
+                }
+        }
+        val language = stream?.optString("Language").orEmpty()
+        val displayTitle = stream?.optString("DisplayTitle")
+            .orEmpty()
+            .ifBlank { stream?.optString("Title").orEmpty() }
+        val path = stream?.optString("Path").orEmpty()
+        val delivery = stream?.optString("DeliveryUrl").orEmpty()
+        val fileName = path.substringAfterLast('/').substringAfterLast('\\')
+            .ifBlank { delivery.substringBefore('?').substringAfterLast('/') }
+        val isExternal = stream?.optBoolean("IsExternal", false) == true ||
+            path.isNotBlank() || delivery.isNotBlank()
+        Log.i(
+            "BlurayProbe",
+            "emby subtitle selection: index=$index external=$isExternal lang=$language " +
+                "title=$displayTitle file=$fileName",
+        )
+        return@withContext EmbySubtitleSelection(
+            off = false,
+            isExternal = isExternal,
+            language = language,
+            displayTitle = displayTitle,
+            fileName = fileName,
+        )
+    }
+    null
+}
+
+/** 把 Emby 选中的外挂字幕映射到 MoviePilot 下发的外挂字幕清单。 */
+private fun matchExternalSubtitleId(
+    manifest: MediaPlaybackManifestDto,
+    selection: EmbySubtitleSelection,
+): String? {
+    val fileName = selection.fileName.lowercase()
+    val stem = fileName.substringBeforeLast('.').takeIf { it.isNotBlank() }
+    manifest.subtitles.firstOrNull { sub ->
+        val id = sub.subtitleId.lowercase()
+        val title = sub.title.lowercase()
+        (fileName.isNotBlank() && (id == fileName || title == fileName || sub.url.lowercase().endsWith(fileName))) ||
+            (stem != null && (id.contains(stem) || title.contains(stem)))
+    }?.let { return it.subtitleId.takeIf { id -> id.isNotBlank() } ?: it.title }
+    return manifest.subtitles
+        .firstOrNull { it.language.equals(selection.language, ignoreCase = true) }
+        ?.let { it.subtitleId.takeIf { id -> id.isNotBlank() } ?: it.title }
+}
 
 private fun formatDurationMinutes(durationMs: Long?): String? {
     val ms = durationMs ?: return null
@@ -187,6 +334,57 @@ private fun formatBytesSize(bytes: Long?): String? {
     }
 }
 
+/** 音轨摘要：标题 / 语言 / 编码 / 声道布局。 */
+private fun formatAudioStreamSummary(tr: MediaServerStreamTrackDto, fallbackIndex: Int): String =
+    listOfNotNull(
+        tr.displayTitle?.takeIf { it.isNotBlank() } ?: tr.title?.takeIf { it.isNotBlank() },
+        tr.language?.takeIf { it.isNotBlank() && it != "und" },
+        tr.codec?.uppercase()?.takeIf { it.isNotBlank() },
+        tr.channelLayout?.takeIf { it.isNotBlank() } ?: tr.channels?.takeIf { it > 0 }?.let { "${it}ch" },
+    ).distinct().joinToString(" · ").ifBlank { "音轨 ${fallbackIndex + 1}" }
+
+/** 字幕摘要：内嵌/外挂前缀 + 标题与语言。 */
+private fun formatSubtitleStreamSummary(tr: MediaServerStreamTrackDto, fallbackIndex: Int): String {
+    val kindPrefix = if (tr.isExternal) "外挂" else "内嵌"
+    val core = listOfNotNull(
+        tr.displayTitle?.takeIf { it.isNotBlank() } ?: tr.title?.takeIf { it.isNotBlank() },
+        tr.language?.takeIf { it.isNotBlank() && it != "und" },
+    ).distinct().joinToString(" · ").ifBlank { "字幕 ${fallbackIndex + 1}" }
+    return "$kindPrefix · $core"
+}
+
+/** 版本摘要：名称 / 分辨率 / 编码 / HDR / 容器 / 体积。 */
+private fun formatSourceSpecSummary(src: MediaServerSourceDto, fallbackIndex: Int): String {
+    val vTrack = src.streams.firstOrNull { it.type.equals("video", ignoreCase = true) }
+    val resLabel = when {
+        (vTrack?.width ?: 0) >= 3800 || (vTrack?.height ?: 0) >= 2100 -> "4K"
+        (vTrack?.width ?: 0) >= 1900 || (vTrack?.height ?: 0) >= 1000 -> "1080P"
+        (vTrack?.width ?: 0) >= 1200 || (vTrack?.height ?: 0) >= 700 -> "720P"
+        else -> vTrack?.formattedResolution
+    }
+    return listOfNotNull(
+        src.name.takeIf { it.isNotBlank() },
+        resLabel,
+        vTrack?.codec?.uppercase()?.takeIf { it.isNotBlank() },
+        vTrack?.videoRange?.takeIf { it.isNotBlank() },
+        src.container.uppercase().takeIf { it.isNotBlank() },
+        formatBytesSize(src.size),
+    ).distinct().joinToString(" · ").ifBlank { "版本 ${fallbackIndex + 1}" }
+}
+
+/**
+ * 点击多版本分集起播前暂存的播放上下文，待用户选择版本后立即带入所选 `media_source_id` 起播。
+ */
+private data class PendingEpisodePlayback(
+    val targetItemId: String,
+    val titleFallback: String,
+    val subtitleFallback: String,
+    val artwork: String?,
+    val queue: List<MediaPlaybackRequest>,
+    val queueIndex: Int,
+    val sources: List<MediaServerSourceDto>,
+)
+
 /**
  * 原生媒体服务器条目详情页（对应 `GET /api/v1/mediaserver/detail`，1:1 对齐参考界面）：
  * - 全幅响应式摄影级 Hero（紧凑横屏限高）、服务器品牌徽标、直放/续播与权威订阅切换、多版本源选择；
@@ -208,6 +406,20 @@ fun MediaServerDetailScreen(
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenServerDetail: (itemId: String, server: String, title: String, poster: String?) -> Unit,
     onOpenPerson: (MediaPersonDto) -> Unit,
+    onOpenBlurayMenu: suspend (
+        title: String,
+        poster: String?,
+        embyPath: String?,
+        resumePositionMs: Long,
+        chapters: List<PlaybackChapterDto>,
+        embyPlaySessionId: String?,
+        embyMediaSourceId: String?,
+    ) -> Boolean = { _, _, _, _, _, _, _ -> false },
+    /** 检测蓝光盘是否为 BD-J 菜单盘；返回 null 表示原盘路径不可访问、无法判定。 */
+    probeBlurayBdj: suspend (embyPath: String) -> Boolean? = { false },
+    /** 短超时探测原盘主机是否可达；失败则不做蓝光判定，直接按普通视频播放。 */
+    probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
+    remoteFocusActive: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
@@ -236,18 +448,18 @@ fun MediaServerDetailScreen(
     var seasons by remember(screenKey) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var selectedSeasonId by remember(screenKey) { mutableStateOf<String?>(null) }
     var selectedSeasonNum by remember(screenKey) { mutableStateOf<Int?>(null) }
+    var seasonLoadRequestSeq by remember(screenKey) { mutableIntStateOf(0) }
     var episodes by remember(screenKey) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var selectedEpisodeId by remember(screenKey) { mutableStateOf<String?>(null) }
-    var previewedEpisodeId by remember(screenKey) { mutableStateOf<String?>(null) }
-    var episodeFallbackSources by remember(screenKey) { mutableStateOf<List<MediaServerSourceDto>>(emptyList()) }
-    var selectedSourceIndex by remember(screenKey) { mutableIntStateOf(0) }
-    var selectedPrePlayAudioOrdinal by remember(screenKey) { mutableIntStateOf(0) }
-    var selectedPrePlaySubtitleIdx by remember(screenKey) { mutableIntStateOf(0) }
+    var prePlayState by remember(screenKey) { mutableStateOf(MediaServerPrePlayState()) }
+    var pendingEpisodePlayback by remember(screenKey) { mutableStateOf<PendingEpisodePlayback?>(null) }
+    var episodePlayRequestSeq by remember(screenKey) { mutableIntStateOf(0) }
     var showVersionPickerSheet by remember { mutableStateOf(false) }
     var showPrePlayAudioSheet by remember { mutableStateOf(false) }
     var showPrePlaySubtitleSheet by remember { mutableStateOf(false) }
     var similarItems by remember(screenKey) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
     val playbackPrefs = remember(context) { PlaybackPreferencesStore(context) }
+    val seasonsRowState = rememberLazyListState()
     val episodesRowState = rememberLazyListState()
 
     var expandOverview by remember(screenKey) { mutableStateOf(false) }
@@ -259,6 +471,15 @@ fun MediaServerDetailScreen(
     var feedback by remember(screenKey) { mutableStateOf<String?>(null) }
     var feedbackIsError by remember(screenKey) { mutableStateOf(false) }
     var updatingPlayedItemId by remember(screenKey) { mutableStateOf<String?>(null) }
+    var blurayPresence by remember(screenKey) { mutableStateOf<BlurayPresence?>(null) }
+    // 预检时顺手保存 stream-info，进蓝光菜单时把服务端续播进度与章节带过去。
+    var blurayManifest by remember(screenKey) { mutableStateOf<MediaPlaybackManifestDto?>(null) }
+    var blurayBdj by remember(screenKey) { mutableStateOf<Boolean?>(null) }
+    // 原盘路径不可访问时无法判定盘类型：保留原有蓝光入口，同时提示用户。
+    var blurayBdjUnknown by remember(screenKey) { mutableStateOf(false) }
+    // 蓝光预检是否结束：结束前按钮统一显示检测态，避免先闪一下「立即播放」。
+    var blurayPrechecked by remember(screenKey) { mutableStateOf(false) }
+    var blurayDialogOpen by remember(screenKey) { mutableStateOf(false) }
 
     // 权威乐观订阅状态（跨异步加载保活，支持退订与查看订阅文件详情）
     var libraryStatus by remember(screenKey) { mutableStateOf(MediaLibraryStatusDto(inLibrary = true, server = server, itemId = itemId)) }
@@ -305,14 +526,36 @@ fun MediaServerDetailScreen(
         )
     }
 
-    suspend fun loadEpisodeStreamPreviewIfNeeded(epItemId: String?, srv: String, currentDetail: MediaServerItemDetailDto?) {
-        if (currentDetail == null || currentDetail.mediaSources.isNotEmpty() || epItemId.isNullOrBlank()) return
-        val epDetail = repository.fetchMediaServerItemDetail(epItemId, srv, enrichMetadata = false)
-        if (epDetail != null && epDetail.mediaSources.isNotEmpty()) {
-            previewedEpisodeId = epItemId
-            episodeFallbackSources = epDetail.mediaSources
-            selectedSourceIndex = 0
+    /**
+     * 拉取并缓存指定分集的完整媒体源列表；若已有缓存且非强制刷新则直接复用，避免覆盖已选版本或引发点击竞态。
+     */
+    suspend fun ensureEpisodeSourcesLoaded(
+        epItemId: String?,
+        srv: String,
+        activate: Boolean,
+        forceRefresh: Boolean = false,
+    ): List<MediaServerSourceDto> {
+        if (epItemId.isNullOrBlank()) return emptyList()
+        if (!forceRefresh) {
+            val cached = prePlayState.cachedSources(epItemId)
+            if (!cached.isNullOrEmpty()) {
+                if (activate) {
+                    prePlayState = prePlayState.withPreviewedEpisodeId(epItemId)
+                }
+                return cached
+            }
         }
+        val epDetail = repository.fetchMediaServerItemDetail(epItemId, srv, enrichMetadata = false)
+        val sources = epDetail?.mediaSources.orEmpty()
+        if (sources.isNotEmpty()) {
+            prePlayState = prePlayState.withEpisodeSources(
+                episodeId = epItemId,
+                sources = sources,
+                activate = activate,
+                preferChineseSub = playbackPrefs.preferChineseSub,
+            )
+        }
+        return sources
     }
 
     LaunchedEffect(detail?.itemId, detail?.tmdbId, detail?.imdbId, detail?.doubanId) {
@@ -338,6 +581,7 @@ fun MediaServerDetailScreen(
     }
 
     suspend fun loadAll(clearOverrides: Boolean = false) {
+        val seasonRequestSeq = ++seasonLoadRequestSeq
         if (clearOverrides) {
             userMovieOverride = null
             userSeasonOverrides.clear()
@@ -367,6 +611,11 @@ fun MediaServerDetailScreen(
         isLoadingSimilar = similarItems.isEmpty()
         isLoadingEpisodes = (isSeries || isSeason || isMusicAlbumItem) && episodes.isEmpty()
         detail = fetched
+        prePlayState = prePlayState.withDetail(
+            itemId = fetched.itemId,
+            mediaSources = fetched.mediaSources,
+            preferChineseSub = playbackPrefs.preferChineseSub,
+        )
         isLoading = false
 
         coroutineScope {
@@ -406,39 +655,63 @@ fun MediaServerDetailScreen(
                 }
             } else if (isSeries || isSeason) {
                 launch {
+                    val requestSeq = seasonRequestSeq
                     try {
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
                         val seriesTargetId = if (isSeason) {
                             fetched.seriesId?.takeIf { it.isNotBlank() } ?: fetched.parentId?.takeIf { it.isNotBlank() } ?: fetched.itemId
                         } else {
                             fetched.itemId
                         }
                         val fetchedSeasons = repository.fetchMediaServerSeasons(seriesTargetId, activeSrv)
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
                         seasons = fetchedSeasons
-                        val chosenSeason = if (isSeason) {
+                        val requestedSeason = if (isSeason) {
                             fetchedSeasons.firstOrNull { it.itemId == fetched.itemId || it.seasonNumber == fetched.seasonNumber }
                                 ?: fetchedSeasons.firstOrNull()
                         } else {
-                            fetchedSeasons.firstOrNull { (it.seasonNumber ?: 1) > 0 } ?: fetchedSeasons.firstOrNull()
+                            null
                         }
+                        val seasonSelection = loadMediaServerSeasonSelection(
+                            seasons = if (isSeason) listOfNotNull(requestedSeason) else fetchedSeasons,
+                        ) { season ->
+                            repository.fetchMediaServerSeasonEpisodes(
+                                seriesId = seriesTargetId,
+                                server = activeSrv,
+                                seasonId = season.itemId,
+                                seasonNumber = season.seasonNumber ?: fetched.seasonNumber ?: 1,
+                            )
+                        }
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
+                        val chosenSeason = seasonSelection?.season
                         val sId = chosenSeason?.itemId ?: (if (isSeason) fetched.itemId else null)
                         val sNum = chosenSeason?.seasonNumber ?: fetched.seasonNumber ?: 1
                         selectedSeasonId = sId
                         selectedSeasonNum = sNum
 
-                        val fetchedEps = repository.fetchMediaServerSeasonEpisodes(
+                        val fetchedEps = seasonSelection?.episodes ?: repository.fetchMediaServerSeasonEpisodes(
                             seriesId = seriesTargetId,
                             server = activeSrv,
                             seasonId = sId,
                             seasonNumber = sNum,
                         )
+                        if (requestSeq != seasonLoadRequestSeq) return@launch
                         episodes = fetchedEps
                         val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(fetchedEps) ?: 0
                         val firstEp = fetchedEps.getOrNull(smartIdx)
                         selectedEpisodeId = firstEp?.itemId
                         isLoadingEpisodes = false
-                        loadEpisodeStreamPreviewIfNeeded(firstEp?.itemId, activeSrv, fetched)
+                        if (fetched.mediaSources.isEmpty()) {
+                            prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
+                            ensureEpisodeSourcesLoaded(
+                                epItemId = firstEp?.itemId,
+                                srv = activeSrv,
+                                activate = false,
+                                forceRefresh = true,
+                            )
+                        }
                     } finally {
-                        isLoadingEpisodes = false
+                        if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
                     }
                 }
             }
@@ -495,11 +768,76 @@ fun MediaServerDetailScreen(
     } ?: false
     val isTv = d?.let { !isMusicAlbum && MoviePilotRepository.isTvType(it.mediaType.ifBlank { it.itemType }) } ?: false
     val activeServerName = d?.server?.ifBlank { server } ?: server
-    val effectiveSources = remember(d?.mediaSources, episodeFallbackSources) {
-        val own = d?.mediaSources.orEmpty()
-        own.ifEmpty { episodeFallbackSources }
+    var partDetail by remember(screenKey) { mutableStateOf<MediaServerItemDetailDto?>(null) }
+    val partOwnerId = prePlayState.activeOwnerItemId ?: d?.itemId
+    val partSourceId = prePlayState.activeSource?.id
+    LaunchedEffect(d, partOwnerId, partSourceId) {
+        partDetail = null
+        val current = d ?: return@LaunchedEffect
+        val ownerId = partOwnerId ?: current.itemId
+        val targetId = MediaServerMultipart.detailItemId(ownerId, partSourceId, current.serverType)
+        val loaded = if (targetId == current.itemId) current else repository.fetchMediaServerItemDetail(targetId, activeServerName, enrichMetadata = false)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        partDetail = loaded
     }
-    val selectedSource = effectiveSources.getOrNull(selectedSourceIndex.coerceIn(0, (effectiveSources.size - 1).coerceAtLeast(0)))
+    val canPrecheckBluray = BlurayNative.available && d?.let {
+        !isMusicAlbum && !isTv && (
+            it.itemType.equals("Movie", ignoreCase = true) ||
+                it.itemType.equals("Video", ignoreCase = true)
+            )
+    } == true
+
+    // 详情页加载时即预检蓝光，避免用户点击播放后才发现是否原盘。
+    LaunchedEffect(screenKey, d?.itemId, canPrecheckBluray, playbackPrefs.blurayDiscEnabled) {
+        blurayPresence = null
+        blurayManifest = null
+        blurayBdj = null
+        blurayBdjUnknown = false
+        blurayPrechecked = false
+        // 蓝光原盘总开关关闭时完全跳过预检，按普通影片播放。
+        if (!canPrecheckBluray || !playbackPrefs.blurayDiscEnabled) {
+            blurayPrechecked = true
+            return@LaunchedEffect
+        }
+        val current = d ?: run {
+            blurayPrechecked = true
+            return@LaunchedEffect
+        }
+        val manifest = repository.fetchVideoStreamInfo(current.itemId, activeServerName.ifBlank { null })
+        if (manifest != null) {
+            blurayManifest = manifest
+            val presence = BlurayProbe.probe(current.itemId, manifest)
+            blurayPresence = presence
+            // BD-J 盘无法在 App 内运行菜单：不显示蓝光入口，按普通影片直接播放。ISO 同样探测。
+            if (presence?.isBluray == true && BlurayNative.supportsMenu(presence.isIso) && !presence.path.isNullOrBlank()) {
+                // 先做毫秒级连通性判定：连不上就立刻按普通视频播放，不再等目录遍历超时。
+                val reachable = withTimeoutOrNull(5_000L) {
+                    probeBlurayReachable(presence.path.orEmpty())
+                } ?: false
+                if (!reachable) {
+                    // 原盘路径不可访问：不显示蓝光入口，直接按普通视频播放；提示由按钮下方文案统一给出。
+                    blurayBdjUnknown = true
+                    blurayBdj = true
+                } else {
+                    val probed = withTimeoutOrNull(8_000L) {
+                        probeBlurayBdj(presence.path.orEmpty())
+                    }
+                    blurayBdj = probed ?: true
+                    if (probed == null) {
+                        blurayBdjUnknown = true
+                    }
+                }
+            } else {
+                blurayBdj = presence?.isBluray == true
+            }
+        }
+        blurayPrechecked = true
+    }
+    val effectiveSources = prePlayState.activeSources
+    val selectedSourceIndex = prePlayState.activeSourceIndex
+    val selectedSource = prePlayState.activeSource
+    val selectedPrePlayAudioOrdinal = prePlayState.activeSelection?.audioOrdinal ?: 0
+    val selectedPrePlaySubtitleIdx = prePlayState.activeSelection?.subtitleIndex ?: 0
     val primaryVideoTrack = remember(selectedSource) {
         selectedSource?.streams?.firstOrNull { it.type.equals("video", ignoreCase = true) }
     }
@@ -510,71 +848,32 @@ fun MediaServerDetailScreen(
         selectedSource?.streams?.filter { it.type.equals("subtitle", ignoreCase = true) }.orEmpty()
     }
 
-    // 当版本媒体源变更时，初始化默认音轨与（受播放偏好控制的）中文优先字幕预选项
-    LaunchedEffect(selectedSource?.id, audioStreams.size, subtitleStreams.size, playbackPrefs.preferChineseSub) {
-        selectedPrePlayAudioOrdinal = audioStreams.indexOfFirst { it.isDefault }.takeIf { it >= 0 } ?: 0
-        selectedPrePlaySubtitleIdx = if (subtitleStreams.isEmpty()) {
-            0
-        } else if (playbackPrefs.preferChineseSub) {
-            val bestZh = subtitleStreams.mapIndexed { idx, s ->
-                idx to ChineseSubtitleMatcher.scoreChineseSubtitle(
-                    language = s.language,
-                    label = s.displayTitle ?: s.title,
-                    isDefault = s.isDefault,
-                    isExternal = s.isExternal,
-                )
-            }.filter { it.second > 0 }.maxByOrNull { it.second }?.first
-            bestZh ?: subtitleStreams.indexOfFirst { it.isDefault }.takeIf { it >= 0 } ?: 0
-        } else {
-            subtitleStreams.indexOfFirst { it.isDefault }.takeIf { it >= 0 } ?: 0
+    LaunchedEffect(playbackPrefs.preferChineseSub) {
+        prePlayState = prePlayState.reapplySubtitlePreference(playbackPrefs.preferChineseSub)
+    }
+
+    // 初始选季后让对应季标签可见，包括季数较多的剧集。
+    LaunchedEffect(seasons, selectedSeasonId, selectedSeasonNum) {
+        val seasonIdx = seasons.indexOfFirst {
+            if (selectedSeasonId != null) it.itemId == selectedSeasonId else it.seasonNumber == selectedSeasonNum
+        }
+        if (seasonIdx >= 0) {
+            seasonsRowState.scrollToItem(seasonIdx)
         }
     }
 
-    // 横向剧集列表初始加载后自动平滑滚向智能续播集
-    LaunchedEffect(episodes.firstOrNull()?.itemId, episodes.size, isMusicAlbum) {
-        if (!isMusicAlbum && episodes.isNotEmpty()) {
-            val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(episodes) ?: 0
-            if (smartIdx > 0 && smartIdx in episodes.indices) {
-                runCatching { episodesRowState.scrollToItem(smartIdx) }
+    // 分集加载或播放状态刷新后定位到所选集，目标为首集时也重置上一季的滚动位置。
+    LaunchedEffect(screenKey, selectedSeasonId, episodes, isLoadingEpisodes, isMusicAlbum) {
+        if (!isMusicAlbum && !isLoadingEpisodes && episodes.isNotEmpty()) {
+            val targetIdx = episodes.indexOfFirst { it.itemId == selectedEpisodeId }.takeIf { it >= 0 }
+                ?: MoviePilotRepository.smartNextPlayableEpisodeIndex(episodes) ?: 0
+            if (targetIdx in episodes.indices) {
+                episodesRowState.scrollToItem(targetIdx)
             }
         }
     }
 
-    fun formatAudioStreamSummary(tr: MediaServerStreamTrackDto, fallbackIndex: Int): String =
-        listOfNotNull(
-            tr.displayTitle?.takeIf { it.isNotBlank() } ?: tr.title?.takeIf { it.isNotBlank() },
-            tr.language?.takeIf { it.isNotBlank() && it != "und" },
-            tr.codec?.uppercase()?.takeIf { it.isNotBlank() },
-            tr.channelLayout?.takeIf { it.isNotBlank() } ?: tr.channels?.takeIf { it > 0 }?.let { "${it}ch" },
-        ).distinct().joinToString(" · ").ifBlank { "音轨 ${fallbackIndex + 1}" }
-
-    fun formatSubtitleStreamSummary(tr: MediaServerStreamTrackDto, fallbackIndex: Int): String {
-        val kindPrefix = if (tr.isExternal) "外挂" else "内嵌"
-        val core = listOfNotNull(
-            tr.displayTitle?.takeIf { it.isNotBlank() } ?: tr.title?.takeIf { it.isNotBlank() },
-            tr.language?.takeIf { it.isNotBlank() && it != "und" },
-        ).distinct().joinToString(" · ").ifBlank { "字幕 ${fallbackIndex + 1}" }
-        return "$kindPrefix · $core"
-    }
-
-    fun formatSourceSpecSummary(src: MediaServerSourceDto, fallbackIndex: Int): String {
-        val vTrack = src.streams.firstOrNull { it.type.equals("video", ignoreCase = true) }
-        val resLabel = when {
-            (vTrack?.width ?: 0) >= 3800 || (vTrack?.height ?: 0) >= 2100 -> "4K"
-            (vTrack?.width ?: 0) >= 1900 || (vTrack?.height ?: 0) >= 1000 -> "1080P"
-            (vTrack?.width ?: 0) >= 1200 || (vTrack?.height ?: 0) >= 700 -> "720P"
-            else -> vTrack?.formattedResolution
-        }
-        return listOfNotNull(
-            src.name.takeIf { it.isNotBlank() },
-            resLabel,
-            vTrack?.codec?.uppercase()?.takeIf { it.isNotBlank() },
-            vTrack?.videoRange?.takeIf { it.isNotBlank() },
-            src.container.uppercase().takeIf { it.isNotBlank() },
-            formatBytesSize(src.size),
-        ).distinct().joinToString(" · ").ifBlank { "版本 ${fallbackIndex + 1}" }
-    }
-
+    /** 构造同季或专辑队列，当前条目分卷由统一播放入口展开。 */
     fun buildSeasonOrAlbumQueue(currentDetail: MediaServerItemDetailDto): List<MediaPlaybackRequest> {
         if (episodes.isEmpty()) return emptyList()
         val seriesPrefix = currentDetail.seriesName.ifBlank { currentDetail.title }
@@ -602,6 +901,9 @@ fun MediaServerDetailScreen(
                     itemId = ep.itemId,
                     server = epSrv,
                 ),
+                seriesName = seriesPrefix,
+                seasonNumber = ep.seasonNumber,
+                episodeNumber = epNum,
             )
         }
     }
@@ -630,7 +932,7 @@ fun MediaServerDetailScreen(
     val subscribedEmeraldBg = Color(0xFF1F9D55)
     val subscribedEmeraldBorder = if (colors.isDark) Color(0xFF34C759) else Color(0xFF1F9D55)
 
-    /** 拉取当前版本的授权清单，将章节、轨道和播放队列一起交给播放器。 */
+    /** 拉取目标条目及所选版本的授权清单，将章节、轨道和播放队列一起交给播放器。 */
     fun startStreamPlayback(
         targetItemId: String,
         titleFallback: String,
@@ -640,16 +942,48 @@ fun MediaServerDetailScreen(
         queue: List<MediaPlaybackRequest> = emptyList(),
         queueIndex: Int = 0,
         launchInExternalPlayer: Boolean = false,
+        prePlayOverride: ResolvedPrePlayPlayback? = null,
+        partItemId: String? = null,
     ) {
         scope.launch {
             feedback = null
-            val manifest = repository.fetchVideoStreamInfo(targetItemId, activeServerName.ifBlank { null }, sourceId)
+            val resolvedPrePlay = prePlayOverride
+                ?: if (isMusicAlbum) null else prePlayState.resolvePlayback(targetItemId, playbackPrefs.preferChineseSub)
+            val effectiveSourceId = sourceId ?: resolvedPrePlay?.mediaSourceId
+            val manifest = repository.fetchVideoStreamInfo(targetItemId, activeServerName.ifBlank { null }, effectiveSourceId)
             if (manifest != null) {
                 val forceAudio = isMusicAlbum || manifest.mediaType == "audio"
                 val lrc = manifest.lyricsUrl?.let { repository.downloadSameOriginText(it) }
-                val preAudio = audioStreams.getOrNull(selectedPrePlayAudioOrdinal)
-                val disableSubs = subtitleStreams.isNotEmpty() && selectedPrePlaySubtitleIdx < 0
-                val preSub = if (!disableSubs) subtitleStreams.getOrNull(selectedPrePlaySubtitleIdx) else null
+                // 普通正片播放继承 Emby 当前用户选中的字幕；探测失败时退回播前选择。
+                val embySub = if (!forceAudio) {
+                    withTimeoutOrNull(3_000L) { probeEmbySubtitleSelection(targetItemId, manifest) }
+                } else {
+                    null
+                }
+                val embyExternalId = if (embySub != null && !embySub.off && embySub.isExternal) {
+                    matchExternalSubtitleId(manifest, embySub)
+                } else {
+                    null
+                }
+                val preferredSubtitleId = when {
+                    embySub?.off == true -> null
+                    embyExternalId != null -> embyExternalId
+                    else -> resolvedPrePlay?.preferredSubtitleId
+                }
+                val preferredSubtitleLang = when {
+                    embySub == null -> resolvedPrePlay?.preferredSubtitleLang
+                    embySub.off -> null
+                    embySub.isExternal && embyExternalId == null ->
+                        embySub.language.takeIf { it.isNotBlank() }
+                    embySub.isExternal -> null
+                    else -> embySub.language.takeIf { it.isNotBlank() }
+                        ?: resolvedPrePlay?.preferredSubtitleLang
+                }
+                val subtitleDisabled = when {
+                    embySub?.off == true -> true
+                    embySub != null -> false
+                    else -> resolvedPrePlay?.disableSubtitles ?: false
+                }
 
                 onPlayMedia(
                     MediaPlaybackRequest(
@@ -670,7 +1004,7 @@ fun MediaServerDetailScreen(
                         itemId = manifest.itemId,
                         server = manifest.server.ifBlank { activeServerName },
                         serverType = manifest.serverType.ifBlank { d?.serverType.orEmpty() },
-                        mediaSourceId = manifest.mediaSourceId ?: sourceId.orEmpty(),
+                        mediaSourceId = manifest.mediaSourceId ?: effectiveSourceId.orEmpty(),
                         playSessionId = manifest.playSessionId,
                         progressSyncMode = manifest.progressSyncMode,
                         resumePositionMs = manifest.resumePositionMs,
@@ -680,13 +1014,14 @@ fun MediaServerDetailScreen(
                         },
                         queue = queue,
                         queueIndex = queueIndex,
+                        requestedPartItemId = partItemId,
                         externalPlayUrl = d?.playUrl,
                         externalPlaybackRequested = launchInExternalPlayer,
-                        preferredAudioIndex = selectedPrePlayAudioOrdinal.takeIf { audioStreams.isNotEmpty() },
-                        preferredAudioLang = preAudio?.language ?: preAudio?.displayTitle,
-                        preferredSubtitleId = preSub?.subtitleId?.takeIf { it.isNotBlank() },
-                        preferredSubtitleLang = preSub?.language ?: preSub?.displayTitle ?: preSub?.title,
-                        disableSubtitles = disableSubs,
+                        preferredAudioIndex = resolvedPrePlay?.preferredAudioIndex,
+                        preferredAudioLang = resolvedPrePlay?.preferredAudioLang,
+                        preferredSubtitleId = preferredSubtitleId,
+                        preferredSubtitleLang = preferredSubtitleLang,
+                        disableSubtitles = subtitleDisabled,
                         danmakuEnabled = manifest.danmakuEnabled,
                         seriesName = manifest.seriesName,
                         seasonNumber = manifest.seasonNumber,
@@ -702,6 +1037,23 @@ fun MediaServerDetailScreen(
                 feedback = "暂无法从媒体服务器获取该条目的直放流"
             }
         }
+    }
+
+    /** 蓝光弹窗选择「直接播放正片」或因无法访问共享回退时，走普通直放流即可。 */
+    fun playMovieDirect() {
+        val current = d ?: return
+        val resolved = prePlayState.resolvePlayback(current.itemId, playbackPrefs.preferChineseSub)
+        startStreamPlayback(
+            targetItemId = current.itemId,
+            titleFallback = current.title.ifBlank { fallbackTitle },
+            subtitleFallback = listOfNotNull(
+                activeServerName.ifBlank { null },
+                current.year.ifBlank { null },
+            ).joinToString(" · "),
+            artwork = current.poster ?: fallbackPoster,
+            sourceId = resolved?.mediaSourceId,
+            prePlayOverride = resolved,
+        )
     }
 
     /** 只在用户确认完整表单后创建订阅，取消弹层不会产生写请求。 */
@@ -801,94 +1153,16 @@ fun MediaServerDetailScreen(
 
             // 底层摄影感视差 Hero 背景（仅在绘制层更新视差与透明度）
             if (!isHeroScrolledAway) {
-                val backdropHeight = heroHeight * 1.06f
-                val fadeBase = MaterialTheme.colorScheme.background
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(backdropHeight)
-                        .graphicsLayer {
-                            val sPx = scrollUpPxProvider()
-                            translationY = -sPx.coerceAtMost(heroHeightPx) * 0.08f
-                            alpha = (1f - easedProvider() * 0.96f).coerceIn(0f, 1f)
-                            compositingStrategy = CompositingStrategy.Offscreen
-                        }
-                        .drawWithContent {
-                            drawContent()
-                            val maskShiftY = -scrollUpPxProvider() * 0.85f
-                            val hPx = size.height.coerceAtLeast(1f)
-                            val shiftFraction = (maskShiftY / hPx).coerceIn(-0.95f, 0f)
-                            val p1 = (0.56f + shiftFraction).coerceIn(0f, 1f)
-                            val p2 = (0.72f + shiftFraction).coerceIn(p1, 1f)
-                            val p3 = (0.86f + shiftFraction).coerceIn(p2, 1f)
-                            val p4 = (1.00f + shiftFraction).coerceIn(p3, 1f)
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.0f to Color.Black,
-                                    p1 to Color.Black,
-                                    p2 to Color.Black.copy(alpha = 0.86f),
-                                    p3 to Color.Black.copy(alpha = 0.38f),
-                                    p4 to Color.Transparent,
-                                    1.0f to Color.Transparent,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
-                ) {
-                    val artCandidates = remember(d?.poster, d?.backdrop, d?.thumb, fallbackPoster, isPortraitPhone) {
-                        if (isPortraitPhone) {
-                            listOfNotNull(d?.poster, fallbackPoster, d?.backdrop, d?.thumb).filter { it.isNotBlank() }.distinct()
-                        } else {
-                            listOfNotNull(d?.backdrop, d?.thumb, d?.poster, fallbackPoster).filter { it.isNotBlank() }.distinct()
-                        }
-                    }
-                    var artIdx by remember(artCandidates) { mutableIntStateOf(0) }
-                    val resolvedArt = artCandidates.getOrNull(artIdx)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clipToBounds()
-                            .graphicsLayer {
-                                val heroScale = MediaDetailHeroMotion.scrollUpScale(
-                                    scrollUpPx = scrollUpPxProvider(),
-                                    heroHeightPx = heroHeightPx,
-                                )
-                                scaleX = heroScale
-                                scaleY = heroScale
-                                transformOrigin = TransformOrigin(0.5f, 0.38f)
-                            },
-                    ) {
-                        if (!resolvedArt.isNullOrBlank()) {
-                            AsyncImage(
-                                model = resolvedArt,
-                                contentDescription = d?.title ?: fallbackTitle,
-                                contentScale = ContentScale.Crop,
-                                onError = { if (artIdx + 1 < artCandidates.size) artIdx++ },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.42f), Color(0xFF231C35)))),
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.46f to Color.Transparent,
-                                    0.68f to fadeBase.copy(alpha = if (colors.isDark) 0.40f else 0.44f),
-                                    0.88f to fadeBase.copy(alpha = if (colors.isDark) 0.88f else 0.90f),
-                                    1.0f to fadeBase,
-                                ),
-                            ),
-                    )
-                }
+                MediaServerDetailBackdrop(
+                    scrollUpPxProvider = scrollUpPxProvider,
+                    easedProvider = easedProvider,
+                    heroHeight = heroHeight,
+                    heroHeightPx = heroHeightPx,
+                    detail = d,
+                    fallbackTitle = fallbackTitle,
+                    fallbackPoster = fallbackPoster,
+                    isPortraitPhone = isPortraitPhone,
+                )
             }
 
             PullToRefreshBox(
@@ -1090,13 +1364,21 @@ fun MediaServerDetailScreen(
                             }
                             val playTargetId = targetPlayEp?.itemId ?: d.itemId
                             val resumeMs = targetPlayEp?.resumePositionMs?.takeIf { it > 0L } ?: d.resumePositionMs
-                            val resolvedSourceId = if (targetPlayEp == null || targetPlayEp.itemId == previewedEpisodeId) {
-                                selectedSource?.id?.ifBlank { null }
-                            } else {
+                            val resolvedPrePlay = if (isMusicAlbum) {
                                 null
+                            } else {
+                                prePlayState.resolvePlayback(playTargetId, playbackPrefs.preferChineseSub)
                             }
+                            val resolvedSourceId = resolvedPrePlay?.mediaSourceId
+                            // BD-J 探测未完成前先显示检测态，避免按钮从「蓝光原盘」闪成「立即播放」。
+                            val blurayChecking = !isMusicAlbum && targetPlayEp == null && canPrecheckBluray &&
+                                (!blurayPrechecked || (blurayPresence?.isBluray == true && blurayBdj == null))
+                            val blurayActive = !isMusicAlbum && targetPlayEp == null && !blurayBdjUnknown &&
+                                blurayPresence?.isBluray == true && blurayBdj == false
                             val playLabel = when {
                                 isMusicAlbum -> "播放全部"
+                                blurayChecking -> "检测蓝光…"
+                                blurayActive -> "蓝光原盘"
                                 resumeMs > 0L -> "继续播放 · ${formatResumeClock(resumeMs)}"
                                 targetPlayEp != null && targetPlayEp.episodeNumber != null ->
                                     "播放 E%02d".format(targetPlayEp.episodeNumber)
@@ -1120,18 +1402,27 @@ fun MediaServerDetailScreen(
                                             } else {
                                                 targetPlayEp?.title?.ifBlank { d.title } ?: d.title
                                             }
-                                            startStreamPlayback(
-                                                targetItemId = playTargetId,
-                                                titleFallback = titleFallback,
-                                                subtitleFallback = listOfNotNull(
-                                                    activeServerName.ifBlank { null },
-                                                    d.year.ifBlank { null },
-                                                ).joinToString(" · "),
-                                                artwork = targetPlayEp?.thumb ?: d.poster ?: fallbackPoster,
-                                                sourceId = resolvedSourceId,
-                                                queue = queue,
-                                                queueIndex = targetPlayEpIdx,
-                                            )
+                                            val startPlayback = {
+                                                startStreamPlayback(
+                                                    targetItemId = playTargetId,
+                                                    titleFallback = titleFallback,
+                                                    subtitleFallback = listOfNotNull(
+                                                        activeServerName.ifBlank { null },
+                                                        d.year.ifBlank { null },
+                                                    ).joinToString(" · "),
+                                                    artwork = targetPlayEp?.thumb ?: d.poster ?: fallbackPoster,
+                                                    sourceId = resolvedSourceId,
+                                                    queue = queue,
+                                                    queueIndex = targetPlayEpIdx,
+                                                    prePlayOverride = resolvedPrePlay,
+                                                )
+                                            }
+                                            // 预检已命中蓝光时直接弹窗；BD-J 检测中先不响应，完成后按普通视频起播。
+                                            if (blurayActive) {
+                                                blurayDialogOpen = true
+                                            } else if (!blurayChecking) {
+                                                startPlayback()
+                                            }
                                         },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (colors.isDark) Color.White else colors.accent,
@@ -1140,7 +1431,15 @@ fun MediaServerDetailScreen(
                                         shape = CircleShape,
                                         modifier = Modifier.weight(1.15f).height(btnHeight),
                                     ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                                        Icon(
+                                            when {
+                                                blurayChecking -> Icons.Rounded.HourglassEmpty
+                                                blurayActive -> Icons.Rounded.Album
+                                                else -> Icons.Rounded.PlayArrow
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(20.dp),
+                                        )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = playLabel,
@@ -1166,7 +1465,7 @@ fun MediaServerDetailScreen(
                                                             subscriptionState.draft = repository.prepareMediaLibrarySubscription(seed, season, complete)
                                                             if (subscriptionState.draft == null) {
                                                                 feedbackIsError = true
-                                                                feedback = "缺少可用媒体标识，暂不能添加订阅"
+                                                                feedback = "无法获取媒体标识或默认订阅规则，请重试"
                                                             }
                                                         } finally { subscriptionState.preparing = false }
                                                     }
@@ -1217,6 +1516,15 @@ fun MediaServerDetailScreen(
                                     }
                                 }
 
+                                // 原盘路径不可达时明确提示：当前走普通视频播放，不提供蓝光入口。
+                                if (blurayBdjUnknown && !isMusicAlbum) {
+                                    Text(
+                                        text = "原盘路径无法访问，已按普通视频播放",
+                                        color = colors.warning,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+
                                 // 外部播放器与媒体服务器原生客户端快捷胶囊
                                 val nativeClientScheme = remember(d.serverType, activeServerName, playTargetId, d.playUrl) {
                                     ExternalPlayerLauncher.buildMediaServerDeepLink(d.serverType, activeServerName, playTargetId, d.playUrl)
@@ -1237,6 +1545,7 @@ fun MediaServerDetailScreen(
                                                 artwork = d.poster ?: fallbackPoster,
                                                 sourceId = resolvedSourceId,
                                                 launchInExternalPlayer = true,
+                                                prePlayOverride = resolvedPrePlay,
                                             )
                                         },
                                     )
@@ -1262,6 +1571,24 @@ fun MediaServerDetailScreen(
                                     }
                                 }
 
+                                val parts = MediaServerMultipart.playableParts(partDetail?.parts.orEmpty())
+                                if (parts.isNotEmpty()) {
+                                    Text("选段 · ${partDetail?.partCount ?: parts.size} 段", fontWeight = FontWeight.Bold)
+                                    parts.forEachIndexed { index, part ->
+                                        TextButton(onClick = {
+                                            val ownerId = partOwnerId ?: d.itemId
+                                            val queue = buildSeasonOrAlbumQueue(d)
+                                            startStreamPlayback(ownerId, partDetail?.title ?: d.title, activeServerName,
+                                                d.poster ?: fallbackPoster, queue = queue,
+                                                queueIndex = queue.indexOfFirst { it.itemId == ownerId }.coerceAtLeast(0),
+                                                partItemId = part.itemId)
+                                        }) {
+                                            Text("第 ${index + 1} 段 · ${part.name}", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            part.durationMs?.takeIf { it > 0 }?.let { Text(com.moviepilot.media.formatDurationMs(it)) }
+                                        }
+                                    }
+                                }
+
                                 // 播前版本 / 音轨 / 字幕选择器卡（1:1 对齐 iOS prePlayTrackSelectorCard）
                                 if (!isMusicAlbum && selectedSource != null) {
                                     val curAudioLabel = audioStreams.getOrNull(selectedPrePlayAudioOrdinal)?.let {
@@ -1280,7 +1607,10 @@ fun MediaServerDetailScreen(
                                                 label = if (effectiveSources.size > 1) "版本" else "视频",
                                                 value = formatSourceSpecSummary(selectedSource, selectedSourceIndex),
                                                 interactive = effectiveSources.size > 1,
-                                                onClick = { showVersionPickerSheet = true },
+                                                onClick = {
+                                                    pendingEpisodePlayback = null
+                                                    showVersionPickerSheet = true
+                                                },
                                             )
                                             if (audioStreams.isNotEmpty()) {
                                                 HorizontalDivider(color = colors.divider, modifier = Modifier.padding(start = 16.dp))
@@ -1381,6 +1711,7 @@ fun MediaServerDetailScreen(
                                     )
                                     if (!isMusicAlbum && seasons.size > 1) {
                                         LazyRow(
+                                            state = seasonsRowState,
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
@@ -1397,10 +1728,11 @@ fun MediaServerDetailScreen(
                                                     selected = isPicked,
                                                     onClick = {
                                                         if (!isPicked) {
+                                                            val requestSeq = ++seasonLoadRequestSeq
                                                             selectedSeasonId = sea.itemId
                                                             selectedSeasonNum = sNum
+                                                            isLoadingEpisodes = true
                                                             scope.launch {
-                                                                isLoadingEpisodes = true
                                                                 try {
                                                                     val seriesRootId = if (d.itemType.equals("Season", true)) {
                                                                         d.seriesId ?: d.parentId ?: d.itemId
@@ -1413,14 +1745,22 @@ fun MediaServerDetailScreen(
                                                                         seasonId = sea.itemId,
                                                                         seasonNumber = sNum,
                                                                     )
+                                                                    if (requestSeq != seasonLoadRequestSeq) return@launch
                                                                     episodes = newEps
                                                                     val smartIdx = MoviePilotRepository.smartNextPlayableEpisodeIndex(newEps) ?: 0
                                                                     val firstEp = newEps.getOrNull(smartIdx)
                                                                     selectedEpisodeId = firstEp?.itemId
                                                                     isLoadingEpisodes = false
-                                                                    loadEpisodeStreamPreviewIfNeeded(firstEp?.itemId, activeServerName, d)
+                                                                    if (d.mediaSources.isEmpty()) {
+                                                                        prePlayState = prePlayState.withPreviewedEpisodeId(firstEp?.itemId)
+                                                                        ensureEpisodeSourcesLoaded(
+                                                                            epItemId = firstEp?.itemId,
+                                                                            srv = activeServerName,
+                                                                            activate = false,
+                                                                        )
+                                                                    }
                                                                 } finally {
-                                                                    isLoadingEpisodes = false
+                                                                    if (requestSeq == seasonLoadRequestSeq) isLoadingEpisodes = false
                                                                 }
                                                             }
                                                         }
@@ -1516,20 +1856,50 @@ fun MediaServerDetailScreen(
                                                     modifier = Modifier
                                                         .width(228.dp)
                                                         .clickable {
+                                                            val reqSeq = ++episodePlayRequestSeq
+                                                            val wasActivePreview = prePlayState.activeOwnerItemId == ep.itemId
+                                                            val shouldActivate = d.mediaSources.isEmpty()
                                                             selectedEpisodeId = ep.itemId
-                                                            scope.launch {
-                                                                loadEpisodeStreamPreviewIfNeeded(ep.itemId, activeServerName, d)
+                                                            if (shouldActivate) {
+                                                                prePlayState = prePlayState.withPreviewedEpisodeId(ep.itemId)
                                                             }
                                                             val queue = buildSeasonOrAlbumQueue(d)
-                                                            startStreamPlayback(
-                                                                targetItemId = ep.itemId,
-                                                                titleFallback = "${d.seriesName.ifBlank { d.title }} E%02d · ${ep.title}".format(epNum),
-                                                                subtitleFallback = activeServerName,
-                                                                artwork = stillImage,
-                                                                sourceId = if (ep.itemId == previewedEpisodeId) selectedSource?.id?.ifBlank { null } else null,
-                                                                queue = queue,
-                                                                queueIndex = idx,
-                                                            )
+                                                            val epTitle = "${d.seriesName.ifBlank { d.title }} E%02d · ${ep.title}".format(epNum)
+                                                            scope.launch {
+                                                                val sources = ensureEpisodeSourcesLoaded(
+                                                                    epItemId = ep.itemId,
+                                                                    srv = ep.server.ifBlank { activeServerName },
+                                                                    activate = shouldActivate,
+                                                                )
+                                                                if (reqSeq != episodePlayRequestSeq) return@launch
+                                                                if (prePlayState.shouldPromptVersionPicker(ep.itemId, wasActivePreview) && sources.size > 1) {
+                                                                    pendingEpisodePlayback = PendingEpisodePlayback(
+                                                                        targetItemId = ep.itemId,
+                                                                        titleFallback = epTitle,
+                                                                        subtitleFallback = activeServerName,
+                                                                        artwork = stillImage,
+                                                                        queue = queue,
+                                                                        queueIndex = idx,
+                                                                        sources = sources,
+                                                                    )
+                                                                    showVersionPickerSheet = true
+                                                                    return@launch
+                                                                }
+                                                                val resolved = prePlayState.resolvePlayback(
+                                                                    targetItemId = ep.itemId,
+                                                                    preferChineseSub = playbackPrefs.preferChineseSub,
+                                                                )
+                                                                startStreamPlayback(
+                                                                    targetItemId = ep.itemId,
+                                                                    titleFallback = epTitle,
+                                                                    subtitleFallback = activeServerName,
+                                                                    artwork = stillImage,
+                                                                    sourceId = resolved?.mediaSourceId,
+                                                                    queue = queue,
+                                                                    queueIndex = idx,
+                                                                    prePlayOverride = resolved,
+                                                                )
+                                                            }
                                                         },
                                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                                 ) {
@@ -1569,25 +1939,9 @@ fun MediaServerDetailScreen(
                                                                 fontWeight = FontWeight.Bold,
                                                             )
                                                         }
-                                                        // 已观看对勾
-                                                        if (ep.played) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .align(Alignment.BottomEnd)
-                                                                    .padding(8.dp)
-                                                                    .size(30.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(Color(0xFF1F9D55)),
-                                                                contentAlignment = Alignment.Center,
-                                                            ) {
-                                                                Icon(Icons.Rounded.Check, contentDescription = "已播放", tint = Color.White, modifier = Modifier.size(17.dp))
-                                                            }
-                                                        }
-                                                        if (!ep.played) {
-                                                            Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(30.dp)
-                                                                .clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
-                                                                Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(18.dp))
-                                                            }
+                                                        Box(Modifier.align(Alignment.BottomEnd).padding(8.dp).size(30.dp)
+                                                            .clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)), contentAlignment = Alignment.Center) {
+                                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "播放", tint = Color.White, modifier = Modifier.size(18.dp))
                                                         }
                                                         // 时长胶囊
                                                         formatDurationMinutes(ep.durationMs)?.let { epDur ->
@@ -1622,7 +1976,7 @@ fun MediaServerDetailScreen(
                                                     }
 
                                                     Text(
-                                                        text = "$epNum. ${ep.title.ifBlank { "第 $epNum 集" }}",
+                                                        text = ep.title.ifBlank { "第 $epNum 集" },
                                                         color = colors.textPrimary,
                                                         fontSize = 13.5.sp,
                                                         fontWeight = FontWeight.Bold,
@@ -1897,115 +2251,46 @@ fun MediaServerDetailScreen(
             }
         }
 
-        // 顶部状态栏渐进柔化保护
-        NativeTopStatusBarProgressiveBlur(
-            visibilityProgressProvider = easedProvider,
-            extraHeight = 56.dp,
-            modifier = Modifier.align(Alignment.TopCenter),
+        // 顶部状态栏渐进柔化保护 + 返回圆钮 + 右上角搜索/更多胶囊
+        MediaServerDetailTopBar(
+            easedProvider = easedProvider,
+            isCompactLandscape = isCompactLandscape,
+            backModifier = remoteNavigation.backModifier(),
+            toolbarModifier = remoteNavigation.toolbarModifier(),
+            onBack = onBack,
+            resourceSearchEnabled = false,
+            showMoreMenu = showTopMoreMenu,
+            onShowMoreMenuChange = { showTopMoreMenu = it },
+            detail = d,
+            fallbackTitle = fallbackTitle,
+            fallbackPoster = fallbackPoster,
+            activeServerName = activeServerName,
+            episodes = episodes,
+            selectedEpisodeId = selectedEpisodeId,
+            isMusicAlbum = isMusicAlbum,
+            updatingPlayedItemId = updatingPlayedItemId,
+            onUpdatePlayed = { id, played -> updatePlayed(id, played) },
+            resolvePrePlay = { targetId -> prePlayState.resolvePlayback(targetId, playbackPrefs.preferChineseSub) },
+            onPlayExternal = { targetItemId, titleFallback, subtitleFallback, artwork, sourceId, prePlayOverride ->
+                startStreamPlayback(
+                    targetItemId = targetItemId,
+                    titleFallback = titleFallback,
+                    subtitleFallback = subtitleFallback,
+                    artwork = artwork,
+                    sourceId = sourceId,
+                    launchInExternalPlayer = true,
+                    prePlayOverride = prePlayOverride,
+                )
+            },
+            onSearchResource = onSearchResource,
+            onOpenMetadataPage = { current ->
+                onOpenMedia(toCardSeed(current).copy(serverItemId = null, serverName = null))
+            },
+            onRefresh = {
+                isRefreshing = true
+                scope.launch { loadAll(clearOverrides = true) }
+            },
         )
-
-        // 左上角悬浮返回圆钮
-        CinematicCircleButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            contentDescription = "返回",
-            onClick = onBack,
-            size = if (isCompactLandscape) 40.dp else 44.dp,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .windowInsetsPadding(
-                    WindowInsets.statusBars
-                        .union(WindowInsets.displayCutout)
-                        .only(WindowInsetsSides.Top + WindowInsetsSides.Start),
-                )
-                .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
-        )
-
-        // 右上角搜索 + 更多操作胶囊（1:1 对应图2右上角胶囊）
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .windowInsetsPadding(
-                    WindowInsets.statusBars
-                        .union(WindowInsets.displayCutout)
-                        .only(WindowInsetsSides.Top + WindowInsetsSides.End),
-                )
-                .padding(end = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
-        ) {
-            CinematicGlassCapsule {
-                IconButton(
-                    onClick = { showTopMoreMenu = true },
-                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
-                ) {
-                    Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多操作", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                }
-            }
-            DropdownMenu(expanded = showTopMoreMenu, onDismissRequest = { showTopMoreMenu = false }) {
-                if (d != null) {
-                    if (d.itemType.equals("Episode", ignoreCase = true)) {
-                        DropdownMenuItem(text = { Text(if (d.played) "取消已播放" else "标记为已播放") }, enabled = updatingPlayedItemId == null, onClick = {
-                            showTopMoreMenu = false
-                            updatePlayed(d.itemId, !d.played)
-                        })
-                    }
-                    DropdownMenuItem(
-                        text = { Text("外部播放器播放") },
-                        onClick = {
-                            showTopMoreMenu = false
-                            val ep = episodes.firstOrNull { it.itemId == selectedEpisodeId }
-                            val targetId = ep?.itemId ?: d.itemId
-                            startStreamPlayback(
-                                targetItemId = targetId,
-                                titleFallback = ep?.title?.ifBlank { d.title } ?: d.title,
-                                subtitleFallback = activeServerName,
-                                artwork = d.poster ?: fallbackPoster,
-                                sourceId = if (ep == null || ep.itemId == previewedEpisodeId) selectedSource?.id?.ifBlank { null } else null,
-                                launchInExternalPlayer = true,
-                            )
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("在 ${activeServerName.ifBlank { "客户端" }} 打开") },
-                        onClick = {
-                            showTopMoreMenu = false
-                            val ep = episodes.firstOrNull { it.itemId == selectedEpisodeId }
-                            ExternalPlayerLauncher.launchMediaServerClientOrFallback(
-                                context = context,
-                                serverType = d.serverType,
-                                serverName = activeServerName,
-                                itemId = ep?.itemId ?: d.itemId,
-                                playUrl = d.playUrl,
-                            )
-                        },
-                    )
-                }
-                if (d != null && (!d.tmdbId.isNullOrBlank() || !d.doubanId.isNullOrBlank())) {
-                    DropdownMenuItem(
-                        text = { Text("查看影视元数据页") },
-                        onClick = {
-                            showTopMoreMenu = false
-                            onOpenMedia(toCardSeed(d).copy(serverItemId = null, serverName = null))
-                        },
-                    )
-                }
-                if (!d?.playUrl.isNullOrBlank()) {
-                    DropdownMenuItem(
-                        text = { Text("在浏览器打开播放页") },
-                        onClick = {
-                            showTopMoreMenu = false
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(d!!.playUrl))) }
-                        },
-                    )
-                }
-                DropdownMenuItem(
-                    text = { Text("刷新详情") },
-                    onClick = {
-                        showTopMoreMenu = false
-                        isRefreshing = true
-                        scope.launch { loadAll(clearOverrides = true) }
-                    },
-                )
-            }
-        }
     }
 
     // 取消订阅或查看关联订阅文件详情弹窗
@@ -2016,6 +2301,40 @@ fun MediaServerDetailScreen(
             onDismiss = { if (!isMutatingSubscribe) subscriptionState.draft = null },
             isSaving = isMutatingSubscribe,
             onSave = { edited -> scope.launch { handleSubscribeCurrent(edited) } },
+        )
+    }
+
+    if (blurayDialogOpen) {
+        MediaServerBlurayDialog(
+            isIso = blurayPresence?.isIso == true,
+            embyPath = blurayPresence?.path,
+            bdjUnknown = blurayBdjUnknown,
+            onDismiss = { blurayDialogOpen = false },
+            onEnterMenu = { embyPath ->
+                if (embyPath.isNullOrBlank()) {
+                    feedbackIsError = true
+                    feedback = "无法读取蓝光目录，已切换直接播放正片"
+                    playMovieDirect()
+                } else {
+                    scope.launch {
+                        val opened = onOpenBlurayMenu(
+                            d?.title?.ifBlank { fallbackTitle } ?: fallbackTitle,
+                            d?.poster ?: fallbackPoster,
+                            embyPath,
+                            blurayManifest?.resumePositionMs ?: 0L,
+                            blurayManifest?.chapters.orEmpty(),
+                            blurayManifest?.playSessionId,
+                            blurayManifest?.mediaSourceId,
+                        )
+                        if (!opened) {
+                            feedbackIsError = true
+                            feedback = "无法访问蓝光目录，已切换直接播放正片"
+                            playMovieDirect()
+                        }
+                    }
+                }
+            },
+            onPlayDirect = { playMovieDirect() },
         )
     }
 
@@ -2030,68 +2349,33 @@ fun MediaServerDetailScreen(
         } else {
             movieSubscribeId ?: libraryStatus.subscribeId
         }
-        AlertDialog(
-            onDismissRequest = { showUnsubscribeDialog = false },
-            title = {
-                Text(
-                    if (isTv && targetSeason != null) "第 $targetSeason 季已订阅" else "《${d.seriesName.ifBlank { d.title }}》已订阅",
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        if (knownSubId != null && knownSubId > 0) {
-                            "可查看当前订阅关联的下载任务与媒体库文件详情，或取消该订阅。"
+        MediaServerUnsubscribeDialog(
+            title = if (isTv && targetSeason != null) "第 $targetSeason 季已订阅" else "《${d.seriesName.ifBlank { d.title }}》已订阅",
+            knownSubscribeId = knownSubId,
+            onDismiss = { showUnsubscribeDialog = false },
+            onViewFiles = { subId -> activeSubscribeFilesId = subId },
+            onConfirm = {
+                scope.launch {
+                    isMutatingSubscribe = true
+                    val (ok, msg) = repository.unsubscribeMediaWithMessage(toCardSeed(d), season = if (isTv) targetSeason else null)
+                    isMutatingSubscribe = false
+                    if (ok) {
+                        if (isTv && targetSeason != null) {
+                            userSeasonOverrides[targetSeason] = false
+                            subscribedSeasons = subscribedSeasons - targetSeason
+                            seasonSubscribeIds.remove(targetSeason)
+                            feedback = "已取消第 $targetSeason 季订阅"
                         } else {
-                            "确认取消该订阅吗？已入库的媒体文件不会受任何影响。"
-                        },
-                    )
-                    if (knownSubId != null && knownSubId > 0) {
-                        NativeAdaptivePill(
-                            title = "查看订阅文件详情",
-                            selected = true,
-                            icon = Icons.Rounded.FolderOpen,
-                            tint = colors.accent,
-                            onClick = {
-                                showUnsubscribeDialog = false
-                                activeSubscribeFilesId = knownSubId
-                            },
-                        )
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUnsubscribeDialog = false }) { Text("保留订阅") }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showUnsubscribeDialog = false
-                        scope.launch {
-                            isMutatingSubscribe = true
-                            val (ok, msg) = repository.unsubscribeMediaWithMessage(toCardSeed(d), season = if (isTv) targetSeason else null)
-                            isMutatingSubscribe = false
-                            if (ok) {
-                                if (isTv && targetSeason != null) {
-                                    userSeasonOverrides[targetSeason] = false
-                                    subscribedSeasons = subscribedSeasons - targetSeason
-                                    seasonSubscribeIds.remove(targetSeason)
-                                    feedback = "已取消第 $targetSeason 季订阅"
-                                } else {
-                                    userMovieOverride = false
-                                    subscribedMovie = false
-                                    movieSubscribeId = null
-                                    feedback = "已取消订阅"
-                                }
-                                feedbackIsError = false
-                            } else {
-                                feedbackIsError = true
-                                feedback = msg
-                            }
+                            userMovieOverride = false
+                            subscribedMovie = false
+                            movieSubscribeId = null
+                            feedback = "已取消订阅"
                         }
-                    },
-                ) {
-                    Text("取消订阅", color = colors.danger)
+                        feedbackIsError = false
+                    } else {
+                        feedbackIsError = true
+                        feedback = msg
+                    }
                 }
             },
         )
@@ -2123,165 +2407,339 @@ fun MediaServerDetailScreen(
         )
     }
 
-    // 播前版本选择弹窗
-    if (showVersionPickerSheet && effectiveSources.size > 1) {
-        NativeGlassSheet(onDismissRequest = { showVersionPickerSheet = false }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("选择播放版本", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(effectiveSources) { idx, src ->
-                        val picked = idx == selectedSourceIndex
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (picked) colors.activeIndicator else colors.surfaceContainerLow)
-                                .clickable {
-                                    selectedSourceIndex = idx
-                                    showVersionPickerSheet = false
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = formatSourceSpecSummary(src, idx),
-                                color = colors.textPrimary,
-                                fontSize = 14.5.sp,
-                                fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (picked) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
+    // 播前版本选择弹窗（支持播前卡切换与多版本分集点播直选）
+    val pickerSources = pendingEpisodePlayback?.sources ?: effectiveSources
+    val pickerTargetItemId = pendingEpisodePlayback?.targetItemId ?: prePlayState.activeOwnerItemId
+    val pickerSelectedSourceId = pickerTargetItemId?.let { prePlayState.selectionsByItemId[it]?.mediaSourceId }
+        ?: pickerSources.firstOrNull()?.id
+    if (showVersionPickerSheet && pickerSources.size > 1) {
+        MediaServerVersionPickerSheet(
+            sources = pickerSources,
+            selectedSourceId = pickerSelectedSourceId,
+            onDismiss = {
+                showVersionPickerSheet = false
+                pendingEpisodePlayback = null
+            },
+            onPick = { src ->
+                val pending = pendingEpisodePlayback
+                val updated = prePlayState.selectingSource(
+                    sourceId = src.id,
+                    targetItemId = pending?.targetItemId,
+                    preferChineseSub = playbackPrefs.preferChineseSub,
+                )
+                prePlayState = updated
+                pendingEpisodePlayback = null
+                showVersionPickerSheet = false
+                if (pending != null) {
+                    val resolved = updated.resolvePlayback(
+                        targetItemId = pending.targetItemId,
+                        preferChineseSub = playbackPrefs.preferChineseSub,
+                    )
+                    startStreamPlayback(
+                        targetItemId = pending.targetItemId,
+                        titleFallback = pending.titleFallback,
+                        subtitleFallback = pending.subtitleFallback,
+                        artwork = pending.artwork,
+                        sourceId = resolved?.mediaSourceId,
+                        queue = pending.queue,
+                        queueIndex = pending.queueIndex,
+                        prePlayOverride = resolved,
+                    )
                 }
-                Spacer(Modifier.height(14.dp))
-            }
-        }
+            },
+        )
     }
 
     // 播前音轨预选弹窗
     if (showPrePlayAudioSheet && audioStreams.isNotEmpty()) {
-        NativeGlassSheet(onDismissRequest = { showPrePlayAudioSheet = false }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("预选播放音轨", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(audioStreams) { idx, tr ->
-                        val picked = idx == selectedPrePlayAudioOrdinal
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (picked) colors.activeIndicator else colors.surfaceContainerLow)
-                                .clickable {
-                                    selectedPrePlayAudioOrdinal = idx
-                                    showPrePlayAudioSheet = false
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = formatAudioStreamSummary(tr, idx),
-                                color = colors.textPrimary,
-                                fontSize = 14.5.sp,
-                                fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (picked) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-            }
-        }
+        MediaServerPrePlayAudioSheet(
+            streams = audioStreams,
+            selectedOrdinal = selectedPrePlayAudioOrdinal,
+            onDismiss = { showPrePlayAudioSheet = false },
+            onPick = { idx ->
+                prePlayState = prePlayState.selectingAudio(
+                    audioOrdinal = idx,
+                    preferChineseSub = playbackPrefs.preferChineseSub,
+                )
+                showPrePlayAudioSheet = false
+            },
+        )
     }
 
     // 播前字幕预选弹窗
     if (showPrePlaySubtitleSheet && subtitleStreams.isNotEmpty()) {
-        NativeGlassSheet(onDismissRequest = { showPrePlaySubtitleSheet = false }) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("预选播放字幕", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+        MediaServerPrePlaySubtitleSheet(
+            streams = subtitleStreams,
+            selectedIndex = selectedPrePlaySubtitleIdx,
+            onDismiss = { showPrePlaySubtitleSheet = false },
+            onPick = { idx ->
+                prePlayState = prePlayState.selectingSubtitle(
+                    subtitleIndex = idx,
+                    preferChineseSub = playbackPrefs.preferChineseSub,
+                )
+                showPrePlaySubtitleSheet = false
+            },
+        )
+    }
+}
+
+/** 详情页顶栏：状态栏柔化、返回钮、搜索/更多胶囊与更多菜单；交互与原实现一致。 */
+@Composable
+private fun BoxScope.MediaServerDetailTopBar(
+    easedProvider: () -> Float,
+    isCompactLandscape: Boolean,
+    backModifier: Modifier,
+    toolbarModifier: Modifier,
+    onBack: () -> Unit,
+    resourceSearchEnabled: Boolean,
+    showMoreMenu: Boolean,
+    onShowMoreMenuChange: (Boolean) -> Unit,
+    detail: MediaServerItemDetailDto?,
+    fallbackTitle: String,
+    fallbackPoster: String?,
+    activeServerName: String,
+    episodes: List<MediaServerBrowseItemDto>,
+    selectedEpisodeId: String?,
+    isMusicAlbum: Boolean,
+    updatingPlayedItemId: String?,
+    onUpdatePlayed: (String, Boolean) -> Unit,
+    resolvePrePlay: (String) -> ResolvedPrePlayPlayback?,
+    onPlayExternal: (
+        targetItemId: String,
+        titleFallback: String,
+        subtitleFallback: String,
+        artwork: String?,
+        sourceId: String?,
+        prePlayOverride: ResolvedPrePlayPlayback?,
+    ) -> Unit,
+    onSearchResource: (String) -> Unit,
+    onOpenMetadataPage: (MediaServerItemDetailDto) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val context = LocalContext.current
+    val d = detail
+
+    // 顶部状态栏渐进柔化保护
+    NativeTopStatusBarProgressiveBlur(
+        visibilityProgressProvider = easedProvider,
+        extraHeight = 56.dp,
+        modifier = Modifier.align(Alignment.TopCenter),
+    )
+
+    // 左上角悬浮返回圆钮
+    CinematicCircleButton(
+        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+        contentDescription = "返回",
+        onClick = onBack,
+        size = if (isCompactLandscape) 40.dp else 44.dp,
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .windowInsetsPadding(
+                WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top + WindowInsetsSides.Start),
+            )
+            .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp)
+            .then(backModifier),
+    )
+
+    // 右上角搜索 + 更多操作胶囊（1:1 对应图2右上角胶囊）
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopEnd)
+            .windowInsetsPadding(
+                WindowInsets.statusBars
+                    .union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Top + WindowInsetsSides.End),
+            )
+            .padding(end = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
+    ) {
+        CinematicGlassCapsule {
+            if (resourceSearchEnabled) {
+                IconButton(
+                    onClick = {
+                        val q = d?.seriesName?.ifBlank { d.title } ?: fallbackTitle
+                        onSearchResource(q)
+                    },
+                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp).then(toolbarModifier),
                 ) {
-                    item(key = "sub_off") {
-                        val offPicked = selectedPrePlaySubtitleIdx < 0
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (offPicked) colors.activeIndicator else colors.surfaceContainerLow)
-                                .clickable {
-                                    selectedPrePlaySubtitleIdx = -1
-                                    showPrePlaySubtitleSheet = false
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "关闭字幕",
-                                color = colors.textPrimary,
-                                fontSize = 14.5.sp,
-                                fontWeight = if (offPicked) FontWeight.Bold else FontWeight.Normal,
-                            )
-                            if (offPicked) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    itemsIndexed(subtitleStreams) { idx, tr ->
-                        val picked = idx == selectedPrePlaySubtitleIdx
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (picked) colors.activeIndicator else colors.surfaceContainerLow)
-                                .clickable {
-                                    selectedPrePlaySubtitleIdx = idx
-                                    showPrePlaySubtitleSheet = false
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = formatSubtitleStreamSummary(tr, idx),
-                                color = colors.textPrimary,
-                                fontSize = 14.5.sp,
-                                fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (picked) {
-                                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
+                    Icon(Icons.Rounded.Search, contentDescription = "搜索资源", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.height(14.dp))
+            }
+            IconButton(
+                onClick = { onShowMoreMenuChange(true) },
+                modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp).then(toolbarModifier),
+            ) {
+                Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多操作", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
             }
         }
+        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { onShowMoreMenuChange(false) }) {
+            if (d != null) {
+                if (d.itemType.equals("Episode", ignoreCase = true)) {
+                    DropdownMenuItem(text = { Text(if (d.played) "取消已播放" else "标记为已播放") }, enabled = updatingPlayedItemId == null, onClick = {
+                        onShowMoreMenuChange(false)
+                        onUpdatePlayed(d.itemId, !d.played)
+                    })
+                }
+                DropdownMenuItem(
+                    text = { Text("外部播放器播放") },
+                    onClick = {
+                        onShowMoreMenuChange(false)
+                        val ep = episodes.firstOrNull { it.itemId == selectedEpisodeId }
+                        val targetId = ep?.itemId ?: d.itemId
+                        val resolved = if (isMusicAlbum) {
+                            null
+                        } else {
+                            resolvePrePlay(targetId)
+                        }
+                        onPlayExternal(
+                            targetId,
+                            ep?.title?.ifBlank { d.title } ?: d.title,
+                            activeServerName,
+                            d.poster ?: fallbackPoster,
+                            resolved?.mediaSourceId,
+                            resolved,
+                        )
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("在 ${activeServerName.ifBlank { "客户端" }} 打开") },
+                    onClick = {
+                        onShowMoreMenuChange(false)
+                        val ep = episodes.firstOrNull { it.itemId == selectedEpisodeId }
+                        ExternalPlayerLauncher.launchMediaServerClientOrFallback(
+                            context = context,
+                            serverType = d.serverType,
+                            serverName = activeServerName,
+                            itemId = ep?.itemId ?: d.itemId,
+                            playUrl = d.playUrl,
+                        )
+                    },
+                )
+            }
+            if (d != null && (!d.tmdbId.isNullOrBlank() || !d.doubanId.isNullOrBlank())) {
+                DropdownMenuItem(
+                    text = { Text("查看影视元数据页") },
+                    onClick = {
+                        onShowMoreMenuChange(false)
+                        onOpenMetadataPage(d)
+                    },
+                )
+            }
+            if (!d?.playUrl.isNullOrBlank()) {
+                DropdownMenuItem(
+                    text = { Text("在浏览器打开播放页") },
+                    onClick = {
+                        onShowMoreMenuChange(false)
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(d.playUrl))) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 详情页视差主图背景：绘制顺序、渐变与缩放插值均与原实现一致。 */
+@Composable
+private fun MediaServerDetailBackdrop(
+    scrollUpPxProvider: () -> Float,
+    easedProvider: () -> Float,
+    heroHeight: Dp,
+    heroHeightPx: Float,
+    detail: MediaServerItemDetailDto?,
+    fallbackTitle: String,
+    fallbackPoster: String?,
+    isPortraitPhone: Boolean,
+) {
+    val colors = LocalMoviePilotColors.current
+    val backdropHeight = heroHeight * 1.06f
+    val fadeBase = MaterialTheme.colorScheme.background
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(backdropHeight)
+            .graphicsLayer {
+                val sPx = scrollUpPxProvider()
+                translationY = -sPx.coerceAtMost(heroHeightPx) * 0.08f
+                alpha = (1f - easedProvider() * 0.96f).coerceIn(0f, 1f)
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                val maskShiftY = -scrollUpPxProvider() * 0.85f
+                val hPx = size.height.coerceAtLeast(1f)
+                val shiftFraction = (maskShiftY / hPx).coerceIn(-0.95f, 0f)
+                val p1 = (0.56f + shiftFraction).coerceIn(0f, 1f)
+                val p2 = (0.72f + shiftFraction).coerceIn(p1, 1f)
+                val p3 = (0.86f + shiftFraction).coerceIn(p2, 1f)
+                val p4 = (1.00f + shiftFraction).coerceIn(p3, 1f)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Black,
+                        p1 to Color.Black,
+                        p2 to Color.Black.copy(alpha = 0.86f),
+                        p3 to Color.Black.copy(alpha = 0.38f),
+                        p4 to Color.Transparent,
+                        1.0f to Color.Transparent,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
+    ) {
+        val artCandidates = remember(detail?.poster, detail?.backdrop, detail?.thumb, fallbackPoster, isPortraitPhone) {
+            if (isPortraitPhone) {
+                listOfNotNull(detail?.poster, fallbackPoster, detail?.backdrop, detail?.thumb).filter { it.isNotBlank() }.distinct()
+            } else {
+                listOfNotNull(detail?.backdrop, detail?.thumb, detail?.poster, fallbackPoster).filter { it.isNotBlank() }.distinct()
+            }
+        }
+        var artIdx by remember(artCandidates) { mutableIntStateOf(0) }
+        val resolvedArt = artCandidates.getOrNull(artIdx)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .graphicsLayer {
+                    val heroScale = MediaDetailHeroMotion.scrollUpScale(
+                        scrollUpPx = scrollUpPxProvider(),
+                        heroHeightPx = heroHeightPx,
+                    )
+                    scaleX = heroScale
+                    scaleY = heroScale
+                    transformOrigin = TransformOrigin(0.5f, 0.38f)
+                },
+        ) {
+            if (!resolvedArt.isNullOrBlank()) {
+                AsyncImage(
+                    model = resolvedArt,
+                    contentDescription = detail?.title ?: fallbackTitle,
+                    contentScale = ContentScale.Crop,
+                    onError = { if (artIdx + 1 < artCandidates.size) artIdx++ },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(colors.accent.copy(alpha = 0.42f), Color(0xFF231C35)))),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.46f to Color.Transparent,
+                        0.68f to fadeBase.copy(alpha = if (colors.isDark) 0.40f else 0.44f),
+                        0.88f to fadeBase.copy(alpha = if (colors.isDark) 0.88f else 0.90f),
+                        1.0f to fadeBase,
+                    ),
+                ),
+        )
     }
 }
 
@@ -2496,6 +2954,355 @@ private fun MediaStreamInfoCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/** 蓝光原盘入口弹窗：进入完整菜单或直接播放正片，文案与顺序保持一致。 */
+@Composable
+private fun MediaServerBlurayDialog(
+    isIso: Boolean,
+    embyPath: String?,
+    bdjUnknown: Boolean,
+    onDismiss: () -> Unit,
+    onEnterMenu: (String?) -> Unit,
+    onPlayDirect: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("蓝光原盘") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (isIso) {
+                        "检测到蓝光 ISO 镜像，可直接播放正片。"
+                    } else {
+                        "检测到蓝光原盘，选择进入方式。"
+                    },
+                    color = colors.textSecondary,
+                    fontSize = 14.sp,
+                )
+                if (bdjUnknown) {
+                    Text(
+                        text = "原盘路径不可访问，将直接播放正片。",
+                        color = colors.warning,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                // 次操作：进入完整蓝光菜单。
+                Surface(
+                    onClick = {
+                        onDismiss()
+                        onEnterMenu(embyPath)
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, colors.textSecondary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.size(26.dp).clip(CircleShape).background(colors.chipFill),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Album,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "进入蓝光菜单",
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text("浏览完整碟片菜单", color = colors.textSecondary, fontSize = 11.sp)
+                        }
+                    }
+                }
+                // 主操作：直接播放正片。
+                Surface(
+                    onClick = {
+                        onDismiss()
+                        onPlayDirect()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = colors.accent,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(colors.primaryButtonFg.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = colors.primaryButtonFg,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "直接播放正片",
+                                color = colors.primaryButtonFg,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "跳过菜单立即开始",
+                                color = colors.primaryButtonFg.copy(alpha = 0.8f),
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text("取消")
+                }
+            }
+        },
+    )
+}
+
+/** 已订阅条目的取消订阅确认弹窗。 */
+@Composable
+private fun MediaServerUnsubscribeDialog(
+    title: String,
+    knownSubscribeId: Int?,
+    onDismiss: () -> Unit,
+    onViewFiles: (Int) -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (knownSubscribeId != null && knownSubscribeId > 0) {
+                        "可查看当前订阅关联的下载任务与媒体库文件详情，或取消该订阅。"
+                    } else {
+                        "确认取消该订阅吗？已入库的媒体文件不会受任何影响。"
+                    },
+                )
+                if (knownSubscribeId != null && knownSubscribeId > 0) {
+                    NativeAdaptivePill(
+                        title = "查看订阅文件详情",
+                        selected = true,
+                        icon = Icons.Rounded.FolderOpen,
+                        tint = colors.accent,
+                        onClick = {
+                            onDismiss()
+                            onViewFiles(knownSubscribeId)
+                        },
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("保留订阅") }
+        },
+        confirmButton = {
+            TextButton(onClick = { onDismiss(); onConfirm() }) {
+                Text("取消订阅", color = colors.danger)
+            }
+        },
+    )
+}
+
+/** 播前版本选择弹窗（支持播前卡切换与多版本分集点播直选）。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MediaServerVersionPickerSheet(
+    sources: List<MediaServerSourceDto>,
+    selectedSourceId: String?,
+    onDismiss: () -> Unit,
+    onPick: (MediaServerSourceDto) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("选择播放版本", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(sources) { idx, src ->
+                    val picked = src.id == selectedSourceId
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (picked) colors.activeIndicator else colors.surfaceContainerLow)
+                            .clickable { onPick(src) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = formatSourceSpecSummary(src, idx),
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (picked) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+/** 播前音轨预选弹窗。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MediaServerPrePlayAudioSheet(
+    streams: List<MediaServerStreamTrackDto>,
+    selectedOrdinal: Int,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("预选播放音轨", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(streams) { idx, tr ->
+                    val picked = idx == selectedOrdinal
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (picked) colors.activeIndicator else colors.surfaceContainerLow)
+                            .clickable { onPick(idx) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = formatAudioStreamSummary(tr, idx),
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (picked) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+/** 播前字幕预选弹窗（含关闭字幕项）。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MediaServerPrePlaySubtitleSheet(
+    streams: List<MediaServerStreamTrackDto>,
+    selectedIndex: Int,
+    onDismiss: () -> Unit,
+    onPick: (Int) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("预选播放字幕", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "sub_off") {
+                    val offPicked = selectedIndex < 0
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (offPicked) colors.activeIndicator else colors.surfaceContainerLow)
+                            .clickable { onPick(-1) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "关闭字幕",
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (offPicked) FontWeight.Bold else FontWeight.Normal,
+                        )
+                        if (offPicked) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                itemsIndexed(streams) { idx, tr ->
+                    val picked = idx == selectedIndex
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (picked) colors.activeIndicator else colors.surfaceContainerLow)
+                            .clickable { onPick(idx) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = formatSubtitleStreamSummary(tr, idx),
+                            color = colors.textPrimary,
+                            fontSize = 14.5.sp,
+                            fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (picked) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
         }
     }
 }

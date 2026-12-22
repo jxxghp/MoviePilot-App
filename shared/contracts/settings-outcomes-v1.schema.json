@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://moviepilot.local/contracts/settings-outcomes-v1.schema.json",
+  "title": "设置读取与逐字段保存结果 v1",
+  "description": "ReadEnvelope 是后端明确成功响应；ReadOutcome/SaveOutcome 是三端适配器统一语义，未知读取不携带默认 value，显式 null 仍为 known。只有 saved 字段推进基线，失败项保留草稿。对象 value 是设置本身的扩展点，按具体设置类型另做验证。字段唯一性、基线推进与写入副作用由实际适配器回归验证。",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ReadOutcome"
+    },
+    {
+      "$ref": "#/$defs/SaveOutcome"
+    }
+  ],
+  "$defs": {
+    "JsonValue": {
+      "oneOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        }
+      ]
+    },
+    "KnownRead": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "const": "known"
+        },
+        "value": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "state",
+        "value"
+      ],
+      "additionalProperties": false
+    },
+    "UnknownRead": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "const": "unknown"
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "state",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "ReadEnvelope": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "const": true
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "success",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "ReadOutcome": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/KnownRead"
+        },
+        {
+          "$ref": "#/$defs/UnknownRead"
+        }
+      ]
+    },
+    "SaveFieldOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "const": "saved"
+            },
+            "value": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "key",
+            "state",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "const": "failed"
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "key",
+            "state",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SaveOutcome": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SaveFieldOutcome"
+          }
+        }
+      },
+      "required": [
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "WriteSuccess": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "const": true
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "data": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "additionalProperties": false
+    },
+    "WriteFailure": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "const": false
+        },
+        "message": {
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "success",
+        "message"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

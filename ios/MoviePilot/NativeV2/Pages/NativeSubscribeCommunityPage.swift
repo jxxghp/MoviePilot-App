@@ -4,7 +4,7 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
-/// 原生订阅广场：支持浏览热门电影/剧集订阅排行及社区分享订阅，支持关键词检索与显式确认复用。
+/// 原生订阅广场提供热门推荐的筛选和续页，以及社区分享的关键词搜索与确认复用。
 @MainActor
 struct NativeSubscribeCommunityPage: View {
   /// 订阅广场三大分区。
@@ -23,17 +23,37 @@ struct NativeSubscribeCommunityPage: View {
 
   @State private var selectedTab: Tab = .popularMovies
   @State private var popularItems: [NativePopularSubscribeItem] = []
+  @State private var popularFilters: [Tab: NativePopularSubscribeFilters] = [:]
+  @State private var loadedPopularQuery: NativePopularSubscribeQuery?
+  @State private var nextPopularPage = 2
+  @State private var popularHasMore = false
+  @State private var repeatedPopularIDs: Set<Set<String>> = []
+  @State private var isLoadingMorePopular = false
+  @State private var loadMorePopularFailed = false
   @State private var shareItems: [NativeSubscribeShareItem] = []
   @State private var searchText = ""
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var reloadToken = 0
+  private static let sharePageSize = 30
+  @State private var shareLookup = ""
+  @State private var shareOwner: UUID?
+  @State private var nextSharePage = 2
+  @State private var sharesHaveMore = false
+  @State private var repeatedShareIDs: Set<Set<Int>> = []
+  @State private var isLoadingMoreShares = false
+  @State private var loadMoreSharesFailed = false
+  @State private var activeLoadKey: String?
+  @State private var nextPageTask: Task<Void, Never>?
+  @State private var loadGeneration = 0
   @State private var pendingFork: NativeSubscribeShareItem?
   @State private var forkingID: Int?
   @State private var feedback: NativeCommunityFeedback?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @State private var containerWidth: CGFloat = 0
+  @State private var viewportHeight: CGFloat = 0
+  private static let scrollCoordinateSpace = "subscribe-community"
   @Namespace private var detailZoomNamespace
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -56,32 +76,60 @@ struct NativeSubscribeCommunityPage: View {
       if isEmbedded {
         scrollContent
       } else {
-        ZStack {
-          CinematicBackground()
-          scrollContent
+        Group {
+          if selectedTab == .shares {
+            standaloneContent
+              .searchable(text: $searchText, prompt: L10n.text("搜索社区分享"))
+              .onSubmit(of: .search) { reloadToken += 1 }
+          } else {
+            standaloneContent
+          }
         }
-        .navigationTitle("订阅广场")
+        .navigationTitle(L10n.text("订阅广场"))
         .navigationBarTitleDisplayMode(.inline)
         .nativeTopNavigationBar()
-        .searchable(text: $searchText, prompt: "筛选片名或分享标题")
-        .onSubmit(of: .search) { reloadToken += 1 }
       }
     }
-    .task(id: "\(selectedTab.rawValue)|\(reloadToken)") { await load() }
+    .task(id: loadKey) { await load() }
+    .onChange(of: searchText) { value in
+      if selectedTab == .shares,
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !shareLookup.isEmpty
+      {
+        reloadToken += 1
+      }
+    }
+    .onDisappear {
+      loadGeneration += 1
+      nextPageTask?.cancel()
+      nextPageTask = nil
+    }
     .alert(
-      "复用订阅",
+      L10n.text("复用订阅"),
       isPresented: Binding(
         get: { pendingFork != nil },
         set: { if !$0 { pendingFork = nil } }
       ),
       presenting: pendingFork
     ) { item in
-      Button("确认复用") {
+      Button(L10n.text("确认复用")) {
         Task { await forkShare(item) }
       }
-      Button("取消", role: .cancel) {}
+      Button(L10n.text("取消"), role: .cancel) {}
     } message: { item in
-      Text("将「\(item.displayTitle)」的过滤规则添加到我的订阅列表吗？")
+      Text(L10n.format("将「%@」的过滤规则添加到我的订阅列表吗？", item.displayTitle))
+    }
+  }
+
+  /// 账号、分区或条件变化时同时重建滚动位置和首批数据。
+  private var loadKey: String {
+    "\(session.scope.generation)|\(selectedTab.rawValue)|\(reloadToken)"
+  }
+
+  /// 二级页面沿用订阅广场原有的全局渐变背景。
+  private var standaloneContent: some View {
+    ZStack {
+      CinematicBackground()
+      scrollContent
     }
   }
 
@@ -90,7 +138,7 @@ struct NativeSubscribeCommunityPage: View {
     let resolvedWidth = NativeDeviceLayout.resolvedContainerWidth(containerWidth)
     return ScrollView {
       VStack(alignment: .leading, spacing: 16) {
-        if isEmbedded {
+        if isEmbedded && selectedTab == .shares {
           ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
               tabSelector
@@ -105,10 +153,13 @@ struct NativeSubscribeCommunityPage: View {
         } else {
           tabSelector
         }
+        if selectedTab != .shares {
+          popularFilterBar
+        }
         if let feedback {
           feedbackBanner(feedback)
         }
-        if isLoading && isCurrentEmpty {
+        if (isLoading || waitingForPopularQuery || waitingForShareOwner) && isCurrentEmpty {
           if selectedTab == .shares {
             sharesSkeleton
               .transition(.opacity)
@@ -124,8 +175,10 @@ struct NativeSubscribeCommunityPage: View {
         } else if loadFailed && isCurrentEmpty {
           failureCard
         } else if selectedTab == .shares {
+          if loadFailed { failureCard }
           sharesContent
         } else {
+          if loadFailed { failureCard }
           popularGrid
         }
       }
@@ -133,12 +186,20 @@ struct NativeSubscribeCommunityPage: View {
       .padding(.horizontal, NativeDeviceLayout.horizontalMargin(for: resolvedWidth))
       .padding(.vertical, 14)
       .frame(maxWidth: .infinity)
+      .background(alignment: .bottom) { paginationTrigger }
+    }
+    .coordinateSpace(name: Self.scrollCoordinateSpace)
+    .onGeometryChange(for: CGFloat.self) { geometry in
+      geometry.size.height
+    } action: { height in
+      viewportHeight = height
     }
     .nativeTrackContainerWidth($containerWidth)
     .scrollIndicators(.hidden)
     .refreshable { await load() }
     .modifier(NativeSoftTopScrollEdge())
     .accessibilityIdentifier("native-community-scroll")
+    .id(loadKey)
   }
 
   /// 内嵌在「订阅」主页时展示的紧凑毛玻璃搜索框。
@@ -147,7 +208,7 @@ struct NativeSubscribeCommunityPage: View {
       Image(systemName: "magnifyingglass")
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
-      TextField("筛选片名或分享标题…", text: $searchText)
+      TextField(L10n.text("搜索社区分享…"), text: $searchText)
         .font(.subheadline)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
@@ -157,16 +218,13 @@ struct NativeSubscribeCommunityPage: View {
       if !searchText.isEmpty {
         Button {
           searchText = ""
-          if selectedTab == .shares {
-            reloadToken += 1
-          }
         } label: {
           Image(systemName: "xmark.circle.fill")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("清除筛选")
+        .accessibilityLabel(L10n.text("清除筛选"))
       }
     }
     .padding(.horizontal, 12)
@@ -182,7 +240,104 @@ struct NativeSubscribeCommunityPage: View {
 
   /// 当前分区是否为空。
   private var isCurrentEmpty: Bool {
-    selectedTab == .shares ? shareItems.isEmpty : popularItems.isEmpty
+    if selectedTab == .shares { return waitingForShareOwner || shareItems.isEmpty }
+    return visiblePopularItems.isEmpty
+  }
+
+  /// 换账号后等待当前会话的分享页。
+  private var waitingForShareOwner: Bool {
+    selectedTab == .shares && shareOwner != session.scope.generation
+  }
+
+  /// 热门结果属于当前账号、媒体分区和已提交的筛选。
+  private var popularQuery: NativePopularSubscribeQuery {
+    NativePopularSubscribeQuery(
+      type: selectedTab == .popularTVs ? "电视剧" : "电影",
+      filters: popularFilters[selectedTab] ?? NativePopularSubscribeFilters(),
+      owner: session.scope.generation)
+  }
+
+  /// 条件变化后先隐藏旧榜单，再等待新的首批数据。
+  private var waitingForPopularQuery: Bool {
+    selectedTab != .shares && loadedPopularQuery != popularQuery
+  }
+
+  /// 只在服务端返回的查询和当前筛选一致时展示热门卡片。
+  private var visiblePopularItems: [NativePopularSubscribeItem] {
+    waitingForPopularQuery ? [] : popularItems
+  }
+
+  /// 使用现有胶囊材质展开原生排序、类型和评分菜单。
+  private var popularFilterBar: some View {
+    let filters = popularQuery.filters
+    return ScrollView(.horizontal) {
+      HStack(spacing: 8) {
+        popularMenu(
+          options: NativePopularSubscribeFilters.sorts, selection: filters.sort,
+          identifier: "native-community-popular-sort"
+        ) { value in changePopularFilters { $0.sort = value } }
+        popularMenu(
+          options: NativePopularSubscribeFilters.genres(television: selectedTab == .popularTVs),
+          selection: filters.genre, identifier: "native-community-popular-genre"
+        ) { value in changePopularFilters { $0.genre = value } }
+        popularMenu(
+          options: NativePopularSubscribeFilters.ratings, selection: String(filters.minRating),
+          identifier: "native-community-popular-rating"
+        ) { value in changePopularFilters { $0.minRating = Int(value) ?? 0 } }
+      }
+    }
+    .scrollIndicators(.hidden)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// 把当前所选值作为按钮文字，其余选项交给系统菜单显示。
+  private func popularMenu(
+    options: [(String, String)], selection: String, identifier: String,
+    select: @escaping (String) -> Void
+  ) -> some View {
+    Menu {
+      ForEach(options, id: \.0) { option in
+        let (value, key) = option
+        let label = popularOptionTitle(key, value: value)
+        Button {
+          select(value)
+        } label: {
+          if selection == value { Label(label, systemImage: "checkmark") } else { Text(label) }
+        }
+      }
+    } label: {
+      HStack(spacing: 4) {
+        Text(
+          popularOptionTitle(options.first(where: { $0.0 == selection })?.1 ?? "", value: selection)
+        ).font(.subheadline)
+        Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+      }
+      .lineLimit(1)
+      .foregroundStyle(.primary)
+      .padding(.horizontal, 12)
+      .frame(minHeight: 36)
+      .background {
+        Capsule().fill(NativeTheme.chipFill).overlay {
+          Capsule().strokeBorder(NativeTheme.chipBorder, lineWidth: 0.7)
+        }
+      }
+    }
+    .accessibilityIdentifier(identifier)
+  }
+
+  /// 评分保留数值并使用共享格式，其他菜单选项使用固定词条。
+  private func popularOptionTitle(_ key: String, value: String) -> String {
+    if key == "评分 ≥ %d", let rating = Int(value) { return L10n.format(key, rating) }
+    return L10n.text(key)
+  }
+
+  /// 各媒体分区保留自己的筛选，修改后从第一页开始。
+  private func changePopularFilters(_ edit: (inout NativePopularSubscribeFilters) -> Void) {
+    var updated = popularQuery.filters
+    edit(&updated)
+    guard updated != popularQuery.filters else { return }
+    popularFilters[selectedTab] = updated
+    reloadToken += 1
   }
 
   /// 随实时容器宽度自适应 3~6 列海报网格。
@@ -266,7 +421,7 @@ struct NativeSubscribeCommunityPage: View {
   /// 热门订阅三列海报网格，带热度人数徽标与详情跳转。
   @ViewBuilder
   private var popularGrid: some View {
-    let items = filteredPopular
+    let items = visiblePopularItems
     if items.isEmpty {
       emptyCard(title: "暂无热门订阅数据", subtitle: "稍后下拉刷新或切换其他分区查看。")
     } else {
@@ -289,6 +444,12 @@ struct NativeSubscribeCommunityPage: View {
           .accessibilityIdentifier("native-community-popular-\(item.id)")
         }
       }
+    }
+    if popularHasMore && activeLoadKey == loadKey && !isLoading && !loadFailed {
+      paginationFooter(
+        isLoading: isLoadingMorePopular, failed: loadMorePopularFailed,
+        page: nextPopularPage,
+        retryID: "native-community-popular-retry")
     }
   }
 
@@ -354,14 +515,85 @@ struct NativeSubscribeCommunityPage: View {
   /// 社区分享订阅卡片清单，展示分享者、复用次数、过滤标签与一键复用动作。
   @ViewBuilder
   private var sharesContent: some View {
-    let items = filteredShares
-    if items.isEmpty {
+    if shareItems.isEmpty {
       emptyCard(title: "暂无匹配的订阅分享", subtitle: "尝试修改搜索关键词或下拉刷新。")
     } else {
       LazyVStack(spacing: 12) {
-        ForEach(items) { share in
+        ForEach(shareItems) { share in
           shareCard(share)
         }
+        if sharesHaveMore && activeLoadKey == loadKey && !isLoading && !loadFailed {
+          paginationFooter(
+            isLoading: isLoadingMoreShares, failed: loadMoreSharesFailed,
+            page: nextSharePage,
+            retryID: "native-community-share-retry")
+        }
+      }
+    }
+  }
+
+  /// 用滚动视口检测末尾位置，避免懒容器预布局时提前读取下一页。
+  @ViewBuilder
+  private var paginationTrigger: some View {
+    let tab = selectedTab
+    let shares = tab == .shares
+    let hasMore = shares ? sharesHaveMore : popularHasMore
+    let failed = shares ? loadMoreSharesFailed : loadMorePopularFailed
+    if activeLoadKey == loadKey, hasMore, !isLoading, !loadFailed, !failed {
+      let page = shares ? nextSharePage : nextPopularPage
+      let generation = loadGeneration
+      let height = viewportHeight
+      Color.clear
+        .frame(height: 1)
+        .accessibilityHidden(true)
+        .onGeometryChange(for: Bool.self) { geometry in
+          let bottom = geometry.frame(in: .named(Self.scrollCoordinateSpace)).maxY
+          return height > 0 && bottom >= 0 && bottom <= height + 24
+        } action: { reachedEnd in
+          if reachedEnd {
+            requestNextPage(page, for: tab, generation: generation, retry: false)
+          }
+        }
+        .id(page)
+    }
+  }
+
+  /// 续页中显示进度，失败后保留原页的重试按钮。
+  @ViewBuilder
+  private func paginationFooter(
+    isLoading: Bool, failed: Bool, page: Int, retryID: String
+  ) -> some View {
+    let generation = loadGeneration
+    let tab = selectedTab
+    if failed {
+      Button(L10n.text("读取失败，重试")) {
+        requestNextPage(page, for: tab, generation: generation, retry: true)
+      }
+      .frame(minHeight: 44)
+      .frame(maxWidth: .infinity)
+      .accessibilityIdentifier(retryID)
+    } else if isLoading {
+      ProgressView()
+        .tint(.primary)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+    }
+  }
+
+  /// 页面持有续页任务，末尾滚出视口后继续读取，换查询或离开页面时取消。
+  private func requestNextPage(_ page: Int, for tab: Tab, generation: Int, retry: Bool) {
+    let shares = tab == .shares
+    guard activeLoadKey == loadKey, generation == loadGeneration, tab == selectedTab,
+      page == (shares ? nextSharePage : nextPopularPage),
+      retry == (shares ? loadMoreSharesFailed : loadMorePopularFailed),
+      !isLoading, nextPageTask == nil
+    else { return }
+    nextPageTask = Task {
+      defer { if generation == loadGeneration { nextPageTask = nil } }
+      if shares {
+        await loadMoreShares()
+      } else {
+        await loadMorePopular()
       }
     }
   }
@@ -404,11 +636,11 @@ struct NativeSubscribeCommunityPage: View {
                     Capsule().strokeBorder(.primary.opacity(0.16), lineWidth: 0.6)
                   }
               }
-              .accessibilityLabel("复用 \(count) 次")
+              .accessibilityLabel(L10n.format("复用 %@ 次", String(count)))
             }
           }
           if let user = item.shareUser, !user.isEmpty {
-            Text("分享者：\(user)")
+            Text(L10n.format("分享者：%@", user))
               .font(.caption)
               .foregroundStyle(.primary.opacity(0.64))
           }
@@ -443,7 +675,7 @@ struct NativeSubscribeCommunityPage: View {
                 } else {
                   Image(systemName: "arrow.triangle.branch").font(.caption2.weight(.semibold))
                 }
-                Text("复用订阅").font(.caption.weight(.semibold))
+                Text(L10n.text("复用订阅")).font(.caption.weight(.semibold))
               }
               .foregroundStyle(.primary)
               .padding(.horizontal, 12)
@@ -463,29 +695,6 @@ struct NativeSubscribeCommunityPage: View {
           .padding(.top, 2)
         }
       }
-    }
-    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .onTapGesture {
-      guard forkingID == nil else { return }
-      pendingFork = item
-    }
-  }
-
-  /// 过滤后的热门订阅列表。
-  private var filteredPopular: [NativePopularSubscribeItem] {
-    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !trimmed.isEmpty else { return popularItems }
-    return popularItems.filter { $0.title.lowercased().contains(trimmed) }
-  }
-
-  /// 过滤后的社区分享列表。
-  private var filteredShares: [NativeSubscribeShareItem] {
-    let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard !trimmed.isEmpty else { return shareItems }
-    return shareItems.filter {
-      $0.displayTitle.lowercased().contains(trimmed)
-        || ($0.shareComment ?? "").lowercased().contains(trimmed)
-        || ($0.shareUser ?? "").lowercased().contains(trimmed)
     }
   }
 
@@ -518,8 +727,8 @@ struct NativeSubscribeCommunityPage: View {
         Image(systemName: "rectangle.stack")
           .font(.largeTitle)
           .foregroundStyle(.primary.opacity(0.55))
-        Text(title).font(.headline)
-        Text(subtitle).font(.footnote).foregroundStyle(.primary.opacity(0.65))
+        Text(L10n.text(title)).font(.headline)
+        Text(L10n.text(subtitle)).font(.footnote).foregroundStyle(.primary.opacity(0.65))
       }
       .frame(maxWidth: .infinity, minHeight: 150)
     }
@@ -529,7 +738,7 @@ struct NativeSubscribeCommunityPage: View {
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
-        Label("暂时无法载入订阅广场", systemImage: "exclamationmark.triangle").font(.headline)
+        Label(L10n.text("暂时无法载入订阅广场"), systemImage: "exclamationmark.triangle").font(.headline)
         Button("重试") { reloadToken += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-community-retry")
@@ -538,45 +747,187 @@ struct NativeSubscribeCommunityPage: View {
     }
   }
 
-  /// 按当前分区拉取热门订阅或社区分享列表。
+  /// 从第一页刷新当前分区，拒绝旧账号、分区或筛选的响应。
   private func load() async {
+    let key = loadKey
+    activeLoadKey = key
+    loadGeneration += 1
+    nextPageTask?.cancel()
+    nextPageTask = nil
+    let generation = loadGeneration
+    let tab = selectedTab
     isLoading = true
     loadFailed = false
-    defer { isLoading = false }
+    isLoadingMoreShares = false
+    loadMoreSharesFailed = false
+    repeatedShareIDs.removeAll()
+    isLoadingMorePopular = false
+    loadMorePopularFailed = false
+    repeatedPopularIDs.removeAll()
+    defer {
+      if generation == loadGeneration { isLoading = false }
+    }
     do {
-      if selectedTab == .shares {
-        var query = [
-          URLQueryItem(name: "page", value: "1"),
-          URLQueryItem(name: "count", value: "30"),
-        ]
-        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { query.append(URLQueryItem(name: "name", value: trimmed)) }
-        let endpoint = try APIEndpoint(path: ["subscribe", "shares"], query: query)
-        let loaded = try await session.request(
-          endpoint, as: [NativeSubscribeShareItem].self, requiring: .init(category: .subscribe)
-        ).value
+      if tab == .shares {
+        let name = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let owner = session.scope.generation
+        if name != shareLookup || shareOwner != owner {
+          shareLookup = name
+          shareOwner = owner
+          shareItems = []
+          sharesHaveMore = false
+        }
+        let loaded = try await fetchShares(page: 1, name: name)
         try Task.checkCancellation()
-        shareItems = loaded
+        guard generation == loadGeneration, key == loadKey, owner == session.scope.generation
+        else {
+          return
+        }
+        var known = Set<Int>()
+        shareItems = loaded.filter { known.insert($0.id).inserted }
+        nextSharePage = 2
+        sharesHaveMore = loaded.count >= Self.sharePageSize
       } else {
-        let stype = selectedTab == .popularMovies ? "电影" : "电视剧"
-        let endpoint = try APIEndpoint(
-          path: ["subscribe", "popular"],
-          query: [
-            URLQueryItem(name: "stype", value: stype),
-            URLQueryItem(name: "page", value: "1"),
-            URLQueryItem(name: "count", value: "30"),
-          ])
-        let loaded = try await session.request(
-          endpoint, as: [NativePopularSubscribeRaw].self, requiring: .init(category: .subscribe)
-        ).value
+        let query = popularQuery
+        if loadedPopularQuery != query {
+          loadedPopularQuery = query
+          popularItems = []
+          popularHasMore = false
+        }
+        let loaded = try await fetchPopular(page: 1, query: query)
         try Task.checkCancellation()
-        popularItems = loaded.compactMap { $0.project(fallbackType: stype) }
+        guard generation == loadGeneration, key == loadKey, popularQuery == query else {
+          return
+        }
+        var seen = Set<String>()
+        popularItems = loaded.compactMap { $0.project(fallbackType: query.type) }
+          .filter { seen.insert($0.id).inserted }
+        nextPopularPage = 2
+        popularHasMore = !loaded.isEmpty
       }
     } catch is CancellationError {
       return
     } catch {
-      loadFailed = true
+      if generation == loadGeneration && key == loadKey { loadFailed = true }
     }
+  }
+
+  /// 续页失败保留现有卡片与页码，以媒体和分季身份去重。
+  private func loadMorePopular() async {
+    guard activeLoadKey == loadKey, selectedTab != .shares, !waitingForPopularQuery,
+      popularHasMore, !isLoading,
+      !isLoadingMorePopular, !loadFailed
+    else { return }
+    let tab = selectedTab
+    let query = popularQuery
+    let generation = loadGeneration
+    let page = nextPopularPage
+    isLoadingMorePopular = true
+    loadMorePopularFailed = false
+    defer {
+      if generation == loadGeneration { isLoadingMorePopular = false }
+    }
+    do {
+      let loaded = try await fetchPopular(page: page, query: query)
+      try Task.checkCancellation()
+      guard generation == loadGeneration, activeLoadKey == loadKey, selectedTab == tab,
+        popularQuery == query
+      else { return }
+      var seen = Set(popularItems.map(\.id))
+      let items = loaded.compactMap { $0.project(fallbackType: query.type) }
+      let unique = items.filter { seen.insert($0.id).inserted }
+      if !unique.isEmpty { popularItems += unique }
+      nextPopularPage = page + 1
+      // 允许重叠页；没有新增卡片时，整页再次出现才终止。
+      if !unique.isEmpty { repeatedPopularIDs.removeAll() }
+      popularHasMore =
+        !loaded.isEmpty
+        && (!unique.isEmpty || repeatedPopularIDs.insert(Set(items.map(\.id))).inserted)
+    } catch is CancellationError {
+      return
+    } catch {
+      if generation == loadGeneration, activeLoadKey == loadKey, selectedTab == tab,
+        popularQuery == query
+      {
+        loadMorePopularFailed = true
+      }
+    }
+  }
+
+  /// 热门推荐使用后端的排序、类型、最低评分和页码。
+  private func fetchPopular(page: Int, query: NativePopularSubscribeQuery) async throws
+    -> [NativePopularSubscribeRaw]
+  {
+    let filters = query.filters
+    var params = [
+      URLQueryItem(name: "stype", value: query.type),
+      URLQueryItem(name: "page", value: String(page)),
+      URLQueryItem(name: "count", value: "30"),
+      URLQueryItem(name: "sort_type", value: filters.sort),
+    ]
+    if !filters.genre.isEmpty {
+      params.append(URLQueryItem(name: "genre_id", value: filters.genre))
+    }
+    if filters.minRating > 0 {
+      params.append(URLQueryItem(name: "min_rating", value: String(filters.minRating)))
+    }
+    let endpoint = try APIEndpoint(path: ["subscribe", "popular"], query: params)
+    return try await session.request(
+      endpoint, as: [NativePopularSubscribeRaw].self, requiring: .init(category: .subscribe)
+    ).value
+  }
+
+  /// 续读同一服务端搜索，追加按分享 ID 去重，失败时维持原页码。
+  private func loadMoreShares() async {
+    guard activeLoadKey == loadKey, selectedTab == .shares, !waitingForShareOwner,
+      sharesHaveMore, !isLoading,
+      !isLoadingMoreShares, !loadFailed
+    else { return }
+    let generation = loadGeneration
+    let owner = session.scope.generation
+    let name = shareLookup
+    let page = nextSharePage
+    isLoadingMoreShares = true
+    loadMoreSharesFailed = false
+    defer {
+      if generation == loadGeneration { isLoadingMoreShares = false }
+    }
+    do {
+      let loaded = try await fetchShares(page: page, name: name)
+      try Task.checkCancellation()
+      guard generation == loadGeneration, activeLoadKey == loadKey, selectedTab == .shares,
+        owner == session.scope.generation, name == shareLookup
+      else { return }
+      var known = Set(shareItems.map(\.id))
+      let unique = loaded.filter { known.insert($0.id).inserted }
+      if !unique.isEmpty { shareItems += unique }
+      nextSharePage = page + 1
+      if !unique.isEmpty { repeatedShareIDs.removeAll() }
+      sharesHaveMore =
+        loaded.count >= Self.sharePageSize
+        && (!unique.isEmpty || repeatedShareIDs.insert(Set(loaded.map(\.id))).inserted)
+    } catch is CancellationError {
+      return
+    } catch {
+      if generation == loadGeneration, activeLoadKey == loadKey, selectedTab == .shares,
+        owner == session.scope.generation, name == shareLookup
+      {
+        loadMoreSharesFailed = true
+      }
+    }
+  }
+
+  /// 使用后端共享目录提供的关键词和页码契约。
+  private func fetchShares(page: Int, name: String) async throws -> [NativeSubscribeShareItem] {
+    var query = [
+      URLQueryItem(name: "page", value: String(page)),
+      URLQueryItem(name: "count", value: String(Self.sharePageSize)),
+    ]
+    if !name.isEmpty { query.append(URLQueryItem(name: "name", value: name)) }
+    let endpoint = try APIEndpoint(path: ["subscribe", "shares"], query: query)
+    return try await session.request(
+      endpoint, as: [NativeSubscribeShareItem].self, requiring: .init(category: .subscribe)
+    ).value
   }
 
   /// 显式二次确认后单次提交复用分享订阅（`POST /api/v1/subscribe/fork`）。
@@ -605,6 +956,45 @@ private struct NativeCommunityFeedback {
   let message: String
 }
 
+/// 热门推荐默认按订阅人次排序，类型与评分保持与网页筛选一致。
+private struct NativePopularSubscribeFilters: Equatable {
+  var sort = "count"
+  var genre = ""
+  var minRating = 0
+
+  static let sorts: [(String, String)] = [("count", "热度"), ("time", "最新"), ("rating", "评分")]
+  static let ratings: [(String, String)] =
+    [("0", "不限评分")]
+    + (1...10).map {
+      (String($0), "评分 ≥ %d")
+    }
+
+  /// 电影和剧集使用后端认可的不同类型编号。
+  static func genres(television: Bool) -> [(String, String)] {
+    if television {
+      return [
+        ("", "全部类型"), ("10759", "动作冒险"), ("16", "动画"), ("35", "喜剧"), ("80", "犯罪"),
+        ("99", "纪录"), ("18", "剧情"), ("10751", "家庭"), ("10762", "儿童"), ("9648", "悬疑"),
+        ("10763", "新闻"), ("10764", "真人秀"), ("10765", "科幻奇幻"), ("10766", "肥皂剧"),
+        ("10767", "脱口秀"), ("10768", "战争政治"), ("37", "西部"),
+      ]
+    }
+    return [
+      ("", "全部类型"), ("28", "动作"), ("12", "冒险"), ("16", "动画"), ("35", "喜剧"),
+      ("80", "犯罪"), ("99", "纪录"), ("18", "剧情"), ("10751", "家庭"), ("14", "奇幻"),
+      ("36", "历史"), ("27", "恐怖"), ("10402", "音乐"), ("9648", "悬疑"), ("10749", "爱情"),
+      ("878", "科幻"), ("10770", "电视电影"), ("53", "惊悚"), ("10752", "战争"), ("37", "西部"),
+    ]
+  }
+}
+
+/// 记录当前榜单结果所属的媒体类别、筛选与认证会话。
+private struct NativePopularSubscribeQuery: Equatable {
+  let type: String
+  let filters: NativePopularSubscribeFilters
+  let owner: UUID
+}
+
 /// 热门订阅展示模型。
 private struct NativePopularSubscribeItem: Identifiable, Hashable {
   let id: String
@@ -624,6 +1014,7 @@ private struct NativePopularSubscribeRaw: Decodable, Sendable {
   let type: String?
   let title: String?
   let year: String?
+  let season: Int?
   let posterPath: String?
   let voteAverage: Double?
   let popularity: Double?
@@ -658,7 +1049,8 @@ private struct NativePopularSubscribeRaw: Decodable, Sendable {
         guard count > 0 else { return nil }
         return count >= 1000 ? String(format: "%.1fk", Double(count) / 1000.0) : "\(count)"
       } ?? voteAverage.flatMap { $0 > 0 ? String(format: "%.1f", $0) : nil }
-    let id = identity?.id ?? "\(fallbackType)|\(title)|\(year ?? "")"
+    let mediaKey = identity?.id ?? "\(fallbackType)|\(title)|\(year ?? "")"
+    let id = season.map { "\(mediaKey)|\($0)" } ?? mediaKey
     return NativePopularSubscribeItem(
       id: id,
       title: title,
@@ -670,7 +1062,7 @@ private struct NativePopularSubscribeRaw: Decodable, Sendable {
   }
 
   private enum CodingKeys: String, CodingKey {
-    case type, title, year, popularity
+    case type, title, year, season, popularity
     case mediaSource = "media_source"
     case mediaID = "media_id"
     case tmdbID = "tmdb_id"

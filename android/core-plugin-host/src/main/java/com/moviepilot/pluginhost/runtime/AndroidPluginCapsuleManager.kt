@@ -502,12 +502,30 @@ data class PluginCapsuleSnapshot(
     }
 }
 
-/** 保活中的最小化联邦插件会话（持有未卸载的实时 `PooledAndroidPluginWebView`）。 */
+internal fun canReuseMinimizedPluginSession(
+    sessionPluginId: String,
+    sessionServerUrl: String,
+    sessionSurface: VuePluginSurface,
+    sessionPluginHasPage: Boolean,
+    sessionMountProps: JsonObject,
+    requestedPluginId: String,
+    requestedServerUrl: String,
+    requestedSurface: VuePluginSurface,
+    requestedPluginHasPage: Boolean,
+    requestedMountProps: JsonObject,
+): Boolean =
+    sessionPluginId.equals(requestedPluginId, ignoreCase = true) &&
+        sessionServerUrl.trimEnd('/').equals(requestedServerUrl.trimEnd('/'), ignoreCase = true) &&
+        sessionSurface == requestedSurface &&
+        sessionPluginHasPage == requestedPluginHasPage &&
+        sessionMountProps == requestedMountProps
+
 data class MinimizedAndroidPluginSession(
     val pluginId: String,
     val pluginName: String,
     val surface: VuePluginSurface,
     val pluginHasPage: Boolean,
+    val mountProps: JsonObject,
     val serverUrl: String,
     val slot: PooledAndroidPluginWebView,
     val snapshot: PluginCapsuleSnapshot,
@@ -826,10 +844,26 @@ object AndroidPluginCapsuleManager {
     }
 
     /** 当重新进入同一插件页面时，无损取回已保活的 `PooledAndroidPluginWebView`。 */
-    fun consumeMatchingSession(pluginId: String, serverUrl: String): MinimizedAndroidPluginSession? {
+    fun consumeMatchingSession(
+        pluginId: String,
+        serverUrl: String,
+        surface: VuePluginSurface,
+        pluginHasPage: Boolean,
+        mountProps: JsonObject,
+    ): MinimizedAndroidPluginSession? {
         val cur = currentSession ?: return null
-        if (!cur.pluginId.equals(pluginId, ignoreCase = true) ||
-            !cur.serverUrl.trimEnd('/').equals(serverUrl.trimEnd('/'), ignoreCase = true)
+        if (!canReuseMinimizedPluginSession(
+                sessionPluginId = cur.pluginId,
+                sessionServerUrl = cur.serverUrl,
+                sessionSurface = cur.surface,
+                sessionPluginHasPage = cur.pluginHasPage,
+                sessionMountProps = cur.mountProps,
+                requestedPluginId = pluginId,
+                requestedServerUrl = serverUrl,
+                requestedSurface = surface,
+                requestedPluginHasPage = pluginHasPage,
+                requestedMountProps = mountProps,
+            )
         ) {
             return null
         }

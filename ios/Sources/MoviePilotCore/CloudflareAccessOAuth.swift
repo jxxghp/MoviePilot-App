@@ -487,27 +487,9 @@ public enum CloudflareAccessProtocol {
     )
   }
 
-  /// 将 `CF_Authorization=<token>` 安全合并到现有 `Cookie` 请求头中，保留 `resource_token` 等同源 Cookie。
-  public static func mergeCookieHeader(existing: String?, cfToken: String) -> String {
-    let cleanToken = cfToken.trimmingCharacters(in: .whitespacesAndNewlines)
-    var parts: [String] = []
-    if let existing, !existing.isEmpty {
-      for rawSegment in existing.split(separator: ";") {
-        let segment = rawSegment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !segment.isEmpty else { continue }
-        let name =
-          segment.split(separator: "=", maxSplits: 1).first?
-          .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if name.caseInsensitiveCompare("CF_Authorization") == .orderedSame {
-          continue
-        }
-        parts.append(segment)
-      }
-    }
-    if !cleanToken.isEmpty {
-      parts.append("CF_Authorization=\(cleanToken)")
-    }
-    return parts.joined(separator: "; ")
+  /// 兼容旧调用点并保留已有 Cookie；Managed OAuth 不透明令牌不能作为 Access JWT 写入 `CF_Authorization`。
+  public static func mergeCookieHeader(existing: String?, cfToken _: String) -> String {
+    return existing ?? ""
   }
 
   // MARK: - Helpers
@@ -653,26 +635,17 @@ public final class CloudflareAccessCredentialRegistry: @unchecked Sendable {
     }
   }
 
-  /// 为严格同源的 `URLRequest` 安全附加 `Cookie: CF_Authorization=...`（保留现有 `resource_token`）与 `cf-access-token` 请求头；
-  /// 绝不触碰 `Authorization`，且绝不向跨源 URL 注入任何凭据。
+  /// 为严格同源的 `URLRequest` 附加 `cf-access-token` 请求头；保留原 Cookie 与 `Authorization`，绝不向跨源 URL 注入凭据。
   public func applyHeaders(to request: inout URLRequest, for address: ServerAddress) {
     guard let url = request.url, address.contains(url),
       let cfToken = accessToken(for: address)
     else { return }
-    let existingCookie = request.value(forHTTPHeaderField: "Cookie")
-    let mergedCookie = CloudflareAccessProtocol.mergeCookieHeader(
-      existing: existingCookie, cfToken: cfToken)
-    if !mergedCookie.isEmpty {
-      request.setValue(mergedCookie, forHTTPHeaderField: "Cookie")
-    }
     request.setValue(cfToken, forHTTPHeaderField: "cf-access-token")
   }
 
-  /// 将当前实例的 `CF_Authorization` 合并入同源 Cookie 请求头字符串（用于播放器/WebView 场景）。
-  public func mergedCookieHeader(existing: String?, for address: ServerAddress) -> String? {
-    guard let cfToken = accessToken(for: address) else { return existing }
-    let merged = CloudflareAccessProtocol.mergeCookieHeader(existing: existing, cfToken: cfToken)
-    return merged.isEmpty ? existing : merged
+  /// 保留同源资源 Cookie；Managed OAuth 令牌应通过 `cf-access-token` 发送，而非作为 JWT Cookie。
+  public func mergedCookieHeader(existing: String?, for _: ServerAddress) -> String? {
+    return existing
   }
 
   // MARK: - Keychain Persistence

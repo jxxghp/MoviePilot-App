@@ -101,6 +101,18 @@ final class NativeGlobalUserPolicyStore: ObservableObject {
     self.session = session
   }
 
+  /// 全局音乐策略即时控制业务入口，缺省开启以兼容旧后端。
+  var isMusicEnabled: Bool { policy.isMusicEnabled }
+
+  /// 确保至少完成一次策略读取（供冷启动深链门禁等待）；已加载时直接返回当前快照。
+  func ensureLoaded() async -> GlobalUserPolicy {
+    if hasLoadedOnce {
+      return policy
+    }
+    _ = await fetchLatestPolicy()
+    return policy
+  }
+
   /// 取消在途的全局策略同步任务。
   func cancelTasks() {
     inFlightTask?.cancel()
@@ -280,7 +292,8 @@ final class NativeAgentPetStore: ObservableObject {
     let (pets, selection) = await (petsTask, selectionTask)
     guard !Task.isCancelled else { return }
     if let pets {
-      let oldMap = Dictionary(uniqueKeysWithValues: declarations.map { ($0.id, $0) })
+      let oldMap = Dictionary(
+        declarations.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
       declarations = pets
       // 若某个之前失败过的插件形象已升级或重新启用，允许重新尝试加载
       for pet in pets {

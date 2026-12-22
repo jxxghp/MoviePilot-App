@@ -1,5 +1,6 @@
 const nowPlayingStorage = new LocalStorage();
 
+/** 去除歌词时间标签并过滤空行，供卡片展示静态歌词预览。 */
 function extractCleanLyrics(raw: string): string[] {
   const lines = raw.split('\n');
   const out: string[] = [];
@@ -18,6 +19,7 @@ function extractCleanLyrics(raw: string): string[] {
   return out;
 }
 
+/** 将毫秒进度格式化为分钟与秒，负数按零处理。 */
 function formatMs(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const m = `${Math.floor(totalSec / 60)}`.padStart(2, '0');
@@ -50,7 +52,9 @@ struct NowPlayingWidgetCard {
   @LocalStorageProp('canPrevious') canPrevious: boolean = true;
   @LocalStorageProp('durationMs') durationMs: number = 0;
   @LocalStorageProp('positionMs') positionMs: number = 0;
+  @LocalStorageProp('statusText') statusText: string = '';
 
+  /** 同时发送卡片乐观动作和主应用播控入口。 */
   private triggerAudioCmd(cmd: string): void {
     postCardAction(this, {
       action: 'message',
@@ -66,6 +70,7 @@ struct NowPlayingWidgetCard {
     });
   }
 
+  /** 优先打开当前插件，未绑定插件时进入音乐页面。 */
   private openTargetUri(): string {
     if (this.pluginId.trim().length > 0) {
       return `moviepilot://plugin/${encodeURIComponent(this.pluginId.trim())}?surface=data`;
@@ -73,6 +78,7 @@ struct NowPlayingWidgetCard {
     return 'moviepilot://music';
   }
 
+  /** 按歌手、专辑和插件名称组合正在播放副标题。 */
   private subtitleLine(): string {
     if (this.artist.length > 0 && this.album.length > 0) {
       return `${this.artist} · ${this.album}`;
@@ -82,6 +88,7 @@ struct NowPlayingWidgetCard {
     return this.pluginName.length > 0 ? this.pluginName : 'MoviePilot';
   }
 
+  /** 绘制固定尺寸封面，缺图时显示系统色占位。 */
   @Builder
   private albumCoverBox(sizeVp: number, radiusVp: number) {
     if (this.artworkUrl.length > 0) {
@@ -104,6 +111,7 @@ struct NowPlayingWidgetCard {
     }
   }
 
+  /** 按实际可用动作绘制紧凑或完整播控栏。 */
   @Builder
   private controlBar(compact: boolean) {
     Row({ space: compact ? 8 : 14 }) {
@@ -157,6 +165,7 @@ struct NowPlayingWidgetCard {
     }
   }
 
+  /** 按卡片尺寸投影当前播放内容与明确的缓存状态。 */
   build() {
     if (!this.active || this.title.trim().length === 0) {
       Column({ space: 6 }) {
@@ -167,7 +176,7 @@ struct NowPlayingWidgetCard {
           .maxLines(1)
           .width('100%')
         Blank()
-        Text('当前暂无播放中的插件音频')
+        Text(this.statusText.length > 0 ? this.statusText : '当前暂无播放中的插件音频')
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
@@ -225,6 +234,13 @@ struct NowPlayingWidgetCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+        if (this.statusText.length > 0) {
+          Text(this.statusText)
+            .fontSize(10)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .width('100%')
+        }
       }
       .width('100%')
       .height('100%')
@@ -261,6 +277,12 @@ struct NowPlayingWidgetCard {
               .fontColor($r('sys.color.font_secondary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.statusText.length > 0) {
+              Text(this.statusText)
+                .fontSize(10)
+                .fontColor($r('sys.color.font_secondary'))
+                .maxLines(1)
+            }
           }
           .alignItems(HorizontalAlign.Start)
           .layoutWeight(1)
@@ -359,6 +381,13 @@ struct NowPlayingWidgetCard {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
+          if (this.statusText.length > 0) {
+            Text(this.statusText)
+              .fontSize(10)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(1)
+              .width('100%')
+          }
           if (extractCleanLyrics(this.lyrics).length > 0) {
             Text(extractCleanLyrics(this.lyrics)[0])
               .fontSize(11)

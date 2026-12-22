@@ -1,21 +1,40 @@
 {
-  "originHash" : "cf3cffdb06b3522772a303277b1a757c29506622001e438bd074108e2539ddc1",
+  "originHash" : "abd9239a2bbb7c8d0a9a1808371e56554b1beab8773c05c315c75393d206e577",
   "pins" : [
     {
-      "identity" : "mpvkit",
+      "identity" : "aetherengine",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/mpvkit/MPVKit.git",
+      "location" : "https://github.com/superuser404notfound/AetherEngine",
       "state" : {
-        "revision" : "288527dffbc6d3e63cce147fc7b520c64a791603",
-        "version" : "1.0.0"
+        "revision" : "83ca75107dd41c6925bcefb479accccac3ded7d7",
+        "version" : "7.83.1"
       }
     },
     {
-      "identity" : "vlckit",
+      "identity" : "ffmpegbuild",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/videolan/vlckit.git",
+      "location" : "https://github.com/superuser404notfound/FFmpegBuild",
       "state" : {
-        "revision" : "3d0f0fa7031eab1a67c817c98a495e1c68fc998c"
+        "revision" : "1a76a7b839aaf3c1ae226e081c789767b8008084",
+        "version" : "4.1.4"
+      }
+    },
+    {
+      "identity" : "libdovi",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/superuser404notfound/LibDovi",
+      "state" : {
+        "revision" : "caff700968700467c089a3f38c8b4180620518b5",
+        "version" : "2.2.0"
+      }
+    },
+    {
+      "identity" : "smbclient",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/kishikawakatsumi/SMBClient",
+      "state" : {
+        "revision" : "e636c2b2458930770932a36d311ec9d478575b90",
+        "version" : "0.3.1"
       }
     }
   ],

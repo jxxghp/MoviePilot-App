@@ -28,15 +28,32 @@ class SyncToolsTests(unittest.TestCase):
             self.assertTrue(path.is_file(), f"缺少生成文件：{rel}")
             self.assertIn("GeneratedDesignTokens", path.read_text(encoding="utf-8"))
 
-    def test_medals_logos_and_l10n_synced_to_android_and_harmony(self):
+    def test_medals_logos_and_l10n_synced_to_native_apps(self):
+        """核对三端实际参与打包的资源落点。"""
         android_medals = list((ROOT / "android/app/src/main/assets/community_medals").iterdir())
         harmony_medals = list((ROOT / "harmony/entry/src/main/resources/rawfile/community_medals").iterdir())
         harmony_logos = list((ROOT / "harmony/entry/src/main/resources/rawfile/logos").iterdir())
         self.assertEqual(len(android_medals), 73)
         self.assertEqual(len(harmony_medals), 73)
         self.assertGreaterEqual(len(harmony_logos), 36)
-        self.assertTrue((ROOT / "android/app/src/main/res/values/strings.xml").is_file())
-        self.assertTrue((ROOT / "harmony/entry/src/main/resources/base/element/string.json").is_file())
+        for path in (
+            "android/design-system/src/main/res/values/moviepilot_strings.xml",
+            "harmony/entry/src/main/resources/base/element/string.json",
+            "ios/Sources/MoviePilotCore/Resources/en.lproj/Localizable.strings",
+            "ios/MoviePilotWidgets/Resources/en.lproj/Localizable.strings",
+        ):
+            self.assertTrue((ROOT / path).is_file(), path)
+
+    def test_l10n_formats_placeholders_without_consuming_escaped_percent(self):
+        """数字和字符串在不同平台保留入参顺序与转义百分号。"""
+        spec = importlib.util.spec_from_file_location("sync_l10n", ROOT / "tools/sync-l10n.py")
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        text = "%%@ / %@ / %d"
+        self.assertEqual(module.format_arguments(text), ["%@", "%d"])
+        self.assertEqual(module.to_android_format(text), "%%@ / %1$s / %2$d")
+        self.assertEqual(module.to_harmony_format(text), "%%@ / %s / %d")
 
     def test_plugin_shell_runtime_synced_to_all_three_platforms(self):
         for rel in [

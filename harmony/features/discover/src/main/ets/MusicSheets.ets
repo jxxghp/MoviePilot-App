@@ -6,8 +6,10 @@ import {
   MpMusicArtistDetail,
   MpMediaItem,
   MpMediaServerEpisode,
+  MpSubscribeItem,
   MpRemoteImage
 } from '@moviepilot/core_rust_bridge';
+import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
   HarmonyAppearanceStore,
   HarmonyThemeColors,
@@ -52,6 +54,8 @@ export struct MusicAlbumArtistSheetHost {
   @State private mutatingSubscribe: boolean = false;
   @State private resolvingTrackIdx: number = -1;
   @State private statusTip: string = '';
+  @State private activeSubscribeEditor: MpSubscribeItem | null = null;
+  @State private showSubscribeEditorSheet: boolean = false;
 
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
 
@@ -150,6 +154,7 @@ export struct MusicAlbumArtistSheetHost {
     this.loadingArtist = false;
   }
 
+  /** 以专辑身份订阅或取消，规则读取失败仍保留订阅状态。 */
   private async handleToggleSubscribe(): Promise<void> {
     const detail = this.albumDetail;
     if (!detail || this.mutatingSubscribe) {
@@ -170,12 +175,21 @@ export struct MusicAlbumArtistSheetHost {
           this.statusTip = '取消订阅失败';
         }
       } else {
-        const ok = await repo.subscribeMusicAlbum(detail);
-        if (ok) {
+        const res = await repo.subscribeMusicAlbumWithId(detail);
+        if (res.ok) {
           this.isSubscribed = true;
-          this.statusTip = '已添加音乐专辑订阅';
+          this.statusTip = res.message || '已添加音乐专辑订阅';
+          if (res.id > 0 && await repo.shouldShowEditDialogOnSubscribe('音乐')) {
+            const loadedSub = await repo.fetchSubscriptionDetail(res.id);
+            if (loadedSub !== null) {
+              this.activeSubscribeEditor = loadedSub;
+              this.showSubscribeEditorSheet = true;
+            } else {
+              this.statusTip = '已订阅，规则读取失败，请到我的订阅中编辑';
+            }
+          }
         } else {
-          this.statusTip = '订阅专辑失败';
+          this.statusTip = res.message || '订阅专辑失败';
         }
       }
     } catch {
@@ -627,6 +641,7 @@ export struct MusicAlbumArtistSheetHost {
         .width('100%')
         .padding({ left: 18, right: 18, bottom: 28 })
       }
+      .align(Alignment.Top)
       .layoutWeight(1)
       .scrollBar(BarState.Off)
     }
@@ -688,16 +703,50 @@ export struct MusicAlbumArtistSheetHost {
     .backgroundColor(HarmonyThemeColors.overlayFallback(this.isDark))
   }
 
-  build() {
-    Stack()
-      .width(0)
-      .height(0)
-      .bindSheet($$this.visible, this.sheetContentBuilder(), {
-        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
-        preferType: SheetType.BOTTOM,
-        showClose: false,
-        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+  @Builder
+  private subscribeEditorSheetBuilder() {
+    if (this.activeSubscribeEditor !== null) {
+      HarmonySubscribeEditorSheet({
+        item: this.activeSubscribeEditor,
+        isDefaultRule: false,
+        onDismiss: () => {
+          this.showSubscribeEditorSheet = false;
+          this.activeSubscribeEditor = null;
+        },
+        onSaved: (_updated: MpSubscribeItem, msg: string) => {
+          this.statusTip = msg;
+        },
+        onDeleted: () => {
+          this.isSubscribed = false;
+          this.statusTip = '已取消专辑订阅';
+        }
       })
+    }
+  }
+
+  build() {
+    Column() {
+      Blank()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.visible, this.sheetContentBuilder(), {
+          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+          preferType: SheetType.BOTTOM,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        })
+      Blank()
+        .width(0)
+        .height(0)
+        .bindSheet($$this.showSubscribeEditorSheet, this.subscribeEditorSheetBuilder(), {
+          detents: [SheetSize.LARGE],
+          preferType: SheetType.BOTTOM,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        })
+    }
+    .width(0)
+    .height(0)
   }
 }
 

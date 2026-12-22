@@ -2,6 +2,7 @@
 import CoreMedia
 import CryptoKit
 import Foundation
+import ImageIO
 import LocalAuthentication
 import MediaPlayer
 @preconcurrency import MediaToolbox
@@ -31,20 +32,16 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   /// 最近一次活跃的原生能力服务实例弱引用。
   static weak var latestActiveService: PluginNativeCapabilitiesService?
-  private static var pendingPluginID: String = ""
-  private static var pendingPluginName: String = ""
 
   /// 当前挂载插件的物理标识。
   var activePluginID: String = ""
   /// 当前挂载插件的显示名称。
   var activePluginName: String = ""
 
-  /// 登记最新挂载的插件标识与名称，供懒加载的能力服务实例初始化继承。
-  static func registerActivePlugin(id: String, name: String) {
-    pendingPluginID = id
-    pendingPluginName = name
-    latestActiveService?.activePluginID = id
-    latestActiveService?.activePluginName = name
+  /// 身份只绑定本服务所属的 bridge，停驻播放器不跟随另一个插件的挂载而改名。
+  func bindActivePlugin(id: String, name: String) {
+    activePluginID = id
+    activePluginName = name
   }
 
   private let sendResponse:
@@ -74,10 +71,22 @@ final class PluginNativeCapabilitiesService: NSObject {
   private var isRecordingPaused: Bool = false
 
   // MARK: - Inline Audio Playback & Real-Time Spectrum State (#79 / #89)
+  /// 保留同一曲目的来源和原有鉴权，供断点续读时重新打开。
+  private struct AudioStreamSource {
+    let url: URL
+    let headers: [String: String]?
+  }
+
   private var avAudioPlayer: AVAudioPlayer?
   private var avPlayer: AVPlayer?
-  private var avPlayerEndObserver: NSObjectProtocol?
+  private var avPlayerTerminalObservers: [NSObjectProtocol] = []
+  private var avPlayerItemStatusObservation: NSKeyValueObservation?
   private var avPlayerStatusObservation: NSKeyValueObservation?
+  private var audioStreamSource: AudioStreamSource?
+  private var expectedPlaybackDurationMs = 0
+  private var recoveredAudioStream = false
+  private var recoveringAudioStream = false
+  private var audioStreamInterrupted = false
   private var playbackID: String?
   private var playbackLoop: Bool = false
   private var playbackRate: Float = 1.0
@@ -131,13 +140,32 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - System & UI Picker State
   private var keepAwakeEnabled: Bool = false
-  private var pendingPickerRequestId: String?
-  private var pendingPickerIncludeBase64: Bool = true
+  private let pickerCoordinator = PluginDevicePickerCoordinator()
+  private let interactionCoordinator: PluginDeviceInteractionCoordinator
+  private let scanEnvironment: PluginDeviceScanHandler.Environment?
+  private let pickerCameraAuthorization: (() async throws -> Void)?
+  private let presentationSource: () -> UIViewController?
+  private var pickerToken: PluginDevicePickerCoordinator.Token?
+  private var pickerLease: PluginDeviceInteractionCoordinator.Lease?
+  private var pickerController: UIViewController?
+  private var pickerDismissed = true
+  private var pickerSettled = true
+  private var pickerPresentationPending = false
+  private var pickerCloseRequested = false
+  private var pickerDismissalPending = false
+  private var pickerAuthorizingLease: PluginDeviceInteractionCoordinator.Lease?
+  private var scanHandler: PluginDeviceScanHandler?
+  private var scanController: PluginScanViewController?
+  private weak var scanScene: UIWindowScene?
+  private var scanBackgroundObserver: NSObjectProtocol?
+  private var probedScanFormats: Set<PluginDeviceScanFormat>?
+  private var probedScanCameraID: String?
   private var activeAsyncTasks: Set<UUID> = []
   private var runningTasks: [UUID: Task<Void, Never>] = [:]
   private let pathMonitor = NWPathMonitor()
   private var currentNetworkType: String = "unknown"
 
+  /// 在注册小组件路由前绑定所属 bridge 的身份，避免懒创建时以空身份消费待处理命令。
   init(
     urlSession: URLSession,
     sendResponse:
@@ -149,15 +177,25 @@ final class PluginNativeCapabilitiesService: NSObject {
       ) -> Void,
     sendDeviceEvent: @escaping (_ event: String, _ data: [String: Any]) -> Void,
     sessionContextProvider: @escaping () -> PluginShellSchemeHandler.SessionContext?,
-    nativeSessionProvider: @escaping () -> NativeSession?
+    nativeSessionProvider: @escaping () -> NativeSession?,
+    pluginID: String = "",
+    pluginName: String = "",
+    interactionCoordinator: PluginDeviceInteractionCoordinator = .shared,
+    scanEnvironment: PluginDeviceScanHandler.Environment? = nil,
+    pickerCameraAuthorization: (() async throws -> Void)? = nil,
+    presentationSource: @escaping () -> UIViewController? = { nil }
   ) {
     self.urlSession = urlSession
     self.sendResponse = sendResponse
     self.sendDeviceEvent = sendDeviceEvent
     self.sessionContextProvider = sessionContextProvider
     self.nativeSessionProvider = nativeSessionProvider
-    self.activePluginID = Self.pendingPluginID
-    self.activePluginName = Self.pendingPluginName
+    self.interactionCoordinator = interactionCoordinator
+    self.scanEnvironment = scanEnvironment
+    self.pickerCameraAuthorization = pickerCameraAuthorization
+    self.presentationSource = presentationSource
+    self.activePluginID = pluginID
+    self.activePluginName = pluginName
     super.init()
     Self.latestActiveService = self
     DarwinWidgetCommandRouter.shared.register(self)
@@ -191,6 +229,7 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   /// 释放所有运行中的原生能力资源（录音、内联播放、频谱采集、音量监听、常亮锁与在途异步任务）。
   func cleanup() {
+    revokeTransientInteractions()
     cancelActiveRecording(emitEvent: false)
     stopInlinePlayback(emitEvent: false)
     clearNowPlayingMetadata()
@@ -210,10 +249,24 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
     runningTasks.removeAll()
     activeAsyncTasks.removeAll()
-    if let pendingId = pendingPickerRequestId {
-      pendingPickerRequestId = nil
-      sendResponse(pendingId, true, ["cancelled": true, "files": []], nil)
+    if let scanBackgroundObserver {
+      NotificationCenter.default.removeObserver(scanBackgroundObserver)
     }
+    scanBackgroundObserver = nil
+  }
+
+  /// 最小化只撤销本次相机与选择器交互；音频、控件、插件身份及其他任务继续保活。
+  func revokeTransientInteractions() {
+    if let pending = pickerCoordinator.dispose() {
+      pickerToken = nil
+      pickerSettled = true
+      dismissPicker()
+      sendError(
+        requestId: pending.requestID, code: "HOST_DISPOSED", status: 410, message: "插件宿主已释放选择器请求")
+    }
+    // cleanup 也会撤销正在关闭但尚未回包的成功，不以 interrupt 遗漏 closing 状态。
+    scanHandler?.cleanup()
+    releasePickerIfClosed()
   }
 
   /// 路由原生能力消息；若消息类型属于本服务则返回 `true`。
@@ -357,6 +410,7 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - Device Info & Capabilities
 
+  /// 保留旧版能力数组，并明确系统托管通知的参数支持和回执观察范围。
   private func handleCapabilities(requestId: String) {
     var caps: [String] = [
       "audio.record",
@@ -384,6 +438,8 @@ final class PluginNativeCapabilitiesService: NSObject {
     ]
     if UIImagePickerController.isSourceTypeAvailable(.camera) {
       caps.append("device.camera")
+    }
+    if PluginAVCaptureScanBackend.camera() != nil {
       caps.append("device.scanCode")
     }
     let isDark = UITraitCollection.current.userInterfaceStyle == .dark
@@ -399,6 +455,46 @@ final class PluginNativeCapabilitiesService: NSObject {
         "networkType": currentNetworkType,
         "isDark": isDark,
         "capabilities": caps,
+        "features": [
+          "device.scanCode": PluginDeviceScanHandler.capabilityReport(
+            available: PluginAVCaptureScanBackend.camera() != nil,
+            permission: Self.mapAVAuthStatus(AVCaptureDevice.authorizationStatus(for: .video)),
+            probedFormats: probedScanCameraID == PluginAVCaptureScanBackend.camera()?.uniqueID
+              ? probedScanFormats : nil),
+          "device.notify": PluginDeviceNotificationHandler.capabilityReport,
+          "device.pickMedia": PluginDevicePickerReader.capabilityReport(
+            isMedia: true, cameraAvailable: UIImagePickerController.isSourceTypeAvailable(.camera),
+            cameraPermission: Self.mapAVAuthStatus(AVCaptureDevice.authorizationStatus(for: .video))
+          ),
+          "device.pickFile": PluginDevicePickerReader.capabilityReport(
+            isMedia: false, cameraAvailable: false),
+          "audio.setNowPlaying": [
+            "support": "partial",
+            "parameters": [
+              "timedLyrics": "supported", "commandForwarding": "supported",
+              "customActions": "supported", "customButtons": "unsupported",
+            ],
+            "limitations": ["FIRST_ACTION_USES_SYSTEM_BOOKMARK"],
+          ],
+          "audio.setSpectrum": [
+            "support": "partial",
+            "parameters": ["enabled": "supported"],
+            "limitations": ["AVAILABLE_DEPENDS_ON_AUDIO_SOURCE"],
+          ],
+          "audio.record.start": [
+            "support": "supported",
+            "parameters": ["format.m4a": "supported", "format.wav": "supported"],
+            "limitations": [],
+          ],
+          "device.saveMedia": [
+            "support": "partial",
+            "parameters": [
+              "destination.photos": "supported", "destination.documents": "unsupported",
+              "mimeType": "supported",
+            ],
+            "limitations": ["IMAGES_ONLY", "PHOTOS_ADD_PERMISSION_REQUIRED"],
+          ],
+        ],
       ]
     )
   }
@@ -542,9 +638,16 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - Audio Recording (`audio.record.*`)
 
+  /// 仅在容器有效时申请麦克风权限，并按实际容器配置录音器。
   private func handleRecordStart(requestId: String, payload: [String: Any]) {
-    let rawFormat = (payload["format"] as? String ?? "m4a").lowercased()
-    let format = rawFormat == "wav" ? "wav" : "m4a"
+    let format = (payload["format"] as? String)?.lowercased() ?? "m4a"
+    guard payload["format"] == nil || (payload["format"] is String && ["m4a", "wav"].contains(format))
+    else {
+      sendError(
+        requestId: requestId, code: "UNSUPPORTED_PARAMETER", status: 400,
+        message: "当前设备桥支持 M4A 和 WAV 录音")
+      return
+    }
     let sampleRate = min(max((payload["sampleRate"] as? Double) ?? 24_000, 8_000), 48_000)
     let channels = min(max((payload["channels"] as? Int) ?? 1, 1), 2)
     let bitRate = min(max((payload["bitRate"] as? Int) ?? 96_000, 16_000), 256_000)
@@ -830,6 +933,7 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - Inline Audio Playback (`audio.*`)
 
+  /// 启动独立的插件音频请求，记录曲目时长供流结束时校验。
   private func handleAudioPlay(requestId: String, payload: [String: Any]) {
     let loop = (payload["loop"] as? Bool) ?? false
     let volume = Float(min(max((payload["volume"] as? Double) ?? 1.0, 0.0), 1.0))
@@ -843,6 +947,11 @@ final class PluginNativeCapabilitiesService: NSObject {
     stopInlinePlayback(emitEvent: false)
     let playID = "play_\(UUID().uuidString.prefix(12))"
     playbackID = playID
+    let declaredDuration = (payload["durationMs"] as? NSNumber)?.doubleValue ?? 0
+    if declaredDuration.isFinite, declaredDuration > 0, declaredDuration < Double(Int.max) {
+      expectedPlaybackDurationMs = Int(declaredDuration)
+    }
+    playbackDesiredPlaying = true
     playbackLoop = loop
     playbackVolume = volume
     playbackRate = rate
@@ -918,9 +1027,9 @@ final class PluginNativeCapabilitiesService: NSObject {
         album: playAlbum,
         artworkUrl: playArtworkUrl,
         durationMs: nil,
-        positionMs: Int(startPosMs),
-        isPlaying: true,
-        rate: rate
+        positionMs: self.currentPlaybackPositionMs(),
+        isPlaying: self.playbackDesiredPlaying,
+        rate: self.playbackRate
       )
     }
 
@@ -938,8 +1047,8 @@ final class PluginNativeCapabilitiesService: NSObject {
           let (streamURL, headers) = try await self.resolveStorageStreamURL(
             context: context, storage: storage, path: path)
           let specActive = try await self.startAVPlayer(
-            playID: playID, url: streamURL, headers: headers,
-            volume: volume, rate: rate, startPosMs: startPosMs)
+            playID: playID, source: AudioStreamSource(url: streamURL, headers: headers),
+            startPosMs: Int(startPosMs))
           maybeApplyNowPlaying()
           self.sendSuccess(
             requestId: requestId,
@@ -948,7 +1057,7 @@ final class PluginNativeCapabilitiesService: NSObject {
             ]
           )
         } catch {
-          self.stopInlinePlayback(emitEvent: false)
+          if self.playbackID == playID { self.stopInlinePlayback(emitEvent: false) }
           self.sendError(
             requestId: requestId, code: "AUDIO_PLAY_FAILED", status: 500,
             message: error.localizedDescription)
@@ -991,8 +1100,8 @@ final class PluginNativeCapabilitiesService: NSObject {
         guard let self else { return }
         do {
           let specActive = try await self.startAVPlayer(
-            playID: playID, url: targetURL, headers: headers,
-            volume: volume, rate: rate, startPosMs: startPosMs)
+            playID: playID, source: AudioStreamSource(url: targetURL, headers: headers),
+            startPosMs: Int(startPosMs))
           maybeApplyNowPlaying()
           self.sendSuccess(
             requestId: requestId,
@@ -1001,7 +1110,7 @@ final class PluginNativeCapabilitiesService: NSObject {
             ]
           )
         } catch {
-          self.stopInlinePlayback(emitEvent: false)
+          if self.playbackID == playID { self.stopInlinePlayback(emitEvent: false) }
           self.sendError(
             requestId: requestId, code: "AUDIO_PLAY_FAILED", status: 500,
             message: error.localizedDescription)
@@ -1020,8 +1129,8 @@ final class PluginNativeCapabilitiesService: NSObject {
         guard let self else { return }
         do {
           let specActive = try await self.startAVPlayer(
-            playID: playID, url: url, headers: nil,
-            volume: volume, rate: rate, startPosMs: startPosMs)
+            playID: playID, source: AudioStreamSource(url: url, headers: nil),
+            startPosMs: Int(startPosMs))
           maybeApplyNowPlaying()
           self.sendSuccess(
             requestId: requestId,
@@ -1030,7 +1139,7 @@ final class PluginNativeCapabilitiesService: NSObject {
             ]
           )
         } catch {
-          self.stopInlinePlayback(emitEvent: false)
+          if self.playbackID == playID { self.stopInlinePlayback(emitEvent: false) }
           self.sendError(
             requestId: requestId, code: "AUDIO_PLAY_FAILED", status: 500,
             message: error.localizedDescription)
@@ -1050,49 +1159,60 @@ final class PluginNativeCapabilitiesService: NSObject {
     try session.setActive(true)
   }
 
+  /// 装载网络播放器，恢复时等到断点定位后再替换解码器。
   private func startAVPlayer(
-    playID: String,
-    url: URL,
-    headers: [String: String]?,
-    volume: Float,
-    rate: Float,
-    startPosMs: Double
+    playID: String, source: AudioStreamSource, startPosMs: Int
   ) async throws -> Bool {
+    guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
     try configurePlaybackAudioSession()
     let asset: AVURLAsset
-    if let headers, !headers.isEmpty {
-      asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    if let headers = source.headers, !headers.isEmpty {
+      asset = AVURLAsset(url: source.url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
     } else {
-      asset = AVURLAsset(url: url)
+      asset = AVURLAsset(url: source.url)
     }
     let item = AVPlayerItem(asset: asset)
     item.preferredForwardBufferDuration = 3.0
 
     var specActive = false
     if spectrumEnabled {
-      specActive = await attachSpectrumTapIfPossible(to: item, asset: asset, url: url)
+      specActive = await attachSpectrumTapIfPossible(to: item, asset: asset, url: source.url)
     }
+    guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
 
     let player = AVPlayer(playerItem: item)
     player.automaticallyWaitsToMinimizeStalling = true
-    player.defaultRate = rate
-    player.volume = volume
-    if startPosMs > 0 {
-      await player.seek(to: CMTime(seconds: startPosMs / 1000.0, preferredTimescale: 1000))
+    var target = recoveringAudioStream ? pinnedBufferingPositionMs : startPosMs
+    while target > 0 {
+      await player.seek(
+        to: CMTime(value: Int64(target), timescale: 1000),
+        toleranceBefore: .zero, toleranceAfter: .zero)
+      guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
+      guard recoveringAudioStream, target != pinnedBufferingPositionMs else { break }
+      target = pinnedBufferingPositionMs
+      if target == 0 { await player.seek(to: .zero) }
     }
+    guard playbackID == playID, !Task.isCancelled else { throw CancellationError() }
 
+    clearAVPlayerObservers()
+    avPlayer?.pause()
+    avPlayer?.replaceCurrentItem(with: nil)
     avPlayer = player
-    playbackID = playID
-    playbackDesiredPlaying = true
-    pinnedBufferingPositionMs = Int(startPosMs)
-    playbackState = "buffering"
+    audioStreamSource = source
+    audioStreamInterrupted = false
+    recoveringAudioStream = false
+    pinnedBufferingPositionMs = target
+    playbackState = playbackDesiredPlaying ? "buffering" : "paused"
+    player.defaultRate = playbackRate
+    player.volume = playbackVolume
 
-    avPlayerStatusObservation?.invalidate()
     avPlayerStatusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) {
       [weak self] observedPlayer, _ in
       let status = observedPlayer.timeControlStatus
       Task { @MainActor [weak self] in
-        guard let self, self.avPlayer === observedPlayer else { return }
+        guard let self, self.avPlayer === observedPlayer, !self.recoveringAudioStream,
+          !self.audioStreamInterrupted, self.playbackState != "ended"
+        else { return }
         switch status {
         case .playing:
           guard self.playbackDesiredPlaying else { return }
@@ -1124,48 +1244,110 @@ final class PluginNativeCapabilitiesService: NSObject {
       }
     }
 
-    player.play()
-    if rate != 1.0 {
-      player.rate = rate
-    }
-    if specActive && player.timeControlStatus == .playing {
-      playbackState = "playing"
-      _ = syncSpectrumTimerState()
-    }
-    avPlayerEndObserver = NotificationCenter.default.addObserver(
-      forName: .AVPlayerItemDidPlayToEndTime,
-      object: item,
-      queue: .main
-    ) { [weak self] _ in
-      Task { @MainActor [weak self] in
-        guard let self, self.avPlayer === player else { return }
-        if self.playbackLoop {
-          self.pinnedBufferingPositionMs = 0
-          player.seek(to: .zero)
-          player.play()
-          if self.playbackRate != 1.0 {
-            player.rate = self.playbackRate
-          }
-        } else {
-          let dur = self.currentPlaybackDurationMs()
-          self.playbackDesiredPlaying = false
-          self.playbackState = "ended"
-          self.playbackProgressTimer?.invalidate()
-          self.playbackProgressTimer = nil
-          self.stopSpectrumTimerOnly()
-          self.sendDeviceEvent(
-            "audio.play.ended",
-            ["playbackId": self.playbackID ?? "", "durationMs": dur]
-          )
-          self.emitPlaybackState()
+    let terminalNotifications: [NSNotification.Name] = [
+      .AVPlayerItemDidPlayToEndTime, .AVPlayerItemFailedToPlayToEndTime,
+    ]
+    avPlayerTerminalObservers = terminalNotifications.map { name in
+      NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) {
+        [weak self, weak player] _ in
+        Task { @MainActor [weak self, weak player] in
+          guard let player else { return }
+          self?.handleAudioStreamTerminal(
+            player, failed: name == .AVPlayerItemFailedToPlayToEndTime)
         }
       }
     }
+    avPlayerItemStatusObservation = item.observe(\.status, options: [.initial, .new]) {
+      [weak self, weak player] observed, _ in
+      guard observed.status == .failed else { return }
+      Task { @MainActor [weak self] in
+        guard let player else { return }
+        self?.handleAudioStreamTerminal(player, failed: true)
+      }
+    }
+    if playbackDesiredPlaying { player.play() }
     startPlaybackProgressTimer()
     emitPlaybackState()
     return specActive
   }
 
+  /// 实际进度达到曲尾才发送结束。中断时先从断点重新读取一次。
+  private func handleAudioStreamTerminal(_ player: AVPlayer, failed: Bool) {
+    guard avPlayer === player, let id = playbackID, !recoveringAudioStream,
+      !audioStreamInterrupted, playbackState != "ended", playbackState != "error"
+    else { return }
+    let seconds = player.currentTime().seconds
+    let livePosition = seconds.isFinite && seconds > 0 ? Int(seconds * 1000) : 0
+    let position = max(livePosition, pinnedBufferingPositionMs)
+    let duration = currentPlaybackDurationMs()
+    let tolerance = min(1_500, max(100, duration / 20))
+    if failed || (duration > 0 && duration - position > tolerance) {
+      pinnedBufferingPositionMs = position
+      if playbackDesiredPlaying, position > 0, !recoveredAudioStream, let source = audioStreamSource
+      {
+        recoveredAudioStream = true
+        restartAudioStream(id: id, source: source)
+      } else {
+        pauseInterruptedAudio(id: id)
+      }
+      return
+    }
+    if playbackLoop {
+      pinnedBufferingPositionMs = 0
+      player.seek(to: .zero)
+      if playbackDesiredPlaying { player.play() }
+      return
+    }
+    playbackDesiredPlaying = false
+    playbackState = "ended"
+    playbackProgressTimer?.invalidate()
+    playbackProgressTimer = nil
+    stopSpectrumTimerOnly()
+    sendDeviceEvent("audio.play.ended", ["playbackId": id, "durationMs": duration])
+    emitPlaybackState()
+  }
+
+  /// 用原地址、播放 ID 和用户当前控制状态重新读取。旧曲目的异步结果会被丢弃。
+  private func restartAudioStream(id: String, source: AudioStreamSource) {
+    guard !recoveringAudioStream else { return }
+    recoveringAudioStream = true
+    playbackState = "buffering"
+    stopSpectrumTimerOnly()
+    emitPlaybackState()
+    runManagedTask { [weak self] in
+      guard let self, self.playbackID == id else { return }
+      do {
+        _ = try await self.startAVPlayer(
+          playID: id, source: source, startPosMs: self.pinnedBufferingPositionMs)
+      } catch {
+        guard self.playbackID == id else { return }
+        self.pauseInterruptedAudio(id: id)
+      }
+    }
+  }
+
+  /// 保留发生中断的曲目和位置，插件可继续读取或自行处理错误通知。
+  private func pauseInterruptedAudio(id: String) {
+    let started = pinnedBufferingPositionMs > 0
+    recoveringAudioStream = false
+    audioStreamInterrupted = true
+    playbackDesiredPlaying = false
+    avPlayer?.pause()
+    playbackState = started ? "paused" : "error"
+    playbackProgressTimer?.invalidate()
+    playbackProgressTimer = nil
+    stopSpectrumTimerOnly()
+    sendDeviceEvent(
+      "audio.play.error",
+      [
+        "playbackId": id,
+        "code": started ? "AUDIO_INTERRUPTED" : "AUDIO_PLAY_FAILED",
+        "message": started ? "音频流读取中断，可继续播放" : "音频播放异常",
+      ])
+    emitPlaybackState()
+  }
+
+  /// 暂停当前曲目，也更新正在恢复的流的播放意图。
   private func handleAudioPause(requestId: String) {
     playbackDesiredPlaying = false
     pinnedBufferingPositionMs = currentPlaybackPositionMs()
@@ -1181,6 +1363,7 @@ final class PluginNativeCapabilitiesService: NSObject {
     sendSuccess(requestId: requestId, data: currentPlaybackStatusDict())
   }
 
+  /// 播放中断后用保留的曲目位置继续读取。
   private func handleAudioResume(requestId: String) {
     playbackDesiredPlaying = true
     if let p = avAudioPlayer {
@@ -1189,7 +1372,10 @@ final class PluginNativeCapabilitiesService: NSObject {
       playbackState = "playing"
       startPlaybackProgressTimer()
       _ = syncSpectrumTimerState()
-    } else if let p = avPlayer {
+    } else if audioStreamInterrupted, let id = playbackID, let source = audioStreamSource {
+      recoveredAudioStream = false
+      restartAudioStream(id: id, source: source)
+    } else if let p = avPlayer, !recoveringAudioStream {
       p.defaultRate = playbackRate
       p.play()
       if playbackRate != 1.0 {
@@ -1203,12 +1389,13 @@ final class PluginNativeCapabilitiesService: NSObject {
     sendSuccess(requestId: requestId, data: currentPlaybackStatusDict())
   }
 
+  /// 若重新读取正在进行，只更新其起播位置。
   private func handleAudioSeek(requestId: String, payload: [String: Any]) {
-    let posMs = max((payload["positionMs"] as? Double) ?? 0, 0)
+    let posMs = max((payload["positionMs"] as? NSNumber)?.doubleValue ?? 0, 0)
     pinnedBufferingPositionMs = Int(posMs)
     if let p = avAudioPlayer {
       p.currentTime = min(posMs / 1000.0, p.duration)
-    } else if let p = avPlayer {
+    } else if let p = avPlayer, !recoveringAudioStream, !audioStreamInterrupted {
       if playbackDesiredPlaying {
         playbackState = "buffering"
         stopSpectrumTimerOnly()
@@ -1253,6 +1440,19 @@ final class PluginNativeCapabilitiesService: NSObject {
     )
   }
 
+  /// 移除旧流观察，避免播放器替换时转发已到达的终态。
+  private func clearAVPlayerObservers() {
+    avPlayerStatusObservation?.invalidate()
+    avPlayerStatusObservation = nil
+    avPlayerItemStatusObservation?.invalidate()
+    avPlayerItemStatusObservation = nil
+    for observer in avPlayerTerminalObservers {
+      NotificationCenter.default.removeObserver(observer)
+    }
+    avPlayerTerminalObservers.removeAll()
+  }
+
+  /// 停止插件音频并清除该曲目的流恢复状态。
   private func stopInlinePlayback(emitEvent: Bool) {
     let oldId = playbackID
     playbackProgressTimer?.invalidate()
@@ -1262,17 +1462,17 @@ final class PluginNativeCapabilitiesService: NSObject {
     playbackDesiredPlaying = false
     pinnedBufferingPositionMs = 0
     nowPlayingExplicitBuffering = false
-    avPlayerStatusObservation?.invalidate()
-    avPlayerStatusObservation = nil
-    if let obs = avPlayerEndObserver {
-      NotificationCenter.default.removeObserver(obs)
-      avPlayerEndObserver = nil
-    }
+    clearAVPlayerObservers()
     avAudioPlayer?.stop()
     avAudioPlayer = nil
     avPlayer?.pause()
     avPlayer?.replaceCurrentItem(with: nil)
     avPlayer = nil
+    audioStreamSource = nil
+    expectedPlaybackDurationMs = 0
+    recoveredAudioStream = false
+    recoveringAudioStream = false
+    audioStreamInterrupted = false
     playbackID = nil
     playbackState = "idle"
     PluginCapsuleManager.shared.syncAudioPlaybackState(
@@ -1368,13 +1568,14 @@ final class PluginNativeCapabilitiesService: NSObject {
     if url.pathExtension.lowercased() == "m3u8" {
       return false
     }
+    let owner = playbackID
     let tracks: [AVAssetTrack]
     if let loaded = try? await asset.loadTracks(withMediaType: .audio), !loaded.isEmpty {
       tracks = loaded
     } else {
       tracks = item.tracks.compactMap(\.assetTrack).filter { $0.mediaType == .audio }
     }
-    guard let audioTrack = tracks.first else {
+    guard owner == playbackID, !Task.isCancelled, let audioTrack = tracks.first else {
       return false
     }
     let buffer = PluginAudioSpectrumBuffer()
@@ -1626,6 +1827,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       Task { @MainActor [weak self] in
         guard let self, self.playbackState == "playing", let pid = self.playbackID else { return }
         let posMs = self.currentPlaybackPositionMs()
+        self.pinnedBufferingPositionMs = posMs
         self.sendDeviceEvent(
           "audio.play.progress",
           [
@@ -1646,7 +1848,9 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
   }
 
+  /// 中断和重读期间以可恢复的播放位置为准。
   private func currentPlaybackPositionMs() -> Int {
+    if recoveringAudioStream || audioStreamInterrupted { return pinnedBufferingPositionMs }
     if playbackState == "buffering" || playbackState == "loading" {
       if let p = avPlayer {
         let sec = p.currentTime().seconds
@@ -1666,14 +1870,15 @@ final class PluginNativeCapabilitiesService: NSObject {
     return 0
   }
 
+  /// 早期 EOF 可能缩小解码器的时长读数，保留已知整曲时长。
   private func currentPlaybackDurationMs() -> Int {
     if let p = avAudioPlayer {
       return max(0, Int(p.duration * 1000))
     }
     if let sec = avPlayer?.currentItem?.duration.seconds, sec.isFinite, sec > 0 {
-      return Int(sec * 1000)
+      expectedPlaybackDurationMs = max(expectedPlaybackDurationMs, Int(sec * 1000))
     }
-    return 0
+    return expectedPlaybackDurationMs
   }
 
   private func currentPlaybackBufferedMs() -> Int {
@@ -1995,19 +2200,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       Task { @MainActor [weak self] in
         guard let self else { return }
         if self.avAudioPlayer != nil || self.avPlayer != nil {
-          self.playbackDesiredPlaying = true
-          if let p = self.avAudioPlayer {
-            p.rate = self.playbackRate
-            p.play()
-            self.playbackState = "playing"
-          } else if let p = self.avPlayer {
-            p.defaultRate = self.playbackRate
-            p.play()
-            if self.playbackRate != 1.0 { p.rate = self.playbackRate }
-            self.playbackState = p.timeControlStatus == .playing ? "playing" : "buffering"
-          }
-          self.startPlaybackProgressTimer()
-          self.emitPlaybackState()
+          self.handleAudioResume(requestId: "")
         }
         self.sendDeviceEvent("audio.remoteCommand", ["command": "play"])
       }
@@ -2017,12 +2210,7 @@ final class PluginNativeCapabilitiesService: NSObject {
       Task { @MainActor [weak self] in
         guard let self else { return }
         if self.avAudioPlayer != nil || self.avPlayer != nil {
-          self.playbackDesiredPlaying = false
-          self.pinnedBufferingPositionMs = self.currentPlaybackPositionMs()
-          self.avAudioPlayer?.pause()
-          self.avPlayer?.pause()
-          self.playbackState = "paused"
-          self.emitPlaybackState()
+          self.handleAudioPause(requestId: "")
         }
         self.sendDeviceEvent("audio.remoteCommand", ["command": "pause"])
       }
@@ -2034,26 +2222,9 @@ final class PluginNativeCapabilitiesService: NSObject {
         if self.playbackState == "playing"
           || (self.playbackDesiredPlaying && self.playbackState == "buffering")
         {
-          self.playbackDesiredPlaying = false
-          self.pinnedBufferingPositionMs = self.currentPlaybackPositionMs()
-          self.avAudioPlayer?.pause()
-          self.avPlayer?.pause()
-          self.playbackState = "paused"
-          self.emitPlaybackState()
+          self.handleAudioPause(requestId: "")
         } else if self.avAudioPlayer != nil || self.avPlayer != nil {
-          self.playbackDesiredPlaying = true
-          if let p = self.avAudioPlayer {
-            p.rate = self.playbackRate
-            p.play()
-            self.playbackState = "playing"
-          } else if let p = self.avPlayer {
-            p.defaultRate = self.playbackRate
-            p.play()
-            if self.playbackRate != 1.0 { p.rate = self.playbackRate }
-            self.playbackState = p.timeControlStatus == .playing ? "playing" : "buffering"
-          }
-          self.startPlaybackProgressTimer()
-          self.emitPlaybackState()
+          self.handleAudioResume(requestId: "")
         }
         self.sendDeviceEvent("audio.remoteCommand", ["command": "togglePlayPause"])
       }
@@ -2086,26 +2257,8 @@ final class PluginNativeCapabilitiesService: NSObject {
       let targetMs = max(0, Int(posEvent.positionTime * 1000))
       Task { @MainActor [weak self] in
         guard let self else { return }
-        self.pinnedBufferingPositionMs = targetMs
-        if let p = self.avAudioPlayer {
-          p.currentTime = min(posEvent.positionTime, p.duration)
-          self.refreshNowPlayingPlaybackState()
-        } else if let p = self.avPlayer {
-          if self.playbackDesiredPlaying {
-            self.playbackState = "buffering"
-            self.emitPlaybackState()
-          }
-          p.seek(to: CMTime(seconds: posEvent.positionTime, preferredTimescale: 1000)) {
-            [weak self] _ in
-            Task { @MainActor [weak self] in
-              guard let self, let activePlayer = self.avPlayer, activePlayer === p else { return }
-              if self.playbackDesiredPlaying && activePlayer.timeControlStatus == .playing {
-                self.playbackState = "playing"
-                self.emitPlaybackState()
-              }
-            }
-          }
-        }
+        self.handleAudioSeek(requestId: "", payload: ["positionMs": Double(targetMs)])
+        self.refreshNowPlayingPlaybackState()
         self.sendDeviceEvent("audio.remoteCommand", ["command": "seek", "positionMs": targetMs])
       }
       return .success
@@ -2195,37 +2348,15 @@ final class PluginNativeCapabilitiesService: NSObject {
 
   // MARK: - App Group Widget Shared Storage & Darwin Command Handling
 
-  /// 解析当前活跃插件物理 ID（优先读取实例字段，回退活动槽或最小化胶囊槽）。
+  /// 只解析本服务的物理身份，不猜测其他活动槽或最小化胶囊的插件 ID。
   fileprivate func resolvedActivePluginID() -> String {
-    let trimmed = activePluginID.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty { return trimmed }
-    if let slotID = PluginWebViewPool.shared.currentActiveSlot?.activePluginID, !slotID.isEmpty {
-      return slotID
-    }
-    if let parkedID = PluginCapsuleManager.shared.currentSession?.pluginID, !parkedID.isEmpty {
-      return parkedID
-    }
-    return Self.pendingPluginID.trimmingCharacters(in: .whitespacesAndNewlines)
+    activePluginID.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  /// 解析当前活跃插件显示名称。
+  /// 显示名称为空时仅回退本服务 ID，不能取前台另一个插件的名称。
   fileprivate func resolvedActivePluginName() -> String {
     let trimmed = activePluginName.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !trimmed.isEmpty { return trimmed }
-    let pid = resolvedActivePluginID()
-    if let slot = PluginWebViewPool.shared.currentActiveSlot,
-      slot.activePluginID.caseInsensitiveCompare(pid) == .orderedSame,
-      !slot.activePluginName.isEmpty
-    {
-      return slot.activePluginName
-    }
-    if let parked = PluginCapsuleManager.shared.currentSession,
-      parked.pluginID.caseInsensitiveCompare(pid) == .orderedSame,
-      !parked.pluginName.isEmpty
-    {
-      return parked.pluginName
-    }
-    return Self.pendingPluginName.isEmpty ? pid : Self.pendingPluginName
+    return trimmed.isEmpty ? resolvedActivePluginID() : trimmed
   }
 
   /// 获取小组件共享根目录 `MoviePilotWidgets-v1`（个人签名环境无 App Group 时安全回退 Caches 目录）。
@@ -2324,50 +2455,17 @@ final class PluginNativeCapabilitiesService: NSObject {
         in: .whitespacesAndNewlines)
       switch command {
       case "togglePlayPause":
-        if playbackState == "playing" {
-          avAudioPlayer?.pause()
-          avPlayer?.pause()
-          playbackState = "paused"
-          stopSpectrumTimerOnly()
-          emitPlaybackState()
+        if playbackState == "playing" || (playbackDesiredPlaying && playbackState == "buffering") {
+          handleAudioPause(requestId: "")
         } else if avAudioPlayer != nil || avPlayer != nil {
-          if let p = avAudioPlayer {
-            p.rate = playbackRate
-            p.play()
-            playbackState = "playing"
-          } else if let p = avPlayer {
-            p.playImmediately(atRate: playbackRate)
-            playbackState = "playing"
-          }
-          startPlaybackProgressTimer()
-          _ = syncSpectrumTimerState()
-          emitPlaybackState()
+          handleAudioResume(requestId: "")
         }
         sendDeviceEvent("audio.remoteCommand", ["command": "togglePlayPause"])
       case "play":
-        if let p = avAudioPlayer {
-          p.rate = playbackRate
-          p.play()
-          playbackState = "playing"
-          startPlaybackProgressTimer()
-          _ = syncSpectrumTimerState()
-          emitPlaybackState()
-        } else if let p = avPlayer {
-          p.playImmediately(atRate: playbackRate)
-          playbackState = "playing"
-          startPlaybackProgressTimer()
-          _ = syncSpectrumTimerState()
-          emitPlaybackState()
-        }
+        if avAudioPlayer != nil || avPlayer != nil { handleAudioResume(requestId: "") }
         sendDeviceEvent("audio.remoteCommand", ["command": "play"])
       case "pause":
-        avAudioPlayer?.pause()
-        avPlayer?.pause()
-        if avAudioPlayer != nil || avPlayer != nil {
-          playbackState = "paused"
-          stopSpectrumTimerOnly()
-          emitPlaybackState()
-        }
+        if avAudioPlayer != nil || avPlayer != nil { handleAudioPause(requestId: "") }
         sendDeviceEvent("audio.remoteCommand", ["command": "pause"])
       case "next":
         sendDeviceEvent("audio.remoteCommand", ["command": "next"])
@@ -2935,46 +3033,50 @@ final class PluginNativeCapabilitiesService: NSObject {
         try? FileManager.default.removeItem(at: tempFileURL)
       }
       Task { @MainActor [weak self] in
-        self?.sendSuccess(
-          requestId: requestId,
-          data: ["completed": completed, "cancelled": !completed]
-        )
+        let result = PluginDeviceShareResult(activityCompleted: completed)
+        self?.sendSuccess(requestId: requestId, data: result.bridgePayload)
       }
     }
     presenter.present(vc, animated: true)
   }
 
+  /// 通过同一生产处理器校验通知并提交系统；零延迟不创建计时触发器。
   private func handleNotify(requestId: String, payload: [String: Any]) {
-    let title = (payload["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let body = (payload["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let notifId =
-      (payload["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "plugin_\(UUID().uuidString)"
-    let delaySec = max((payload["delaySec"] as? Double) ?? 0.2, 0.2)
-    guard !title.isEmpty || !body.isEmpty else {
-      sendError(
-        requestId: requestId, code: "INVALID_NOTIFICATION", status: 400, message: "通知标题和内容不能同时为空")
-      return
-    }
+    let pluginID = resolvedActivePluginID()
     runManagedTask { [weak self] in
       guard let self else { return }
       let center = UNUserNotificationCenter.current()
-      let granted =
-        (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-      guard granted else {
-        self.sendError(
-          requestId: requestId, code: "PERMISSION_DENIED", status: 403, message: "未获得系统通知权限")
-        return
-      }
-      let content = UNMutableNotificationContent()
-      content.title = title.isEmpty ? "MoviePilot" : title
-      content.body = body
-      content.sound = .default
-      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delaySec, repeats: false)
-      let req = UNNotificationRequest(identifier: notifId, content: content, trigger: trigger)
       do {
-        try await center.add(req)
-        self.sendSuccess(requestId: requestId, data: ["scheduled": true, "id": notifId])
+        let receipt = try await PluginDeviceNotificationHandler.handle(
+          payload: payload,
+          pluginID: pluginID,
+          requestAuthorization: {
+            try await center.requestAuthorization(options: [.alert, .sound, .badge])
+          },
+          submit: { request in
+            let content = UNMutableNotificationContent()
+            content.title = request.title
+            content.body = request.body
+            content.sound = .default
+            let trigger: UNNotificationTrigger? =
+              request.delaySec > 0
+              ? UNTimeIntervalNotificationTrigger(timeInterval: request.delaySec, repeats: false)
+              : nil
+            try await center.add(
+              UNNotificationRequest(
+                identifier: request.systemIdentifier, content: content, trigger: trigger))
+          })
+        guard !Task.isCancelled else { return }
+        self.sendSuccess(requestId: requestId, data: receipt.bridgePayload)
+      } catch is CancellationError {
+        // 插件卸载已撤销响应资格；不把被取消的请求重新回传到后续挂载。
+      } catch let failure as PluginDeviceNotificationFailure {
+        guard !Task.isCancelled else { return }
+        self.sendError(
+          requestId: requestId, code: failure.code, status: failure.status, message: failure.message
+        )
       } catch {
+        guard !Task.isCancelled else { return }
         self.sendError(
           requestId: requestId, code: "NOTIFY_FAILED", status: 500,
           message: error.localizedDescription)
@@ -2982,95 +3084,203 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
   }
 
+  /// 严格解析请求后保留唯一槽位；相机授权和系统控制器始终绑定同一代次。
   private func handlePickMedia(requestId: String, payload: [String: Any]) {
-    guard pendingPickerRequestId == nil else {
-      sendError(requestId: requestId, code: "PICKER_BUSY", status: 409, message: "已有打开的媒体或文件选择器")
-      return
-    }
-    guard let presenter = Self.topViewController() else {
-      sendError(requestId: requestId, code: "NO_PRESENTER", status: 500, message: "当前界面无法打开媒体选择器")
-      return
-    }
-    let source = (payload["source"] as? String ?? "library").lowercased()
-    let mediaType = (payload["mediaType"] as? String ?? "image").lowercased()
-    let multiple = (payload["multiple"] as? Bool) ?? false
-    let maxCount = max(1, min((payload["maxCount"] as? Int) ?? (multiple ? 9 : 1), 20))
-    let includeBase64 = (payload["includeBase64"] as? Bool) ?? true
-
-    pendingPickerRequestId = requestId
-    pendingPickerIncludeBase64 = includeBase64
-
-    if source == "camera" {
-      guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-        pendingPickerRequestId = nil
-        sendError(requestId: requestId, code: "UNSUPPORTED", status: 400, message: "当前设备不支持相机拍摄")
-        return
+    do {
+      let options = try PluginDevicePickerOptions(
+        payload: payload, requestID: requestId, isMedia: true)
+      guard let lease = interactionCoordinator.acquire(owner: UUID(), kind: "picker") else {
+        throw PluginDevicePickerFailure("PICKER_BUSY", 409, "已有打开或正在关闭的相机或选择器")
       }
+      let token: PluginDevicePickerCoordinator.Token
+      do {
+        token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      } catch {
+        interactionCoordinator.release(lease)
+        throw error
+      }
+      pickerLease = lease
+      pickerDismissed = true
+      pickerSettled = false
+      pickerPresentationPending = false
+      pickerCloseRequested = false
+      pickerDismissalPending = false
+      pickerToken = token
+      if options.source == "camera" {
+        runManagedTask { [weak self] in
+          guard let self, self.pickerCoordinator.isCurrent(token), !Task.isCancelled else { return }
+          guard self.pickerCameraAuthorization != nil || self.originatingPresenter() != nil else {
+            self.finishPicker(
+              token, failure: PluginDevicePickerFailure("PICKER_FAILED", 500, "当前宿主存在系统弹窗或无法呈现相机"))
+            return
+          }
+          self.pickerAuthorizingLease = lease
+          defer {
+            if self.pickerAuthorizingLease == lease { self.pickerAuthorizingLease = nil }
+            self.releasePickerIfClosed()
+          }
+          do {
+            if let authorize = self.pickerCameraAuthorization {
+              try await authorize()
+            } else {
+              try await PluginDevicePickerReader.requireCamera(
+                available: UIImagePickerController.isSourceTypeAvailable(.camera),
+                requestPermission: {
+                  let status = AVCaptureDevice.authorizationStatus(for: .video)
+                  if status == .authorized { return true }
+                  if status == .notDetermined {
+                    return await AVCaptureDevice.requestAccess(for: .video)
+                  }
+                  return false
+                })
+            }
+          } catch {
+            guard self.pickerCoordinator.isCurrent(token), !Task.isCancelled else { return }
+            self.finishPicker(
+              token,
+              failure: error as? PluginDevicePickerFailure
+                ?? PluginDevicePickerFailure("PICKER_FAILED", 500, error.localizedDescription))
+            return
+          }
+          guard self.pickerCoordinator.isCurrent(token), !Task.isCancelled else { return }
+          self.presentMediaPicker(token)
+        }
+      } else {
+        presentMediaPicker(token)
+      }
+    } catch { sendPickerFailure(requestID: requestId, error: error) }
+  }
+
+  /// 相册提供原始表示，相机 any 同时允许实际照片和视频，不静默改为单一图片。
+  private func presentMediaPicker(_ token: PluginDevicePickerCoordinator.Token) {
+    guard pickerCoordinator.isCurrent(token) else { return }
+    guard let presenter = originatingPresenter(), !presenter.isBeingDismissed,
+      presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
+    else {
+      finishPicker(token, failure: PluginDevicePickerFailure("PICKER_FAILED", 500, "当前界面无法打开媒体选择器"))
+      return
+    }
+    let options = token.options
+    if options.source == "camera" {
       let picker = UIImagePickerController()
       picker.sourceType = .camera
-      picker.mediaTypes =
-        mediaType == "video" ? [UTType.movie.identifier] : [UTType.image.identifier]
-      picker.delegate = self
-      presenter.present(picker, animated: true)
-      return
-    }
-
-    var config = PHPickerConfiguration(photoLibrary: .shared())
-    config.selectionLimit = multiple ? maxCount : 1
-    switch mediaType {
-    case "video": config.filter = .videos
-    case "any": config.filter = .any(of: [.images, .videos])
-    default: config.filter = .images
-    }
-    let picker = PHPickerViewController(configuration: config)
-    picker.delegate = self
-    presenter.present(picker, animated: true)
-  }
-
-  private func handlePickFile(requestId: String, payload: [String: Any]) {
-    guard pendingPickerRequestId == nil else {
-      sendError(requestId: requestId, code: "PICKER_BUSY", status: 409, message: "已有打开的文件选择器")
-      return
-    }
-    guard let presenter = Self.topViewController() else {
-      sendError(requestId: requestId, code: "NO_PRESENTER", status: 500, message: "当前界面无法打开文件选择器")
-      return
-    }
-    let accept = (payload["accept"] as? [String]) ?? []
-    let multiple = (payload["multiple"] as? Bool) ?? false
-    let includeBase64 = (payload["includeBase64"] as? Bool) ?? true
-
-    var types: [UTType] = []
-    for item in accept {
-      let lower = item.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      if lower.hasPrefix("image/") {
-        types.append(.image)
-      } else if lower.hasPrefix("audio/") {
-        types.append(.audio)
-      } else if lower.hasPrefix("video/") {
-        types.append(.movie)
-      } else if lower == "application/pdf" || lower == ".pdf" {
-        types.append(.pdf)
-      } else if lower.hasPrefix(".") {
-        let ext = String(lower.dropFirst())
-        if let ut = UTType(filenameExtension: ext) { types.append(ut) }
-      } else if let ut = UTType(mimeType: lower) {
-        types.append(ut)
+      do {
+        picker.mediaTypes = try options.cameraTypes(
+          available: UIImagePickerController.availableMediaTypes(for: .camera) ?? [])
+      } catch {
+        finishPicker(
+          token,
+          failure: error as? PluginDevicePickerFailure
+            ?? PluginDevicePickerFailure("PICKER_FAILED", 500, error.localizedDescription))
+        return
       }
+      picker.delegate = self
+      presentPicker(picker, from: presenter)
+    } else {
+      var config = PHPickerConfiguration(photoLibrary: .shared())
+      config.selectionLimit = options.maxCount ?? 1
+      config.selection = .ordered
+      config.preferredAssetRepresentationMode = .current
+      switch options.mediaType {
+      case "video": config.filter = .videos
+      case "any": config.filter = .any(of: [.images, .videos])
+      default: config.filter = .images
+      }
+      let picker = PHPickerViewController(configuration: config)
+      picker.delegate = self
+      presentPicker(picker, from: presenter)
     }
-    if types.isEmpty {
-      types = [.item]
-    }
-
-    pendingPickerRequestId = requestId
-    pendingPickerIncludeBase64 = includeBase64
-
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
-    picker.allowsMultipleSelection = multiple
-    picker.delegate = self
-    presenter.present(picker, animated: true)
   }
 
+  /// 文件过滤保持具体 MIME 或扩展名，不能把 image/png 放宽为全部图片。
+  private func handlePickFile(requestId: String, payload: [String: Any]) {
+    do {
+      let options = try PluginDevicePickerOptions(
+        payload: payload, requestID: requestId, isMedia: false)
+      let types = try options.documentTypes()
+      guard let lease = interactionCoordinator.acquire(owner: UUID(), kind: "picker") else {
+        throw PluginDevicePickerFailure("PICKER_BUSY", 409, "已有打开或正在关闭的相机或选择器")
+      }
+      let token: PluginDevicePickerCoordinator.Token
+      do {
+        token = try pickerCoordinator.begin(requestID: requestId, options: options)
+      } catch {
+        interactionCoordinator.release(lease)
+        throw error
+      }
+      pickerLease = lease
+      pickerDismissed = true
+      pickerSettled = false
+      pickerPresentationPending = false
+      pickerCloseRequested = false
+      pickerDismissalPending = false
+      pickerToken = token
+      guard let presenter = originatingPresenter(), !presenter.isBeingDismissed,
+        presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil
+      else {
+        finishPicker(
+          token, failure: PluginDevicePickerFailure("PICKER_FAILED", 500, "当前界面无法打开文件选择器"))
+        return
+      }
+      let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+      picker.allowsMultipleSelection = options.multiple
+      picker.delegate = self
+      presentPicker(picker, from: presenter)
+    } catch { sendPickerFailure(requestID: requestId, error: error) }
+  }
+
+  /// CGImage 本身不含 UIImage 的朝向；写 JPEG 时显式保留拍照方向与镜像。
+  private static func cameraExifOrientation(_ orientation: UIImage.Orientation) -> Int {
+    switch orientation {
+    case .up: return 1
+    case .upMirrored: return 2
+    case .down: return 3
+    case .downMirrored: return 4
+    case .leftMirrored: return 5
+    case .right: return 6
+    case .rightMirrored: return 7
+    case .left: return 8
+    @unknown default: return 1
+    }
+  }
+
+  /// 系统控制器回调只能领取自己的请求一次，池复用后的旧回调无法领取新代次。
+  private func beginPickerCallback(_ controller: UIViewController) -> PluginDevicePickerCoordinator
+    .Token?
+  {
+    guard pickerController === controller, let token = pickerToken,
+      pickerCoordinator.beginLoading(token)
+    else { return nil }
+    dismissPicker()
+    return token
+  }
+
+  /// 结算成功、明确取消或失败；任何异步迟到结果都不会释放后续请求。
+  private func finishPicker(
+    _ token: PluginDevicePickerCoordinator.Token, files: [PluginDevicePickedFile] = [],
+    cancelled: Bool = false, failure: PluginDevicePickerFailure? = nil
+  ) {
+    guard pickerCoordinator.finish(token) else { return }
+    pickerToken = nil
+    pickerSettled = true
+    releasePickerIfClosed()
+    do {
+      let result = try PluginDevicePickerReader.completion(
+        files: files, cancelled: cancelled, failure: failure)
+      sendSuccess(requestId: token.requestID, data: result)
+    } catch { sendPickerFailure(requestID: token.requestID, error: error) }
+  }
+
+  /// 未知系统错误统一为选择器失败，读取器的明确错误码则原样保留。
+  private func sendPickerFailure(requestID: String, error: any Error) {
+    let failure =
+      error as? PluginDevicePickerFailure
+      ?? PluginDevicePickerFailure("PICKER_FAILED", 500, error.localizedDescription)
+    sendError(
+      requestId: requestID, code: failure.code, status: failure.status, message: failure.message)
+  }
+
+  /// 将实际识别的图片原始字节保存到相册，成功结果携带格式与保存目标。
   private func handleSaveMedia(requestId: String, payload: [String: Any]) {
     runManagedTask { [weak self] in
       guard let self else { return }
@@ -3104,28 +3314,44 @@ final class PluginNativeCapabilitiesService: NSObject {
           if let cookie = ctx.resourceCookie {
             req.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "Cookie")
           }
-          let (data, _) = try await self.urlSession.data(for: req)
-          rawData = data
+          rawData = try await self.loadSaveMediaResponse(req)
         } else if let rawURL = payload["url"] as? String, let url = URL(string: rawURL),
           let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
         {
-          let (data, _) = try await self.urlSession.data(from: url)
-          rawData = data
+          rawData = try await self.loadSaveMediaResponse(URLRequest(url: url))
         } else {
           throw NSError(
             domain: "PluginSaveMedia", code: -3,
             userInfo: [NSLocalizedDescriptionKey: "缺少 base64、apiPath 或 url 媒体源"])
         }
 
-        guard let image = UIImage(data: rawData) else {
+        guard let source = CGImageSourceCreateWithData(rawData as CFData, nil),
+          let identifier = CGImageSourceGetType(source) as String?,
+          let type = UTType(identifier), let mimeType = type.preferredMIMEType,
+          type.conforms(to: .image), CGImageSourceGetCount(source) > 0
+        else {
           throw NSError(
             domain: "PluginSaveMedia", code: -4,
             userInfo: [NSLocalizedDescriptionKey: "仅支持将有效图片保存至系统相册"])
         }
-        try await PHPhotoLibrary.shared().performChanges {
-          PHAssetChangeRequest.creationRequestForAsset(from: image)
+        try Task.checkCancellation()
+        let options = PHAssetResourceCreationOptions()
+        if #available(iOS 26, *) {
+          options.contentType = type
+        } else {
+          options.uniformTypeIdentifier = type.identifier
         }
-        self.sendSuccess(requestId: requestId, data: ["saved": true])
+        if let fileName = payload["fileName"] as? String, !fileName.isEmpty {
+          options.originalFilename = URL(fileURLWithPath: fileName).lastPathComponent
+        }
+        try await PHPhotoLibrary.shared().performChanges {
+          PHAssetCreationRequest.forAsset().addResource(with: .photo, data: rawData, options: options)
+        }
+        try Task.checkCancellation()
+        self.sendSuccess(
+          requestId: requestId, data: ["saved": true, "mimeType": mimeType, "destination": "photos"])
+      } catch is CancellationError {
+        return
       } catch {
         self.sendError(
           requestId: requestId, code: "SAVE_MEDIA_FAILED", status: 500,
@@ -3134,38 +3360,203 @@ final class PluginNativeCapabilitiesService: NSObject {
     }
   }
 
-  private func handleScanCode(requestId: String, payload: [String: Any]) {
-    guard UIImagePickerController.isSourceTypeAvailable(.camera),
-      let presenter = Self.topViewController()
-    else {
-      sendError(requestId: requestId, code: "UNSUPPORTED", status: 400, message: "当前设备不支持相机扫码")
-      return
+  /// 仅接受服务器成功回执，避免将 HTTP 错误页当作待保存媒体。
+  private func loadSaveMediaResponse(_ request: URLRequest) async throws -> Data {
+    let (data, response) = try await urlSession.data(for: request)
+    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+      throw URLError(.badServerResponse)
     }
-    let prompt = (payload["prompt"] as? String) ?? "将二维码或条形码放入框内扫描"
-    runManagedTask { [weak self] in
-      guard let self else { return }
-      let granted = await AVCaptureDevice.requestAccess(for: .video)
-      guard granted else {
-        self.sendError(
-          requestId: requestId, code: "PERMISSION_DENIED", status: 403, message: "未获得相机权限")
-        return
-      }
-      let scanner = PluginQRScannerViewController(prompt: prompt) { [weak self] result in
-        Task { @MainActor [weak self] in
-          guard let self else { return }
-          if let (value, format) = result {
-            self.sendSuccess(
-              requestId: requestId,
-              data: ["cancelled": false, "value": value, "format": format]
-            )
-          } else {
-            self.sendSuccess(requestId: requestId, data: ["cancelled": true])
-          }
+    return data
+  }
+
+  /// 严格处理器在授权前取得共享租约，原宿主后台事件撤销当前扫码归属。
+  private func handleScanCode(requestId: String, payload: [String: Any]) {
+    if scanHandler == nil {
+      scanHandler = makeScanHandler()
+    }
+    scanScene = presentationSource()?.viewIfLoaded?.window?.windowScene
+    if scanBackgroundObserver == nil {
+      scanBackgroundObserver = NotificationCenter.default.addObserver(
+        forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main
+      ) { [weak self] notification in
+        let notifiedScene = notification.object as? UIScene
+        MainActor.assumeIsolated {
+          guard let self, let scene = self.scanScene, notifiedScene === scene
+          else { return }
+          self.scanHandler?.interrupt()
         }
       }
-      scanner.modalPresentationStyle = .fullScreen
-      presenter.present(scanner, animated: true)
     }
+    scanHandler?.start(requestID: requestId, payload: payload)
+  }
+
+  /// 创建正式扫码处理器，所有 UIKit 与 AVFoundation 资源由请求身份绑定。
+  private func makeScanHandler() -> PluginDeviceScanHandler {
+    let environment = PluginDeviceScanHandler.Environment(
+      available: { PluginAVCaptureScanBackend.camera() != nil },
+      authorize: { [weak self] in
+        guard let self, self.originatingPresenter() != nil else {
+          throw PluginDeviceScanFailure("SCAN_BUSY", 409, "当前宿主存在系统弹窗或无法呈现扫码器")
+        }
+        guard Bundle.main.object(forInfoDictionaryKey: "NSCameraUsageDescription") as? String != nil
+        else {
+          throw PluginDeviceScanFailure("SCAN_FAILED", 500, "扫码相机缺少系统权限说明")
+        }
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        if status == .authorized { return true }
+        if status == .notDetermined { return await AVCaptureDevice.requestAccess(for: .video) }
+        return false
+      },
+      present: { [weak self] id, options, event in
+        guard let self, let presenter = self.originatingPresenter(),
+          presenter.viewIfLoaded?.window != nil, !presenter.isBeingDismissed,
+          presenter.presentedViewController == nil
+        else { throw PluginDeviceScanFailure("SCAN_FAILED", 500, "当前界面无法打开扫码器") }
+        let driver = PluginScanCameraDriver()
+        let controller = PluginScanViewController(
+          token: id, prompt: options.prompt ?? L10n.text("将二维码或条形码放入框内扫描"), driver: driver,
+          onOutcome: event,
+          onFormats: { [weak self] formats in
+            self?.probedScanFormats = Set(formats)
+            self?.probedScanCameraID = PluginAVCaptureScanBackend.camera()?.uniqueID
+          })
+        self.scanController = controller
+        controller.modalPresentationStyle = .fullScreen
+        try controller.present(from: presenter)
+      },
+      close: { [weak self] id, completion in
+        guard let self, let controller = self.scanController, controller.token == id else {
+          completion()
+          return
+        }
+        controller.close { [weak self] in
+          if self?.scanController === controller { self?.scanController = nil }
+          completion()
+        }
+      })
+    return PluginDeviceScanHandler(
+      environment: scanEnvironment ?? environment, interactions: interactionCoordinator
+    ) { [weak self] requestID, outcome in
+      guard let self else { return }
+      switch outcome {
+      case .result(let result): self.sendSuccess(requestId: requestID, data: result.bridgePayload)
+      case .failure(let failure):
+        self.sendError(
+          requestId: requestID, code: failure.code, status: failure.status, message: failure.message
+        )
+      }
+    }
+  }
+
+  /// 以原宿主控制器为起点拒绝已有 HTML/系统 modal，不把其它窗口顶部界面当原宿主。
+  private func originatingPresenter() -> UIViewController? {
+    guard let source = presentationSource(),
+      source.viewIfLoaded?.window?.windowScene?.activationState == .foregroundActive,
+      source.presentedViewController == nil, !source.isBeingPresented, !source.isBeingDismissed
+    else { return nil }
+    var ancestor = source.parent
+    while let current = ancestor {
+      guard !current.isBeingPresented, !current.isBeingDismissed else { return nil }
+      if let modal = current.presentedViewController {
+        var descendant: UIViewController? = source
+        while descendant != nil, descendant !== modal { descendant = descendant?.parent }
+        if descendant == nil { return nil }
+      }
+      ancestor = current.parent
+    }
+    return source
+  }
+
+  /// present 返回时 UIKit 可能尚未挂接控制器，呈现完成前保留原控制器与租约。
+  private func presentPicker(_ controller: UIViewController, from presenter: UIViewController) {
+    guard let lease = pickerLease else { return }
+    pickerController = controller
+    pickerDismissed = false
+    pickerPresentationPending = true
+    presenter.present(controller, animated: true) { [self] in
+      guard pickerLease == lease, pickerController === controller else { return }
+      pickerPresentationPending = false
+      if pickerCloseRequested { dismissPicker() }
+    }
+    controller.presentationController?.delegate = self
+  }
+
+  /// 请求关闭与物理结束分开，呈现中的撤销只排队，不能把尚未挂接误判为已关闭。
+  private func dismissPicker() {
+    pickerCloseRequested = true
+    guard !pickerPresentationPending, !pickerDismissalPending else { return }
+    guard let controller = pickerController, !pickerDismissed, let lease = pickerLease else {
+      releasePickerIfClosed()
+      return
+    }
+    if controller.isBeingDismissed || controller.isBeingPresented {
+      observePickerTransition(controller, lease: lease)
+      return
+    }
+    if controller.presentingViewController != nil {
+      pickerDismissalPending = true
+      controller.dismiss(animated: false) { [self] in
+        // UIKit completion 返回后再核对真实关联，重复 dismiss 不能代替已经开始的转场。
+        DispatchQueue.main.async { [self] in
+          guard pickerLease == lease, pickerController === controller else { return }
+          pickerDismissalPending = false
+          confirmPickerPhysicalClose(controller, lease: lease)
+        }
+      }
+    } else {
+      confirmPickerPhysicalClose(controller, lease: lease)
+    }
+  }
+
+  /// 旁观已开始的系统/交互关闭；取消转场后重新关闭，未知结束状态继续占用而不提前确认。
+  private func observePickerTransition(
+    _ controller: UIViewController, lease: PluginDeviceInteractionCoordinator.Lease
+  ) {
+    guard pickerLease == lease, pickerController === controller, !pickerDismissalPending,
+      let transition = controller.transitionCoordinator
+    else { return }
+    pickerDismissalPending = true
+    let joined = transition.animate(alongsideTransition: nil) { [self] context in
+      let cancelled = context.isCancelled
+      DispatchQueue.main.async { [self] in
+        guard pickerLease == lease, pickerController === controller else { return }
+        pickerDismissalPending = false
+        if cancelled {
+          dismissPicker()
+        } else {
+          confirmPickerPhysicalClose(controller, lease: lease)
+        }
+      }
+    }
+    if !joined { pickerDismissalPending = false }
+  }
+
+  /// 所有 UIKit 关联确已拆除才归还租约；presenting 为 nil 自身不能证明窗口或转场已结束。
+  private func confirmPickerPhysicalClose(
+    _ controller: UIViewController, lease: PluginDeviceInteractionCoordinator.Lease
+  ) {
+    guard pickerLease == lease, pickerController === controller, !pickerPresentationPending else {
+      return
+    }
+    guard controller.presentingViewController == nil, controller.viewIfLoaded?.window == nil,
+      !controller.isBeingPresented, !controller.isBeingDismissed
+    else {
+      observePickerTransition(controller, lease: lease)
+      return
+    }
+    pickerController = nil
+    pickerDismissalPending = false
+    pickerDismissed = true
+    releasePickerIfClosed()
+  }
+
+  /// 保留租约直到系统界面确已消失，避免旧 dismissal 抢占后续相机。
+  private func releasePickerIfClosed() {
+    guard pickerDismissed, pickerSettled, !pickerPresentationPending, !pickerDismissalPending,
+      pickerAuthorizingLease == nil, let lease = pickerLease
+    else { return }
+    interactionCoordinator.release(lease)
+    pickerLease = nil
   }
 
   private func handleAuthenticate(requestId: String, payload: [String: Any]) {
@@ -3251,27 +3642,6 @@ final class PluginNativeCapabilitiesService: NSObject {
     return current
   }
 
-  private func encodePickedFile(
-    data: Data,
-    name: String,
-    mimeType: String,
-    includeBase64: Bool
-  ) -> [String: Any] {
-    var obj: [String: Any] = [
-      "name": name,
-      "mimeType": mimeType,
-      "sizeBytes": data.count,
-      "truncated": false,
-    ]
-    if includeBase64 {
-      if data.count <= Self.maxBase64Bytes {
-        obj["base64"] = data.base64EncodedString()
-      } else {
-        obj["truncated"] = true
-      }
-    }
-    return obj
-  }
 }
 
 // MARK: - AVAudioPlayerDelegate
@@ -3600,281 +3970,210 @@ private final class DarwinWidgetCommandRouter {
   }
 }
 
-// MARK: - PHPickerViewControllerDelegate
+// MARK: - System Picker Delegates
 
-private struct PickedMediaPayload: Sendable {
-  let index: Int
-  let name: String
-  let mimeType: String
-  let data: Data
-}
-
-private final class PickedMediaAccumulator: @unchecked Sendable {
+/// 保存系统提供者异步读取结果；每个槽位保留失败，禁止静默跳过坏文件。
+private final class PluginPickerAccumulator: @unchecked Sendable {
   private let lock = NSLock()
-  private var items: [PickedMediaPayload] = []
+  private var entries: [Int: Result<PluginDevicePickedFile, PluginDevicePickerFailure>] = [:]
 
-  func append(_ item: PickedMediaPayload) {
-    lock.lock()
-    items.append(item)
-    lock.unlock()
-  }
-
-  func sortedItems() -> [PickedMediaPayload] {
+  /// 回调按原始选择序号写入，加载完成顺序不会改变交付顺序。
+  func store(_ result: Result<PluginDevicePickedFile, PluginDevicePickerFailure>, at index: Int) {
     lock.lock()
     defer { lock.unlock() }
-    return items.sorted { $0.index < $1.index }
+    entries[index] = result
+  }
+
+  /// 任意一个选择读取失败都会使整批失败，不生成部分成功或伪取消。
+  func files(count: Int) throws -> [PluginDevicePickedFile] {
+    lock.lock()
+    defer { lock.unlock() }
+    return try (0..<count).map { index in
+      guard let result = entries[index] else {
+        throw PluginDevicePickerFailure("READ_FAILED", 500, "缺少所选文件的读取结果")
+      }
+      return try result.get()
+    }
   }
 }
 
 extension PluginNativeCapabilitiesService: PHPickerViewControllerDelegate {
-  nonisolated func picker(
+  /// 在系统临时 URL 的有效回调内进行有界读取，绝不先加载整份 Data。
+  func picker(
     _ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]
   ) {
-    let group = DispatchGroup()
-    let accumulator = PickedMediaAccumulator()
-    for (index, item) in results.enumerated() {
-      let provider = item.itemProvider
-      let typeId = provider.registeredTypeIdentifiers.first ?? UTType.image.identifier
-      let ut = UTType(typeId)
-      let mime = ut?.preferredMIMEType ?? "application/octet-stream"
-      let ext = ut?.preferredFilenameExtension ?? "bin"
-      let suggested = provider.suggestedName.map { "\($0).\(ext)" } ?? "media_\(index + 1).\(ext)"
-      group.enter()
-      provider.loadDataRepresentation(forTypeIdentifier: typeId) { data, _ in
-        if let data {
-          accumulator.append(
-            PickedMediaPayload(index: index, name: suggested, mimeType: mime, data: data))
-        }
-        group.leave()
+    Task { @MainActor [weak self] in
+      guard let self, let token = self.beginPickerCallback(picker) else { return }
+      if results.isEmpty {
+        self.finishPicker(token, cancelled: true)
+        return
       }
-    }
-    let isEmpty = results.isEmpty
-    DispatchQueue.main.async {
-      picker.dismiss(animated: true)
-    }
-    group.notify(queue: .main) { [weak self] in
-      let loaded = accumulator.sortedItems()
-      Task { @MainActor [weak self] in
-        guard let self, let reqId = self.pendingPickerRequestId else { return }
-        let includeBase64 = self.pendingPickerIncludeBase64
-        self.pendingPickerRequestId = nil
-        if isEmpty || loaded.isEmpty {
-          self.sendSuccess(requestId: reqId, data: ["cancelled": true, "files": []])
-          return
+      let selected = Array(token.options.selectedPrefix(results))
+      let group = DispatchGroup()
+      let accumulator = PluginPickerAccumulator()
+      let coordinator = self.pickerCoordinator
+      for (index, item) in selected.enumerated() {
+        let provider = item.itemProvider
+        let candidates = provider.registeredTypeIdentifiers.filter { identifier in
+          guard let type = UTType(identifier) else { return false }
+          return type.conforms(to: .image) || type.conforms(to: .movie)
         }
-        let files = loaded.map { entry in
-          self.encodePickedFile(
-            data: entry.data, name: entry.name, mimeType: entry.mimeType,
-            includeBase64: includeBase64)
+        guard let identifier = candidates.first else {
+          accumulator.store(
+            .failure(PluginDevicePickerFailure("TYPE_MISMATCH", 400, "系统没有提供可识别的媒体表示")), at: index)
+          continue
         }
-        self.sendSuccess(requestId: reqId, data: ["cancelled": false, "files": files])
+        group.enter()
+        provider.loadFileRepresentation(forTypeIdentifier: identifier) { url, error in
+          defer { group.leave() }
+          guard coordinator.isCurrent(token) else { return }
+          do {
+            guard let url else {
+              throw PluginDevicePickerFailure(
+                "READ_FAILED", 500, error?.localizedDescription ?? "无法读取所选媒体")
+            }
+            let file = try PluginDevicePickerReader.read(
+              url: url, options: token.options, providerType: identifier)
+            guard coordinator.isCurrent(token) else { return }
+            accumulator.store(.success(file), at: index)
+          } catch {
+            accumulator.store(
+              .failure(
+                error as? PluginDevicePickerFailure
+                  ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription)),
+              at: index)
+          }
+        }
+      }
+      group.notify(queue: .main) { [weak self] in
+        Task { @MainActor [weak self] in
+          guard let self, coordinator.isCurrent(token) else { return }
+          do { self.finishPicker(token, files: try accumulator.files(count: selected.count)) } catch
+          {
+            self.finishPicker(
+              token,
+              failure: error as? PluginDevicePickerFailure
+                ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription))
+          }
+        }
       }
     }
   }
 }
 
-// MARK: - UIImagePickerControllerDelegate
-
 extension PluginNativeCapabilitiesService: UIImagePickerControllerDelegate,
   UINavigationControllerDelegate
 {
-  nonisolated func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+  /// 相机明确的用户取消才返回 cancelled=true。
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
     Task { @MainActor [weak self] in
-      picker.dismiss(animated: true)
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      self.pendingPickerRequestId = nil
-      self.sendSuccess(requestId: reqId, data: ["cancelled": true, "files": []])
+      guard let self, let token = self.beginPickerCallback(picker) else { return }
+      self.finishPicker(token, cancelled: true)
     }
   }
 
-  nonisolated func imagePickerController(
+  /// JPEG 转换落到临时文件后按同一读取合同交付；视频保留真实 MOV/MP4 表示。
+  func imagePickerController(
     _ picker: UIImagePickerController,
     didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
   ) {
     let image = info[.originalImage] as? UIImage
     let mediaURL = info[.mediaURL] as? URL
+    let mediaType = info[.mediaType] as? String
     Task { @MainActor [weak self] in
-      picker.dismiss(animated: true)
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      let includeBase64 = self.pendingPickerIncludeBase64
-      self.pendingPickerRequestId = nil
-      var files: [[String: Any]] = []
-      if let image, let data = image.jpegData(compressionQuality: 0.88) {
-        files.append(
-          self.encodePickedFile(
-            data: data,
-            name: "camera_\(Int(Date().timeIntervalSince1970)).jpg",
-            mimeType: "image/jpeg",
-            includeBase64: includeBase64
-          ))
-      } else if let mediaURL, let data = try? Data(contentsOf: mediaURL) {
-        files.append(
-          self.encodePickedFile(
-            data: data,
-            name: mediaURL.lastPathComponent,
-            mimeType: "video/mp4",
-            includeBase64: includeBase64
-          ))
+      guard let self, let token = self.beginPickerCallback(picker) else { return }
+      do {
+        let file: PluginDevicePickedFile
+        if let mediaURL {
+          file = try PluginDevicePickerReader.read(
+            url: mediaURL, options: token.options, providerType: mediaType)
+        } else if let image, let cgImage = image.cgImage {
+          let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "mp-camera-\(UUID().uuidString).jpg")
+          defer { try? FileManager.default.removeItem(at: url) }
+          guard
+            let destination = CGImageDestinationCreateWithURL(
+              url as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+          else {
+            throw PluginDevicePickerFailure("READ_FAILED", 500, "无法创建拍摄文件")
+          }
+          CGImageDestinationAddImage(
+            destination, cgImage,
+            [
+              kCGImageDestinationLossyCompressionQuality: 0.88,
+              kCGImagePropertyOrientation: Self.cameraExifOrientation(image.imageOrientation),
+            ] as CFDictionary
+          )
+          guard CGImageDestinationFinalize(destination) else {
+            throw PluginDevicePickerFailure("READ_FAILED", 500, "无法编码拍摄照片")
+          }
+          file = try PluginDevicePickerReader.read(
+            url: url, options: token.options, providerType: UTType.jpeg.identifier)
+        } else {
+          throw PluginDevicePickerFailure("READ_FAILED", 500, "相机没有返回可读取的媒体")
+        }
+        self.finishPicker(token, files: [file])
+      } catch {
+        self.finishPicker(
+          token,
+          failure: error as? PluginDevicePickerFailure
+            ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription))
       }
-      self.sendSuccess(requestId: reqId, data: ["cancelled": files.isEmpty, "files": files])
     }
   }
 }
-
-// MARK: - UIDocumentPickerDelegate
 
 extension PluginNativeCapabilitiesService: UIDocumentPickerDelegate {
-  nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+  /// 文档选择器明确的取消事件不与读取错误共用分支。
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
     Task { @MainActor [weak self] in
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      self.pendingPickerRequestId = nil
-      self.sendSuccess(requestId: reqId, data: ["cancelled": true, "files": []])
+      guard let self, let token = self.beginPickerCallback(controller) else { return }
+      self.finishPicker(token, cancelled: true)
     }
   }
 
-  nonisolated func documentPicker(
-    _ controller: UIDocumentPickerViewController,
-    didPickDocumentsAt urls: [URL]
+  /// 在安全作用域内读取全部稳定前缀；一项失败即终止整批交付。
+  func documentPicker(
+    _ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]
   ) {
     Task { @MainActor [weak self] in
-      guard let self, let reqId = self.pendingPickerRequestId else { return }
-      let includeBase64 = self.pendingPickerIncludeBase64
-      self.pendingPickerRequestId = nil
-      var files: [[String: Any]] = []
-      for url in urls {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        if let data = try? Data(contentsOf: url) {
-          let ut = UTType(filenameExtension: url.pathExtension)
-          let mime = ut?.preferredMIMEType ?? "application/octet-stream"
-          files.append(
-            self.encodePickedFile(
-              data: data,
-              name: url.lastPathComponent,
-              mimeType: mime,
-              includeBase64: includeBase64
-            ))
+      guard let self, let token = self.beginPickerCallback(controller) else { return }
+      do {
+        var files: [PluginDevicePickedFile] = []
+        for url in token.options.selectedPrefix(urls) {
+          guard self.pickerCoordinator.isCurrent(token) else { return }
+          let accessed = url.startAccessingSecurityScopedResource()
+          defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+          files.append(try PluginDevicePickerReader.read(url: url, options: token.options))
         }
+        self.finishPicker(token, files: files)
+      } catch {
+        self.finishPicker(
+          token,
+          failure: error as? PluginDevicePickerFailure
+            ?? PluginDevicePickerFailure("READ_FAILED", 500, error.localizedDescription))
       }
-      self.sendSuccess(requestId: reqId, data: ["cancelled": files.isEmpty, "files": files])
     }
   }
 }
 
-// MARK: - Lightweight Native QR / Barcode Scanner
-
-@MainActor
-private final class PluginQRScannerViewController: UIViewController,
-  AVCaptureMetadataOutputObjectsDelegate
-{
-  private let promptText: String
-  private var onFinish: (((String, String)?) -> Void)?
-  private let session = AVCaptureSession()
-  private var previewLayer: AVCaptureVideoPreviewLayer?
-  private var didComplete = false
-
-  init(prompt: String, onFinish: @escaping (((String, String)?) -> Void)) {
-    self.promptText = prompt
-    self.onFinish = onFinish
-    super.init(nibName: nil, bundle: nil)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override func viewDidLoad() {
-    super.viewDidLoad()
-    view.backgroundColor = .black
-
-    if let device = AVCaptureDevice.default(for: .video),
-      let input = try? AVCaptureDeviceInput(device: device),
-      session.canAddInput(input)
-    {
-      session.addInput(input)
-      let output = AVCaptureMetadataOutput()
-      if session.canAddOutput(output) {
-        session.addOutput(output)
-        output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [
-          .qr, .ean8, .ean13, .code128, .code39, .pdf417, .aztec, .dataMatrix,
-        ]
-      }
-      let preview = AVCaptureVideoPreviewLayer(session: session)
-      preview.videoGravity = .resizeAspectFill
-      preview.frame = view.bounds
-      view.layer.addSublayer(preview)
-      previewLayer = preview
-      let capSession = session
-      DispatchQueue.global(qos: .userInitiated).async {
-        capSession.startRunning()
-      }
-    }
-
-    let closeBtn = UIButton(type: .system)
-    closeBtn.setTitle(L10n.text("取消"), for: .normal)
-    closeBtn.setTitleColor(.white, for: .normal)
-    closeBtn.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-    closeBtn.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-    closeBtn.layer.cornerRadius = 18
-    closeBtn.translatesAutoresizingMaskIntoConstraints = false
-    closeBtn.addTarget(self, action: #selector(handleCancel), for: .touchUpInside)
-    view.addSubview(closeBtn)
-
-    let label = UILabel()
-    label.text = promptText
-    label.textColor = .white
-    label.font = .systemFont(ofSize: 14, weight: .medium)
-    label.textAlignment = .center
-    label.numberOfLines = 2
-    label.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(label)
-
-    NSLayoutConstraint.activate([
-      closeBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
-      closeBtn.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-      closeBtn.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
-      closeBtn.heightAnchor.constraint(equalToConstant: 36),
-      label.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -40),
-      label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-      label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-    ])
-  }
-
-  override func viewDidLayoutSubviews() {
-    super.viewDidLayoutSubviews()
-    previewLayer?.frame = view.bounds
-  }
-
-  @objc private func handleCancel() {
-    complete(with: nil)
-  }
-
-  private func complete(with result: (String, String)?) {
-    guard !didComplete else { return }
-    didComplete = true
-    let capSession = session
-    DispatchQueue.global(qos: .userInitiated).async {
-      if capSession.isRunning { capSession.stopRunning() }
-    }
-    let cb = onFinish
-    onFinish = nil
-    dismiss(animated: true) {
-      cb?(result)
-    }
-  }
-
-  nonisolated func metadataOutput(
-    _ output: AVCaptureMetadataOutput,
-    didOutput metadataObjects: [AVMetadataObject],
-    from connection: AVCaptureConnection
+extension PluginNativeCapabilitiesService: UIAdaptivePresentationControllerDelegate {
+  /// 真实系统关闭也推进已撤销请求的物理结束；只有仍待选择的原 token 才结算用户取消。
+  func presentationControllerDidDismiss(
+    _ presentationController: UIPresentationController
   ) {
-    guard let readable = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
-      let val = readable.stringValue, !val.isEmpty
-    else { return }
-    let format = readable.type.rawValue
     Task { @MainActor [weak self] in
-      UINotificationFeedbackGenerator().notificationOccurred(.success)
-      self?.complete(with: (val, format))
+      guard let self, let lease = self.pickerLease,
+        self.pickerController === presentationController.presentedViewController
+      else { return }
+      let controller = presentationController.presentedViewController
+      let token = self.pickerToken.flatMap {
+        self.pickerCoordinator.beginLoading($0) ? $0 : nil
+      }
+      self.pickerPresentationPending = false
+      self.pickerDismissalPending = false
+      self.confirmPickerPhysicalClose(controller, lease: lease)
+      if let token { self.finishPicker(token, cancelled: true) }
     }
   }
 }

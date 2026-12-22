@@ -1,5 +1,6 @@
 import { GeneratedDesignTokens } from '../tokens/GeneratedTokens';
 import { HarmonyAppearanceStore } from '../store/AppearanceStore';
+import { harmonyText, HARMONY_LOCALE_OPTIONS, HarmonyLocaleOption } from '../store/HarmonyAppLanguage';
 import {
   HarmonyMotionTokens,
   HarmonySurfaceModifier,
@@ -75,12 +76,59 @@ export struct CinematicAmbientGradient {
   }
 }
 
+/** 只保留可见卡片的窗口坐标，同一帧的多个布局变化合并发送。 */
+export class PetCardEdge implements AttributeModifier<CommonAttribute> {
+  private static nextId: number = 0;
+  private static rows: Map<number, number[]> = new Map<number, number[]>();
+  private static timer: number = -1;
+  static listener: (() => void) | null = null;
+  private id: number = ++PetCardEdge.nextId;
+  private visible: boolean = false;
+  private row: number[] = [];
+
+  /** 用于没有独立组件实例的横向媒体卡片。 */
+  applyNormalAttribute(instance: CommonAttribute): void {
+    instance.onAreaChange((_old: Area, area: Area) => { this.measure(area); });
+    instance.onVisibleAreaChange([0], (visible: boolean) => { this.setVisible(visible); });
+    instance.onDisAppear(() => { this.setVisible(false); });
+  }
+
+  static snapshot(): number[][] {
+    return Array.from(PetCardEdge.rows.values());
+  }
+
+  measure(area: Area): void {
+    this.row = [this.id, Number(area.globalPosition.x), Number(area.globalPosition.y), Number(area.width)];
+    this.publish();
+  }
+
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    this.publish();
+  }
+
+  private publish(): void {
+    if (this.visible && this.row.length > 0) {
+      PetCardEdge.rows.set(this.id, this.row);
+    } else {
+      PetCardEdge.rows.delete(this.id);
+    }
+    if (PetCardEdge.listener && PetCardEdge.timer === -1) {
+      PetCardEdge.timer = setTimeout(() => {
+        PetCardEdge.timer = -1;
+        PetCardEdge.listener?.();
+      }, 16);
+    }
+  }
+}
+
 /**
  * 鸿蒙原生分层卡片容器（`CinematicPanel`）：
  * 通过 `HarmonySurfaceModifier` 自动分级适配 HarmonyOS 7 动态光感、HarmonyOS 6 点光源与低版本分层表面。
  */
 @Component
 export struct CinematicPanel {
+  private petEdge: PetCardEdge = new PetCardEdge();
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -100,6 +148,9 @@ export struct CinematicPanel {
     }
     .width('100%')
     .padding(this.panelPadding)
+    .onAreaChange((_old: Area, area: Area) => { this.petEdge.measure(area); })
+    .onVisibleAreaChange([0], (visible: boolean) => { this.petEdge.setVisible(visible); })
+    .onDisAppear(() => { this.petEdge.setVisible(false); })
     .borderRadius(this.cornerRadius)
     .attributeModifier(new HarmonySurfaceModifier(
       this.isDark,
@@ -194,6 +245,7 @@ export struct NativeBackHeader {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_TOP_VP) safeTopVp: number = 38;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @Prop title: string = '';
+  @Prop backAccessibility: string = '返回上一级';
   @Prop subtitle: string = '';
   @Prop trailingText: string = '';
   @Prop trailingPrimary: boolean = false;
@@ -228,7 +280,7 @@ export struct NativeBackHeader {
         this.dynamicLight
       ))
       .hoverEffect(HoverEffect.Highlight)
-      .accessibilityText('返回上一级')
+      .accessibilityText(this.backAccessibility)
       .onClick(() => this.onBack())
 
       Column({ space: 1 }) {
@@ -353,10 +405,12 @@ export struct HarmonyPageHeader {
   onSecondaryClick: () => void = () => {};
   onTertiaryClick: () => void = () => {};
 
+  /** 窗口高度较小时使用紧凑标题和操作按钮。 */
   private isCompact(): boolean {
     return this.windowHeightVp > 0 && this.windowHeightVp < 480;
   }
 
+  /** 构建统一尺寸的圆形标题栏操作按钮。 */
   @Builder
   private circleActionBtn(symbolName: string, a11yText: string, onTap: () => void) {
     Button({ type: ButtonType.Circle }) {
@@ -380,6 +434,7 @@ export struct HarmonyPageHeader {
     .onClick(() => onTap())
   }
 
+  /** 将标题放在操作行中央或随操作行排列。 */
   build() {
     if (this.centerTitle) {
       Stack({ alignContent: Alignment.Center }) {
@@ -420,6 +475,8 @@ export struct HarmonyPageHeader {
         }
         .padding({ left: 96, right: 96 })
         .alignItems(HorizontalAlign.Center)
+        // 居中标题的留白会覆盖次要按钮，让点击继续交给下方的操作行。
+        .hitTestBehavior(HitTestMode.None)
       }
       .width('100%')
       .padding({
@@ -573,24 +630,6 @@ export struct HarmonyPillTabBar {
   }
 }
 
-/** 兼容导出：页级切换统一复用 `HarmonyPillTabBar` 大胶囊样式。 */
-@Component
-export struct HarmonyUnderlineTabBar {
-  @Prop tabs: string[] = [];
-  @Prop selectedIndex: number = 0;
-  @Prop scrollable: boolean = false;
-  onSelect: (index: number) => void = () => {};
-
-  build() {
-    HarmonyPillTabBar({
-      tabs: this.tabs,
-      selectedIndex: this.selectedIndex,
-      scrollable: this.scrollable,
-      onSelect: (idx: number) => this.onSelect(idx)
-    })
-  }
-}
-
 /**
  * 鸿蒙规范互斥模式分段控制器（对标 ArkUI `SegmentButton`）。
  */
@@ -691,6 +730,7 @@ export struct HarmonySheetHeader {
  */
 @Component
 export struct HarmonyBottomNavBar {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
@@ -699,6 +739,9 @@ export struct HarmonyBottomNavBar {
   @Prop selectedTab: HarmonyMainTab = 'discover';
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
+  @Prop canDiscover: boolean = true;
+  @Prop canSubscribe: boolean = true;
+  @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
 
@@ -757,7 +800,7 @@ export struct HarmonyBottomNavBar {
                   .fontSize(20)
                   .fontColor([this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827')])
               }
-              Text(this.tabLabel(tab))
+              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                 .fontSize(10.5)
                 .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
                 .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
@@ -779,7 +822,7 @@ export struct HarmonyBottomNavBar {
             .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
             .hoverEffect(HoverEffect.Highlight)
             .focusable(true)
-            .accessibilityText(`${this.tabLabel(tab)}${this.selectedTab === tab ? '，已选中' : ''}`)
+            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
         }
@@ -797,27 +840,29 @@ export struct HarmonyBottomNavBar {
           this.dynamicLight
         ))
 
-        Stack({ alignContent: Alignment.Center }) {
-          SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(this.isCompact() ? 19 : 22)
-            .fontColor([this.isDark ? '#F2FFFFFF' : '#E6111827'])
+        if (this.canSearch) {
+          Stack({ alignContent: Alignment.Center }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(this.isCompact() ? 19 : 22)
+              .fontColor([this.isDark ? '#F2FFFFFF' : '#E6111827'])
+          }
+          .width(this.barHeightVp())
+          .height(this.barHeightVp())
+          .borderRadius(this.barHeightVp() / 2)
+          .clip(true)
+          .attributeModifier(new HarmonySurfaceModifier(
+            this.isDark,
+            'bar',
+            this.barHeightVp() / 2,
+            this.accentHex,
+            true,
+            this.dynamicLight
+          ))
+          .hoverEffect(HoverEffect.Highlight)
+          .focusable(true)
+          .accessibilityText(harmonyText(this.locale, this.getUIContext(), '全局搜索'))
+          .onClick(() => this.onSearchClick())
         }
-        .width(this.barHeightVp())
-        .height(this.barHeightVp())
-        .borderRadius(this.barHeightVp() / 2)
-        .clip(true)
-        .attributeModifier(new HarmonySurfaceModifier(
-          this.isDark,
-          'bar',
-          this.barHeightVp() / 2,
-          this.accentHex,
-          true,
-          this.dynamicLight
-        ))
-        .hoverEffect(HoverEffect.Highlight)
-        .focusable(true)
-        .accessibilityText('搜索')
-        .onClick(() => this.onSearchClick())
       }
       .width('100%')
       .constraintSize({ maxWidth: 460 })
@@ -833,6 +878,7 @@ export struct HarmonyBottomNavBar {
  */
 @Component
 export struct HarmonySideNavRail {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
@@ -843,6 +889,9 @@ export struct HarmonySideNavRail {
   @Prop selectedTab: HarmonyMainTab = 'discover';
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
+  @Prop canDiscover: boolean = true;
+  @Prop canSubscribe: boolean = true;
+  @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
 
@@ -865,21 +914,23 @@ export struct HarmonySideNavRail {
 
   build() {
     Column({ space: this.isCompact() ? 4 : 10 }) {
-      Button({ type: ButtonType.Circle }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass'))
-          .fontSize(this.isCompact() ? 18 : 20)
-          .fontColor([Color.White])
+      if (this.canSearch) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.magnifyingglass'))
+            .fontSize(this.isCompact() ? 18 : 20)
+            .fontColor([Color.White])
+        }
+        .width(this.isCompact() ? 38 : 44)
+        .height(this.isCompact() ? 38 : 44)
+        .backgroundColor(this.accentHex)
+        .margin({
+          top: this.isCompact() ? Math.max(10, this.safeTopVp) : Math.max(20, this.safeTopVp + 10),
+          bottom: this.isCompact() ? 4 : 12
+        })
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '全局搜索'))
+        .hoverEffect(HoverEffect.Highlight)
+        .onClick(() => this.onSearchClick())
       }
-      .width(this.isCompact() ? 38 : 44)
-      .height(this.isCompact() ? 38 : 44)
-      .backgroundColor(this.accentHex)
-      .margin({
-        top: this.isCompact() ? Math.max(10, this.safeTopVp) : Math.max(20, this.safeTopVp + 10),
-        bottom: this.isCompact() ? 4 : 12
-      })
-      .accessibilityText('搜索')
-      .hoverEffect(HoverEffect.Highlight)
-      .onClick(() => this.onSearchClick())
 
       Scroll() {
         Column({ space: this.isCompact() ? 4 : 10 }) {
@@ -913,7 +964,7 @@ export struct HarmonySideNavRail {
                   .fontSize(this.isCompact() ? 19 : 22)
                   .fontColor([this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark)])
               }
-              Text(this.tabLabel(tab))
+              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
                 .fontSize(this.isCompact() ? 10 : 11)
                 .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Regular)
                 .fontColor(this.selectedTab === tab ? this.accentHex : mpSecondaryText(this.isDark))
@@ -927,7 +978,7 @@ export struct HarmonySideNavRail {
               : Color.Transparent)
             .hoverEffect(HoverEffect.Highlight)
             .focusable(true)
-            .accessibilityText(`${this.tabLabel(tab)}${this.selectedTab === tab ? '，已选中' : ''}`)
+            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
         }
@@ -1725,5 +1776,49 @@ export struct NativeAdaptivePill {
       .focusable(true)
       .accessibilityText(`${this.title}${this.selected ? '，已选中' : ''}`)
       .onClick(() => this.onTap())
+  }
+}
+
+
+/** 固定在现有 Sheet 内显示语言自称，连接、登录和设置页共享选项与选中样式。 */
+@Component
+export struct HarmonyLanguageSelection {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @Prop locale: string = 'zh-CN';
+  onCancel: () => void = () => {};
+  onSelect: (code: string) => void = () => {};
+
+  /** 使用既有弹窗标题和选项面板，允许矮屏滚动。 */
+  build() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: harmonyText(this.locale, this.getUIContext(), '选择界面语言'),
+        cancelText: harmonyText(this.locale, this.getUIContext(), '关闭'),
+        onCancel: this.onCancel
+      })
+      Scroll() {
+        Column({ space: 10 }) {
+          ForEach(HARMONY_LOCALE_OPTIONS, (option: HarmonyLocaleOption) => {
+            Column() {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16, interactive: true }) {
+                Row() {
+                  Text(option.label)
+                    .fontSize(15)
+                    .fontWeight(this.locale === option.code ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.locale === option.code ? this.accentHex : mpPrimaryText(this.isDark))
+                    .layoutWeight(1)
+                  if (this.locale === option.code) {
+                    SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor([this.accentHex])
+                  }
+                }.width('100%')
+              }
+            }
+            .width('100%')
+            .onClick(() => { this.onSelect(option.code); })
+          }, (option: HarmonyLocaleOption) => option.code)
+        }.width('100%')
+      }.align(Alignment.Top).scrollBar(BarState.Off).width('100%')
+    }.padding(20).width('100%')
   }
 }

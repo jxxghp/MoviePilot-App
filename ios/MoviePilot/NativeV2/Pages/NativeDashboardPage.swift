@@ -4,12 +4,129 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
+/// 与认证会话绑定的后台服务状态；主壳负责触发请求，保留中的仪表盘页面观察结果。
+@MainActor
+final class NativeDashboardScheduleRefreshCoordinator: ObservableObject {
+  /// 仅解码组件身份与显隐，让主壳尊重用户关闭后台服务卡片的设置。
+  private struct StoredWidgetVisibility: Decodable {
+    let id: String
+    let enabled: Bool
+  }
+
+  private static var current: NativeDashboardScheduleRefreshCoordinator?
+
+  /// 返回当前实例与账号作用域对应的协调器，切换会话时撤销旧请求。
+  static func shared(for session: NativeSession) -> NativeDashboardScheduleRefreshCoordinator {
+    if let existing = current, existing.session.scope == session.scope {
+      return existing
+    }
+    current?.cancelPendingRefresh()
+    let created = NativeDashboardScheduleRefreshCoordinator(session: session)
+    current = created
+    return created
+  }
+
+  let session: NativeSession
+  @Published private(set) var schedules: [NativeDashboardSchedule]?
+  @Published private(set) var refreshFailed = false
+  @Published private(set) var hasLoadedOnce = false
+  @Published private(set) var isActive = false
+  @Published private(set) var scheduleRefreshVersion = 0
+  private var requestID = UUID()
+
+  /// 从当前会话缓存恢复列表，避免页面首次显示前丢失旧数据。
+  private init(session: NativeSession) {
+    self.session = session
+    if let cached: NativeDashboardCacheSnapshot = NativePageDataCache.shared.get(
+      "dashboard|overview.v3", session: session)
+    {
+      schedules = cached.schedules
+      hasLoadedOnce = true
+    }
+  }
+
+  /// 使离开「我的」或认证切换前启动的请求失效，避免迟到响应更新卡片。
+  func cancelPendingRefresh() {
+    requestID = UUID()
+  }
+
+  /// 由主壳统一传入标签与前台状态，保留页面观察同一对象以启动或取消遥测轮询。
+  func setActive(_ active: Bool) {
+    guard isActive != active else { return }
+    isActive = active
+    if active {
+      Task {
+        guard isActive else { return }
+        await refresh()
+      }
+    } else {
+      cancelPendingRefresh()
+    }
+  }
+
+  /// 选中「我的」、恢复前台或周期更新时读取后台服务，并校验会话和请求代次；force 用于全量加载及用户重试。
+  func refresh(force: Bool = false) async {
+    guard force || (isActive && hasLoadedOnce), session.user.isSuperuser, scheduleWidgetIsEnabled,
+      (try? session.checkActive()) != nil
+    else { return }
+    let currentRequestID = UUID()
+    requestID = currentRequestID
+    let latest: [NativeDashboardSchedule]?
+    do {
+      let endpoint = try APIEndpoint(path: ["dashboard", "schedule"])
+      latest = try await session.request(
+        endpoint, as: [NativeDashboardSchedule].self, requiring: .init(category: .admin)
+      ).value
+    } catch {
+      latest = nil
+    }
+    guard requestID == currentRequestID, !Task.isCancelled,
+      (try? session.checkActive()) != nil
+    else { return }
+    hasLoadedOnce = true
+    if let latest {
+      schedules = latest
+      scheduleRefreshVersion += 1
+      saveScheduleCache(latest)
+    }
+    refreshFailed = latest == nil
+  }
+
+  /// 后台服务卡片关闭时跳过请求，未保存组件配置时采用默认开启状态。
+  private var scheduleWidgetIsEnabled: Bool {
+    guard let raw = UserDefaults.standard.string(forKey: "nativeV2.dashboardWidgets.v2"),
+      let data = raw.data(using: .utf8),
+      let widgets = try? JSONDecoder().decode([StoredWidgetVisibility].self, from: data)
+    else { return true }
+    return widgets.first(where: { $0.id == "schedules" })?.enabled ?? true
+  }
+
+  /// 仅替换页面快照中的服务列表，保留其余已缓存数据。
+  private func saveScheduleCache(_ latest: [NativeDashboardSchedule]) {
+    guard
+      let cached: NativeDashboardCacheSnapshot = NativePageDataCache.shared.get(
+        "dashboard|overview.v3", session: session)
+    else { return }
+    NativePageDataCache.shared.set(
+      NativeDashboardCacheSnapshot(
+        statistics: cached.statistics, storage: cached.storage, recentImports: cached.recentImports,
+        cpuSamples: cached.cpuSamples, memory: cached.memory, networkSamples: cached.networkSamples,
+        transferTrend: cached.transferTrend, schedules: latest, systemInfo: cached.systemInfo,
+        pluginWidgets: cached.pluginWidgets, communityProfile: cached.communityProfile),
+      for: "dashboard|overview.v3", session: session)
+  }
+}
+
 /// 登录后的原生「我的」仪表盘：顶部固定呈现当前登录用户头像与身份概览卡片，并展示媒体库、存储、最近入库、CPU/内存/网络实时监控、7 天整理趋势、后台服务、系统信息与插件 JSON 动态卡片。
 @MainActor
 struct NativeDashboardPage: View {
   let session: NativeSession
   let snapshot: NativeSessionSnapshot
   let currentLanguage: AppLanguage
+  @ObservedObject var scheduleCoordinator: NativeDashboardScheduleRefreshCoordinator
+  private var policyStore: NativeGlobalUserPolicyStore {
+    NativeGlobalUserPolicyStore.shared(for: session)
+  }
 
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @ObservedObject private var appearance = NativeAppearanceStore.shared
@@ -23,7 +140,6 @@ struct NativeDashboardPage: View {
   @State private var realtimePresence = NativeDashboardRealtimePresence()
   @State private var showsAllSchedules = false
   @State private var transferTrend: [Int] = []
-  @State private var schedules: [NativeDashboardSchedule]?
   @State private var systemInfo: NativeDashboardSystemInfo?
   @State private var pluginWidgets: [NativeDashboardPluginWidget] = []
   @State private var communityProfile: CommunityProfile?
@@ -42,11 +158,13 @@ struct NativeDashboardPage: View {
   init(
     session: NativeSession,
     snapshot: NativeSessionSnapshot,
-    currentLanguage: AppLanguage = .current
+    currentLanguage: AppLanguage = .current,
+    scheduleCoordinator: NativeDashboardScheduleRefreshCoordinator
   ) {
     self.session = session
     self.snapshot = snapshot
     self.currentLanguage = currentLanguage
+    self.scheduleCoordinator = scheduleCoordinator
     let realtimeModel = NativeDashboardRealtimeModel()
     if let cached: NativeDashboardCacheSnapshot = NativePageDataCache.shared.get(
       "dashboard|overview.v3", session: session)
@@ -59,7 +177,6 @@ struct NativeDashboardPage: View {
         networkSamples: cached.networkSamples)
       _realtimePresence = State(initialValue: realtimeModel.presence)
       _transferTrend = State(initialValue: cached.transferTrend)
-      _schedules = State(initialValue: cached.schedules)
       _systemInfo = State(initialValue: cached.systemInfo)
       _pluginWidgets = State(initialValue: cached.pluginWidgets)
       _communityProfile = State(initialValue: cached.communityProfile)
@@ -72,7 +189,8 @@ struct NativeDashboardPage: View {
   private var hasAnyContent: Bool {
     return statistics != nil || storage != nil || !recentImports.isEmpty
       || realtimePresence.hasCPU || realtimePresence.hasMemory
-      || realtimePresence.hasNetwork || !transferTrend.isEmpty || schedules != nil
+      || realtimePresence.hasNetwork || !transferTrend.isEmpty
+      || scheduleCoordinator.schedules != nil
       || systemInfo != nil || !pluginWidgets.isEmpty
       || (communityProfile?.hasEarnedMedals == true)
   }
@@ -172,14 +290,19 @@ struct NativeDashboardPage: View {
     }
     .onDisappear { isPageVisible = false }
     .task(id: reloadID) { await load(forceRefresh: false) }
-    .task(id: isPageVisible) {
-      guard isPageVisible else { return }
+    .task(id: scheduleCoordinator.isActive) {
+      guard scheduleCoordinator.isActive else {
+        return
+      }
       var tick = 0
-      while !Task.isCancelled && isPageVisible {
+      while !Task.isCancelled && scheduleCoordinator.isActive {
         try? await Task.sleep(nanoseconds: 5_000_000_000)
-        guard !Task.isCancelled && isPageVisible else { break }
+        guard !Task.isCancelled && scheduleCoordinator.isActive else { break }
         tick += 1
         await pollRealtimeMetrics(includeMemory: tick % 2 == 0)
+        if tick % 2 == 0, scheduleCoordinator.isActive, !Task.isCancelled {
+          await scheduleCoordinator.refresh()
+        }
       }
     }
     .sheet(isPresented: $showsWidgetEditor) {
@@ -222,7 +345,7 @@ struct NativeDashboardPage: View {
     case "transferTrend":
       return !transferTrend.isEmpty
     case "schedules":
-      return schedules != nil
+      return scheduleCoordinator.schedules != nil || scheduleCoordinator.refreshFailed
     case "systemInfo":
       return systemInfo != nil
     default:
@@ -319,7 +442,11 @@ struct NativeDashboardPage: View {
     case "transferTrend":
       if !transferTrend.isEmpty { transferTrendSummary }
     case "schedules":
-      if let schedules { serviceSummary(schedules) }
+      if let schedules = scheduleCoordinator.schedules {
+        serviceSummary(schedules)
+      } else if scheduleCoordinator.refreshFailed {
+        serviceUnavailableSummary
+      }
     case "systemInfo":
       if let systemInfo { systemInfoSummary(systemInfo) }
     default:
@@ -372,10 +499,12 @@ struct NativeDashboardPage: View {
           title: "剧集单集", count: values.episodeCount, added: values.episodeCountMonth,
           symbol: "rectangle.stack", tint: NativeTheme.cyan,
           accessibilityIdentifier: "native-dashboard-metric-episodes")
-        metricCard(
-          title: "音乐", count: values.musicCount, added: values.musicCountMonth,
-          symbol: "music.note", tint: NativeTheme.pink,
-          accessibilityIdentifier: "native-dashboard-metric-music")
+        if policyStore.isMusicEnabled {
+          metricCard(
+            title: "音乐", count: values.musicCount, added: values.musicCountMonth,
+            symbol: "music.note", tint: NativeTheme.pink,
+            accessibilityIdentifier: "native-dashboard-metric-music")
+        }
       }
     }
     .accessibilityElement(children: .contain)
@@ -491,8 +620,12 @@ struct NativeDashboardPage: View {
         }
       } else {
         CinematicPanel(padding: 0) {
-          LazyVStack(spacing: 0) {
-            ForEach(Array(recentImports.prefix(6).enumerated()), id: \.element.id) { index, item in
+          VStack(spacing: 0) {
+            ForEach(
+              Array(
+                recentImports.filter { policyStore.policy.allowsMediaType($0.type) }.prefix(6)
+                  .enumerated()), id: \.element.id
+            ) { index, item in
               if index > 0 { CinematicFormDivider() }
               Group {
                 if let identity = item.mediaIdentity {
@@ -650,18 +783,25 @@ struct NativeDashboardPage: View {
 
   // MARK: - 10. 后台服务
 
+  /// 展示最近一次后台服务结果，并在缓存失效时标明状态、提供单卡片重试。
   private func serviceSummary(_ values: [NativeDashboardSchedule]) -> some View {
     let ordered = values.filter(\.isRunning) + values.filter { !$0.isRunning }
     let collapsedLimit = 4
     let isCollapsible = ordered.count > collapsedLimit
     let visible = showsAllSchedules ? ordered : Array(ordered.prefix(collapsedLimit))
     return VStack(alignment: .leading, spacing: 10) {
-      sectionTitle("后台服务", detail: "\(values.count) 项")
+      sectionTitle(
+        "后台服务",
+        detail: scheduleCoordinator.refreshFailed
+          ? "\(values.count) 项 · 更新失败，显示缓存" : "\(values.count) 项")
       if values.isEmpty {
         CinematicPanel(padding: 14) {
-          Label("暂时没有后台服务", systemImage: "checkmark.circle")
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+          VStack(alignment: .leading, spacing: 8) {
+            Label("暂时没有后台服务", systemImage: "checkmark.circle")
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            if scheduleCoordinator.refreshFailed { scheduleRefreshRetryButton }
+          }
         }
       } else {
         // 超过 4 项时默认折叠并提供展开入口，不再在页面内嵌套一个竖向滚动区，避免与整页滚动抢手势。
@@ -689,14 +829,64 @@ struct NativeDashboardPage: View {
               .buttonStyle(.plain)
               .accessibilityIdentifier("native-dashboard-services-toggle")
             }
+            if scheduleCoordinator.refreshFailed {
+              CinematicFormDivider()
+              scheduleRefreshRetryButton.padding(.horizontal, 14)
+            }
           }
         }
       }
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("native-dashboard-services")
+    .accessibilityValue(serviceAccessibilityValue)
   }
 
+  /// 没有可保留列表时仍显示后台服务卡片，并给出明确重试入口。
+  private var serviceUnavailableSummary: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      sectionTitle("后台服务", detail: "更新失败")
+      CinematicPanel(padding: 14) {
+        VStack(alignment: .leading, spacing: 8) {
+          Label("暂时无法获取后台服务", systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(NativeTheme.warning)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+          scheduleRefreshRetryButton
+        }
+      }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("native-dashboard-services")
+    .accessibilityValue(serviceAccessibilityValue)
+  }
+
+  /// 正常读屏只播报服务状态；显式启用的调试 UI 验收才暴露不含业务内容的刷新计数。
+  private var serviceAccessibilityValue: String {
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["MOVIEPILOT_DASHBOARD_REFRESH_PROBE"] == "1" {
+        return String(scheduleCoordinator.scheduleRefreshVersion)
+      }
+    #endif
+    if scheduleCoordinator.refreshFailed {
+      return scheduleCoordinator.schedules == nil ? "更新失败" : "更新失败，显示缓存"
+    }
+    return "已更新"
+  }
+
+  /// 后台服务请求失败时允许只重试该卡片，不重新加载整页数据。
+  private var scheduleRefreshRetryButton: some View {
+    Button {
+      Task { await scheduleCoordinator.refresh(force: true) }
+    } label: {
+      Label("重试更新后台服务", systemImage: "arrow.clockwise")
+        .font(.caption.weight(.medium))
+        .frame(minHeight: 34)
+    }
+    .buttonStyle(.borderless)
+    .accessibilityIdentifier("native-dashboard-services-retry")
+  }
+
+  /// 每项服务展示最近一次状态、运行进度与下次执行时间，保留服务端本地化文案。
   private func serviceRow(_ service: NativeDashboardSchedule) -> some View {
     let visual = NativeSchedulerVisualResolver.resolve(
       id: service.id ?? "", name: service.name ?? "", provider: service.provider ?? "")
@@ -772,23 +962,11 @@ struct NativeDashboardPage: View {
 
   // MARK: - 12. 插件 JSON 动态仪表盘卡片
 
+  /// 只接收已解析的原生卡片，边框与标题由插件控制。
   private func pluginDashboardCard(_ widget: NativeDashboardPluginWidget) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       if widget.showBorder {
         sectionTitle(widget.displayTitle, detail: widget.subtitle ?? "插件组件")
-      }
-      if widget.isVueRemote {
-        CinematicPanel(padding: 13) {
-          HStack(spacing: 10) {
-            Image(systemName: "puzzlepiece.extension.fill")
-              .foregroundStyle(NativeTheme.brand)
-            Text("「\(widget.displayTitle)」为 Vue 远程仪表板组件，可从底部菜单「插件」查看完整页面。")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
-        }
-      } else if widget.showBorder {
         CinematicPanel(padding: 14) {
           NativePluginJSONRenderer(session: session, nodes: widget.nodes)
         }
@@ -861,12 +1039,12 @@ struct NativeDashboardPage: View {
         networkSamples: cached.networkSamples)
       syncRealtimePresence()
       transferTrend = cached.transferTrend
-      schedules = cached.schedules
       systemInfo = cached.systemInfo
       pluginWidgets = cached.pluginWidgets
       communityProfile = cached.communityProfile
       hasLoadedOnce = true
       syncWidgetsFromStorage()
+      await scheduleCoordinator.refresh(force: true)
       await pollRealtimeMetrics(includeMemory: true)
       if communityProfile == nil {
         if let loadedMedals = await loadCommunityProfile() {
@@ -887,17 +1065,17 @@ struct NativeDashboardPage: View {
     async let memTask = readDashboard("memory", as: NativeDashboardMemoryInfo.self)
     async let netTask = readDashboard("network", as: [Double].self)
     async let trendTask = loadTransferTrend()
-    async let jobsTask = readDashboard("schedule", as: [NativeDashboardSchedule].self)
+    async let schedulesTask: Void = scheduleCoordinator.refresh(force: true)
     async let sysTask = readDashboard("system", as: NativeDashboardSystemInfo.self)
     async let widgetsTask = loadPluginWidgets()
     async let medalsTask = loadCommunityProfile()
 
     let (
       newStats, newStorage, newRecent,
-      newCPU, newMem, newNet, newTrend, newSchedules, newSys, newWidgets, newMedals
+      newCPU, newMem, newNet, newTrend, _, newSys, newWidgets, newMedals
     ) = await (
       statsTask, storageTask, recentTask,
-      cpuTask, memTask, netTask, trendTask, jobsTask, sysTask, widgetsTask, medalsTask
+      cpuTask, memTask, netTask, trendTask, schedulesTask, sysTask, widgetsTask, medalsTask
     )
 
     guard session.user.isSuperuser, !Task.isCancelled else { return }
@@ -910,7 +1088,6 @@ struct NativeDashboardPage: View {
     realtime.apply(cpu: newCPU, network: newNet, memory: newMem)
     syncRealtimePresence()
     if let newTrend { transferTrend = newTrend }
-    if let newSchedules { schedules = newSchedules }
     if let newSys { systemInfo = newSys }
     if let newWidgets { pluginWidgets = newWidgets }
     if let newMedals { communityProfile = newMedals }
@@ -921,7 +1098,7 @@ struct NativeDashboardPage: View {
 
   /// 轻量轮询实时遥测（仅对当前启用的组件发起请求，节省电量与流量）。
   private func pollRealtimeMetrics(includeMemory: Bool) async {
-    guard session.user.isSuperuser, !Task.isCancelled else { return }
+    guard scheduleCoordinator.isActive, session.user.isSuperuser, !Task.isCancelled else { return }
     let enabledIDs = Set(widgetItems.filter(\.enabled).map(\.id))
     let needCPU = enabledIDs.contains("cpu")
     let needNet = enabledIDs.contains("network")
@@ -934,7 +1111,8 @@ struct NativeDashboardPage: View {
       needMem ? readDashboard("memory", as: NativeDashboardMemoryInfo.self) : nil
 
     let (cpu, net, mem) = await (cpuVal, netVal, memVal)
-    guard !Task.isCancelled else { return }
+    guard scheduleCoordinator.isActive, !Task.isCancelled, (try? session.checkActive()) != nil
+    else { return }
     realtime.apply(cpu: cpu, network: net, memory: mem)
     syncRealtimePresence()
   }
@@ -945,15 +1123,18 @@ struct NativeDashboardPage: View {
     if latest != realtimePresence { realtimePresence = latest }
   }
 
-  /// 缓存已取得的媒体与系统数据，供页面返回时恢复。
+  /// 保存当前页面与协调器的同代数据，返回标签时可以先恢复内容再更新后台服务。
   private func saveCache(_ cacheKey: String) {
-    guard statistics != nil || storage != nil || schedules != nil else { return }
+    guard statistics != nil || storage != nil || scheduleCoordinator.schedules != nil else {
+      return
+    }
     NativePageDataCache.shared.set(
       NativeDashboardCacheSnapshot(
         statistics: statistics, storage: storage, recentImports: recentImports,
         cpuSamples: realtime.cpuSamples, memory: realtime.memory,
         networkSamples: realtime.networkSamples,
-        transferTrend: transferTrend, schedules: schedules, systemInfo: systemInfo,
+        transferTrend: transferTrend, schedules: scheduleCoordinator.schedules,
+        systemInfo: systemInfo,
         pluginWidgets: pluginWidgets, communityProfile: communityProfile),
       for: cacheKey, session: session)
   }
@@ -972,6 +1153,7 @@ struct NativeDashboardPage: View {
     }
   }
 
+  /// 读取管理员仪表盘的一项统计，保留失败与合法零值的区别。
   private func readDashboard<Value: Decodable & Sendable>(
     _ path: String, as type: Value.Type
   ) async -> Value? {
@@ -1027,7 +1209,8 @@ struct NativeDashboardPage: View {
         requiring: PermissionRequirement(category: .admin)
       ).value
       var loaded: [NativeDashboardPluginWidget] = []
-      for meta in metas.prefix(16) where !meta.id.isEmpty {
+      for meta in metas where !meta.id.isEmpty {
+        if loaded.count == 16 { break }
         try Task.checkCancellation()
         let path: [String] =
           if let key = meta.key, !key.isEmpty {
@@ -1042,11 +1225,13 @@ struct NativeDashboardPage: View {
             requiring: PermissionRequirement(category: .admin)
           ).value
         else { continue }
+        // 「我的」只渲染原生节点，Vue 的 elements 可能包含远程组件参数。
+        let mode = payload.renderMode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard mode != "vue" else { continue }
         var budget = 1200
         let nodes = NativePluginJSONNode.parseArray(
           payload.elements ?? [], depth: 0, budget: &budget)
-        let isVue = (payload.renderMode ?? "vuetify").lowercased() == "vue"
-        guard isVue || !nodes.isEmpty else { continue }
+        guard !nodes.isEmpty else { continue }
         let title =
           if let name = payload.name, !name.isEmpty {
             name
@@ -1063,7 +1248,6 @@ struct NativeDashboardPage: View {
             attrTitle: payload.attrs?.title,
             subtitle: payload.attrs?.subtitle,
             showBorder: payload.attrs?.border ?? true,
-            isVueRemote: isVue,
             nodes: nodes
           ))
       }
@@ -1073,6 +1257,7 @@ struct NativeDashboardPage: View {
     }
   }
 
+  /// 手动刷新仪表盘，避免重复触发在途任务。
   private func refresh() {
     guard !loading else { return }
     reloadID = UUID()
@@ -1088,6 +1273,7 @@ struct NativeDashboardPage: View {
     return ByteCountFormatter.string(fromByteCount: value, countStyle: .binary)
   }
 
+  /// 统一使用按秒的字节单位显示速率。
   fileprivate static func speedText(_ bytesPerSecond: Double) -> String {
     let clamped = max(0, bytesPerSecond)
     if clamped < 1024 { return String(format: "%.0f B/s", clamped) }
@@ -1152,7 +1338,7 @@ private final class NativeDashboardRealtimeModel: ObservableObject {
     self.networkSamples = networkSamples
   }
 
-  /// 写入一轮接口结果：为 nil 的项保持原值，CPU 保留最近 30 个采样、网络保留最近 24 个采样。
+  /// 更新图表和同一轮下载器读数。失败时保留旧值并标记对应方向。
   func apply(
     cpu: Double?, network: [Double]?,
     memory: NativeDashboardMemoryInfo?
@@ -1200,6 +1386,7 @@ private struct NativeDashboardSpeedTile: View {
   let value: String
   let symbol: String
   let tint: Color
+  var status: String? = nil
 
   var body: some View {
     HStack(spacing: 10) {
@@ -1215,6 +1402,9 @@ private struct NativeDashboardSpeedTile: View {
         Text(title)
           .font(.caption2)
           .foregroundStyle(.secondary)
+        if let status {
+          Text(status).font(.caption2).foregroundStyle(.orange)
+        }
       }
       Spacer(minLength: 0)
     }
@@ -1686,7 +1876,8 @@ private struct NativeDashboardSystemInfo: Decodable, Sendable {
   }
 }
 
-private struct NativeDashboardSchedule: Decodable, Sendable {
+/// 后台服务接口回传的计划任务、运行状态与进度信息。
+struct NativeDashboardSchedule: Decodable, Sendable {
   let id: String?
   let name: String?
   let nameI18n: String?
@@ -1716,6 +1907,8 @@ private struct NativeDashboardSchedule: Decodable, Sendable {
   var isRunning: Bool {
     status == "正在运行" || progressEnable == true
       || progressDetail?.enable == true || progressDetail?.status == "running"
+      || status?.localizedCaseInsensitiveContains("running") == true
+      || statusI18n?.localizedCaseInsensitiveContains("running") == true
   }
 
   var runningFraction: Double? {
@@ -1739,21 +1932,32 @@ private struct NativeDashboardSchedule: Decodable, Sendable {
     let value: Double?
     let text: String?
     let textI18n: String?
+    let startedAt: String?
+    let finishedAt: String?
+    let success: Bool?
+    let error: String?
+    let errorI18n: String?
 
     private enum CodingKeys: String, CodingKey {
-      case enable, status, value, text
+      case enable, status, value, text, success, error
       case textI18n = "text_i18n"
+      case startedAt = "started_at"
+      case finishedAt = "finished_at"
+      case errorI18n = "error_i18n"
     }
   }
 }
 
+/// 仪表板目录只提供插件身份和分区，渲染模式需读取详情。
 private struct NativeDashboardPluginMeta: Decodable, Sendable {
   let id: String
   let name: String?
   let key: String?
 }
 
+/// 仪表板详情，旧版服务可省略渲染模式。
 private struct NativeDashboardPluginPayload: Decodable, Sendable {
+  /// 插件声明的仪表板展示参数。
   struct Attrs: Decodable, Sendable {
     let border: Bool?
     let title: String?
@@ -1772,6 +1976,7 @@ private struct NativeDashboardPluginPayload: Decodable, Sendable {
   }
 }
 
+/// 仅缓存可在「我的」和组件编排页使用的原生仪表板。
 private struct NativeDashboardPluginWidget: Identifiable, Sendable {
   let id: String
   let pluginID: String
@@ -1779,7 +1984,6 @@ private struct NativeDashboardPluginWidget: Identifiable, Sendable {
   let attrTitle: String?
   let subtitle: String?
   let showBorder: Bool
-  let isVueRemote: Bool
   let nodes: [NativePluginJSONNode]
 
   var displayTitle: String {
@@ -1818,7 +2022,7 @@ private struct NativeDashboardWidgetConfig: Identifiable, Codable, Equatable, Se
       id: "systemInfo", title: "系统信息", symbol: "info.circle", enabled: false),
   ]
 
-  /// 合并有效内置组件与插件组件，并丢弃旧版本已移除的组件。
+  /// 仅恢复本次可用的组件，避免旧编排重新引入无法渲染的卡片。
   static func merged(
     saved: [NativeDashboardWidgetConfig], plugins: [NativeDashboardPluginWidget]
   ) -> [NativeDashboardWidgetConfig] {

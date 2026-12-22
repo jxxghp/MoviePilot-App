@@ -20,6 +20,7 @@ struct NativeWorkflowCanvasPage: View {
   @State private var loadFailed = false
   @State private var isSaving = false
   @State private var reloadToken = 0
+  @State private var showsConflictReloadConfirmation = false
   @State private var feedback: NativeWorkflowCanvasFeedback?
 
   @State private var canvasOffset: CGSize = .zero
@@ -44,6 +45,7 @@ struct NativeWorkflowCanvasPage: View {
     ZStack {
       CinematicBackground()
       mainContent
+        .disabled(isSaving)
     }
     .navigationTitle(detail?.name ?? workflowTitle)
     .navigationBarTitleDisplayMode(.inline)
@@ -58,7 +60,7 @@ struct NativeWorkflowCanvasPage: View {
         .tint(.primary)
         .accessibilityLabel("添加节点")
         .accessibilityIdentifier("native-workflow-add-node")
-        .disabled(detail == nil)
+        .disabled(detail == nil || isSaving)
 
         Button {
           Task { await saveWorkflow() }
@@ -99,6 +101,14 @@ struct NativeWorkflowCanvasPage: View {
           }
         )
       }
+    }
+    .alert("重新读取工作流？", isPresented: $showsConflictReloadConfirmation) {
+      Button("重新加载", role: .destructive) {
+        reloadWorkflowDiscardingDraft()
+      }
+      Button("继续保留草稿", role: .cancel) {}
+    } message: {
+      Text("重新读取会丢弃当前未保存的节点和连线修改。")
     }
     .task(id: reloadToken) { await load() }
   }
@@ -610,6 +620,13 @@ struct NativeWorkflowCanvasPage: View {
         .foregroundStyle(feedback.isError ? .orange : NativeTheme.success)
         Text(feedback.message).font(.subheadline).foregroundStyle(.primary.opacity(0.92))
         Spacer(minLength: 0)
+        if feedback.canReload {
+          Button("重新加载") {
+            showsConflictReloadConfirmation = true
+          }
+          .font(.caption.weight(.semibold))
+          .accessibilityIdentifier("native-workflow-conflict-reload")
+        }
         Button {
           self.feedback = nil
         } label: {
@@ -795,9 +812,10 @@ struct NativeWorkflowCanvasPage: View {
       let loadedDetail = try await detailTask.value
       let loadedCatalog = await catalogTask?.value ?? []
       try Task.checkCancellation()
+      guard loadedDetail.id == workflowID else { throw APIError.invalidResponse }
       detail = loadedDetail
       actions = loadedDetail.normalizedActions
-      flows = loadedDetail.flows ?? []
+      flows = loadedDetail.flows
       actionCatalog = loadedCatalog
       if selectedNodeID == nil, let first = actions.first {
         selectedNodeID = first.id
@@ -811,19 +829,25 @@ struct NativeWorkflowCanvasPage: View {
 
   /// 单次提交更新后的节点与连线（`PUT /api/v1/workflow/{id}`）。
   private func saveWorkflow() async {
-    guard let detail, !isSaving else { return }
+    guard !isSaving else { return }
+    guard let detail, let revision = detail.definitionRevision, revision >= 0 else {
+      feedback = NativeWorkflowCanvasFeedback(
+        isError: true, message: "当前后端未提供工作流版本保护，请升级后端后重试。")
+      return
+    }
     isSaving = true
     defer { isSaving = false }
     let payload = NativeWorkflowUpdatePayload(
       id: detail.id,
+      expectedDefinitionRevision: revision,
       name: detail.name,
       description: detail.description,
       timer: detail.timer,
       triggerType: detail.triggerType,
       eventType: detail.eventType,
-      state: detail.state,
       actions: actions,
-      flows: flows
+      flows: flows,
+      additionalFields: detail.additionalFields
     )
     do {
       let body = try JSONEncoder().encode(payload)
@@ -831,12 +855,36 @@ struct NativeWorkflowCanvasPage: View {
         path: ["workflow", String(workflowID)], method: .put, body: body)
       try await session.perform(endpoint)
       try Task.checkCancellation()
+      var savedDetail = detail
+      savedDetail.definitionRevision = revision + 1
+      self.detail = savedDetail
       feedback = NativeWorkflowCanvasFeedback(isError: false, message: "工作流节点与连线已保存。")
     } catch is CancellationError {
       return
+    } catch let error as APIError {
+      if case .httpStatus(409) = error {
+        feedback = NativeWorkflowCanvasFeedback(
+          isError: true,
+          message: "工作流已被其他操作修改，草稿已保留；重新加载会放弃草稿。",
+          canReload: true)
+      } else {
+        feedback = NativeWorkflowCanvasFeedback(
+          isError: true, message: "保存工作流失败，请检查节点配置后重试。")
+      }
     } catch {
       feedback = NativeWorkflowCanvasFeedback(isError: true, message: "保存工作流失败，请检查节点配置后重试。")
     }
+  }
+
+  /// 用户确认放弃冲突草稿后清空旧快照并重新读取完整详情。
+  private func reloadWorkflowDiscardingDraft() {
+    detail = nil
+    actions = []
+    flows = []
+    selectedNodeID = nil
+    feedback = nil
+    isLoading = true
+    reloadToken += 1
   }
 }
 
@@ -1248,43 +1296,13 @@ private struct NativeWorkflowLinkSheet: View {
 private struct NativeWorkflowCanvasFeedback {
   let isError: Bool
   let message: String
+  var canReload = false
 }
 
 /// `GET /api/v1/workflow/{id}` 完整工作流详情模型。
 private struct NativeWorkflowDetail: Decodable, Sendable {
   let id: Int
-  let name: String
-  let description: String?
-  let timer: String?
-  let triggerType: String?
-  let eventType: String?
-  let state: String?
-  let actions: [NativeWorkflowNode]?
-  let flows: [NativeWorkflowEdge]?
-
-  /// 若旧节点缺少坐标，则自动纵向错开布局避免重叠。
-  var normalizedActions: [NativeWorkflowNode] {
-    let raw = actions ?? []
-    let allZero = raw.count > 1 && raw.allSatisfy { $0.position.x == 0 && $0.position.y == 0 }
-    guard allZero else { return raw }
-    return raw.enumerated().map { idx, item in
-      var copy = item
-      copy.position = NativeWorkflowPosition(
-        x: Double(idx % 2) * 40 + 20, y: Double(idx) * 124 + 20)
-      return copy
-    }
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case id, name, description, timer, state, actions, flows
-    case triggerType = "trigger_type"
-    case eventType = "event_type"
-  }
-}
-
-/// `PUT /api/v1/workflow/{id}` 更新载体。
-private struct NativeWorkflowUpdatePayload: Encodable, Sendable {
-  let id: Int
+  var definitionRevision: Int?
   let name: String
   let description: String?
   let timer: String?
@@ -1293,9 +1311,97 @@ private struct NativeWorkflowUpdatePayload: Encodable, Sendable {
   let state: String?
   let actions: [NativeWorkflowNode]
   let flows: [NativeWorkflowEdge]
+  let additionalFields: [String: JSONValue]
+
+  /// 只有包含完整节点和连线字段的详情才能成为可写画布，缺字段与合法 null 分开处理。
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    id = try container.decode(Int.self, forKey: .id)
+    definitionRevision = try container.decodeIfPresent(Int.self, forKey: .definitionRevision)
+    name = try container.decode(String.self, forKey: .name)
+    description = try container.decodeIfPresent(String.self, forKey: .description)
+    timer = try container.decodeIfPresent(String.self, forKey: .timer)
+    triggerType = try container.decodeIfPresent(String.self, forKey: .triggerType)
+    eventType = try container.decodeIfPresent(String.self, forKey: .eventType)
+    state = try container.decodeIfPresent(String.self, forKey: .state)
+    guard container.contains(.actions), container.contains(.flows),
+      id > 0, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { throw APIError.invalidResponse }
+    actions = try container.decodeIfPresent([NativeWorkflowNode].self, forKey: .actions) ?? []
+    flows = try container.decodeIfPresent([NativeWorkflowEdge].self, forKey: .flows) ?? []
+    let nodeIDs = Set(actions.map(\.id))
+    guard nodeIDs.count == actions.count,
+      Set(flows.map(\.id)).count == flows.count,
+      flows.allSatisfy({ nodeIDs.contains($0.source) && nodeIDs.contains($0.target) })
+    else { throw APIError.invalidResponse }
+    additionalFields = try workflowAdditionalFields(
+      decoder,
+      excluding: [
+        "id", "definition_revision", "expected_definition_revision", "name", "description",
+        "timer", "trigger_type", "event_type", "context",
+        "state", "result", "run_count", "current_action", "execution_state", "add_time",
+        "last_time",
+        "actions", "flows",
+      ])
+  }
+
+  /// 若旧节点缺少坐标，则自动纵向错开布局避免重叠。
+  var normalizedActions: [NativeWorkflowNode] {
+    let raw = actions
+    let allZero = raw.count > 1 && raw.allSatisfy { $0.position.x == 0 && $0.position.y == 0 }
+    guard allZero else { return raw }
+    return raw.enumerated().map { idx, item in
+      var copy = item
+      copy.position.x = Double(idx % 2) * 40 + 20
+      copy.position.y = Double(idx) * 124 + 20
+      return copy
+    }
+  }
 
   private enum CodingKeys: String, CodingKey {
     case id, name, description, timer, state, actions, flows
+    case definitionRevision = "definition_revision"
+    case triggerType = "trigger_type"
+    case eventType = "event_type"
+  }
+}
+
+/// `PUT /api/v1/workflow/{id}` 更新载体。
+private struct NativeWorkflowUpdatePayload: Encodable, Sendable {
+  let id: Int
+  let expectedDefinitionRevision: Int
+  let name: String
+  let description: String?
+  let timer: String?
+  let triggerType: String?
+  let eventType: String?
+  let actions: [NativeWorkflowNode]
+  let flows: [NativeWorkflowEdge]
+  let additionalFields: [String: JSONValue]
+
+  /// 编码工作流定义时保留后端扩展字段并覆盖当前画布定义。
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: NativeWorkflowCodingKey.self)
+    try encodeWorkflowAdditionalFields(additionalFields, to: &container)
+    try container.encode(id, forKey: NativeWorkflowCodingKey(stringValue: "id")!)
+    try container.encode(
+      expectedDefinitionRevision,
+      forKey: NativeWorkflowCodingKey(stringValue: "expected_definition_revision")!)
+    try container.encode(name, forKey: NativeWorkflowCodingKey(stringValue: "name")!)
+    try container.encodeIfPresent(
+      description, forKey: NativeWorkflowCodingKey(stringValue: "description")!)
+    try container.encodeIfPresent(timer, forKey: NativeWorkflowCodingKey(stringValue: "timer")!)
+    try container.encodeIfPresent(
+      triggerType, forKey: NativeWorkflowCodingKey(stringValue: "trigger_type")!)
+    try container.encodeIfPresent(
+      eventType, forKey: NativeWorkflowCodingKey(stringValue: "event_type")!)
+    try container.encode(actions, forKey: NativeWorkflowCodingKey(stringValue: "actions")!)
+    try container.encode(flows, forKey: NativeWorkflowCodingKey(stringValue: "flows")!)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, name, description, timer, actions, flows
+    case expectedDefinitionRevision = "expected_definition_revision"
     case triggerType = "trigger_type"
     case eventType = "event_type"
   }
@@ -1305,6 +1411,34 @@ private struct NativeWorkflowUpdatePayload: Encodable, Sendable {
 private struct NativeWorkflowPosition: Codable, Sendable {
   var x: Double
   var y: Double
+  var additionalFields: [String: JSONValue] = [:]
+
+  /// 创建新的画布坐标并可附带原始位置扩展字段。
+  init(x: Double, y: Double, additionalFields: [String: JSONValue] = [:]) {
+    self.x = x
+    self.y = y
+    self.additionalFields = additionalFields
+  }
+
+  /// 解码位置时保留画布格式提供的扩展元数据。
+  init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    x = try container.decodeIfPresent(Double.self, forKey: .x) ?? 0
+    y = try container.decodeIfPresent(Double.self, forKey: .y) ?? 0
+    additionalFields = try workflowAdditionalFields(decoder, excluding: ["x", "y"])
+  }
+
+  /// 编码编辑后的坐标并原样保留其他位置元数据。
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: NativeWorkflowCodingKey.self)
+    try encodeWorkflowAdditionalFields(additionalFields, to: &container)
+    try container.encode(x, forKey: NativeWorkflowCodingKey(stringValue: "x")!)
+    try container.encode(y, forKey: NativeWorkflowCodingKey(stringValue: "y")!)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case x, y
+  }
 }
 
 /// 单个工作流动作节点。
@@ -1317,11 +1451,13 @@ private struct NativeWorkflowNode: Codable, Sendable, Identifiable {
   var data: [String: JSONValue]
   var timeout: Int?
   var failPolicy: String?
+  var additionalFields: [String: JSONValue] = [:]
 
+  /// 创建新动作节点，同时可携带从详情保留的扩展策略。
   init(
     id: String, type: String, name: String, description: String,
     position: NativeWorkflowPosition, data: [String: JSONValue],
-    timeout: Int?, failPolicy: String?
+    timeout: Int?, failPolicy: String?, additionalFields: [String: JSONValue] = [:]
   ) {
     self.id = id
     self.type = type
@@ -1331,20 +1467,42 @@ private struct NativeWorkflowNode: Codable, Sendable, Identifiable {
     self.data = data
     self.timeout = timeout
     self.failPolicy = failPolicy
+    self.additionalFields = additionalFields
   }
 
+  /// 严格解码原节点；字段格式错误不能伪装成新的空节点并被写回。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
-    type = (try? c.decodeIfPresent(String.self, forKey: .type)) ?? "Action"
-    name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? type
-    description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? ""
+    id = try c.decode(String.self, forKey: .id)
+    type = try c.decode(String.self, forKey: .type)
+    guard !id.isEmpty, !type.isEmpty else { throw APIError.invalidResponse }
+    name = try c.decodeIfPresent(String.self, forKey: .name) ?? type
+    description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
     position =
-      (try? c.decodeIfPresent(NativeWorkflowPosition.self, forKey: .position))
+      try c.decodeIfPresent(NativeWorkflowPosition.self, forKey: .position)
       ?? NativeWorkflowPosition(x: 20, y: 20)
-    data = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .data)) ?? [:]
-    timeout = try? c.decodeIfPresent(Int.self, forKey: .timeout)
-    failPolicy = try? c.decodeIfPresent(String.self, forKey: .failPolicy)
+    data = try c.decodeIfPresent([String: JSONValue].self, forKey: .data) ?? [:]
+    timeout = try c.decodeIfPresent(Int.self, forKey: .timeout)
+    failPolicy = try c.decodeIfPresent(String.self, forKey: .failPolicy)
+    additionalFields = try workflowAdditionalFields(
+      decoder,
+      excluding: [
+        "id", "type", "name", "description", "position", "data", "timeout", "fail_policy",
+      ])
+  }
+
+  /// 编码节点时合并原始扩展字段，再覆盖画布实际编辑的已知字段。
+  func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: NativeWorkflowCodingKey.self)
+    try encodeWorkflowAdditionalFields(additionalFields, to: &c)
+    try c.encode(id, forKey: NativeWorkflowCodingKey(stringValue: "id")!)
+    try c.encode(type, forKey: NativeWorkflowCodingKey(stringValue: "type")!)
+    try c.encode(name, forKey: NativeWorkflowCodingKey(stringValue: "name")!)
+    try c.encode(description, forKey: NativeWorkflowCodingKey(stringValue: "description")!)
+    try c.encode(position, forKey: NativeWorkflowCodingKey(stringValue: "position")!)
+    try c.encode(data, forKey: NativeWorkflowCodingKey(stringValue: "data")!)
+    try c.encodeIfPresent(timeout, forKey: NativeWorkflowCodingKey(stringValue: "timeout")!)
+    try c.encodeIfPresent(failPolicy, forKey: NativeWorkflowCodingKey(stringValue: "fail_policy")!)
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -1360,22 +1518,87 @@ private struct NativeWorkflowEdge: Codable, Sendable, Identifiable {
   let target: String
   let animated: Bool?
   let condition: String?
+  var additionalFields: [String: JSONValue] = [:]
 
-  init(id: String, source: String, target: String, animated: Bool?, condition: String?) {
+  /// 创建新连线并可附带原有的扩展元数据。
+  init(
+    id: String, source: String, target: String, animated: Bool?, condition: String?,
+    additionalFields: [String: JSONValue] = [:]
+  ) {
     self.id = id
     self.source = source
     self.target = target
     self.animated = animated
     self.condition = condition
+    self.additionalFields = additionalFields
   }
 
+  /// 连线端点必须完整，非法字段不能在编辑后被默认值替换。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? ""
-    target = (try? c.decodeIfPresent(String.self, forKey: .target)) ?? ""
-    id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? "flow_\(source)_\(target)"
-    animated = try? c.decodeIfPresent(Bool.self, forKey: .animated)
-    condition = try? c.decodeIfPresent(String.self, forKey: .condition)
+    source = try c.decode(String.self, forKey: .source)
+    target = try c.decode(String.self, forKey: .target)
+    guard !source.isEmpty, !target.isEmpty else { throw APIError.invalidResponse }
+    id = try c.decodeIfPresent(String.self, forKey: .id) ?? "flow_\(source)_\(target)"
+    animated = try c.decodeIfPresent(Bool.self, forKey: .animated)
+    condition = try c.decodeIfPresent(String.self, forKey: .condition)
+    additionalFields = try workflowAdditionalFields(
+      decoder, excluding: ["id", "source", "target", "animated", "condition"])
+  }
+
+  /// 编码连线时保留条件之外的后端扩展元数据。
+  func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: NativeWorkflowCodingKey.self)
+    try encodeWorkflowAdditionalFields(additionalFields, to: &c)
+    try c.encode(id, forKey: NativeWorkflowCodingKey(stringValue: "id")!)
+    try c.encode(source, forKey: NativeWorkflowCodingKey(stringValue: "source")!)
+    try c.encode(target, forKey: NativeWorkflowCodingKey(stringValue: "target")!)
+    try c.encodeIfPresent(animated, forKey: NativeWorkflowCodingKey(stringValue: "animated")!)
+    try c.encodeIfPresent(condition, forKey: NativeWorkflowCodingKey(stringValue: "condition")!)
+  }
+
+  private enum CodingKeys: String, CodingKey {
+    case id, source, target, animated, condition
+  }
+}
+
+/// 可访问任意 JSON 字段名的工作流 Codable 键。
+private struct NativeWorkflowCodingKey: CodingKey, Hashable {
+  let stringValue: String
+  let intValue: Int?
+
+  /// 创建任意字符串字段键。
+  init?(stringValue: String) {
+    self.stringValue = stringValue
+    self.intValue = nil
+  }
+
+  /// 创建整数编码器字段键。
+  init?(intValue: Int) {
+    self.stringValue = String(intValue)
+    self.intValue = intValue
+  }
+}
+
+/// 解码画布对象内未由本端编辑的 JSON 字段。
+private func workflowAdditionalFields(
+  _ decoder: Decoder, excluding knownKeys: Set<String>
+) throws -> [String: JSONValue] {
+  let container = try decoder.container(keyedBy: NativeWorkflowCodingKey.self)
+  var fields: [String: JSONValue] = [:]
+  for key in container.allKeys where !knownKeys.contains(key.stringValue) {
+    fields[key.stringValue] = try container.decode(JSONValue.self, forKey: key)
+  }
+  return fields
+}
+
+/// 将原始扩展字段编码回工作流 JSON 对象。
+private func encodeWorkflowAdditionalFields(
+  _ fields: [String: JSONValue], to container: inout KeyedEncodingContainer<NativeWorkflowCodingKey>
+) throws {
+  for (name, value) in fields {
+    guard let key = NativeWorkflowCodingKey(stringValue: name) else { continue }
+    try container.encode(value, forKey: key)
   }
 }
 

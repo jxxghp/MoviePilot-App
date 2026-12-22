@@ -138,6 +138,7 @@ fun NativeUnplayedCountBadge(
 ) {
     if (unplayedCount <= 0) return
 
+    val unplayedLabel = moviePilotText("还有 %d 集未看", unplayedCount)
     Box(
         modifier = modifier
             .defaultMinSize(minWidth = 21.dp, minHeight = 21.dp)
@@ -153,7 +154,7 @@ fun NativeUnplayedCountBadge(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.semantics {
-                contentDescription = "还有 $unplayedCount 集未看"
+                contentDescription = unplayedLabel
             },
         )
     }
@@ -446,6 +447,7 @@ fun NativeAdaptivePill(
     tint: Color? = null,
     leadingContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
     val scheme = MaterialTheme.colorScheme
@@ -470,7 +472,7 @@ fun NativeAdaptivePill(
             .clip(CircleShape)
             .background(bgColor, CircleShape)
             .border(0.8.dp, borderColor, CircleShape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -709,14 +711,14 @@ fun NativeSectionHeader(
             if (onClickMore != null) {
                 if (subtitle.isNullOrBlank()) {
                     Text(
-                        text = "全部",
+                        text = moviePilotText("全部"),
                         color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
                     )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "查看更多$title",
+                    contentDescription = moviePilotText("查看更多%@", title),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
@@ -760,8 +762,8 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
     }
 
     fun matchNotification(): String = when {
-        v.contains("wechat") || v.contains("wecom") || v.contains("微信") || v.contains("企业微信") -> "logo_wechat"
         v.contains("clawbot") || v.contains("claw") -> "logo_clawbot"
+        v.contains("wechat") || v.contains("wecom") || v.contains("微信") || v.contains("企业微信") -> "logo_wechat"
         v.contains("feishu") || v.contains("lark") || v.contains("飞书") -> "logo_feishu"
         v.contains("telegram") || v == "tg" -> "logo_telegram"
         v.contains("qq") || v.contains("napcat") -> "logo_qq"
@@ -771,6 +773,7 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
         v.contains("discord") -> "logo_discord"
         v.contains("dingtalk") || v.contains("dingding") || v.contains("钉钉") -> "logo_dingtalk"
         v.contains("webpush") || v.contains("chrome") || v.contains("browser") || v.contains("浏览器") -> "logo_chrome"
+        v.contains("apppush") || v == "app" -> "logo_notification"
         else -> "logo_notification"
     }
 
@@ -778,6 +781,7 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
         v.contains("u115") || v.contains("115") -> "logo_u115"
         v.contains("alipan") || v.contains("aliyun") || v.contains("阿里") -> "logo_alipan"
         v.contains("rclone") -> "logo_rclone"
+        v.contains("alistgo") || v.contains("alist") || v.contains("openlist") -> "logo_storage"
         v.contains("smb") || v.contains("cifs") || v.contains("samba") -> "logo_smb"
         else -> "logo_storage"
     }
@@ -796,8 +800,8 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
             v.contains("tmdb") || v.contains("themoviedb") || v.contains("douban") || v.contains("bangumi") || v.contains("musicbrainz") -> matchDatasource()
             v.contains("qbittorrent") || v.contains("transmission") || v.contains("rtorrent") -> matchDownloader()
             v.contains("emby") || v.contains("jellyfin") || v.contains("plex") || v.contains("trim") || v.contains("ugreen") || v.contains("zspace") || v.contains("vyo") -> matchMediaServer()
-            v.contains("wechat") || v.contains("telegram") || v.contains("slack") || v.contains("vocechat") || v.contains("synology") || v.contains("feishu") || v.contains("dingtalk") || v.contains("discord") || v.contains("clawbot") || v == "qq" || v.contains("webpush") -> matchNotification()
-            v.contains("u115") || v.contains("115") || v.contains("alipan") || v.contains("rclone") || v.contains("smb") || v == "local" -> matchStorage()
+            v.contains("clawbot") || v.contains("wechat") || v.contains("telegram") || v.contains("slack") || v.contains("vocechat") || v.contains("synology") || v.contains("feishu") || v.contains("dingtalk") || v.contains("discord") || v == "qq" || v.contains("qqbot") || v.contains("webpush") || v.contains("apppush") -> matchNotification()
+            v.contains("u115") || v.contains("115") || v.contains("alipan") || v.contains("rclone") || v.contains("alist") || v.contains("openlist") || v.contains("smb") || v == "local" -> matchStorage()
             else -> "brandmark"
         }
     }
@@ -1133,7 +1137,7 @@ fun NativePosterCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Check,
-                        contentDescription = if (watched) "已看完" else "已入库",
+                        contentDescription = moviePilotText(if (watched) "已看完" else "已入库"),
                         tint = Color.White,
                         modifier = Modifier.size(13.dp),
                     )

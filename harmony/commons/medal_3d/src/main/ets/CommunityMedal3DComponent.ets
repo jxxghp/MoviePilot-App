@@ -34,12 +34,80 @@ const DEFAULT_DIAL_RECT: MedalDialRect = {
 };
 
 /**
+ * 金属质感勋章等级铭牌（对齐 iOS `NativeMedalTierNameplate`：青铜 T1 / 白银 T2 / 黄金 T3 / 黑金 T4 / 荣耀）。
+ */
+@Component
+export struct HarmonyMedalTierNameplate {
+  @Prop tier: number = 1;
+  @Prop isTiered: boolean = true;
+  @Prop compact: boolean = false;
+
+  private labelText(): string {
+    if (!this.isTiered) {
+      return '荣耀';
+    }
+    switch (Math.max(1, Math.min(4, this.tier))) {
+      case 1: return 'Tier 1';
+      case 2: return 'Tier 2';
+      case 3: return 'Tier 3';
+      default: return 'Tier 4';
+    }
+  }
+
+  private bgColor(): string {
+    if (!this.isTiered) { return '#26FFCC6B'; }
+    switch (Math.max(1, Math.min(4, this.tier))) {
+      case 1: return '#29CD853F';
+      case 2: return '#26C0C8D4';
+      case 3: return '#2BF5C451';
+      default: return '#E81A1D24';
+    }
+  }
+
+  private fgColor(): string {
+    if (!this.isTiered) { return '#E6B450'; }
+    switch (Math.max(1, Math.min(4, this.tier))) {
+      case 1: return '#D49052';
+      case 2: return '#B8C2D1';
+      case 3: return '#F2BD42';
+      default: return '#F5C451';
+    }
+  }
+
+  private plateBorderColor(): string {
+    if (!this.isTiered) { return '#55FFCC6B'; }
+    switch (Math.max(1, Math.min(4, this.tier))) {
+      case 1: return '#55CD853F';
+      case 2: return '#55C0C8D4';
+      case 3: return '#66F5C451';
+      default: return '#88F5C451';
+    }
+  }
+
+  build() {
+    Text(this.labelText())
+      .fontSize(this.compact ? 9.5 : 11)
+      .fontWeight(FontWeight.Bold)
+      .fontColor(this.fgColor())
+      .padding({
+        left: this.compact ? 6 : 9,
+        right: this.compact ? 6 : 9,
+        top: this.compact ? 1.5 : 3,
+        bottom: this.compact ? 1.5 : 3
+      })
+      .borderRadius(999)
+      .backgroundColor(this.bgColor())
+      .border({ width: 0.7, color: this.plateBorderColor(), radius: 999 })
+  }
+}
+
+/**
  * 从主包 `rawfile/community_medals/` 安全解码雕塑级勋章贴图：
  * 严禁对透明 WebP `Image` 直接附加矩形 `.shadow(...)`（避免在鸿蒙渲染管线下产生方形黑底框伪影），
  * 改为使用后置圆形径向柔光阴影垫片呈现自然悬浮立体感。
  */
 @Component
-struct MedalRawfileImage {
+export struct MedalRawfileImage {
   @Prop @Watch('onAssetChanged') assetName: string = '';
   @Prop imgSize: number = 62;
   @Prop imgOpacity: number = 1.0;
@@ -124,11 +192,11 @@ struct MedalRawfileImage {
 }
 
 /**
- * 鸿蒙原生 3D 社区勋章与真实背面金属三遍凹雕组件（1:1 对齐 iOS 物理交互与金属质感）：
+ * 鸿蒙原生 3D 社区勋章与真实背面金属三遍凹雕组件（对齐 iOS 物理交互、光晕质感与点击翻转）：
  * - 解析 `community_medals/*.outline.json` 真实多边形轮廓与 `dial` 铭牌矩形；
- * - 多层金属侧边厚度挤压浮雕 + 随倾角动态扫过的镜面高光带，彻底消除方形暗框伪影；
- * - 背面叠加 5 段开口六边形 + 内部实心播放三角 MoviePilot 印记 + 三遍受光凹雕（亮边/暗槽/主刻）；
- * - 拖拽基于 `dragStartRotY/dragStartRotX` 精确跟手（`offsetX * 0.45`），松手弹簧回正 `rotX -> 0`，翻转按钮支持平滑 180° 弹簧动画。
+ * - 8 层金属侧边厚度挤压浮雕 + 双层动态镜面高光与边缘反光 + 大面积柔和金属氛围光晕；
+ * - 支持直接点击勋章本体 180° 弹性翻转、双曲软限位阻尼拖拽与松手回正（大角度滑过自动翻面）、切章入场动画及呼吸微摆；
+ * - 背面底部叠加 MoviePilot 5 段开口六边形印记 + 自适应排版三遍受光凹雕（亮边/暗槽/主刻）。
  */
 @Component
 export struct CommunityMedal3DComponent {
@@ -138,16 +206,20 @@ export struct CommunityMedal3DComponent {
   @Prop @Watch('onMedalPropsChanged') frontAsset: string = 'code-front-t4.webp';
   @Prop @Watch('onMedalPropsChanged') backAsset: string = 'code-back.webp';
   @Prop @Watch('onMedalPropsChanged') title: string = '核心代码贡献';
-  @Prop subtitle: string = 'Tier 4';
+  @Prop @Watch('onMedalPropsChanged') subtitle: string = 'Tier 4';
   @Prop @Watch('onMedalPropsChanged') ownerName: string = 'MoviePilot';
   @Prop @Watch('onMedalPropsChanged') earnedDate: string = '2026-11';
   @Prop @Watch('onMedalPropsChanged') medalSize: number = 240;
   @State @Watch('onPoseChanged') private rotY: number = 0;
   @State @Watch('onPoseChanged') private rotX: number = 0;
+  @State private entranceScale: number = 0.88;
   @State private frontSpec: MedalOutlineSpec = { outline: [], dial: DEFAULT_DIAL_RECT };
   @State private backSpec: MedalOutlineSpec = { outline: [], dial: DEFAULT_DIAL_RECT };
-  private dragStartRotY: number = 0;
-  private dragStartRotX: number = 0;
+  private targetFaceAngle: number = 0;
+  private isDragging: boolean = false;
+  private lastInteractMs: number = 0;
+  private idleTickTimer: number = -1;
+  private idlePhase: number = 0;
   private rimCanvasReady: boolean = false;
   private backCanvasReady: boolean = false;
   private specCanvasReady: boolean = false;
@@ -158,11 +230,51 @@ export struct CommunityMedal3DComponent {
 
   aboutToAppear(): void {
     this.loadOutlineSpecs();
+    this.playEntranceAnimation();
+    this.startIdleSwayLoop();
+  }
+
+  aboutToDisappear(): void {
+    if (this.idleTickTimer >= 0) {
+      clearInterval(this.idleTickTimer);
+      this.idleTickTimer = -1;
+    }
   }
 
   onMedalPropsChanged(): void {
     this.loadOutlineSpecs();
+    this.targetFaceAngle = 0;
+    this.playEntranceAnimation();
     this.redrawAllCanvases();
+  }
+
+  private playEntranceAnimation(): void {
+    this.lastInteractMs = Date.now();
+    this.entranceScale = 0.86;
+    this.rotY = this.targetFaceAngle - 28;
+    this.rotX = 4;
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.55, 0.82) }, () => {
+      this.entranceScale = 1.0;
+      this.rotY = this.targetFaceAngle;
+      this.rotX = 0;
+    });
+  }
+
+  private startIdleSwayLoop(): void {
+    if (this.idleTickTimer >= 0) {
+      clearInterval(this.idleTickTimer);
+    }
+    this.idleTickTimer = setInterval(() => {
+      if (this.isDragging) { return; }
+      if (Date.now() - this.lastInteractMs < 2400) { return; }
+      this.idlePhase += 0.14;
+      const swayY = Math.sin(this.idlePhase * 0.48) * 6.5;
+      const swayX = Math.sin(this.idlePhase * 0.32) * 2.4;
+      this.getUIContext().animateTo({ duration: 150, curve: Curve.Linear }, () => {
+        this.rotY = this.targetFaceAngle + swayY;
+        this.rotX = swayX;
+      });
+    }, 150);
   }
 
   onPoseChanged(): void {
@@ -294,7 +406,7 @@ export struct CommunityMedal3DComponent {
     return Math.max(120, this.medalSize > 0 ? this.medalSize : 240);
   }
 
-  /** 绘制多层金属侧边浮雕厚度（沿真实 `outline.json` 花瓣/齿轮轮廓挤压）。 */
+  /** 绘制 8 层金属侧边浮雕厚度（沿真实 `outline.json` 花瓣/齿轮轮廓挤压并附带高光斜角边）。 */
   private drawMetallicRimRelief(): void {
     const ctx = this.rimCanvasCtx;
     const canvasSize = this.resolvedMedalSize();
@@ -309,36 +421,36 @@ export struct CommunityMedal3DComponent {
     const radX = (this.rotX * Math.PI) / 180;
     const sinY = Math.sin(radY);
     const sinX = Math.sin(radX);
-    // 背面翻转时局部坐标系已做水平镜像，侧边法向同步翻转
     const signX = this.isShowingBack() ? 1 : -1;
-    const maxExtrudeX = signX * sinY * 8.5;
-    const maxExtrudeY = sinX * 4.0;
+    const maxExtrudeX = signX * sinY * 10.0;
+    const maxExtrudeY = sinX * 4.8;
 
-    const layers = 6;
+    const layers = 8;
     for (let layer = layers; layer >= 1; layer--) {
       const t = layer / layers;
       const dx = maxExtrudeX * t;
       const dy = maxExtrudeY * t;
       ctx.save();
-      const grad = ctx.createLinearGradient(20, 16, w - 20, w - 16);
+      const grad = ctx.createLinearGradient(16, 12, w - 16, w - 12);
       grad.addColorStop(0.0, p.engrave_dark_hex);
-      grad.addColorStop(0.45, p.rim_hex);
-      grad.addColorStop(0.75, p.base_hex);
+      grad.addColorStop(0.32, p.rim_hex);
+      grad.addColorStop(0.55, p.engrave_light_hex);
+      grad.addColorStop(0.78, p.base_hex);
       grad.addColorStop(1.0, p.engrave_dark_hex);
       ctx.fillStyle = grad;
-      ctx.globalAlpha = 0.55 + (1 - t) * 0.35;
+      ctx.globalAlpha = 0.58 + (1 - t) * 0.36;
       this.traceOutlinePath(ctx, activeOutline, w, 2, dx, dy);
       ctx.fill();
-      ctx.strokeStyle = layer === 1 ? p.engrave_light_hex : p.engrave_dark_hex;
-      ctx.lineWidth = layer === 1 ? 1.1 : 0.7;
-      ctx.globalAlpha = layer === 1 ? 0.55 : 0.35;
+      ctx.strokeStyle = layer <= 2 ? p.engrave_light_hex : p.engrave_dark_hex;
+      ctx.lineWidth = layer === 1 ? 1.2 : 0.7;
+      ctx.globalAlpha = layer === 1 ? 0.65 : 0.35;
       ctx.stroke();
       ctx.restore();
     }
     ctx.restore();
   }
 
-  /** 对标 Web communityMedalRelief.ts：正对静止时零泛白反光，仅在拖动倾斜时浮现极淡的金属柔光。 */
+  /** 双层动态金属扫光与边缘菲涅尔反光：静止微摆呈现柔光，拖动倾斜时金属高光带随视角流转。 */
   private drawSpecularSweep(): void {
     const ctx = this.specCanvasCtx;
     const canvasSize = this.resolvedMedalSize();
@@ -347,15 +459,15 @@ export struct CommunityMedal3DComponent {
 
     const normY = ((this.rotY % 180) + 180) % 180;
     const distFromFaceDeg = Math.min(normY, 180 - normY);
-    const tiltMag = Math.min(1, (distFromFaceDeg + Math.abs(this.rotX) * 1.2) / 36);
-    if (tiltMag < 0.05) {
+    const tiltMag = Math.min(1, (distFromFaceDeg + Math.abs(this.rotX) * 1.25) / 34);
+    if (tiltMag < 0.04) {
       return;
     }
 
     const p = this.palette();
     const activeOutline = this.isShowingBack() ? this.backSpec.outline : this.frontSpec.outline;
     const radY = (this.rotY * Math.PI) / 180;
-    const sweepRatio = 0.5 + Math.sin(radY * 1.35) * 0.42 - (this.rotX / 68);
+    const sweepRatio = 0.5 + Math.sin(radY * 1.45) * 0.44 - (this.rotX / 64);
     const clampedCenter = Math.max(0.10, Math.min(0.90, sweepRatio));
 
     ctx.save();
@@ -364,26 +476,34 @@ export struct CommunityMedal3DComponent {
     this.traceOutlinePath(ctx, activeOutline, w, 3, 0, 0);
     ctx.clip();
 
-    const grad = ctx.createLinearGradient(0, 0, w, w * 0.88);
-    const s0 = Math.max(0, clampedCenter - 0.20);
-    const s1 = Math.max(0, clampedCenter - 0.05);
-    const s2 = Math.min(1, clampedCenter + 0.05);
-    const s3 = Math.min(1, clampedCenter + 0.20);
+    // 主金属扫光带
+    const grad = ctx.createLinearGradient(0, 0, w, w * 0.85);
+    const s0 = Math.max(0, clampedCenter - 0.22);
+    const s1 = Math.max(0, clampedCenter - 0.045);
+    const s2 = Math.min(1, clampedCenter + 0.045);
+    const s3 = Math.min(1, clampedCenter + 0.22);
     grad.addColorStop(0, 'rgba(255,255,255,0)');
     grad.addColorStop(s0, 'rgba(255,255,255,0)');
     grad.addColorStop(s1, p.engrave_light_hex);
-    grad.addColorStop(clampedCenter, p.engrave_light_hex);
+    grad.addColorStop(clampedCenter, '#FFFFFF');
     grad.addColorStop(s2, p.engrave_light_hex);
     grad.addColorStop(s3, 'rgba(255,255,255,0)');
     grad.addColorStop(1, 'rgba(255,255,255,0)');
 
-    ctx.globalAlpha = tiltMag * 0.13;
+    ctx.globalAlpha = tiltMag * 0.16;
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, w);
+
+    // 菲涅尔边缘高光环
+    ctx.globalAlpha = tiltMag * 0.34;
+    ctx.strokeStyle = p.engrave_light_hex;
+    ctx.lineWidth = 2.0;
+    this.traceOutlinePath(ctx, activeOutline, w, 4, 0, 0);
+    ctx.stroke();
     ctx.restore();
   }
 
-  /** 绘制真实三遍金属凹雕铭牌（对齐 `*-back.outline.json` `dial` 区域 + 5 段开口六边形与内部播放三角）。 */
+  /** 绘制真实三遍金属凹雕铭牌（自适应字号排版，底部附 MoviePilot 5 段开口六边形印记）。 */
   private drawEngravedOverlay(): void {
     const p = this.palette();
     const ctx = this.backCanvasCtx;
@@ -398,23 +518,50 @@ export struct CommunityMedal3DComponent {
     const cx = dial.x * w;
     const dialCenterY = dial.y * w;
     const dialW = Math.max(96, dial.width * w);
-    const dialH = Math.max(52, dial.height * w);
+    const dialH = Math.max(54, dial.height * w);
+    const textMaxW = dialW * 0.90;
 
-    // 5 段开口六边形 + 内部 MoviePilot 播放三角三遍凹雕印记
+    const drawCarved = (text: string, y: number, size: number, maxWidth: number, weight: string = 'bold') => {
+      const clean = (text ?? '').trim();
+      if (!clean) { return; }
+      ctx.save();
+      ctx.font = `${weight} ${size}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = p.engrave_light_hex;
+      ctx.globalAlpha = 0.80;
+      ctx.fillText(clean, cx + 0.9, y + 1.1, maxWidth);
+      ctx.fillStyle = p.engrave_dark_hex;
+      ctx.globalAlpha = 0.92;
+      ctx.fillText(clean, cx - 0.8, y - 0.9, maxWidth);
+      ctx.fillStyle = p.engrave_dark_hex;
+      ctx.globalAlpha = 0.84;
+      ctx.fillText(clean, cx, y, maxWidth);
+      ctx.restore();
+    };
+
+    const titleSize = this.title.length > 8 ? 11.5 : 13.0;
+    drawCarved(this.title, dialCenterY - dialH * 0.34, titleSize, textMaxW);
+    if (this.subtitle.length > 0) {
+      drawCarved(this.subtitle.toUpperCase(), dialCenterY - dialH * 0.06, 9.0, textMaxW);
+    }
+    drawCarved(`@${this.ownerName}`, dialCenterY + dialH * 0.20, 10.5, textMaxW);
+    drawCarved(this.earnedDate, dialCenterY + dialH * 0.44, 8.8, textMaxW, '600');
+
+    // 底部 5 段开口六边形 + 内部实心播放三角 MoviePilot 印记（对齐 iOS 底部落款位置）
     const drawMakerMarkPass = (ox: number, oy: number, color: string, alpha: number) => {
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
-      ctx.lineWidth = 2.1;
+      ctx.lineWidth = 1.9;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
 
-      const r = 10.5;
-      const my = dialCenterY - dialH * 0.62 + oy;
+      const r = 8.5;
+      const my = dialCenterY + dialH * 0.78 + oy;
       const mx = cx + ox;
 
-      // 5 段开口正六边形（保留右上第 6 段开口）
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
         const a = (Math.PI / 3) * i - Math.PI / 6;
@@ -428,7 +575,6 @@ export struct CommunityMedal3DComponent {
       }
       ctx.stroke();
 
-      // 内部 MoviePilot 实心播放三角
       ctx.beginPath();
       ctx.moveTo(mx - r * 0.28, my - r * 0.38);
       ctx.lineTo(mx + r * 0.44, my);
@@ -438,38 +584,9 @@ export struct CommunityMedal3DComponent {
       ctx.restore();
     };
 
-    // Pass 1: 底部受光亮边 -> Pass 2: 顶部凹槽暗影 -> Pass 3: 主刻印
-    drawMakerMarkPass(0.9, 1.1, p.engrave_light_hex, 0.78);
-    drawMakerMarkPass(-0.8, -0.9, p.engrave_dark_hex, 0.90);
+    drawMakerMarkPass(0.8, 1.0, p.engrave_light_hex, 0.76);
+    drawMakerMarkPass(-0.7, -0.8, p.engrave_dark_hex, 0.90);
     drawMakerMarkPass(0, 0, p.engrave_dark_hex, 0.84);
-
-    const drawCarved = (text: string, y: number, size: number, maxWidth: number) => {
-      const clean = (text ?? '').trim();
-      if (!clean) { return; }
-      ctx.save();
-      ctx.font = `bold ${size}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      // Pass 1: 底部高光受光边
-      ctx.fillStyle = p.engrave_light_hex;
-      ctx.globalAlpha = 0.82;
-      ctx.fillText(clean, cx + 1.0, y + 1.2, maxWidth);
-      // Pass 2: 顶部深色凹槽阴影
-      ctx.fillStyle = p.engrave_dark_hex;
-      ctx.globalAlpha = 0.92;
-      ctx.fillText(clean, cx - 0.9, y - 1.0, maxWidth);
-      // Pass 3: 主凹雕文字
-      ctx.fillStyle = p.engrave_dark_hex;
-      ctx.globalAlpha = 0.84;
-      ctx.fillText(clean, cx, y, maxWidth);
-      ctx.restore();
-    };
-
-    const textMaxW = dialW * 0.92;
-    drawCarved('MOVIEPILOT', dialCenterY - dialH * 0.28, 9.5, textMaxW);
-    drawCarved(this.title, dialCenterY - dialH * 0.02, 13.5, textMaxW);
-    drawCarved(`@${this.ownerName}`, dialCenterY + dialH * 0.24, 11.0, textMaxW);
-    drawCarved(this.earnedDate, dialCenterY + dialH * 0.46, 9.5, textMaxW);
     ctx.restore();
   }
 
@@ -479,10 +596,10 @@ export struct CommunityMedal3DComponent {
   }
 
   private flipSmoothly(): void {
-    const baseTurn = Math.round(this.rotY / 360) * 360;
-    const targetRotY = this.isShowingBack() ? baseTurn : baseTurn + 180;
-    this.getUIContext().animateTo({ curve: curves.springMotion(0.50, 0.84) }, () => {
-      this.rotY = targetRotY;
+    this.lastInteractMs = Date.now();
+    this.targetFaceAngle = this.targetFaceAngle + 180;
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.46, 0.80) }, () => {
+      this.rotY = this.targetFaceAngle;
       this.rotX = 0;
     });
   }
@@ -490,19 +607,23 @@ export struct CommunityMedal3DComponent {
   build() {
     Column({ space: this.resolvedMedalSize() < 200 ? 8 : 12 }) {
       Stack({ alignContent: Alignment.Center }) {
-        // 圆形金属柔和光晕底座（绝无方形硬边）
+        // 大面积柔和氛围光晕（随勋章主色动态过渡）
         Column()
-          .width(this.resolvedMedalSize() + 8)
-          .height(this.resolvedMedalSize() + 8)
-          .borderRadius(Math.round((this.resolvedMedalSize() + 8) / 2))
+          .width(Math.round(this.resolvedMedalSize() * 1.24))
+          .height(Math.round(this.resolvedMedalSize() * 1.24))
+          .borderRadius(Math.round(this.resolvedMedalSize() * 0.62))
           .radialGradient({
             center: ['50%', '50%'],
-            radius: Math.round((this.resolvedMedalSize() + 8) / 2),
-            colors: [[`${this.palette().rim_hex}`, 0.0], ['#00000000', 1.0]]
+            radius: Math.round(this.resolvedMedalSize() * 0.62),
+            colors: [
+              [`${this.palette().rim_hex}`, 0.0],
+              [`${this.palette().base_hex}`, 0.45],
+              ['#00000000', 1.0]
+            ]
           })
-          .opacity(this.isDark ? 0.14 : 0.09)
+          .opacity(this.isDark ? 0.24 : 0.16)
 
-        // 3D 透视旋转勋章主体
+        // 3D 透视旋转勋章主体（支持点击直接翻转 + 阻尼拖拽回正）
         Stack({ alignContent: Alignment.Center }) {
           if (!this.isShowingBack()) {
             Stack({ alignContent: Alignment.Center }) {
@@ -572,52 +693,54 @@ export struct CommunityMedal3DComponent {
         }
         .width(this.resolvedMedalSize() + 4)
         .height(this.resolvedMedalSize() + 4)
+        .scale({ x: this.entranceScale, y: this.entranceScale })
         .rotate({ x: 0, y: 1, z: 0, angle: this.rotY, perspective: 12 })
         .rotate({ x: 1, y: 0, z: 0, angle: this.rotX, perspective: 12 })
         .gesture(
-          PanGesture({ distance: 2 })
-            .onActionStart(() => {
-              this.dragStartRotY = this.rotY;
-              this.dragStartRotX = this.rotX;
-            })
-            .onActionUpdate((ev: GestureEvent) => {
-              this.rotY = this.dragStartRotY + ev.offsetX * 0.45;
-              this.rotX = Math.max(-24, Math.min(24, this.dragStartRotX - ev.offsetY * 0.18));
-            })
-            .onActionEnd(() => {
-              this.getUIContext().animateTo({ curve: curves.springMotion(0.45, 0.82) }, () => {
-                this.rotX = 0;
-              });
-            })
+          GestureGroup(
+            GestureMode.Exclusive,
+            PanGesture({ distance: 4 })
+              .onActionStart(() => {
+                this.isDragging = true;
+                this.lastInteractMs = Date.now();
+              })
+              .onActionUpdate((ev: GestureEvent) => {
+                this.lastInteractMs = Date.now();
+                const rawYaw = ev.offsetX * 0.55;
+                const yawLimit = 52;
+                const clampedYaw = Math.abs(rawYaw) > 95
+                  ? rawYaw
+                  : yawLimit * Math.tanh(rawYaw / yawLimit);
+                const rawPitch = -ev.offsetY * 0.25;
+                const pitchLimit = 26;
+                this.rotY = this.targetFaceAngle + clampedYaw;
+                this.rotX = pitchLimit * Math.tanh(rawPitch / pitchLimit);
+              })
+              .onActionEnd((ev: GestureEvent) => {
+                this.isDragging = false;
+                this.lastInteractMs = Date.now();
+                // 滑动幅度较大时顺势翻面，否则阻尼回稳至当前面
+                if (ev.offsetX > 110) {
+                  this.targetFaceAngle += 180;
+                } else if (ev.offsetX < -110) {
+                  this.targetFaceAngle -= 180;
+                }
+                this.getUIContext().animateTo({ curve: curves.springMotion(0.46, 0.80) }, () => {
+                  this.rotY = this.targetFaceAngle;
+                  this.rotX = 0;
+                });
+              }),
+            TapGesture({ count: 1 })
+              .onAction(() => {
+                this.flipSmoothly();
+              })
+          )
         )
       }
-      .width(this.resolvedMedalSize() + 16)
-      .height(this.resolvedMedalSize() + 16)
+      .width(Math.round(this.resolvedMedalSize() * 1.24))
+      .height(Math.round(this.resolvedMedalSize() * 1.12))
 
-      Row({ space: 10 }) {
-        Button() {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-              .fontSize(this.resolvedMedalSize() < 200 ? 13 : 14)
-              .fontColor([mpPrimaryText(this.isDark)])
-            Text(this.isShowingBack() ? '翻转至正面' : '翻转查看背面雕刻')
-              .fontSize(this.resolvedMedalSize() < 200 ? 12 : 13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(mpPrimaryText(this.isDark))
-          }
-          .padding({
-            left: this.resolvedMedalSize() < 200 ? 12 : 16,
-            right: this.resolvedMedalSize() < 200 ? 12 : 16
-          })
-        }
-        .height(this.resolvedMedalSize() < 200 ? 32 : 36)
-        .borderRadius(this.resolvedMedalSize() < 200 ? 16 : 18)
-        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-        .border({ width: 0.6, color: HarmonyThemeColors.borderSubtle(this.isDark), radius: this.resolvedMedalSize() < 200 ? 16 : 18 })
-        .onClick(() => this.flipSmoothly())
-      }
-
-      Text(this.resolvedMedalSize() < 200 ? '左右滑动 360° 旋转检视' : '左右滑动 360° 旋转检视金属浮雕与背面三遍凹雕')
+      Text(this.isShowingBack() ? '点击勋章翻回正面 · 拖动检视金属雕刻' : '点击勋章翻转背面 · 拖动检视金属质感')
         .fontSize(this.resolvedMedalSize() < 200 ? 11 : 12)
         .fontColor(mpSecondaryText(this.isDark))
         .textAlign(TextAlign.Center)
@@ -626,7 +749,7 @@ export struct CommunityMedal3DComponent {
   }
 }
 
-/** 仪表盘嵌入式自适应列社区勋章矩阵组件（与 iOS `NativeCommunityMedalsWidget` 视觉一致）。 */
+/** 仪表盘嵌入式自适应列社区勋章矩阵组件（对齐 iOS 氛围光晕、等级铭牌与佩戴印记）。 */
 @Component
 export struct NativeCommunityMedalsWidget {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
@@ -652,6 +775,14 @@ export struct NativeCommunityMedalsWidget {
     return '1fr 1fr 1fr 1fr';
   }
 
+  private medalAuraHex(medalId: string): string {
+    return RustCoreBridge.computeMedalPalette(medalId).rim_hex;
+  }
+
+  private isTieredMedal(medalId: string): boolean {
+    return medalId === 'code' || medalId === 'plugin';
+  }
+
   build() {
     CinematicPanel({ panelPadding: 16 }) {
       Column({ space: 12 }) {
@@ -674,30 +805,56 @@ export struct NativeCommunityMedalsWidget {
         Grid() {
           ForEach(this.medals, (medal: MpCommunityMedal) => {
             GridItem() {
-              Column({ space: 4 }) {
-                Stack({ alignContent: Alignment.Bottom }) {
+              Column({ space: 5 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  if (medal.earned) {
+                    Column()
+                      .width(68)
+                      .height(68)
+                      .borderRadius(34)
+                      .radialGradient({
+                        center: ['50%', '50%'],
+                        radius: 34,
+                        colors: [[this.medalAuraHex(medal.id), 0.0], ['#00000000', 1.0]]
+                      })
+                      .opacity(this.isDark ? 0.26 : 0.18)
+                  }
                   MedalRawfileImage({
                     assetName: medal.badgeAsset,
-                    imgSize: 62,
-                    imgOpacity: medal.earned ? 1.0 : 0.32,
+                    imgSize: 60,
+                    imgOpacity: medal.earned ? 1.0 : 0.30,
                     showSoftDropShadow: medal.earned
                   })
                   if (medal.worn || (this.wornMedalId.length > 0 && this.wornMedalId === medal.id)) {
-                    Text('佩戴中')
-                      .fontSize(8.5)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(Color.White)
-                      .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
-                      .borderRadius(7)
-                      .backgroundColor(this.accentHex)
+                    Stack() {
+                      SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+                        .fontSize(15)
+                        .fontColor([this.accentHex])
+                    }
+                    .width(18)
+                    .height(18)
+                    .borderRadius(9)
+                    .backgroundColor(this.isDark ? '#E6141922' : '#F2FFFFFF')
+                    .position({ x: 46, y: 2 })
                   }
                 }
+                .width(68)
+                .height(68)
+
                 Text(medal.title)
                   .fontSize(10.5)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(medal.earned ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+                if (medal.earned) {
+                  HarmonyMedalTierNameplate({
+                    tier: medal.tier,
+                    isTiered: this.isTieredMedal(medal.id),
+                    compact: true
+                  })
+                }
               }
               .width('100%')
               .padding({ top: 4, bottom: 4 })

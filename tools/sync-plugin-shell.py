@@ -90,12 +90,30 @@ def import_from_frontend(source_dir: Path, root: Path = ROOT, shell_version: str
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(item, dst)
 
+    install_pet_surfaces(root, check=False)
     manifest = build_manifest(ssot_dir, shell_version=shell_version)
     (ssot_dir / MANIFEST_NAME).write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     return manifest
+
+
+def install_pet_surfaces(root: Path, check: bool) -> bool:
+    """重新导入前端壳时保留原生卡片适配器。"""
+    shell = root / 'shared/plugin-shell'
+    source = root / 'shared/agent-pet-surfaces.js'
+    target = shell / 'assets/agent-pet-surfaces.js'
+    entry = shell / 'plugin-shell.html'
+    html = entry.read_text(encoding='utf-8')
+    tag = '<script src="./assets/agent-pet-surfaces.js"></script>'
+    if check:
+        return tag in html and target.is_file() and target.read_bytes() == source.read_bytes()
+    target.parent.mkdir(exist_ok=True)
+    shutil.copyfile(source, target)
+    if tag not in html:
+        entry.write_text(html.replace('<head>', '<head>\n    ' + tag, 1), encoding='utf-8')
+    return True
 
 
 def _sync_dir(ssot_dir: Path, dst_dir: Path, check: bool, drifted: list[str], root: Path) -> None:
@@ -146,6 +164,8 @@ def sync_plugin_shell(root: Path = ROOT, check: bool = False) -> list[str]:
         drifted.append("shared/plugin-shell/manifest.json")
         return drifted
 
+    if not install_pet_surfaces(root, check):
+        drifted.append('shared/agent-pet-surfaces.js')
     recorded = json.loads(manifest_path.read_text(encoding="utf-8"))
     computed = build_manifest(ssot_dir, shell_version=recorded.get("shellVersion"))
     if recorded != computed:

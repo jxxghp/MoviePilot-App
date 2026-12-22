@@ -11,6 +11,7 @@ struct PreparedPlaybackTarget: Sendable {
 
 /// 拦截 3xx 重定向的轻量会话代理：遇到 302 立即停止自动跟随，交由调用方校验同源边界后再决定是否剥离直连凭据。
 private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+  /// 预检和转码清理均不跟随重定向。
   func urlSession(
     _ session: URLSession,
     task: URLSessionTask,
@@ -163,7 +164,7 @@ actor PlaybackRouteResolver {
   /// - `server_lan` / `server_wan` 先使用确定的 `User-Agent` 并携带 `route.headers` 执行无跟随 302 预检：
   ///   - 若遇到跨源 302（例如 Emby 302 跳转网盘 CDN），彻底剥离媒体服务器凭据但保留同款 `User-Agent`，确保 CDN 签链校验通过；
   ///   - 若返回 401/403，写入负缓存并返回 `nil` 触发无缝降级；
-  ///   - 若为同源直连流，再构造仅驻留内存的 libVLC 认证直连地址，并透传一致的 `User-Agent`。
+  ///   - 同源直连保留媒体服务请求头与一致的 `User-Agent`。
   func preparePlayableTarget(
     for route: PlaybackRouteCandidate,
     server: String?
@@ -187,13 +188,14 @@ actor PlaybackRouteResolver {
       fallbackUserAgent: effectiveUserAgent
     )
 
+    var directHeaders = route.headers.filter { $0.key.lowercased() != "user-agent" }
+    directHeaders["User-Agent"] = effectiveUserAgent
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
     request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-    for (name, value) in route.headers where !name.isEmpty && !value.isEmpty {
+    for (name, value) in directHeaders where !name.isEmpty && !value.isEmpty {
       request.setValue(value, forHTTPHeaderField: name)
     }
-    request.setValue(effectiveUserAgent, forHTTPHeaderField: "User-Agent")
 
     do {
       let (_, response) = try await preflightSession.data(for: request)
@@ -212,22 +214,31 @@ actor PlaybackRouteResolver {
             return PreparedPlaybackTarget(
               route: route, url: resolvedLocation, headers: safeCrossOriginHeaders)
           }
-          let authedRedirect = PlaybackRoutePlanner.buildVlcDirectURL(
-            url: resolvedLocation, headers: route.headers)
-          return PreparedPlaybackTarget(
-            route: route, url: authedRedirect, headers: safeCrossOriginHeaders)
+          return PreparedPlaybackTarget(route: route, url: resolvedLocation, headers: directHeaders)
         }
       }
     } catch {
-      // 网络瞬间超时或 TLS 失败：标记负缓存并立即降级，避免 VLCKit 长时间卡顿。
+      // 网络瞬间超时或 TLS 失败时，记录该路由暂不可用。
       markRouteFailed(server: server, url: route.url)
       return nil
     }
 
-    let authedDirect = PlaybackRoutePlanner.buildVlcDirectURL(url: url, headers: route.headers)
-    return PreparedPlaybackTarget(route: route, url: authedDirect, headers: safeCrossOriginHeaders)
+    return PreparedPlaybackTarget(route: route, url: url, headers: directHeaders)
   }
 
+  /// 仅清理当前设备的指定转码，缺少会话或地址时不发送请求。
+  func stopEncoding(_ session: EmbyDirectSession, deviceID: String) async -> Bool {
+    guard let url = session.stopURL(deviceID: deviceID) else { return false }
+    var request = URLRequest(url: url)
+    request.httpMethod = "DELETE"
+    request.allHTTPHeaderFields = session.headers
+    guard let (_, response) = try? await preflightSession.data(for: request),
+      let status = (response as? HTTPURLResponse)?.statusCode
+    else { return false }
+    return (200..<300).contains(status) || status == 404
+  }
+
+  /// 收集并发探测结果。
   private func probeConcurrently(_ urls: [String]) async -> [RouteProbeOutcome] {
     let session = probeSession
     return await withTaskGroup(of: RouteProbeOutcome.self) { group in
@@ -263,7 +274,8 @@ actor PlaybackRouteResolver {
         return RouteProbeOutcome(url: rawURL, reachable: false, latencyMs: nil)
       }
       let elapsed = startedAt.duration(to: .now)
-      let ms = Int(elapsed.components.seconds * 1_000)
+      let ms =
+        Int(elapsed.components.seconds * 1_000)
         + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
       return RouteProbeOutcome(url: rawURL, reachable: true, latencyMs: max(1, ms))
     } catch {

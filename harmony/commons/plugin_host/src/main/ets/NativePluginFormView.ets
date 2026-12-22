@@ -1,23 +1,39 @@
 import { webview } from '@kit.ArkWeb';
+import { common } from '@kit.AbilityKit';
+import { HarmonyPluginNativeCapabilities } from './runtime/HarmonyPluginNativeCapabilities';
 import { HarmonyLocalPluginShellView } from './runtime/HarmonyLocalPluginShellView';
 import { HarmonyPluginHeaderAction } from './runtime/HarmonyPluginHostBridgeV2';
 import { RustCoreBridge, MpRemoteImage } from '@moviepilot/core_rust_bridge';
+import { PluginDataImage, collectPluginDataImages, hasPluginDataImages, pluginDataChildren, pluginDataComponent, pluginDataCentersContent,
+  resolvePluginDataImageSource } from './PluginDataImages';
+import {
+  NativePluginStyledPageView,
+  StyledPluginNode,
+  compileStyledPluginTree,
+  hasEmbeddedPluginStyles
+} from './PluginStyledPageView';
 import {
   CinematicPanel,
   NativeAdaptiveBadge,
   NativeAdaptivePill,
   HarmonyAppearanceStore,
+  harmonyText,
   HarmonyThemeColors,
   HarmonyPluginSheetSkeleton,
+  HarmonyFormDivider,
+  HarmonyFormInputRow,
+  HarmonyFormMultilineRow,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
 
+/** 插件选择字段的显示标题与提交值。 */
 export interface PluginSelectOption {
   title: string;
   value: string;
 }
 
+/** 原生插件表单字段及其可见性和候选项。 */
 export interface PluginFieldPlan {
   component: string;
   modelKey?: string;
@@ -30,6 +46,7 @@ export interface PluginFieldPlan {
   items?: PluginSelectOption[];
 }
 
+/** 遗留 Vue 插件向原生标题栏公开的动作。 */
 export interface VueChromeAction {
   id: string;
   title: string;
@@ -37,6 +54,7 @@ export interface VueChromeAction {
   enabled: boolean;
 }
 
+/** 遗留 Vue 插件请求的原生确认框内容。 */
 export interface VueChromeConfirmation {
   id: string;
   title: string;
@@ -71,15 +89,31 @@ export interface PluginProgressGroup {
   bars: PluginProgressSpec[];
 }
 
-/** 从插件 JSON 提取的原生展示块，保留容器内的线性进度组件。 */
+/** 插件图表的一条序列数据及可读标签。 */
+interface PluginChartPoint {
+  label: string;
+  value: number;
+}
+
+/** 插件图表在原生数据页与仪表盘中共用的展示值。 */
+interface PluginChartData {
+  type: string;
+  points: PluginChartPoint[];
+}
+
+/** 从插件 JSON 提取的原生展示块。 */
 export interface PluginDataBlock {
   id: string;
-  kind: string; // 'alert' | 'heading' | 'chip' | 'text' | 'card' | 'image' | 'table' | 'stat_grid' | 'progress' | 'progress_group'
+  kind: string;
   title: string;
   subtitle?: string;
   body: string;
   tone: string;
   imageUrl?: string;
+  images?: PluginDataImage[];
+  cellImages?: PluginDataImage[][][];
+  headerImages?: PluginDataImage[][];
+  columnWidths?: number[];
   chips?: string[];
   headers?: string[];
   rows?: string[][];
@@ -87,6 +121,7 @@ export interface PluginDataBlock {
   progress?: PluginProgressSpec;
   progressGroup?: PluginProgressGroup;
   progressGroups?: PluginProgressGroup[];
+  chart?: PluginChartData;
 }
 
 /**
@@ -97,12 +132,14 @@ export class HarmonyVueChromeController {
   invokeActionHandler: ((actionId: string) => void) | null = null;
   requestCloseHandler: (() => boolean) | null = null;
 
+  /** 将标题栏动作转交当前插件容器。 */
   invokeAction(actionId: string): void {
     if (this.invokeActionHandler) {
       this.invokeActionHandler(actionId);
     }
   }
 
+  /** 尝试关闭当前插件内部弹层，返回是否已经处理。 */
   requestClose(): boolean {
     if (this.requestCloseHandler) {
       return this.requestCloseHandler();
@@ -111,18 +148,22 @@ export class HarmonyVueChromeController {
   }
 }
 
+/** 为受控 Web 容器转发标题栏桥接消息。 */
 class HarmonyChromeBridgeProxy {
   private handler: (rawJson: string) => void;
 
+  /** 保存由宿主提供的消息处理器。 */
   constructor(handler: (rawJson: string) => void) {
     this.handler = handler;
   }
 
+  /** 转发原始消息，由宿主执行协议校验。 */
   postMessage(rawJson: string): void {
     this.handler(rawJson);
   }
 }
 
+/** 只将非空且非数组的 JSON 对象转换为键值表。 */
 function asObj(v: Object | null | undefined): Record<string, Object> | null {
   if (v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v)) {
     return v as Record<string, Object>;
@@ -130,6 +171,7 @@ function asObj(v: Object | null | undefined): Record<string, Object> | null {
   return null;
 }
 
+/** 读取 JSON 数组，其余输入回退为空列表。 */
 function asList(v: Object | null | undefined): Object[] {
   if (v !== null && v !== undefined && Array.isArray(v)) {
     return v as Object[];
@@ -137,6 +179,7 @@ function asList(v: Object | null | undefined): Object[] {
   return [];
 }
 
+/** 读取可显示字符串，避免将空值转换成文字 null。 */
 function readStr(obj: Record<string, Object> | null, key: string, fallback: string = ''): string {
   if (!obj) { return fallback; }
   const v = obj[key];
@@ -145,6 +188,7 @@ function readStr(obj: Record<string, Object> | null, key: string, fallback: stri
   return s === 'null' ? fallback : s;
 }
 
+/** 兼容布尔值和字符串形式的插件属性。 */
 function readBool(obj: Record<string, Object> | null, key: string, fallback: boolean = false): boolean {
   if (!obj) { return fallback; }
   const v = obj[key];
@@ -257,6 +301,7 @@ function colorWithOpacity(color: string, opacity: number): string {
   return `#${scaled}${hasAlpha ? color.slice(3) : color.slice(1)}`;
 }
 
+/** 浅复制字段映射，避免表单草稿直接修改原始模板。 */
 function copyRecord(src: Record<string, Object>): Record<string, Object> {
   const next: Record<string, Object> = {};
   const keys = Object.keys(src);
@@ -267,6 +312,7 @@ function copyRecord(src: Record<string, Object>): Record<string, Object> {
   return next;
 }
 
+/** 解开 V3 响应信封，并兼容直接返回模板的旧插件。 */
 function unwrapV3Envelope(rawJson: string): Record<string, Object> | null {
   try {
     if (!rawJson || rawJson.trim().length === 0) { return null; }
@@ -400,6 +446,7 @@ function extractFallbackFormFields(nodes: Object[], out: PluginFieldPlan[], inhe
   }
 }
 
+/** 聚合可读文字，图片按钮的 tooltip 不作为可见标签。 */
 function collectPlainText(node: Record<string, Object> | null): string {
   if (!node) { return ''; }
   const comp = readStr(node, 'component');
@@ -412,9 +459,10 @@ function collectPlainText(node: Record<string, Object> | null): string {
   const props = asObj(node['props']);
   const propTitle = readStr(props, 'title').trim();
   const propText = readStr(props, 'text').trim();
-  if (propTitle.length > 0 && !parts.includes(propTitle)) { parts.push(propTitle); }
+  const imageButton = pluginDataComponent(node) === 'vbtn' && hasPluginDataImages(node);
+  if (!imageButton && propTitle.length > 0 && !parts.includes(propTitle)) { parts.push(propTitle); }
   if (propText.length > 0 && !parts.includes(propText)) { parts.push(propText); }
-  const children = asList(node['content']);
+  const children = pluginDataChildren(node);
   for (let i = 0; i < children.length; i++) {
     const childText = collectPlainText(asObj(children[i]));
     if (childText.length > 0) {
@@ -424,32 +472,26 @@ function collectPlainText(node: Record<string, Object> | null): string {
   return parts.join(' ').trim();
 }
 
-function resolvePluginAssetUrl(rawSrc: string, serverUrl: string): string {
-  const s = rawSrc.trim();
-  if (s.length === 0) { return ''; }
-  if (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('data:image/')) {
-    return s;
-  }
-  const cleanBase = serverUrl.replace(/\/+$/, '');
-  if (cleanBase.length === 0) { return s; }
-  return s.startsWith('/') ? `${cleanBase}${s}` : `${cleanBase}/${s}`;
-}
-
-function extractTableBlock(node: Record<string, Object>, id: string): PluginDataBlock | null {
+/** 提取表格文字与图片，统一整列宽度以保持表头、文字行和图片行对齐。 */
+function extractTableBlock(node: Record<string, Object>, id: string, serverUrl: string): PluginDataBlock | null {
   const headers: string[] = [];
   const rows: string[][] = [];
+  const headerImages: PluginDataImage[][] = [];
+  const cellImages: PluginDataImage[][][] = [];
+  const columnWidths: number[] = [];
 
   const walkTable = (cur: Record<string, Object> | null, inHead: boolean): void => {
     if (!cur) { return; }
     const tag = readStr(cur, 'component').toLowerCase();
     if (tag === 'thead') {
-      const ch = asList(cur['content']);
+      const ch = pluginDataChildren(cur);
       for (let i = 0; i < ch.length; i++) { walkTable(asObj(ch[i]), true); }
       return;
     }
     if (tag === 'tr') {
-      const cells = asList(cur['content']);
+      const cells = pluginDataChildren(cur);
       const rowCells: string[] = [];
+      const rowImages: PluginDataImage[][] = [];
       let isHeaderRow = inHead;
       for (let c = 0; c < cells.length; c++) {
         const cellObj = asObj(cells[c]);
@@ -458,18 +500,25 @@ function extractTableBlock(node: Record<string, Object>, id: string): PluginData
         if (cTag === 'th') { isHeaderRow = true; }
         if (cTag === 'th' || cTag === 'td') {
           rowCells.push(collectPlainText(cellObj));
+          const images = collectPluginDataImages(cellObj, serverUrl);
+          rowImages.push(images);
+          const index = rowCells.length - 1;
+          columnWidths[index] = images.reduce((width: number, img: PluginDataImage): number =>
+            Math.max(width, img.width ?? 120), columnWidths[index] ?? 108);
         }
       }
       if (rowCells.length > 0) {
         if (isHeaderRow && headers.length === 0) {
           for (let h = 0; h < rowCells.length; h++) { headers.push(rowCells[h]); }
+          headerImages.push(...rowImages);
         } else {
           rows.push(rowCells);
+          cellImages.push(rowImages);
         }
       }
       return;
     }
-    const ch = asList(cur['content']);
+    const ch = pluginDataChildren(cur);
     for (let i = 0; i < ch.length; i++) { walkTable(asObj(ch[i]), inHead); }
   };
 
@@ -482,7 +531,10 @@ function extractTableBlock(node: Record<string, Object>, id: string): PluginData
     body: '',
     tone: 'default',
     headers: headers,
-    rows: rows
+    rows: rows,
+    cellImages: cellImages,
+    headerImages: headerImages,
+    columnWidths: columnWidths
   };
 }
 
@@ -494,6 +546,7 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
   const bodyLines: string[] = [];
   const chips: string[] = [];
   let imageUrl = '';
+  const images = collectPluginDataImages(cardNode, serverUrl);
 
   const walkCard = (cur: Record<string, Object> | null): void => {
     if (!cur) { return; }
@@ -501,10 +554,10 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
     if (isNonVisualPluginTag(comp)) { return; }
     const cProps = asObj(cur['props']);
     const lower = comp.toLowerCase();
-    if (lower === 'vimg' || lower === 'img') {
+    if (['vimg', 'img', 'vcarouselitem'].includes(pluginDataComponent(cur))) {
       const src = readStr(cProps, 'src') || readStr(cProps, 'lazy-src');
       if (src.length > 0 && imageUrl.length === 0) {
-        imageUrl = resolvePluginAssetUrl(src, serverUrl);
+        imageUrl = resolvePluginDataImageSource(src, serverUrl);
       }
       return;
     }
@@ -552,6 +605,7 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
     body: bodyLines.join('\n'),
     tone: readStr(props, 'color', 'default'),
     imageUrl: imageUrl.length > 0 ? imageUrl : undefined,
+    images: images,
     chips: chips.length > 0 ? chips : undefined,
     progressGroups: progressGroups
   };
@@ -559,6 +613,7 @@ function extractCardSummary(cardNode: Record<string, Object>, serverUrl: string,
 
 /** 识别统计网格，并为每个统计单元保留其进度条。 */
 function tryExtractStatGridFromRow(rowNode: Record<string, Object>, id: string): PluginDataBlock | null {
+  if (hasPluginDataImages(rowNode)) { return null; }
   const cols = asList(rowNode['content']);
   if (cols.length < 2) { return null; }
   const stats: PluginStatCell[] = [];
@@ -605,18 +660,52 @@ function tryExtractStatGridFromRow(rowNode: Record<string, Object>, id: string):
   };
 }
 
+/** 解析仪表盘常见的 ApexCharts 序列，保留数值、分类与序列名称。 */
+function readPluginChart(props: Record<string, Object> | null, id: string): PluginDataBlock {
+  const options = asObj(props?.['options']);
+  const axis = asObj(options?.['xaxis']);
+  const labels = asList(options?.['labels'] ?? axis?.['categories']);
+  const type = readStr(asObj(options?.['chart']), 'type', readStr(props, 'type', 'bar')).toLowerCase();
+  const points: PluginChartPoint[] = [];
+  const series = asList(props?.['series']);
+
+  for (let i = 0; i < series.length && points.length < 32; i++) {
+    const item = asObj(series[i]);
+    const grouped = Array.isArray(item?.['data']);
+    const data: Object[] = grouped ? asList(item?.['data']) : [series[i]];
+    const name = readStr(item, 'name');
+    for (let j = 0; j < data.length && points.length < 32; j++) {
+      const value = data[j];
+      const point = asObj(value);
+      const pair = asList(value);
+      const rawValue = point ? point['y'] : (pair.length >= 2 ? pair[1] : value);
+      if (typeof rawValue !== 'number' || !Number.isFinite(rawValue)) { continue; }
+      const index = grouped ? j : i;
+      const labelValue = point?.['x'] ?? pair[0] ?? labels[index];
+      const label = typeof labelValue === 'string' || typeof labelValue === 'number' ? String(labelValue) : String(index + 1);
+      points.push({ label: name ? `${name} · ${label}` : label, value: rawValue });
+    }
+  }
+  return {
+    id: id, kind: 'chart', tone: 'default',
+    title: readStr(asObj(options?.['title']), 'text'), body: readStr(asObj(options?.['noData']), 'text'),
+    chart: { type: type, points: points }
+  };
+}
+
 /** 将 Vuetify 数据页 JSON 节点提取为鸿蒙原生展示块。 */
-function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: string = ''): void {
+function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: string = '', inheritedCenter: boolean = false): void {
   for (let i = 0; i < nodes.length; i++) {
     const node = asObj(nodes[i]);
     if (!node) { continue; }
     const comp = readStr(node, 'component');
     if (isNonVisualPluginTag(comp)) { continue; }
-    const lower = comp.toLowerCase();
+    const lower = pluginDataComponent(node);
     const props = asObj(node['props']);
     const text = typeof node['text'] === 'string' ? (node['text'] as string) : '';
-    const content = asList(node['content']);
+    const content = pluginDataChildren(node);
     const style = readStr(props, 'style') || readStr(node, 'style');
+    const centered = inheritedCenter || pluginDataCentersContent(node);
 
     if (lower === 'div' && readStyleValue(style, 'position').toLowerCase() === 'relative' && content.length > 0) {
       const allProgressChildren = content.every((child: Object) => {
@@ -639,6 +728,11 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
       }
     }
 
+    if (lower === 'vapexchart' || lower === 'vchart') {
+      out.push(readPluginChart(props, `b_${out.length}`));
+      continue;
+    }
+
     if (lower === 'vprogresslinear') {
       const progress = parseProgressSpec(node);
       out.push({
@@ -652,8 +746,8 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
       continue;
     }
 
-    if (comp === 'VTable' || comp === 'VSimpleTable' || lower === 'table') {
-      const tbl = extractTableBlock(node, `b_${out.length}`);
+    if (['vtable', 'vsimpletable', 'table'].includes(lower)) {
+      const tbl = extractTableBlock(node, `b_${out.length}`, serverUrl);
       if (tbl) {
         out.push(tbl);
         continue;
@@ -668,16 +762,16 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
       }
     }
 
-    if (lower === 'vimg' || lower === 'img') {
-      const src = resolvePluginAssetUrl(readStr(props, 'src') || readStr(props, 'lazy-src'), serverUrl);
-      if (src.length > 0) {
+    if (['vimg', 'img', 'vcarouselitem', 'vcarousel', 'vbtn', 'a'].includes(lower)) {
+      const images = collectPluginDataImages(node, serverUrl, undefined, centered);
+      if (images.length > 0) {
         out.push({
           id: `b_${out.length}`,
-          kind: 'image',
-          title: readStr(props, 'alt') || readStr(props, 'title'),
-          body: '',
+          kind: lower === 'vcarousel' ? 'carousel' : 'image',
+          title: '',
+          body: ['vbtn', 'a'].includes(lower) ? collectPlainText(node) : '',
           tone: 'default',
-          imageUrl: src
+          images: images
         });
         continue;
       }
@@ -686,7 +780,7 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
     if (comp === 'VCard') {
       // 如果 VCard 内不含嵌套表格，则聚合为结构化原生卡片
       const rawCardJson = JSON.stringify(node);
-      if (!rawCardJson.includes('"VTable"') && !rawCardJson.includes('"table"')) {
+      if (!/"(?:v-?table|table|vsimpletable)"/i.test(rawCardJson)) {
         const cardBlk = extractCardSummary(node, serverUrl, `b_${out.length}`);
         if (cardBlk) {
           out.push(cardBlk);
@@ -706,7 +800,8 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
           title: title,
           body: body,
           tone: readStr(props, 'type', 'info'),
-          progressGroups: progressGroups
+          progressGroups: progressGroups,
+          images: collectPluginDataImages(node, serverUrl)
         });
         continue;
       }
@@ -726,11 +821,37 @@ function extractDataBlocks(nodes: Object[], out: PluginDataBlock[], serverUrl: s
     }
 
     if (content.length > 0) {
-      extractDataBlocks(content, out, serverUrl);
+      extractDataBlocks(content, out, serverUrl, centered);
     }
   }
 }
 
+/** 解析已声明原生模式的仪表盘节点，避免渲染过深或过大的卡片。 */
+export function pluginDashboardBlocks(nodes: Object[], serverUrl: string): PluginDataBlock[] {
+  let level: Object[][] = [nodes];
+  let count = 0;
+  for (let depth = 0; level.length > 0; depth++) {
+    if (depth > 20) { return []; }
+    const next: Object[][] = [];
+    for (const branch of level) {
+      count += branch.length;
+      if (count > 1200) { return []; }
+      for (const value of branch) {
+        const node = asObj(value);
+        if (!node) { continue; }
+        const children = pluginDataChildren(node);
+        if (children.length > 0) { next.push(children); }
+      }
+    }
+    level = next;
+  }
+
+  const parsed: PluginDataBlock[] = [];
+  extractDataBlocks(nodes, parsed, serverUrl);
+  return parsed;
+}
+
+/** 转义受控桥接脚本中的单引号字符串。 */
 function jsEscape(raw: string): string {
   return raw
     .replace(/\\/g, '\\\\')
@@ -763,18 +884,84 @@ export struct NativePluginDataPageView {
   onLegacyFallbackChange: (legacy: boolean) => void = () => {};
   @State private renderMode: string = 'vuetify';
   @State private blocks: PluginDataBlock[] = [];
+  @State private styledNodes: StyledPluginNode[] = [];
 
+  /** 解析插件展示文档，内嵌 `<style>` 页面走原生样式树渲染，其余保留结构化数据块。 */
   aboutToAppear(): void {
     const unwrapped = unwrapV3Envelope(this.documentJson);
     const mode = readStr(unwrapped, 'render_mode', 'vuetify').toLowerCase();
     this.renderMode = mode;
     if (mode !== 'vue' && unwrapped) {
       const pageNodes = asList(unwrapped['page']);
-      const parsed: PluginDataBlock[] = [];
-      extractDataBlocks(pageNodes, parsed, this.serverUrl);
-      this.blocks = parsed;
+      if (hasEmbeddedPluginStyles(pageNodes)) {
+        const contentWidth = Math.max(200, Math.min(828, this.windowWidthVp - 32));
+        this.styledNodes = compileStyledPluginTree(pageNodes, this.serverUrl, contentWidth, this.accentHex, this.isDark);
+      }
+      if (this.styledNodes.length === 0) {
+        const parsed: PluginDataBlock[] = [];
+        extractDataBlocks(pageNodes, parsed, this.serverUrl);
+        this.blocks = parsed;
+      }
     }
   }
+
+  /** 构建原生插件数据页，或在页面使用 Vue 联邦模式时显示隔离容器。 */
+  build() {
+    if (this.renderMode === 'vue' || (this.styledNodes.length === 0 && this.blocks.length === 0)) {
+      IsolatedVuePluginWebView({
+        pluginId: this.pluginId,
+        serverUrl: this.serverUrl,
+        authToken: this.authToken,
+        userName: this.userName,
+        userAvatar: this.userAvatar,
+        isSuperuser: this.isSuperuser,
+        switchesToConfig: false,
+        chromeController: this.chromeController,
+        onChromeTitleChange: this.onChromeTitleChange,
+        onChromeActionsChange: this.onChromeActionsChange,
+        onRequestDismiss: this.onRequestDismiss,
+        onLegacyFallbackChange: this.onLegacyFallbackChange
+      })
+    } else if (this.styledNodes.length > 0) {
+      Scroll() {
+        Column() {
+          NativePluginStyledPageView({ nodes: this.styledNodes })
+            .constraintSize({ maxWidth: 860 })
+            .padding({ left: 16, right: 16, top: 8, bottom: 28 })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+      }
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+    } else {
+      Scroll() {
+        Column() {
+          NativePluginDataBlocksView({ blocks: this.blocks })
+            .constraintSize({ maxWidth: 860 })
+            .padding({ left: 16, right: 16, top: 8, bottom: 28 })
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
+      }
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+    }
+  }
+}
+
+/** 与插件数据页共用的原生展示组件，适配仪表盘外层滚动。 */
+@Component
+export struct NativePluginDataBlocksView {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
+  @Prop blocks: PluginDataBlock[] = [];
 
   /** 将告警和进度条语义颜色映射为 Harmony 原生颜色。 */
   private alertTint(tone: string): string {
@@ -791,6 +978,41 @@ export struct NativePluginDataPageView {
     if (this.windowWidthVp >= 840) { return '1fr 1fr 1fr 1fr'; }
     if (this.windowWidthVp >= 560) { return '1fr 1fr 1fr'; }
     return '1fr 1fr';
+  }
+
+  /** 所有图片分支共用正式加载器，并遵守节点尺寸、圆角、裁剪与居中意图。 */
+  @Builder
+  private pluginImage(img: PluginDataImage) {
+    Row() {
+      MpRemoteImage({
+        src: img.src,
+        imgWidth: img.width ?? '100%',
+        imgHeight: img.height,
+        imgRadius: img.radius,
+        fit: img.cover ? ImageFit.Cover : ImageFit.Contain,
+        placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
+      })
+        .accessibilityText(img.alt)
+    }
+    .width('100%')
+    .justifyContent(img.centered ? FlexAlign.Center : FlexAlign.Start)
+  }
+
+  /** 表格每列统一尺寸，表头和所有数据行使用同一份规划结果。 */
+  private tableColumnWidth(block: PluginDataBlock, index: number): number {
+    return block.columnWidths && index < block.columnWidths.length ? block.columnWidths[index] : 108;
+  }
+
+  /** 返回当前单元格保留的图片，缺失或纯文字单元格为空列表。 */
+  private tableImages(block: PluginDataBlock, row: number, column: number): PluginDataImage[] {
+    if (row < 0) { return block.headerImages ? block.headerImages[column] ?? [] : []; }
+    if (!block.cellImages || row >= block.cellImages.length) { return []; }
+    return block.cellImages[row][column] ?? [];
+  }
+
+  /** 轮播容器包含最高的一项，避免指示器压到图片。 */
+  private carouselHeight(images: PluginDataImage[]): number {
+    return images.reduce((height: number, img: PluginDataImage): number => Math.max(height, img.height), 0) + 24;
   }
 
   /** 绘制按样式分组的单条或叠放线性进度条。 */
@@ -815,217 +1037,264 @@ export struct NativePluginDataPageView {
     .borderRadius(group.radius)
   }
 
-  /** 构建原生插件数据页，或在页面使用 Vue 联邦模式时显示隔离容器。 */
+  /** 为图表与数值明细复用同一套可辨识颜色。 */
+  private chartColor(index: number): string {
+    const colors = ['#8A5CE6', '#DB6194', '#3DB88F', '#4799F0', '#E69E38', '#AD7AEB', '#549C9F', '#617BD4'];
+    return colors[index % colors.length];
+  }
+
+  /** 计算右侧数值显示对应的占比，避免全零和极大值产生非法尺寸。 */
+  private chartWidth(value: number, points: PluginChartPoint[]): string {
+    const maximum = points.reduce((size: number, point: PluginChartPoint) => Math.max(size, Math.abs(point.value)), 0);
+    return `${maximum > 0 ? Math.abs(value) / maximum * 100 : 0}%`;
+  }
+
+  /** 系统环形图最多接收九段，最后一段汇总明细中的其余正数。 */
+  private circleValues(points: PluginChartPoint[]): number[] {
+    const maximum = points.reduce((size: number, point: PluginChartPoint) => Math.max(size, point.value), 0);
+    if (maximum <= 0) { return []; }
+    const values = points.slice(0, 8).map((point: PluginChartPoint) => Math.max(point.value, 0) / maximum);
+    if (points.length > 8) {
+      values.push(points.slice(8).reduce((sum: number, point: PluginChartPoint) => sum + Math.max(point.value, 0) / maximum, 0));
+    }
+    return values;
+  }
+
+  /** 图表以 ArkUI 绘制，同时给出准确的读屏标签与数值。 */
+  @Builder
+  private chartView(block: PluginDataBlock, chart: PluginChartData) {
+    CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+      Column({ space: 8 }) {
+        if (block.title.length > 0) {
+          Text(block.title).fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
+        }
+        if (chart.points.length === 0) {
+          Text(block.body || harmonyText(this.locale, this.getUIContext(), '暂无图表数据'))
+            .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        } else {
+          if ((chart.type === 'donut' || chart.type === 'pie') && this.circleValues(chart.points).length > 0) {
+            DataPanel({ values: this.circleValues(chart.points), max: 0, type: DataPanelType.Circle })
+              .valueColors([this.chartColor(0), this.chartColor(1), this.chartColor(2), this.chartColor(3),
+                this.chartColor(4), this.chartColor(5), this.chartColor(6), this.chartColor(7), '#8290A6'])
+              .strokeWidth(12)
+              .width(110)
+              .height(110)
+              .accessibilityLevel('no')
+          }
+          ForEach(chart.points, (point: PluginChartPoint, index: number) => {
+            Column({ space: 4 }) {
+              Row({ space: 8 }) {
+                Circle({ width: 8, height: 8 })
+                  .fill(index >= 8 && (chart.type === 'donut' || chart.type === 'pie') ? '#8290A6' : this.chartColor(index))
+                Text(point.label).fontSize(13).fontColor(mpPrimaryText(this.isDark))
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                Text(String(point.value)).fontSize(13).fontColor(mpPrimaryText(this.isDark))
+              }.width('100%')
+              if (chart.type !== 'donut' && chart.type !== 'pie') {
+                Stack({ alignContent: Alignment.Start }) {
+                  Row().width('100%').height(5).borderRadius(2.5).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  Row().width(this.chartWidth(point.value, chart.points)).height(5).borderRadius(2.5)
+                    .backgroundColor(this.chartColor(index))
+                }.width('100%')
+              }
+            }.width('100%')
+          }, (point: PluginChartPoint, index: number) => `${index}-${point.label}-${point.value}`)
+        }
+      }.width('100%')
+    }
+  }
+
+  /** 直接渲染块内容，滚动和外框由调用页面提供。 */
   build() {
-    if (this.renderMode === 'vue' || this.blocks.length === 0) {
-      IsolatedVuePluginWebView({
-        pluginId: this.pluginId,
-        serverUrl: this.serverUrl,
-        authToken: this.authToken,
-        userName: this.userName,
-        userAvatar: this.userAvatar,
-        isSuperuser: this.isSuperuser,
-        switchesToConfig: false,
-        chromeController: this.chromeController,
-        onChromeTitleChange: this.onChromeTitleChange,
-        onChromeActionsChange: this.onChromeActionsChange,
-        onRequestDismiss: this.onRequestDismiss,
-        onLegacyFallbackChange: this.onLegacyFallbackChange
-      })
-    } else {
-      Scroll() {
-        Column() {
-          Column({ space: 10 }) {
-            ForEach(this.blocks, (blk: PluginDataBlock) => {
-              if (blk.kind === 'stat_grid' && blk.stats && blk.stats.length > 0) {
-                Grid() {
-                  ForEach(blk.stats, (st: PluginStatCell, sIdx: number) => {
-                    GridItem() {
-                      CinematicPanel({ panelPadding: 13, cornerRadius: 16 }) {
-                        Column({ space: 4 }) {
-                          Text(st.label)
-                            .fontSize(11.5)
-                            .fontColor(mpSecondaryText(this.isDark))
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .width('100%')
-                          Text(st.value)
-                            .fontSize(18)
-                            .fontWeight(FontWeight.Bold)
-                            .fontColor(mpPrimaryText(this.isDark))
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .width('100%')
-                          if (st.sub.length > 0) {
-                            Text(st.sub)
-                              .fontSize(10.5)
-                              .fontColor(this.accentHex)
-                              .maxLines(1)
-                              .width('100%')
-                          }
-                          if (st.progressGroups) {
-                            ForEach(st.progressGroups, (group: PluginProgressGroup) => {
-                              this.progressGroupView(group)
-                            }, (group: PluginProgressGroup) => group.id)
-                          }
-                        }.alignItems(HorizontalAlign.Start).width('100%')
-                      }
-                    }
-                  }, (st: PluginStatCell, sIdx: number) => `${blk.id}_st_${sIdx}_${st.label}`)
-                }
-                .columnsTemplate(this.statColumnsTemplate())
-                .columnsGap(10)
-                .rowsGap(10)
-                .width('100%')
-              } else if (blk.kind === 'progress' && blk.progress) {
-                this.progressGroupView({
-                  id: blk.id,
-                  height: blk.progress.height,
-                  radius: blk.progress.rounded ? blk.progress.height / 2 : 0,
-                  bars: [blk.progress]
-                })
-              } else if (blk.kind === 'progress_group' && blk.progressGroup) {
-                this.progressGroupView(blk.progressGroup)
-              } else if (blk.kind === 'table') {
-                CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
-                  Scroll() {
-                    Column({ space: 6 }) {
-                      if (blk.headers && blk.headers.length > 0) {
-                        Row({ space: 8 }) {
-                          ForEach(blk.headers, (hd: string, hIdx: number) => {
-                            Text(hd)
-                              .fontSize(12)
-                              .fontWeight(FontWeight.Bold)
-                              .fontColor(mpSecondaryText(this.isDark))
-                              .width(108)
-                              .maxLines(1)
-                              .textOverflow({ overflow: TextOverflow.Ellipsis })
-                          }, (hd: string, hIdx: number) => `${blk.id}_th_${hIdx}_${hd}`)
-                        }
-                        .padding({ top: 4, bottom: 6 })
-                        Divider().color(HarmonyThemeColors.divider(this.isDark))
-                      }
-                      if (blk.rows) {
-                        ForEach(blk.rows.slice(0, 40), (r: string[], rIdx: number) => {
-                          Row({ space: 8 }) {
-                            ForEach(r, (cell: string, cIdx: number) => {
-                              Text(cell)
-                                .fontSize(12)
-                                .fontColor(mpPrimaryText(this.isDark))
-                                .width(108)
-                                .maxLines(2)
-                                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            }, (_cell: string, cIdx: number) => `${blk.id}_td_${rIdx}_${cIdx}`)
-                          }
-                          .padding({ top: 5, bottom: 5 })
-                          .borderRadius(8)
-                          .backgroundColor(rIdx % 2 === 1 ? (this.isDark ? '#0DFFFFFF' : '#08000000') : Color.Transparent)
-                        }, (_r: string[], rIdx: number) => `${blk.id}_tr_${rIdx}`)
-                      }
-                    }.alignItems(HorizontalAlign.Start)
-                  }
-                  .scrollable(ScrollDirection.Horizontal)
-                  .scrollBar(BarState.Off)
-                  .width('100%')
-                }
-              } else if (blk.kind === 'image' && blk.imageUrl && blk.imageUrl.length > 0) {
-                CinematicPanel({ panelPadding: 10, cornerRadius: 16 }) {
-                  Column({ space: 6 }) {
-                    MpRemoteImage({
-                      src: blk.imageUrl,
-                      imgWidth: '100%',
-                      imgHeight: 170,
-                      imgRadius: 12,
-                      fit: ImageFit.Contain,
-                      placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                    })
-                    if (blk.title.length > 0) {
-                      Text(blk.title).fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                    }
-                  }
-                }
-              } else if (blk.kind === 'card') {
-                CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                  Column({ space: 6 }) {
-                    if (blk.imageUrl && blk.imageUrl.length > 0) {
-                      MpRemoteImage({
-                        src: blk.imageUrl,
-                        imgWidth: '100%',
-                        imgHeight: 148,
-                        imgRadius: 10,
-                        placeholderColor: HarmonyThemeColors.chipFill(this.isDark)
-                      })
-                    }
-                    if (blk.title.length > 0) {
-                      Text(blk.title)
-                        .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
-                    }
-                    if (blk.subtitle && blk.subtitle.length > 0) {
-                      Text(blk.subtitle)
-                        .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-                    }
-                    if (blk.chips && blk.chips.length > 0) {
-                      Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                        ForEach(blk.chips, (ch: string, cIdx: number) => {
-                          NativeAdaptiveBadge({ text: ch, tintHex: this.accentHex })
-                        }, (ch: string, cIdx: number) => `${blk.id}_ch_${cIdx}_${ch}`)
-                      }.width('100%')
-                    }
-                    if (blk.body.length > 0) {
-                      Text(blk.body)
-                        .fontSize(13).fontColor(mpSecondaryText(this.isDark)).lineHeight(20).width('100%')
-                    }
-                    if (blk.progressGroups) {
-                      ForEach(blk.progressGroups, (group: PluginProgressGroup) => {
-                        this.progressGroupView(group)
-                      }, (group: PluginProgressGroup) => group.id)
-                    }
-                  }.alignItems(HorizontalAlign.Start).width('100%')
-                }
-              } else if (blk.kind === 'alert') {
-                CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+    Column({ space: 10 }) {
+      ForEach(this.blocks, (blk: PluginDataBlock) => {
+        if (blk.kind === 'chart' && blk.chart) {
+          this.chartView(blk, blk.chart)
+        } else if (blk.kind === 'stat_grid' && blk.stats && blk.stats.length > 0) {
+          Grid() {
+            ForEach(blk.stats, (st: PluginStatCell, sIdx: number) => {
+              GridItem() {
+                CinematicPanel({ panelPadding: 13, cornerRadius: 16 }) {
                   Column({ space: 4 }) {
-                    if (blk.title.length > 0) {
-                      Text(blk.title).fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.alertTint(blk.tone))
+                    Text(st.label)
+                      .fontSize(11.5)
+                      .fontColor(mpSecondaryText(this.isDark))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(st.value)
+                      .fontSize(18)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(mpPrimaryText(this.isDark))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    if (st.sub.length > 0) {
+                      Text(st.sub)
+                        .fontSize(10.5)
+                        .fontColor(this.accentHex)
+                        .maxLines(1)
+                        .width('100%')
                     }
-                    if (blk.body.length > 0) {
-                      Text(blk.body).fontSize(13).fontColor(mpPrimaryText(this.isDark)).lineHeight(20)
-                    }
-                    if (blk.progressGroups) {
-                      ForEach(blk.progressGroups, (group: PluginProgressGroup) => {
+                    if (st.progressGroups) {
+                      ForEach(st.progressGroups, (group: PluginProgressGroup) => {
                         this.progressGroupView(group)
                       }, (group: PluginProgressGroup) => group.id)
                     }
                   }.alignItems(HorizontalAlign.Start).width('100%')
-                }
-              } else if (blk.kind === 'heading') {
-                Text(blk.body)
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(mpPrimaryText(this.isDark))
-                  .width('100%')
-                  .margin({ top: 4 })
-              } else if (blk.kind === 'chip') {
-                NativeAdaptiveBadge({ text: blk.body, tintHex: this.accentHex })
-              } else {
-                CinematicPanel({ panelPadding: 13, cornerRadius: 14 }) {
-                  Text(blk.body).fontSize(13).fontColor(mpSecondaryText(this.isDark)).lineHeight(20).width('100%')
                 }
               }
-            }, (blk: PluginDataBlock) => blk.id)
+            }, (st: PluginStatCell, sIdx: number) => `${blk.id}_st_${sIdx}_${st.label}`)
           }
+          .columnsTemplate(this.statColumnsTemplate())
+          .columnsGap(10)
+          .rowsGap(10)
           .width('100%')
-          .constraintSize({ maxWidth: 860 })
-          .padding({ left: 16, right: 16, top: 8, bottom: 28 })
+        } else if (blk.kind === 'progress' && blk.progress) {
+          this.progressGroupView({
+            id: blk.id,
+            height: blk.progress.height,
+            radius: blk.progress.rounded ? blk.progress.height / 2 : 0,
+            bars: [blk.progress]
+          })
+        } else if (blk.kind === 'progress_group' && blk.progressGroup) {
+          this.progressGroupView(blk.progressGroup)
+        } else if (blk.kind === 'table') {
+          CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
+            Scroll() {
+              Column({ space: 6 }) {
+                if (blk.headers && blk.headers.length > 0) {
+                  Row({ space: 8 }) {
+                    ForEach(blk.headers, (hd: string, hIdx: number) => {
+                      Column({ space: 4 }) {
+                        ForEach(this.tableImages(blk, -1, hIdx), (img: PluginDataImage) => {
+                          this.pluginImage(img)
+                        }, (img: PluginDataImage) => `${img.src}_${img.alt}`)
+                        Text(hd)
+                        .fontSize(12)
+                        .fontWeight(FontWeight.Bold)
+                        .fontColor(mpSecondaryText(this.isDark))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }.width(this.tableColumnWidth(blk, hIdx)).alignItems(HorizontalAlign.Start)
+                    }, (hd: string, hIdx: number) => `${blk.id}_th_${hIdx}_${hd}`)
+                  }
+                  .padding({ top: 4, bottom: 6 })
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                }
+                if (blk.rows) {
+                  ForEach(blk.rows.slice(0, 40), (r: string[], rIdx: number) => {
+                    Row({ space: 8 }) {
+                      ForEach(r, (cell: string, cIdx: number) => {
+                        Column({ space: 4 }) {
+                          ForEach(this.tableImages(blk, rIdx, cIdx), (img: PluginDataImage) => {
+                            this.pluginImage(img)
+                          }, (img: PluginDataImage) => `${img.src}_${img.alt}`)
+                          Text(cell)
+                          .fontSize(12)
+                          .fontColor(mpPrimaryText(this.isDark))
+                          .maxLines(2)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        }.width(this.tableColumnWidth(blk, cIdx)).alignItems(HorizontalAlign.Start)
+                      }, (_cell: string, cIdx: number) => `${blk.id}_td_${rIdx}_${cIdx}`)
+                    }
+                    .padding({ top: 5, bottom: 5 })
+                    .borderRadius(8)
+                    .backgroundColor(rIdx % 2 === 1 ? (this.isDark ? '#0DFFFFFF' : '#08000000') : Color.Transparent)
+                  }, (_r: string[], rIdx: number) => `${blk.id}_tr_${rIdx}`)
+                }
+              }.alignItems(HorizontalAlign.Start)
+            }
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .width('100%')
+          }
+        } else if (blk.kind === 'carousel' && blk.images) {
+          Swiper() {
+            ForEach(blk.images, (img: PluginDataImage) => {
+              this.pluginImage(img)
+            }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
+          }.width('100%').height(this.carouselHeight(blk.images)).loop(false).indicator(true)
+        } else if (blk.kind === 'image' && blk.images) {
+          Column({ space: 6 }) {
+            ForEach(blk.images, (img: PluginDataImage) => {
+              this.pluginImage(img)
+            }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
+            if (blk.body.length > 0) {
+              Text(blk.body).fontSize(13).fontColor(mpPrimaryText(this.isDark))
+            }
+          }.width('100%')
+        } else if (blk.kind === 'card') {
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Column({ space: 6 }) {
+              if (blk.images) {
+                ForEach(blk.images, (img: PluginDataImage) => {
+                  this.pluginImage(img)
+                }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
+              }
+              if (blk.title.length > 0) {
+                Text(blk.title)
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
+              }
+              if (blk.subtitle && blk.subtitle.length > 0) {
+                Text(blk.subtitle)
+                  .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+              }
+              if (blk.chips && blk.chips.length > 0) {
+                Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                  ForEach(blk.chips, (ch: string, cIdx: number) => {
+                    NativeAdaptiveBadge({ text: ch, tintHex: this.accentHex })
+                  }, (ch: string, cIdx: number) => `${blk.id}_ch_${cIdx}_${ch}`)
+                }.width('100%')
+              }
+              if (blk.body.length > 0) {
+                Text(blk.body)
+                  .fontSize(13).fontColor(mpSecondaryText(this.isDark)).lineHeight(20).width('100%')
+              }
+              if (blk.progressGroups) {
+                ForEach(blk.progressGroups, (group: PluginProgressGroup) => {
+                  this.progressGroupView(group)
+                }, (group: PluginProgressGroup) => group.id)
+              }
+            }.alignItems(HorizontalAlign.Start).width('100%')
+          }
+        } else if (blk.kind === 'alert') {
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Column({ space: 4 }) {
+              if (blk.images) {
+                ForEach(blk.images, (img: PluginDataImage) => {
+                  this.pluginImage(img)
+                }, (img: PluginDataImage, index: number) => `${blk.id}_${index}`)
+              }
+              if (blk.title.length > 0) {
+                Text(blk.title).fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.alertTint(blk.tone))
+              }
+              if (blk.body.length > 0) {
+                Text(blk.body).fontSize(13).fontColor(mpPrimaryText(this.isDark)).lineHeight(20)
+              }
+              if (blk.progressGroups) {
+                ForEach(blk.progressGroups, (group: PluginProgressGroup) => {
+                  this.progressGroupView(group)
+                }, (group: PluginProgressGroup) => group.id)
+              }
+            }.alignItems(HorizontalAlign.Start).width('100%')
+          }
+        } else if (blk.kind === 'heading') {
+          Text(blk.body)
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .width('100%')
+            .margin({ top: 4 })
+        } else if (blk.kind === 'chip') {
+          NativeAdaptiveBadge({ text: blk.body, tintHex: this.accentHex })
+        } else {
+          CinematicPanel({ panelPadding: 13, cornerRadius: 14 }) {
+            Text(blk.body).fontSize(13).fontColor(mpSecondaryText(this.isDark)).lineHeight(20).width('100%')
+          }
         }
-        .width('100%')
-        .alignItems(HorizontalAlign.Center)
-      }
-      .align(Alignment.Top)
-      .scrollBar(BarState.Off)
-      .width('100%')
-      .height('100%')
-    }
+      }, (blk: PluginDataBlock) => blk.id)
+    }.width('100%')
   }
 }
 
@@ -1057,6 +1326,7 @@ export struct IsolatedVuePluginWebView {
   @State private isReady: boolean = false;
   @State private fallbackToLegacy: boolean = false;
   private activeConfirmationId: string = '';
+  private uploadCapabilities: HarmonyPluginNativeCapabilities | null = null;
   private webController: webview.WebviewController = new webview.WebviewController();
   private phase: string = 'idle'; // idle | configured | preparing | active | released
   private sessionId: string = '';
@@ -1080,15 +1350,23 @@ export struct IsolatedVuePluginWebView {
     this.handleChromeMessage(raw);
   });
 
+  /** 返回当前实例地址，保留部署子路径。 */
   private allowedOrigin(): string {
     return this.serverUrl.replace(/\/+$/, '');
   }
 
+  /** 构造当前插件的隔离页面入口。 */
   private targetUrl(): string {
     return `${this.allowedOrigin()}/#/plugins?id=${encodeURIComponent(this.pluginId)}&tab=installed`;
   }
 
+  /** 绑定原生标题栏动作并设置遗留容器启动回退。 */
   aboutToAppear(): void {
+    this.uploadCapabilities = new HarmonyPluginNativeCapabilities(
+      (): common.UIAbilityContext | null => this.getUIContext().getHostContext() as common.UIAbilityContext,
+      (): string => this.serverUrl, (): string => this.authToken,
+      (): void => {}, (): void => {}, (): void => {});
+
     if (this.chromeController) {
       this.chromeController.invokeActionHandler = (actionId: string) => {
         this.invokeSheetAction(actionId);
@@ -1104,7 +1382,10 @@ export struct IsolatedVuePluginWebView {
     }, 10000);
   }
 
+  /** 释放回退计时器与标题栏桥接句柄。 */
   aboutToDisappear(): void {
+    this.uploadCapabilities?.cleanup();
+    this.uploadCapabilities = null;
     if (this.fallbackTimer !== -1) {
       clearTimeout(this.fallbackTimer);
       this.fallbackTimer = -1;
@@ -1572,6 +1853,13 @@ if(!window.MoviePilotNative&&window.__mpHarmonyChromeHost){
     } else {
     Stack({ alignContent: Alignment.Center }) {
       Web({ src: this.targetUrl(), controller: this.webController })
+        .onShowFileSelector((event) => {
+          if (!event) { return true; }
+          if (!this.uploadCapabilities) { event.result.handleFileList([]); return true; }
+          return this.uploadCapabilities.handleHtmlFileSelector(event.fileSelector, event.result,
+            (message: string): void => { this.getUIContext().getPromptAction().showToast({ message }); });
+        })
+        .onRenderExited(() => { this.uploadCapabilities?.cleanup(); })
         .javaScriptAccess(true)
         .domStorageAccess(true)
         .backgroundColor(HarmonyThemeColors.canvas(this.isDark))
@@ -1657,6 +1945,7 @@ export struct NativePluginHostView {
   private originalModelJson: string = '{}';
   private unwrappedTemplate: Record<string, Object> | null = null;
 
+  /** 解析插件表单模板、可见性表达式和初始草稿。 */
   aboutToAppear(): void {
     const unwrapped = unwrapV3Envelope(this.documentJson);
     this.unwrappedTemplate = unwrapped;
@@ -1860,28 +2149,20 @@ export struct NativePluginHostView {
                 }.width('100%')
               }
             } else if (field.component === 'VCronField') {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Column({ space: 8 }) {
-                  Row() {
-                    Text(field.label || '定时周期 (Cron)')
-                      .fontSize(14)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(mpPrimaryText(this.isDark))
-                      .layoutWeight(1)
-                    NativeAdaptiveBadge({
-                      text: RustCoreBridge.analyzeCron(String(this.draftModel[field.modelKey ?? ''] ?? '')).descriptionZh,
-                      tintHex: this.accentHex
-                    })
-                  }.width('100%')
-                  TextInput({ text: String(this.draftModel[field.modelKey ?? ''] ?? '*/15 * * * *') })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .onChange((val: string) => {
+              CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+                Column() {
+                  HarmonyFormInputRow({
+                    label: field.label || '定时周期 (Cron)',
+                    subtitle: RustCoreBridge.analyzeCron(String(this.draftModel[field.modelKey ?? ''] ?? '')).descriptionZh,
+                    value: String(this.draftModel[field.modelKey ?? ''] ?? '*/15 * * * *'),
+                    placeholder: '*/15 * * * *',
+                    onChange: (val: string) => {
                       if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
                         this.setDraftValue(field.modelKey, val);
                       }
-                    })
+                    }
+                  })
+                  HarmonyFormDivider()
                   Row({ space: 8 }) {
                     NativeAdaptivePill({
                       title: '每15分',
@@ -1899,6 +2180,8 @@ export struct NativePluginHostView {
                       onTap: () => this.setDraftValue(field.modelKey, '0 9 * * *')
                     })
                   }
+                  .width('100%')
+                  .padding({ left: 16, right: 16, top: 10, bottom: 12 })
                 }.width('100%')
               }
             } else if ((field.component === 'VSelect' || field.component === 'VAutocomplete' || field.component === 'VCombobox')
@@ -1933,47 +2216,33 @@ export struct NativePluginHostView {
                   .width('100%')
               }
             } else if (field.component === 'VTextarea' || field.component === 'VAceEditor') {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Column({ space: 6 }) {
-                  Text(field.label || field.modelKey || field.component)
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
-                  if (field.hint.length > 0) {
-                    Text(field.hint).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+                HarmonyFormMultilineRow({
+                  label: field.label || field.modelKey || field.component,
+                  subtitle: field.hint,
+                  value: String(this.draftModel[field.modelKey ?? ''] ?? ''),
+                  placeholder: field.hint || '请输入内容',
+                  minAreaHeight: 88,
+                  onChange: (val: string) => {
+                    if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
+                      this.setDraftValue(field.modelKey, val);
+                    }
                   }
-                  TextArea({ text: String(this.draftModel[field.modelKey ?? ''] ?? '') })
-                    .height(96)
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .onChange((val: string) => {
-                      if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
-                        this.setDraftValue(field.modelKey, val);
-                      }
-                    })
-                }.width('100%').alignItems(HorizontalAlign.Start)
+                })
               }
             } else {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
-                Column({ space: 6 }) {
-                  Text(field.label || field.modelKey || field.component)
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpPrimaryText(this.isDark))
-                  if (field.hint.length > 0) {
-                    Text(field.hint).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+              CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+                HarmonyFormInputRow({
+                  label: field.label || field.modelKey || field.component,
+                  subtitle: field.hint,
+                  value: String(this.draftModel[field.modelKey ?? ''] ?? ''),
+                  placeholder: field.hint || '请输入',
+                  onChange: (val: string) => {
+                    if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
+                      this.setDraftValue(field.modelKey, val);
+                    }
                   }
-                  TextInput({ text: String(this.draftModel[field.modelKey ?? ''] ?? '') })
-                    .fontColor(mpPrimaryText(this.isDark))
-                    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                    .borderRadius(12)
-                    .onChange((val: string) => {
-                      if (String(this.draftModel[field.modelKey ?? ''] ?? '') !== val) {
-                        this.setDraftValue(field.modelKey, val);
-                      }
-                    })
-                }.width('100%').alignItems(HorizontalAlign.Start)
+                })
               }
             }
           }, (field: PluginFieldPlan, idx: number) => `${field.component}_${field.modelKey ?? idx}`)

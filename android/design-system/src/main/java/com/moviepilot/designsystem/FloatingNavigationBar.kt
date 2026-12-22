@@ -53,17 +53,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
@@ -150,7 +149,7 @@ private fun MainTabIcon(
         MainTab.Subscribe -> {
             Icon(
                 imageVector = if (active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                contentDescription = tab.label,
+                contentDescription = moviePilotText(tab.label),
                 tint = tint,
                 modifier = Modifier.size(baseSize),
             )
@@ -189,67 +188,40 @@ private fun MainTabIcon(
     }
 }
 
-/** 底部导航专用高通透晶体磨砂容器：深海墨黑/纯净乳白玻璃基色 + 顶缘高光描边，彻底去除灰蒙感并保持海报上方清晰可读。 */
+/** 底部导航专用平面磨砂容器：真实背板模糊 + 均匀半透明底色 + 单色细描边，无投影、无高光/暗边立体渐变。 */
 @Composable
 private fun FloatingNavGlassCapsule(
     shape: Shape,
     isFloating: Boolean,
+    hazeState: HazeState? = LocalHazeState.current,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = LocalMoviePilotColors.current
-    val hazeState = LocalHazeState.current
     val isDark = colors.isDark
     val glassBase = if (isDark) Color(0xFF0E131D) else Color(0xFFFFFFFF)
     val fillAlpha = when {
-        isDark && isFloating -> 0.56f
-        isDark -> 0.82f
-        isFloating -> 0.74f
+        isDark && isFloating -> 0.66f
+        isDark -> 0.84f
+        isFloating -> 0.78f
         else -> 0.90f
     }
-    val topSheen = if (isDark) {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.13f),
-            0.38f to Color.White.copy(alpha = 0.03f),
-            1.0f to Color.Black.copy(alpha = 0.12f),
-        )
+    val flatBorderColor = if (isDark) {
+        Color.White.copy(alpha = 0.12f)
     } else {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.55f),
-            0.42f to Color.White.copy(alpha = 0.10f),
-            1.0f to Color(0xFF0F172A).copy(alpha = 0.04f),
-        )
-    }
-    val rimBrush = if (isDark) {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.30f),
-            0.45f to Color.White.copy(alpha = 0.10f),
-            1.0f to Color.White.copy(alpha = 0.07f),
-        )
-    } else {
-        Brush.verticalGradient(
-            0.0f to Color.White.copy(alpha = 0.95f),
-            0.50f to Color(0xFF0F172A).copy(alpha = 0.08f),
-            1.0f to Color(0xFF0F172A).copy(alpha = 0.14f),
-        )
+        Color(0xFF0F172A).copy(alpha = 0.08f)
     }
     val hazeStyle = HazeStyle(
         backgroundColor = glassBase,
         tints = listOf(HazeTint(glassBase.copy(alpha = fillAlpha))),
-        blurRadius = 26.dp,
+        blurRadius = 24.dp,
         noiseFactor = 0f,
     )
 
     Box(
         modifier = modifier
-            .shadow(
-                elevation = if (isDark) 12.dp else 8.dp,
-                shape = shape,
-                ambientColor = Color.Black.copy(alpha = if (isDark) 0.48f else 0.14f),
-                spotColor = Color.Black.copy(alpha = if (isDark) 0.52f else 0.18f),
-            )
             .clip(shape)
-            .border(width = 0.85.dp, brush = rimBrush, shape = shape),
+            .border(width = 0.8.dp, color = flatBorderColor, shape = shape),
     ) {
         Box(
             modifier = Modifier
@@ -258,10 +230,9 @@ private fun FloatingNavGlassCapsule(
                     if (hazeState != null) {
                         Modifier.hazeEffect(state = hazeState, style = hazeStyle)
                     } else {
-                        Modifier.background(glassBase.copy(alpha = (fillAlpha + 0.22f).coerceAtMost(0.95f)))
+                        Modifier.background(glassBase.copy(alpha = (fillAlpha + 0.18f).coerceAtMost(0.95f)))
                     },
-                )
-                .background(topSheen),
+                ),
         )
         content()
     }
@@ -280,6 +251,7 @@ fun MoviePilotBottomNavigationBar(
     onSearchClick: () -> Unit = {},
     userAvatarUrl: String? = null,
     userInitial: String = "M",
+    hazeState: HazeState? = LocalHazeState.current,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
@@ -303,10 +275,11 @@ fun MoviePilotBottomNavigationBar(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧 4-Tab 高通透悬浮玻璃主胶囊
+        // 左侧 4-Tab 平面磨砂主胶囊
         FloatingNavGlassCapsule(
             shape = CircleShape,
             isFloating = isFloating,
+            hazeState = hazeState,
             modifier = Modifier
                 .weight(1f)
                 .height(62.dp),
@@ -364,7 +337,7 @@ fun MoviePilotBottomNavigationBar(
                                 userInitial = userInitial,
                             )
                             Text(
-                                text = tab.label,
+                                text = moviePilotText(tab.label),
                                 color = contentColor,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.sp,
@@ -379,10 +352,11 @@ fun MoviePilotBottomNavigationBar(
             }
         }
 
-        // 右侧分离圆形晶体玻璃「全局搜索」按钮
+        // 右侧分离圆形平面磨砂「全局搜索」按钮
         FloatingNavGlassCapsule(
             shape = CircleShape,
             isFloating = isFloating,
+            hazeState = hazeState,
             modifier = Modifier.size(62.dp),
         ) {
             Box(
@@ -403,7 +377,7 @@ fun MoviePilotBottomNavigationBar(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
-                    contentDescription = "全局搜索",
+                    contentDescription = moviePilotText("全局搜索"),
                     tint = if (colors.isDark) Color.White.copy(alpha = 0.92f) else Color(0xFF141821),
                     modifier = Modifier.size(24.dp),
                 )
@@ -469,7 +443,7 @@ fun FloatingNavigationRail(
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Icon(
                             Icons.Rounded.Search,
-                            contentDescription = "全局搜索",
+                            contentDescription = moviePilotText("全局搜索"),
                             modifier = Modifier.size(if (compactHeight) 20.dp else 24.dp),
                         )
                     }
@@ -528,7 +502,7 @@ fun FloatingNavigationRail(
                             )
                         }
                         Text(
-                            text = tab.label,
+                            text = moviePilotText(tab.label),
                             color = contentColor,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontSize = if (compactHeight) 10.sp else 11.sp,

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import MoviePilotAPI
 import MoviePilotCore
@@ -592,6 +593,7 @@ final class NativeAgentPetWindowCoordinator {
   private var hostingController: UIHostingController<AnyView>?
   private weak var hostMainWindow: UIWindow?
   private weak var anchorView: UIView?
+  private var pendingAttachToken: UUID?
   private var modalWatchTimer: Timer?
   private var desiredCaptureEnabled: Bool = false
   private var desiredInteractiveRect: CGRect? = nil
@@ -637,16 +639,30 @@ final class NativeAgentPetWindowCoordinator {
     }
   }
 
-  /// 把当前命中区域配置应用到实际悬浮窗口。
+  /// 把当前命中区域配置应用到实际悬浮窗口，并在主窗口存在系统弹窗或选择器时隐藏悬浮窗以免干扰窗口层级。
   private func applyDesiredHitRegion() {
     guard let overlayWindow else { return }
     let occluded = windowState.isModalOccluded
+    let hasOwnModal = overlayWindow.rootViewController?.presentedViewController != nil
+    let shouldHide = occluded && !hasOwnModal
+    if overlayWindow.isHidden != shouldHide {
+      overlayWindow.isHidden = shouldHide
+    }
     overlayWindow.isCaptureEnabled = (desiredCaptureEnabled || isContextMenuVisible) && !occluded
     overlayWindow.interactiveRect = desiredInteractiveRect
     overlayWindow.forceFullCapture = (desiredForceFullCapture || isContextMenuVisible) && !occluded
   }
 
-  /// 挂载或更新与锚点关联的助手浮层窗口。
+  /// 优先使用主窗口实际尺寸，避免 iPad 台前调度或分屏下悬浮窗口越界到整屏坐标。
+  private static func overlayBounds(for mainWindow: UIWindow, in scene: UIWindowScene) -> CGRect {
+    let windowBounds = mainWindow.bounds
+    if windowBounds.width > 0, windowBounds.height > 0 {
+      return windowBounds
+    }
+    return scene.coordinateSpace.bounds
+  }
+
+  /// 挂载或更新与锚点关联的助手浮层窗口；推迟至下一主线程周期提交，避免在 SwiftUI 视图更新中重入创建第二窗口与发布状态。
   func attachOrUpdate<Content: View>(
     anchor: UIView,
     presentation: NativeAgentPetPresentationState,
@@ -658,43 +674,60 @@ final class NativeAgentPetWindowCoordinator {
       return
     }
     self.hostMainWindow = mainWindow
-    syncSafeAreaAndModalState()
 
-    if let existingWindow = overlayWindow, existingWindow.windowScene === scene,
-      hostingController != nil, sameAnchor
-    {
-      if existingWindow.frame != scene.screen.bounds {
-        existingWindow.frame = scene.screen.bounds
-      }
-      existingWindow.isHidden = false
-    } else {
-      detachWindowOnly()
-      let win = NativeAgentPetPassthroughWindow(windowScene: scene)
-      win.frame = scene.screen.bounds
-      win.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
-      win.backgroundColor = .clear
-      win.isOpaque = false
+    let reusesExistingWindow =
+      overlayWindow != nil && overlayWindow?.windowScene === scene
+      && hostingController != nil && sameAnchor
+    let needsWindowCreation = !reusesExistingWindow
+    let rootView: AnyView? = needsWindowCreation ? AnyView(content()) : nil
+    let token = UUID()
+    pendingAttachToken = token
 
-      let hc = UIHostingController(rootView: AnyView(content()))
-      hc.view.backgroundColor = .clear
-      hc.view.isOpaque = false
-      if #available(iOS 16.4, *) {
-        hc.safeAreaRegions = []
-      }
-      win.rootViewController = hc
-      win.isHidden = false
-      self.overlayWindow = win
-      self.hostingController = hc
-      applyDesiredHitRegion()
-    }
-    // UIViewRepresentable 更新期间不发布 SwiftUI 状态；按主线程顺序交付最新快照。
     DispatchQueue.main.async { [weak self, weak anchor] in
-      guard let self, let anchor, self.anchorView === anchor else { return }
+      guard let self, let anchor,
+        self.pendingAttachToken == token,
+        self.anchorView === anchor,
+        let liveMainWindow = anchor.window,
+        let liveScene = liveMainWindow.windowScene
+      else { return }
+      self.hostMainWindow = liveMainWindow
+      let targetBounds = Self.overlayBounds(for: liveMainWindow, in: liveScene)
+
+      if let existingWindow = self.overlayWindow,
+        existingWindow.windowScene === liveScene,
+        self.hostingController != nil,
+        !needsWindowCreation
+      {
+        if existingWindow.frame != targetBounds {
+          existingWindow.frame = targetBounds
+        }
+      } else if let rootView {
+        self.detachWindowOnly()
+        let win = NativeAgentPetPassthroughWindow(windowScene: liveScene)
+        win.frame = targetBounds
+        win.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 1)
+        win.backgroundColor = .clear
+        win.isOpaque = false
+
+        let hc = UIHostingController(rootView: rootView)
+        hc.view.backgroundColor = .clear
+        hc.view.isOpaque = false
+        if #available(iOS 16.4, *) {
+          hc.safeAreaRegions = []
+        }
+        win.rootViewController = hc
+        win.isHidden = self.windowState.isModalOccluded
+        self.overlayWindow = win
+        self.hostingController = hc
+        self.applyDesiredHitRegion()
+      }
+
+      self.syncSafeAreaAndModalState()
       if self.windowState.presentation != presentation {
         self.windowState.presentation = presentation
       }
+      self.startModalWatchTimerIfNeeded()
     }
-    startModalWatchTimerIfNeeded()
   }
 
   /// 按锚点身份拆除关联的助手浮层窗口。
@@ -702,6 +735,7 @@ final class NativeAgentPetWindowCoordinator {
     if let anchor, let current = self.anchorView, anchor !== current {
       return
     }
+    pendingAttachToken = nil
     self.anchorView = nil
     self.hostMainWindow = nil
     isContextMenuVisible = false
@@ -743,10 +777,11 @@ final class NativeAgentPetWindowCoordinator {
     if windowState.isSceneActive != sceneActive {
       windowState.isSceneActive = sceneActive
     }
-    if let overlayWindow, let scene = mainWindow.windowScene,
-      overlayWindow.frame != scene.screen.bounds
-    {
-      overlayWindow.frame = scene.screen.bounds
+    if let overlayWindow, let scene = mainWindow.windowScene {
+      let targetBounds = Self.overlayBounds(for: mainWindow, in: scene)
+      if overlayWindow.frame != targetBounds {
+        overlayWindow.frame = targetBounds
+      }
     }
     let ui = mainWindow.safeAreaInsets
     let nextSafe = EdgeInsets(top: ui.top, leading: ui.left, bottom: ui.bottom, trailing: ui.right)
@@ -859,7 +894,9 @@ private final class NativeAgentPetWindowMountProbeView: UIView {
     if window != nil {
       onWindowChanged?()
     } else {
-      NativeAgentPetWindowCoordinator.shared.syncSafeAreaAndModalState()
+      DispatchQueue.main.async {
+        NativeAgentPetWindowCoordinator.shared.syncSafeAreaAndModalState()
+      }
     }
   }
 }
@@ -1154,9 +1191,20 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
             motionActive: motionActive,
             dockVisible: dockVisible,
             onInteractiveFrameChange: { rect, dragging in
-              fallbackMascotRect = rect
-              isDraggingFallbackMascot = dragging
-              syncWindowHitRegion(size: size, safeArea: safeArea)
+              let activeNow = isVisible && !panelOpen
+              if !controller.isMounted {
+                NativeAgentPetWindowCoordinator.shared.updateHitRegion(
+                  isCaptureEnabled: activeNow,
+                  interactiveRect: rect,
+                  forceFullCapture: dragging
+                )
+              }
+              if fallbackMascotRect != rect || isDraggingFallbackMascot != dragging {
+                DispatchQueue.main.async {
+                  fallbackMascotRect = rect
+                  isDraggingFallbackMascot = dragging
+                }
+              }
             }
           )
           .opacity(0.95)
@@ -1244,6 +1292,16 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
     syncWindowHitRegion(size: size, safeArea: safeArea)
   }
 
+  /// 同步独立舞台里的卡片上沿，面板打开或舞台隐藏时清空。
+  private func syncCardEdges(active: Bool, size: CGSize) {
+    guard controller.isMounted else { return }
+    let rows = active ? NativePetCardEdges.snapshot(size: size) : []
+    guard let data = try? JSONSerialization.data(withJSONObject: rows),
+      let json = String(data: data, encoding: .utf8)
+    else { return }
+    controller.webView.evaluateJavaScript("window.__mpPetSurfaces?.(\(json))", completionHandler: nil)
+  }
+
   @ViewBuilder
   /// 构建覆盖页面的插件舞台 Web 层。
   private func stageLayer(size: CGSize, safeArea: EdgeInsets) -> some View {
@@ -1262,6 +1320,14 @@ private struct NativePluginAgentPetRuntimeOverlay: View {
       )
       .frame(width: size.width, height: size.height)
       .opacity(controller.isMounted ? 1 : 0)
+      .task(id: "\(stageActive)|\(size)") {
+        syncCardEdges(active: stageActive, size: size)
+      }
+      .onReceive(
+        NativePetCardEdges.changes.throttle(for: .milliseconds(16), scheduler: RunLoop.main, latest: true)
+      ) { _ in
+        if stageActive { syncCardEdges(active: true, size: size) }
+      }
 
       if stageActive, let bubble = controller.speechBubbleText, let anchor = controller.anchorRect {
         speechBubbleView(text: bubble)

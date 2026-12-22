@@ -5,9 +5,9 @@ import ImageIO
 import MediaPlayer
 import MoviePilotAPI
 import MoviePilotCore
+import MoviePilotSession
 import SwiftUI
 import UIKit
-import VLCKit
 import os
 
 /// 当前播放版本的章节起点，时间单位为毫秒。
@@ -27,6 +27,7 @@ private final class ChapterPositionSlider: UISlider {
       for button in chapterButtons { button.removeFromSuperview() }
       chapterButtons = chapters.enumerated().map { index, chapter in
         let button = UIButton(type: .custom)
+        button.isEnabled = isEnabled
         button.setImage(
           UIImage(
             systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 6)),
@@ -44,11 +45,19 @@ private final class ChapterPositionSlider: UISlider {
       setNeedsLayout()
     }
   }
+  var timelineOffsetMs = 0 { didSet { if timelineOffsetMs != oldValue { setNeedsLayout() } } }
   var durationMs = 0 { didSet { if durationMs != oldValue { setNeedsLayout() } } }
   /// 仅在跨越章节边界时刷新标记，避免每次心跳都触发整条时间轴布局。
   override var value: Float {
     didSet {
       if chapterIndex(at: oldValue) != chapterIndex(at: value) { setNeedsLayout() }
+    }
+  }
+  /// 解码器就绪后立即启用章节按钮，即使进度和布局还未改变。
+  override var isEnabled: Bool {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      for button in chapterButtons { button.isEnabled = isEnabled }
     }
   }
   var onChapterSelected: ((PlaybackChapter) -> Void)?
@@ -58,7 +67,7 @@ private final class ChapterPositionSlider: UISlider {
   private func chapterIndex(at progress: Float) -> Int? {
     guard durationMs > 0 else { return nil }
     let current = Int((Double(progress) * Double(durationMs)).rounded())
-    return chapters.lastIndex { $0.startMs <= current }
+    return chapters.lastIndex { $0.startMs + timelineOffsetMs <= current }
   }
 
   /// 标记作为滑块的同级按钮，保留原生滑块与章节各自的辅助功能焦点。
@@ -76,9 +85,9 @@ private final class ChapterPositionSlider: UISlider {
     let active = chapterIndex(at: value)
     for (index, button) in chapterButtons.enumerated() {
       let chapter = chapters[index]
-      button.isHidden = durationMs <= 0 || chapter.startMs >= durationMs
-      let fraction = durationMs > 0 ? CGFloat(chapter.startMs) / CGFloat(durationMs) : 0
-      if button.isEnabled != isEnabled { button.isEnabled = isEnabled }
+      button.isHidden = durationMs <= 0 || chapter.startMs + timelineOffsetMs >= durationMs
+      let fraction =
+        durationMs > 0 ? CGFloat(chapter.startMs + timelineOffsetMs) / CGFloat(durationMs) : 0
       let frame = convert(
         CGRect(
           x: first + (last - first) * fraction - 12, y: bounds.midY - 12, width: 24, height: 24),
@@ -125,6 +134,8 @@ struct MediaPlaybackManifest: Decodable, Sendable {
   var fallbackRoutes: [PlaybackRouteCandidate]
   /// 可选原始文件名提示（如 `track.flac`），用于在无后缀 `/mediaserver/stream?itemid=file.xxx` URL 下精准选核。
   var fileNameHint: String?
+  /// 只由本机蓝光选择入口赋值，服务端响应不能请求光盘设备。
+  var bluRayPlaylistID: UInt32?
 
   private enum CodingKeys: String, CodingKey {
     case itemId
@@ -186,7 +197,8 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     playbackRoutes: [PlaybackRouteCandidate] = [],
     resolvedTarget: PreparedPlaybackTarget? = nil,
     fallbackRoutes: [PlaybackRouteCandidate] = [],
-    fileNameHint: String? = nil
+    fileNameHint: String? = nil,
+    bluRayPlaylistID: UInt32? = nil
   ) {
     self.itemId = itemId
     self.server = server
@@ -218,6 +230,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     self.resolvedTarget = resolvedTarget
     self.fallbackRoutes = fallbackRoutes
     self.fileNameHint = fileNameHint
+    self.bluRayPlaylistID = bluRayPlaylistID
   }
 
   /// 解码兼容旧服务端的播放清单。
@@ -337,7 +350,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
   }
 }
 
-/// 后端发现的一条同名外挂字幕；内嵌字幕由 VLCKit 读取。
+/// 播放清单中的外挂字幕，来源为服务端流或用户授权的蓝光字幕文件。
 struct MediaPlaybackSubtitle: Decodable, Sendable {
   let subtitleId: String
   let title: String
@@ -355,7 +368,10 @@ struct MediaPlaybackQueueItem: Decodable, Sendable {
   let album: String?
   let subtitle: String?
   let mediaSourceId: String?
+  let partGroupID: String?
+  let durationMs: Int?
 
+  /// 创建分集、曲目或分卷队列项；分卷元数据仅用于累计时间轴。
   init(
     itemId: String,
     title: String,
@@ -364,7 +380,9 @@ struct MediaPlaybackQueueItem: Decodable, Sendable {
     artist: String? = nil,
     album: String? = nil,
     subtitle: String? = nil,
-    mediaSourceId: String? = nil
+    mediaSourceId: String? = nil,
+    partGroupID: String? = nil,
+    durationMs: Int? = nil
   ) {
     self.itemId = itemId
     self.title = title
@@ -374,6 +392,19 @@ struct MediaPlaybackQueueItem: Decodable, Sendable {
     self.album = album
     self.subtitle = subtitle
     self.mediaSourceId = mediaSourceId
+    self.partGroupID = partGroupID
+    self.durationMs = durationMs
+  }
+
+  /// 展开一个作品自己的分卷，媒体源和段内进度不从首段借用。
+  static func parts(detail: MediaServerItemDetailDTO, title: String, artworkURL: String?) -> [Self]
+  {
+    MediaServerMultipart.playableParts(detail.parts).enumerated().map { offset, part in
+      Self(
+        itemId: part.itemId, title: title, server: detail.server, artworkURL: artworkURL,
+        subtitle: "第 \(offset + 1) 段 · \(part.name ?? title)", mediaSourceId: part.mediaSourceId,
+        partGroupID: detail.id, durationMs: part.durationMs)
+    }
   }
 }
 
@@ -411,6 +442,22 @@ final class MediaPlaybackClient {
   /// 创建与当前实例严格同源的弹幕代理仓库客户端。
   func makeDanmakuRepository() -> DanmakuRepository {
     DanmakuRepository(address: address, accessToken: accessToken)
+  }
+
+  /// 读取分卷发现详情；旧接口或请求失败时不影响现有单文件起播。
+  func loadDetail(itemId: String, server: String?) async -> MediaServerItemDetailDTO? {
+    var query = [URLQueryItem(name: "itemid", value: itemId)]
+    if let server { query.append(URLQueryItem(name: "server", value: server)) }
+    var request = URLRequest(
+      url: endpoint(["api", "v1", "mediaserver", "detail"], queryItems: query))
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+    guard let (data, response) = try? await session.data(for: request),
+      (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 4_194_304
+    else { return nil }
+    let envelope = try? JSONDecoder().decode(
+      MediaPlaybackEnvelope<MediaServerItemDetailDTO>.self, from: data)
+    return envelope?.success == true ? envelope?.data : nil
   }
 
   /// 使用当前实例访问令牌读取已入库条目、流地址和外挂字幕清单，支持指定多版本媒体源。
@@ -1088,79 +1135,42 @@ final class MediaPlaybackClient {
     )
   }
 
-  /// 为多内核播放引擎构造媒体来源：同源代理流仅限定当前实例 Cookie/Authorization，外部直链绝不携带实例凭据。
+  /// 为同源播放流提供实例认证头，外部来源仅使用各自的请求头。
   func makeEngineSource(
     url: URL,
     customHeaders: [String: String] = [:],
     manifest: MediaPlaybackManifest? = nil
   ) throws -> EngineMediaSource {
     if url.isFileURL {
-      return EngineMediaSource(url: url, rawExternalSafeURL: url)
+      return EngineMediaSource(
+        url: url, bluRayPlaylistID: manifest?.bluRayPlaylistID,
+        bluRayDurationMs: manifest?.bluRayPlaylistID == nil ? nil : manifest?.durationMs)
     }
-    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+    guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
       throw MediaPlaybackError.unavailable
     }
-    let safeExternal = manifest.flatMap {
-      ExternalPlayerLauncher.safeExternalURL(for: $0, activeURL: url)
+    guard address.contains(url) else {
+      return EngineMediaSource(url: url, headers: customHeaders)
     }
-    let mimeHint = EngineMediaSource.inferMimeType(url: url, fileNameHint: manifest?.fileNameHint)
-    if address.contains(url) {
-      guard let cookie = resourceCookie else {
-        throw MediaPlaybackError.unavailable
-      }
-      let baseCookie = "\(cookie.name)=\(cookie.value)"
-      let mergedCookie =
-        CloudflareAccessCredentialRegistry.shared.mergedCookieHeader(
-          existing: baseCookie, for: address) ?? baseCookie
-      var headers: [String: String] = [
-        "Cookie": mergedCookie,
-        "Authorization": "Bearer \(accessToken)",
-      ]
-      if let cfToken = CloudflareAccessCredentialRegistry.shared.accessToken(for: address) {
-        headers["cf-access-token"] = cfToken
-      }
-      for (key, value) in customHeaders where headers[key] == nil {
-        headers[key] = value
-      }
-      return EngineMediaSource(
-        url: url,
-        headers: headers,
-        isSameOriginInstance: true,
-        sameOriginCookie: cookie,
-        rawExternalSafeURL: safeExternal,
-        mimeTypeHint: mimeHint
-      )
+    guard let cookie = resourceCookie else {
+      throw MediaPlaybackError.unavailable
     }
-    return EngineMediaSource(
-      url: url,
-      headers: customHeaders,
-      isSameOriginInstance: false,
-      sameOriginCookie: nil,
-      rawExternalSafeURL: safeExternal,
-      mimeTypeHint: mimeHint
-    )
+    let baseCookie = "\(cookie.name)=\(cookie.value)"
+    var headers: [String: String] = [
+      "Cookie": CloudflareAccessCredentialRegistry.shared.mergedCookieHeader(
+        existing: baseCookie, for: address) ?? baseCookie,
+      "Authorization": "Bearer \(accessToken)",
+    ]
+    if let token = CloudflareAccessCredentialRegistry.shared.accessToken(for: address) {
+      headers["cf-access-token"] = token
+    }
+    for (key, value) in customHeaders
+    where !headers.keys.contains(where: { $0.caseInsensitiveCompare(key) == .orderedSame }) {
+      headers[key] = value
+    }
+    return EngineMediaSource(url: url, headers: headers)
   }
 
-  /// 向外部无凭据直链媒体对象注入安全的 STRM 附加请求头（User-Agent / Referer / Cookie）。
-  static func applyExternalStreamHeaders(
-    _ headers: [String: String],
-    to media: VLCMedia,
-    url: URL
-  ) {
-    if let ua = headers.first(where: { $0.key.lowercased() == "user-agent" })?.value, !ua.isEmpty {
-      media.addOption(":http-user-agent=\(ua)")
-    }
-    if let referer = headers.first(where: { $0.key.lowercased() == "referer" })?.value,
-      !referer.isEmpty
-    {
-      media.addOption(":http-referrer=\(referer)")
-    }
-    if let cookie = headers.first(where: { $0.key.lowercased() == "cookie" })?.value,
-      !cookie.isEmpty, let host = url.host
-    {
-      _ = media.storeCookie(cookie, forHost: host, path: "/")
-    }
-  }
 
   /// 返回当前实例下指定路径片段对应的 API URL。
   private func endpoint(_ components: [String], queryItems: [URLQueryItem] = []) -> URL {
@@ -1307,7 +1317,47 @@ final class SecurityScopedResourceLease: @unchecked Sendable {
   }
 }
 
-/// 使用原生 UIKit 控件统一驱动多播放内核（AVPlayer / MPVKit / VLCKit），提供影院级视频播放与 Apple Music 质感音乐播放体验，并在独立后台队列安全释放解码器避免返回卡死。
+/// 在后台串行处理播放器的系统音频会话，避免旧播放器的异步释放打断新会话。
+private final class MediaPlaybackAudioSessions: @unchecked Sendable {
+  static let shared = MediaPlaybackAudioSessions()
+
+  private let queue = DispatchQueue(
+    label: "com.moviepilot.playback.audio-session", qos: .userInitiated)
+  // 仅在 queue 中修改，系统激活与注销按同一顺序执行。
+  private var owners: Set<UUID> = []
+
+  /// 起播时先配置模式，中断恢复时沿用现有模式。系统完成后再回主线程。
+  func activate(
+    owner: UUID,
+    mode: AVAudioSession.Mode? = nil,
+    completion: @escaping @MainActor @Sendable (Bool) -> Void
+  ) {
+    queue.async {
+      let session = AVAudioSession.sharedInstance()
+      let activated: Bool
+      do {
+        // `.playback` 自带隔空播放支持，`.allowAirPlay` 仅适用于 `.playAndRecord`。
+        if let mode { try session.setCategory(.playback, mode: mode, options: []) }
+        try session.setActive(true)
+        self.owners.insert(owner)
+        activated = true
+      } catch {
+        activated = false
+      }
+      DispatchQueue.main.async { completion(activated) }
+    }
+  }
+
+  /// 解码器已释放后注销其会话，只有最后一个播放器关闭时才停用系统会话。
+  func release(owner: UUID) {
+    queue.async {
+      guard self.owners.remove(owner) != nil, self.owners.isEmpty else { return }
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+  }
+}
+
+/// 以原生 UIKit 控件呈现视频与音乐，管理片源、播放队列和系统播控。
 @MainActor
 final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDelegate {
   /// 非实例绑定播放（本地音视频文件与外部直链流）的固定本地进度命名空间。
@@ -1316,8 +1366,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 专用串行后台释放队列，彻底避免底层解码器停止与渲染线程在主线程互相死锁。
   private static let teardownQueue = DispatchQueue(
     label: "com.moviepilot.playback.teardown", qos: .userInitiated)
-  /// 当前活跃播放器数量，防止前一个播放器异步释放时误关闭新开播放器的系统音频会话。
-  private static let activeAudioSessions = OSAllocatedUnfairLock(initialState: 0)
 
   private var manifest: MediaPlaybackManifest
   private let client: MediaPlaybackClient?
@@ -1328,16 +1376,20 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private let initialArtwork: UIImage?
   private let deleteContentFileOnClose: Bool
   private let securityScopeLease: SecurityScopedResourceLease?
+  private let subtitleLeases: [SecurityScopedResourceLease]
   /// 当前播放是否绑定 MoviePilot 服务会话；本地文件与外部直链不随服务切换或登出而中断。
   let isSessionBound: Bool
-  private let queue: [MediaPlaybackQueueItem]
+  private var queue: [MediaPlaybackQueueItem]
   private var queueIndex: Int
-  private var engine: (any PlaybackEngine)?
-  private var enginePlan: PlaybackEngineResolutionPlan?
-  private var activeEngineKind: ResolvedPlaybackEngine = .enhanced
+  private var infoHost: UIHostingController<PlaybackInfoView>?
+  private var infoSampling: Task<Void, Never>?
+  private var infoTimeout: Task<Void, Never>?
+  private var splashScheduled = false
+  private var infoOptions: PlaybackInfoOptions {
+    PlaybackInfoOptions(UserDefaults.standard.string(forKey: PlaybackInfoOptions.storageKey) ?? "")
+  }
+  private var engine: AetherPlaybackEngine?
   private var currentLoadedSource: EngineMediaSource?
-  private var didAutoFallbackEngine = false
-  private var isSwitchingEngine = false
   private var currentEngineFailed = false
 
   // MARK: - Video Surfaces & Overlays
@@ -1451,13 +1503,17 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var lastObservedPositionMs = 0
   private var lastObservedDurationMs = 0
   private var hasPlayedCurrentItem = false
-  private var hasObservedPlaybackProgress = false
   private var userPausedPlayback = false
   private var didFallbackFromStrmDirect = false
+  private var quality: EmbyQuality = .original
+  private var qualityTask: Task<Void, Never>?
+  private var qualityProxy: LoopbackAuthProxy?
+  private var directSource: EngineMediaSource?
+  private var qualityNotice: String?
+  private var qualityGeneration = 0
   private var activeRoute: PlaybackRouteCandidate?
   private var remainingFallbackRoutes: [PlaybackRouteCandidate] = []
   private var routeFallbackTask: Task<Void, Never>?
-  private var startupWatchdogTask: Task<Void, Never>?
   private var syncState = PlaybackSyncState()
 
   // Music utility bar buttons
@@ -1500,7 +1556,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var isMinimizedAudio = false
   private var showRemainingTime = false
   private var showsFullLyrics = false
-  private var audioSessionClaimed = false
+  private let audioSessionOwner = UUID()
+  private var pendingAudioResume: UUID?
   private var idleTimerClaimedByPlayback = false
   private var currentPlaybackRate: Float = {
     let saved = UserDefaults.standard.double(forKey: "nativeV2.playback.defaultRate")
@@ -1573,6 +1630,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       self?.showError(L10n.text("暂时无法开启画中画，请等待视频开始播放后重试。"))
     })
 
+  /// 供全局音乐策略关闭时识别并停止服务绑定的音频播放器。
+  var isMusicPlayback: Bool { isAudioPlayback }
+
   /// 清单显式声明音频时展示音乐播放器；兼容旧服务响应仍按视频处理。
   private var isAudioPlayback: Bool { manifest.mediaType == "audio" }
 
@@ -1591,6 +1651,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     resumeAutomatically: Bool = false,
     deleteContentFileOnClose: Bool = false,
     securityScopeLease: SecurityScopedResourceLease? = nil,
+    subtitleLeases: [SecurityScopedResourceLease] = [],
     onMinimize: @escaping (MediaPlaybackViewController) -> Void,
     onExpand: @escaping (MediaPlaybackViewController) -> Void,
     onClosePlayback: @escaping (MediaPlaybackViewController) -> Void
@@ -1608,6 +1669,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     self.initialArtwork = initialArtwork
     self.deleteContentFileOnClose = deleteContentFileOnClose
     self.securityScopeLease = securityScopeLease
+    self.subtitleLeases = subtitleLeases
     self.queue = queue
     self.queueIndex = queue.indices.contains(queueIndex) ? queueIndex : 0
     self.pendingTrackSelection = initialTrackSelection
@@ -1624,14 +1686,34 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     fatalError("Use init(manifest:client:instanceId:itemId:displayTitle:)")
   }
 
-  /// 当前页面进入全屏播放并创建系统控制与播放会话；先激活音频会话再初始化引擎，避免底层音频时钟启动失败。
+  /// 先显示可关闭的原生界面，并在后台激活系统音频会话。
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .black
     showRemainingTime = isAudioPlayback
     configureViews()
-    configureAudioSession()
-    guard configurePlayer() else { return }
+    observeAudioSession()
+    let owner = audioSessionOwner
+    MediaPlaybackAudioSessions.shared.activate(
+      owner: owner, mode: isAudioPlayback ? .default : .moviePlayback
+    ) { [weak self] activated in
+      guard let self, !self.closed else {
+        MediaPlaybackAudioSessions.shared.release(owner: owner)
+        return
+      }
+      if !activated {
+        self.showError(L10n.text("无法启动系统音频会话，请检查设备声音设置。"))
+      }
+      self.startPlayback()
+    }
+  }
+
+  /// 音频会话初次激活返回后，在主线程创建播放内核与控件。
+  private func startPlayback() {
+    let pausedWhileOpening = userPausedPlayback
+    let configured = configurePlayer()
+    userPausedPlayback = pausedWhileOpening
+    guard configured else { return }
     configureRemoteCommands()
     configureAppLifecycleObservers()
     if let client {
@@ -1640,9 +1722,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     updateTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.refreshPlaybackState() }
     }
-    engine?.play()
-    if !isAudioPlayback {
-      updateIdleTimerDisabled(true)
+    if !interruption.isInterrupted && !userPausedPlayback && pendingAudioResume == nil {
+      engine?.play()
+      if !isAudioPlayback { updateIdleTimerDisabled(true) }
     }
     if isAudioPlayback {
       if #available(iOS 17.0, *) {
@@ -1941,7 +2023,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         moreButton, symbol: "ellipsis", accessibility: L10n.text("更多播放选项"), diameter: 40,
         pointSize: 16, primary: false)
       moreButton.accessibilityIdentifier = "music-playback-more"
-      moreButton.accessibilityValue = activeEngineKind.rawValue
       moreButton.showsMenuAsPrimaryAction = true
       playbackMenuButton = moreButton
       moreButton.menu = makeMusicMenu()
@@ -1970,7 +2051,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         videoMoreButton, symbol: "ellipsis", accessibility: L10n.text("更多播放选项"),
         pointSize: topIconPointSize, weight: .regular)
       videoMoreButton.accessibilityIdentifier = "video-playback-more"
-      videoMoreButton.accessibilityValue = activeEngineKind.rawValue
       videoMoreButton.showsMenuAsPrimaryAction = true
       playbackMenuButton = videoMoreButton
       videoMoreButton.menu = makePlaybackMenu()
@@ -2099,7 +2179,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       }
       completion(items)
     }
-    return UIMenu(title: L10n.text("选集"), children: [dynamicElement])
+    return UIMenu(
+      title: L10n.text(multipartQueueIndices.isEmpty ? "选集" : "选段"), children: [dynamicElement])
   }
 
   /// 底部字幕按钮的原生 iOS 实时弹出菜单（内嵌与外挂轨道实时同步选中态与加载状态）。
@@ -2318,7 +2399,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
 
     let speedMenu = makeSpeedSubmenu()
-    let engineMenu = makeEngineSubmenu()
     var elements: [UIMenuElement] = []
 
     // 竖屏宽度有限：顶栏快捷入口（画面填充、小窗播放、隔空播放）全部折进更多菜单。
@@ -2353,6 +2433,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       elements.append(UIMenu(title: "", options: .displayInline, children: portraitTopActions))
     }
 
+    if infoOptions.enabled("menu") {
+      elements.append(
+        UIAction(title: L10n.text("播放信息"), image: UIImage(systemName: "info.circle")) {
+          [weak self] _ in
+          self?.showPlaybackInfo(splash: false)
+        })
+    }
     elements.append(speedMenu)
     elements.append(contentsOf: [subtitleElement, audioElement])
     if manifest.danmakuEnabled {
@@ -2383,13 +2470,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       )
       elements.append(danmakuMenu)
     }
-    elements.append(engineMenu)
+    if directSession != nil {
+      elements.insert(makeQualityMenu(), at: 0)
+    }
     if let routeInfo = makePlaybackRouteMenuElement() {
       elements.append(routeInfo)
     }
-    let chapters = manifest.chapters.filter {
-      $0.startMs >= 0 && (lastObservedDurationMs <= 0 || $0.startMs < lastObservedDurationMs)
-    }
+    let chapters = validVideoChapters()
     if !chapters.isEmpty {
       if chapters.contains(where: { $0.imageUrl != nil }) {
         let currentMs = engine?.currentTimeMs ?? lastObservedPositionMs
@@ -2433,6 +2520,182 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     return elements
   }
 
+  /// 从实际预检后的原画来源识别直连。外部重定向和后台中转不提供转码选项。
+  private var directSession: EmbyDirectSession? {
+    guard let activeRoute, let original = directSource ?? currentLoadedSource,
+      client != nil, manifest.server?.isEmpty == false
+    else { return nil }
+    return EmbyDirectSession(
+      route: activeRoute, preparedURL: original.url, serverType: manifest.serverType,
+      isAudio: isAudioPlayback, sourceID: manifest.mediaSourceId, sessionID: manifest.playSessionId)
+  }
+
+  /// 每次打开菜单重新读取解码尺寸，避免把画质上限当成实际分辨率。
+  private func makeQualityMenu() -> UIMenu {
+    let items: [UIMenuElement] = EmbyQuality.allCases.map { level in
+      UIAction(
+        title: L10n.text(level.label), attributes: qualityTask == nil ? [] : .disabled,
+        state: level == quality ? .on : .off
+      ) { [weak self] _ in self?.changeQuality(level) }
+    }
+    let status = UIDeferredMenuElement.uncached { [weak self] completion in
+      Task { @MainActor [weak self] in
+        guard let self, let engine = self.engine else {
+          completion([])
+          return
+        }
+        let info = engine.samplePlaybackInfo()
+        guard self.engine === engine else {
+          completion([])
+          return
+        }
+        var rows: [UIMenuElement] = [
+          UIAction(
+            title: L10n.format("实际解码 · %@", info[.resolution] ?? L10n.text("等待画面")),
+            attributes: .disabled
+          ) { _ in }
+        ]
+        if let message = self.qualityNotice {
+          rows.append(UIAction(title: message, attributes: .disabled) { _ in })
+        }
+        completion(rows)
+      }
+    }
+    return UIMenu(
+      title: L10n.format("Emby 画质 · %@", quality.label), image: UIImage(systemName: "tv"),
+      children: items + [status])
+  }
+
+  /// 关闭本机代理并结束对应的上游转码。迟到的清理结果不影响其他播放会话。
+  private func stopQualityStream() {
+    guard let proxy = qualityProxy else { return }
+    qualityProxy = nil
+    proxy.close()
+    guard let directSession else { return }
+    let deviceID = PlaybackProgressReporter.shared.clientID
+    let generation = qualityGeneration
+    Task { [weak self] in
+      let success = await PlaybackRouteResolver.shared.stopEncoding(
+        directSession, deviceID: deviceID)
+      if !success, let self, !self.closed, self.qualityGeneration == generation {
+        self.qualityNotice = L10n.text("旧转码清理未确认")
+      }
+    }
+  }
+
+  /// 撤销尚未完成的换流，切集、退出和切核时均不得接纳旧清单。
+  private func cancelQualityChange() {
+    qualityGeneration += 1
+    qualityTask?.cancel()
+    qualityTask = nil
+  }
+
+  /// 重新获取会话时沿用同一影片版本，更新失败保留当前可播放的内核和进度。
+  private func changeQuality(_ level: EmbyQuality) {
+    guard level != quality, qualityTask == nil, trackSwitchTask == nil, !closed,
+      let previous = directSession, let current = directSource ?? currentLoadedSource,
+      let client, let server = manifest.server
+    else { return }
+    qualityNotice = nil
+    if level == .original {
+      restoreOriginal(message: L10n.text("画质 · 原画"))
+      return
+    }
+    qualityGeneration += 1
+    let generation = qualityGeneration
+    let deviceID = PlaybackProgressReporter.shared.clientID
+    presentSeekHud(L10n.format("正在切换至 %@", level.label))
+    qualityTask = Task { [weak self] in
+      guard let self else { return }
+      defer {
+        if self.qualityGeneration == generation {
+          self.qualityTask = nil
+          self.videoMoreButton.menu = self.makePlaybackMenu()
+        }
+      }
+      do {
+        var session = previous
+        var source = current
+        var refreshed: MediaPlaybackManifest?
+        if self.directSource != nil {
+          let next = try await client.loadManifest(
+            itemId: self.itemId, server: server, mediaSourceId: previous.sourceID)
+          guard !Task.isCancelled, self.qualityGeneration == generation else { return }
+          guard next.server == server, let target = next.resolvedTarget,
+            let fresh = EmbyDirectSession(
+              route: target.route, preparedURL: target.url, serverType: next.serverType,
+              isAudio: next.mediaType == "audio", sourceID: next.mediaSourceId,
+              sessionID: next.playSessionId),
+            fresh.canReplace(previous)
+          else { throw MediaPlaybackError.unavailable }
+          source = try client.makeEngineSource(
+            url: target.url, customHeaders: target.headers, manifest: next)
+          refreshed = next
+          session = fresh
+        }
+        guard let url = session.playlist(level, deviceID: deviceID) else {
+          throw MediaPlaybackError.unavailable
+        }
+        let proxy = try LoopbackAuthProxy(target: url, headers: session.headers)
+        let localURL = try await Task.detached { try proxy.start() }.value
+        guard !Task.isCancelled, self.qualityGeneration == generation, !self.closed,
+          self.directSession?.sessionID == previous.sessionID
+        else {
+          proxy.close()
+          return
+        }
+        self.stopQualityStream()
+        if let refreshed {
+          self.reportPlaybackEvent(.stop)
+          self.manifest = refreshed
+          self.activeRoute = session.route
+          self.remainingFallbackRoutes = refreshed.fallbackRoutes
+          self.syncState = PlaybackSyncState(playSessionId: session.sessionID)
+        }
+        self.directSource = source
+        self.qualityProxy = proxy
+        self.quality = level
+        try self.activateQualitySource(EngineMediaSource(url: localURL))
+        self.presentSeekHud(L10n.format("画质 · %@", level.label))
+      } catch {
+        guard !Task.isCancelled, self.qualityGeneration == generation else { return }
+        if self.quality == level {
+          self.restoreOriginal(message: L10n.text("转码加载失败，已切回原画"))
+        } else {
+          self.qualityNotice = L10n.text("未获取到新的 Emby 播放会话，保留当前画质")
+          self.presentSeekHud(self.qualityNotice ?? "")
+        }
+      }
+    }
+  }
+
+  /// 切换画质时保留当前播放位置、暂停意图和外挂字幕。
+  private func activateQualitySource(_ source: EngineMediaSource) throws {
+    let live = engine?.currentTimeMs ?? 0
+    let position = live > 0 ? live : lastObservedPositionMs
+    let autoPlay = !userPausedPlayback
+    appliedDefaultRate = false
+    initialPlaybackPositionMs = position
+    lastObservedPositionMs = position
+    try activateEngine(source: source, startPositionMs: position, autoPlay: autoPlay)
+    updateRouteBadge()
+    showControls()
+  }
+
+  /// 转码失败或手动选原画时恢复原始直连会话。
+  private func restoreOriginal(message: String) {
+    guard let directSource, quality != .original else { return }
+    cancelQualityChange()
+    stopQualityStream()
+    quality = .original
+    do {
+      try activateQualitySource(directSource)
+      presentSeekHud(message)
+    } catch {
+      finalizePlaybackLoadFailure()
+    }
+  }
+
   /// 构造右上角弹出菜单中的当前播放方式说明（直流播放 / 非直流播放与具体链路），不占用顶部标题栏空间。
   private func makePlaybackRouteMenuElement() -> UIMenuElement? {
     guard manifest.server != nil, let kind = activeRoute?.kind else { return nil }
@@ -2441,38 +2704,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let routeText = L10n.text(kind.labelKey)
     return UIAction(
       title: L10n.text("播放方式"),
-      subtitle: "\(modeText) · \(routeText)",
+      subtitle: quality == .original ? "\(modeText) · \(routeText)" : L10n.text("Emby 转码 · HLS"),
       image: UIImage(systemName: isDirect ? "bolt.horizontal.circle" : "arrow.triangle.branch"),
       attributes: .disabled
     ) { _ in }
   }
 
-  /// 构造播放内核一键热切换二级菜单，保留当前进度且不向媒体服务器发送 `stopped`。
-  private func makeEngineSubmenu() -> UIMenu {
-    let candidates: [(ResolvedPlaybackEngine, String)] = [
-      (.native, L10n.text("AVPlayer 原生")),
-      (.enhanced, L10n.text("MPV 全能")),
-      (.legacy, L10n.text("VLCKit 兼容")),
-    ]
-    let items = candidates.map { (kind, title) in
-      UIAction(
-        title: title,
-        state: activeEngineKind == kind ? .on : .off
-      ) { [weak self] _ in
-        self?.switchEngine(to: kind)
-      }
-    }
-    return UIMenu(
-      title: L10n.text("切换播放内核"),
-      subtitle: engineDisplayName(activeEngineKind),
-      image: UIImage(systemName: "cpu"),
-      children: items
-    )
-  }
-
   /// 统一构造视频与音频共享的播放速度二级下拉菜单。
   private func makeSpeedSubmenu() -> UIMenu {
-    let maxRate = engine?.capabilities.maxRate ?? 2.0
+    let maxRate = engine?.maxRate ?? 2.0
     let rates: [Float] =
       maxRate >= 3.0
       ? [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0] : [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
@@ -2519,7 +2759,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         attributes: .destructive
       ) { [weak self] _ in self?.dismissPlayback() }
       var children: [UIMenuElement] = [
-        lyricsAction, self.makeSpeedSubmenu(), self.makeEngineSubmenu(),
+        lyricsAction, self.makeSpeedSubmenu(),
       ]
       if let routeInfo = self.makePlaybackRouteMenuElement() {
         children.append(routeInfo)
@@ -2942,9 +3182,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 当前视频有效章节（按起始时间升序）。
   private func validVideoChapters() -> [PlaybackChapter] {
     let duration = max(engine?.durationMs ?? 0, lastObservedDurationMs)
-    return manifest.chapters.filter {
-      $0.startMs >= 0 && (duration <= 0 || $0.startMs < duration)
-    }
+    let chapters = manifest.chapters.isEmpty && manifest.bluRayPlaylistID != nil
+      ? engine?.discChapters ?? [] : manifest.chapters
+    return chapters.filter { $0.startMs >= 0 && (duration <= 0 || $0.startMs < duration) }
   }
 
   /// 横屏展示右侧窄玻璃抽屉，竖屏展示按内容收紧的半屏面板。
@@ -2987,7 +3227,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         let rows = min(chapters.count, 5)
         let contentHeight = min(max(140, 52 + CGFloat(rows) * 63), 420)
         presentation.detents = [
-          .custom(identifier: .init("playback-chapter")) { _ in contentHeight },
+          .custom(identifier: .init("playback-chapter")) { _ in contentHeight }
         ]
         presentation.prefersGrabberVisible = true
         presentation.preferredCornerRadius = 24
@@ -3591,10 +3831,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     (UserDefaults.standard.object(forKey: "nativeV2.playback.strmDirectPlay") as? Bool) ?? true
   }
 
-  /// 初始化多内核播放引擎并绑定受控媒体流或独立无凭据本地/外部音视频源。
+  /// 加载受控媒体流、设备文件或独立外部音视频来源。
   private func configurePlayer() -> Bool {
     didFallbackFromStrmDirect = false
-    didAutoFallbackEngine = false
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
     prepareResumePosition(automatically: resumeAutomatically)
@@ -3613,30 +3852,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         source = try makePlaybackSource(
           url: targetURL, customHeaders: manifest.customHeaders, manifest: manifest)
       }
-      let plan = PlaybackEngineFactory.resolvePlan(
-        url: source.url, manifest: manifest, isAudio: isAudioPlayback)
-      enginePlan = plan
-      do {
-        try activateEngine(
-          kind: plan.primary,
-          source: source,
-          startPositionMs: initialPlaybackPositionMs,
-          autoPlay: false
-        )
-      } catch {
-        guard !isAudioPlayback,
-          PlaybackEnginePreferences.videoEngine == .auto,
-          let fallback = plan.fallback,
-          fallback != plan.primary
-        else { throw error }
-        didAutoFallbackEngine = true
-        try activateEngine(
-          kind: fallback,
-          source: source,
-          startPositionMs: initialPlaybackPositionMs,
-          autoPlay: false
-        )
-      }
+      try activateEngine(
+        source: source, startPositionMs: initialPlaybackPositionMs, autoPlay: false)
       updateRouteBadge()
     } catch {
       showError(error.localizedDescription)
@@ -3656,167 +3873,163 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     resumeDecisionPending = false
   }
 
-  /// 创建并挂载目标播放内核，将旧内核异步移交后台释放队列避免主线程阻塞。
+  /// 解除浮层与播放器的关联，同时失效迟到的开播提示、引擎采样和定时关闭。
+  private func clearPlaybackInfo() {
+    infoSampling?.cancel()
+    infoSampling = nil
+    infoTimeout?.cancel()
+    infoTimeout = nil
+    infoHost?.willMove(toParent: nil)
+    infoHost?.view.removeFromSuperview()
+    infoHost?.removeFromParent()
+    infoHost = nil
+  }
+
+  /// 仅在可见期间采样，换源、切集和退出后拒绝上次采样。
+  private func showPlaybackInfo(splash: Bool) {
+    let options = infoOptions
+    guard !closed, !isAudioPlayback, !isLocked, !pictureInPicture.keepsPlaybackAlive,
+      let target = engine,
+      splash ? options.splashEnabled && infoHost == nil : options.enabled("menu")
+    else { return }
+    clearPlaybackInfo()
+    if !splash { hideControls() }
+    infoSampling = Task { [weak self, weak target] in
+      if splash { try? await Task.sleep(for: .seconds(1)) }
+      guard !Task.isCancelled else { return }
+      while !Task.isCancelled {
+        guard let target else { return }
+        let sample = target.samplePlaybackInfo()
+        guard !Task.isCancelled, self?.engine === target else { return }
+        self?.renderPlaybackInfo(sample, options: options, splash: splash)
+        if self == nil { return }
+        try? await Task.sleep(for: .seconds(1))
+      }
+    }
+    let seconds = splash ? (Int(options["seconds"]) ?? 4) + 1 : (Int(options["autoHide"]) ?? 0)
+    if seconds > 0 {
+      infoTimeout = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(seconds))
+        guard !Task.isCancelled else { return }
+        if splash, let view = self?.infoHost?.view, !UIAccessibility.isReduceMotionEnabled {
+          await MainActor.run {
+            UIView.animate(withDuration: 0.35, delay: 0, options: [.curveEaseIn]) {
+              view.alpha = 0
+            }
+          }
+          try? await Task.sleep(for: .milliseconds(360))
+          guard !Task.isCancelled else { return }
+        }
+        self?.clearPlaybackInfo()
+        if !splash { self?.showControls() }
+      }
+    }
+  }
+
+  /// 将实际片源与设备数据合并到当前采样；不显示解码器没有提供的参数。
+  private func renderPlaybackInfo(
+    _ sample: PlaybackInformation, options: PlaybackInfoOptions, splash: Bool
+  ) {
+    guard !closed, let engine, !pictureInPicture.keepsPlaybackAlive else {
+      clearPlaybackInfo()
+      return
+    }
+    var info = sample
+    if !splash {
+      let tracks = engine.audioTracks
+      if !tracks.isEmpty { info[.audioCount] = String(tracks.count) }
+      info[.language] = tracks.first(where: \.isSelected)?.language
+      let subs = engine.subtitleTracks.count + manifest.subtitles.count
+      if subs > 0 { info[.subtitleCount] = String(subs) }
+      let chapters = validVideoChapters()
+      if !chapters.isEmpty { info[.chapters] = String(chapters.count) }
+      if quality == .original { info[.file] = manifest.fileName ?? manifest.fileNameHint }
+      info[.decoder] =
+        info[.decoder].map { "AetherEngine · " + $0 } ?? "AetherEngine"
+      info[.speed] = String(format: "%.3g×", currentPlaybackRate)
+      if options.enabled("system") {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: info[.heat] = "正常"
+        case .fair: info[.heat] = "温热"
+        case .serious: info[.heat] = "较热"
+        case .critical: info[.heat] = "过热"
+        @unknown default: break
+        }
+        if let screen = view.window?.windowScene?.screen {
+          info[.display] = screen.potentialEDRHeadroom > 1 ? "支持" : "标准动态范围"
+        }
+        var memory = mach_task_basic_info()
+        var count = mach_msg_type_number_t(
+          MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &memory) { pointer in
+          pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+          }
+        }
+        if result == KERN_SUCCESS { info[.memory] = "\(memory.resident_size / 1_048_576) MiB" }
+      }
+    }
+    let content = PlaybackInfoView(info: info, options: options, splash: splash) { [weak self] in
+      self?.clearPlaybackInfo()
+      self?.showControls()
+    }
+    if let infoHost {
+      infoHost.rootView = content
+      return
+    }
+    if splash && info.badges(options).isEmpty { return }
+    let host = UIHostingController(rootView: content)
+    host.view.backgroundColor = .clear
+    host.view.isUserInteractionEnabled = !splash
+    host.view.accessibilityViewIsModal = !splash
+    host.view.frame = view.bounds
+    host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addChild(host)
+    if splash && !UIAccessibility.isReduceMotionEnabled {
+      host.view.alpha = 0
+    }
+    view.addSubview(host.view)
+    host.didMove(toParent: self)
+    infoHost = host
+    if splash && !UIAccessibility.isReduceMotionEnabled {
+      UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
+        host.view.alpha = 1
+      }
+    }
+  }
+
+  /// 挂载新片源并解除旧会话的回调，避免旧片源结束事件影响当前播放。
   private func activateEngine(
-    kind: ResolvedPlaybackEngine,
-    source: EngineMediaSource,
-    startPositionMs: Int,
-    autoPlay: Bool,
-    pendingSubtitleFile: URL? = nil
+    source: EngineMediaSource, startPositionMs: Int, autoPlay: Bool
   ) throws {
-    startupWatchdogTask?.cancel()
-    startupWatchdogTask = nil
-    hasObservedPlaybackProgress = false
-    userPausedPlayback = false
-
-    let oldEngine = self.engine
-    oldEngine?.onStateChanged = nil
-    oldEngine?.onTracksChanged = nil
-    oldEngine?.detachVideoContainer()
-    self.engine = nil
-    oldEngine?.stopAndReleaseAsync(on: Self.teardownQueue, completion: nil)
-
-    let newEngine = PlaybackEngineFactory.makeEngine(kind)
-    self.engine = newEngine
-    self.activeEngineKind = kind
-    self.currentLoadedSource = source
-    self.currentEngineFailed = false
-    if !isAudioPlayback && (!hasPlayedCurrentItem || isSwitchingEngine) {
+    let nextEngine = try AetherPlaybackEngine()
+    clearPlaybackInfo()
+    splashScheduled = false
+    engine?.onStateChanged = nil
+    engine?.onTracksChanged = nil
+    if !isAudioPlayback { pictureInPicture.bind(engine: nil) }
+    engine?.stop()
+    engine = nextEngine
+    currentLoadedSource = source
+    currentEngineFailed = false
+    if !isAudioPlayback {
       videoReadyForControls = false
       updateVideoLoadingChrome()
+      nextEngine.attachVideoContainer(videoView)
     }
-    self.updateEngineBadge()
-
-    if !isAudioPlayback {
-      newEngine.attachVideoContainer(videoView)
-      newEngine.setAspectFill(isAspectFill)
-    }
-    bindEngineCallbacks(for: newEngine)
-
-    let options = PlaybackEngineFactory.makeLoadOptions(
-      isAudio: isAudioPlayback,
-      startPositionMs: startPositionMs,
-      aspectFill: isAspectFill,
-      rate: currentPlaybackRate
-    )
-    try newEngine.load(source: source, options: options)
-
-    if !isAudioPlayback {
-      pictureInPicture.bind(engine: newEngine)
-    }
-    if let subtitleURL = pendingSubtitleFile ?? activeSubtitleFile {
-      _ = newEngine.addExternalSubtitle(fileURL: subtitleURL)
-    }
-    if autoPlay {
-      newEngine.play()
-    }
-    if !isAudioPlayback && kind == .native {
-      scheduleNativeStartupWatchdog(for: newEngine)
-    }
-  }
-
-  /// 系统原生 `AVPlayer` 在部分容器或解码异常流上可能不回调 `failed` 而永久停在开头，超时未推进时自动触发切核兜底。
-  private func scheduleNativeStartupWatchdog(for targetEngine: any PlaybackEngine) {
-    startupWatchdogTask?.cancel()
-    startupWatchdogTask = Task { [weak self, weak targetEngine] in
-      try? await Task.sleep(for: .seconds(8))
-      guard !Task.isCancelled, let self, let targetEngine,
-        !self.closed,
-        self.engine === targetEngine,
-        self.activeEngineKind == .native,
-        !self.hasObservedPlaybackProgress,
-        !self.resumeDecisionPending,
-        !self.userPausedPlayback,
-        !self.interruption.isInterrupted,
-        UIApplication.shared.applicationState != .background
-      else { return }
-      let livePos = max(self.lastObservedPositionMs, targetEngine.currentTimeMs)
-      let duration = max(self.lastObservedDurationMs, targetEngine.durationMs)
-      guard
-        !PlaybackResumePolicy.hasAdvancedPastStartup(
-          currentPositionMs: livePos,
-          initialPositionMs: self.initialPlaybackPositionMs,
-          isPlaying: targetEngine.isPlaying,
-          durationMs: duration
-        )
-      else { return }
-      self.startupWatchdogTask = nil
-      self.handleEngineError(.decoderFailure)
-    }
-  }
-
-  /// 绑定当前活动内核的状态与轨道回调，并忽略已切走旧内核的迟到事件。
-  private func bindEngineCallbacks(for targetEngine: any PlaybackEngine) {
-    targetEngine.onStateChanged = { [weak self, weak targetEngine] state in
-      guard let self, !self.closed, let targetEngine, self.engine === targetEngine else { return }
+    nextEngine.onStateChanged = { [weak self, weak nextEngine] state in
+      guard let self, !self.closed, let nextEngine, self.engine === nextEngine else { return }
       self.handleEngineStateChange(state)
     }
-    targetEngine.onTracksChanged = { [weak self, weak targetEngine] in
-      guard let self, !self.closed, let targetEngine, self.engine === targetEngine else { return }
+    nextEngine.onTracksChanged = { [weak self, weak nextEngine] in
+      guard let self, !self.closed, let nextEngine, self.engine === nextEngine else { return }
       self.applyTrackPreferencesIfReady()
     }
-  }
-
-  /// 播放器内一键热切换内核：保留当前进度与 `play_session_id`，绝不向媒体服务器发送 `stopped`。
-  private func switchEngine(
-    to targetKind: ResolvedPlaybackEngine,
-    reasonMessage: String? = nil,
-    pendingSubtitleFile: URL? = nil
-  ) {
-    guard !closed, let source = currentLoadedSource else { return }
-    guard targetKind != activeEngineKind || pendingSubtitleFile != nil else { return }
-    let capturedPosition = max(lastObservedPositionMs, engine?.currentTimeMs ?? 0)
-    let shouldPlay =
-      (engine?.isPlaying ?? true) || !hasPlayedCurrentItem || isSwitchingEngine
-      || currentEngineFailed
-    routeFallbackTask?.cancel()
-    routeFallbackTask = nil
-    startupWatchdogTask?.cancel()
-    startupWatchdogTask = nil
-    isSwitchingEngine = true
-    currentEngineFailed = false
-    videoReadyForControls = false
-    appliedDefaultRate = false
-    loading.startAnimating()
-    updateVideoLoadingChrome()
-    do {
-      try activateEngine(
-        kind: targetKind,
-        source: source,
-        startPositionMs: capturedPosition,
-        autoPlay: shouldPlay,
-        pendingSubtitleFile: pendingSubtitleFile
-      )
-      let hudText = reasonMessage ?? L10n.format("已切换至 %@", engineDisplayName(targetKind))
-      if !isAudioPlayback {
-        presentSeekHud(hudText)
-        showControls()
-      }
-      if isAudioPlayback {
-        playbackMenuButton?.menu = makeMusicMenu()
-      } else {
-        videoMoreButton.menu = makePlaybackMenu()
-      }
-    } catch {
-      isSwitchingEngine = false
-      loading.stopAnimating()
-      showError(error.localizedDescription)
-    }
-  }
-
-  /// 返回播放内核的用户可见全称。
-  private func engineDisplayName(_ kind: ResolvedPlaybackEngine) -> String {
-    switch kind {
-    case .native: return L10n.text("AVPlayer 原生")
-    case .enhanced: return L10n.text("MPV 全能")
-    case .legacy: return L10n.text("VLCKit 兼容")
-    }
-  }
-
-  /// 同步右上角更多菜单的当前播放内核无障碍状态与动态菜单项。
-  private func updateEngineBadge() {
-    videoMoreButton.accessibilityValue = activeEngineKind.rawValue
-    playbackMenuButton?.accessibilityValue = activeEngineKind.rawValue
+    nextEngine.load(
+      source: source, isAudio: isAudioPlayback, startPositionMs: startPositionMs,
+      autoPlay: autoPlay, aspectFill: isAspectFill, rate: currentPlaybackRate,
+      subtitle: activeSubtitleFile)
+    if !isAudioPlayback { pictureInPicture.bind(engine: nextEngine) }
   }
 
   /// 同步右上角更多菜单中的当前播放方式状态。
@@ -3964,93 +4177,64 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   // MARK: - PlaybackEngine Callbacks
 
-  /// 统一响应底层播放内核状态变化，驱动首帧就绪、起播期自动切核/路由回退与片尾连播。
+  /// 根据播放状态更新首帧、进度同步、片尾连播以及来源恢复。
   private func handleEngineStateChange(_ state: PlaybackEngineState) {
     guard !closed else { return }
     switch state {
     case .playing:
       hasPlayedCurrentItem = true
-      isSwitchingEngine = false
-      currentEngineFailed = false
-      videoReadyForControls = true
-      loading.stopAnimating()
-      updateVideoLoadingChrome()
-      applyDefaultRateIfNeeded()
-      applyTrackPreferencesIfReady()
-    case .opening, .buffering:
-      if !hasPlayedCurrentItem || isSwitchingEngine {
-        loading.startAnimating()
-        updateVideoLoadingChrome()
+      if !splashScheduled && !isAudioPlayback {
+        splashScheduled = true
+        showPlaybackInfo(splash: true)
       }
+      applyDefaultRateIfNeeded()
+    case .opening, .idle:
+      return
     case .ended:
+      clearPlaybackInfo()
       handlePossiblePlaybackCompletion()
-    case .error(let errorKind):
-      handleEngineError(errorKind)
-    case .idle, .paused:
+      return
+    case .error:
+      clearPlaybackInfo()
+      handleEngineError()
+      return
+    case .paused:
       break
     }
+    currentEngineFailed = false
+    if !videoReadyForControls && !isAudioPlayback { updateRouteBadge() }
+    videoReadyForControls = true
+    loading.stopAnimating()
+    updateVideoLoadingChrome()
+    applyTrackPreferencesIfReady()
   }
 
-  /// 两级错误自愈：格式/解码不兼容优先自动切至回退内核，网络/鉴权失败优先沿直连->代理回退；全部耗尽时明确提示并允许点击播放键重新拉流。
-  private func handleEngineError(_ errorKind: PlaybackEngineErrorKind) {
-    startupWatchdogTask?.cancel()
-    startupWatchdogTask = nil
-    let currentPos = max(lastObservedPositionMs, engine?.currentTimeMs ?? 0)
-    let isStartupFailure = !hasPlayedCurrentItem || currentPos <= 3_000
-    let fallbackCandidate: ResolvedPlaybackEngine? =
-      enginePlan?.fallback ?? (activeEngineKind == .native ? .enhanced : nil)
-    let isFormatOrDecoderFailure =
-      errorKind == .unsupportedFormat || errorKind == .decoderFailure
-    let canAutoFallbackEngine =
-      !didAutoFallbackEngine
-      && isStartupFailure
-      && fallbackCandidate != nil
-      && fallbackCandidate != activeEngineKind
-      && (PlaybackEnginePreferences.videoEngine == .auto
-        || (activeEngineKind == .native && isFormatOrDecoderFailure))
-
-    if isFormatOrDecoderFailure,
-      canAutoFallbackEngine,
-      let fallbackKind = fallbackCandidate
-    {
-      didAutoFallbackEngine = true
-      switchEngine(
-        to: fallbackKind,
-        reasonMessage: L10n.format("当前格式不兼容，已自动切换至 %@", engineDisplayName(fallbackKind))
-      )
-      return
+  /// 沿用转码回原画和直连回代理的来源恢复。
+  private func handleEngineError() {
+    if quality != .original {
+      let message = L10n.format("%dp 加载失败，已切回原画", quality.rawValue)
+      qualityNotice = message
+      restoreOriginal(message: message)
+    } else if !tryFallbackFromStrmDirectToProxyIfNeeded() {
+      finalizePlaybackLoadFailure()
     }
-
-    if tryFallbackFromStrmDirectToProxyIfNeeded() {
-      return
-    }
-
-    if canAutoFallbackEngine, let fallbackKind = fallbackCandidate {
-      didAutoFallbackEngine = true
-      switchEngine(
-        to: fallbackKind,
-        reasonMessage: L10n.format("当前格式不兼容，已自动切换至 %@", engineDisplayName(fallbackKind))
-      )
-      return
-    }
-
-    finalizePlaybackLoadFailure()
   }
 
-  /// 所有路由与内核自动回退均失败后结束缓冲态，展示可读错误提示并标记下次点按播放键重新加载流。
+  /// 所有来源均失败时结束缓冲态，并允许播放键重试。
   private func finalizePlaybackLoadFailure() {
     guard !closed else { return }
     currentEngineFailed = true
-    isSwitchingEngine = false
     videoReadyForControls = false
     loading.stopAnimating()
     updateVideoLoadingChrome()
     refreshPlaybackState()
-    if !isAudioPlayback {
-      showControls()
-    }
+    if !isAudioPlayback { showControls() }
     if presentedViewController == nil {
-      showError(L10n.text("无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。"))
+      let message =
+        manifest.bluRayPlaylistID == nil
+        ? "无法加载当前媒体流，请检查网络连接后重试。"
+        : "无法播放此蓝光列表，请重试或选择其他列表。"
+      showError(L10n.text(message))
     }
   }
 
@@ -4084,23 +4268,23 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 当内核轨道就绪时自动应用用户在详情页播前选择的音轨与字幕（或系统默认中文字幕偏好）。
   private func applyTrackPreferencesIfReady() {
-    guard !isAudioPlayback, !closed, let engine else { return }
+    guard !isAudioPlayback, !closed, let engine, engine.isReady else { return }
 
     if !appliedAudioSelection {
       let audioTracks = engine.audioTracks
       if !audioTracks.isEmpty {
         if let selection = pendingTrackSelection {
           if let ordinal = selection.audioOrdinal, audioTracks.indices.contains(ordinal) {
-            engine.selectAudioTrack(id: audioTracks[ordinal].id)
             appliedAudioSelection = true
+            engine.selectAudioTrack(id: audioTracks[ordinal].id)
           } else if let lang = selection.audioLanguage?.lowercased(),
             let matched = audioTracks.first(where: { track in
               let hay = "\(track.language ?? "") \(track.label)".lowercased()
               return hay.contains(lang)
             })
           {
-            engine.selectAudioTrack(id: matched.id)
             appliedAudioSelection = true
+            engine.selectAudioTrack(id: matched.id)
           } else {
             appliedAudioSelection = true
           }
@@ -4114,23 +4298,23 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       let textTracks = engine.subtitleTracks
       if let selection = pendingTrackSelection {
         if selection.subtitleDisabled {
-          engine.deselectAllSubtitles()
           appliedSubtitleSelection = true
+          engine.deselectAllSubtitles()
         } else if let extID = selection.subtitleExternalID,
           let matchedSub = manifest.subtitles.first(where: { $0.subtitleId == extID })
         {
           appliedSubtitleSelection = true
           loadSubtitle(matchedSub, isAutoSelection: true)
         } else if let ordinal = selection.subtitleOrdinal, textTracks.indices.contains(ordinal) {
-          engine.selectSubtitleTrack(id: textTracks[ordinal].id)
           appliedSubtitleSelection = true
+          engine.selectSubtitleTrack(id: textTracks[ordinal].id)
         } else if let lang = selection.subtitleLanguage?.lowercased() {
           if let matched = textTracks.first(where: { track in
             let hay = "\(track.language ?? "") \(track.label)".lowercased()
             return hay.contains(lang)
           }) {
-            engine.selectSubtitleTrack(id: matched.id)
             appliedSubtitleSelection = true
+            engine.selectSubtitleTrack(id: matched.id)
           } else if let matchedExt = manifest.subtitles.first(where: { sub in
             let hay = "\(sub.language ?? "") \(sub.title)".lowercased()
             return hay.contains(lang)
@@ -4152,8 +4336,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           let hay = "\(track.language ?? "") \(track.label)".lowercased()
           return chineseKeywords.contains { hay.contains($0) }
         }) {
-          engine.selectSubtitleTrack(id: matchedEmbedded.id)
           appliedSubtitleSelection = true
+          engine.selectSubtitleTrack(id: matchedEmbedded.id)
         } else if let matchedExternal = manifest.subtitles.first(where: { sub in
           let hay = "\(sub.language ?? "") \(sub.title)".lowercased()
           return chineseKeywords.contains { hay.contains($0) }
@@ -4185,6 +4369,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   }
 
   @objc private func handleAppDidEnterBackground() {
+    clearPlaybackInfo()
     guard !closed, hasPlayedCurrentItem else { return }
     if !isAudioPlayback && !pictureInPicture.keepsPlaybackAlive {
       reportPlaybackEvent(.background)
@@ -4255,7 +4440,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       playSessionId: syncState.playSessionId.isEmpty
         ? manifest.playSessionId : syncState.playSessionId,
       durationMs: duration > 0 ? duration : nil,
-      playMethod: "DirectPlay",
+      playMethod: quality == .original ? "DirectPlay" : "Transcode",
       audioStreamIndex: audioIdx,
       subtitleStreamIndex: subtitleIdx
     )
@@ -4279,22 +4464,19 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         while !self.remainingFallbackRoutes.isEmpty {
           guard !Task.isCancelled, !self.closed, !self.hasPlayedCurrentItem else { return }
           let nextCandidate = self.remainingFallbackRoutes.removeFirst()
-          guard
-            let prepared = await PlaybackRouteResolver.shared.preparePlayableTarget(
-              for: nextCandidate, server: serverName),
-            let fallbackSource = try? self.makePlaybackSource(
-              url: prepared.url, customHeaders: prepared.headers, manifest: self.manifest)
-          else {
-            continue
-          }
+          let target = await PlaybackRouteResolver.shared.preparePlayableTarget(
+            for: nextCandidate, server: serverName)
+          guard !Task.isCancelled, !self.closed, !self.hasPlayedCurrentItem else { return }
+          guard let prepared = target, let fallbackSource = try? self.makePlaybackSource(
+            url: prepared.url, customHeaders: prepared.headers, manifest: self.manifest)
+          else { continue }
           self.activeRoute = prepared.route
           self.updateRouteBadge()
           do {
             try self.activateEngine(
-              kind: self.activeEngineKind,
               source: fallbackSource,
               startPositionMs: self.initialPlaybackPositionMs,
-              autoPlay: true
+              autoPlay: !self.userPausedPlayback
             )
             return
           } catch {
@@ -4302,19 +4484,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           }
         }
         guard !Task.isCancelled, !self.closed, !self.hasPlayedCurrentItem else { return }
-        if !self.didAutoFallbackEngine,
-          let fallbackKind = self.enginePlan?.fallback
-            ?? (self.activeEngineKind == .native ? .enhanced : nil),
-          fallbackKind != self.activeEngineKind,
-          PlaybackEnginePreferences.videoEngine == .auto
-        {
-          self.didAutoFallbackEngine = true
-          self.switchEngine(
-            to: fallbackKind,
-            reasonMessage: L10n.format("当前格式不兼容，已自动切换至 %@", self.engineDisplayName(fallbackKind))
-          )
-          return
-        }
         self.finalizePlaybackLoadFailure()
       }
       return true
@@ -4334,10 +4503,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     updateRouteBadge()
     do {
       try activateEngine(
-        kind: activeEngineKind,
         source: fallbackSource,
         startPositionMs: initialPlaybackPositionMs,
-        autoPlay: true
+        autoPlay: !userPausedPlayback
       )
       return true
     } catch {
@@ -4345,35 +4513,21 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 构造多内核统一媒体来源；独立播放模式下不附加任何 MoviePilot Cookie 或认证头。
+  /// 将已通过来源解析的地址交给同一播放引擎。
   private func makePlaybackSource(
     url: URL,
     customHeaders: [String: String] = [:],
     manifest: MediaPlaybackManifest? = nil
   ) throws -> EngineMediaSource {
     if let client {
-      return try client.makeEngineSource(
-        url: url, customHeaders: customHeaders, manifest: manifest)
+      return try client.makeEngineSource(url: url, customHeaders: customHeaders, manifest: manifest)
     }
-    if url.isFileURL {
-      return EngineMediaSource(url: url, rawExternalSafeURL: url)
-    }
-    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+    guard url.isFileURL || ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
       throw MediaPlaybackError.unavailable
     }
-    let safeExternal =
-      manifest.flatMap {
-        ExternalPlayerLauncher.safeExternalURL(for: $0, activeURL: url)
-      } ?? (PlaybackRoutePlanner.isSafeHttpURL(url.absoluteString) ? url : nil)
-    let mimeHint = EngineMediaSource.inferMimeType(url: url, fileNameHint: manifest?.fileNameHint)
     return EngineMediaSource(
-      url: url,
-      headers: customHeaders,
-      isSameOriginInstance: false,
-      sameOriginCookie: nil,
-      rawExternalSafeURL: safeExternal,
-      mimeTypeHint: mimeHint
-    )
+      url: url, headers: customHeaders, bluRayPlaylistID: manifest?.bluRayPlaylistID,
+      bluRayDurationMs: manifest?.bluRayPlaylistID == nil ? nil : manifest?.durationMs)
   }
 
   /// 通过授权歌词地址下载 LRC 并将时间轴绑定到当前播放器。
@@ -4821,8 +4975,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     refreshPlaybackState()
   }
 
-  /// 按媒体类型选择系统音乐或电影音频会话，支持锁屏后继续播放。
-  private func configureAudioSession() {
+  /// 订阅系统中断和音频路由变化，后台激活期间同样接收。
+  private func observeAudioSession() {
     NotificationCenter.default.addObserver(
       self,
       selector: #selector(handleAudioInterruption(_:)),
@@ -4833,57 +4987,72 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       selector: #selector(handleAudioRouteChange(_:)),
       name: AVAudioSession.routeChangeNotification,
       object: AVAudioSession.sharedInstance())
-    do {
-      // `.playback` 原生支持隔空播放输出；`.allowAirPlay` 仅适用于 `.playAndRecord`，混用会触发 OSStatus -50 导致音频会话激活失败。
-      try AVAudioSession.sharedInstance().setCategory(
-        .playback, mode: isAudioPlayback ? .default : .moviePlayback, options: [])
-      try AVAudioSession.sharedInstance().setActive(true)
-      if !audioSessionClaimed {
-        audioSessionClaimed = true
-        Self.activeAudioSessions.withLock { $0 += 1 }
-      }
-    } catch {
-      showError(L10n.text("无法启动系统音频会话，请检查设备声音设置。"))
+  }
+
+  /// 从系统通知提取值类型参数，交由主线程按顺序处理播放器状态。
+  @objc nonisolated private func handleAudioInterruption(_ notification: Notification) {
+    guard let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt else {
+      return
+    }
+    let options = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+    DispatchQueue.main.async { [weak self] in
+      self?.applyAudioInterruption(type: type, options: options)
     }
   }
 
-  /// 系统音频会话中断时暂停，并仅在系统允许恢复时接续原播放状态。
-  @objc private func handleAudioInterruption(_ notification: Notification) {
-    guard let rawType = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-      let type = AVAudioSession.InterruptionType(rawValue: rawType)
-    else { return }
+  /// 系统音频会话中断时暂停，仅在系统允许时接续原播放意图。
+  private func applyAudioInterruption(type rawType: UInt, options rawOptions: UInt) {
+    guard !closed, let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
     switch type {
     case .began:
-      interruption.begin(wasPlaying: engine?.isPlaying == true)
+      let expectsPlayback = engine?.isPlaying ?? !userPausedPlayback
+      interruption.begin(wasPlaying: expectsPlayback || pendingAudioResume != nil)
+      pendingAudioResume = nil
       engine?.pause()
       showControls()
     case .ended:
-      let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+      let wasInterrupted = interruption.isInterrupted
       let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
-      if interruption.end(systemAllowsResume: options.contains(.shouldResume)), !closed {
-        do {
-          try AVAudioSession.sharedInstance().setActive(true)
-          engine?.play()
-          if !isAudioPlayback {
-            updateIdleTimerDisabled(true)
-          }
-        } catch {
-          showError(L10n.text("无法恢复系统音频会话，请手动继续播放。"))
-        }
+      if interruption.end(systemAllowsResume: options.contains(.shouldResume)) {
+        resumeAfterAudioInterruption()
+      } else if wasInterrupted && engine == nil {
+        userPausedPlayback = true
       }
     @unknown default:
+      pendingAudioResume = nil
       _ = interruption.end(systemAllowsResume: false)
     }
   }
 
-  /// 耳机等当前输出设备拔出时暂停，避免声音意外切换到扬声器继续播放。
-  @objc private func handleAudioRouteChange(_ notification: Notification) {
+  /// 激活完成后复核中断代次，避免已暂停、重新中断或已退出的播放器被恢复。
+  private func resumeAfterAudioInterruption() {
+    let request = UUID()
+    pendingAudioResume = request
+    MediaPlaybackAudioSessions.shared.activate(owner: audioSessionOwner) { [weak self] activated in
+      guard let self, !self.closed, self.pendingAudioResume == request else { return }
+      self.pendingAudioResume = nil
+      if activated {
+        self.engine?.play()
+        if !self.isAudioPlayback && self.engine != nil { self.updateIdleTimerDisabled(true) }
+      } else {
+        self.showError(L10n.text("无法恢复系统音频会话，请手动继续播放。"))
+      }
+    }
+  }
+
+  /// 音频路由通知可能在后台发出，耳机断开后的界面与播放状态统一在主线程更新。
+  @objc nonisolated private func handleAudioRouteChange(_ notification: Notification) {
     guard let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
       AVAudioSession.RouteChangeReason(rawValue: rawReason) == .oldDeviceUnavailable
     else { return }
-    interruption.cancelResume()
-    engine?.pause()
-    showControls()
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.closed else { return }
+      self.interruption.cancelResume()
+      self.pendingAudioResume = nil
+      self.userPausedPlayback = true
+      self.engine?.pause()
+      self.showControls()
+    }
   }
 
   /// 将播放、暂停和拖动命令接入 iOS 锁屏及耳机控制。
@@ -5025,20 +5194,42 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     ])
   }
 
+  /// 当前分卷作品在整季队列中的实际下标，普通分集与音乐不累计时长。
+  private var multipartQueueIndices: [Int] {
+    guard !isAudioPlayback, queue.indices.contains(queueIndex),
+      let group = queue[queueIndex].partGroupID
+    else { return [] }
+    return queue.indices.filter { queue[$0].partGroupID == group }
+  }
+
+  /// 用运行时长替换当前段估计，所有段时长已知时才生成累计时间轴。
+  private func multipartTimeline(duration: Int) -> MultipartPlaybackTimeline? {
+    let indices = multipartQueueIndices
+    guard let index = indices.firstIndex(of: queueIndex) else { return nil }
+    return MultipartPlaybackTimeline(
+      durations: indices.map { queue[$0].durationMs }, index: index, currentDurationMs: duration)
+  }
+
   /// 以当前解码状态更新进度、可用轨道、锁屏信息和本地续播点。
   private func refreshPlaybackState() {
     guard !closed else { return }
+    episodeListButton.accessibilityLabel = L10n.text(multipartQueueIndices.isEmpty ? "选集" : "选段")
     let current = max(0, engine?.currentTimeMs ?? 0)
     let duration = max(0, engine?.durationMs ?? 0)
     let isPlaying = engine?.isPlaying == true
+    let timeline = multipartTimeline(duration: duration)
+    let offset = timeline?.offsetMs ?? 0
+    let displayDuration = timeline?.durationMs ?? duration
     if !isAudioPlayback {
-      positionSlider.chapters = manifest.chapters
-      positionSlider.durationMs = duration
+      positionSlider.chapters = validVideoChapters()
+      positionSlider.timelineOffsetMs = offset
+      positionSlider.durationMs = displayDuration
     }
 
     if !isScrubbing {
       positionSlider.isEnabled = (engine?.isSeekable == true) && duration > 0
-      let progressValue = duration > 0 ? min(1, Double(current) / Double(duration)) : 0
+      let progressValue =
+        displayDuration > 0 ? min(1, Double(current + offset) / Double(displayDuration)) : 0
       lastKnownProgress = progressValue
       positionSlider.value = Float(progressValue)
       updateTimeLabels(current: current, duration: duration)
@@ -5060,18 +5251,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if isPlaying || current > 0 { loading.stopAnimating() }
     if current > 0 { lastObservedPositionMs = current }
     if duration > 0 { lastObservedDurationMs = duration }
-    if !hasObservedPlaybackProgress,
-      PlaybackResumePolicy.hasAdvancedPastStartup(
-        currentPositionMs: current,
-        initialPositionMs: initialPlaybackPositionMs,
-        isPlaying: isPlaying,
-        durationMs: duration
-      )
-    {
-      hasObservedPlaybackProgress = true
-      startupWatchdogTask?.cancel()
-      startupWatchdogTask = nil
-    }
     if isPlaying {
       hasPlayedCurrentItem = true
       applyDefaultRateIfNeeded()
@@ -5119,6 +5298,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 更新已播时长与总时长/剩余时长标签。
   private func updateTimeLabels(current: Int, duration: Int) {
+    let timeline = multipartTimeline(duration: duration)
+    setTimeLabels(
+      current: current + (timeline?.offsetMs ?? 0), duration: timeline?.durationMs ?? duration)
+  }
+
+  /// 将已转换的累计或单段时间写入标签，拖动预览不改变段内播放进度。
+  private func setTimeLabels(current: Int, duration: Int) {
     elapsedLabel.text = Self.format(milliseconds: current)
     if showRemainingTime && duration > 0 {
       durationLabel.text = "-\(Self.format(milliseconds: max(0, duration - current)))"
@@ -5153,8 +5339,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     else { return }
     resumePromptShown = true
     resumeDecisionPending = true
-    startupWatchdogTask?.cancel()
-    startupWatchdogTask = nil
     engine?.pause()
     let alert = UIAlertController(
       title: isAudioPlayback ? L10n.text("继续收听？") : L10n.text("继续观看？"),
@@ -5207,42 +5391,41 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 用户点击主播放按钮时切换播放状态并恢复控制栏。
   private func togglePlayback() {
     interruption.cancelResume()
-    guard !interruption.isInterrupted else {
+    if pendingAudioResume != nil {
+      _ = remotePause()
+      return
+    }
+    guard let engine, !interruption.isInterrupted else {
       showControls()
       return
     }
-    if engine?.isPlaying == true {
+    if engine.isReady ? engine.isPlaying : engine.wantsPlayback {
       userPausedPlayback = true
-      startupWatchdogTask?.cancel()
-      startupWatchdogTask = nil
-      engine?.pause()
+      engine.pause()
       reportPlaybackEvent(.pause, isPausedOverride: true)
     } else {
       userPausedPlayback = false
       cancelUpNextCountdown(markDismissed: false)
-      if currentEngineFailed, let source = currentLoadedSource {
-        loading.startAnimating()
-        do {
-          try activateEngine(
-            kind: activeEngineKind,
-            source: source,
-            startPositionMs: lastObservedPositionMs,
-            autoPlay: true
-          )
-        } catch {
-          finalizePlaybackLoadFailure()
-          return
-        }
-      } else {
-        engine?.play()
-        if !isAudioPlayback {
-          updateIdleTimerDisabled(true)
-        }
-      }
+      resumeCurrentSource()
       reportPlaybackEvent(.resume, isPausedOverride: false)
     }
     refreshPlaybackState()
     if !isAudioPlayback { showControls() }
+  }
+
+  /// 结束的媒体从头重播，失败的媒体从记录位置重新载入。
+  private func resumeCurrentSource() {
+    if (currentEngineFailed || engine?.isEnded == true), let source = currentLoadedSource {
+      let position = currentEngineFailed ? lastObservedPositionMs : 0
+      do {
+        try activateEngine(source: source, startPositionMs: position, autoPlay: true)
+      } catch {
+        finalizePlaybackLoadFailure()
+      }
+    } else {
+      engine?.play()
+      if !isAudioPlayback { updateIdleTimerDisabled(true) }
+    }
   }
 
   /// 在可 seek 的媒体中按秒数跳转，并可选展示双点/按钮快进退 HUD 胶囊。
@@ -5459,10 +5642,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   }
 
   /// 加载队列中的另一首单曲或另一集视频，非阻塞切换媒体并清理上一集外挂字幕缓存。
-  private func switchTrack(at index: Int) {
+  private func switchTrack(at index: Int, startPositionMs: Int? = nil) {
     guard trackSwitchTask == nil, queue.indices.contains(index),
       index != queueIndex, let client
     else { return }
+    cancelQualityChange()
+    clearPlaybackInfo()
     cancelUpNextCountdown(markDismissed: false)
     if hasPlayedCurrentItem {
       reportPlaybackEvent(.stop)
@@ -5486,6 +5671,19 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     trackSwitchTask = Task { [weak self] in
       guard let self else { return }
       do {
+        var nextQueue = self.queue
+        var item = item
+        if !wasAudio, item.partGroupID == nil,
+          let detail = await client.loadDetail(
+            itemId: item.itemId, server: item.server ?? self.manifest.server)
+        {
+          let parts = MediaPlaybackQueueItem.parts(
+            detail: detail, title: item.title, artworkURL: item.artworkURL)
+          if !parts.isEmpty {
+            nextQueue.replaceSubrange(index...index, with: parts)
+            item = parts[0]
+          }
+        }
         let nextManifest: MediaPlaybackManifest
         if !item.itemId.isEmpty {
           nextManifest = try await client.loadManifest(
@@ -5496,6 +5694,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
             title: item.title, artist: item.artist, album: item.album)
         }
         guard !Task.isCancelled, !self.closed else { return }
+        self.stopQualityStream()
+        self.directSource = nil
+        self.quality = .original
+        self.qualityNotice = nil
         let nextSource: EngineMediaSource
         if let target = nextManifest.resolvedTarget {
           nextSource = try client.makeEngineSource(
@@ -5513,7 +5715,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         self.routeFallbackTask?.cancel()
         self.routeFallbackTask = nil
         self.didFallbackFromStrmDirect = false
-        self.didAutoFallbackEngine = false
         self.engine?.pause()
         self.cleanupTemporarySubtitles()
         self.manifest = nextManifest
@@ -5581,6 +5782,16 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.prepareResumePosition(automatically: self.resumeAutomatically)
         }
 
+        if let startPositionMs {
+          self.initialPlaybackPositionMs = max(0, startPositionMs)
+          self.savedProgress = nil
+          self.resumePromptShown = true
+        } else if item.partGroupID != nil {
+          self.initialPlaybackPositionMs = 0
+          self.savedProgress = nil
+          self.resumePromptShown = true
+        }
+        self.queue = nextQueue
         self.lastObservedPositionMs = self.initialPlaybackPositionMs
         self.lastObservedDurationMs = 0
         self.hasPlayedCurrentItem = false
@@ -5588,11 +5799,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           playSessionId: nextManifest.playSessionId ?? UUID().uuidString.lowercased()
         )
         self.queueIndex = index
-        let nextPlan = PlaybackEngineFactory.resolvePlan(
-          url: nextSource.url, manifest: nextManifest, isAudio: wasAudio)
-        self.enginePlan = nextPlan
+        self.userPausedPlayback = false
         try self.activateEngine(
-          kind: nextPlan.primary,
           source: nextSource,
           startPositionMs: self.initialPlaybackPositionMs,
           autoPlay: true
@@ -5708,8 +5916,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   @objc private func scrubbingChanged() {
     let duration = max(0, engine?.durationMs ?? 0)
     guard duration > 0 else { return }
-    let previewCurrent = Int(Float(duration) * positionSlider.value)
-    updateTimeLabels(current: previewCurrent, duration: duration)
+    let displayDuration = multipartTimeline(duration: duration)?.durationMs ?? duration
+    let previewCurrent = Int(Float(displayDuration) * positionSlider.value)
+    setTimeLabels(current: previewCurrent, duration: displayDuration)
   }
 
   /// 用户松开滑块时将比例位置交给解码器并恢复进度同步。
@@ -5719,7 +5928,18 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       isScrubbing = false
       return
     }
-    let target = Int(Float(duration) * positionSlider.value)
+    let timeline = multipartTimeline(duration: duration)
+    let cumulativeTarget = Int(Float(timeline?.durationMs ?? duration) * positionSlider.value)
+    let mapped = timeline?.target(at: cumulativeTarget)
+    if let mapped, multipartQueueIndices.indices.contains(mapped.index) {
+      let nextIndex = multipartQueueIndices[mapped.index]
+      if nextIndex != queueIndex {
+        isScrubbing = false
+        switchTrack(at: nextIndex, startPositionMs: mapped.positionMs)
+        return
+      }
+    }
+    let target = mapped?.positionMs ?? cumulativeTarget
     engine?.seek(toMs: target)
     lastObservedPositionMs = target
     isScrubbing = false
@@ -5748,6 +5968,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       if showsFullLyrics, touch.view?.isDescendant(of: lyricsScroll) == true { return false }
       return !(touch.view is UISlider)
     }
+    if let host = infoHost, touch.view?.isDescendant(of: host.view) == true { return false }
     var target = touch.view
     while let current = target, current !== view {
       if current is UIControl || current is UIScrollView { return false }
@@ -5759,6 +5980,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 请求 iOS 原生画中画接管窗口，保留同一解码器、字幕和播放进度。
   private func minimizePlayback() {
     guard !closed, !isAudioPlayback else { return }
+    clearPlaybackInfo()
     pictureInPicture.start()
   }
 
@@ -5917,45 +6139,38 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     }
   }
 
-  /// 将已落盘的外挂字幕文件挂载到当前播放内核；若系统 `AVPlayer` 原生内核不支持外挂或特效内嵌字体，自动无缝热切至 `MPV` 全能内核。
+  /// 将已落盘的外挂字幕挂载到当前会话。
   private func attachDownloadedSubtitleFile(_ fileURL: URL, for subtitle: MediaPlaybackSubtitle) {
     activeSubtitleFile = fileURL
     activeExternalSubtitleID = subtitle.subtitleId
     failedExternalSubtitleIDs.remove(subtitle.subtitleId)
-    let isAssSubtitle = ["ass", "ssa"].contains(fileURL.pathExtension.lowercased())
-    let shouldPreferMpvForAss =
-      isAssSubtitle
-      && !PlaybackEnginePreferences.ignoreAssStyle
-      && activeEngineKind == .native
-    let attached =
-      shouldPreferMpvForAss ? false : (engine?.addExternalSubtitle(fileURL: fileURL) ?? false)
-    if !attached && activeEngineKind != .enhanced {
-      let reason =
-        isAssSubtitle
-        ? L10n.text("检测到 ASS 特效字幕，已切换至 MPV 全能")
-        : L10n.format("已切换至 %@", engineDisplayName(.enhanced))
-      switchEngine(
-        to: .enhanced,
-        reasonMessage: reason,
-        pendingSubtitleFile: fileURL
-      )
-    } else {
-      videoMoreButton.menu = makePlaybackMenu()
-      presentSeekHud(L10n.format("字幕：%@", subtitle.title), holdMilliseconds: 1_200)
-      reportPlaybackEvent(.trackChange)
-      showControls()
-    }
+    engine?.addExternalSubtitle(fileURL: fileURL)
+    videoMoreButton.menu = makePlaybackMenu()
+    presentSeekHud(L10n.format("字幕：%@", subtitle.title), holdMilliseconds: 1_200)
+    reportPlaybackEvent(.trackChange)
+    showControls()
   }
 
-  /// 通过当前授权下载用户所选外挂字幕并挂载到当前内核；加载期间显示非阻塞提示，失败时标记可重试状态。
+  /// 挂载授权的本地光盘字幕或下载服务端字幕，失败时保留重试入口。
   private func loadSubtitle(_ subtitle: MediaPlaybackSubtitle, isAutoSelection: Bool = false) {
-    guard let client else { return }
     if activeExternalSubtitleID == subtitle.subtitleId && loadingExternalSubtitleID == nil {
       return
     }
     if loadingExternalSubtitleID == subtitle.subtitleId {
       return
     }
+    if subtitle.url.isFileURL && manifest.bluRayPlaylistID != nil && client == nil {
+      cancelPendingExternalSubtitleLoad()
+      guard NativeBluRayDisc.isReadableSubtitle(subtitle.url) else {
+        failedExternalSubtitleIDs.insert(subtitle.subtitleId)
+        videoMoreButton.menu = makePlaybackMenu()
+        presentSeekHud(L10n.text("加载失败，点击重试"), holdMilliseconds: 2_000)
+        return
+      }
+      attachDownloadedSubtitleFile(subtitle.url, for: subtitle)
+      return
+    }
+    guard let client else { return }
     if let cachedURL = downloadedSubtitleCache[subtitle.subtitleId],
       FileManager.default.fileExists(atPath: cachedURL.path)
     {
@@ -6007,7 +6222,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private func showSpeedMenu() {
     let alert = UIAlertController(
       title: L10n.text("播放速度"), message: nil, preferredStyle: .actionSheet)
-    let maxRate = engine?.capabilities.maxRate ?? 2.0
+    let maxRate = engine?.maxRate ?? 2.0
     let rates: [Float] =
       maxRate >= 3.0
       ? [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0] : [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
@@ -6059,6 +6274,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       reportPlaybackEvent(.stop)
     }
     closed = true
+    pendingAudioResume = nil
+    cancelQualityChange()
+    stopQualityStream()
+    clearPlaybackInfo()
     updateTimer?.invalidate()
     updateTimer = nil
     upNextTask?.cancel()
@@ -6074,8 +6293,6 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     trackSwitchTask?.cancel()
     routeFallbackTask?.cancel()
     routeFallbackTask = nil
-    startupWatchdogTask?.cancel()
-    startupWatchdogTask = nil
     hideControlsTask?.cancel()
     hideLockedButtonTask?.cancel()
     seekHudTask?.cancel()
@@ -6094,44 +6311,39 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     MPNowPlayingInfoCenter.default().playbackState = .stopped
 
-    // 立即解绑渲染表面与回调并异步释放底层内核，避免渲染/解码线程与主线程互锁导致界面卡死。
-    let engineToStop = engine
-    engineToStop?.onStateChanged = nil
-    engineToStop?.onTracksChanged = nil
-    engineToStop?.detachVideoContainer()
+    // 先停止解码与读流，再释放文件权限和临时文件。
+    engine?.onStateChanged = nil
+    engine?.onTracksChanged = nil
+    let playbackStop = engine?.stop()
     engine = nil
-    if audioSessionClaimed {
-      audioSessionClaimed = false
-      Self.activeAudioSessions.withLock { $0 = max(0, $0 - 1) }
-    }
     var filesToClean = subtitleFiles
     if manifest.contentUrl.isFileURL,
-      manifest.contentUrl.lastPathComponent.hasPrefix("moviepilot-play-")
-        || deleteContentFileOnClose
+      deleteContentFileOnClose
+        || (manifest.bluRayPlaylistID == nil
+          && manifest.contentUrl.lastPathComponent.hasPrefix("moviepilot-play-"))
     {
       filesToClean.append(manifest.contentUrl)
     }
     let filesSnapshot = filesToClean
     let leaseToRelease = securityScopeLease
+    let subtitleLeasesToRelease = subtitleLeases
     subtitleFiles.removeAll()
     downloadedSubtitleCache.removeAll()
     loadingExternalSubtitleID = nil
     failedExternalSubtitleIDs.removeAll()
     activeSubtitleFile = nil
 
-    let audioSessionLock = Self.activeAudioSessions
+    let owner = audioSessionOwner
     let finalizeResources: @Sendable () -> Void = {
-      if audioSessionLock.withLock({ $0 == 0 }) {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-      }
+      MediaPlaybackAudioSessions.shared.release(owner: owner)
       for file in filesSnapshot {
         try? FileManager.default.removeItem(at: file)
       }
       leaseToRelease?.release()
+      for subtitleLease in subtitleLeasesToRelease { subtitleLease.release() }
     }
-    if let engineToStop {
-      engineToStop.stopAndReleaseAsync(on: Self.teardownQueue, completion: finalizeResources)
-    } else {
+    Task {
+      await playbackStop?.value
       Self.teardownQueue.async(execute: finalizeResources)
     }
   }
@@ -6182,12 +6394,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 锁屏播放命令恢复解码器。
   @objc private func remotePlay() -> MPRemoteCommandHandlerStatus {
-    guard !interruption.isInterrupted else { return .commandFailed }
+    guard !interruption.isInterrupted, pendingAudioResume == nil else { return .commandFailed }
     userPausedPlayback = false
-    engine?.play()
-    if !isAudioPlayback {
-      updateIdleTimerDisabled(true)
-    }
+    resumeCurrentSource()
     reportPlaybackEvent(.resume, isPausedOverride: false)
     return .success
   }
@@ -6195,9 +6404,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 锁屏暂停命令暂停解码器。
   @objc private func remotePause() -> MPRemoteCommandHandlerStatus {
     interruption.cancelResume()
+    pendingAudioResume = nil
     userPausedPlayback = true
-    startupWatchdogTask?.cancel()
-    startupWatchdogTask = nil
     engine?.pause()
     reportPlaybackEvent(.pause, isPausedOverride: true)
     showControls()
@@ -6736,9 +6944,11 @@ private struct PlaybackChapterRow: View {
       thumbnail
       VStack(alignment: .leading, spacing: compact ? 2 : 4) {
         Text(chapter.title.isEmpty ? L10n.format("章节 %d", index + 1) : chapter.title)
-          .font(compact
-            ? Font.caption.weight(isCurrent ? .semibold : .regular)
-            : Font.subheadline.weight(isCurrent ? .semibold : .regular))
+          .font(
+            compact
+              ? Font.caption.weight(isCurrent ? .semibold : .regular)
+              : Font.subheadline.weight(isCurrent ? .semibold : .regular)
+          )
           .foregroundStyle(isCurrent ? accent : Color.primary)
           .lineLimit(compact ? 1 : 2)
         Text(Self.format(milliseconds: chapter.startMs))

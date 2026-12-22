@@ -149,18 +149,16 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
 struct NativeDiscoverProgress: Identifiable {
   let media: NativeDiscoverMedia
   let progress: Double
-  let progressLabel: String
   let itemID: String?
   let server: String?
 
   /// 保留媒体图片鉴权语义与后端返回的观看进度。
   init(
-    media: NativeDiscoverMedia, progress: Double, progressLabel: String,
+    media: NativeDiscoverMedia, progress: Double,
     itemID: String? = nil, server: String? = nil
   ) {
     self.media = media
     self.progress = progress
-    self.progressLabel = progressLabel
     self.itemID = itemID
     self.server = server
   }
@@ -170,6 +168,16 @@ struct NativeDiscoverProgress: Identifiable {
 
   /// 限制绘制值到可见范围，仍原样保留后端提供的时间说明。
   var normalizedProgress: Double { progress.isFinite ? min(max(progress, 0), 1) : 0 }
+
+  /// 本地化进度角标，保留后端原始副标题作为无进度时的说明。
+  func progressLabel(language: AppLanguage) -> String {
+    guard normalizedProgress > 0 else {
+      return media.detail ?? L10n.text("继续观看", language: language)
+    }
+    return String(
+      format: L10n.text("看到 %d%%", language: language),
+      locale: Locale(identifier: language.rawValue), Int((normalizedProgress * 100).rounded()))
+  }
 }
 
 /// 媒体平台横幅是数据标签，不引入远程产品标识或账号请求。
@@ -384,6 +392,7 @@ private struct NativeHorizontalEdgeMargins: ViewModifier {
 struct NativeDiscoverPage: View {
   let session: NativeSession
   let content: NativeDiscoverContent
+  let currentLanguage: AppLanguage
   let isPreview: Bool
   let artwork: (String?, NativeDiscoverArtworkRole, Bool) -> AnyView
   let onOpenSearch: (() -> Void)?
@@ -415,6 +424,7 @@ struct NativeDiscoverPage: View {
   init(
     session: NativeSession,
     content: NativeDiscoverContent,
+    currentLanguage: AppLanguage,
     isPreview: Bool = false,
     artwork: @escaping (String?, NativeDiscoverArtworkRole, Bool) -> AnyView = {
       reference, role, _ in
@@ -438,6 +448,7 @@ struct NativeDiscoverPage: View {
   ) {
     self.session = session
     self.content = content
+    self.currentLanguage = currentLanguage
     self.isPreview = isPreview
     self.artwork = artwork
     self.onOpenSearch = onOpenSearch
@@ -538,7 +549,9 @@ struct NativeDiscoverPage: View {
                   height: heroHeight, originX: carouselOriginX,
                   isCompactLandscape: isCompactLandscape)
               }
-              LazyVStack(alignment: .leading, spacing: 26) {
+              // 发现页纵向仅包含有限个模块（横向滚动栏已各自使用 LazyHStack），
+              // 直接使用 VStack 避免 iPad 宽屏下嵌套于 VStack+ScrollView 内的 LazyVStack 触发无限布局循环。
+              VStack(alignment: .leading, spacing: 26) {
                 if isPreview, content.featuredItems.isEmpty {
                   previewMarker.padding(.horizontal, horizontalMargin)
                 }
@@ -548,7 +561,7 @@ struct NativeDiscoverPage: View {
                     HStack {
                       Spacer()
                       Button(action: onManageModules) {
-                        Label("管理发现模块", systemImage: "slider.horizontal.3")
+                        Label(t("管理发现模块"), systemImage: "slider.horizontal.3")
                           .font(.footnote.weight(.medium))
                           .foregroundStyle(.primary.opacity(0.82))
                           .padding(.horizontal, 16)
@@ -586,10 +599,12 @@ struct NativeDiscoverPage: View {
         .modifier(NativeSoftTopScrollEdge(isActive: eased > 0.01))
         .ignoresSafeArea(edges: .top)
         .modifier(NativeDiscoverScrollObservation(offset: $scrollOffset))
-        if eased > 0.005 {
+        if #available(iOS 26, *) {
+          // iOS 26+ 统一由 NativeSoftTopScrollEdge 提供纯通透系统软边缘模糊，不再叠加静态染色蒙层。
+        } else if eased > 0.005, viewport.safeAreaInsets.top > 0 {
           topSafeAreaVeil(
             progress: eased,
-            height: viewport.safeAreaInsets.top > 0 ? viewport.safeAreaInsets.top + 42 : 44
+            height: viewport.safeAreaInsets.top + 18
           )
         }
       }
@@ -602,12 +617,13 @@ struct NativeDiscoverPage: View {
     .accessibilityIdentifier("native-discover-page")
   }
 
-  /// 按用户持久化的模块顺序渲染发现区块，先过滤出非空项避免 LazyVStack 产生空占位节点。
+  /// 按用户持久化的模块顺序渲染发现区块，先过滤出非空项避免产生空占位节点。
   @ViewBuilder
   private func orderedSections(
     populatedRails: [NativeDiscoverRail], hasLibrary: Bool
   ) -> some View {
-    let railsByID = Dictionary(uniqueKeysWithValues: populatedRails.map { ($0.id, $0) })
+    let railsByID = Dictionary(
+      populatedRails.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     let activeModules = content.moduleOrder.filter { module in
       switch module {
       case .continueWatching: !content.continueWatching.isEmpty
@@ -665,7 +681,7 @@ struct NativeDiscoverPage: View {
 
   /// 预览主视觉缺席时仍清楚标明演示数据边界。
   private var previewMarker: some View {
-    Text("预览数据")
+    Text(t("预览数据"))
       .font(.caption.weight(.medium))
       .foregroundStyle(.secondary)
       .accessibilityIdentifier("native-discover-preview-label")
@@ -762,26 +778,23 @@ struct NativeDiscoverPage: View {
     .accessibilityHidden(true)
   }
 
-  /// 滚动离顶后在状态栏安全区呈现渐进柔化过渡：iOS 26 以下叠加真实超薄毛玻璃雾面防止状态栏与海报文字重叠，浅/深色自动匹配当前背景主题色。
+  /// iOS 26 以下滚动离顶后在状态栏安全区呈现轻柔毛玻璃雾面：因发现页无标题栏，仅覆盖状态栏及下方 18pt 羽化过渡。
   @ViewBuilder
   private func topSafeAreaVeil(progress: CGFloat, height: CGFloat) -> some View {
     let opacity = Double(progress)
     let surface = NativeTheme.topVeilColor(for: colorScheme, appearance: appearance)
-    let tintGradient = LinearGradient(
-      stops: [
-        .init(color: surface.opacity(opacity), location: 0),
-        .init(color: surface.opacity(0.94 * opacity), location: 0.44),
-        .init(color: surface.opacity(0.62 * opacity), location: 0.72),
-        .init(color: .clear, location: 1),
-      ],
-      startPoint: .top,
-      endPoint: .bottom
-    )
+    let featherStart = min(max(Double(max(height - 18, 0) / max(height, 1)), 0.5), 0.85)
     Group {
-      if #available(iOS 26, *) {
-        tintGradient
-      } else if reduceTransparency {
-        surface.opacity(min(1, opacity * 1.15))
+      if reduceTransparency {
+        LinearGradient(
+          stops: [
+            .init(color: surface.opacity(min(1, opacity * 1.15)), location: 0),
+            .init(color: surface.opacity(min(1, opacity * 1.05)), location: featherStart),
+            .init(color: .clear, location: 1),
+          ],
+          startPoint: .top,
+          endPoint: .bottom
+        )
       } else {
         ZStack {
           Rectangle()
@@ -790,7 +803,7 @@ struct NativeDiscoverPage: View {
               LinearGradient(
                 stops: [
                   .init(color: .white, location: 0),
-                  .init(color: .white.opacity(0.84), location: 0.56),
+                  .init(color: .white.opacity(0.84), location: featherStart),
                   .init(color: .clear, location: 1),
                 ],
                 startPoint: .top,
@@ -800,7 +813,7 @@ struct NativeDiscoverPage: View {
           LinearGradient(
             stops: [
               .init(color: surface.opacity(0.52), location: 0),
-              .init(color: surface.opacity(0.24), location: 0.58),
+              .init(color: surface.opacity(0.24), location: featherStart),
               .init(color: .clear, location: 1),
             ],
             startPoint: .top,
@@ -811,6 +824,7 @@ struct NativeDiscoverPage: View {
       }
     }
     .frame(height: height)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .ignoresSafeArea(edges: [.top, .horizontal])
     .allowsHitTesting(false)
     .accessibilityHidden(true)
@@ -972,7 +986,7 @@ struct NativeDiscoverPage: View {
             isLight
               ? Color(red: 0.84, green: 0.56, blue: 0.04)
               : Color(red: 0.98, green: 0.78, blue: 0.30))
-        Text("查看详情")
+        Text(t("查看详情"))
           .foregroundStyle(isLight ? Color.primary.opacity(0.82) : Color.white.opacity(0.88))
       }
     }
@@ -1002,7 +1016,7 @@ struct NativeDiscoverPage: View {
                     colors: [.clear, .black.opacity(0.72)], startPoint: .center, endPoint: .bottom)
                   VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .bottom, spacing: 8) {
-                      Text(item.progressLabel)
+                      Text(item.progressLabel(language: currentLanguage))
                         .font(.caption.weight(.semibold)).foregroundStyle(.white)
                       Spacer(minLength: 4)
                       Image(systemName: "play.fill")
@@ -1045,13 +1059,6 @@ struct NativeDiscoverPage: View {
             }
             .buttonStyle(.plain)
             .contextMenu {
-              if item.itemID != nil, let onPlayContinueWatching {
-                Button {
-                  onPlayContinueWatching(item)
-                } label: {
-                  Label("立即播放", systemImage: "play.fill")
-                }
-              }
               Button {
                 if let onOpenContinueWatchingDetail {
                   onOpenContinueWatchingDetail(item, zoomSourceID)
@@ -1059,11 +1066,14 @@ struct NativeDiscoverPage: View {
                   onOpenMedia(item.media.id, zoomSourceID)
                 }
               } label: {
-                Label("查看详情", systemImage: "info.circle")
+                Label(t("查看详情"), systemImage: "info.circle")
               }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("继续观看，\(item.media.title)，\(item.progressLabel)")
+            .accessibilityLabel(
+              formatted(
+                "继续观看，%@，%@", item.media.title, item.progressLabel(language: currentLanguage))
+            )
             .accessibilityIdentifier("native-discover-continue-\(item.id)")
           }
         }
@@ -1077,7 +1087,9 @@ struct NativeDiscoverPage: View {
   /// 海报或横图轨道边缘出画，窄屏保留三列加右侧探头或 16:9 宽幅趋势卡层次。
   private func posterRail(_ rail: NativeDiscoverRail) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      sectionHeader(rail.title, action: onOpenRail.map { openRail in { openRail(rail.id) } })
+      sectionHeader(
+        rail.title, translate: !rail.id.hasPrefix(NativeDiscoverModuleID.pluginPrefix),
+        action: onOpenRail.map { openRail in { openRail(rail.id) } })
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: rail.style == .backdrop ? 13 : 11) {
           ForEach(Array(rail.items.enumerated()), id: \.element.id) { index, item in
@@ -1093,29 +1105,24 @@ struct NativeDiscoverPage: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
-                  Button {
-                    onOpenMedia(item.id, zoomSourceID)
-                  } label: {
-                    Label("查看详情", systemImage: "info.circle")
-                  }
                   if let onSubscribeMedia, item.identity != nil {
                     Button {
                       onSubscribeMedia(item)
                     } label: {
-                      Label("订阅", systemImage: "bookmark.fill")
+                      Label(t("订阅"), systemImage: "bookmark.fill")
                     }
                   }
                   if let onSearchMedia {
                     Button {
                       onSearchMedia(item)
                     } label: {
-                      Label("搜索", systemImage: "magnifyingglass")
+                      Label(t("搜索"), systemImage: "magnifyingglass")
                     }
                   } else if let onOpenSearch {
                     Button {
                       onOpenSearch()
                     } label: {
-                      Label("搜索", systemImage: "magnifyingglass")
+                      Label(t("搜索"), systemImage: "magnifyingglass")
                     }
                   }
                 }
@@ -1125,7 +1132,9 @@ struct NativeDiscoverPage: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("native-discover-poster-\(item.id)")
-            .accessibilityValue(item.watchState?.accessibilityLabel ?? "")
+            .accessibilityValue(
+              item.watchState?.accessibilityLabel(language: currentLanguage) ?? ""
+            )
             .onAppear {
               if rail.hasMore && !loadingRailIDs.contains(rail.id)
                 && index >= max(rail.items.count - 3, 0)
@@ -1212,7 +1221,7 @@ struct NativeDiscoverPage: View {
           title: item.title,
           year: item.year,
           type: item.identity?.type,
-          enabled: showExistsBadge
+          enabled: showExistsBadge && item.watchState?.accessibilityLabel == nil
         )
         .overlay(alignment: .topTrailing) { latestWatchBadge(item) }
         .nativeMediaZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: 15)
@@ -1252,7 +1261,7 @@ struct NativeDiscoverPage: View {
           title: item.title,
           year: item.year,
           type: item.identity?.type,
-          enabled: showExistsBadge
+          enabled: showExistsBadge && item.watchState?.accessibilityLabel == nil
         )
         .overlay(alignment: .topTrailing) { latestWatchBadge(item) }
         .nativeMediaZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: 13)
@@ -1368,7 +1377,11 @@ struct NativeDiscoverPage: View {
             }
             if row.count < perRow {
               ForEach(0..<(perRow - row.count), id: \.self) { _ in
-                Color.clear.frame(maxWidth: .infinity)
+                // 固定占位高度，避免未约束垂直尺寸的 Color.clear 在 LazyVStack 中引发 iPad 宽屏无限布局循环。
+                Color.clear
+                  .frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)
+                  .allowsHitTesting(false)
+                  .accessibilityHidden(true)
               }
             }
           }
@@ -1405,12 +1418,13 @@ struct NativeDiscoverPage: View {
     }
     .frame(width: cardWidth, height: cardHeight)
     .accessibilityLabel(provider.name)
-    .accessibilityValue(provider.itemCount.map { "\($0) 项内容" } ?? "")
+    .accessibilityValue(provider.itemCount.map { formatted("%d 项内容", $0) } ?? "")
   }
 
   /// 没有接入分类查询时保持分类海报信息可见，但不会显示无效操作；英文品牌名与中文类型分行呈现避免断词。
   private func categoryArtwork(_ category: NativeDiscoverCategory) -> some View {
-    let parts = category.title.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
+    let title = t(category.title)
+    let parts = title.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
     return HStack(spacing: 9) {
       artwork(category.posterReference, .poster, false)
         .aspectRatio(2.0 / 3.0, contentMode: .fill)
@@ -1427,13 +1441,13 @@ struct NativeDiscoverPage: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
         } else {
-          Text(category.title)
+          Text(title)
             .font(.subheadline.weight(.semibold))
             .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
             .minimumScaleFactor(0.85)
         }
         if let count = category.itemCount {
-          Text("\(count) 部").font(.caption).foregroundStyle(.secondary)
+          Text(formatted("%d 部", count)).font(.caption).foregroundStyle(.secondary)
         }
       }
       Spacer(minLength: 2)
@@ -1450,9 +1464,12 @@ struct NativeDiscoverPage: View {
   }
 
   /// 区块头部遵循 Cinematic 极简层级：左侧粗标题、右侧单个原生箭头并保留 44pt 触控区。
-  private func sectionHeader(_ title: String, action: (() -> Void)? = nil) -> some View {
-    HStack(alignment: .center) {
-      Text(title).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
+  private func sectionHeader(
+    _ title: String, translate: Bool = true, action: (() -> Void)? = nil
+  ) -> some View {
+    let label = translate ? t(title) : title
+    return HStack(alignment: .center) {
+      Text(label).font(.title3.weight(.bold)).accessibilityAddTraits(.isHeader)
       Spacer()
       if let action {
         Button(action: action) {
@@ -1463,7 +1480,7 @@ struct NativeDiscoverPage: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(colorScheme == .light ? Color.primary : Color.white.opacity(0.84))
-        .accessibilityLabel("查看全部\(title)")
+        .accessibilityLabel(formatted("查看全部%@", label))
         .accessibilityIdentifier("native-discover-more-\(title)")
       }
     }
@@ -1477,26 +1494,26 @@ struct NativeDiscoverPage: View {
         if content.isLoading {
           HStack(spacing: 12) {
             ProgressView().tint(.white).accessibilityHidden(true)
-            Text("正在载入发现内容…").font(.headline)
+            Text(t("正在载入发现内容…")).font(.headline)
           }
         } else if content.loadFailed {
-          Label("暂时无法载入发现内容", systemImage: "exclamationmark.triangle")
+          Label(t("暂时无法载入发现内容"), systemImage: "exclamationmark.triangle")
             .font(.headline)
           Button(action: onRetry) {
-            Label("重新载入", systemImage: "arrow.clockwise")
+            Label(t("重新载入"), systemImage: "arrow.clockwise")
               .frame(minHeight: 44).contentShape(Rectangle())
           }
           .buttonStyle(.plain).accessibilityIdentifier("native-discover-retry")
         } else {
           Label {
-            Text("还没有可展示的内容")
+            Text(t("还没有可展示的内容"))
           } icon: {
             Image("DiscoverCardsOutline").resizable().scaledToFit().frame(width: 20, height: 20)
           }
           .font(.headline)
           if let onOpenSearch {
             Button(action: onOpenSearch) {
-              Label("搜索媒体", systemImage: "magnifyingglass")
+              Label(t("搜索媒体"), systemImage: "magnifyingglass")
                 .frame(minHeight: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityIdentifier("native-discover-empty-search")
@@ -1510,6 +1527,15 @@ struct NativeDiscoverPage: View {
   /// 解析当前画布有效宽度（首帧尚未测量时同步回退至窗口级估算宽度）。
   private var effectiveWidth: CGFloat {
     NativeDeviceLayout.resolvedContainerWidth(containerWidth)
+  }
+
+  /// 读取当前 App 语言的内置发现文案。
+  private func t(_ key: String) -> String { L10n.text(key, language: currentLanguage) }
+
+  /// 为发现页保存原有数据文本并本地化组合标签的语序。
+  private func formatted(_ key: String, _ arguments: CVarArg...) -> String {
+    String(
+      format: t(key), locale: Locale(identifier: currentLanguage.rawValue), arguments: arguments)
   }
 
   /// 按当前容器宽度返回发现页外边距（iPad 适度加宽，窄屏保持舒适留白）。
@@ -1547,6 +1573,7 @@ struct NativeDiscoverPage: View {
 struct NativeDiscoverRailGrid<Destination: View>: View {
   private let session: NativeSession
   private let rail: NativeDiscoverRail
+  private let currentLanguage: AppLanguage
   private let loadPage: (Int) async throws -> (items: [NativeDiscoverMedia], hasMore: Bool)
   private let destination: (NativeMediaIdentity) -> Destination
 
@@ -1561,12 +1588,13 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
 
   /// 沿用当前栏目第一页，下一页才向相同实例请求，浏览详情期间保留网格状态。
   init(
-    session: NativeSession, rail: NativeDiscoverRail,
+    session: NativeSession, rail: NativeDiscoverRail, currentLanguage: AppLanguage,
     loadPage: @escaping (Int) async throws -> (items: [NativeDiscoverMedia], hasMore: Bool),
     @ViewBuilder destination: @escaping (NativeMediaIdentity) -> Destination
   ) {
     self.session = session
     self.rail = rail
+    self.currentLanguage = currentLanguage
     self.loadPage = loadPage
     self.destination = destination
     var initialIDs: Set<String> = []
@@ -1629,7 +1657,10 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
       }
       .modifier(NativeSoftTopScrollEdge())
     }
-    .navigationTitle(rail.title)
+    .navigationTitle(
+      rail.id.hasPrefix(NativeDiscoverModuleID.pluginPrefix)
+        ? rail.title : L10n.text(rail.title, language: currentLanguage)
+    )
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .accessibilityIdentifier("native-discover-grid")
@@ -1682,8 +1713,9 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
     } else {
       CinematicPanel(padding: 10) {
         VStack(spacing: 4) {
-          Text("暂时无法载入更多作品").font(.footnote).foregroundStyle(.secondary)
-          Button("重试") {
+          Text(L10n.text("暂时无法载入更多作品", language: currentLanguage))
+            .font(.footnote).foregroundStyle(.secondary)
+          Button(L10n.text("重试", language: currentLanguage)) {
             loadFailed = false
             loadRequest = UUID()
           }

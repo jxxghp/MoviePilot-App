@@ -6,6 +6,9 @@ import {
   MpMediaRatingBadge,
   MpCastMember,
   MpMediaServerDetail,
+  MpMediaServerPart,
+  multipartDetailItemId,
+  playableMediaParts,
   MpMediaServerEpisode,
   MpMediaServerPerson,
   MpMediaServerSource,
@@ -17,6 +20,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
+  PetCardEdge,
   HarmonySheetHeader,
   NativeAdaptiveBadge,
   NativeAdaptivePill,
@@ -32,6 +36,9 @@ import {
   HarmonySkeletonHost,
   HarmonyEpisodeStripSkeleton,
   HarmonyMediaDetailBodySkeleton,
+  HarmonyFormDivider,
+  HarmonyFormSectionHeader,
+  HarmonyFormInputRow,
   PlaybackPreferencesStore,
   mpPrimaryText,
   mpSecondaryText,
@@ -41,9 +48,9 @@ import {
   HarmonyPlaybackRequest,
   HarmonyQueueItem,
   formatMediaDurationMs,
-  isChineseLanguageTrack,
   buildPlaybackRequestFromStreamInfo
 } from '@moviepilot/media_player';
+import { HarmonyMediaServerPrePlayState } from './MediaServerPrePlayState';
 
 interface ExternalLinkChipItem {
   id: string;
@@ -91,7 +98,10 @@ export struct HarmonyMediaServerDetailPage {
   };
 
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private detail: MpMediaServerDetail | null = null;
+  @State private partDetail: MpMediaServerDetail | null = null;
+  private partDetailSeq: number = 0;
   @State private multiRatings: MpMediaRatingBadge[] = [];
   @State private seasons: MpMediaServerEpisode[] = [];
   @State private activeSeasonIdx: number = 0;
@@ -103,6 +113,14 @@ export struct HarmonyMediaServerDetailPage {
   @State private selectedSourceIdx: number = 0;
   @State private selectedAudioOrd: number = 0;
   @State private selectedSubKey: string = 'auto';
+  @State private showVersionPickerSheet: boolean = false;
+  @State private pendingVersionSources: MpMediaServerSource[] = [];
+  @State private pendingVersionTitle: string = '';
+  private prePlayState: HarmonyMediaServerPrePlayState = new HarmonyMediaServerPrePlayState();
+  private playRequestSeq: number = 0;
+  private pendingPlayItemId: string = '';
+  private pendingPlayTitle: string = '';
+  private pendingPlaySub: string = '';
   @State private similarItems: MpMediaItem[] = [];
   @State private overviewExpanded: boolean = false;
   @State private scrollOffsetY: number = 0;
@@ -139,6 +157,8 @@ export struct HarmonyMediaServerDetailPage {
 
   /** 切换作品时重置草稿与完整性判断，忽略前一作品的响应。 */
   onItemChanged(): void {
+    this.partDetailSeq++;
+    this.partDetail = null;
     this.detail = null;
     this.libraryComplete = undefined;
     this.coverageSeq++;
@@ -148,6 +168,14 @@ export struct HarmonyMediaServerDetailPage {
     this.activeSeasonIdx = 0;
     this.episodes = [];
     this.selectedEpisodeId = '';
+    this.prePlayState.reset();
+    this.playRequestSeq++;
+    this.showVersionPickerSheet = false;
+    this.pendingVersionSources = [];
+    this.pendingVersionTitle = '';
+    this.pendingPlayItemId = '';
+    this.pendingPlayTitle = '';
+    this.pendingPlaySub = '';
     this.fallbackEpisodeSources = [];
     this.selectedSourceIdx = 0;
     this.selectedAudioOrd = 0;
@@ -305,7 +333,8 @@ export struct HarmonyMediaServerDetailPage {
         return;
       }
       this.detail = fetched;
-      this.syncDefaultTrackSelections();
+      this.prePlayState.applyDetail(fetched.itemId, fetched.mediaSources, PlaybackPreferencesStore.getPreferZhSub());
+      this.syncPrePlayUiState();
       this.loading = false;
 
       // 1. 若为剧集、季或音乐专辑，拉取分集/子曲目列表，并自动预取首集音视频轨道以展示「媒体信息」
@@ -447,7 +476,9 @@ export struct HarmonyMediaServerDetailPage {
         const preferredEp = eps[nextIdx];
         this.selectedEpisodeId = preferredEp.itemId;
         if (!this.detail || this.detail.mediaSources.length === 0) {
-          this.loadEpisodeStreamPreview(preferredEp.itemId, server, expectedSeq);
+          this.prePlayState.setPreviewedEpisodeId(preferredEp.itemId);
+          this.syncPrePlayUiState();
+          this.ensureEpisodeSourcesLoaded(preferredEp.itemId, server, expectedSeq, true, true);
         }
       }
     } catch {
@@ -456,19 +487,115 @@ export struct HarmonyMediaServerDetailPage {
     this.loadingEpisodes = false;
   }
 
-  private async loadEpisodeStreamPreview(epItemId: string, server: string, expectedSeq: number): Promise<void> {
-    if (!epItemId) { return; }
+  /** 将 `prePlayState` 中当前活跃条目的版本与轨道选择镜像到 `@State` 字段，触发 UI 刷新。 */
+  private syncPrePlayUiState(): void {
+    const activeSources = this.prePlayState.activeSources();
+    this.fallbackEpisodeSources = (this.detail && this.detail.mediaSources.length > 0)
+      ? []
+      : activeSources;
+    this.selectedSourceIdx = this.prePlayState.activeSourceIndex();
+    const sel = this.prePlayState.activeSelection();
+    if (sel) {
+      this.selectedAudioOrd = sel.audioOrdinal;
+      this.selectedSubKey = sel.subKey;
+    } else {
+      this.selectedAudioOrd = 0;
+      this.selectedSubKey = 'auto';
+    }
+    this.loadSelectedPartDetail().catch(() => {});
+  }
+
+  /** 随分集与所选版本更新分卷，迟到响应不覆盖新版本。 */
+  private async loadSelectedPartDetail(): Promise<void> {
+    const seq = ++this.partDetailSeq;
+    this.partDetail = null;
+    const detail = this.detail;
+    if (!detail) { return; }
+    const ownerId = this.prePlayState.activeOwnerItemId() || detail.itemId;
+    const source = this.activeSource();
+    const detailId = multipartDetailItemId(ownerId, source ? source.id : '', detail.serverType);
+    const selected = detailId === detail.itemId ? detail : await MoviePilotRepository.shared().fetchMediaServerDetail(detailId, this.targetServer());
+    if (seq === this.partDetailSeq) { this.partDetail = selected; }
+  }
+
+  /** 保留后端顺序，仅展示可独立起播的完整多段作品。 */
+  private selectedParts(): MpMediaServerPart[] {
+    return playableMediaParts(this.partDetail?.parts);
+  }
+
+  /** 拉取并缓存指定分集的完整媒体源列表；已有缓存且非强制刷新时直接复用，不覆盖已选版本。 */
+  private async ensureEpisodeSourcesLoaded(
+    epItemId: string,
+    server: string,
+    expectedSeq: number,
+    activate: boolean,
+    forceRefresh: boolean = false
+  ): Promise<MpMediaServerSource[]> {
+    if (!epItemId) { return []; }
+    if (!forceRefresh) {
+      const cached = this.prePlayState.cachedSources(epItemId);
+      if (cached && cached.length > 0) {
+        if (activate) {
+          this.prePlayState.setPreviewedEpisodeId(epItemId);
+          this.syncPrePlayUiState();
+        }
+        return cached;
+      }
+    }
     try {
       const epDetail = await MoviePilotRepository.shared().fetchMediaServerDetail(epItemId, server);
-      if (expectedSeq !== this.loadSeq) { return; }
+      if (expectedSeq !== this.loadSeq) { return []; }
       if (epDetail && epDetail.mediaSources.length > 0) {
-        this.fallbackEpisodeSources = epDetail.mediaSources;
-        this.selectedSourceIdx = 0;
-        this.syncDefaultTrackSelections();
+        this.prePlayState.applyEpisodeSources(
+          epItemId,
+          epDetail.mediaSources,
+          activate,
+          PlaybackPreferencesStore.getPreferZhSub()
+        );
+        this.syncPrePlayUiState();
+        return epDetail.mediaSources;
       }
     } catch {
       // ignore episode stream preview failure
     }
+    return [];
+  }
+
+  /** 点击分集卡片时先等待并缓存该集媒体源，多版本未确认时弹出原生半模态选版后再起播。 */
+  private async handleEpisodeCardTap(ep: MpMediaServerEpisode): Promise<void> {
+    const reqSeq = ++this.playRequestSeq;
+    const expectedLoadSeq = this.loadSeq;
+    const wasActivePreview = this.prePlayState.activeOwnerItemId() === ep.itemId;
+    const shouldActivate = !this.detail || this.detail.mediaSources.length === 0;
+    this.selectedEpisodeId = ep.itemId;
+    if (shouldActivate) {
+      this.prePlayState.setPreviewedEpisodeId(ep.itemId);
+      this.syncPrePlayUiState();
+    }
+    const epTitle = this.detail
+      ? `${this.detail.title} · ${ep.episodeNumber > 0 ? 'E' + String(ep.episodeNumber).padStart(2, '0') + ' ' : ''}${ep.title}`
+      : ep.title;
+    const epSub = ep.premiereDate || this.targetServer();
+    const sources = await this.ensureEpisodeSourcesLoaded(
+      ep.itemId,
+      ep.server || this.targetServer(),
+      expectedLoadSeq,
+      shouldActivate,
+      false
+    );
+    if (reqSeq !== this.playRequestSeq || expectedLoadSeq !== this.loadSeq) {
+      return;
+    }
+    if (this.prePlayState.shouldPromptVersionPicker(ep.itemId, wasActivePreview) && sources.length > 1) {
+      this.pendingPlayItemId = ep.itemId;
+      this.pendingPlayTitle = epTitle;
+      this.pendingPlaySub = epSub;
+      this.pendingVersionTitle = epTitle;
+      this.pendingVersionSources = sources;
+      this.showVersionPickerSheet = true;
+      return;
+    }
+    await this.playTargetItem(ep.itemId, epTitle, epSub);
   }
 
   private nextPlayableEpisodeIndex(): number {
@@ -483,33 +610,6 @@ export struct HarmonyMediaServerDetailPage {
     }
     const unplayedIdx = this.episodes.findIndex((e: MpMediaServerEpisode) => !e.played);
     return unplayedIdx >= 0 ? unplayedIdx : 0;
-  }
-
-  private syncDefaultTrackSelections(): void {
-    const src = this.activeSource();
-    if (!src) {
-      this.selectedAudioOrd = 0;
-      this.selectedSubKey = 'auto';
-      return;
-    }
-    const defAudio = src.audioTracks.findIndex((t: MpMediaTrackOption) => t.isDefault);
-    this.selectedAudioOrd = defAudio >= 0 ? defAudio : 0;
-
-    if (src.subtitleTracks.length === 0) {
-      this.selectedSubKey = 'auto';
-      return;
-    }
-    if (PlaybackPreferencesStore.getPreferZhSub()) {
-      const zhHit = src.subtitleTracks.find(
-        (t: MpMediaTrackOption) => isChineseLanguageTrack(t.language, t.label)
-      );
-      if (zhHit) {
-        this.selectedSubKey = `sub_${zhHit.ordinal}`;
-        return;
-      }
-    }
-    const defSub = src.subtitleTracks.find((t: MpMediaTrackOption) => t.isDefault);
-    this.selectedSubKey = defSub ? `sub_${defSub.ordinal}` : `sub_${src.subtitleTracks[0].ordinal}`;
   }
 
   private primaryPlayButtonLabel(): string {
@@ -538,6 +638,7 @@ export struct HarmonyMediaServerDetailPage {
     return this.fallbackEpisodeSources;
   }
 
+  /** 按已同步的版本下标读取当前媒体源。 */
   private activeSource(): MpMediaServerSource | null {
     const list = this.activeMediaSources();
     if (list.length === 0) { return null; }
@@ -545,7 +646,8 @@ export struct HarmonyMediaServerDetailPage {
     return list[idx];
   }
 
-  private async playTargetItem(overrideItemId?: string, overrideTitle?: string, overrideSubtitle?: string): Promise<void> {
+  /** 从所选分集、版本或分段起播，分卷由播放器统一展开。 */
+  private async playTargetItem(overrideItemId?: string, overrideTitle?: string, overrideSubtitle?: string, partItemId?: string): Promise<void> {
     const srv = this.targetServer();
     const isAlbum = this.isMusicAlbum(this.detail);
     const isTv = this.isSeriesOrSeason(this.detail);
@@ -577,29 +679,15 @@ export struct HarmonyMediaServerDetailPage {
     }
     if (!playId) { return; }
 
-    const src = this.activeSource();
-    const mediaSourceId = (!overrideItemId && src) ? src.id : '';
-
-    let preferredAudioIndex: number | undefined = undefined;
-    let preferredAudioLang: string | undefined = undefined;
-    let preferredSubLang: string | undefined = undefined;
-    let selectedSubIdHint = '';
-    const disableSubtitles = this.selectedSubKey === 'off';
-
-    if (src) {
-      if (this.selectedAudioOrd >= 0 && this.selectedAudioOrd < src.audioTracks.length) {
-        preferredAudioIndex = this.selectedAudioOrd;
-        preferredAudioLang = src.audioTracks[this.selectedAudioOrd].language;
-      }
-      if (!disableSubtitles && this.selectedSubKey.startsWith('sub_')) {
-        const subOrd = parseInt(this.selectedSubKey.substring(4), 10);
-        if (Number.isFinite(subOrd) && subOrd >= 0 && subOrd < src.subtitleTracks.length) {
-          const st = src.subtitleTracks[subOrd];
-          preferredSubLang = st.language || st.label;
-          selectedSubIdHint = st.subtitleId;
-        }
-      }
-    }
+    const resolved = isAlbum
+      ? null
+      : this.prePlayState.resolvePlayback(playId, PlaybackPreferencesStore.getPreferZhSub());
+    const mediaSourceId = resolved ? resolved.mediaSourceId : '';
+    const preferredAudioIndex: number | undefined = resolved ? resolved.preferredAudioIndex : undefined;
+    const preferredAudioLang: string | undefined = resolved ? resolved.preferredAudioLang : undefined;
+    const preferredSubLang: string | undefined = resolved ? resolved.preferredSubLang : undefined;
+    const selectedSubIdHint: string = resolved ? resolved.selectedSubIdHint : '';
+    const disableSubtitles: boolean = resolved ? resolved.disableSubtitles : false;
 
     const queue: HarmonyQueueItem[] = [];
     if ((isTv || isAlbum) && this.episodes.length > 1) {
@@ -643,7 +731,7 @@ export struct HarmonyMediaServerDetailPage {
           ? (chosenEp.thumbUrl || chosenEp.posterUrl)
           : (this.detail ? (this.detail.posterUrl || this.detail.backdropUrl) : this.item.posterUrl);
 
-        this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
+        const request = buildPlaybackRequestFromStreamInfo(
           streamInfo,
           playTitle,
           playSub,
@@ -658,7 +746,9 @@ export struct HarmonyMediaServerDetailPage {
             overrideResumeMs: resumeOverride,
             overrideArtworkUrl: artworkOverride
           }
-        ));
+        );
+        request.requestedPartItemId = partItemId;
+        this.onPlayMedia(request);
         return;
       }
     } catch {
@@ -936,12 +1026,76 @@ export struct HarmonyMediaServerDetailPage {
     return this.detail ? this.detail.posterUrl : this.item.backdropUrl;
   }
 
+  /** 多版本分集点击起播前展示的原生版本选择半模态。 */
+  @Builder
+  versionPickerSheetBuilder() {
+    Column({ space: 14 }) {
+      HarmonySheetHeader({
+        title: '选择播放版本',
+        actionText: '',
+        actionEnabled: false,
+        onCancel: () => {
+          this.showVersionPickerSheet = false;
+          this.pendingVersionSources = [];
+        },
+        onAction: () => {}
+      })
+      if (this.pendingVersionTitle.length > 0) {
+        Text(this.pendingVersionTitle)
+          .fontSize(13)
+          .fontColor(mpSecondaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .padding({ left: 16, right: 16 })
+      }
+      Scroll() {
+        Column({ space: 10 }) {
+          ForEach(this.pendingVersionSources, (src: MpMediaServerSource, idx: number) => {
+            Row({ space: 10 }) {
+              Text(`${src.name || ('版本 ' + (idx + 1))}${src.sizeBytes > 0 ? ' · ' + formatByteSize(src.sizeBytes) : ''}`)
+                .fontSize(14.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(mpPrimaryText(this.isDark))
+                .layoutWeight(1)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              SymbolGlyph($r('sys.symbol.play_fill'))
+                .fontSize(15)
+                .fontColor([this.accentHex])
+            }
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+            .borderRadius(14)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            .onClick(() => {
+              const targetId = this.pendingPlayItemId;
+              const targetTitle = this.pendingPlayTitle;
+              const targetSub = this.pendingPlaySub;
+              this.prePlayState.selectSource(src.id, PlaybackPreferencesStore.getPreferZhSub(), targetId);
+              this.syncPrePlayUiState();
+              this.showVersionPickerSheet = false;
+              this.pendingVersionSources = [];
+              this.playTargetItem(targetId, targetTitle, targetSub);
+            })
+          }, (src: MpMediaServerSource, idx: number) => `vp_${src.id}_${idx}`)
+        }
+        .padding({ left: 16, right: 16, bottom: 24 })
+      }
+      .align(Alignment.Top)
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .padding({ top: 12 })
+  }
+
   /** 复用原生半模态表单选择订阅模式及常用过滤规则。 */
   @Builder
   subscribeOptionsBuilder() {
-    Column({ space: 16 }) {
+    Column({ space: 12 }) {
       HarmonySheetHeader({
         title: this.subscribeMode > 0 ? '洗版订阅' : '添加订阅',
+        cancelText: '取消',
         actionText: this.mutatingSubscribe ? '提交中…' : '确认添加',
         actionEnabled: !this.mutatingSubscribe,
         onCancel: () => { if (!this.mutatingSubscribe) { this.showSubscribeOptions = false; } },
@@ -949,27 +1103,83 @@ export struct HarmonyMediaServerDetailPage {
       })
       Scroll() {
         Column({ space: 14 }) {
-          Text(this.subscribeTarget?.title ?? '').fontSize(17).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-          if (this.subscribeSeason !== undefined) {
-            Text(`第 ${this.subscribeSeason} 季`).fontColor(mpSecondaryText(this.isDark))
+          CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+            Column({ space: 10 }) {
+              Text(this.subscribeTarget?.title ?? '')
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(mpPrimaryText(this.isDark))
+                .width('100%')
+              if (this.subscribeSeason !== undefined) {
+                Text(`第 ${this.subscribeSeason} 季`)
+                  .fontSize(12.5)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .width('100%')
+              }
+              Row({ space: 8 }) {
+                NativeAdaptivePill({ title: '普通订阅', selected: this.subscribeMode === 0, onTap: () => { this.subscribeMode = 0; } })
+                NativeAdaptivePill({ title: '自动洗版', selected: this.subscribeMode === 1, onTap: () => { this.subscribeMode = 1; } })
+                if (this.subscribeSeason !== undefined) {
+                  NativeAdaptivePill({ title: '全集洗版', selected: this.subscribeMode === 2, onTap: () => { this.subscribeMode = 2; } })
+                }
+              }.width('100%')
+              Text('洗版会重新寻找更高优先级资源；全集洗版只接受完整季合集。')
+                .fontSize(12)
+                .fontColor(mpSecondaryText(this.isDark))
+                .width('100%')
+            }.width('100%').alignItems(HorizontalAlign.Start)
           }
-          Row({ space: 8 }) {
-            NativeAdaptivePill({ title: '普通订阅', selected: this.subscribeMode === 0, onTap: () => { this.subscribeMode = 0; } })
-            NativeAdaptivePill({ title: '自动洗版', selected: this.subscribeMode === 1, onTap: () => { this.subscribeMode = 1; } })
-            if (this.subscribeSeason !== undefined) {
-              NativeAdaptivePill({ title: '全集洗版', selected: this.subscribeMode === 2, onTap: () => { this.subscribeMode = 2; } })
-            }
+
+          HarmonyFormSectionHeader({ title: '过滤规则（可选）' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            Column() {
+              if (false) {
+                HarmonyFormInputRow({
+                  label: '搜索关键词',
+                  value: this.subscribeKeyword,
+                  placeholder: '留空跟随默认规则',
+                  onChange: (value: string) => { this.subscribeKeyword = value; }
+                })
+                HarmonyFormDivider()
+              }
+              HarmonyFormInputRow({
+                label: '质量',
+                value: this.subscribeQuality,
+                placeholder: '如 WEB-DL、Remux 或正则',
+                onChange: (value: string) => { this.subscribeQuality = value; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '分辨率',
+                value: this.subscribeResolution,
+                placeholder: '如 4K、1080p 或正则',
+                onChange: (value: string) => { this.subscribeResolution = value; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '特效',
+                value: this.subscribeEffect,
+                placeholder: '如 HDR、杜比视界或正则',
+                onChange: (value: string) => { this.subscribeEffect = value; }
+              })
+            }.width('100%')
           }
           Text('洗版会重新寻找更高优先级资源；全集洗版只接受完整季合集。').fontSize(12).fontColor(mpSecondaryText(this.isDark))
           TextInput({ placeholder: '质量，如 WEB-DL、Remux 或正则', text: this.subscribeQuality }).onChange((value: string) => { this.subscribeQuality = value; })
           TextInput({ placeholder: '分辨率，如 4K、1080p 或正则', text: this.subscribeResolution }).onChange((value: string) => { this.subscribeResolution = value; })
           TextInput({ placeholder: '特效，如 HDR、杜比视界或正则', text: this.subscribeEffect }).onChange((value: string) => { this.subscribeEffect = value; })
           if (this.statusIsError && this.statusMsg.length > 0) {
-            Text(this.statusMsg).fontSize(13).fontColor('#E84855')
+            Text(this.statusMsg).fontSize(13).fontColor('#E84855').width('100%')
           }
-        }.width('100%').alignItems(HorizontalAlign.Start).padding(16)
-      }.layoutWeight(1)
-    }.width('100%').height('100%')
+        }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 24 })
+      }
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+    }
+    .padding(20)
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
@@ -1132,14 +1342,14 @@ export struct HarmonyMediaServerDetailPage {
                       .linearGradient({ angle: 180, colors: [['#00000000', 0], ['#C8000000', 1]] })
 
                     Stack() {
-                      SymbolGlyph($r(ep.played ? 'sys.symbol.checkmark' : 'sys.symbol.play_fill'))
+                      SymbolGlyph($r('sys.symbol.play_fill'))
                         .fontSize(16)
                         .fontColor([Color.White])
                     }
                     .width(30)
                     .height(30)
                     .borderRadius(15)
-                    .backgroundColor(ep.played ? '#E034C759' : '#80000000')
+                    .backgroundColor('#80000000')
                     .position({ right: 8, bottom: 8 })
                     .accessibilityText(ep.played ? '已播放，再次播放' : '播放')
 
@@ -1189,7 +1399,7 @@ export struct HarmonyMediaServerDetailPage {
                   }
                   .shadow({ radius: 10, color: this.isDark ? '#32000000' : '#14000000', offsetY: 4 })
 
-                  Text(`${ep.episodeNumber > 0 ? ep.episodeNumber + '. ' : ''}${ep.title}`)
+                  Text(ep.title.length > 0 ? ep.title : (ep.episodeNumber > 0 ? `第 ${ep.episodeNumber} 集` : '单集'))
                     .fontSize(13.5)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
@@ -1220,12 +1430,7 @@ export struct HarmonyMediaServerDetailPage {
                 .alignItems(HorizontalAlign.Start)
                 .hoverEffect(HoverEffect.Highlight)
                 .onClick(() => {
-                  this.selectedEpisodeId = ep.itemId;
-                  this.loadEpisodeStreamPreview(ep.itemId, ep.server || this.targetServer(), this.loadSeq);
-                  const epTitle = this.detail
-                    ? `${this.detail.title} · ${ep.episodeNumber > 0 ? 'E' + String(ep.episodeNumber).padStart(2, '0') + ' ' : ''}${ep.title}`
-                    : ep.title;
-                  this.playTargetItem(ep.itemId, epTitle, ep.premiereDate || this.targetServer());
+                  this.handleEpisodeCardTap(ep);
                 })
               }, (ep: MpMediaServerEpisode) => `${ep.itemId}_${this.selectedEpisodeId === ep.itemId}_${ep.played}`)
             }
@@ -1285,6 +1490,7 @@ export struct HarmonyMediaServerDetailPage {
                   }
                 }
                 .id(`mp_zoom_sim_${sim.id}_${sim.mediaId}`)
+                .attributeModifier(new PetCardEdge())
                 .shadow({ radius: 10, color: this.isDark ? '#34000000' : '#14000000', offsetY: 4 })
 
                 Text(sim.title)
@@ -1480,6 +1686,7 @@ export struct HarmonyMediaServerDetailPage {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      Refresh({ refreshing: $$this.refreshing }) {
       Scroll(this.scroller) {
         Column({ space: this.isShortLandscape() ? 14 : 20 }) {
           // 1. 顶部响应式 Hero 背景
@@ -1620,6 +1827,23 @@ export struct HarmonyMediaServerDetailPage {
             .backgroundColor(this.accentHex)
             .onClick(() => { this.playTargetItem(); })
 
+            if (this.selectedParts().length > 1) {
+              Column({ space: 8 }) {
+                Text(`选段 · ${this.partDetail?.partCount || this.selectedParts().length} 段`)
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                ForEach(this.selectedParts(), (part: MpMediaServerPart, index: number) => {
+                  Button() {
+                    Row({ space: 8 }) {
+                      Text(`第 ${index + 1} 段 · ${part.name}`).layoutWeight(1).maxLines(1)
+                      if ((part.durationMs ?? 0) > 0) { Text(formatMediaDurationMs(part.durationMs ?? 0)).fontSize(12) }
+                    }
+                  }
+                  .width('100%').backgroundColor(Color.Transparent).fontColor(this.accentHex)
+                  .onClick(() => { this.playTargetItem(this.prePlayState.activeOwnerItemId() || undefined, undefined, undefined, part.itemId); })
+                }, (part: MpMediaServerPart) => part.itemId)
+              }.width('100%').alignItems(HorizontalAlign.Start)
+            }
+
             if (this.activeMediaSources().length > 1) {
               Scroll() {
                 Row({ space: 8 }) {
@@ -1628,8 +1852,8 @@ export struct HarmonyMediaServerDetailPage {
                       title: `${src.name || ('版本 ' + (idx + 1))}${src.sizeBytes > 0 ? ' · ' + formatByteSize(src.sizeBytes) : ''}`,
                       selected: this.selectedSourceIdx === idx,
                       onTap: () => {
-                        this.selectedSourceIdx = idx;
-                        this.syncDefaultTrackSelections();
+                        this.prePlayState.selectSource(src.id, PlaybackPreferencesStore.getPreferZhSub());
+                        this.syncPrePlayUiState();
                       }
                     })
                   }, (src: MpMediaServerSource, idx: number) => `${src.id}_${idx}_${this.selectedSourceIdx === idx}`)
@@ -1651,7 +1875,10 @@ export struct HarmonyMediaServerDetailPage {
                     NativeAdaptivePill({
                       title: aud.label,
                       selected: this.selectedAudioOrd === aIdx,
-                      onTap: () => { this.selectedAudioOrd = aIdx; }
+                      onTap: () => {
+                        this.prePlayState.selectAudio(aIdx, PlaybackPreferencesStore.getPreferZhSub());
+                        this.syncPrePlayUiState();
+                      }
                     })
                   }, (aud: MpMediaTrackOption, aIdx: number) => `aud_opt_${aIdx}_${aud.index}_${this.selectedAudioOrd === aIdx}`)
                 }
@@ -1671,13 +1898,19 @@ export struct HarmonyMediaServerDetailPage {
                   NativeAdaptivePill({
                     title: '关闭字幕',
                     selected: this.selectedSubKey === 'off',
-                    onTap: () => { this.selectedSubKey = 'off'; }
+                    onTap: () => {
+                      this.prePlayState.selectSubKey('off', PlaybackPreferencesStore.getPreferZhSub());
+                      this.syncPrePlayUiState();
+                    }
                   })
                   ForEach(this.activeSource()!.subtitleTracks, (sub: MpMediaTrackOption, sIdx: number) => {
                     NativeAdaptivePill({
                       title: sub.label,
                       selected: this.selectedSubKey === `sub_${sub.ordinal}`,
-                      onTap: () => { this.selectedSubKey = `sub_${sub.ordinal}`; }
+                      onTap: () => {
+                        this.prePlayState.selectSubKey(`sub_${sub.ordinal}`, PlaybackPreferencesStore.getPreferZhSub());
+                        this.syncPrePlayUiState();
+                      }
                     })
                   }, (sub: MpMediaTrackOption, sIdx: number) => `sub_opt_${sIdx}_${sub.index}_${this.selectedSubKey}`)
                 }
@@ -1868,11 +2101,18 @@ export struct HarmonyMediaServerDetailPage {
         }
         .padding({ bottom: Math.max(52, this.safeBottomVp + 32) })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
         this.scrollOffsetY = off ? off.yOffset : 0;
         HarmonyMediaZoomStore.setDetailAtTop(this.scrollOffsetY <= 1);
+      })
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadAll().finally(() => { this.refreshing = false; });
       })
       .width('100%')
       .height('100%')
@@ -1896,9 +2136,25 @@ export struct HarmonyMediaServerDetailPage {
       .accessibilityText('返回上一级')
       .position({ left: 16, top: Math.max(10, this.safeTopVp + 4) })
       .onClick(() => this.onBack())
+
+      Row().width(0).height(0).bindSheet($$this.showVersionPickerSheet, this.versionPickerSheetBuilder(), {
+        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }
     .width('100%')
     .height('100%')
-    .bindSheet($$this.showSubscribeOptions, this.subscribeOptionsBuilder(), { height: '80%', dragBar: true })
+    .bindSheet($$this.showSubscribeOptions, this.subscribeOptionsBuilder(), {
+      detents: [SheetSize.LARGE],
+      preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+      blurStyle: BlurStyle.COMPONENT_REGULAR,
+      dragBar: true,
+      showClose: false,
+      backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+    })
   }
 }

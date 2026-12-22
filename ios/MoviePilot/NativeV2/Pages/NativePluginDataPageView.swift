@@ -2,6 +2,7 @@ import Foundation
 import MoviePilotAPI
 import MoviePilotCore
 import MoviePilotPluginForms
+import MoviePilotPluginUI
 import MoviePilotSession
 import SwiftUI
 import UIKit
@@ -298,6 +299,8 @@ struct NativePluginDataPageView: View {
 }
 
 /// 递归原生渲染 MoviePilot 插件 JSON 节点树与图表，供插件数据页与仪表板卡片共用。
+/// 当节点树包含内嵌 `<style>` 样式表时，会安全解析受限 CSS 规则与 `@container` 断点，
+/// 对齐 Web 端的响应式网格、语义排版、折叠详情与按钮变体（纯原生渲染，不执行脚本或外链样式）。
 @MainActor
 struct NativePluginJSONRenderer: View {
   let session: NativeSession
@@ -306,30 +309,779 @@ struct NativePluginJSONRenderer: View {
   var onTriggerAction: ((NativePluginActionRequest) -> Void)?
 
   @Environment(\.openURL) private var openURL
+  @Environment(\.colorScheme) private var colorScheme
+  @State private var measuredWidth: CGFloat = 360
 
+  /// 从当前节点树提取并解析内嵌 `<style>` 声明。
+  private var styleSheet: PluginCSSStyleSheet {
+    var blocks: [String] = []
+    Self.collectStyleBlocks(from: nodes, into: &blocks)
+    return blocks.isEmpty ? .empty : PluginCSSStyleSheet.parse(blocks: blocks)
+  }
+
+  /// 依序展示数据节点，并将相邻标签与窗口合并成原生分页控件。
   var body: some View {
+    let sheet = styleSheet
+    let contentWidth = max(Double(measuredWidth), 200)
     VStack(alignment: .leading, spacing: 12) {
-      let grouped = Self.coalesceTabsAndWindows(nodes)
-      ForEach(Array(grouped.enumerated()), id: \.offset) { _, item in
-        switch item {
-        case .node(let node):
-          renderNode(node)
-        case .tabs(let tabTitles, let panels):
-          NativePluginJSONTabsView(
-            session: session,
-            titles: tabTitles,
-            panels: panels,
-            onTriggerAPI: onTriggerAPI,
-            onTriggerAction: onTriggerAction)
+      if !sheet.isEmpty {
+        let visibleNodes = nodes.filter {
+          !["style", "script", "vdialogclosebtn"].contains($0.componentName)
+        }
+        ForEach(Array(visibleNodes.enumerated()), id: \.element.id) { index, node in
+          let prev = index > 0 ? visibleNodes[index - 1].cssContext(ancestors: [], previousSibling: nil).asAncestor : nil
+          AnyView(
+            renderStyledNode(
+              node,
+              sheet: sheet,
+              containerWidth: contentWidth,
+              ancestors: [],
+              previousSibling: prev,
+              inheritedTextAlign: nil,
+              inheritedColor: nil
+            )
+          )
+        }
+      } else {
+        let grouped = Self.coalesceTabsAndWindows(nodes)
+        ForEach(Array(grouped.enumerated()), id: \.offset) { _, item in
+          switch item {
+          case .node(let node):
+            renderNode(node)
+          case .tabs(let tabTitles, let panels):
+            NativePluginJSONTabsView(
+              session: session,
+              titles: tabTitles,
+              panels: panels,
+              onTriggerAPI: onTriggerAPI,
+              onTriggerAction: onTriggerAction)
+          }
         }
       }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background {
+      GeometryReader { proxy in
+        Color.clear.preference(key: NativePluginWidthPreferenceKey.self, value: proxy.size.width)
+      }
+    }
+    .onPreferenceChange(NativePluginWidthPreferenceKey.self) { width in
+      if width > 40, abs(width - measuredWidth) > 1 {
+        measuredWidth = width
+      }
+    }
+  }
+
+  /// 递归收集 `<style>` 节点文本，跳过 `<script>`。
+  private static func collectStyleBlocks(
+    from nodes: [NativePluginJSONNode],
+    into blocks: inout [String]
+  ) {
+    for node in nodes {
+      let name = node.componentName
+      if name == "style" {
+        let css = node.text.isEmpty ? node.html : node.text
+        if !css.isEmpty { blocks.append(css) }
+      } else if name != "script" && !node.children.isEmpty {
+        collectStyleBlocks(from: node.children, into: &blocks)
+      }
+    }
+  }
+
+  // MARK: - 样式表驱动的原生语义渲染（纯原生，不加载 WebView 或外部样式）
+
+  /// 依据已解析的受限 CSS 规则递归渲染节点，保留网格、弹性布局、边框圆角、折叠详情与语义色。
+  private func renderStyledNode(
+    _ node: NativePluginJSONNode,
+    sheet: PluginCSSStyleSheet,
+    containerWidth: Double,
+    ancestors: [PluginCSSAncestor],
+    previousSibling: PluginCSSAncestor?,
+    inheritedTextAlign: String?,
+    inheritedColor: Color?
+  ) -> some View {
+    let name = node.componentName
+    let ctx = node.cssContext(ancestors: ancestors, previousSibling: previousSibling)
+    let style = sheet.resolve(for: ctx, containerWidth: containerWidth)
+    let effectiveAlign = style.textAlign ?? inheritedTextAlign
+    let ownColor = style.color.map { resolveCSSColor($0) }
+    let effectiveColor = ownColor ?? inheritedColor
+    let visibleChildren = node.children.filter {
+      !["style", "script", "vdialogclosebtn"].contains($0.componentName)
+    }
+
+    let content: AnyView
+    if style.display == "none" || ["style", "script", "vdialogclosebtn"].contains(name) {
+      return AnyView(EmptyView())
+    } else if name == "details" {
+      let nextAncestors = ancestors + [ctx.asAncestor]
+      content = AnyView(
+        NativePluginDetailsDisclosureView(
+          session: session,
+          node: node,
+          sheet: sheet,
+          containerWidth: containerWidth,
+          ancestors: nextAncestors,
+          colorScheme: colorScheme,
+          onTriggerAPI: onTriggerAPI,
+          onTriggerAction: onTriggerAction
+        )
+      )
+    } else if name == "vbtn" {
+      content = AnyView(styledButtonView(node, style: style))
+    } else if name == "vimg" || name == "img" {
+      content = AnyView(styledImageView(node, style: style))
+    } else if name == "vicon" || name == "v-icon" {
+      let iconName = node.iconName
+      let size = CGFloat(style.fontSize ?? 15)
+      let tint =
+        node.stringProp("color").map { Self.tintColor($0) }
+        ?? effectiveColor
+        ?? Self.semanticTint(forMDI: iconName)
+      content = AnyView(
+        Image(systemName: Self.sfSymbol(forMDI: iconName))
+          .font(.system(size: size, weight: .medium))
+          .foregroundStyle(tint)
+      )
+    } else if [
+      "vtable", "vdatatable", "vdatatablevirtual", "vapexchart", "valert", "vchip",
+      "vprogresslinear", "vprogresscircular", "vcarousel", "vlist", "vcard", "vdivider",
+      "vspacer", "vavatar",
+    ].contains(name) {
+      content = AnyView(renderNode(node))
+    } else if name == "a" && visibleChildren.isEmpty {
+      content = AnyView(linkView(node))
+    } else if !visibleChildren.isEmpty
+      && style.display != "grid"
+      && style.display != "flex"
+      && style.display != "inline-flex"
+      && node.isPureInlineTextContainer
+    {
+      let combined = buildStyledInlineText(
+        node,
+        sheet: sheet,
+        containerWidth: containerWidth,
+        ancestors: ancestors,
+        previousSibling: previousSibling,
+        inheritedColor: effectiveColor
+      )
+      content = AnyView(
+        combined
+          .multilineTextAlignment(textAlignment(for: effectiveAlign))
+          .modifier(OptionalMonospacedDigit(enabled: style.usesTabularDigits))
+          .lineLimit(style.isLineClamp ?? (style.isNoWrap ? 1 : nil))
+          .frame(maxWidth: .infinity, alignment: frameAlignment(for: effectiveAlign))
+      )
+    } else if visibleChildren.isEmpty && !node.displayText.isEmpty {
+      let label = styledTextLeaf(
+        node.displayText,
+        tag: name,
+        style: style,
+        inheritedColor: effectiveColor
+      )
+      if let bar = style.beforePseudo {
+        content = AnyView(
+          HStack(alignment: .center, spacing: CGFloat(style.gap?.column ?? 8)) {
+            RoundedRectangle(cornerRadius: CGFloat(bar.cornerRadius), style: .continuous)
+              .fill(bar.background.map { resolveCSSColor($0) } ?? NativeTheme.brand)
+              .frame(width: CGFloat(bar.width), height: CGFloat(bar.height))
+            label
+          }
+          .frame(maxWidth: .infinity, alignment: frameAlignment(for: effectiveAlign))
+        )
+      } else {
+        content = AnyView(label)
+      }
+    } else if style.display == "grid", let colCount = style.gridColumnCount, colCount >= 1 {
+      let nextAncestors = ancestors + [ctx.asAncestor]
+      let colGap = CGFloat(style.gap?.column ?? 12)
+      let rowGap = CGFloat(style.gap?.row ?? 12)
+      let rows = stride(from: 0, to: visibleChildren.count, by: colCount).map { start in
+        Array(visibleChildren[start..<min(start + colCount, visibleChildren.count)])
+      }
+      let cellWidth = max((containerWidth - Double(colGap) * Double(colCount - 1)) / Double(colCount), 80)
+      content = AnyView(
+        LazyVStack(alignment: .leading, spacing: rowGap) {
+          ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, rowNodes in
+            HStack(alignment: .top, spacing: colGap) {
+              ForEach(Array(rowNodes.enumerated()), id: \.element.id) { colIdx, child in
+                let globalIndex = rowIdx * colCount + colIdx
+                let prev =
+                  globalIndex > 0
+                  ? visibleChildren[globalIndex - 1].cssContext(
+                    ancestors: nextAncestors, previousSibling: nil
+                  ).asAncestor
+                  : nil
+                AnyView(
+                  renderStyledNode(
+                    child,
+                    sheet: sheet,
+                    containerWidth: cellWidth,
+                    ancestors: nextAncestors,
+                    previousSibling: prev,
+                    inheritedTextAlign: effectiveAlign,
+                    inheritedColor: effectiveColor
+                  )
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .top)
+              }
+              if rowNodes.count < colCount {
+                ForEach(0..<(colCount - rowNodes.count), id: \.self) { _ in
+                  Color.clear.frame(maxWidth: .infinity)
+                }
+              }
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      )
+    } else if style.display == "flex" || style.display == "inline-flex" {
+      let nextAncestors = ancestors + [ctx.asAncestor]
+      let colGap = CGFloat(style.gap?.column ?? 8)
+      let rowGap = CGFloat(style.gap?.row ?? 6)
+      let isColumn = style.flexDirection == "column" || style.flexDirection == "column-reverse"
+      let isBetween = style.justifyContent == "space-between"
+      let isEnd = style.justifyContent == "flex-end" || style.justifyContent == "end"
+      let isCenter = style.justifyContent == "center"
+      let childViews = Array(visibleChildren.enumerated()).map { idx, child -> AnyView in
+        let prev =
+          idx > 0
+          ? visibleChildren[idx - 1].cssContext(ancestors: nextAncestors, previousSibling: nil)
+            .asAncestor
+          : nil
+        return AnyView(
+          renderStyledNode(
+            child,
+            sheet: sheet,
+            containerWidth: containerWidth,
+            ancestors: nextAncestors,
+            previousSibling: prev,
+            inheritedTextAlign: effectiveAlign,
+            inheritedColor: effectiveColor
+          )
+        )
+      }
+      if isColumn {
+        let ordered = style.flexDirection == "column-reverse" ? Array(childViews.reversed()) : childViews
+        content = AnyView(
+          VStack(alignment: effectiveAlign == "center" ? .center : .leading, spacing: rowGap) {
+            ForEach(Array(ordered.enumerated()), id: \.offset) { _, view in
+              view
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: frameAlignment(for: effectiveAlign))
+        )
+      } else if isBetween && childViews.count == 2 {
+        content = AnyView(
+          HStack(alignment: .center, spacing: 8) {
+            childViews[0].layoutPriority(1)
+            Spacer(minLength: 4)
+            childViews[1]
+              .lineLimit(1)
+              .minimumScaleFactor(0.78)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        )
+      } else if style.flexWrap == "wrap" {
+        let justify: NativePluginFlexWrapLayout.Justify =
+          isCenter ? .center : (isEnd ? .trailing : .leading)
+        content = AnyView(
+          NativePluginFlexWrapLayout(
+            horizontalSpacing: colGap,
+            verticalSpacing: rowGap,
+            justify: justify
+          ) {
+            ForEach(Array(childViews.enumerated()), id: \.offset) { _, view in
+              view
+            }
+          }
+          .frame(
+            maxWidth: .infinity,
+            alignment: isCenter ? .center : (isEnd ? .trailing : .leading)
+          )
+        )
+      } else {
+        content = AnyView(
+          HStack(alignment: .center, spacing: colGap) {
+            if isCenter || isEnd { Spacer(minLength: 0) }
+            ForEach(Array(childViews.enumerated()), id: \.offset) { _, view in
+              view
+            }
+            if isCenter { Spacer(minLength: 0) }
+          }
+          .frame(maxWidth: .infinity, alignment: frameAlignment(for: effectiveAlign))
+        )
+      }
+    } else if style.position == "relative"
+      && visibleChildren.contains(where: {
+        sheet.resolve(
+          for: $0.cssContext(ancestors: ancestors + [ctx.asAncestor], previousSibling: nil),
+          containerWidth: containerWidth
+        ).position == "absolute"
+      })
+    {
+      let nextAncestors = ancestors + [ctx.asAncestor]
+      let flowChildren = visibleChildren.filter {
+        sheet.resolve(
+          for: $0.cssContext(ancestors: nextAncestors, previousSibling: nil),
+          containerWidth: containerWidth
+        ).position != "absolute"
+      }
+      let overlayChildren = visibleChildren.filter {
+        sheet.resolve(
+          for: $0.cssContext(ancestors: nextAncestors, previousSibling: nil),
+          containerWidth: containerWidth
+        ).position == "absolute"
+      }
+      let ratio = style.aspectRatio
+      let base = ZStack(alignment: .topLeading) {
+        ForEach(flowChildren) { child in
+          AnyView(
+            renderStyledNode(
+              child,
+              sheet: sheet,
+              containerWidth: containerWidth,
+              ancestors: nextAncestors,
+              previousSibling: nil,
+              inheritedTextAlign: effectiveAlign,
+              inheritedColor: effectiveColor
+            )
+          )
+        }
+        ForEach(overlayChildren) { child in
+          let childStyle = sheet.resolve(
+            for: child.cssContext(ancestors: nextAncestors, previousSibling: nil),
+            containerWidth: containerWidth
+          )
+          AnyView(
+            renderStyledNode(
+              child,
+              sheet: sheet,
+              containerWidth: containerWidth,
+              ancestors: nextAncestors,
+              previousSibling: nil,
+              inheritedTextAlign: effectiveAlign,
+              inheritedColor: effectiveColor
+            )
+          )
+          .padding(.top, CGFloat(childStyle.top ?? 0))
+          .padding(.leading, CGFloat(childStyle.left ?? 0))
+        }
+      }
+      if let ratio, ratio > 0 {
+        content = AnyView(
+          base
+            .frame(maxWidth: .infinity)
+            .aspectRatio(CGFloat(ratio), contentMode: .fill)
+            .clipped()
+        )
+      } else {
+        content = AnyView(base.frame(maxWidth: .infinity))
+      }
+    } else {
+      let nextAncestors = ancestors + [ctx.asAncestor]
+      let stackSpacing = CGFloat(style.gap?.row ?? 0)
+      let isCentered = effectiveAlign == "center"
+      content = AnyView(
+        VStack(alignment: isCentered ? .center : .leading, spacing: stackSpacing) {
+          if !node.displayText.isEmpty {
+            styledTextLeaf(
+              node.displayText,
+              tag: name,
+              style: style,
+              inheritedColor: effectiveColor
+            )
+          }
+          ForEach(Array(visibleChildren.enumerated()), id: \.element.id) { idx, child in
+            let prev =
+              idx > 0
+              ? visibleChildren[idx - 1].cssContext(ancestors: nextAncestors, previousSibling: nil)
+                .asAncestor
+              : nil
+            AnyView(
+              renderStyledNode(
+                child,
+                sheet: sheet,
+                containerWidth: containerWidth,
+                ancestors: nextAncestors,
+                previousSibling: prev,
+                inheritedTextAlign: effectiveAlign,
+                inheritedColor: effectiveColor
+              )
+            )
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: isCentered ? .center : .leading)
+      )
+    }
+
+    return AnyView(applyCSSBox(content, style: style, classTokens: node.classTokens, node: node))
+  }
+
+  /// 为纯文本或内联徽标叶子应用受限 CSS 字号、字重、颜色、行高与截断行数。
+  private func styledTextLeaf(
+    _ text: String,
+    tag: String,
+    style: PluginCSSComputedStyle,
+    inheritedColor: Color?
+  ) -> some View {
+    let defaultSize: Double =
+      switch tag {
+      case "h1": 22
+      case "h2": 19
+      case "h3", "h4": 17
+      case "small": 11
+      default: 14
+      }
+    let fontSize = CGFloat(style.fontSize ?? defaultSize)
+    let weight = swiftUIFontWeight(style.fontWeight ?? (tag.hasPrefix("h") ? 600 : 400))
+    let fg = style.color.map { resolveCSSColor($0) } ?? inheritedColor ?? .primary
+    let isInlineBox = style.display == "inline-block" || style.display == "inline-flex"
+    let minH = max(
+      CGFloat(style.minHeight ?? 0),
+      isInlineBox ? CGFloat(style.lineHeight ?? 0) : 0
+    )
+    let lineSpacing = style.lineHeight.map { max(CGFloat($0) - fontSize * 1.18, 0) } ?? 0
+    return Text(text)
+      .font(.system(size: fontSize, weight: weight))
+      .tracking(CGFloat(style.letterSpacing ?? 0))
+      .lineSpacing(lineSpacing)
+      .foregroundStyle(fg)
+      .modifier(OptionalMonospacedDigit(enabled: style.usesTabularDigits))
+      .multilineTextAlignment(textAlignment(for: style.textAlign))
+      .lineLimit(style.isLineClamp ?? (style.isNoWrap ? 1 : nil))
+      .frame(
+        minWidth: style.minWidth.map { CGFloat($0) },
+        minHeight: minH > 0 ? minH : nil,
+        alignment: style.textAlign == "center" || isInlineBox
+          ? .center : (style.textAlign == "end" || style.textAlign == "right" ? .trailing : .leading)
+      )
+      .fixedSize(horizontal: isInlineBox, vertical: true)
+  }
+
+  /// 拼接 `time`/`span` 等纯内联子节点为单一 `Text`，避免日期与说明被拆成多行。
+  private func buildStyledInlineText(
+    _ node: NativePluginJSONNode,
+    sheet: PluginCSSStyleSheet,
+    containerWidth: Double,
+    ancestors: [PluginCSSAncestor],
+    previousSibling: PluginCSSAncestor?,
+    inheritedColor: Color?
+  ) -> Text {
+    let ctx = node.cssContext(ancestors: ancestors, previousSibling: previousSibling)
+    let style = sheet.resolve(for: ctx, containerWidth: containerWidth)
+    let fg = style.color.map { resolveCSSColor($0) } ?? inheritedColor ?? .primary
+    let fontSize = CGFloat(style.fontSize ?? 12)
+    let weight = swiftUIFontWeight(style.fontWeight ?? 400)
+    var result = Text("")
+    if !node.displayText.isEmpty {
+      result =
+        result
+        + Text(node.displayText)
+        .font(.system(size: fontSize, weight: weight))
+        .foregroundColor(fg)
+    }
+    let nextAncestors = ancestors + [ctx.asAncestor]
+    for (idx, child) in node.children.enumerated()
+    where !["style", "script"].contains(child.componentName) {
+      let prev =
+        idx > 0
+        ? node.children[idx - 1].cssContext(ancestors: nextAncestors, previousSibling: nil)
+          .asAncestor
+        : nil
+      let childText = buildStyledInlineText(
+        child,
+        sheet: sheet,
+        containerWidth: containerWidth,
+        ancestors: nextAncestors,
+        previousSibling: prev,
+        inheritedColor: fg
+      )
+      result = result + childText
+    }
+    return result
+  }
+
+  /// 应用 CSS 盒模型：内边距、背景色、圆角、整框边框、上下分隔线、外边距及全局 `.app-card-shell` / `.app-card-colorful` 描边底色。
+  @ViewBuilder
+  private func applyCSSBox<Content: View>(
+    _ view: Content,
+    style: PluginCSSComputedStyle,
+    classTokens: [String] = [],
+    node: NativePluginJSONNode? = nil
+  ) -> some View {
+    let isAppCardShell = classTokens.contains("app-card-shell")
+    let isColorfulCard = classTokens.contains("app-card-colorful")
+    let pad = style.padding
+    let mar = style.margin
+    let radius = CGFloat(style.cornerRadius ?? (isAppCardShell ? 12 : 0))
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    let cardAccentColor: Color? = {
+      guard isColorfulCard || isAppCardShell else { return nil }
+      guard let rawAccent = node?.styleValue("--app-card-accent-rgb") else { return nil }
+      if let parsed = PluginCSSComputedStyle.parseColor(rawAccent) {
+        return resolveCSSColor(parsed)
+      }
+      let lower = rawAccent.lowercased()
+      if lower.contains("--v-theme-warning") { return NativeTheme.warning }
+      if lower.contains("--v-theme-success") { return NativeTheme.success }
+      if lower.contains("--v-theme-error") { return NativeTheme.danger }
+      if lower.contains("--v-theme-info") { return NativeTheme.info }
+      if lower.contains("--v-theme-primary") { return NativeTheme.brand }
+      return nil
+    }()
+    let bg = style.backgroundColor.map { resolveCSSColor($0) }
+    let border = style.border
+    let borderTop = style.borderTop
+    let borderBottom = style.borderBottom
+    let padded = view
+      .padding(
+        EdgeInsets(
+          top: CGFloat(pad.top),
+          leading: CGFloat(pad.leading),
+          bottom: CGFloat(pad.bottom),
+          trailing: CGFloat(pad.trailing)
+        )
+      )
+      .frame(
+        minWidth: style.minWidth.map { CGFloat($0) },
+        minHeight: style.minHeight.map { CGFloat($0) }
+      )
+      .background {
+        if let bg {
+          shape.fill(bg)
+        } else if isAppCardShell || isColorfulCard {
+          ZStack {
+            shape.fill(
+              (colorScheme == .dark
+                ? Color(red: 23.0 / 255.0, green: 24.0 / 255.0, blue: 28.0 / 255.0)
+                : Color.white
+              ).opacity(colorScheme == .dark ? 0.56 : 0.72)
+            )
+            if let accent = cardAccentColor {
+              shape.fill(
+                RadialGradient(
+                  colors: [accent.opacity(colorScheme == .dark ? 0.16 : 0.10), .clear],
+                  center: .topLeading,
+                  startRadius: 2,
+                  endRadius: 140
+                )
+              )
+            }
+          }
+        }
+      }
+      .clipShape(shape)
+      .overlay(alignment: .top) {
+        if let borderTop, borderTop.width > 0 {
+          let topColor =
+            borderTop.color.map { resolveCSSColor($0) }
+            ?? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10)
+          Rectangle().fill(topColor).frame(height: CGFloat(borderTop.width))
+        }
+      }
+      .overlay(alignment: .bottom) {
+        if let borderBottom, borderBottom.width > 0 {
+          let bottomColor =
+            borderBottom.color.map { resolveCSSColor($0) }
+            ?? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10)
+          Rectangle().fill(bottomColor).frame(height: CGFloat(borderBottom.width))
+        }
+      }
+      .overlay {
+        if let border, border.width > 0 {
+          let borderColor =
+            border.color.map { resolveCSSColor($0) }
+            ?? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10)
+          shape.strokeBorder(borderColor, lineWidth: CGFloat(border.width))
+            .allowsHitTesting(false)
+        } else if isAppCardShell || isColorfulCard {
+          let shellStroke =
+            cardAccentColor?.opacity(colorScheme == .dark ? 0.28 : 0.20)
+            ?? Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08)
+          shape.strokeBorder(shellStroke, lineWidth: 0.75)
+            .allowsHitTesting(false)
+        }
+      }
+      .opacity(style.opacity ?? 1.0)
+    padded.padding(
+      EdgeInsets(
+        top: CGFloat(mar.top),
+        leading: CGFloat(mar.leading),
+        bottom: CGFloat(mar.bottom),
+        trailing: CGFloat(mar.trailing)
+      )
+    )
+  }
+
+  /// 样式表模式下的 `VImg`：支持 `width: "100%"` 与 `aspect-ratio` 等比铺满卡片列宽，
+  /// 并通过占位比例壳锁定海报高度，防止同排相邻卡片展开折叠区时把 `GeometryReader` 纵向拉长。
+  @ViewBuilder
+  private func styledImageView(_ node: NativePluginJSONNode, style: PluginCSSComputedStyle) -> some View {
+    if let src = node.stringProp("src"), !src.isEmpty {
+      let widthStr = node.stringProp("width")?.trimmingCharacters(in: .whitespaces)
+      let ratio = node.parsedAspectRatio ?? style.aspectRatio
+      let cover = node.props["cover"]?.boolValue == true
+      let artwork = NativePluginArtwork(session: session, source: src, cover: cover)
+      if widthStr == "100%" || node.imageWidth == nil, let ratio, ratio > 0 {
+        Color.clear
+          .frame(maxWidth: .infinity)
+          .aspectRatio(CGFloat(ratio), contentMode: .fit)
+          .overlay {
+            artwork
+          }
+          .clipped()
+          .fixedSize(horizontal: false, vertical: true)
+          .clipShape(RoundedRectangle(cornerRadius: node.imageRadius == 12 ? 0 : node.imageRadius, style: .continuous))
+      } else {
+        imageView(node)
+      }
+    }
+  }
+
+  /// 样式表模式下的 `VBtn`：支持 `variant`（tonal/text/outlined/flat）、`size` 与 `prepend-icon`。
+  @ViewBuilder
+  private func styledButtonView(_ node: NativePluginJSONNode, style: PluginCSSComputedStyle) -> some View {
+    let label = node.combinedText.isEmpty ? (node.stringProp("text") ?? "执行") : node.combinedText
+    let action = node.clickAction
+    let hrefURL: URL? = node.stringProp("href").flatMap { raw in
+      guard let url = URL(string: raw),
+        let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
+      else { return nil }
+      return url
+    }
+    let variant = (node.stringProp("variant") ?? "tonal").lowercased()
+    let size = (node.stringProp("size") ?? "default").lowercased()
+    let isBlock = node.props["block"]?.boolValue == true
+    let prependIcon = node.stringProp("prepend-icon") ?? node.stringProp("prependIcon")
+    let tint = Self.tintColor(node.stringProp("color") ?? "primary")
+    let enabled = action != nil || hrefURL != nil
+    let fontSize: CGFloat = size == "x-small" ? 11 : (size == "small" ? 12.5 : 13.5)
+    let hPad: CGFloat = variant == "text" ? 6 : (size == "small" ? 14 : 16)
+    let vPad: CGFloat = variant == "text" ? 6 : (size == "small" ? 7 : 9)
+
+    Button {
+      if let hrefURL {
+        openURL(hrefURL)
+      } else if let action {
+        if let onTriggerAction {
+          onTriggerAction(action)
+        } else {
+          onTriggerAPI?(action.api)
+        }
+      }
+    } label: {
+      HStack(spacing: 5) {
+        if let prependIcon, !prependIcon.isEmpty {
+          Image(systemName: Self.sfSymbol(forMDI: prependIcon))
+            .font(.system(size: fontSize, weight: .semibold))
+        }
+        Text(label)
+          .font(.system(size: fontSize, weight: .medium))
+          .lineLimit(1)
+      }
+      .foregroundStyle(
+        !enabled
+          ? .secondary
+          : (variant == "elevated" || variant == "flat" ? Color.white : tint)
+      )
+      .frame(maxWidth: isBlock ? .infinity : nil)
+      .padding(.horizontal, hPad)
+      .padding(.vertical, vPad)
+      .background {
+        if variant == "text" {
+          Color.clear
+        } else if variant == "outlined" {
+          Capsule().strokeBorder(tint.opacity(enabled ? 0.5 : 0.25), lineWidth: 1)
+        } else if variant == "elevated" || variant == "flat" {
+          Capsule().fill(enabled ? tint : Color.secondary.opacity(0.25))
+        } else {
+          Capsule()
+            .fill(tint.opacity(enabled ? (colorScheme == .dark ? 0.20 : 0.14) : 0.08))
+        }
+      }
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .disabled(!enabled)
+  }
+
+  /// 将受限 CSS 语义颜色解析为当前深浅色主题的 SwiftUI `Color`。
+  private func resolveCSSColor(_ value: PluginCSSColorValue) -> Color {
+    switch value {
+    case .srgb(let r, let g, let b, let a):
+      return Color(red: r, green: g, blue: b, opacity: a)
+    case .themePrimary(let alpha):
+      return NativeTheme.brand.opacity(alpha)
+    case .themeSuccess(let alpha):
+      return NativeTheme.success.opacity(alpha)
+    case .themeWarning(let alpha):
+      return NativeTheme.warning.opacity(alpha)
+    case .themeError(let alpha):
+      return NativeTheme.danger.opacity(alpha)
+    case .themeInfo(let alpha):
+      return NativeTheme.info.opacity(alpha)
+    case .themeSurface(let alpha):
+      return (colorScheme == .dark
+        ? Color(red: 23.0 / 255.0, green: 24.0 / 255.0, blue: 28.0 / 255.0)
+        : Color.white
+      ).opacity(alpha)
+    case .themeOnSurface(let alpha):
+      return (colorScheme == .dark
+        ? Color(red: 244.0 / 255.0, green: 244.0 / 255.0, blue: 246.0 / 255.0)
+        : Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 27.0 / 255.0)
+      ).opacity(alpha)
+    case .clear:
+      return .clear
+    case .mix(let first, let weight, let second):
+      let c1 = UIColor(resolveCSSColor(first))
+      let c2 = UIColor(resolveCSSColor(second))
+      var r1: CGFloat = 0, g1: CGFloat = 0, b1: CGFloat = 0, a1: CGFloat = 0
+      var r2: CGFloat = 0, g2: CGFloat = 0, b2: CGFloat = 0, a2: CGFloat = 0
+      c1.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+      c2.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+      let w = CGFloat(weight)
+      return Color(
+        red: Double(r1 * w + r2 * (1 - w)),
+        green: Double(g1 * w + g2 * (1 - w)),
+        blue: Double(b1 * w + b2 * (1 - w)),
+        opacity: Double(a1 * w + a2 * (1 - w))
+      )
+    }
+  }
+
+  private func swiftUIFontWeight(_ weight: Int) -> Font.Weight {
+    switch weight {
+    case 800...1000: return .heavy
+    case 700..<800: return .bold
+    case 600..<700: return .semibold
+    case 500..<600: return .medium
+    case 300..<400: return .light
+    default: return .regular
+    }
+  }
+
+  private func textAlignment(for align: String?) -> TextAlignment {
+    switch align {
+    case "center": return .center
+    case "end", "right": return .trailing
+    default: return .leading
+    }
+  }
+
+  private func frameAlignment(for align: String?) -> Alignment {
+    switch align {
+    case "center": return .center
+    case "end", "right": return .trailing
+    default: return .leading
     }
   }
 
   /// 按 Vuetify 组件名映射至对应原生自适应主题视图。
   @ViewBuilder
   private func renderNode(_ node: NativePluginJSONNode) -> some View {
-    let name = node.component.lowercased()
+    let name = node.componentName
     switch name {
     case "style", "script", "vdialogclosebtn":
       EmptyView()
@@ -339,7 +1091,23 @@ struct NativePluginJSONRenderer: View {
       Divider().overlay(NativeTheme.divider)
     case "br":
       Spacer().frame(height: 4)
-    case "vrow", "vcontainer", "vwindow", "vwindowitem", "vtabs", "vtab", "vmenu":
+    case "vrow":
+      let colChildren = node.children.filter { $0.componentName == "vcol" }
+      let hasMultiColLayout = !colChildren.isEmpty && colChildren.contains { col in
+        let c = col.intProp("cols") ?? col.intProp("sm") ?? col.intProp("md") ?? 12
+        return c > 0 && c < 12
+      }
+      if hasMultiColLayout {
+        responsiveVRow(node, containerWidth: max(Double(measuredWidth), 200))
+      } else {
+        VStack(alignment: .leading, spacing: 10) {
+          if !node.displayText.isEmpty {
+            Text(node.displayText).font(.subheadline).foregroundStyle(.primary)
+          }
+          ForEach(node.children) { child in AnyView(renderNode(child)) }
+        }
+      }
+    case "vcontainer", "vwindow", "vwindowitem", "vtabs", "vtab", "vmenu":
       VStack(alignment: .leading, spacing: 10) {
         if !node.displayText.isEmpty {
           Text(node.displayText).font(.subheadline).foregroundStyle(.primary)
@@ -396,20 +1164,37 @@ struct NativePluginJSONRenderer: View {
         }
       }
     case "vcard", "vdialog":
-      CinematicPanel(padding: 13) {
-        VStack(alignment: .leading, spacing: 8) {
-          if let title = node.stringProp("title"), !title.isEmpty {
-            Text(title).font(.headline).foregroundStyle(.primary)
-          }
-          if let subtitle = node.stringProp("subtitle"), !subtitle.isEmpty {
-            Text(subtitle).font(.caption).foregroundStyle(.secondary)
-          }
-          if !node.displayText.isEmpty {
-            Text(node.displayText).font(.subheadline).foregroundStyle(.primary)
-          }
-          ForEach(node.children) { child in AnyView(renderNode(child)) }
+      let cardVariant = (node.stringProp("variant") ?? "").lowercased()
+      let rawCardColor = node.stringProp("color")
+      let cardInner = VStack(alignment: .leading, spacing: 8) {
+        if let title = node.stringProp("title"), !title.isEmpty {
+          Text(title).font(.headline).foregroundStyle(.primary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        if let subtitle = node.stringProp("subtitle"), !subtitle.isEmpty {
+          Text(subtitle).font(.caption).foregroundStyle(.secondary)
+        }
+        if !node.displayText.isEmpty {
+          Text(node.displayText).font(.subheadline).foregroundStyle(.primary)
+        }
+        ForEach(node.children) { child in AnyView(renderNode(child)) }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if cardVariant == "tonal", let rawCardColor, !rawCardColor.isEmpty {
+        let tint = Self.tintColor(rawCardColor)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        cardInner
+          .padding(13)
+          .background {
+            shape.fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.10))
+          }
+          .overlay {
+            shape.strokeBorder(tint.opacity(colorScheme == .dark ? 0.28 : 0.20), lineWidth: 0.6)
+          }
+          .clipShape(shape)
+      } else {
+        CinematicPanel(padding: 13) {
+          cardInner
+        }
       }
     case "vcarditem":
       VStack(alignment: .leading, spacing: 4) {
@@ -527,6 +1312,7 @@ struct NativePluginJSONRenderer: View {
     }
   }
 
+  /// 保留 HTML 文字节点的字号、强调与下划线语义。
   private func textElement(_ text: String, tag: String) -> some View {
     let base: Font =
       switch tag {
@@ -545,6 +1331,7 @@ struct NativePluginJSONRenderer: View {
       .foregroundStyle(tag == "small" ? .secondary : .primary)
   }
 
+  /// 链接保留图片等可视子节点，同时沿用受限的 HTTP(S) 外链动作。
   @ViewBuilder
   private func linkView(_ node: NativePluginJSONNode) -> some View {
     let label = node.combinedText.isEmpty ? (node.stringProp("href") ?? "打开链接") : node.combinedText
@@ -554,16 +1341,22 @@ struct NativePluginJSONRenderer: View {
       Button {
         openURL(url)
       } label: {
-        HStack(spacing: 4) {
-          Text(label)
-            .font(.subheadline.weight(.medium))
-            .underline()
-          Image(systemName: "arrow.up.right")
-            .font(.caption2)
+        if node.children.contains(where: \.containsRichContent) {
+          richControlContent(node)
+        } else {
+          HStack(spacing: 4) {
+            Text(label)
+              .font(.subheadline.weight(.medium))
+              .underline()
+            Image(systemName: "arrow.up.right")
+              .font(.caption2)
+          }
+          .foregroundStyle(NativeTheme.brand)
         }
-        .foregroundStyle(NativeTheme.brand)
       }
       .buttonStyle(.plain)
+    } else if node.children.contains(where: \.containsRichContent) {
+      richControlContent(node)
     } else if !label.isEmpty {
       Text(label).font(.subheadline).foregroundStyle(NativeTheme.brand)
     }
@@ -596,7 +1389,7 @@ struct NativePluginJSONRenderer: View {
         ForEach(children) { child in AnyView(renderNode(child)) }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-    } else if tokens.contains(where: { $0.contains("grid") || $0.hasSuffix("summary") }) {
+    } else if tokens.contains(where: { $0 == "grid" || $0.hasSuffix("-grid") || $0.contains("grid-") }) {
       LazyVGrid(
         columns: [GridItem(.adaptive(minimum: 150), spacing: 10, alignment: .top)],
         alignment: .leading, spacing: 10
@@ -614,12 +1407,13 @@ struct NativePluginJSONRenderer: View {
         .frame(maxWidth: .infinity, alignment: .leading)
       }
     } else {
-      VStack(alignment: .leading, spacing: 6) {
+      VStack(alignment: node.centersContent ? .center : .leading, spacing: 6) {
         if !node.displayText.isEmpty {
           textElement(node.displayText, tag: "div")
         }
         ForEach(children) { child in AnyView(renderNode(child)) }
       }
+      .frame(maxWidth: .infinity, alignment: node.centersContent ? .center : .leading)
     }
   }
 
@@ -684,7 +1478,7 @@ struct NativePluginJSONRenderer: View {
   private func carouselView(_ node: NativePluginJSONNode) -> some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 12) {
-        ForEach(node.children) { child in
+        ForEach(node.carouselItems) { child in
           AnyView(renderNode(child))
             .frame(width: 280)
         }
@@ -707,11 +1501,12 @@ struct NativePluginJSONRenderer: View {
           VStack(alignment: .leading, spacing: 0) {
             if !parsed.headers.isEmpty {
               HStack(spacing: 12) {
-                ForEach(Array(parsed.headers.enumerated()), id: \.offset) { _, header in
+                ForEach(Array(parsed.headers.enumerated()), id: \.offset) { index, header in
                   Text(header)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .frame(minWidth: 88, alignment: .leading)
+                    .frame(
+                      width: node.tableColumnWidth(index, rows: parsed.rows), alignment: .leading)
                 }
               }
               .padding(.horizontal, 14)
@@ -721,9 +1516,10 @@ struct NativePluginJSONRenderer: View {
             ForEach(Array(parsed.rows.enumerated()), id: \.offset) { rowIdx, row in
               Divider().overlay(NativeTheme.divider)
               HStack(spacing: 12) {
-                ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                ForEach(Array(row.enumerated()), id: \.offset) { index, cell in
                   tableCell(cell)
-                    .frame(minWidth: 88, alignment: .leading)
+                    .frame(
+                      width: node.tableColumnWidth(index, rows: parsed.rows), alignment: .leading)
                 }
               }
               .padding(.horizontal, 14)
@@ -785,21 +1581,89 @@ struct NativePluginJSONRenderer: View {
     .accessibilityIdentifier("native-plugin-progress-\(node.id)")
   }
 
-  /// 通过同源图片代理渲染插件图片，拒绝非法方案。
+  /// 保留图片声明的尺寸、比例、圆角与 contain，复用受限的图片加载入口；
+  /// 对 `width: "100%"` 与 `aspect-ratio` 锁定等比占位容器，防止被相邻布局拉长。
   @ViewBuilder
   private func imageView(_ node: NativePluginJSONNode) -> some View {
     if let src = node.stringProp("src"), !src.isEmpty {
-      NativeMediaArtwork(session: session, reference: src, role: .poster, maximumWidth: 480)
-        .frame(maxWidth: 280, minHeight: 120, maxHeight: 200)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .accessibilityHidden(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(node.stringProp("alt") ?? "图片")
-        .accessibilityIdentifier("native-plugin-image-\(node.stringProp("alt") ?? node.id)")
+      let widthStr = node.stringProp("width")?.trimmingCharacters(in: .whitespaces)
+      let cover = node.props["cover"]?.boolValue == true
+      let artwork = NativePluginArtwork(session: session, source: src, cover: cover)
+      if widthStr == "100%" || node.imageWidth == nil, let ratio = node.parsedAspectRatio, ratio > 0 {
+        Color.clear
+          .frame(maxWidth: .infinity)
+          .aspectRatio(CGFloat(ratio), contentMode: .fit)
+          .overlay { artwork }
+          .clipped()
+          .fixedSize(horizontal: false, vertical: true)
+          .clipShape(RoundedRectangle(cornerRadius: node.imageRadius, style: .continuous))
+          .accessibilityHidden(false)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(node.stringProp("alt") ?? "图片")
+          .accessibilityIdentifier("native-plugin-image-\(node.stringProp("alt") ?? node.id)")
+      } else {
+        artwork
+          .frame(width: node.imageWidth, height: node.imageHeight)
+          .frame(maxWidth: node.imageWidth ?? 280)
+          .clipShape(RoundedRectangle(cornerRadius: node.imageRadius, style: .continuous))
+          .accessibilityHidden(false)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(node.stringProp("alt") ?? "图片")
+          .accessibilityIdentifier("native-plugin-image-\(node.stringProp("alt") ?? node.id)")
+      }
     }
   }
 
+  /// 按 Vuetify 12 栅格规则（`cols`/`sm`/`md`）将 `VRow` 子项自适应分排，对齐 Web 统计卡片与多列网格。
+  private func responsiveVRow(_ node: NativePluginJSONNode, containerWidth: Double) -> some View {
+    let noGutters =
+      node.props["no-gutters"]?.boolValue == true || node.props["noGutters"]?.boolValue == true
+    let dense = node.props["dense"]?.boolValue == true
+    let spacing: CGFloat = noGutters ? 0 : (dense ? 6 : 10)
+    let visible = node.children.filter {
+      !["style", "script", "vdialogclosebtn"].contains($0.componentName)
+    }
+    var rows: [[NativePluginJSONNode]] = []
+    var currentRow: [NativePluginJSONNode] = []
+    var usedSpan = 0
+    for child in visible {
+      let span = Self.effectiveColSpan(child, containerWidth: containerWidth)
+      if !currentRow.isEmpty && usedSpan + span > 12 {
+        rows.append(currentRow)
+        currentRow = []
+        usedSpan = 0
+      }
+      currentRow.append(child)
+      usedSpan += span
+    }
+    if !currentRow.isEmpty { rows.append(currentRow) }
+    return VStack(alignment: .leading, spacing: spacing) {
+      ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+        HStack(alignment: .top, spacing: spacing) {
+          ForEach(row) { child in
+            AnyView(renderNode(child))
+              .fixedSize(horizontal: false, vertical: true)
+              .frame(maxWidth: .infinity, alignment: .topLeading)
+          }
+        }
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private static func effectiveColSpan(_ node: NativePluginJSONNode, containerWidth: Double) -> Int {
+    guard node.componentName == "vcol" else { return 12 }
+    if containerWidth >= 760, let md = node.intProp("md"), (1...12).contains(md) { return md }
+    if containerWidth >= 520, let sm = node.intProp("sm"), (1...12).contains(sm) { return sm }
+    if let cols = node.intProp("cols"), (1...12).contains(cols) { return cols }
+    if let md = node.intProp("md"), (1...12).contains(md) {
+      return containerWidth >= 340 ? min(max(md * 2, 6), 12) : 12
+    }
+    return 12
+  }
+
   /// 按钮动作渲染：支持外链 `href` 与声明式同源 API（完整透传 method 与 params）。
+  @ViewBuilder
   private func buttonView(_ node: NativePluginJSONNode) -> some View {
     let label = node.combinedText.isEmpty ? (node.stringProp("text") ?? "执行") : node.combinedText
     let action = node.clickAction
@@ -811,44 +1675,55 @@ struct NativePluginJSONRenderer: View {
     }
     let tint = Self.tintColor(node.stringProp("color") ?? "primary")
     let enabled = action != nil || hrefURL != nil
-    return Button {
-      if let hrefURL {
-        openURL(hrefURL)
-      } else if let action {
-        if let onTriggerAction {
-          onTriggerAction(action)
-        } else {
-          onTriggerAPI?(action.api)
+    if !enabled && node.children.contains(where: \.containsRichContent) {
+      // 插件常用无动作 VBtn 包裹 Logo；禁用按钮会把原图一并变暗。
+      richControlContent(node)
+    } else if !node.children.contains(where: \.containsRichContent) {
+      styledButtonView(node, style: .empty)
+    } else {
+      Button {
+        if let hrefURL {
+          openURL(hrefURL)
+        } else if let action {
+          if let onTriggerAction {
+            onTriggerAction(action)
+          } else {
+            onTriggerAPI?(action.api)
+          }
         }
+      } label: {
+        richControlContent(node)
       }
-    } label: {
-      Text(label)
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(enabled ? tint : .secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background {
-          Capsule()
-            .fill(enabled ? tint.opacity(0.16) : NativeTheme.chipFill)
-            .overlay {
-              Capsule().strokeBorder(
-                enabled ? tint.opacity(0.36) : NativeTheme.chipBorder, lineWidth: 0.6)
-            }
-        }
+      .buttonStyle(.plain)
+      .disabled(!enabled)
     }
-    .buttonStyle(.plain)
-    .disabled(!enabled)
   }
 
-  /// 语义色彩映射到全局自适应色板。
+  /// 图片按钮不附加文字按钮的最小尺寸或胶囊装饰，避免拉伸品牌标识。
+  private func richControlContent(_ node: NativePluginJSONNode) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      if !node.displayText.isEmpty { Text(node.displayText) }
+      ForEach(node.children) { child in AnyView(renderNode(child)) }
+    }
+  }
+
+  /// 语义色彩映射到全局自适应色板，兼容常见 Vuetify Material 色名与十六进制色值。
   static func tintColor(_ raw: String?) -> Color {
-    switch (raw ?? "").lowercased() {
-    case "success", "green": NativeTheme.success
-    case "warning", "orange", "amber": NativeTheme.warning
-    case "error", "red": NativeTheme.danger
-    case "primary", "purple", "indigo": NativeTheme.brand
-    case "grey", "gray": Color.secondary
-    default: NativeTheme.info
+    let key = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if let hex = NativeAppearanceStore.color(fromHex: key) { return hex }
+    switch key {
+    case "success", "green", "light-green": return NativeTheme.success
+    case "warning", "orange", "amber": return NativeTheme.warning
+    case "deep-orange": return Color(red: 1.0, green: 0.44, blue: 0.26)
+    case "error", "red": return NativeTheme.danger
+    case "pink": return Color(red: 0.93, green: 0.25, blue: 0.56)
+    case "primary", "purple", "deep-purple": return NativeTheme.brand
+    case "indigo": return Color(red: 0.40, green: 0.44, blue: 0.95)
+    case "teal": return Color(red: 0.15, green: 0.72, blue: 0.66)
+    case "cyan": return Color(red: 0.15, green: 0.75, blue: 0.85)
+    case "blue": return NativeTheme.info
+    case "grey", "gray", "blue-grey", "secondary": return Color.secondary
+    default: return NativeTheme.info
     }
   }
 
@@ -1012,6 +1887,270 @@ private struct NativePluginExpansionPanelView: View {
           .foregroundStyle(.primary)
       }
       .tint(NativeTheme.brand)
+    }
+  }
+}
+
+/// 按 CSS `font-variant-numeric: tabular-nums` 条件启用等宽数字。
+private struct OptionalMonospacedDigit: ViewModifier {
+  let enabled: Bool
+
+  func body(content: Content) -> some View {
+    if enabled {
+      content.monospacedDigit()
+    } else {
+      content
+    }
+  }
+}
+
+/// 读取插件动态页面实际可用宽度的偏好键，驱动 `@container` 响应式列数。
+private struct NativePluginWidthPreferenceKey: PreferenceKey {
+  static let defaultValue: CGFloat = 360
+  static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+    let next = nextValue()
+    if next > 0 { value = next }
+  }
+}
+
+/// 轻量换行 Flex 容器（支持居中 / 左 / 右对齐），用于评分行、标签组等内联包裹排版。
+struct NativePluginFlexWrapLayout: Layout {
+  enum Justify { case leading, center, trailing }
+
+  var horizontalSpacing: CGFloat = 6
+  var verticalSpacing: CGFloat = 4
+  var justify: Justify = .center
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let maxWidth = proposal.width ?? .greatestFiniteMagnitude
+    let rows = buildRows(subviews: subviews, maxWidth: maxWidth)
+    let totalHeight =
+      rows.reduce(0) { $0 + $1.height } + verticalSpacing * CGFloat(max(rows.count - 1, 0))
+    let widest = rows.map(\.width).max() ?? 0
+    return CGSize(width: proposal.width ?? widest, height: totalHeight)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect,
+    proposal: ProposedViewSize,
+    subviews: Subviews,
+    cache: inout ()
+  ) {
+    let rows = buildRows(subviews: subviews, maxWidth: bounds.width)
+    var y = bounds.minY
+    for row in rows {
+      var x: CGFloat
+      switch justify {
+      case .leading: x = bounds.minX
+      case .center: x = bounds.minX + max(bounds.width - row.width, 0) / 2
+      case .trailing: x = bounds.maxX - row.width
+      }
+      for item in row.items {
+        let itemY = y + (row.height - item.size.height) / 2
+        subviews[item.index].place(
+          at: CGPoint(x: x, y: itemY),
+          proposal: ProposedViewSize(item.size)
+        )
+        x += item.size.width + horizontalSpacing
+      }
+      y += row.height + verticalSpacing
+    }
+  }
+
+  private struct RowItem {
+    let index: Int
+    let size: CGSize
+  }
+
+  private struct Row {
+    var items: [RowItem] = []
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+  }
+
+  private func buildRows(subviews: Subviews, maxWidth: CGFloat) -> [Row] {
+    var rows: [Row] = []
+    var current = Row()
+    for idx in subviews.indices {
+      let size = subviews[idx].sizeThatFits(
+        ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
+      let needed = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
+      if !current.items.isEmpty && needed > maxWidth {
+        rows.append(current)
+        current = Row()
+      }
+      current.width = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
+      current.height = max(current.height, size.height)
+      current.items.append(RowItem(index: idx, size: size))
+    }
+    if !current.items.isEmpty { rows.append(current) }
+    return rows
+  }
+}
+
+/// 原生 HTML `<details>`/`<summary>` 折叠视图：默认收起，点击平滑展开并旋转箭头图标。
+@MainActor
+private struct NativePluginDetailsDisclosureView: View {
+  let session: NativeSession
+  let node: NativePluginJSONNode
+  let sheet: PluginCSSStyleSheet
+  let containerWidth: Double
+  let ancestors: [PluginCSSAncestor]
+  let colorScheme: ColorScheme
+  let onTriggerAPI: ((String) -> Void)?
+  let onTriggerAction: ((NativePluginActionRequest) -> Void)?
+
+  @State private var isOpen: Bool
+
+  init(
+    session: NativeSession,
+    node: NativePluginJSONNode,
+    sheet: PluginCSSStyleSheet,
+    containerWidth: Double,
+    ancestors: [PluginCSSAncestor],
+    colorScheme: ColorScheme,
+    onTriggerAPI: ((String) -> Void)?,
+    onTriggerAction: ((NativePluginActionRequest) -> Void)?
+  ) {
+    self.session = session
+    self.node = node
+    self.sheet = sheet
+    self.containerWidth = containerWidth
+    self.ancestors = ancestors
+    self.colorScheme = colorScheme
+    self.onTriggerAPI = onTriggerAPI
+    self.onTriggerAction = onTriggerAction
+    let startsOpen =
+      node.props["open"] != nil
+      && node.stringProp("open")?.lowercased() != "false"
+      && !(node.props["open"].map { String(describing: $0) } == "bool(false)")
+    self._isOpen = State(initialValue: startsOpen)
+  }
+
+  var body: some View {
+    let summaryNode = node.children.first { $0.componentName == "summary" }
+    let bodyNodes = node.children.filter {
+      $0.componentName != "summary"
+        && !["style", "script"].contains($0.componentName)
+    }
+    let summaryStyle =
+      summaryNode.map {
+        sheet.resolve(
+          for: $0.cssContext(ancestors: ancestors, previousSibling: nil),
+          containerWidth: containerWidth
+        )
+      } ?? .empty
+    let summaryText = summaryNode?.combinedText ?? "展开详情"
+    let summaryColor: Color = {
+      if let c = summaryStyle.color {
+        return resolveColor(c)
+      }
+      return NativeTheme.brand
+    }()
+    let fontSize = CGFloat(summaryStyle.fontSize ?? 11.5)
+    let hasChevron = summaryNode?.children.contains(where: \.isIcon) == true
+
+    VStack(alignment: .leading, spacing: 0) {
+      Button {
+        withAnimation(.easeInOut(duration: 0.2)) {
+          isOpen.toggle()
+        }
+      } label: {
+        HStack(spacing: 3) {
+          Text(summaryText)
+            .font(.system(size: fontSize, weight: .medium))
+          if hasChevron {
+            Image(systemName: "chevron.down")
+              .font(.system(size: 10.5, weight: .semibold))
+              .rotationEffect(.degrees(isOpen ? 180 : 0))
+          }
+        }
+        .foregroundStyle(summaryColor)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .center)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+
+      if isOpen && !bodyNodes.isEmpty {
+        VStack(alignment: .leading, spacing: 5) {
+          ForEach(bodyNodes) { child in
+            let childStyle = sheet.resolve(
+              for: child.cssContext(ancestors: ancestors, previousSibling: nil),
+              containerWidth: containerWidth
+            )
+            let childColor = childStyle.color.map { resolveColor($0) } ?? .secondary
+            let pad = childStyle.padding
+            VStack(alignment: .leading, spacing: 5) {
+              if !child.displayText.isEmpty {
+                Text(child.displayText)
+                  .font(.system(size: CGFloat(childStyle.fontSize ?? 12)))
+                  .foregroundStyle(childColor)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              ForEach(child.children) { leaf in
+                let leafStyle = sheet.resolve(
+                  for: leaf.cssContext(
+                    ancestors: ancestors + [child.cssContext(ancestors: ancestors, previousSibling: nil).asAncestor],
+                    previousSibling: nil
+                  ),
+                  containerWidth: containerWidth
+                )
+                Text(leaf.combinedText)
+                  .font(.system(size: CGFloat(leafStyle.fontSize ?? 11.5)))
+                  .lineSpacing(3)
+                  .foregroundStyle(leafStyle.color.map { resolveColor($0) } ?? childColor)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
+            .padding(
+              EdgeInsets(
+                top: CGFloat(pad.top == 0 ? 8 : pad.top),
+                leading: CGFloat(pad.leading),
+                bottom: CGFloat(pad.bottom),
+                trailing: CGFloat(pad.trailing)
+              )
+            )
+            .overlay(alignment: .top) {
+              Rectangle()
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.10))
+                .frame(height: 0.5)
+            }
+          }
+        }
+        .padding(.top, 2)
+        .transition(.opacity)
+      }
+    }
+  }
+
+  private func resolveColor(_ value: PluginCSSColorValue) -> Color {
+    switch value {
+    case .srgb(let r, let g, let b, let a):
+      return Color(red: r, green: g, blue: b, opacity: a)
+    case .themePrimary(let alpha):
+      return NativeTheme.brand.opacity(alpha)
+    case .themeSuccess(let alpha):
+      return NativeTheme.success.opacity(alpha)
+    case .themeWarning(let alpha):
+      return NativeTheme.warning.opacity(alpha)
+    case .themeError(let alpha):
+      return NativeTheme.danger.opacity(alpha)
+    case .themeInfo(let alpha):
+      return NativeTheme.info.opacity(alpha)
+    case .themeSurface(let alpha):
+      return (colorScheme == .dark
+        ? Color(red: 23.0 / 255.0, green: 24.0 / 255.0, blue: 28.0 / 255.0)
+        : Color.white
+      ).opacity(alpha)
+    case .themeOnSurface(let alpha):
+      return (colorScheme == .dark
+        ? Color(red: 244.0 / 255.0, green: 244.0 / 255.0, blue: 246.0 / 255.0)
+        : Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 27.0 / 255.0)
+      ).opacity(alpha)
+    case .clear:
+      return .clear
+    case .mix(let first, _, _):
+      return resolveColor(first)
     }
   }
 }
@@ -2720,6 +3859,69 @@ struct NativePluginTableCell: Sendable {
   let node: NativePluginJSONNode?
 }
 
+/// 插件内联图片单独解码，其余图片继续复用实例隔离的媒体缓存与同源代理。
+@MainActor
+private struct NativePluginArtwork: View {
+  let session: NativeSession
+  let source: String
+  let cover: Bool
+  @State private var inlineImage: NativeImageAsset?
+
+  /// 只允许 Base64 图片、HTTP(S)、同源 API 或既有裸海报路径，不执行任意相对地址。
+  var body: some View {
+    let raw = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    Group {
+      if raw.lowercased().hasPrefix("data:image/") {
+        if let inlineImage {
+          NativeImageView(asset: inlineImage, contentMode: cover ? .fill : .fit)
+        } else {
+          Color.clear
+        }
+      } else if let reference = remoteReference(raw) {
+        NativeMediaArtwork(
+          session: session, reference: reference, role: .poster, maximumWidth: 480,
+          contentMode: cover ? .fill : .fit)
+      }
+    }
+    .task(id: raw) {
+      inlineImage = nil
+      guard raw.lowercased().hasPrefix("data:image/"), raw.utf8.count <= 16 * 1024 * 1024,
+        (try? session.checkActive()) != nil
+      else { return }
+      let decoded = await NativeEntityIconLoader.loadImage(
+        reference: raw, session: session, maximumPixelSize: 960)
+      guard !Task.isCancelled else { return }
+      inlineImage = decoded
+    }
+  }
+
+  /// 同源 API 保留部署子路径；危险协议、控制字符、协议相对地址与 URL 凭据直接拒绝。
+  private func remoteReference(_ raw: String) -> String? {
+    guard !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+      !raw.hasPrefix("//")
+    else { return nil }
+    if raw.hasPrefix("/api/") {
+      guard let input = URLComponents(string: raw),
+        var resolved = URLComponents(
+          url: session.instance.address.url.appendingPathComponent(String(input.path.dropFirst())),
+          resolvingAgainstBaseURL: false)
+      else { return nil }
+      resolved.percentEncodedQuery = input.percentEncodedQuery
+      return resolved.url?.absoluteString
+    }
+    if raw.range(of: #"^/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp|gif)$"#, options: .regularExpression)
+      != nil
+    {
+      return raw
+    }
+    guard let url = URLComponents(string: raw),
+      ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+      url.host?.isEmpty == false, url.user == nil, url.password == nil
+    else { return nil }
+    return url.url?.absoluteString
+  }
+}
+
 /// 有界解码的插件 UI 节点。
 struct NativePluginJSONNode: Identifiable, Sendable {
   let id: String
@@ -2729,6 +3931,89 @@ struct NativePluginJSONNode: Identifiable, Sendable {
   let props: [String: JSONValue]
   let events: [String: JSONValue]
   let children: [NativePluginJSONNode]
+
+  /// Vuetify 的 PascalCase 与连字符别名共用渲染分支。
+  var componentName: String { component.lowercased().replacingOccurrences(of: "-", with: "") }
+
+  /// 标识行显式声明居中时，让图片在整个可用宽度内居中。
+  var centersContent: Bool {
+    classTokens.contains("justify-center") || classTokens.contains("text-center")
+      || styleValue("text-align") == "center"
+      || (["flex", "inline-flex"].contains(styleValue("display") ?? "")
+        && styleValue("justify-content") == "center")
+  }
+
+  /// 从组件属性或内联 CSS 中读取有限的正尺寸，忽略百分比等无法直接换算的值。
+  func imageDimension(_ key: String) -> CGFloat? {
+    let value = dimensionProp(key, fallback: styleDimension(key, fallback: 0))
+    return value > 0 ? min(value, 4096) : nil
+  }
+
+  /// 图片宽度优先服从显式尺寸，并应用 max-width 上限。
+  var imageWidth: CGFloat? {
+    guard let width = imageDimension("width") else { return imageDimension("max-width") }
+    return min(width, imageDimension("max-width") ?? width)
+  }
+
+  /// 轮播和图片按显式高度或宽高比布局，未声明时沿用紧凑图片高度。
+  var imageHeight: CGFloat {
+    let ratioText =
+      stringProp("aspect-ratio") ?? stringProp("aspectRatio") ?? styleValue("aspect-ratio") ?? ""
+    let parts = ratioText.split(separator: "/").compactMap {
+      Double($0.trimmingCharacters(in: .whitespaces))
+    }
+    let ratio = parts.count == 2 && parts[1] > 0 ? parts[0] / parts[1] : Double(ratioText) ?? 0
+    let height =
+      imageDimension("height") ?? (ratio.isFinite && ratio > 0 ? (imageWidth ?? 280) / ratio : 148)
+    return min(min(height, 4096), imageDimension("max-height") ?? height)
+  }
+
+  /// 图片圆角支持数值、CSS 和显式关闭，缺省保留原有 12 点圆角。
+  var imageRadius: CGFloat {
+    if props["rounded"]?.boolValue == false || stringProp("rounded") == "false" { return 0 }
+    if let value = doubleProp("rounded"), value >= 0 { return min(value, 4096) }
+    return min(styleDimension("border-radius", fallback: 12), 4096)
+  }
+
+  /// 轮播高度下传到实际图片，图片或 item 自己声明的高度与比例保持优先。
+  var carouselItems: [NativePluginJSONNode] {
+    children.map { $0.inheritingImageHeight(imageDimension("height") ?? 148) }
+  }
+
+  /// 复制局部轮播子树，不修改原始节点，也不拉伸说明中的小图标。
+  private func inheritingImageHeight(_ height: CGFloat?) -> NativePluginJSONNode {
+    guard componentName != "vcarousel" else { return self }
+    var inheritedProps = props
+    if ["vcarouselitem", "vimg", "img"].contains(componentName),
+      imageDimension("height") == nil, stringProp("aspect-ratio") == nil,
+      stringProp("aspectRatio") == nil, styleValue("aspect-ratio") == nil, let height
+    {
+      inheritedProps["height"] = .number(Double(height))
+    }
+    let nextHeight = imageDimension("height") ?? height
+    let stops =
+      ["vimg", "img"].contains(componentName)
+      || (componentName == "vcarouselitem" && stringProp("src") != nil)
+      || stringProp("aspect-ratio") != nil || stringProp("aspectRatio") != nil
+      || styleValue("aspect-ratio") != nil
+    return NativePluginJSONNode(
+      id: id, component: component, text: text, html: html, props: inheritedProps, events: events,
+      children: stops ? children : children.map { $0.inheritingImageHeight(nextHeight) })
+  }
+
+  /// 表头和每行使用相同列宽，避免图片或长文字改变后续列的起点。
+  func tableColumnWidth(_ index: Int, rows: [[NativePluginTableCell]]) -> CGFloat {
+    rows.reduce(CGFloat(88)) { width, row in
+      guard row.indices.contains(index), let node = row[index].node else { return width }
+      return max(width, node.descendantImageWidth)
+    }
+  }
+
+  /// 递归计算图片单元格的最小宽度，限制单张图片撑大的横向滚动区域。
+  private var descendantImageWidth: CGFloat {
+    if ["vimg", "img"].contains(componentName) { return min(imageWidth ?? 120, 280) }
+    return children.map(\.descendantImageWidth).max() ?? 0
+  }
 
   /// 有界递归解析插件 JSON 数组（深度上限 32、节点总数上限 8000）。
   /// 状态矩阵类页面（站点 × 日期）单页即可达数千节点，预算过小会静默截断后半部分内容。
@@ -2778,6 +4063,12 @@ struct NativePluginJSONNode: Identifiable, Sendable {
     return value
   }
 
+  /// 按键读取整数属性（用于 `VCol` 栅格列宽等）。
+  func intProp(_ key: String) -> Int? {
+    guard let value = doubleProp(key) else { return nil }
+    return Int(value.rounded())
+  }
+
   /// 从节点内联样式中读取指定 CSS 属性。
   func styleValue(_ property: String) -> String? {
     guard let style = stringProp("style") else { return nil }
@@ -2818,7 +4109,7 @@ struct NativePluginJSONNode: Identifiable, Sendable {
 
   /// `VIcon` 的 `text` / `icon` 是 MDI 图标名，不是可读文字，不能混入标题、徽标或表格文本。
   var isIcon: Bool {
-    let name = component.lowercased()
+    let name = componentName
     return name == "vicon" || name == "v-icon"
   }
 
@@ -2833,12 +4124,63 @@ struct NativePluginJSONNode: Identifiable, Sendable {
     (stringProp("class") ?? "").lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
   }
 
+  /// 构建用于受限 CSS 选择器匹配的节点快照。
+  func cssContext(
+    ancestors: [PluginCSSAncestor],
+    previousSibling: PluginCSSAncestor?
+  ) -> PluginCSSNodeContext {
+    var attrs: Set<String> = []
+    if props["open"] != nil && stringProp("open")?.lowercased() != "false" {
+      attrs.insert("open")
+    }
+    return PluginCSSNodeContext(
+      tag: componentName,
+      classes: Set(classTokens),
+      inlineStyle: stringProp("style"),
+      attributes: attrs,
+      ancestors: ancestors,
+      previousSibling: previousSibling
+    )
+  }
+
+  /// 解析显式声明的宽高比（如 `2 / 3` 或 `0.6667`）。
+  var parsedAspectRatio: Double? {
+    let raw =
+      stringProp("aspect-ratio") ?? stringProp("aspectRatio") ?? styleValue("aspect-ratio")
+    if let num = doubleProp("aspect-ratio") ?? doubleProp("aspectRatio"), num > 0 {
+      return num
+    }
+    guard let raw else { return nil }
+    let parts = raw.split(separator: "/").compactMap {
+      Double($0.trimmingCharacters(in: .whitespaces))
+    }
+    if parts.count == 2, parts[1] > 0, parts[0] > 0 {
+      return parts[0] / parts[1]
+    }
+    if let single = Double(raw), single.isFinite, single > 0 {
+      return single
+    }
+    return nil
+  }
+
+  /// 判断节点是否仅包含纯文本及内联文本标签（如 `time` + `span`），可拼接为单段流畅文本。
+  var isPureInlineTextContainer: Bool {
+    guard !children.isEmpty else { return false }
+    let inlineTags: Set<String> = ["time", "span", "strong", "b", "em", "i", "small", "code", "u"]
+    return children.allSatisfy { child in
+      inlineTags.contains(child.componentName)
+        && (child.children.isEmpty || child.isPureInlineTextContainer)
+    }
+  }
+
   /// 子树是否包含需要原生控件呈现的元素（徽标、图标、按钮、链接、图片），决定表格单元格的渲染方式。
   var containsRichContent: Bool {
-    let name = component.lowercased()
-    if ["vchip", "vicon", "v-icon", "vbtn", "a", "vimg", "img", "vavatar", "vprogresslinear"]
-      .contains(name)
-    {
+    let name = componentName
+    if [
+      "vchip", "vicon", "vbtn", "a", "vimg", "img", "vavatar", "vprogresslinear", "vcarousel",
+      "vcarouselitem",
+    ]
+    .contains(name) {
       return true
     }
     return children.contains { $0.containsRichContent }

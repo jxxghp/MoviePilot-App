@@ -7,6 +7,10 @@ import nativeCore from 'libmoviepilot_core_ohos.so';
  */
 export interface NativeCoreModule {
   coreVersion(): string;
+  /** 在原生后台执行设备共享操作。 */
+  deviceSmbJson?(inputJson: string): Promise<string>;
+  /** 扫描或播放系统选择器打开的蓝光资源。 */
+  localBluRayJson?(fd: number, isDirectory: boolean, playlist?: number): Promise<string>;
   normalizeServerAddress(raw: string): string;
   serverAddressContains?(baseUrl: string, candidateUrl: string): boolean;
   buildV3EndpointUrl?(baseUrl: string, segments: string[], queryJson: string, trailingSlash: boolean): string;
@@ -313,6 +317,22 @@ export interface ParsedStrmStream {
 export class RustCoreBridge {
   private static nativeLib: NativeCoreModule | null = nativeCore as NativeCoreModule;
 
+  /** 设备端 SMB 不使用服务端传输；本地库缺失时回报设备能力不可用。 */
+  static async deviceSmbJson(inputJson: string): Promise<string> {
+    const lib = RustCoreBridge.nativeLib;
+    if (!lib || !lib.deviceSmbJson) { return '{"status":"failed","code":"unavailable"}'; }
+    try { return await lib.deviceSmbJson(inputJson); }
+    catch { return '{"status":"failed","code":"unavailable"}'; }
+  }
+
+  /** 解析光盘结构，或为已选择的播放列表打开独立的本机媒体流。 */
+  static async localBluRayJson(fd: number, isDirectory: boolean, playlist?: number): Promise<string> {
+    const lib = RustCoreBridge.nativeLib;
+    if (!lib || !lib.localBluRayJson) { return '{"status":"failed","code":"unavailable"}'; }
+    try { return await lib.localBluRayJson(fd, isDirectory, playlist); }
+    catch { return '{"status":"failed","code":"unavailable"}'; }
+  }
+
   static bindNativeModule(mod: NativeCoreModule): void {
     RustCoreBridge.nativeLib = mod;
   }
@@ -425,6 +445,18 @@ export class RustCoreBridge {
       return 'forbidden';
     }
     return 'valid';
+  }
+
+  /** 使用共享 Rust 内核按服务端身份规整当前用户权限，失败时由消费层闭锁。 */
+  static evaluatePermissionsJson(permissionsJson: string, isSuperuser: boolean): string {
+    try {
+      if (RustCoreBridge.nativeLib) {
+        return RustCoreBridge.nativeLib.evaluatePermissionsJson(permissionsJson, isSuperuser);
+      }
+    } catch {
+      // 消费层会把空结果视为解析失败，不以本地默认值放行。
+    }
+    return '';
   }
 
   /** 动态评估插件表单 `v-if` / `v-show` 表达式。 */

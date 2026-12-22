@@ -190,7 +190,7 @@ test('源码接线约束：设置页开关、根壳悬浮宿主与聊天页形�
   assert.match(settingsSrc, /if \(this\.agentFloatingAvailable\) \{[\s\S]*?显示悬浮智能助手/)
   assert.match(settingsSrc, /if \(!this\.agentFloatingAvailable\) \{ return; \}/)
   assert.match(indexSrc, /if \(this\.agentFloatingAvailable && this\.showAiMascot\)/)
-  assert.match(indexSrc, /if \(this\.showAgentPetPicker && this\.authStage === 'main' && this\.agentFloatingAvailable\)/)
+  assert.match(indexSrc, /if \(this\.authStage === 'main' && this\.agentFloatingAvailable\)[\s\S]*?bindSheet\(\$\$this\.showAgentPetPicker,\s*this\.agentPetPickerSheetBuilder\(\)/)
   assert.match(indexSrc, /canOpenPetPicker:\s*this\.agentFloatingAvailable/)
   assert.match(chatSrc, /if \(this\.canOpenPetPicker\)/)
 })

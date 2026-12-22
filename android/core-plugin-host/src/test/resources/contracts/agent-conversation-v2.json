@@ -1,0 +1,4256 @@
+{
+  "contractVersion": 2,
+  "implementation_status": "pending",
+  "capabilities": {
+    "history_versions": []
+  },
+  "cases": [
+    {
+      "id": "agent-v2-uuid-valid-01",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": "00000000-0000-4000-8000-000000000001",
+      "valid": true,
+      "purpose": "规范小写 UUID"
+    },
+    {
+      "id": "agent-v2-uuid-valid-99",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": "00000000-0000-4000-8000-000000000099",
+      "valid": true,
+      "purpose": "规范小写 UUID"
+    },
+    {
+      "id": "agent-v2-uuid-invalid-0",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": "AAAAAAAA-0000-4000-8000-000000000001",
+      "valid": false,
+      "purpose": "UUID 不接受非规范形式"
+    },
+    {
+      "id": "agent-v2-uuid-invalid-1",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": "00000000000040008000000000000001",
+      "valid": false,
+      "purpose": "UUID 不接受非规范形式"
+    },
+    {
+      "id": "agent-v2-uuid-invalid-2",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": "00000000-0000-4000-8000-000000000001\n",
+      "valid": false,
+      "purpose": "UUID 不接受非规范形式"
+    },
+    {
+      "id": "agent-v2-uuid-invalid-3",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": "not-a-uuid",
+      "valid": false,
+      "purpose": "UUID 不接受非规范形式"
+    },
+    {
+      "id": "agent-v2-uuid-invalid-4",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": null,
+      "valid": false,
+      "purpose": "UUID 不接受非规范形式"
+    },
+    {
+      "id": "agent-v2-uuid-invalid-5",
+      "schema": "agent-conversation-v2.schema.json#/$defs/UUID",
+      "instance": 4,
+      "valid": false,
+      "purpose": "UUID 不接受非规范形式"
+    },
+    {
+      "id": "agent-v2-revision-valid-0",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "0",
+      "valid": true,
+      "purpose": "精确十进制字符串包括超 JS 安全整数"
+    },
+    {
+      "id": "agent-v2-revision-valid-12",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "12",
+      "valid": true,
+      "purpose": "精确十进制字符串包括超 JS 安全整数"
+    },
+    {
+      "id": "agent-v2-revision-valid-9007199254740993",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "9007199254740993",
+      "valid": true,
+      "purpose": "精确十进制字符串包括超 JS 安全整数"
+    },
+    {
+      "id": "agent-v2-revision-valid-184467440737095516160000",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "184467440737095516160000",
+      "valid": true,
+      "purpose": "精确十进制字符串包括超 JS 安全整数"
+    },
+    {
+      "id": "agent-v2-revision-invalid-0",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": 0,
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-1",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": 12,
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-2",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": -1,
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-3",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": 1.5,
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-4",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": true,
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-5",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": null,
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-6",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-7",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "00",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-8",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "01",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-9",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "-1",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-10",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "+1",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-11",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "1.0",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-12",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "1e2",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-13",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": " 1",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-14",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "1\n",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-revision-invalid-15",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "１２",
+      "valid": false,
+      "purpose": "禁止数字、前导零、空白与非 ASCII 表示"
+    },
+    {
+      "id": "agent-v2-receipt-unknown",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "unknown"
+      },
+      "valid": true,
+      "purpose": "回执状态互斥"
+    },
+    {
+      "id": "agent-v2-receipt-accepted",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "accepted",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [],
+        "commit_revision": null
+      },
+      "valid": true,
+      "purpose": "回执状态互斥"
+    },
+    {
+      "id": "agent-v2-receipt-committed",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u",
+          "a"
+        ],
+        "commit_revision": "12"
+      },
+      "valid": true,
+      "purpose": "回执状态互斥"
+    },
+    {
+      "id": "agent-v2-unknown-with-server-id",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "unknown",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003"
+      },
+      "valid": false,
+      "purpose": "unknown 不能虚构服务端身份"
+    },
+    {
+      "id": "agent-v2-unknown-with-revision",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "unknown",
+        "commit_revision": "12"
+      },
+      "valid": false,
+      "purpose": "unknown 不能虚构提交版本"
+    },
+    {
+      "id": "agent-v2-accepted-with-ids",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "accepted",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u"
+        ],
+        "commit_revision": null
+      },
+      "valid": false,
+      "purpose": "accepted 不宣称已提交映射"
+    },
+    {
+      "id": "agent-v2-accepted-with-revision",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "accepted",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [],
+        "commit_revision": "12"
+      },
+      "valid": false,
+      "purpose": "accepted 不宣称提交"
+    },
+    {
+      "id": "agent-v2-committed-with-empty-ids",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [],
+        "commit_revision": "12"
+      },
+      "valid": false,
+      "purpose": "无展示不能假造 committed"
+    },
+    {
+      "id": "agent-v2-committed-with-null-revision",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u",
+          "a"
+        ],
+        "commit_revision": null
+      },
+      "valid": false,
+      "purpose": "committed 必须有版本"
+    },
+    {
+      "id": "agent-v2-committed-with-duplicate-id",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u",
+          "u"
+        ],
+        "commit_revision": "12"
+      },
+      "valid": false,
+      "purpose": "映射必须有序且唯一"
+    },
+    {
+      "id": "agent-v2-receipt-private-digest",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "accepted",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [],
+        "commit_revision": null,
+        "request_digest": "synthetic-private-digest"
+      },
+      "valid": false,
+      "purpose": "不将内部摘要写入 wire metadata"
+    },
+    {
+      "id": "agent-v2-receipt-secret",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "accepted",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [],
+        "commit_revision": null,
+        "token": "SYNTHETIC_SECRET_ONLY"
+      },
+      "valid": false,
+      "purpose": "拒绝 metadata 携带凭据字段"
+    },
+    {
+      "id": "agent-v2-receipt-state-queued",
+      "schema": "agent-conversation-v2.schema.json#/$defs/TurnReceipt",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "queued",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [],
+        "commit_revision": null
+      },
+      "valid": false,
+      "purpose": "ACK 状态不是持久化 receipt state"
+    },
+    {
+      "id": "agent-v2-capability-disabled",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": []
+      },
+      "valid": true,
+      "purpose": "默认未启用"
+    },
+    {
+      "id": "agent-v2-capability-complete-shape",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": [
+          2
+        ]
+      },
+      "valid": true,
+      "purpose": "仅描述完整启用后的协议形状，不是实现通过"
+    },
+    {
+      "id": "agent-v2-capability-invalid-0",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": [
+          1
+        ]
+      },
+      "valid": false,
+      "purpose": "能力只允许显式支持的版本"
+    },
+    {
+      "id": "agent-v2-capability-invalid-1",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": [
+          2,
+          2
+        ]
+      },
+      "valid": false,
+      "purpose": "能力只允许显式支持的版本"
+    },
+    {
+      "id": "agent-v2-capability-invalid-2",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": [
+          "2"
+        ]
+      },
+      "valid": false,
+      "purpose": "能力只允许显式支持的版本"
+    },
+    {
+      "id": "agent-v2-capability-invalid-3",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": [
+          3
+        ]
+      },
+      "valid": false,
+      "purpose": "能力只允许显式支持的版本"
+    },
+    {
+      "id": "agent-v2-capability-invalid-4",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": [
+          1,
+          2
+        ]
+      },
+      "valid": false,
+      "purpose": "能力只允许显式支持的版本"
+    },
+    {
+      "id": "agent-v2-negotiated-header",
+      "schema": "agent-conversation-v2.schema.json#/$defs/NegotiatedHeaders",
+      "instance": {
+        "X-MoviePilot-Agent-History": "2"
+      },
+      "valid": true,
+      "purpose": "明确请求和响应确认"
+    },
+    {
+      "id": "agent-v2-negotiated-header-invalid-0",
+      "schema": "agent-conversation-v2.schema.json#/$defs/NegotiatedHeaders",
+      "instance": {},
+      "valid": false,
+      "purpose": "缺失或不同确认头不能默降级"
+    },
+    {
+      "id": "agent-v2-negotiated-header-invalid-1",
+      "schema": "agent-conversation-v2.schema.json#/$defs/NegotiatedHeaders",
+      "instance": {
+        "X-MoviePilot-Agent-History": 2
+      },
+      "valid": false,
+      "purpose": "缺失或不同确认头不能默降级"
+    },
+    {
+      "id": "agent-v2-negotiated-header-invalid-2",
+      "schema": "agent-conversation-v2.schema.json#/$defs/NegotiatedHeaders",
+      "instance": {
+        "X-MoviePilot-Agent-History": "1"
+      },
+      "valid": false,
+      "purpose": "缺失或不同确认头不能默降级"
+    },
+    {
+      "id": "agent-v2-prepare-request",
+      "schema": "agent-conversation-v2.schema.json#/$defs/PrepareRequest",
+      "instance": {
+        "session_id": "client-fixture"
+      },
+      "valid": true,
+      "purpose": "prepare 不取得执行资格"
+    },
+    {
+      "id": "agent-v2-prepare-no-admission",
+      "schema": "agent-conversation-v2.schema.json#/$defs/PrepareRequest",
+      "instance": {
+        "session_id": "client-fixture",
+        "client_turn_id": "00000000-0000-4000-8000-000000000002"
+      },
+      "valid": false,
+      "purpose": "prepare 不接纳输入"
+    },
+    {
+      "id": "agent-v2-prepare-blank-spaces",
+      "schema": "agent-conversation-v2.schema.json#/$defs/PrepareRequest",
+      "instance": {
+        "session_id": "  "
+      },
+      "valid": false,
+      "purpose": "纯空白种子必须拒绝，不能每次随机创建新会话"
+    },
+    {
+      "id": "agent-v2-prepare-blank-linebreaks",
+      "schema": "agent-conversation-v2.schema.json#/$defs/PrepareRequest",
+      "instance": {
+        "session_id": "\t\r\n "
+      },
+      "valid": false,
+      "purpose": "纯空白种子必须拒绝，不能每次随机创建新会话"
+    },
+    {
+      "id": "agent-v2-prepare-blank-unicode",
+      "schema": "agent-conversation-v2.schema.json#/$defs/PrepareRequest",
+      "instance": {
+        "session_id": "　 "
+      },
+      "valid": false,
+      "purpose": "纯空白种子必须拒绝，不能每次随机创建新会话"
+    },
+    {
+      "id": "agent-v2-stream-request",
+      "schema": "agent-conversation-v2.schema.json#/$defs/StreamRequest",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "expected_display_epoch": "00000000-0000-4000-8000-000000000001",
+        "text": "相同输入",
+        "display_text": "相同输入",
+        "images": [],
+        "audio_refs": [],
+        "files": [],
+        "echo_user": true
+      },
+      "valid": true,
+      "purpose": "所有真实输入绑定 epoch 和 client UUID"
+    },
+    {
+      "id": "agent-v2-stream-missing-client_turn_id",
+      "schema": "agent-conversation-v2.schema.json#/$defs/StreamRequest",
+      "instance": {
+        "session_id": "session-fixture",
+        "expected_display_epoch": "00000000-0000-4000-8000-000000000001",
+        "text": "相同输入",
+        "display_text": "相同输入",
+        "images": [],
+        "audio_refs": [],
+        "files": [],
+        "echo_user": true
+      },
+      "valid": false,
+      "purpose": "v2 必须显式身份"
+    },
+    {
+      "id": "agent-v2-stream-missing-expected_display_epoch",
+      "schema": "agent-conversation-v2.schema.json#/$defs/StreamRequest",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "text": "相同输入",
+        "display_text": "相同输入",
+        "images": [],
+        "audio_refs": [],
+        "files": [],
+        "echo_user": true
+      },
+      "valid": false,
+      "purpose": "v2 必须显式身份"
+    },
+    {
+      "id": "agent-v2-stream-missing-session_id",
+      "schema": "agent-conversation-v2.schema.json#/$defs/StreamRequest",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "expected_display_epoch": "00000000-0000-4000-8000-000000000001",
+        "text": "相同输入",
+        "display_text": "相同输入",
+        "images": [],
+        "audio_refs": [],
+        "files": [],
+        "echo_user": true
+      },
+      "valid": false,
+      "purpose": "v2 必须显式身份"
+    },
+    {
+      "id": "agent-v2-stream-untrusted-owner",
+      "schema": "agent-conversation-v2.schema.json#/$defs/StreamRequest",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "expected_display_epoch": "00000000-0000-4000-8000-000000000001",
+        "text": "相同输入",
+        "display_text": "相同输入",
+        "images": [],
+        "audio_refs": [],
+        "files": [],
+        "echo_user": true,
+        "user_id": "other-principal"
+      },
+      "valid": false,
+      "purpose": "不信任 body 认证主体"
+    },
+    {
+      "id": "agent-v2-history-query",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryQuery",
+      "instance": {
+        "client_turn_id": [
+          "00000000-0000-4000-8000-000000000002",
+          "00000000-0000-4000-8000-000000000004"
+        ]
+      },
+      "valid": true,
+      "purpose": "重复查询参数值按列表保持请求集合"
+    },
+    {
+      "id": "agent-v2-history-query-empty",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryQuery",
+      "instance": {},
+      "valid": true,
+      "purpose": "无 pending turn 的普通版本读取"
+    },
+    {
+      "id": "agent-v2-history-query-duplicate",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryQuery",
+      "instance": {
+        "client_turn_id": [
+          "00000000-0000-4000-8000-000000000002",
+          "00000000-0000-4000-8000-000000000002"
+        ]
+      },
+      "valid": false,
+      "purpose": "禁止重复 ID"
+    },
+    {
+      "id": "agent-v2-history-query-over-limit",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryQuery",
+      "instance": {
+        "client_turn_id": [
+          "00000000-0000-4000-8000-000000000000",
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000002",
+          "00000000-0000-4000-8000-000000000003",
+          "00000000-0000-4000-8000-000000000004",
+          "00000000-0000-4000-8000-000000000005",
+          "00000000-0000-4000-8000-000000000006",
+          "00000000-0000-4000-8000-000000000007",
+          "00000000-0000-4000-8000-000000000008",
+          "00000000-0000-4000-8000-000000000009",
+          "00000000-0000-4000-8000-00000000000a",
+          "00000000-0000-4000-8000-00000000000b",
+          "00000000-0000-4000-8000-00000000000c",
+          "00000000-0000-4000-8000-00000000000d",
+          "00000000-0000-4000-8000-00000000000e",
+          "00000000-0000-4000-8000-00000000000f",
+          "00000000-0000-4000-8000-000000000010",
+          "00000000-0000-4000-8000-000000000011",
+          "00000000-0000-4000-8000-000000000012",
+          "00000000-0000-4000-8000-000000000013",
+          "00000000-0000-4000-8000-000000000014",
+          "00000000-0000-4000-8000-000000000015",
+          "00000000-0000-4000-8000-000000000016",
+          "00000000-0000-4000-8000-000000000017",
+          "00000000-0000-4000-8000-000000000018",
+          "00000000-0000-4000-8000-000000000019",
+          "00000000-0000-4000-8000-00000000001a",
+          "00000000-0000-4000-8000-00000000001b",
+          "00000000-0000-4000-8000-00000000001c",
+          "00000000-0000-4000-8000-00000000001d",
+          "00000000-0000-4000-8000-00000000001e",
+          "00000000-0000-4000-8000-00000000001f",
+          "00000000-0000-4000-8000-000000000020",
+          "00000000-0000-4000-8000-000000000021",
+          "00000000-0000-4000-8000-000000000022",
+          "00000000-0000-4000-8000-000000000023",
+          "00000000-0000-4000-8000-000000000024",
+          "00000000-0000-4000-8000-000000000025",
+          "00000000-0000-4000-8000-000000000026",
+          "00000000-0000-4000-8000-000000000027",
+          "00000000-0000-4000-8000-000000000028",
+          "00000000-0000-4000-8000-000000000029",
+          "00000000-0000-4000-8000-00000000002a",
+          "00000000-0000-4000-8000-00000000002b",
+          "00000000-0000-4000-8000-00000000002c",
+          "00000000-0000-4000-8000-00000000002d",
+          "00000000-0000-4000-8000-00000000002e",
+          "00000000-0000-4000-8000-00000000002f",
+          "00000000-0000-4000-8000-000000000030",
+          "00000000-0000-4000-8000-000000000031",
+          "00000000-0000-4000-8000-000000000032",
+          "00000000-0000-4000-8000-000000000033",
+          "00000000-0000-4000-8000-000000000034",
+          "00000000-0000-4000-8000-000000000035",
+          "00000000-0000-4000-8000-000000000036",
+          "00000000-0000-4000-8000-000000000037",
+          "00000000-0000-4000-8000-000000000038",
+          "00000000-0000-4000-8000-000000000039",
+          "00000000-0000-4000-8000-00000000003a",
+          "00000000-0000-4000-8000-00000000003b",
+          "00000000-0000-4000-8000-00000000003c",
+          "00000000-0000-4000-8000-00000000003d",
+          "00000000-0000-4000-8000-00000000003e",
+          "00000000-0000-4000-8000-00000000003f",
+          "00000000-0000-4000-8000-000000000040",
+          "00000000-0000-4000-8000-000000000041",
+          "00000000-0000-4000-8000-000000000042",
+          "00000000-0000-4000-8000-000000000043",
+          "00000000-0000-4000-8000-000000000044",
+          "00000000-0000-4000-8000-000000000045",
+          "00000000-0000-4000-8000-000000000046",
+          "00000000-0000-4000-8000-000000000047",
+          "00000000-0000-4000-8000-000000000048",
+          "00000000-0000-4000-8000-000000000049",
+          "00000000-0000-4000-8000-00000000004a",
+          "00000000-0000-4000-8000-00000000004b",
+          "00000000-0000-4000-8000-00000000004c",
+          "00000000-0000-4000-8000-00000000004d",
+          "00000000-0000-4000-8000-00000000004e",
+          "00000000-0000-4000-8000-00000000004f",
+          "00000000-0000-4000-8000-000000000050",
+          "00000000-0000-4000-8000-000000000051",
+          "00000000-0000-4000-8000-000000000052",
+          "00000000-0000-4000-8000-000000000053",
+          "00000000-0000-4000-8000-000000000054",
+          "00000000-0000-4000-8000-000000000055",
+          "00000000-0000-4000-8000-000000000056",
+          "00000000-0000-4000-8000-000000000057",
+          "00000000-0000-4000-8000-000000000058",
+          "00000000-0000-4000-8000-000000000059",
+          "00000000-0000-4000-8000-00000000005a",
+          "00000000-0000-4000-8000-00000000005b",
+          "00000000-0000-4000-8000-00000000005c",
+          "00000000-0000-4000-8000-00000000005d",
+          "00000000-0000-4000-8000-00000000005e",
+          "00000000-0000-4000-8000-00000000005f",
+          "00000000-0000-4000-8000-000000000060",
+          "00000000-0000-4000-8000-000000000061",
+          "00000000-0000-4000-8000-000000000062",
+          "00000000-0000-4000-8000-000000000063",
+          "00000000-0000-4000-8000-000000000064"
+        ]
+      },
+      "valid": false,
+      "purpose": "超过100准确拒绝，不能截断"
+    },
+    {
+      "id": "agent-v2-history-accepted",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [
+          {
+            "id": "h",
+            "role": "assistant",
+            "content": "已保存的历史",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          }
+        ],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "旧非空快照不确认当前输入"
+    },
+    {
+      "id": "agent-v2-history-committed",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [
+          {
+            "id": "u",
+            "role": "user",
+            "content": "输入",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          },
+          {
+            "id": "a",
+            "role": "assistant",
+            "content": "回复",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          }
+        ],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "committed",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [
+                "u",
+                "a"
+              ],
+              "commit_revision": "12"
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "展示和 committed 一致"
+    },
+    {
+      "id": "agent-v2-history-deleted-committed-messages",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "13",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "committed",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [
+                "u",
+                "a"
+              ],
+              "commit_revision": "12"
+            }
+          ]
+        }
+      },
+      "valid": true,
+      "purpose": "更高版本明确删行后仍保留提交回执"
+    },
+    {
+      "id": "agent-v2-history-commit-newer-than-snapshot",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "11",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "committed",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [
+                "u",
+                "a"
+              ],
+              "commit_revision": "12"
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "跨字段门禁拒绝未来提交回执"
+    },
+    {
+      "id": "agent-v2-history-duplicate-receipt",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            },
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "跨字段门禁拒绝重复 client UUID"
+    },
+    {
+      "id": "agent-v2-history-duplicate-server-turn",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            },
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000004",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "不同客户端输入不能共享server turn"
+    },
+    {
+      "id": "agent-v2-history-duplicate-wire-id",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [
+          {
+            "id": "h",
+            "role": "assistant",
+            "content": "一",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          },
+          {
+            "id": "h",
+            "role": "assistant",
+            "content": "二",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          }
+        ],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "v2 snapshot wire ID 必须唯一"
+    },
+    {
+      "id": "agent-v2-history-boolean-version",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryMeta",
+      "instance": {
+        "version": true,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "turn_receipts": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "accepted",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [],
+            "commit_revision": null
+          }
+        ]
+      },
+      "valid": false,
+      "purpose": "版本2不接受布尔值冒充"
+    },
+    {
+      "id": "agent-v2-history-private-meta",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryMeta",
+      "instance": {
+        "version": 2,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "turn_receipts": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "accepted",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [],
+            "commit_revision": null
+          }
+        ],
+        "authorization": "SYNTHETIC_SECRET_ONLY"
+      },
+      "valid": false,
+      "purpose": "仅允许声明的非秘密元数据"
+    },
+    {
+      "id": "agent-v2-history-plain-protected-field",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [
+          {
+            "id": "h",
+            "role": "assistant",
+            "content": "已保存的历史",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          }
+        ],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            }
+          ]
+        },
+        "protected_output": "SYNTHETIC_PROTECTED_ONLY"
+      },
+      "valid": false,
+      "purpose": "保护结果不能进入普通历史"
+    },
+    {
+      "id": "agent-v2-history-protected-message",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [
+          {
+            "id": "h",
+            "role": "assistant",
+            "content": "已保存的历史",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": [],
+            "isProtected": true
+          }
+        ],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "保护结果不得混入 Message"
+    },
+    {
+      "id": "agent-v2-history-missing-meta",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [
+          {
+            "id": "h",
+            "role": "assistant",
+            "content": "已保存的历史",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          }
+        ],
+        "is_processing": false
+      },
+      "valid": false,
+      "purpose": "协商v2后不能静默退回v1"
+    },
+    {
+      "id": "agent-v2-historyresponse-envelope",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryResponse",
+      "instance": {
+        "success": true,
+        "message": "",
+        "data": {
+          "session_id": "session-fixture",
+          "client_session_id": "client-fixture",
+          "messages": [
+            {
+              "id": "h",
+              "role": "assistant",
+              "content": "已保存的历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          ],
+          "is_processing": false,
+          "history_meta": {
+            "version": 2,
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "turn_receipts": [
+              {
+                "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                "display_state": "accepted",
+                "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                "message_ids": [],
+                "commit_revision": null
+              }
+            ]
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "保持标准业务信封"
+    },
+    {
+      "id": "agent-v2-prepareresponse-envelope",
+      "schema": "agent-conversation-v2.schema.json#/$defs/PrepareResponse",
+      "instance": {
+        "success": true,
+        "message": "",
+        "data": {
+          "session_id": "session-fixture",
+          "client_session_id": "client-fixture",
+          "messages": [
+            {
+              "id": "h",
+              "role": "assistant",
+              "content": "已保存的历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          ],
+          "is_processing": false,
+          "history_meta": {
+            "version": 2,
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "turn_receipts": [
+              {
+                "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                "display_state": "accepted",
+                "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                "message_ids": [],
+                "commit_revision": null
+              }
+            ]
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "保持标准业务信封"
+    },
+    {
+      "id": "agent-v2-displaysaveresponse-envelope",
+      "schema": "agent-conversation-v2.schema.json#/$defs/DisplaySaveResponse",
+      "instance": {
+        "success": true,
+        "message": "",
+        "data": {
+          "session_id": "session-fixture",
+          "client_session_id": "client-fixture",
+          "messages": [
+            {
+              "id": "h",
+              "role": "assistant",
+              "content": "已保存的历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          ],
+          "is_processing": false,
+          "history_meta": {
+            "version": 2,
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "turn_receipts": [
+              {
+                "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                "display_state": "accepted",
+                "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                "message_ids": [],
+                "commit_revision": null
+              }
+            ]
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "保持标准业务信封"
+    },
+    {
+      "id": "agent-v2-history-exchange",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryReadExchange",
+      "instance": {
+        "request_headers": {
+          "X-MoviePilot-Agent-History": "2"
+        },
+        "query": {
+          "client_turn_id": [
+            "00000000-0000-4000-8000-000000000002"
+          ]
+        },
+        "response_headers": {
+          "X-MoviePilot-Agent-History": "2"
+        },
+        "response": {
+          "success": true,
+          "message": "",
+          "data": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "已保存的历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "12",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "完整协商GET保留请求ID覆盖与同快照回执"
+    },
+    {
+      "id": "agent-v2-history-exchange-missing-ack",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryReadExchange",
+      "instance": {
+        "request_headers": {
+          "X-MoviePilot-Agent-History": "2"
+        },
+        "query": {
+          "client_turn_id": [
+            "00000000-0000-4000-8000-000000000002"
+          ]
+        },
+        "response_headers": {},
+        "response": {
+          "success": true,
+          "message": "",
+          "data": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "已保存的历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "12",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "响应确认头丢失保留本地"
+    },
+    {
+      "id": "agent-v2-history-exchange-missing-request",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryReadExchange",
+      "instance": {
+        "request_headers": {},
+        "query": {
+          "client_turn_id": [
+            "00000000-0000-4000-8000-000000000002"
+          ]
+        },
+        "response_headers": {
+          "X-MoviePilot-Agent-History": "2"
+        },
+        "response": {
+          "success": true,
+          "message": "",
+          "data": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "已保存的历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "12",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "v1无头不能接受v2数据"
+    },
+    {
+      "id": "agent-v2-history-exchange-omitted-requested-turn",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryReadExchange",
+      "instance": {
+        "request_headers": {
+          "X-MoviePilot-Agent-History": "2"
+        },
+        "query": {
+          "client_turn_id": [
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000004"
+          ]
+        },
+        "response_headers": {
+          "X-MoviePilot-Agent-History": "2"
+        },
+        "response": {
+          "success": true,
+          "message": "",
+          "data": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "已保存的历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "12",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          }
+        }
+      },
+      "valid": false,
+      "purpose": "请求turn回执不得静默漏项"
+    },
+    {
+      "id": "agent-v2-put-cas-empty",
+      "schema": "agent-conversation-v2.schema.json#/$defs/DisplaySaveRequest",
+      "instance": {
+        "messages": [],
+        "expected_display_epoch": "00000000-0000-4000-8000-000000000001",
+        "expected_display_revision": "9007199254740993"
+      },
+      "valid": true,
+      "purpose": "显式空数组可清空，CAS版本精确"
+    },
+    {
+      "id": "agent-v2-put-missing-expected_display_epoch",
+      "schema": "agent-conversation-v2.schema.json#/$defs/DisplaySaveRequest",
+      "instance": {
+        "messages": [],
+        "expected_display_revision": "9007199254740993"
+      },
+      "valid": false,
+      "purpose": "完整替换必须有前置版本"
+    },
+    {
+      "id": "agent-v2-put-missing-expected_display_revision",
+      "schema": "agent-conversation-v2.schema.json#/$defs/DisplaySaveRequest",
+      "instance": {
+        "messages": [],
+        "expected_display_epoch": "00000000-0000-4000-8000-000000000001"
+      },
+      "valid": false,
+      "purpose": "完整替换必须有前置版本"
+    },
+    {
+      "id": "agent-v2-turn-accepted",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Turn",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "accepted",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [],
+        "commit_revision": null,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "replayed": false,
+        "input_message_id": "u"
+      },
+      "valid": true,
+      "purpose": "start只表示受理"
+    },
+    {
+      "id": "agent-v2-turn-committed-replay",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Turn",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u",
+          "a"
+        ],
+        "commit_revision": "12",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "replayed": true
+      },
+      "valid": true,
+      "purpose": "重复请求只回原回执，不重新业务执行"
+    },
+    {
+      "id": "agent-v2-turn-committed-first-execution",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Turn",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u",
+          "a"
+        ],
+        "commit_revision": "12",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "replayed": false
+      },
+      "valid": false,
+      "purpose": "首次start不能声称预先committed"
+    },
+    {
+      "id": "agent-v2-turn-commit-newer-than-snapshot",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Turn",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u",
+          "a"
+        ],
+        "commit_revision": "12",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "11",
+        "replayed": true
+      },
+      "valid": false,
+      "purpose": "回执版本不能超出其快照"
+    },
+    {
+      "id": "agent-v2-event-start",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Event",
+      "instance": {
+        "type": "start",
+        "session_id": "session-fixture",
+        "assistant_message_id": "a",
+        "turn": {
+          "client_turn_id": "00000000-0000-4000-8000-000000000002",
+          "display_state": "accepted",
+          "server_turn_id": "00000000-0000-4000-8000-000000000003",
+          "message_ids": [],
+          "commit_revision": null,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "replayed": false,
+          "input_message_id": "u"
+        }
+      },
+      "valid": true,
+      "purpose": "显式v2 start输入关联"
+    },
+    {
+      "id": "agent-v2-frame-start",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SSEFrame",
+      "instance": {
+        "event": "message",
+        "data": {
+          "type": "start",
+          "session_id": "session-fixture",
+          "assistant_message_id": "a",
+          "turn": {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "accepted",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [],
+            "commit_revision": null,
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "replayed": false,
+            "input_message_id": "u"
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "v2 SSE保留framing且严格解析turn"
+    },
+    {
+      "id": "agent-v2-frame-protected",
+      "schema": "agent-conversation-v2.schema.json#/$defs/SSEFrame",
+      "instance": {
+        "event": "interaction-protected",
+        "data": {
+          "content": "SYNTHETIC_PROTECTED_ONLY"
+        }
+      },
+      "valid": true,
+      "purpose": "保护展示仅留独立临时通道"
+    },
+    {
+      "id": "agent-v2-event-done",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Event",
+      "instance": {
+        "type": "done",
+        "assistant_message_id": "a"
+      },
+      "valid": true,
+      "purpose": "done没有提交含义"
+    },
+    {
+      "id": "agent-v2-event-done-no-commit",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Event",
+      "instance": {
+        "type": "done",
+        "commit_revision": "12"
+      },
+      "valid": false,
+      "purpose": "done不能冒充提交回执"
+    },
+    {
+      "id": "agent-v2-event-start-no-turn",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Event",
+      "instance": {
+        "type": "start",
+        "session_id": "session-fixture"
+      },
+      "valid": false,
+      "purpose": "协商v2后start必须关联turn"
+    },
+    {
+      "id": "agent-v2-event-steering-queued",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Event",
+      "instance": {
+        "type": "steering",
+        "status": "queued",
+        "message_id": "steering-id",
+        "turn": {
+          "client_turn_id": "00000000-0000-4000-8000-000000000002",
+          "display_state": "accepted",
+          "server_turn_id": "00000000-0000-4000-8000-000000000003",
+          "message_ids": [],
+          "commit_revision": null,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "replayed": false,
+          "input_message_id": "u"
+        }
+      },
+      "valid": true,
+      "purpose": "ACK不证明applied或commit"
+    },
+    {
+      "id": "agent-v2-event-steering-replay",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Event",
+      "instance": {
+        "type": "steering",
+        "status": "queued",
+        "message_id": "steering-id",
+        "turn": {
+          "client_turn_id": "00000000-0000-4000-8000-000000000002",
+          "display_state": "accepted",
+          "server_turn_id": "00000000-0000-4000-8000-000000000003",
+          "message_ids": [],
+          "commit_revision": null,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "replayed": true,
+          "input_message_id": "u"
+        }
+      },
+      "valid": false,
+      "purpose": "重复UUID不再次入inbox"
+    },
+    {
+      "id": "agent-v2-event-steering-applied",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Event",
+      "instance": {
+        "type": "steering",
+        "status": "applied",
+        "message_id": "steering-id",
+        "turn": {
+          "client_turn_id": "00000000-0000-4000-8000-000000000002",
+          "display_state": "accepted",
+          "server_turn_id": "00000000-0000-4000-8000-000000000003",
+          "message_ids": [],
+          "commit_revision": null,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "replayed": false,
+          "input_message_id": "u"
+        },
+        "display_message": {
+          "id": "u",
+          "role": "user",
+          "content": "补充",
+          "createdAt": 0,
+          "status": "done",
+          "attachments": [],
+          "tools": [],
+          "choices": [],
+          "segments": []
+        },
+        "continuation_message_id": "a2"
+      },
+      "valid": true,
+      "purpose": "applied携带同turn与真实边界"
+    },
+    {
+      "id": "agent-v2-callback-request",
+      "schema": "agent-conversation-v2.schema.json#/$defs/CallbackRequest",
+      "instance": {
+        "session_id": "session-fixture",
+        "callback_data": "agent_interaction:choice:synthetic:1",
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "expected_display_epoch": "00000000-0000-4000-8000-000000000001"
+      },
+      "valid": true,
+      "purpose": "反馈输入与后续执行turn分开"
+    },
+    {
+      "id": "agent-v2-callback-modern-response",
+      "schema": "agent-conversation-v2.schema.json#/$defs/CallbackResponse",
+      "instance": {
+        "success": true,
+        "message": "",
+        "data": {
+          "message": "keep",
+          "display_message": "保留",
+          "session_id": "session-fixture",
+          "already_selected": false,
+          "traditional": false,
+          "choice_selection": {
+            "choice_id": "choice-fixture",
+            "selected_label": "保留",
+            "selected_value": "keep"
+          },
+          "feedback": {
+            "request_id": "choice-fixture",
+            "selected_label": "保留",
+            "selected_value": "keep"
+          },
+          "selection_message_id": "choice-selection-choice-fixture",
+          "history_meta": {
+            "version": 2,
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "turn_receipts": [
+              {
+                "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                "display_state": "committed",
+                "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                "message_ids": [
+                  "choice-selection-choice-fixture"
+                ],
+                "commit_revision": "12"
+              }
+            ]
+          }
+        }
+      },
+      "valid": true,
+      "purpose": "反馈已提交仍不声称续流执行已完成"
+    },
+    {
+      "id": "agent-v2-callback-traditional-response",
+      "schema": "agent-conversation-v2.schema.json#/$defs/CallbackResponse",
+      "instance": {
+        "success": true,
+        "message": "",
+        "data": {
+          "traditional": true,
+          "message": "CALLBACK:synthetic"
+        }
+      },
+      "valid": true,
+      "purpose": "传统回调只转换payload，不假造展示回执"
+    },
+    {
+      "id": "agent-v2-callback-failure-response",
+      "schema": "agent-conversation-v2.schema.json#/$defs/CallbackResponse",
+      "instance": {
+        "success": false,
+        "message": "合成拒绝",
+        "data": null
+      },
+      "valid": true,
+      "purpose": "业务失败与成功严格互斥"
+    },
+    {
+      "id": "agent-v2-callback-missing-selection",
+      "schema": "agent-conversation-v2.schema.json#/$defs/ModernCallbackData",
+      "instance": {
+        "message": "keep",
+        "display_message": "保留",
+        "session_id": "session-fixture",
+        "already_selected": false,
+        "traditional": false,
+        "choice_selection": {
+          "choice_id": "choice-fixture",
+          "selected_label": "保留",
+          "selected_value": "keep"
+        },
+        "feedback": {
+          "request_id": "choice-fixture",
+          "selected_label": "保留",
+          "selected_value": "keep"
+        },
+        "selection_message_id": "",
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "committed",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [
+                "choice-selection-choice-fixture"
+              ],
+              "commit_revision": "12"
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "反馈引用首次选择稳定ID"
+    },
+    {
+      "id": "agent-v2-v1-reject-v2-history",
+      "schema": "agent-conversation-v1.schema.json#/$defs/SessionDetail",
+      "instance": {
+        "session_id": "session-fixture",
+        "client_session_id": "client-fixture",
+        "messages": [
+          {
+            "id": "h",
+            "role": "assistant",
+            "content": "已保存的历史",
+            "createdAt": 0,
+            "status": "done",
+            "attachments": [],
+            "tools": [],
+            "choices": [],
+            "segments": []
+          }
+        ],
+        "is_processing": false,
+        "history_meta": {
+          "version": 2,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "turn_receipts": [
+            {
+              "client_turn_id": "00000000-0000-4000-8000-000000000002",
+              "display_state": "accepted",
+              "server_turn_id": "00000000-0000-4000-8000-000000000003",
+              "message_ids": [],
+              "commit_revision": null
+            }
+          ]
+        }
+      },
+      "valid": false,
+      "purpose": "无头v1不能泄露新增metadata或turn字段"
+    },
+    {
+      "id": "agent-v2-v1-reject-v2-start",
+      "schema": "agent-conversation-v1.schema.json#/$defs/Event",
+      "instance": {
+        "type": "start",
+        "session_id": "session-fixture",
+        "assistant_message_id": "a",
+        "turn": {
+          "client_turn_id": "00000000-0000-4000-8000-000000000002",
+          "display_state": "accepted",
+          "server_turn_id": "00000000-0000-4000-8000-000000000003",
+          "message_ids": [],
+          "commit_revision": null,
+          "display_epoch": "00000000-0000-4000-8000-000000000001",
+          "display_revision": "12",
+          "replayed": false,
+          "input_message_id": "u"
+        }
+      },
+      "valid": false,
+      "purpose": "无头v1不能泄露新增metadata或turn字段"
+    },
+    {
+      "id": "agent-v2-history-float-version",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryMeta",
+      "instance": {
+        "version": 2.0,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "turn_receipts": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "accepted",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [],
+            "commit_revision": null
+          }
+        ]
+      },
+      "valid": false,
+      "purpose": "JSON Schema数学整数仍须由语义门禁拒绝2.0，与原生严格DTO一致"
+    },
+    {
+      "id": "agent-v2-capability-float-version",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Capabilities",
+      "instance": {
+        "history_versions": [
+          2.0
+        ]
+      },
+      "valid": false,
+      "purpose": "能力版本同样拒绝浮点token，不提前启用能力"
+    },
+    {
+      "id": "agent-v2-revision-valid-unbounded",
+      "schema": "agent-conversation-v2.schema.json#/$defs/Revision",
+      "instance": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+      "valid": true,
+      "purpose": "合法十进制串不受Python4300位整数转换上限约束"
+    },
+    {
+      "id": "agent-v2-history-unbounded-revision",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryMeta",
+      "instance": {
+        "version": 2,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "turn_receipts": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "committed",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [
+              "u",
+              "a"
+            ],
+            "commit_revision": "89999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+          }
+        ]
+      },
+      "valid": true,
+      "purpose": "超长快照revision与同位数commit按纯字符串精确比较"
+    },
+    {
+      "id": "agent-v2-history-unbounded-future-revision",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryMeta",
+      "instance": {
+        "version": 2,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "89999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "turn_receipts": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "committed",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [
+              "u",
+              "a"
+            ],
+            "commit_revision": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+          }
+        ]
+      },
+      "valid": false,
+      "purpose": "超长同位数未来commit也必须拒绝"
+    },
+    {
+      "id": "agent-v2-turn-unbounded-revision",
+      "schema": "agent-conversation-v2.schema.json#/$defs/CommittedTurn",
+      "instance": {
+        "client_turn_id": "00000000-0000-4000-8000-000000000002",
+        "display_state": "committed",
+        "server_turn_id": "00000000-0000-4000-8000-000000000003",
+        "message_ids": [
+          "u",
+          "a"
+        ],
+        "commit_revision": "89999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "replayed": true
+      },
+      "valid": true,
+      "purpose": "turn提交版本也允许超长串并按长度比较"
+    },
+    {
+      "id": "agent-v2-history-same-revision-duplicate-owner",
+      "schema": "agent-conversation-v2.schema.json#/$defs/HistoryMeta",
+      "instance": {
+        "version": 2,
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "14",
+        "turn_receipts": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "display_state": "committed",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [
+              "choice-selection-choice-fixture"
+            ],
+            "commit_revision": "14"
+          },
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000004",
+            "display_state": "committed",
+            "server_turn_id": "00000000-0000-4000-8000-000000000005",
+            "message_ids": [
+              "choice-selection-choice-fixture",
+              "answer"
+            ],
+            "commit_revision": "14"
+          }
+        ]
+      },
+      "valid": false,
+      "purpose": "同一提交不可把同一消息归给不同输入"
+    }
+  ],
+  "sequences": [
+    {
+      "id": "agent-v2-pending-nonempty-true",
+      "domain": "agent-history-v2",
+      "purpose": "非空旧历史无提交确认，保留普通U及部分A；同时采用已保存H更新",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "服务器更新的历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": true,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "11",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "11",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "服务器更新的历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "unconfirmed",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-pending-nonempty-false",
+      "domain": "agent-history-v2",
+      "purpose": "非空旧历史无提交确认，保留普通U及部分A；同时采用已保存H更新",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "服务器更新的历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "11",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "11",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "服务器更新的历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "unconfirmed",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-done-before-commit",
+      "domain": "agent-history-v2",
+      "purpose": "done/false不确认提交；仅同快照committed映射可退役并保留UI身份",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "先前历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "11",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "11",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "unconfirmed",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        },
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "先前历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              },
+              {
+                "id": "u",
+                "role": "user",
+                "content": "同样的文字",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              },
+              {
+                "id": "a",
+                "role": "assistant",
+                "content": "最终回复",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "12",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "committed",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [
+                    "u",
+                    "a"
+                  ],
+                  "commit_revision": "12"
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "a",
+                  "role": "assistant",
+                  "content": "最终回复",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [],
+            "outcome": "applied",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-stale-revision",
+      "domain": "agent-history-v2",
+      "purpose": "更旧GET整体忽略，无论其中消息是否非空",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "过期内容",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "11",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "ignored_stale",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-same-revision-conflict",
+      "domain": "agent-history-v2",
+      "purpose": "同版本不同权威内容属于协议冲突，原子保留全部本地",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "同版本冲突",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "10",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "10",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "conflict",
+            "feedback_code": "revision_conflict",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-epoch-conflict",
+      "domain": "agent-history-v2",
+      "purpose": "删除重建不能清本地或自动POST重发",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "new",
+                "role": "assistant",
+                "content": "重建后的历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000099",
+              "display_revision": "0",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "unknown"
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "10",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "conflict",
+            "feedback_code": "epoch_conflict",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-unknown-receipt",
+      "domain": "agent-history-v2",
+      "purpose": "回执不存在不等于没执行，保留本地且允许显式重读",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "先前历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "11",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "unknown"
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "11",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "unconfirmed",
+            "feedback_code": "receipt_unknown",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-same-text-distinct-turns",
+      "domain": "agent-history-v2",
+      "purpose": "相同文字两个UUID不按文字消重，只有第一轮committed可以退役",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u2",
+            "message": {
+              "id": "local-u2",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a2",
+            "message": {
+              "id": "local-a2",
+              "role": "assistant",
+              "content": "第二个部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          },
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000004",
+            "message_ui_ids": [
+              "ui-u2",
+              "ui-a2"
+            ],
+            "anchor_message_id": "local-a"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000004"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "先前历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              },
+              {
+                "id": "u",
+                "role": "user",
+                "content": "同样的文字",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              },
+              {
+                "id": "a",
+                "role": "assistant",
+                "content": "最终回复",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "12",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "committed",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [
+                    "u",
+                    "a"
+                  ],
+                  "commit_revision": "12"
+                },
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000004",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000005",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "12",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "a",
+                  "role": "assistant",
+                  "content": "最终回复",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u2",
+                "message": {
+                  "id": "local-u2",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a2",
+                "message": {
+                  "id": "local-a2",
+                  "role": "assistant",
+                  "content": "第二个部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000004"
+            ],
+            "outcome": "unconfirmed",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-committed-then-deleted",
+      "domain": "agent-history-v2",
+      "purpose": "已提交之后更高版本清空应采用权威删除，回执仍可查询",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "a",
+              "role": "assistant",
+              "content": "最终回复",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": []
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "13",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "committed",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [
+                    "u",
+                    "a"
+                  ],
+                  "commit_revision": "12"
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "13",
+            "messages": [],
+            "pending_client_turn_ids": [],
+            "outcome": "applied",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-full-empty-replacement",
+      "domain": "agent-history-v2",
+      "purpose": "相同wireID完整空替换仍应用，未确认本地尾部保留",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "11",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "accepted",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [],
+                  "commit_revision": null
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "11",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "unconfirmed",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-legacy-unconfirmed",
+      "domain": "agent-history-v2",
+      "purpose": "旧服务不能证明普通输入提交，保留本地并显示真实恢复选择",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "10",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "local-u",
+              "role": "user",
+              "content": "同样的文字",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-a",
+            "message": {
+              "id": "local-a",
+              "role": "assistant",
+              "content": "本轮部分回复",
+              "createdAt": 0,
+              "status": "streaming",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          }
+        ],
+        "pending_turns": [
+          {
+            "client_turn_id": "00000000-0000-4000-8000-000000000002",
+            "message_ui_ids": [
+              "ui-u",
+              "ui-a"
+            ],
+            "anchor_message_id": "h"
+          }
+        ]
+      },
+      "actions": [
+        {
+          "kind": "legacy_history",
+          "value": {
+            "session_id": "session-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "legacy新历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "10",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "legacy新历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "local-u",
+                  "role": "user",
+                  "content": "同样的文字",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-a",
+                "message": {
+                  "id": "local-a",
+                  "role": "assistant",
+                  "content": "本轮部分回复",
+                  "createdAt": 0,
+                  "status": "streaming",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [
+              "00000000-0000-4000-8000-000000000002"
+            ],
+            "outcome": "legacy_unconfirmed",
+            "feedback_code": "legacy_confirmation_unavailable",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-v2-choice-follow-up-receipts",
+      "domain": "agent-history-v2",
+      "purpose": "复查选择反馈及独立续流，两个版本复用首次回显且保留原有界面身份",
+      "implementation_status": "pending",
+      "initial": {
+        "scope_id": "scope-fixture",
+        "session_id": "session-fixture",
+        "display_epoch": "00000000-0000-4000-8000-000000000001",
+        "display_revision": "12",
+        "messages": [
+          {
+            "ui_id": "ui-h",
+            "message": {
+              "id": "h",
+              "role": "assistant",
+              "content": "先前历史",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": []
+            }
+          },
+          {
+            "ui_id": "ui-u",
+            "message": {
+              "id": "choice-selection-choice-fixture",
+              "role": "user",
+              "content": "保留",
+              "createdAt": 0,
+              "status": "done",
+              "attachments": [],
+              "tools": [],
+              "choices": [],
+              "segments": [],
+              "choice_selection": {
+                "choice_id": "choice-fixture",
+                "selected_label": "保留",
+                "selected_value": "keep"
+              }
+            }
+          }
+        ],
+        "pending_turns": []
+      },
+      "actions": [
+        {
+          "kind": "history",
+          "requested_client_turn_ids": [
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000004"
+          ],
+          "request_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "response_headers": {
+            "X-MoviePilot-Agent-History": "2"
+          },
+          "value": {
+            "session_id": "session-fixture",
+            "client_session_id": "client-fixture",
+            "messages": [
+              {
+                "id": "h",
+                "role": "assistant",
+                "content": "先前历史",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              },
+              {
+                "id": "choice-selection-choice-fixture",
+                "role": "user",
+                "content": "保留",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": [],
+                "choice_selection": {
+                  "choice_id": "choice-fixture",
+                  "selected_label": "保留",
+                  "selected_value": "keep"
+                }
+              },
+              {
+                "id": "answer",
+                "role": "assistant",
+                "content": "已保留",
+                "createdAt": 0,
+                "status": "done",
+                "attachments": [],
+                "tools": [],
+                "choices": [],
+                "segments": []
+              }
+            ],
+            "is_processing": false,
+            "history_meta": {
+              "version": 2,
+              "display_epoch": "00000000-0000-4000-8000-000000000001",
+              "display_revision": "14",
+              "turn_receipts": [
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000002",
+                  "display_state": "committed",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000003",
+                  "message_ids": [
+                    "choice-selection-choice-fixture"
+                  ],
+                  "commit_revision": "12"
+                },
+                {
+                  "client_turn_id": "00000000-0000-4000-8000-000000000004",
+                  "display_state": "committed",
+                  "server_turn_id": "00000000-0000-4000-8000-000000000005",
+                  "message_ids": [
+                    "choice-selection-choice-fixture",
+                    "answer"
+                  ],
+                  "commit_revision": "14"
+                }
+              ]
+            }
+          },
+          "expected": {
+            "display_epoch": "00000000-0000-4000-8000-000000000001",
+            "display_revision": "14",
+            "messages": [
+              {
+                "ui_id": "ui-h",
+                "message": {
+                  "id": "h",
+                  "role": "assistant",
+                  "content": "先前历史",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              },
+              {
+                "ui_id": "ui-u",
+                "message": {
+                  "id": "choice-selection-choice-fixture",
+                  "role": "user",
+                  "content": "保留",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": [],
+                  "choice_selection": {
+                    "choice_id": "choice-fixture",
+                    "selected_label": "保留",
+                    "selected_value": "keep"
+                  }
+                }
+              },
+              {
+                "ui_id": "answer",
+                "message": {
+                  "id": "answer",
+                  "role": "assistant",
+                  "content": "已保留",
+                  "createdAt": 0,
+                  "status": "done",
+                  "attachments": [],
+                  "tools": [],
+                  "choices": [],
+                  "segments": []
+                }
+              }
+            ],
+            "pending_client_turn_ids": [],
+            "outcome": "applied",
+            "feedback_code": "none",
+            "automatic_post_count": 0,
+            "automatic_put_count": 0
+          }
+        }
+      ]
+    }
+  ]
+}

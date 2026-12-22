@@ -1,13 +1,50 @@
-VLCKit
+AetherEngine (LGPL-3.0 with Apple Store / DRM Exception)
 
-MoviePilot App includes VLCKit, the VideoLAN wrapper for libVLC, for in-app
-media playback. VLCKit is licensed under the GNU Lesser General Public License
-version 2.1 or later (LGPL-2.1-or-later).
+Standard iOS build: https://github.com/superuser404notfound/AetherEngine/tree/7.83.1
+Compatibility iOS build: https://github.com/superuser404notfound/AetherEngine/tree/6.89.1
+License: AetherEngine.txt
 
-Source project: https://code.videolan.org/videolan/vlckit
-License text: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+FFmpegBuild (FFmpeg, dav1d, zimg, libzvbi)
 
-The Swift package is pinned to VideoLAN/vlckit commit
-3d0f0fa7031eab1a67c817c98a495e1c68fc998c. The package manifest identifies
-the binary archive checksum so the framework can be reproduced from that
-source revision.
+Standard iOS build: https://github.com/superuser404notfound/FFmpegBuild/tree/4.1.4
+Compatibility iOS build: https://github.com/superuser404notfound/FFmpegBuild/tree/3.3.0
+Licenses: LGPL-2.1.txt, dav1d.BSD-2-Clause.txt, zimg.WTFPL.txt, libzvbi-ure.MIT.txt
+
+LibDovi (MIT)
+
+Standard iOS build: https://github.com/superuser404notfound/LibDovi/tree/2.2.0
+Compatibility iOS build: https://github.com/superuser404notfound/LibDovi/tree/2.1.0
+License and upstream notice: LibDovi.txt
+
+Anime4K (MIT, standard iOS build)
+
+Source: https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426
+License: Anime4K.txt
+
+smb2
+
+MoviePilot App includes the smb2 Rust library for direct SMB media access.
+Source project: https://github.com/vdavid/smb2
+Version: 0.44.0
+
+MIT License
+
+Copyright (c) 2025-2026 David Veszelovszki
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

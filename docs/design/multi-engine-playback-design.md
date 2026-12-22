@@ -1,5 +1,7 @@
 # MoviePilot-App 三端多内核媒体播放架构与用户内核设置设计方案
 
+> iOS 已迁移至 AetherEngine，本文的 iOS 多内核部分记录迁移前设计。当前安装包与能力见[三端能力与设备要求](../platform-capabilities.md)。
+
 > 适用仓库：`MoviePilot-App`（Rust 共享内核 `shared/core-rust/` + iOS / Android / HarmonyOS NEXT）
 > 许可证兼容性：`MoviePilot-App` 采用 `GPL-3.0-only`，可直接合规集成 `libmpv`、`FFmpeg`、`libass`、`libplacebo`、`VLCKit`、`@ohos/ijkplayer` 等开源播放引擎
 > 核心约束：保持三端全原生架构与既有 UI/手势/PiP/锁屏播控/进度同步体验不回退；不引入 WebView 播放器；严格遵守同源鉴权边界，禁止向外部域名或第三方播放器泄露实例凭据

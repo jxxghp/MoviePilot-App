@@ -1,0 +1,20 @@
+include:
+  - project.yml
+name: MoviePilotLegacy
+options:
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  AetherEngine:
+    exactVersion: 6.89.1
+settings:
+  base:
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG AETHER_ENGINE_LEGACY"
+    Release:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) AETHER_ENGINE_LEGACY"
+targets:
+  MoviePilotNativeCapabilityTests:
+    deploymentTarget: "17.0"

@@ -7,6 +7,7 @@ import SwiftUI
 /// 原生音乐探索页：支持热门专辑、近期新发、豆瓣音乐与本周榜单多来源浏览，直达专辑曲目与艺术家详情。
 @MainActor
 struct NativeMusicPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   /// 音乐探索分区来源。
   enum Feed: String, CaseIterable, Identifiable {
     case douban = "豆瓣音乐"
@@ -52,6 +53,7 @@ struct NativeMusicPage: View {
 /// 可嵌入「探索」页或独立「音乐探索」页的音乐榜单与专辑网格组件。
 @MainActor
 struct NativeMusicExploreSection: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   var searchText: String = ""
   var reloadToken: Int = 0
@@ -234,6 +236,8 @@ struct NativeMusicExploreSection: View {
 
   /// 拉取当前所选音乐榜单；命中页面缓存时静默复用，下拉刷新强制重拉。
   private func load(forceRefresh: Bool = false) async {
+    await policyStore.ensureLoaded()
+    guard policyStore.isMusicEnabled else { return }
     let cacheKey = "music|\(selectedFeed.rawValue)"
     if !forceRefresh,
       let cached: [NativeMusicCardItem] = NativePageDataCache.shared.get(cacheKey, session: session)
@@ -296,6 +300,7 @@ struct NativeMusicExploreSection: View {
 /// 原生音乐专辑详情页：呈现 1:1 封面、艺人跳转、流派标签、音乐订阅操作与完整曲目列表。
 @MainActor
 struct NativeMusicAlbumDetailPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let seed: NativeMusicCardItem
 
@@ -304,6 +309,7 @@ struct NativeMusicAlbumDetailPage: View {
   @State private var isSubscribed = false
   @State private var isMutatingSubscribe = false
   @State private var showsCancelConfirm = false
+  @State private var activeEditorTarget: NativeMusicSubscribeEditTarget?
   @State private var feedback: NativeMusicFeedback?
 
   /// 是否允许订阅。
@@ -361,6 +367,23 @@ struct NativeMusicAlbumDetailPage: View {
       Button("保留", role: .cancel) {}
     } message: {
       Text("确认取消订阅专辑「\(resolvedTitle)」吗？")
+    }
+    .sheet(item: $activeEditorTarget) { target in
+      NativeSubscribeEditorSheet(
+        session: session,
+        subscribeID: target.subscribeID,
+        title: target.title,
+        onSaved: {
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          feedback = NativeMusicFeedback(isError: false, message: "专辑订阅规则已更新。")
+        },
+        onDeleted: {
+          isSubscribed = false
+          NativePageDataCache.shared.remove("subscriptions|list", session: session)
+          feedback = NativeMusicFeedback(isError: false, message: "已取消专辑订阅。")
+        }
+      )
+      .nativeAdaptiveSheetSizing()
     }
   }
 
@@ -553,25 +576,6 @@ struct NativeMusicAlbumDetailPage: View {
               .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu {
-              Button {
-                Task {
-                  let err = await NativeMediaPlaybackLauncher.shared.playMusicTrack(
-                    session: session,
-                    title: track.title ?? "未命名曲目",
-                    artist: track.artist ?? resolvedArtist,
-                    album: resolvedTitle,
-                    artworkURL: artworkProxy,
-                    queue: musicQueue,
-                    queueIndex: index)
-                  if let err {
-                    feedback = NativeMusicFeedback(isError: true, message: err)
-                  }
-                }
-              } label: {
-                Label("播放此曲目", systemImage: "play.fill")
-              }
-            }
             if index < tracks.count - 1 {
               Divider().overlay(.primary.opacity(0.08)).padding(.leading, 48)
             }
@@ -619,6 +623,8 @@ struct NativeMusicAlbumDetailPage: View {
 
   /// 拉取专辑详情并同步当前订阅状态。
   private func load() async {
+    await policyStore.ensureLoaded()
+    guard policyStore.isMusicEnabled else { return }
     isLoading = true
     defer { isLoading = false }
     guard !seed.albumLookupID.isEmpty else { return }
@@ -679,9 +685,24 @@ struct NativeMusicAlbumDetailPage: View {
       let body = try JSONSerialization.data(withJSONObject: payload)
       let endpoint = try APIEndpoint(
         path: ["subscribe"], method: .post, body: body, trailingSlash: true)
-      try await session.perform(endpoint, requiring: .init(category: .subscribe))
+      let created = try await session.request(
+        endpoint, as: NativeMusicSubscribeCreatedPayload?.self,
+        requiring: .init(category: .subscribe)
+      ).value
+      try Task.checkCancellation()
       isSubscribed = true
+      NativePageDataCache.shared.remove("subscriptions|list", session: session)
       feedback = NativeMusicFeedback(isError: false, message: "已添加专辑订阅。")
+      if let createdID = created?.id, createdID > 0,
+        await NativeSubscribeEditorSheet.shouldPresentAfterSubscribe(
+          session: session, mediaType: "音乐"),
+        !Task.isCancelled
+      {
+        activeEditorTarget = NativeMusicSubscribeEditTarget(
+          subscribeID: createdID, title: resolvedTitle)
+      }
+    } catch is CancellationError {
+      return
     } catch {
       feedback = NativeMusicFeedback(isError: true, message: "添加音乐订阅失败，请稍后重试。")
     }
@@ -711,6 +732,7 @@ struct NativeMusicAlbumDetailPage: View {
 /// 原生音乐艺术家详情页：展示圆形头像、地区与活跃年代、简介及专辑作品网格。
 @MainActor
 struct NativeMusicArtistDetailPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let artistID: String
   let artistName: String
@@ -857,6 +879,8 @@ struct NativeMusicArtistDetailPage: View {
 
   /// 并发拉取艺术家资料与其专辑作品列表。
   private func load() async {
+    await policyStore.ensureLoaded()
+    guard policyStore.isMusicEnabled else { return }
     isLoading = true
     defer { isLoading = false }
     let query = [URLQueryItem(name: "media_source", value: source)]
@@ -1022,4 +1046,16 @@ private struct NativeMusicArtistRaw: Decodable, Sendable {
     case imageURL = "image_url"
     case posterPath = "poster_path"
   }
+}
+
+/// 专辑订阅新增成功返回的订阅主键载荷。
+private struct NativeMusicSubscribeCreatedPayload: Decodable, Sendable {
+  let id: Int?
+}
+
+/// 专辑详情页打开订阅规则编辑器的目标载体。
+private struct NativeMusicSubscribeEditTarget: Identifiable {
+  let subscribeID: Int
+  let title: String
+  var id: Int { subscribeID }
 }

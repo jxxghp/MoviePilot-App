@@ -50,6 +50,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -76,6 +78,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -113,6 +116,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
+import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.CinematicGlassSurface
 import com.moviepilot.designsystem.CinematicPanel
@@ -137,7 +141,9 @@ import com.moviepilot.designsystem.NativePosterGridSkeleton
 import com.moviepilot.designsystem.NativeSectionHeader
 import com.moviepilot.designsystem.NativeTopStatusBarProgressiveBlur
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
+import com.moviepilot.designsystem.petCardEdge
 import com.moviepilot.designsystem.rememberIsTelevision
 import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.media.MediaPlaybackRequest
@@ -161,6 +167,31 @@ import androidx.compose.runtime.mutableLongStateOf
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.designsystem.rememberIsResumed
 import com.moviepilot.rustbridge.InvalidatedContentKind
+import com.moviepilot.rustbridge.MediaPlaybackManifestDto
+import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MediaServerItemDetailDto
+import com.moviepilot.rustbridge.PlaybackChapterDto
+import com.moviepilot.media.bluray.BlurayNative
+import com.moviepilot.media.bluray.BlurayProbe
+import com.moviepilot.media.bluray.BlurayProbeResult
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Surface
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** 蓝光卡片点击后待确认的续播上下文。 */
+private data class PendingBlurayContinue(
+    val item: ContinueWatchingItem,
+    val manifest: MediaPlaybackManifestDto,
+    val siblingBundle: Triple<MediaServerItemDetailDto, List<MediaServerBrowseItemDto>, Int>?,
+    val presence: BlurayProbeResult,
+    val posterUrl: String?,
+)
+
+private fun continueBlurayKey(item: ContinueWatchingItem): String = "${item.server}|${item.id}"
+
+private fun isMovieContinue(item: ContinueWatchingItem): Boolean =
+    item.type == "电影" || item.type.equals("Movie", ignoreCase = true)
 
 /** 发现页可编排模块项（覆盖内置 10 大发现模块 + 插件通过 `RecommendSource` 动态注册的推荐榜单）。 */
 data class DiscoverModuleToggle(
@@ -185,6 +216,7 @@ private const val MEDIA_CONTENT_STALE_MS = 5 * 60_000L
 private const val DISCOVER_CONTENT_CONSUMER = "discover"
 
 
+/** 模块文案保留共享资源键，只在显示时随当前语言解析。 */
 private fun defaultDiscoverModules(): List<DiscoverModuleToggle> = listOf(
     DiscoverModuleToggle("continue", "继续观看", true),
     DiscoverModuleToggle("movies", "热门电影", true),
@@ -211,10 +243,12 @@ private fun readRawDiscoverModulePrefs(context: Context): List<Pair<String, Bool
     }
 }
 
+/** 合并动态榜单与旧版开关偏好，音乐关闭时保留暂时不下发的插件偏好。 */
 private fun mergeDiscoverModules(
     context: Context,
     extraSources: List<RecommendSourceDto>,
     forceResetDefaults: Boolean = false,
+    musicEnabled: Boolean = true,
 ): List<DiscoverModuleToggle> {
     val defaults = defaultDiscoverModules()
     val defaultById = defaults.associateBy { it.id }
@@ -230,6 +264,10 @@ private fun mergeDiscoverModules(
             continue
         }
         val extra = extraById[id]
+        // 旧偏好只保存 ID 与开关；关闭期间无法判定已隐藏插件的类型，等重新开启后再清理失效项。
+        if (extra == null && !musicEnabled && id.startsWith(PLUGIN_RECOMMEND_PREFIX) && seen.add(id)) {
+            result += DiscoverModuleToggle(id, "推荐榜单", enabled, subtitle = "音乐", apiPath = id.removePrefix(PLUGIN_RECOMMEND_PREFIX))
+        }
         if (extra != null && seen.add(id)) {
             result += DiscoverModuleToggle(
                 id = id,
@@ -289,11 +327,25 @@ fun DiscoverScreen(
     repository: MoviePilotRepository,
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenExplore: (String) -> Unit,
-    onOpenMusic: () -> Unit,
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
     onOpenMediaLibrary: (MediaServerLibraryDto) -> Unit = {},
     onPlayMedia: (MediaPlaybackRequest) -> Unit,
+    /** 蓝光盘本地路径是否可达；不可达时继续观看直接按普通视频续播。 */
+    probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
+    /** 打开蓝光导航；返回 false 表示原盘不可访问，调用方回落直接续播。 */
+    onOpenBlurayMenu: suspend (
+        title: String,
+        poster: String?,
+        embyPath: String?,
+        itemId: String,
+        server: String,
+        resumePositionMs: Long,
+        chapters: List<PlaybackChapterDto>,
+        embyPlaySessionId: String?,
+        embyMediaSourceId: String?,
+    ) -> Boolean = { _, _, _, _, _, _, _, _, _ -> false },
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -310,11 +362,99 @@ fun DiscoverScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
+    // 「继续观看」蓝光角标：客户端按需探测，只有命中的条目才缓存并显示角标。
+    val blurayPresence = remember { mutableStateMapOf<String, BlurayProbeResult>() }
+    val blurayProbedKeys = remember { mutableSetOf<String>() }
+    var pendingBlurayContinue by remember { mutableStateOf<PendingBlurayContinue?>(null) }
+
+    /** 继续播放（含分集队列）；蓝光弹窗与普通点击共用同一套请求构造。 */
+    fun playContinue(
+        cw: ContinueWatchingItem,
+        manifest: MediaPlaybackManifestDto,
+        siblingBundle: Triple<MediaServerItemDetailDto, List<MediaServerBrowseItemDto>, Int>?,
+    ) {
+        val activeServer = manifest.server.ifBlank { cw.server }
+        val activeServerType = manifest.serverType.ifBlank { cw.serverType }
+        val episodeQueue = if (manifest.mediaType != "audio" && siblingBundle != null) {
+            val (epDetail, siblingEps, _) = siblingBundle
+            val seriesPrefix = epDetail.seriesName.ifBlank { cw.title }
+            siblingEps.mapIndexed { idx, ep ->
+                val epNum = ep.episodeNumber ?: (idx + 1)
+                val epSrv = ep.server.ifBlank { epDetail.server.ifBlank { activeServer } }
+                val epTitle = "$seriesPrefix E%02d · ${ep.title.ifBlank { "第 $epNum 集" }}".format(epNum)
+                MediaPlaybackRequest(
+                    url = "",
+                    title = epTitle,
+                    subtitle = epSrv,
+                    artworkUrl = ep.thumb ?: ep.backdrop ?: ep.poster ?: epDetail.poster ?: cw.image,
+                    isAudio = false,
+                    itemId = ep.itemId,
+                    server = epSrv,
+                    serverType = epDetail.serverType.ifBlank { activeServerType },
+                    resumePositionMs = ep.resumePositionMs,
+                    queueIndex = idx,
+                    lazySpec = QueueTrackSpec.MediaServerItem(
+                        itemId = ep.itemId,
+                        server = epSrv,
+                    ),
+                    seriesName = seriesPrefix,
+                    seasonNumber = ep.seasonNumber,
+                    episodeNumber = epNum,
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val episodeQueueIndex = if (episodeQueue.isNotEmpty() && siblingBundle != null) {
+            siblingBundle.third
+        } else {
+            0
+        }
+        onPlayMedia(
+            MediaPlaybackRequest(
+                url = manifest.contentUrl,
+                title = manifest.title.ifBlank { cw.title },
+                subtitle = cw.subtitle,
+                artworkUrl = cw.image,
+                isAudio = manifest.mediaType == "audio",
+                headers = manifest.headers,
+                sameOriginHeaders = manifest.sameOriginHeaders,
+                streamHeaders = manifest.streamHeaders,
+                proxyFallbackUrl = manifest.proxyFallbackUrl,
+                activeRouteKind = manifest.activeRouteKind,
+                fallbackRoutes = manifest.fallbackRoutes,
+                originUrl = manifest.originUrl,
+                itemId = manifest.itemId,
+                server = activeServer,
+                serverType = activeServerType,
+                mediaSourceId = manifest.mediaSourceId.orEmpty(),
+                playSessionId = manifest.playSessionId,
+                progressSyncMode = manifest.progressSyncMode,
+                resumePositionMs = manifest.resumePositionMs,
+                chapters = manifest.chapters,
+                subtitles = manifest.subtitles.map {
+                    SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
+                },
+                queue = episodeQueue,
+                queueIndex = episodeQueueIndex,
+                danmakuEnabled = manifest.danmakuEnabled,
+                seriesName = manifest.seriesName,
+                seasonNumber = manifest.seasonNumber,
+                episodeNumber = manifest.episodeNumber,
+                year = manifest.year,
+                tmdbId = manifest.tmdbId,
+                fileName = manifest.fileName,
+                fileSize = manifest.fileSize,
+            ),
+        )
+    }
+
     val initialSnapshot = remember { repository.cachedDiscover }
     var trending by remember { mutableStateOf(initialSnapshot?.trending.orEmpty()) }
     var movies by remember { mutableStateOf(initialSnapshot?.movies.orEmpty()) }
     var tvs by remember { mutableStateOf(initialSnapshot?.tvs.orEmpty()) }
     var musicAlbums by remember { mutableStateOf(initialSnapshot?.musicAlbums.orEmpty()) }
+    val musicAlbumItems = remember(musicAlbums) { buildMusicAlbumLazyItems(musicAlbums) }
     var doubanShowing by remember { mutableStateOf(initialSnapshot?.showing.orEmpty()) }
     var doubanTop250 by remember { mutableStateOf(initialSnapshot?.top250.orEmpty()) }
     var continueItems by remember { mutableStateOf(initialSnapshot?.continueWatching.orEmpty()) }
@@ -327,6 +467,8 @@ fun DiscoverScreen(
         }
     }
     var selectedAlbum by remember { mutableStateOf<MusicAlbumDto?>(null) }
+    var activeQuickSubscribeEditor by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var isSavingQuickEditor by remember { mutableStateOf(false) }
     val heroLogos = remember {
         mutableStateMapOf<String, String>().apply {
             initialSnapshot?.heroLogos?.let { putAll(it) }
@@ -344,6 +486,8 @@ fun DiscoverScreen(
     val isResumed = rememberIsResumed()
     var mediaSyncedAtMs by remember { mutableLongStateOf(initialSnapshot?.mediaSyncedAtMs ?: 0L) }
     var isSyncingMediaContent by remember { mutableStateOf(false) }
+
+    val discUnavailable = moviePilotText("原盘路径不可访问，已直接继续播放")
 
     val modules = remember {
         mutableStateListOf<DiscoverModuleToggle>().apply {
@@ -370,30 +514,29 @@ fun DiscoverScreen(
         )
     }
 
+    /** 详情入口与快捷订阅菜单，仅读回当前订阅后进入编辑。 */
     @Composable
     fun PosterQuickMenu(item: MediaCardItem, dismiss: () -> Unit) {
+        val readbackFailed = moviePilotText("已订阅，规则读取失败，请到我的订阅中编辑")
         DropdownMenuItem(
-            text = { Text("查看影视详情") },
-            leadingIcon = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-            onClick = {
-                dismiss()
-                onOpenMedia(item)
-            },
-        )
-        DropdownMenuItem(
-            text = { Text("快捷添加订阅") },
+            text = { Text(moviePilotText("快捷添加订阅")) },
             leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },
             onClick = {
                 dismiss()
                 scope.launch {
-                    val (_, msg) = repository.quickSubscribeMediaCard(item)
+                    val (ok, msg, subId) = repository.quickSubscribeMediaCardFull(item)
                     snackbar?.showSnackbar(msg)
+                    if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(item.type)) {
+                        activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId)
+                        if (activeQuickSubscribeEditor == null) snackbar?.showSnackbar(readbackFailed)
+                    }
                 }
             },
         )
     }
 
     suspend fun loadAll() {
+        repository.fetchGlobalAgentPolicy()
         coroutineScope {
             val extraSourcesDef = async { repository.fetchRecommendSources() }
             val trendingDef = async { repository.fetchDiscoverTrending(1) }
@@ -405,15 +548,15 @@ fun DiscoverScreen(
 
             val loadedExtraSources = extraSourcesDef.await()
             extraRecommendSources = loadedExtraSources
-            val mergedMods = mergeDiscoverModules(context, loadedExtraSources)
+            val mergedMods = mergeDiscoverModules(context, loadedExtraSources, musicEnabled = repository.musicEnabled.value)
             modules.clear()
             modules.addAll(mergedMods)
 
             val enabledIds = modules.filter { it.enabled }.map { it.id }.toSet()
-            val musicDef = if ("douban_music" in enabledIds) async { repository.fetchMusicFeed("douban", 1) } else null
+            val musicDef = if (repository.musicEnabled.value && "douban_music" in enabledIds) async { repository.fetchMusicFeed("douban", 1) } else null
             val showingDef = if ("douban_showing" in enabledIds) async { repository.fetchDoubanShowing(1) } else null
             val top250Def = if ("douban_top250" in enabledIds) async { repository.fetchDoubanTop250(1) } else null
-            val pluginRailDefs = modules.filter { it.enabled && it.isPluginRecommend }.map { mod ->
+            val pluginRailDefs = modules.filter { it.enabled && it.isPluginRecommend && repository.allowsMediaType(it.subtitle) }.map { mod ->
                 mod.id to async { repository.fetchRecommendByApiPath(mod.apiPath.orEmpty(), page = 1) }
             }
 
@@ -475,18 +618,25 @@ fun DiscoverScreen(
      * 静默补拉媒体服务器内容（「最新入库」+「我的媒体库」），不重拉豆瓣、热门与插件推荐栏，
      * 也不改动滚动位置。空响应保留旧数据：接口层无法区分「库内确实为空」与「网络/服务器失败」，
      * 直接覆盖会让整栏消失（比旧内容更糟）。
+     * 前台恢复或通知失效触发时可同时补拉「继续观看」。
      */
-    suspend fun syncMediaContent() {
+    suspend fun syncMediaContent(includeContinueWatching: Boolean = false) {
         if (isSyncingMediaContent) return
         isSyncingMediaContent = true
         try {
             coroutineScope {
                 val latestDef = async { repository.fetchMediaServerLatest() }
                 val libsDef = async { repository.fetchMediaServerLibraries() }
+                val continueDef = if (includeContinueWatching) {
+                    async { repository.fetchContinueWatching() }
+                } else {
+                    null
+                }
                 val loadedLatest = latestDef.await()
                 val loadedLibraries = libsDef.await()
                 if (loadedLatest.isNotEmpty()) latestItems = loadedLatest
                 if (loadedLibraries.isNotEmpty()) mediaLibraries = loadedLibraries
+                if (continueDef != null) continueItems = continueDef.await()
                 mediaSyncedAtMs = System.currentTimeMillis()
                 syncDiscoverCache()
             }
@@ -506,9 +656,14 @@ fun DiscoverScreen(
 
     LaunchedEffect(repository) {
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
-            val refreshed = repository.fetchContinueWatching()
-            continueItems = refreshed
-            syncDiscoverCache()
+            coroutineScope {
+                val latestDef = async { repository.fetchMediaServerLatest() }
+                val refreshed = repository.fetchContinueWatching()
+                continueItems = refreshed
+                latestItems = latestDef.await()
+                // 不推进全量媒体同步时间，媒体库仍按自身过期策略刷新。
+                syncDiscoverCache()
+            }
         }
     }
 
@@ -518,7 +673,7 @@ fun DiscoverScreen(
         if (!isResumed) return@LaunchedEffect
         repository.contentInvalidationEvents.collect {
             if (repository.consumeContentInvalidations(DISCOVER_CONTENT_CONSUMER, MEDIA_LIBRARY_INVALIDATIONS).isEmpty()) return@collect
-            if (trending.isEmpty()) loadAll() else syncMediaContent()
+            if (trending.isEmpty()) loadAll() else syncMediaContent(includeContinueWatching = true)
         }
     }
 
@@ -528,14 +683,14 @@ fun DiscoverScreen(
         if (trending.isEmpty()) {
             loadAll()
         } else if (invalidated || System.currentTimeMillis() - mediaSyncedAtMs > MEDIA_CONTENT_STALE_MS) {
-            syncMediaContent()
+            syncMediaContent(includeContinueWatching = true)
         }
     }
 
     // 开启按需榜单（如豆瓣热映 / 豆瓣 Top250 / 热门音乐）时自动懒加载数据
     val showingEnabled = modules.any { it.id == "douban_showing" && it.enabled }
     val top250Enabled = modules.any { it.id == "douban_top250" && it.enabled }
-    val musicEnabled = modules.any { it.id == "douban_music" && it.enabled }
+    val musicEnabled = musicFeatureEnabled && modules.any { it.id == "douban_music" && it.enabled }
     LaunchedEffect(showingEnabled) {
         if (showingEnabled && doubanShowing.isEmpty()) doubanShowing = repository.fetchDoubanShowing(1)
     }
@@ -545,9 +700,9 @@ fun DiscoverScreen(
     LaunchedEffect(musicEnabled) {
         if (musicEnabled && musicAlbums.isEmpty()) musicAlbums = repository.fetchMusicFeed("douban", 1)
     }
-    val enabledPluginSpec = modules.filter { it.enabled && it.isPluginRecommend }.joinToString("|") { it.id }
+    val enabledPluginSpec = modules.filter { it.enabled && it.isPluginRecommend && repository.allowsMediaType(it.subtitle) }.joinToString("|") { it.id }
     LaunchedEffect(enabledPluginSpec) {
-        modules.filter { it.enabled && it.isPluginRecommend }.forEach { mod ->
+        modules.filter { it.enabled && it.isPluginRecommend && repository.allowsMediaType(it.subtitle) }.forEach { mod ->
             if (pluginRailItems[mod.id].isNullOrEmpty() && !mod.apiPath.isNullOrBlank()) {
                 val loaded = repository.fetchRecommendByApiPath(mod.apiPath, page = 1)
                 if (loaded.isNotEmpty()) {
@@ -558,6 +713,16 @@ fun DiscoverScreen(
         }
     }
 
+    LaunchedEffect(musicFeatureEnabled) {
+        if (!musicFeatureEnabled) {
+            musicAlbums = emptyList()
+            selectedAlbum = null
+            activeQuickSubscribeEditor = null
+        }
+    }
+    val visibleContinueItems = continueItems.filter { repository.allowsMediaType(it.type) }
+    val visibleLatestItems = latestItems.filter { repository.allowsMediaType(it.type) }
+    val visibleMediaLibraries = mediaLibraries.filter { repository.allowsMediaType(it.type) && (musicFeatureEnabled || it.serverType.lowercase() != "navidrome") }
     val heroItems = trending.take(6)
     val pagerState = rememberPagerState(pageCount = { heroItems.size.coerceAtLeast(1) })
 
@@ -829,7 +994,7 @@ fun DiscoverScreen(
                                                     )
                                                 } else {
                                                     Text(
-                                                        text = "查看详情",
+                                                        text = moviePilotText("查看详情"),
                                                         color = if (colors.isDark) Color.White.copy(alpha = 0.92f) else colors.textPrimary,
                                                         fontSize = 13.sp,
                                                         fontWeight = FontWeight.SemiBold,
@@ -873,21 +1038,32 @@ fun DiscoverScreen(
                     }
 
                     // 按用户编排顺序渲染全部 10 大发现模块
-                    modules.filter { it.enabled }.forEach { mod ->
+                    modules.filter { it.enabled && (musicFeatureEnabled || it.id != "douban_music") && repository.allowsMediaType(it.subtitle) }.forEach { mod ->
                         when (mod.id) {
-                            "continue" -> if (continueItems.isNotEmpty()) {
+                            "continue" -> if (visibleContinueItems.isNotEmpty()) {
                                 item(key = "mod_continue") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "继续观看",
+                                            title = moviePilotText("继续观看"),
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
-                                            items(continueItems, key = { "cw_${it.server}_${it.id}_${it.title}" }, contentType = { "continue_card" }) { cw ->
+                                            items(visibleContinueItems, key = { "cw_${it.server}_${it.id}_${it.title}" }, contentType = { "continue_card" }) { cw ->
                                                 val (cwZoomTrackModifier, captureCwZoomSource) = rememberMediaZoomSourceTracker(cornerRadius = 16.dp)
+                                                val cwKey = continueBlurayKey(cw)
+                                                // 卡片进入可视区后按需探测一次蓝光，命中才显示角标。
+                                                LaunchedEffect(cwKey) {
+                                                    if (!BlurayNative.available) return@LaunchedEffect
+                                                    if (cwKey in blurayProbedKeys || blurayPresence.containsKey(cwKey)) return@LaunchedEffect
+                                                    if (!isMovieContinue(cw) || cw.id.isBlank() || cw.server.isBlank()) return@LaunchedEffect
+                                                    blurayProbedKeys += cwKey
+                                                    val manifest = repository.fetchVideoStreamInfo(cw.id, cw.server) ?: return@LaunchedEffect
+                                                    val probed = BlurayProbe.probe(cw.id, manifest) ?: return@LaunchedEffect
+                                                    if (probed.isBluray && BlurayNative.supportsMenu(probed.isIso)) blurayPresence[cwKey] = probed
+                                                }
                                                 Column(
                                                     modifier = Modifier
                                                         .width(landscapeCardWidth)
@@ -911,77 +1087,45 @@ fun DiscoverScreen(
                                                                     null to null
                                                                 }
                                                                 if (manifest != null) {
-                                                                    val activeServer = manifest.server.ifBlank { cw.server }
-                                                                    val activeServerType = manifest.serverType.ifBlank { cw.serverType }
-                                                                    val episodeQueue = if (manifest.mediaType != "audio" && siblingBundle != null) {
-                                                                        val (epDetail, siblingEps, _) = siblingBundle
-                                                                        val seriesPrefix = epDetail.seriesName.ifBlank { cw.title }
-                                                                        siblingEps.mapIndexed { idx, ep ->
-                                                                            val epNum = ep.episodeNumber ?: (idx + 1)
-                                                                            val epSrv = ep.server.ifBlank { epDetail.server.ifBlank { activeServer } }
-                                                                            val epTitle = "$seriesPrefix E%02d · ${ep.title.ifBlank { "第 $epNum 集" }}".format(epNum)
-                                                                            MediaPlaybackRequest(
-                                                                                url = "",
-                                                                                title = epTitle,
-                                                                                subtitle = epSrv,
-                                                                                artworkUrl = ep.thumb ?: ep.backdrop ?: ep.poster ?: epDetail.poster ?: cw.image,
-                                                                                isAudio = false,
-                                                                                itemId = ep.itemId,
-                                                                                server = epSrv,
-                                                                                serverType = epDetail.serverType.ifBlank { activeServerType },
-                                                                                resumePositionMs = ep.resumePositionMs,
-                                                                                queueIndex = idx,
-                                                                                lazySpec = QueueTrackSpec.MediaServerItem(
-                                                                                    itemId = ep.itemId,
-                                                                                    server = epSrv,
-                                                                                ),
-                                                                            )
+                                                                    val probed = blurayPresence[cwKey] ?: if (BlurayNative.available && isMovieContinue(cw)) {
+                                                                        BlurayProbe.probe(manifest.itemId, manifest)?.also { result ->
+                                                                            blurayProbedKeys += cwKey
+                                                                            if (result.isBluray && BlurayNative.supportsMenu(result.isIso)) blurayPresence[cwKey] = result
                                                                         }
                                                                     } else {
-                                                                        emptyList()
+                                                                        null
                                                                     }
-                                                                    val episodeQueueIndex = if (episodeQueue.isNotEmpty() && siblingBundle != null) {
-                                                                        siblingBundle.third
+                                                                    val reachable = if (probed?.isBluray == true && BlurayNative.supportsMenu(probed.isIso) && !probed.path.isNullOrBlank()) {
+                                                                        runCatching {
+                                                                            withTimeoutOrNull(5_000L) {
+                                                                                probeBlurayReachable(probed.path.orEmpty())
+                                                                            } ?: false
+                                                                        }.getOrDefault(false)
                                                                     } else {
-                                                                        0
+                                                                        false
                                                                     }
-                                                                    onPlayMedia(
-                                                                        MediaPlaybackRequest(
-                                                                            url = manifest.contentUrl,
-                                                                            title = manifest.title.ifBlank { cw.title },
-                                                                            subtitle = cw.subtitle,
-                                                                            artworkUrl = cw.image,
-                                                                            isAudio = manifest.mediaType == "audio",
-                                                                            headers = manifest.headers,
-                                                                            sameOriginHeaders = manifest.sameOriginHeaders,
-                                                                            streamHeaders = manifest.streamHeaders,
-                                                                            proxyFallbackUrl = manifest.proxyFallbackUrl,
-                                                                            activeRouteKind = manifest.activeRouteKind,
-                                                                            fallbackRoutes = manifest.fallbackRoutes,
-                                                                            originUrl = manifest.originUrl,
-                                                                            itemId = manifest.itemId,
-                                                                            server = activeServer,
-                                                                            serverType = activeServerType,
-                                                                            mediaSourceId = manifest.mediaSourceId.orEmpty(),
-                                                                            playSessionId = manifest.playSessionId,
-                                                                            progressSyncMode = manifest.progressSyncMode,
-                                                                            resumePositionMs = manifest.resumePositionMs,
-                                                                            chapters = manifest.chapters,
-                                                                            subtitles = manifest.subtitles.map {
-                                                                                SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
-                                                                            },
-                                                                            queue = episodeQueue,
-                                                                            queueIndex = episodeQueueIndex,
-                                                                            danmakuEnabled = manifest.danmakuEnabled,
-                                                                            seriesName = manifest.seriesName,
-                                                                            seasonNumber = manifest.seasonNumber,
-                                                                            episodeNumber = manifest.episodeNumber,
-                                                                            year = manifest.year,
-                                                                            tmdbId = manifest.tmdbId,
-                                                                            fileName = manifest.fileName,
-                                                                            fileSize = manifest.fileSize,
-                                                                        ),
-                                                                    )
+                                                                    if (probed?.isBluray == true && reachable) {
+                                                                        // 弹窗用竖版海报：继续观看接口给的是横版背景，这里按需补一次条目详情。
+                                                                        val posterUrl = runCatching {
+                                                                            repository.fetchMediaServerItemDetail(
+                                                                                itemId = cw.id,
+                                                                                server = cw.server,
+                                                                                enrichMetadata = false,
+                                                                            )?.poster
+                                                                        }.getOrNull()?.takeIf { it.isNotBlank() }
+                                                                        pendingBlurayContinue = PendingBlurayContinue(
+                                                                            cw,
+                                                                            manifest,
+                                                                            siblingBundle,
+                                                                            probed,
+                                                                            posterUrl,
+                                                                        )
+                                                                    } else {
+                                                                        if (probed?.isBluray == true) {
+                                                                            snackbar?.showSnackbar(discUnavailable)
+                                                                        }
+                                                                        playContinue(cw, manifest, siblingBundle)
+                                                                    }
                                                                 } else {
                                                                     captureCwZoomSource()
                                                                     onOpenMedia(
@@ -1042,13 +1186,31 @@ fun DiscoverScreen(
                                                                 Text(cw.server, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                                             }
                                                         }
+                                                        if (blurayPresence.containsKey(cwKey)) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .align(Alignment.TopEnd)
+                                                                    .padding(8.dp)
+                                                                    .clip(CircleShape)
+                                                                    .background(Color.Black.copy(alpha = 0.56f))
+                                                                    .padding(5.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Rounded.Album,
+                                                                    contentDescription = moviePilotText("蓝光原盘"),
+                                                                    tint = colors.accent,
+                                                                    modifier = Modifier.size(13.dp),
+                                                                )
+                                                            }
+                                                        }
                                                         Column(
                                                             modifier = Modifier
                                                                 .align(Alignment.BottomStart)
                                                                 .fillMaxWidth()
                                                                 .padding(10.dp),
                                                         ) {
-                                                            Text("看到 ${cw.percent}%", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                                            Text(moviePilotText("看到 %d%%", cw.percent), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                                             Spacer(Modifier.height(4.dp))
                                                             Box(
                                                                 modifier = Modifier
@@ -1083,7 +1245,7 @@ fun DiscoverScreen(
                                 item(key = "mod_movies") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "热门电影",
+                                            title = moviePilotText("热门电影"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1112,7 +1274,7 @@ fun DiscoverScreen(
                                 item(key = "mod_tvs") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "热门剧集",
+                                            title = moviePilotText("热门剧集"),
                                             onClickMore = { onOpenExplore("tmdb_tvs") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1141,7 +1303,7 @@ fun DiscoverScreen(
                                 item(key = "mod_trending") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "本周趋势",
+                                            title = moviePilotText("本周趋势"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1212,7 +1374,7 @@ fun DiscoverScreen(
                                 item(key = "mod_music") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "热门音乐",
+                                            title = moviePilotText("热门音乐"),
                                             onClickMore = { onOpenExplore("music") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1220,7 +1382,8 @@ fun DiscoverScreen(
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            items(musicAlbums, key = { "dm_${it.id}_${it.title}" }) { album ->
+                                            items(musicAlbumItems, key = { it.key }) { entry ->
+                                                val album = entry.album
                                                 val side = posterWidth + 14.dp
                                                 Column(
                                                     modifier = Modifier
@@ -1264,7 +1427,7 @@ fun DiscoverScreen(
                                 item(key = "mod_douban_showing") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "豆瓣热映",
+                                            title = moviePilotText("豆瓣热映"),
                                             onClickMore = { onOpenExplore("douban_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1293,7 +1456,7 @@ fun DiscoverScreen(
                                 item(key = "mod_douban_top250") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "豆瓣 Top250",
+                                            title = moviePilotText("豆瓣 Top250"),
                                             onClickMore = { onOpenExplore("douban_movies") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
@@ -1318,18 +1481,18 @@ fun DiscoverScreen(
                                 }
                             }
 
-                            "latest" -> if (latestItems.isNotEmpty()) {
+                            "latest" -> if (visibleLatestItems.isNotEmpty()) {
                                 item(key = "mod_latest") {
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "最新入库",
+                                            title = moviePilotText("最新入库"),
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
-                                            items(latestItems, key = { "lat_${it.serverName}_${it.serverItemId}_${it.resolvedId}_${it.title}" }, contentType = { "poster" }) { item ->
+                                            items(visibleLatestItems, key = { "lat_${it.serverName}_${it.serverItemId}_${it.resolvedId}_${it.title}" }, contentType = { "poster" }) { item ->
                                                 NativePosterCard(
                                                     title = item.title,
                                                     year = item.year,
@@ -1346,12 +1509,12 @@ fun DiscoverScreen(
                                 }
                             }
 
-                            "libraries" -> if (mediaLibraries.isNotEmpty()) {
+                            "libraries" -> if (visibleMediaLibraries.isNotEmpty()) {
                                 item(key = "mod_libraries") {
-                                    val firstLib = mediaLibraries.first()
+                                    val firstLib = visibleMediaLibraries.first()
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
-                                            title = "我的媒体库",
+                                            title = moviePilotText("我的媒体库"),
                                             subtitle = firstLib.server,
                                             subtitleLeading = if (firstLib.server.isNotBlank()) {
                                                 {
@@ -1370,13 +1533,14 @@ fun DiscoverScreen(
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
-                                            items(mediaLibraries, key = { "${it.server}_${it.id}" }) { lib ->
+                                            items(visibleMediaLibraries, key = { "${it.server}_${it.id}" }) { lib ->
                                                 var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
                                                 // 纯净封面呈现（不叠标题遮罩避免挡住封面自带文字），左上角展示服务器品牌图标，右上角展示入库数量；与继续观看/本周趋势共用 16:9 尺寸。
                                                 Box(
                                                     modifier = Modifier
                                                         .width(landscapeCardWidth)
                                                         .aspectRatio(16f / 9f)
+                                                        .petCardEdge()
                                                         .clip(RoundedCornerShape(18.dp))
                                                         .background(colors.surfaceContainerHigh)
                                                         .border(0.7.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
@@ -1462,25 +1626,25 @@ fun DiscoverScreen(
                             "categories" -> {
                                 item(key = "mod_categories") {
                                     val categoryEntries = listOf(
-                                        Triple("TMDB 电影", "tmdb_movies", movies.firstOrNull()?.posterPath),
-                                        Triple("TMDB 剧集", "tmdb_tvs", tvs.firstOrNull()?.posterPath),
+                                        Triple(moviePilotText("TMDB 电影"), "tmdb_movies", movies.firstOrNull()?.posterPath),
+                                        Triple(moviePilotText("TMDB 剧集"), "tmdb_tvs", tvs.firstOrNull()?.posterPath),
                                         Triple(
-                                            "豆瓣电影",
+                                            moviePilotText("豆瓣电影"),
                                             "douban_movies",
                                             doubanShowing.firstOrNull()?.posterPath
                                                 ?: doubanTop250.firstOrNull()?.posterPath
                                                 ?: movies.getOrNull(1)?.posterPath,
                                         ),
-                                        Triple("豆瓣剧集", "douban_tvs", tvs.getOrNull(1)?.posterPath ?: movies.getOrNull(2)?.posterPath),
-                                        Triple("Bangumi 番剧", "bangumi", tvs.getOrNull(2)?.posterPath ?: tvs.firstOrNull()?.posterPath),
-                                        Triple("音乐探索", "music", musicAlbums.firstOrNull()?.coverUrl ?: movies.getOrNull(3)?.posterPath),
-                                    )
+                                        Triple(moviePilotText("豆瓣剧集"), "douban_tvs", tvs.getOrNull(1)?.posterPath ?: movies.getOrNull(2)?.posterPath),
+                                        Triple(moviePilotText("Bangumi 番剧"), "bangumi", tvs.getOrNull(2)?.posterPath ?: tvs.firstOrNull()?.posterPath),
+                                        Triple(moviePilotText("音乐探索"), "music", musicAlbums.firstOrNull()?.coverUrl ?: movies.getOrNull(3)?.posterPath),
+                                    ).filter { musicFeatureEnabled || it.second != "music" }
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                         modifier = Modifier.padding(horizontal = margin),
                                     ) {
                                         NativeSectionHeader(
-                                            title = "分类浏览",
+                                            title = moviePilotText("分类浏览"),
                                             onClickMore = { onOpenExplore("tmdb_movies") },
                                         )
                                         categoryEntries.chunked(categoryCols).forEach { row ->
@@ -1561,7 +1725,7 @@ fun DiscoverScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                                    Text("自定义发现模块", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(moviePilotText("自定义发现模块"), color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
@@ -1594,14 +1758,14 @@ fun DiscoverScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column {
-                        Text("编辑发现模块", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("开关显隐并调整首页模块展示顺序", color = colors.textSecondary, fontSize = 12.5.sp)
+                        Text(moviePilotText("编辑发现模块"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(moviePilotText("开关显隐并调整首页模块展示顺序"), color = colors.textSecondary, fontSize = 12.5.sp)
                     }
                     NativeAdaptivePill(
-                        title = "恢复默认",
+                        title = moviePilotText("恢复默认"),
                         selected = false,
                         onClick = {
-                            val reset = mergeDiscoverModules(context, extraRecommendSources, forceResetDefaults = true)
+                            val reset = mergeDiscoverModules(context, extraRecommendSources, forceResetDefaults = true, musicEnabled = musicFeatureEnabled)
                             modules.clear()
                             modules.addAll(reset)
                             savePersistedDiscoverModules(context, modules)
@@ -1612,7 +1776,7 @@ fun DiscoverScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 ) {
-                    items(modules.size, key = { modules[it].id }) { idx ->
+                    items(modules.indices.filter { musicFeatureEnabled || (modules[it].id != "douban_music" && repository.allowsMediaType(modules[it].subtitle)) }, key = { modules[it].id }) { idx ->
                         val mod = modules[idx]
                         CinematicPanel(padding = 12.dp, showsShadow = false) {
                             Row(
@@ -1622,7 +1786,7 @@ fun DiscoverScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        mod.title,
+                                        if (mod.isPluginRecommend) mod.title else moviePilotText(mod.title),
                                         color = colors.textPrimary,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
@@ -1631,7 +1795,9 @@ fun DiscoverScreen(
                                     )
                                     if (mod.isPluginRecommend) {
                                         Text(
-                                            text = if (mod.subtitle.isNotBlank()) "插件推荐 · ${mod.subtitle}" else "插件推荐榜单",
+                                            text = if (mod.subtitle.isNotBlank()) {
+                                                moviePilotText("插件推荐 · %@", moviePilotText(mod.subtitle))
+                                            } else moviePilotText("插件推荐榜单"),
                                             color = colors.textMuted,
                                             fontSize = 11.5.sp,
                                             maxLines = 1,
@@ -1651,7 +1817,7 @@ fun DiscoverScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
-                                        contentDescription = "上移",
+                                        contentDescription = moviePilotText("上移"),
                                         tint = if (idx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1669,7 +1835,7 @@ fun DiscoverScreen(
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
-                                        contentDescription = "下移",
+                                        contentDescription = moviePilotText("下移"),
                                         tint = if (idx < modules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -1697,6 +1863,8 @@ fun DiscoverScreen(
 
     // 发现页点击「热门音乐」方卡后的专辑详情与试听弹层
     selectedAlbum?.let { album ->
+        var adding by remember(album) { mutableStateOf(false) }
+        var added by remember(album) { mutableStateOf(false) }
         var subMsg by remember(album.id) { mutableStateOf<String?>(null) }
         var isResolvingStream by remember(album.id) { mutableStateOf(false) }
         val coverSize = if (compactHeight) 120.dp else 176.dp
@@ -1729,12 +1897,30 @@ fun DiscoverScreen(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
+                        enabled = !adding && !added && album.hasServerIdentity,
                         onClick = {
+                            if (adding || added) return@Button
+                            adding = true
                             scope.launch {
-                                val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(
-                                    SubscribeItemDto(name = album.title, year = album.year, type = "音乐", mediaSource = album.source, mediaId = album.id),
-                                )
-                                subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                try {
+                                    val (ok, msg, subId) = repository.subscribeMusicAlbumFull(
+                                        album.title, album.source, album.lookupAlbumId, album.year, album.totalTracks,
+                                    )
+                                    added = ok
+                                    subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                    if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
+                                        val detail = repository.fetchSubscriptionDetail(subId)
+                                        if (selectedAlbum != album) return@launch
+                                        if (detail != null) {
+                                            selectedAlbum = null
+                                            activeQuickSubscribeEditor = detail
+                                        } else {
+                                            subMsg = "已订阅，规则读取失败，请到我的订阅中编辑"
+                                        }
+                                    }
+                                } finally {
+                                    adding = false
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = colors.surfaceContainerHigh, contentColor = colors.textPrimary),
@@ -1743,7 +1929,7 @@ fun DiscoverScreen(
                     ) {
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("订阅专辑", fontWeight = FontWeight.Bold)
+                        Text(if (added) "已订阅" else if (adding) "订阅中…" else "订阅专辑", fontWeight = FontWeight.Bold)
                     }
                     Button(
                         enabled = !isResolvingStream,
@@ -1794,6 +1980,171 @@ fun DiscoverScreen(
                 Spacer(Modifier.height(18.dp))
             }
         }
+    }
+
+    activeQuickSubscribeEditor?.let { editing ->
+        SubscribeEditorSheet(
+            item = editing,
+            repository = repository,
+            isSaving = isSavingQuickEditor,
+            onDismiss = { if (!isSavingQuickEditor) activeQuickSubscribeEditor = null },
+            onDelete = if (editing.id > 0) {
+                {
+                    scope.launch {
+                        isSavingQuickEditor = true
+                        val ok = repository.deleteSubscription(editing.id)
+                        isSavingQuickEditor = false
+                        if (ok) {
+                            activeQuickSubscribeEditor = null
+                            snackbar?.showSnackbar("已取消订阅「${editing.name}」")
+                        } else {
+                            snackbar?.showSnackbar("取消订阅失败，请稍后重试")
+                        }
+                    }
+                }
+            } else null,
+            onSave = { updated ->
+                scope.launch {
+                    isSavingQuickEditor = true
+                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
+                    isSavingQuickEditor = false
+                    if (ok) {
+                        activeQuickSubscribeEditor = null
+                        snackbar?.showSnackbar("订阅规则已更新")
+                    } else {
+                        snackbar?.showSnackbar(msg)
+                    }
+                }
+            },
+        )
+    }
+
+    pendingBlurayContinue?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { pendingBlurayContinue = null },
+            title = { Text("蓝光原盘") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 54.dp, height = 76.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.surfaceContainerHigh),
+                        ) {
+                            val posterUrl = pending.posterUrl
+                            if (!posterUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = posterUrl,
+                                    contentDescription = pending.item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                pending.item.title,
+                                color = colors.textPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                "看到 ${pending.item.percent}% · 蓝光原盘",
+                                color = colors.textMuted,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+                    Text(
+                        "可直接从 ${pending.item.percent}% 继续播放正片，也可以进入完整蓝光菜单。",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        onClick = {
+                            pendingBlurayContinue = null
+                            playContinue(pending.item, pending.manifest, pending.siblingBundle)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.accent,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                "继续播放",
+                                color = colors.primaryButtonFg,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                "从 ${pending.item.percent}% 接着看正片",
+                                color = colors.primaryButtonFg.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            pendingBlurayContinue = null
+                            scope.launch {
+                                val opened = onOpenBlurayMenu(
+                                    pending.manifest.title.ifBlank { pending.item.title },
+                                    pending.posterUrl,
+                                    pending.presence.path,
+                                    pending.manifest.itemId,
+                                    pending.manifest.server.ifBlank { pending.item.server },
+                                    pending.manifest.resumePositionMs,
+                                    pending.manifest.chapters,
+                                    pending.manifest.playSessionId,
+                                    pending.manifest.mediaSourceId,
+                                )
+                                if (!opened) {
+                                    snackbar?.showSnackbar("无法访问蓝光目录，已直接继续播放")
+                                    playContinue(pending.item, pending.manifest, pending.siblingBundle)
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, colors.textSecondary.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                "进入蓝光菜单",
+                                color = colors.textPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "浏览完整碟片菜单",
+                                color = colors.textMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+            },
+        )
     }
 }
 
@@ -1885,7 +2236,7 @@ private fun TelevisionRefreshButton(
     ) {
         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(if (refreshing) "刷新中…" else "刷新")
+        Text(moviePilotText(if (refreshing) "刷新中…" else "刷新"))
     }
 }
 
@@ -1907,6 +2258,7 @@ fun ExploreScreen(
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
     onPlayAudio: (MediaPlaybackRequest) -> Unit = {},
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -1919,7 +2271,7 @@ fun ExploreScreen(
     val posterGridState = rememberLazyGridState()
     val musicGridState = rememberLazyGridState()
 
-    val sources = remember {
+    val sources = remember(musicFeatureEnabled) {
         listOf(
             ExploreSourceTab("tmdb_movies", "TheMovieDB", "电影", "logo_tmdb"),
             ExploreSourceTab("tmdb_tvs", "TheMovieDB", "剧集", "logo_tmdb"),
@@ -1927,7 +2279,7 @@ fun ExploreScreen(
             ExploreSourceTab("douban_tvs", "豆瓣", "剧集", "logo_douban"),
             ExploreSourceTab("bangumi", "Bangumi", "番剧", "logo_bangumi"),
             ExploreSourceTab("music", "音乐", "榜单与专辑", "logo_musicbrainz"),
-        )
+        ).filter { musicFeatureEnabled || it.id != "music" }
     }
     val tmdbSorts = listOf("热门", "最新", "高分")
     val tmdbGenres = listOf("全部类型", "动作", "科幻", "动画", "喜剧", "剧情", "悬疑", "犯罪", "奇幻")
@@ -1980,9 +2332,13 @@ fun ExploreScreen(
     var canLoadMore by remember(cacheKey) { mutableStateOf(initialCached?.hasMore ?: true) }
     var items by remember(cacheKey) { mutableStateOf(initialCached?.items.orEmpty()) }
     var musicAlbums by remember(cacheKey) { mutableStateOf(initialCached?.musicAlbums.orEmpty()) }
+    val musicAlbumItems = remember(musicAlbums) { buildMusicAlbumLazyItems(musicAlbums) }
     var selectedAlbum by remember { mutableStateOf<MusicAlbumDto?>(null) }
+    var activeQuickSubscribeEditor by remember { mutableStateOf<SubscribeItemDto?>(null) }
+    var isSavingQuickEditor by remember { mutableStateOf(false) }
 
     suspend fun reloadCurrent(showMainLoader: Boolean = true) {
+        if (!repository.musicEnabled.value && activeSource == "music") { activeSource = "tmdb_movies"; return }
         if (showMainLoader) isLoading = true
         page = 1
         canLoadMore = true
@@ -2037,6 +2393,14 @@ fun ExploreScreen(
         }
     }
 
+    LaunchedEffect(musicFeatureEnabled) {
+        if (!musicFeatureEnabled) {
+            if (activeSource == "music") activeSource = "tmdb_movies"
+            musicAlbums = emptyList()
+            selectedAlbum = null
+        }
+    }
+
     LaunchedEffect(cacheKey) {
         val existing = repository.cachedExplore[cacheKey]
         val alreadyLoaded = if (activeSource == "music") existing?.musicAlbums?.isNotEmpty() == true
@@ -2082,7 +2446,7 @@ fun ExploreScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             Spacer(Modifier.height(if (compactHeight) 6.dp else 12.dp))
 
-        if (activeSource == "music") {
+        if (musicFeatureEnabled && activeSource == "music") {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = margin),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2140,7 +2504,8 @@ fun ExploreScreen(
                             )
                         }
                     }
-                    items(musicAlbums, key = { it.id + it.title }) { album ->
+                    items(musicAlbumItems, key = { it.key }) { entry ->
+                        val album = entry.album
                         CinematicPanel(
                             padding = 10.dp,
                             cornerRadius = 20.dp,
@@ -2290,21 +2655,17 @@ fun ExploreScreen(
                                 onClick = { onOpenMedia(item) },
                                 contextMenuContent = { dismiss ->
                                     DropdownMenuItem(
-                                        text = { Text("查看影视详情") },
-                                        leadingIcon = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                                        onClick = {
-                                            dismiss()
-                                            onOpenMedia(item)
-                                        },
-                                    )
-                                    DropdownMenuItem(
                                         text = { Text("快捷添加订阅") },
                                         leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null) },
                                         onClick = {
                                             dismiss()
                                             scope.launch {
-                                                val (_, msg) = repository.quickSubscribeMediaCard(item)
+                                                val (ok, msg, subId) = repository.quickSubscribeMediaCardFull(item)
                                                 snackbar?.showSnackbar(msg)
+                                                if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe(item.type)) {
+                                                    activeQuickSubscribeEditor = repository.fetchSubscriptionDetail(subId)
+                                                    if (activeQuickSubscribeEditor == null) snackbar?.showSnackbar("已订阅，规则读取失败，请到我的订阅中编辑")
+                                                }
                                             }
                                         },
                                     )
@@ -2321,6 +2682,8 @@ fun ExploreScreen(
 
     // 音乐专辑详情与订阅/试听弹窗
     selectedAlbum?.let { album ->
+        var adding by remember(album) { mutableStateOf(false) }
+        var added by remember(album) { mutableStateOf(false) }
         var subMsg by remember(album.id) { mutableStateOf<String?>(null) }
         var isResolvingStream by remember(album.id) { mutableStateOf(false) }
         val coverSize = if (compactHeight) 124.dp else 188.dp
@@ -2353,12 +2716,30 @@ fun ExploreScreen(
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
+                        enabled = !adding && !added && album.hasServerIdentity,
                         onClick = {
+                            if (adding || added) return@Button
+                            adding = true
                             scope.launch {
-                                val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(
-                                    SubscribeItemDto(name = album.title, year = album.year, type = "音乐", mediaSource = album.source, mediaId = album.id),
-                                )
-                                subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                try {
+                                    val (ok, msg, subId) = repository.subscribeMusicAlbumFull(
+                                        album.title, album.source, album.lookupAlbumId, album.year, album.totalTracks,
+                                    )
+                                    added = ok
+                                    subMsg = if (ok) "已添加音乐专辑订阅" else msg
+                                    if (ok && subId != null && subId > 0 && repository.shouldShowEditDialogOnSubscribe("音乐")) {
+                                        val detail = repository.fetchSubscriptionDetail(subId)
+                                        if (selectedAlbum != album) return@launch
+                                        if (detail != null) {
+                                            selectedAlbum = null
+                                            activeQuickSubscribeEditor = detail
+                                        } else {
+                                            subMsg = "已订阅，规则读取失败，请到我的订阅中编辑"
+                                        }
+                                    }
+                                } finally {
+                                    adding = false
+                                }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
@@ -2370,7 +2751,7 @@ fun ExploreScreen(
                     ) {
                         Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("订阅专辑", fontWeight = FontWeight.Bold)
+                        Text(if (added) "已订阅" else if (adding) "订阅中…" else "订阅专辑", fontWeight = FontWeight.Bold)
                     }
                     Button(
                         enabled = !isResolvingStream,
@@ -2431,6 +2812,43 @@ fun ExploreScreen(
             }
         }
     }
+
+    activeQuickSubscribeEditor?.let { editing ->
+        SubscribeEditorSheet(
+            item = editing,
+            repository = repository,
+            isSaving = isSavingQuickEditor,
+            onDismiss = { if (!isSavingQuickEditor) activeQuickSubscribeEditor = null },
+            onDelete = if (editing.id > 0) {
+                {
+                    scope.launch {
+                        isSavingQuickEditor = true
+                        val ok = repository.deleteSubscription(editing.id)
+                        isSavingQuickEditor = false
+                        if (ok) {
+                            activeQuickSubscribeEditor = null
+                            snackbar?.showSnackbar("已取消订阅「${editing.name}」")
+                        } else {
+                            snackbar?.showSnackbar("取消订阅失败，请稍后重试")
+                        }
+                    }
+                }
+            } else null,
+            onSave = { updated ->
+                scope.launch {
+                    isSavingQuickEditor = true
+                    val (ok, msg) = repository.createOrUpdateSubscriptionWithMessage(updated, isUpdate = true)
+                    isSavingQuickEditor = false
+                    if (ok) {
+                        activeQuickSubscribeEditor = null
+                        snackbar?.showSnackbar("订阅规则已更新")
+                    } else {
+                        snackbar?.showSnackbar(msg)
+                    }
+                }
+            },
+        )
+    }
 }
 
 /**
@@ -2441,14 +2859,16 @@ fun ExploreScreen(
 @Composable
 fun GlobalSearchScreen(
     repository: MoviePilotRepository,
-    initialQuery: String = "",
-    initialKind: String = "media",
+    searchState: GlobalSearchState,
     onBack: () -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenPerson: (com.moviepilot.rustbridge.MediaPersonDto) -> Unit = {},
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
     onPlayLibraryItem: (MediaPlaybackRequest) -> Unit,
 ) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val searchSessionOwner by repository.globalSearchSession.collectAsState()
+    searchState.bindSession(searchSessionOwner) { repository.isGlobalSearchSessionCurrent(searchSessionOwner) }
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -2457,18 +2877,18 @@ fun GlobalSearchScreen(
     val musicCols = AdaptiveDeviceLayout.squareGridColumns()
     val scope = rememberCoroutineScope()
 
-    var query by remember { mutableStateOf(initialQuery) }
-    var kind by remember { mutableStateOf(initialKind) }
-    var results by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
-    var isSearching by remember { mutableStateOf(false) }
+    var query by searchState.query
+    var kind by searchState.kind
+    val results by searchState.results
+    val isSearching by searchState.isSearching
     var playError by remember { mutableStateOf<String?>(null) }
     var seriesPickerTarget by remember { mutableStateOf<MediaCardItem?>(null) }
     var resolvingMusicId by remember { mutableStateOf<String?>(null) }
 
-    var mediaSources by remember { mutableStateOf<List<MediaSearchSourceDto>>(emptyList()) }
-    var isLoadingSources by remember { mutableStateOf(false) }
-    var selectedSourcesByKind by remember { mutableStateOf<Map<String, Set<String>>>(emptyMap()) }
-    var libraryTypeFilter by remember { mutableStateOf("全部") }
+    val mediaSources by searchState.mediaSources
+    val isLoadingSources by searchState.isLoadingSources
+    var selectedSourcesByKind by searchState.selectedSourcesByKind
+    var libraryTypeFilter by searchState.libraryTypeFilter
     var showSourceMenu by remember { mutableStateOf(false) }
     var showLibraryTypeMenu by remember { mutableStateOf(false) }
 
@@ -2478,47 +2898,48 @@ fun GlobalSearchScreen(
         "person" to "人物",
         "music" to "音乐",
         "collection" to "合集",
-    )
-    val libraryFilterOptions = listOf("全部", "电影", "电视剧", "音乐")
+    ).filter { musicFeatureEnabled || it.first != "music" }
+    val libraryFilterOptions = listOf("全部", "电影", "电视剧", "音乐").filter { repository.allowsMediaType(it) }
     val quickTags = listOf("奥德赛", "钢铁侠", "超感神探", "庆余年", "星际穿越", "沙丘", "三体")
 
-    val availableSourcesForKind = remember(mediaSources, kind) {
-        mediaSources.filter { it.supports(kind) }
+    val availableSourcesForKind = remember(mediaSources, kind, musicFeatureEnabled) {
+        mediaSources.filter { it.supports(kind) && repository.allowsMediaSource(it.id) }
     }
     val activeSelectedSources = remember(selectedSourcesByKind, kind, availableSourcesForKind) {
         val raw = selectedSourcesByKind[kind].orEmpty()
         if (availableSourcesForKind.isEmpty()) raw else raw.intersect(availableSourcesForKind.map { it.id }.toSet())
     }
 
-    LaunchedEffect(Unit) {
-        isLoadingSources = true
-        val loaded = repository.fetchMediaSearchSources()
-        mediaSources = loaded
-        isLoadingSources = false
+    LaunchedEffect(searchState, searchSessionOwner) {
+        searchState.loadSources { repository.fetchMediaSearchSources() }
     }
 
-    LaunchedEffect(query, kind, activeSelectedSources, libraryTypeFilter) {
+    LaunchedEffect(searchState, searchSessionOwner, query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled) {
+        if (!musicFeatureEnabled && kind == "music") { kind = "media"; searchState.clearResults(); return@LaunchedEffect }
+        if (!musicFeatureEnabled && libraryTypeFilter == "音乐") { libraryTypeFilter = "全部"; return@LaunchedEffect }
         playError = null
         if (query.isNotBlank()) {
-            isSearching = true
             val libTypes = if (kind == "library" && libraryTypeFilter != "全部") {
                 listOf(libraryTypeFilter)
             } else {
-                emptyList()
+                if (!musicFeatureEnabled && kind == "library") listOf("电影", "电视剧") else emptyList()
             }
-            results = repository.searchMedia(
-                keyword = query,
-                kind = kind,
-                page = 1,
-                sources = activeSelectedSources,
-                libraryTypes = libTypes,
-            )
-            isSearching = false
+            val request = GlobalSearchRequest(query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled)
+            searchState.search(request) {
+                repository.searchMedia(
+                    keyword = request.query,
+                    kind = request.kind,
+                    page = 1,
+                    sources = request.sources,
+                    libraryTypes = libTypes,
+                ).filter { repository.allowsMediaType(it.type) }
+            }
         } else {
-            results = emptyList()
+            searchState.clearResults()
         }
     }
 
+    /** 播放队列取自当前条目保留的结果，详情返回后仍对应同一搜索上下文。 */
     fun buildMusicSearchQueue(): List<MediaPlaybackRequest> =
         results.mapIndexed { idx, entry ->
             MediaPlaybackRequest(
@@ -2537,6 +2958,7 @@ fun GlobalSearchScreen(
             )
         }
 
+    /** 只为用户选中的当前音乐结果解析播放地址。 */
     fun playMusicResultAt(index: Int) {
         val item = results.getOrNull(index) ?: return
         if (resolvingMusicId != null) return
@@ -2601,7 +3023,7 @@ fun GlobalSearchScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (query.isEmpty()) {
                             Text(
-                                "搜索电影、剧集、媒体库、人物或音乐...",
+                                "搜索媒体、媒体库、人物或合集...",
                                 color = colors.textMuted,
                                 fontSize = 15.sp,
                                 maxLines = 1,
@@ -2824,7 +3246,7 @@ fun GlobalSearchScreen(
                         }
                     }
                     Text(
-                        text = "切换上方分类胶囊可精准检索媒体库、演职员、音乐与合集",
+                        text = "切换上方分类胶囊可精准检索各类内容",
                         color = colors.textMuted,
                         fontSize = 12.5.sp,
                         modifier = Modifier.padding(top = 4.dp),
@@ -2846,6 +3268,7 @@ fun GlobalSearchScreen(
                 }
             } else if (kind == "person") {
                 LazyVerticalGrid(
+                    state = searchState.personGridState,
                     columns = GridCells.Fixed(columns),
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2886,6 +3309,7 @@ fun GlobalSearchScreen(
                 }
             } else if (kind == "music") {
                 LazyVerticalGrid(
+                    state = searchState.musicGridState,
                     columns = GridCells.Fixed(musicCols),
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2966,6 +3390,7 @@ fun GlobalSearchScreen(
                     if (kind == "library") results.filter { it.type == "音乐" } else emptyList()
                 }
                 LazyVerticalGrid(
+                    state = searchState.posterGridState,
                     columns = GridCells.Fixed(columns),
                     contentPadding = PaddingValues(start = margin, end = margin, bottom = bottomOverlayInset + 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -3102,6 +3527,7 @@ fun MusicDiscoveryScreen(
     onOpenAlbum: ((MusicAlbumDto) -> Unit)? = null,
     repository: MoviePilotRepository? = null,
 ) {
+    val musicFeatureEnabled = repository?.musicEnabled?.collectAsState()?.value ?: true
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -3175,13 +3601,14 @@ fun MusicDiscoveryScreen(
         loadFeed(force = false)
     }
 
-    val filteredAlbums = remember(albums, filterKeyword) {
+    val albumItems = remember(albums) { buildMusicAlbumLazyItems(albums) }
+    val filteredAlbums = remember(albumItems, filterKeyword) {
         val kw = filterKeyword.trim().lowercase()
         if (kw.isEmpty()) {
-            albums
+            albumItems
         } else {
-            albums.filter {
-                it.title.lowercase().contains(kw) || it.artist.lowercase().contains(kw)
+            albumItems.filter { entry ->
+                entry.album.title.lowercase().contains(kw) || entry.album.artist.lowercase().contains(kw)
             }
         }
     }
@@ -3264,7 +3691,8 @@ fun MusicDiscoveryScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(filteredAlbums, key = { "${it.source}_${it.id}_${it.title}" }) { album ->
+                        items(filteredAlbums, key = { it.key }) { entry ->
+                            val album = entry.album
                             val isResolvingThis = resolvingAlbumId == album.id
                             CinematicPanel(
                                 padding = 11.dp,

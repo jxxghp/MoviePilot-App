@@ -16,6 +16,14 @@ export {
 } from './src/main/ets/store/AppearanceStore';
 
 export {
+  HarmonyLocaleOption,
+  HARMONY_LOCALE_OPTIONS,
+  harmonyLocaleOption,
+  harmonySystemLanguages,
+  harmonyText
+} from './src/main/ets/store/HarmonyAppLanguage';
+
+export {
   PlaybackScaleMode,
   PLAYBACK_SPEED_VALUES,
   PLAYBACK_SPEED_LABELS,
@@ -31,6 +39,12 @@ export {
   PLAYBACK_SUBTITLE_SCALE_LABELS,
   PlaybackPreferencesStore
 } from './src/main/ets/store/PlaybackPreferencesStore';
+
+export {
+  HarmonySubtitleFont,
+  HarmonySubtitleFontState,
+  HarmonySubtitleFonts
+} from './src/main/ets/store/HarmonySubtitleFonts';
 
 export {
   HarmonyBreakpoint,
@@ -54,13 +68,14 @@ export {
   mpMutedText,
   CinematicAmbientGradient,
   CinematicPanel,
+  PetCardEdge,
   NativeTopStatusBarBlur,
   NativeBackHeader,
   HarmonyPageHeader,
   HarmonyPillTabBar,
-  HarmonyUnderlineTabBar,
   HarmonySegmentedSwitch,
   HarmonySheetHeader,
+  HarmonyLanguageSelection,
   HarmonyBottomNavBar,
   HarmonySideNavRail,
   FloatingAiMascotButton,
@@ -121,3 +136,17 @@ export {
   HarmonyMediaZoomStore,
   HarmonyMediaZoomOverlay
 } from './src/main/ets/components/MediaZoomTransition';
+
+export {
+  HarmonyFormDivider,
+  HarmonyFormSectionHeader,
+  HarmonyFormSectionFooter,
+  HarmonyFormInputRow,
+  HarmonyFormMultilineRow,
+  HarmonyFormToggleRow,
+  HarmonyFormValueRow,
+  HarmonyFormSearchBar
+} from './src/main/ets/components/HarmonyFormComponents';
+
+export { PLAYBACK_INFO_CHOICES, PlaybackInfoChoice, PlaybackInfoOptions, PlaybackInformation, PlaybackInfoRow } from './src/main/ets/store/PlaybackInformation';
+export { PlaybackInfoView } from './src/main/ets/components/PlaybackInfoView';

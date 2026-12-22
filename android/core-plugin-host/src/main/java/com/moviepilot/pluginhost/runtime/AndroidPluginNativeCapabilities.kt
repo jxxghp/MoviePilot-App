@@ -34,6 +34,7 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -41,12 +42,14 @@ import androidx.core.content.FileProvider
 import com.moviepilot.pluginhost.R
 import com.moviepilot.pluginhost.VuePluginSessionPayload
 import com.moviepilot.rustbridge.RustCoreBridge
+import com.moviepilot.rustbridge.NativeWidgetSessionStore
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -65,6 +68,7 @@ import java.security.MessageDigest
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ExecutorService
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.log10
@@ -95,16 +99,37 @@ internal fun buildResolvedMediaSessionStateParams(
     }
 }
 
+/** 允许解码器的末尾时钟有少量偏差，明显缺少尾部音频时不发出完成事件。 */
+internal fun inlineAudioEndedEarly(positionMs: Int, durationMs: Int): Boolean {
+    val toleranceMs = (durationMs / 20).coerceIn(100, 1_500)
+    return durationMs > 0 && durationMs - positionMs.coerceAtLeast(0) > toleranceMs
+}
+
 /**
  * Activity 作用域交互回调接口：由 `LocalPluginShellWebView` 在 Compose 宿主中通过
  * `rememberLauncherForActivityResult` 实现并绑定到当前活跃 WebView 槽，释放时自动解绑。
  */
 interface AndroidPluginActivityHost {
+    /** 由当前 Activity 发起系统权限交互。 */
     fun requestPermission(permission: String, onResult: (Boolean) -> Unit)
-    fun pickMedia(mediaType: String, multiple: Boolean, fromCamera: Boolean, onResult: (List<Uri>) -> Unit)
-    fun pickFile(accept: List<String>, multiple: Boolean, onResult: (List<Uri>) -> Unit)
+    /** 媒体和文件共享 owner，释放时仅撤销该请求，不影响后来交互。 */
+    fun pickMedia(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit)
+    /** 文件入口保留完整过滤条件和明确结果，不以空 URI 混淆取消与失败。 */
+    fun pickFile(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit)
+    /** 释放指定插件请求占有的系统交互。 */
+    fun cancelPicker(owner: Any)
+    /** 打开随包解码器和应用内相机界面，不委托外部扫码 App。 */
+    fun scanCode(owner: Any, options: AndroidPluginScanOptions, onResult: (AndroidPluginScanOutcome) -> Unit) {
+        AndroidPluginInteractionLease.release(owner)
+        onResult(AndroidPluginScanOutcome.Failed("UNSUPPORTED", 501, "当前宿主无法扫码"))
+    }
+    /** 撤销本次扫码并等待受控相机真实关闭。 */
+    fun cancelScan(owner: Any) { AndroidPluginInteractionLease.release(owner) }
+    /** 保持当前前台窗口常亮。 */
     fun setKeepAwake(enabled: Boolean)
+    /** 在原生导航宿主打开受控深链。 */
     fun openDeepLink(deepLink: String)
+    /** 请求系统凭据验证并回传其方式。 */
     fun authenticate(reason: String, onResult: (Boolean, String) -> Unit)
 }
 
@@ -122,6 +147,24 @@ class AndroidPluginNativeCapabilities(
     private val sessionProvider: () -> VuePluginSessionPayload?,
     private val sendResponse: (requestId: String, ok: Boolean, data: JsonObject?, errorCode: String?, errorStatus: Int, errorMessage: String?) -> Unit,
     private val sendDeviceEvent: (event: String, data: JsonObject) -> Unit,
+    /** 与系统驱动共用的资源访问边界，测试可注入短读和内容提供者异常。 */
+    private val pickedFileAccess: AndroidPluginPickedFileAccess = AndroidPluginResolverFileAccess(appContext.contentResolver),
+    /** 可注入 chooser 启动边界，测试可经过正式请求处理验证启动结果。 */
+    private val startShareActivity: (Intent) -> Unit = { intent -> appContext.startActivity(intent) },
+    /** 可注入系统通知提交边界，保留字符串标签以避免 ID 哈希碰撞。 */
+    private val publishPluginNotification: (tag: String, id: Int, notification: Notification) -> Unit = { tag, id, notification ->
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            try {
+                NotificationManagerCompat.from(appContext).notify(tag, id, notification)
+            } catch (error: SecurityException) {
+                throw IllegalStateException("系统通知权限已关闭", error)
+            }
+        } else {
+            throw SecurityException("系统通知权限已关闭")
+        }
+    },
 ) {
     companion object {
         const val MAX_BASE64_BYTES = 15 * 1024 * 1024
@@ -148,13 +191,19 @@ class AndroidPluginNativeCapabilities(
         private const val MAX_WIDGET_LAYOUT_DEPTH = 5
         private const val MAX_WIDGET_LAYOUT_NODES = 40
         private const val MEDIA_INFO_AUDIO_RENDERING_START_CODE = 4
+        /** 插件卸载重建后仍由同一进程队列管理待发送任务；相同通知身份可准确撤销旧任务。 */
+        private val pluginNotificationHandler = Handler(Looper.getMainLooper())
+        /** 同一插件通知 ID 只保留最后接纳的任务，固定 Handler 保证跨桥实例撤销生效。 */
+        private val pendingNotificationTasks = mutableMapOf<String, Runnable>()
     }
 
+    /** 播放元数据中的一行时间同步歌词。 */
     private data class NowPlayingLyricLine(
         val timeMs: Long,
         val text: String,
     )
 
+    /** 播放通知和桌面组件共用的插件自定义操作。 */
     private data class NowPlayingCustomAction(
         val id: String,
         val title: String,
@@ -174,6 +223,18 @@ class AndroidPluginNativeCapabilities(
     @Volatile
     var activePluginName: String = ""
 
+    /** 一次选择器请求不可变归属，跨权限申请、后台读取和回调全程验证。 */
+    private class PendingPicker(val requestId: String, val host: AndroidPluginActivityHost, val options: AndroidPluginPickerOptions) {
+        var acceptedOutcome: AndroidPluginPickerOutcome? = null
+        var permissionPending = false
+    }
+    @Volatile private var pendingPicker: PendingPicker? = null
+    /** 权限、相机帧和最终响应共用同一个不可变扫码身份。 */
+    private class PendingScan(val requestId: String, val host: AndroidPluginActivityHost)
+    private var pendingScan: PendingScan? = null
+    private var htmlPickerOwner: Any? = null
+    private var htmlPickerCompletion: ((List<Uri>?) -> Unit)? = null
+
     // Recording state
     private var recorder: MediaRecorder? = null
     private var recordingId: String? = null
@@ -187,9 +248,17 @@ class AndroidPluginNativeCapabilities(
     private var recordingTickRunnable: Runnable? = null
 
     // Inline audio playback & real-time spectrum state (#79 / #89)
+    /** 原生音频中断后只用该曲目的原地址和请求头重新建立连接。 */
+    private data class InlineAudioStream(val url: String, val headers: Map<String, String>?)
+
     private var mediaPlayer: MediaPlayer? = null
     private var playbackId: String? = null
     private var playbackTempFile: File? = null
+    private var inlineAudioStream: InlineAudioStream? = null
+    private var expectedAudioDurationMs = 0
+    private var inlineAudioPreparing = false
+    private var inlineAudioInterrupted = false
+    private var inlineAudioRetried = false
     private var playbackState: String = "idle"
     private var playbackDesiredPlaying: Boolean = false
     private var isMediaBuffering: Boolean = false
@@ -224,6 +293,7 @@ class AndroidPluginNativeCapabilities(
     private var mediaSession: MediaSession? = null
     private var mediaActionReceiver: BroadcastReceiver? = null
     private var nowPlayingActive: Boolean = false
+    @Volatile private var nowPlayingWidgetGeneration: String? = null
     private var nowPlayingTitle: String = ""
     private var nowPlayingArtist: String = ""
     private var nowPlayingAlbum: String = ""
@@ -242,8 +312,31 @@ class AndroidPluginNativeCapabilities(
     private var nowPlayingArtworkBitmap: Bitmap? = null
     private var nowPlayingWidgetArtworkPath: String = ""
 
+    /** 结束当前插件的媒体与系统监听，释放 Activity 和前台能力引用。 */
     fun cleanup() {
-        mainHandler.post {
+        val release = Runnable {
+            htmlPickerOwner?.let { owner ->
+                val completion = htmlPickerCompletion
+                htmlPickerOwner = null
+                htmlPickerCompletion = null
+                activityHost?.cancelPicker(owner)
+                AndroidPluginInteractionLease.release(owner)
+                completion?.invoke(null)
+            }
+            pendingPicker?.let { current ->
+                pendingPicker = null
+                // 权限窗口不受 cancelPicker 控制；实际权限回执到达前保持旧 owner 的租约。
+                if (!current.permissionPending) {
+                    current.host.cancelPicker(current)
+                    AndroidPluginInteractionLease.release(current)
+                }
+                sendError(current.requestId, "HOST_DISPOSED", 409, "插件宿主已释放")
+            }
+            pendingScan?.let { current ->
+                pendingScan = null
+                current.host.cancelScan(current)
+                sendError(current.requestId, "HOST_DISPOSED", 410, "插件宿主已释放")
+            }
             cancelActiveRecording(emitEvent = false)
             stopInlinePlayback(emitEvent = false)
             clearNowPlayingNotification()
@@ -256,9 +349,14 @@ class AndroidPluginNativeCapabilities(
             activePluginId = ""
             activePluginName = ""
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) release.run() else mainHandler.post(release)
     }
 
+    /** 在请求入队前捕获认证代次，后台排队与媒体回调不能借用后续账号。 */
     fun handle(type: String, requestId: String, payload: JsonObject): Boolean {
+        val widgetGeneration = if (type in setOf("audio.play", "audio.setNowPlaying", "widget.update", "widget.remove", "widget.list")) {
+            sessionProvider()?.let { NativeWidgetSessionStore.generationForAuthentication(appContext, it.serverUrl, it.authToken) }
+        } else null
         ensureSystemReceiversRegistered()
         when (type) {
             "device.capabilities" -> handleCapabilities(requestId)
@@ -271,7 +369,7 @@ class AndroidPluginNativeCapabilities(
             "device.pickMedia" -> handlePickMedia(requestId, payload)
             "device.pickFile" -> handlePickFile(requestId, payload)
             "device.saveMedia" -> executor.execute { handleSaveMedia(requestId, payload) }
-            "device.scanCode" -> sendError(requestId, "UNSUPPORTED", 400, "Android 端暂未启用内置扫码器，可使用拍照选取替代")
+            "device.scanCode" -> handleScanCode(requestId, payload)
             "device.authenticate" -> handleAuthenticate(requestId, payload)
             "audio.record.start" -> handleRecordStart(requestId, payload)
             "audio.record.pause" -> mainHandler.post { handleRecordPause(requestId) }
@@ -284,7 +382,7 @@ class AndroidPluginNativeCapabilities(
             "audio.record.status" -> mainHandler.post {
                 sendSuccess(requestId, currentRecordStatusJson())
             }
-            "audio.play" -> executor.execute { handleAudioPlay(requestId, payload) }
+            "audio.play" -> executor.execute { handleAudioPlay(requestId, payload, widgetGeneration) }
             "audio.pause" -> mainHandler.post { handleAudioPause(requestId) }
             "audio.resume" -> mainHandler.post { handleAudioResume(requestId) }
             "audio.stop" -> mainHandler.post {
@@ -298,15 +396,15 @@ class AndroidPluginNativeCapabilities(
             "audio.setSystemVolume" -> mainHandler.post { handleSetSystemVolume(requestId, payload) }
             "audio.setSpectrum" -> mainHandler.post { handleAudioSetSpectrum(requestId, payload) }
             "audio.status" -> mainHandler.post { sendSuccess(requestId, currentPlaybackStatusJson()) }
-            "audio.setNowPlaying" -> mainHandler.post { handleAudioSetNowPlaying(requestId, payload) }
+            "audio.setNowPlaying" -> mainHandler.post { handleAudioSetNowPlaying(requestId, payload, widgetGeneration) }
             "audio.clearNowPlaying" -> mainHandler.post {
                 clearNowPlayingNotification()
                 sendSuccess(requestId, buildJsonObject { put("cleared", true) })
             }
             "media.playNative" -> handlePlayNativeMedia(requestId, payload)
-            "widget.update" -> executor.execute { handleWidgetUpdate(requestId, payload) }
-            "widget.remove" -> executor.execute { handleWidgetRemove(requestId, payload) }
-            "widget.list" -> executor.execute { handleWidgetList(requestId) }
+            "widget.update" -> executor.execute { handleWidgetUpdate(requestId, payload, widgetGeneration) }
+            "widget.remove" -> executor.execute { handleWidgetRemove(requestId, payload, widgetGeneration) }
+            "widget.list" -> executor.execute { handleWidgetList(requestId, widgetGeneration) }
             else -> return false
         }
         return true
@@ -314,6 +412,7 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Device Info & Permissions
 
+    /** 区分方法入口与参数支持，明确通知延迟依赖当前进程及毫秒精度。 */
     private fun handleCapabilities(requestId: String) {
         val hasCamera = appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
         val caps = mutableListOf(
@@ -341,7 +440,7 @@ class AndroidPluginNativeCapabilities(
             "device.saveMedia",
             "device.authenticate",
         )
-        if (hasCamera) caps += "device.camera"
+        if (hasCamera) { caps += "device.camera"; caps += "device.scanCode" }
         sendSuccess(
             requestId,
             buildJsonObject {
@@ -352,6 +451,75 @@ class AndroidPluginNativeCapabilities(
                 put("networkType", currentNetworkType())
                 put("isDark", isSystemDark())
                 put("capabilities", buildJsonArray { caps.forEach { add(JsonPrimitive(it)) } })
+                put("features", buildJsonObject {
+                    put("device.scanCode", buildJsonObject {
+                        put("support", if (hasCamera) "partial" else "unavailable")
+                        put("parameters", buildJsonObject { put("prompt", "supported") })
+                        put("formats", buildJsonObject { AndroidPluginScanOptions.formats.forEach { put(it, if (hasCamera) "conditional" else "unavailable") } })
+                        put("permission", if (!hasCamera) "unsupported" else if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "undetermined")
+                        put("resultObservation", "direct")
+                        put("limitations", buildJsonArray { add("CAMERA_PERMISSION_REQUIRED"); add("FORMAT_AVAILABILITY_REQUIRES_CAMERA"); if (!hasCamera) add("CAMERA_UNAVAILABLE") })
+                    })
+                    put("device.pickMedia", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            listOf("source.library", "mediaType.image", "mediaType.video", "mediaType.any", "multiple", "maxCount", "includeBase64").forEach { put(it, "supported") }
+                            put("source.camera", if (hasCamera) "supported" else "unavailable")
+                        })
+                        put("permission", if (!hasCamera) "unsupported" else if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) "granted" else "denied")
+                        put("resultObservation", "direct")
+                        put("limitations", buildJsonArray { add("SINGLE_CAPTURE"); add("SELECTION_COUNT_ENFORCED_ON_RESULT"); add("SYSTEM_CANCEL_REASON_UNAVAILABLE"); if (!hasCamera) add("CAMERA_UNAVAILABLE") })
+                    })
+                    put("device.pickFile", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject { listOf("accept", "multiple", "includeBase64").forEach { put(it, "supported") } })
+                        put("resultObservation", "direct")
+                        put("limitations", buildJsonArray { add("UI_EXTENSION_PREFILTER_MAY_BE_UNAVAILABLE"); add("SYSTEM_CANCEL_REASON_UNAVAILABLE") })
+                    })
+                    put("device.notify", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            listOf("title", "body", "id", "delaySec").forEach { put(it, "supported") }
+                        })
+                        put("resultObservation", "scheduled")
+                        put("limitations", buildJsonArray {
+                            add(JsonPrimitive("PROCESS_LIFETIME"))
+                            add(JsonPrimitive("POSITIVE_DELAY_ROUNDED_UP_TO_MILLISECONDS"))
+                        })
+                    })
+                    put("audio.setNowPlaying", buildJsonObject {
+                        put("support", "supported")
+                        put("parameters", buildJsonObject {
+                            listOf("timedLyrics", "commandForwarding", "customActions", "customButtons")
+                                .forEach { put(it, "supported") }
+                        })
+                        put("limitations", buildJsonArray {})
+                    })
+                    put("audio.setSpectrum", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject { put("enabled", "supported") })
+                        put("permission", if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED) "granted" else "undetermined")
+                        put("limitations", buildJsonArray { add("VISUALIZER_PERMISSION_AND_DEVICE_DEPENDENT") })
+                    })
+                    put("audio.record.start", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            put("format.m4a", "supported")
+                            put("format.wav", "unsupported")
+                        })
+                        put("limitations", buildJsonArray { add("AAC_M4A_ONLY"); add("MICROPHONE_PERMISSION_REQUIRED") })
+                    })
+                    put("device.saveMedia", buildJsonObject {
+                        put("support", "partial")
+                        put("parameters", buildJsonObject {
+                            put("destination.photos", "supported")
+                            put("destination.documents", "unsupported")
+                            put("mimeType", "supported")
+                        })
+                        put("limitations", buildJsonArray { add("IMAGES_ONLY") })
+                    })
+                })
             },
         )
     }
@@ -494,9 +662,16 @@ class AndroidPluginNativeCapabilities(
                 val chooser = Intent.createChooser(intent, title.ifBlank { "分享" }).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                runCatching { appContext.startActivity(chooser) }
+                runCatching { startShareActivity(chooser) }
                     .onSuccess {
-                        sendSuccess(requestId, buildJsonObject { put("completed", true); put("cancelled", false) })
+                        sendSuccess(
+                            requestId,
+                            buildJsonObject {
+                                put("outcome", "opened")
+                                put("completed", false)
+                                put("cancelled", false)
+                            },
+                        )
                     }
                     .onFailure { err ->
                         sendError(requestId, "SHARE_FAILED", 500, err.message ?: "无法打开系统分享")
@@ -505,32 +680,128 @@ class AndroidPluginNativeCapabilities(
         }
     }
 
+    /** 按进程内 Handler 的真实生命周期报告延迟能力，并检查系统通知提交结果。 */
     private fun handleNotify(requestId: String, payload: JsonObject) {
-        val title = payload["title"]?.strOrNull().orEmpty().trim()
-        val body = payload["body"]?.strOrNull().orEmpty().trim()
-        val idStr = payload["id"]?.strOrNull()?.takeIf { it.isNotBlank() } ?: "plugin_${UUID.randomUUID()}"
-        val delayMs = (((payload["delaySec"] as? JsonPrimitive)?.doubleOrNull ?: 0.0) * 1000.0).toLong().coerceAtLeast(0L)
-        if (title.isBlank() && body.isBlank()) {
-            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知标题和内容不能同时为空")
+        // 请求入口传入 wire payload，requestId 属于桥接信封而非业务参数。
+        val unknownParameter = payload.keys.firstOrNull { it !in setOf("title", "body", "id", "delaySec", "requestId") }
+        if (unknownParameter != null) {
+            sendError(requestId, "UNSUPPORTED_PARAMETER", 400, "不支持通知参数：$unknownParameter")
+            return
+        }
+        val requestIdValue = payload["requestId"]
+        if (requestIdValue != null &&
+            (requestIdValue !is JsonPrimitive || !requestIdValue.isString || requestIdValue.content != requestId)
+        ) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知请求身份不匹配")
+            return
+        }
+        val titleValue = payload["title"]
+        val title = (titleValue as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+        val bodyValue = payload["body"]
+        val body = (bodyValue as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+        if (titleValue != null && (titleValue !is JsonPrimitive || !titleValue.isString) ||
+            bodyValue != null && (bodyValue !is JsonPrimitive || !bodyValue.isString)
+        ) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知标题和内容必须是文本")
+            return
+        }
+        val idValue = payload["id"]
+        val requestedId = (idValue as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (idValue != null && requestedId.isNullOrBlank()) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知 ID 必须是非空文本")
+            return
+        }
+        val idStr = requestedId ?: "plugin_${UUID.randomUUID()}"
+        val delayValue = payload["delaySec"]
+        val delaySec = (delayValue as? JsonPrimitive)?.takeUnless { it.isString }?.doubleOrNull
+        if (delayValue != null && delaySec == null) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知延迟必须是数字")
+            return
+        }
+        val delaySeconds = delaySec ?: 0.0
+        val delayMilliseconds = ceil(delaySeconds * 1000.0)
+        if (!delaySeconds.isFinite() || delaySeconds < 0.0 ||
+            delayMilliseconds >= (Long.MAX_VALUE - SystemClock.uptimeMillis()).toDouble()
+        ) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知延迟必须是有效的非负秒数")
+            return
+        }
+        if (title.isBlank()) {
+            sendError(requestId, "INVALID_NOTIFICATION", 400, "通知标题不能为空")
             return
         }
 
-        val postNow: () -> Unit = {
-            ensureNotificationChannel()
-            val notif = NotificationCompat.Builder(appContext, NOTIF_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(title.ifBlank { "MoviePilot" })
-                .setContentText(body)
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                .build()
-            val emit = Runnable {
-                runCatching {
-                    NotificationManagerCompat.from(appContext).notify(idStr.hashCode(), notif)
+        val notification = NotificationCompat.Builder(appContext, NOTIF_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        val pluginId = activePluginId.trim()
+        // 长度前缀使插件和通知 ID 都含分隔符时仍保持独立身份。
+        val notificationTag = "mp.plugin.notify:${pluginId.length}:$pluginId:${idStr.length}:$idStr"
+        val result = buildJsonObject {
+            put("scheduled", true)
+            put("id", idStr)
+            put("mechanism", "process")
+            put("persistent", false)
+        }
+        val delayMs = delayMilliseconds.toLong()
+        val publish = {
+            try {
+                ensureNotificationChannel()
+                check(pluginNotificationsEnabled()) {
+                    "系统通知权限已关闭"
+                }
+                publishPluginNotification(notificationTag, 0, notification)
+                null
+            } catch (error: Exception) {
+                error.message ?: "系统通知提交失败"
+            }
+        }
+        val submit: () -> Unit = fun() {
+            if (!pluginNotificationsEnabled()) {
+                sendError(requestId, "PERMISSION_DENIED", 403, "未获得系统通知权限")
+                return
+            }
+            synchronized(pendingNotificationTasks) {
+                if (delayMs == 0L) {
+                    val failure = publish()
+                    if (failure != null) {
+                        sendError(requestId, "NOTIFY_FAILED", 500, failure)
+                        return
+                    }
+                    pendingNotificationTasks.remove(notificationTag)?.let { pluginNotificationHandler.removeCallbacks(it) }
+                } else {
+                    lateinit var task: Runnable
+                    task = Runnable {
+                        synchronized(pendingNotificationTasks) {
+                            if (pendingNotificationTasks[notificationTag] !== task) return@Runnable
+                            pendingNotificationTasks.remove(notificationTag)
+                            publish()?.let { message ->
+                                // Handler 已异步确认入队；若到期后的系统提交失败，通过设备事件显式暴露失败。
+                                sendDeviceEvent(
+                                    "device.notify.error",
+                                    buildJsonObject {
+                                        put("requestId", requestId)
+                                        put("id", idStr)
+                                        put("code", "NOTIFY_FAILED")
+                                        put("message", message)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    val accepted = pluginNotificationHandler.postDelayed(task, delayMs)
+                    if (!accepted) {
+                        sendError(requestId, "NOTIFY_FAILED", 500, "系统无法接收延迟通知任务")
+                        return
+                    }
+                    pendingNotificationTasks.put(notificationTag, task)?.let { pluginNotificationHandler.removeCallbacks(it) }
                 }
             }
-            if (delayMs > 0L) mainHandler.postDelayed(emit, delayMs) else mainHandler.post(emit)
-            sendSuccess(requestId, buildJsonObject { put("scheduled", true); put("id", idStr) })
+            sendSuccess(requestId, result)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -543,110 +814,172 @@ class AndroidPluginNativeCapabilities(
             }
             mainHandler.post {
                 host.requestPermission(Manifest.permission.POST_NOTIFICATIONS) { granted ->
-                    if (granted) postNow() else sendError(requestId, "PERMISSION_DENIED", 403, "未获得系统通知权限")
+                    if (granted) submit() else sendError(requestId, "PERMISSION_DENIED", 403, "未获得系统通知权限")
                 }
             }
         } else {
-            postNow()
+            submit()
         }
     }
 
-    private fun handlePickMedia(requestId: String, payload: JsonObject) {
+    /** HTML 上传也登记在桥生命周期内，池释放后必须回 null 且不接受旧系统结果。 */
+    fun openHtmlFileChooser(accept: List<String>, multiple: Boolean, completion: (List<Uri>?) -> Unit) {
         val host = activityHost
-        if (host == null) {
-            sendError(requestId, "NO_ACTIVITY", 500, "当前界面无法打开媒体选择器")
-            return
-        }
-        val source = payload["source"]?.strOrNull()?.lowercase() ?: "library"
-        val mediaType = payload["mediaType"]?.strOrNull()?.lowercase() ?: "image"
-        val multiple = (payload["multiple"] as? JsonPrimitive)?.booleanOrNull ?: false
-        val includeBase64 = (payload["includeBase64"] as? JsonPrimitive)?.booleanOrNull ?: true
-        val fromCamera = source == "camera"
-
-        val startPick = {
-            host.pickMedia(mediaType, multiple, fromCamera) { uris ->
-                readPickedUris(requestId, uris, includeBase64)
-            }
-        }
-        mainHandler.post {
-            if (fromCamera &&
-                ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
-            ) {
-                host.requestPermission(Manifest.permission.CAMERA) { granted ->
-                    if (granted) startPick() else sendError(requestId, "PERMISSION_DENIED", 403, "未获得相机权限")
+        if (host == null || pendingPicker != null || htmlPickerOwner != null) { completion(null); return }
+        val options = try { AndroidPluginPickerOptions.html(accept, multiple) } catch (error: Exception) { completion(null); return }
+        val owner = Any()
+        if (!AndroidPluginInteractionLease.reserve(owner)) { completion(null); return }
+        htmlPickerOwner = owner
+        htmlPickerCompletion = completion
+        try {
+            host.pickFile(owner, options) { outcome ->
+                mainHandler.post {
+                    val selected = outcome as? AndroidPluginPickerOutcome.Selected
+                    if (htmlPickerOwner === owner) {
+                        htmlPickerOwner = null
+                        htmlPickerCompletion = null
+                        AndroidPluginInteractionLease.release(owner)
+                        completion(selected?.uris?.takeIf { it.isNotEmpty() })
+                    }
+                    selected?.release?.invoke()
                 }
-            } else {
-                startPick()
             }
+        } catch (error: Exception) {
+            if (htmlPickerOwner === owner) { htmlPickerOwner = null; htmlPickerCompletion = null; AndroidPluginInteractionLease.release(owner); completion(null) }
         }
     }
 
-    private fun handlePickFile(requestId: String, payload: JsonObject) {
-        val host = activityHost
-        if (host == null) {
-            sendError(requestId, "NO_ACTIVITY", 500, "当前界面无法打开文件选择器")
-            return
+    /** 严格请求进入正式相机宿主，权限等待前预留全局交互租约。 */
+    private fun handleScanCode(requestId: String, payload: JsonObject) {
+        val options = try { AndroidPluginScanOptions.parse(payload, requestId) } catch (error: AndroidPluginScanException) {
+            sendError(requestId, error.code, error.status, error.message ?: "扫码参数无效"); return
         }
-        val accept = (payload["accept"] as? JsonArray)?.mapNotNull { it.strOrNull() }.orEmpty()
-        val multiple = (payload["multiple"] as? JsonPrimitive)?.booleanOrNull ?: false
-        val includeBase64 = (payload["includeBase64"] as? JsonPrimitive)?.booleanOrNull ?: true
         mainHandler.post {
-            host.pickFile(accept, multiple) { uris ->
-                readPickedUris(requestId, uris, includeBase64)
+            val host = activityHost
+            if (host == null) { sendError(requestId, "SCAN_FAILED", 500, "当前界面无法扫码"); return@post }
+            val current = PendingScan(requestId, host)
+            if (pendingScan != null || !AndroidPluginInteractionLease.reserve(current)) { sendError(requestId, "SCAN_BUSY", 409, "已有原生交互正在使用"); return@post }
+            pendingScan = current
+            try { host.scanCode(current, options) { outcome -> mainHandler.post {
+                if (pendingScan === current && activityHost === host) {
+                    pendingScan = null
+                    when (outcome) {
+                        AndroidPluginScanOutcome.Cancelled -> sendSuccess(requestId, buildJsonObject { put("cancelled", true) })
+                        is AndroidPluginScanOutcome.Decoded -> if (outcome.value.isEmpty() || outcome.format !in AndroidPluginScanOptions.formats) sendError(requestId, "SCAN_FAILED", 500, "扫码结果无效")
+                            else sendSuccess(requestId, buildJsonObject { put("cancelled", false); put("value", outcome.value); put("format", outcome.format) })
+                        is AndroidPluginScanOutcome.Failed -> sendError(requestId, outcome.code, outcome.status, outcome.message)
+                    }
+                }
+            } } } catch (_: Exception) {
+                if (pendingScan === current) { pendingScan = null; host.cancelScan(current); sendError(requestId, "SCAN_FAILED", 500, "无法启动扫码") }
             }
         }
     }
 
-    private fun readPickedUris(requestId: String, uris: List<Uri>, includeBase64: Boolean) {
-        if (uris.isEmpty()) {
-            sendSuccess(
-                requestId,
-                buildJsonObject {
-                    put("cancelled", true)
-                    put("files", buildJsonArray {})
-                },
-            )
-            return
+    /** 媒体入口先严格解析，再建立唯一请求归属。 */
+    private fun handlePickMedia(requestId: String, payload: JsonObject) = startPicker(requestId, payload, true)
+
+    /** 文件入口和媒体入口使用相同的生命周期与整批读取策略。 */
+    private fun handlePickFile(requestId: String, payload: JsonObject) = startPicker(requestId, payload, false)
+
+    /** 权限申请也占用选择器归属，迟到权限回调无法打开后来请求的 UI。 */
+    private fun startPicker(requestId: String, payload: JsonObject, media: Boolean) {
+        val options = try { AndroidPluginPickerOptions.parse(payload, requestId, media) } catch (error: AndroidPluginPickerException) {
+            sendError(requestId, error.code, error.status, error.message ?: "选择器参数无效"); return
         }
-        executor.execute {
-            val filesJson = buildJsonArray {
-                uris.forEach { uri ->
-                    val name = queryFileName(uri)
-                    val mime = appContext.contentResolver.getType(uri) ?: "application/octet-stream"
-                    val bytes = runCatching {
-                        appContext.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                    }.getOrNull() ?: return@forEach
-                    add(
-                        buildJsonObject {
-                            put("name", name)
-                            put("mimeType", mime)
-                            put("sizeBytes", bytes.size)
-                            if (includeBase64 && bytes.size <= MAX_BASE64_BYTES) {
-                                put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                                put("truncated", false)
-                            } else {
-                                put("truncated", includeBase64 && bytes.size > MAX_BASE64_BYTES)
+        mainHandler.post {
+            val host = activityHost
+            if (host == null) { sendError(requestId, "PICKER_FAILED", 500, "当前界面无法打开选择器"); return@post }
+            if (pendingPicker != null || htmlPickerOwner != null) { sendError(requestId, "PICKER_BUSY", 409, "已有选择器正在使用"); return@post }
+            if (options.source == "camera" && !appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                sendError(requestId, "UNSUPPORTED", 400, "当前设备没有可用相机"); return@post
+            }
+            val current = PendingPicker(requestId, host, options)
+            if (!AndroidPluginInteractionLease.reserve(current)) { sendError(requestId, "PICKER_BUSY", 409, "已有原生交互正在使用"); return@post }
+            pendingPicker = current
+            val launch = {
+                if (pendingPicker === current && activityHost === host) {
+                    try {
+                        val callback: (AndroidPluginPickerOutcome) -> Unit = { outcome -> onPickerOutcome(current, outcome) }
+                        if (media) host.pickMedia(current, options, callback) else host.pickFile(current, options, callback)
+                    } catch (error: Exception) { finishPickerError(current, "PICKER_FAILED", 500, "无法启动系统选择器") }
+                }
+            }
+            if (options.source == "camera" && ContextCompat.checkSelfPermission(appContext, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                try {
+                    current.permissionPending = true
+                    host.requestPermission(Manifest.permission.CAMERA) { granted ->
+                        mainHandler.post {
+                            if (!current.permissionPending) return@post
+                            current.permissionPending = false
+                            if (pendingPicker === current) {
+                                if (granted) launch() else finishPickerError(current, "PERMISSION_DENIED", 403, "未获得相机权限")
+                            } else AndroidPluginInteractionLease.release(current)
+                        }
+                    }
+                } catch (error: Exception) {
+                    current.permissionPending = false
+                    finishPickerError(current, "PICKER_FAILED", 500, "无法申请相机权限")
+                }
+            } else launch()
+        }
+    }
+
+    /** 结果处理捕获本次归属；后台读取前后均验证，旧回调只能释放自身资源。 */
+    private fun onPickerOutcome(current: PendingPicker, outcome: AndroidPluginPickerOutcome) {
+        mainHandler.post {
+            AndroidPluginInteractionLease.release(current)
+            if (pendingPicker !== current || activityHost !== current.host) {
+                if (outcome is AndroidPluginPickerOutcome.Selected) outcome.release()
+                return@post
+            }
+            if (current.acceptedOutcome != null) {
+                if (outcome !== current.acceptedOutcome && outcome is AndroidPluginPickerOutcome.Selected) outcome.release()
+                return@post
+            }
+            current.acceptedOutcome = outcome
+            when (outcome) {
+                AndroidPluginPickerOutcome.Cancelled -> {
+                    pendingPicker = null
+                    sendSuccess(current.requestId, buildJsonObject { put("cancelled", true); put("files", buildJsonArray {}) })
+                }
+                is AndroidPluginPickerOutcome.Failed -> finishPickerError(current, outcome.code, outcome.status, outcome.message)
+                is AndroidPluginPickerOutcome.Selected -> try { executor.execute {
+                    try {
+                        val files = AndroidPluginPickedFileReader(pickedFileAccess).read(outcome.uris, current.options) { pendingPicker === current && activityHost === current.host }
+                        mainHandler.post {
+                            if (pendingPicker === current && activityHost === current.host) {
+                                pendingPicker = null
+                                sendSuccess(current.requestId, buildJsonObject { put("cancelled", false); put("files", files) })
                             }
-                        },
-                    )
+                        }
+                    } catch (error: Exception) {
+                        mainHandler.post {
+                            val failure = error as? AndroidPluginPickerException
+                            finishPickerError(current, failure?.code ?: "READ_FAILED", failure?.status ?: 500, failure?.message ?: "无法读取所选文件")
+                        }
+                    } finally { runCatching { outcome.release() } }
+                } } catch (error: Exception) {
+                    runCatching { outcome.release() }
+                    finishPickerError(current, "READ_FAILED", 500, "无法读取所选文件")
                 }
             }
-            sendSuccess(
-                requestId,
-                buildJsonObject {
-                    put("cancelled", filesJson.isEmpty())
-                    put("files", filesJson)
-                },
-            )
         }
     }
 
+    /** 只结算所属请求一次，迟到失败不能清空后来的选择器。 */
+    private fun finishPickerError(current: PendingPicker, code: String, status: Int, message: String) {
+        if (pendingPicker !== current) return
+        pendingPicker = null
+        AndroidPluginInteractionLease.release(current)
+        sendError(current.requestId, code, status, message)
+    }
+
+    /** 用解码器提供的 MIME 写入图片库，失败时移除悬空的待发布记录。 */
     private fun handleSaveMedia(requestId: String, payload: JsonObject) {
         val rawB64 = payload["base64"]?.strOrNull().orEmpty()
         val rawApi = payload["apiPath"]?.strOrNull().orEmpty()
         val rawUrl = payload["url"]?.strOrNull().orEmpty()
-        val mime = payload["mimeType"]?.strOrNull().orEmpty().ifBlank { "image/png" }
-        val fileName = payload["fileName"]?.strOrNull().orEmpty().ifBlank { "moviepilot_${System.currentTimeMillis()}.png" }
 
         val bytes: ByteArray? = when {
             rawB64.isNotBlank() -> runCatching { Base64.decode(stripDataUriPrefix(rawB64), Base64.DEFAULT) }.getOrNull()
@@ -674,6 +1007,17 @@ class AndroidPluginNativeCapabilities(
             sendError(requestId, "INVALID_MEDIA", 400, "无法获取待保存的媒体字节数据")
             return
         }
+        val imageInfo = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, imageInfo)
+        val mime = imageInfo.outMimeType
+        if (mime == null || !mime.startsWith("image/") || imageInfo.outWidth <= 0 || imageInfo.outHeight <= 0) {
+            sendError(requestId, "INVALID_MEDIA", 400, "仅支持将有效图片保存至系统相册")
+            return
+        }
+        val suffix = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        val defaultName = listOfNotNull("moviepilot_${System.currentTimeMillis()}", suffix).joinToString(".")
+        val fileName = payload["fileName"]?.strOrNull()?.substringAfterLast('/')?.substringAfterLast('\\')
+            ?.ifBlank { defaultName } ?: defaultName
 
         runCatching {
             val values = ContentValues().apply {
@@ -685,12 +1029,21 @@ class AndroidPluginNativeCapabilities(
             val resolver = appContext.contentResolver
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: error("无法创建相册媒体记录")
-            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入相册文件")
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
+            try {
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("无法写入相册文件")
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                check(resolver.update(uri, values, null, null) > 0) { "无法发布相册记录" }
+            } catch (error: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw error
+            }
         }.onSuccess {
-            sendSuccess(requestId, buildJsonObject { put("saved", true) })
+            sendSuccess(requestId, buildJsonObject {
+                put("saved", true)
+                put("mimeType", mime)
+                put("destination", "photos")
+            })
         }.onFailure { err ->
             sendError(requestId, "SAVE_MEDIA_FAILED", 500, err.message ?: "保存媒体到相册失败")
         }
@@ -718,7 +1071,12 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Audio Recording (`audio.record.*`)
 
+    /** 在请求权限前校验录音容器，当前 Android 录音器使用 AAC/M4A。 */
     private fun handleRecordStart(requestId: String, payload: JsonObject) {
+        if (payload.containsKey("format") && payload["format"]?.strOrNull() != "m4a") {
+            sendError(requestId, "UNSUPPORTED_PARAMETER", 400, "当前设备桥支持 M4A 录音")
+            return
+        }
         val sampleRate = ((payload["sampleRate"] as? JsonPrimitive)?.intOrNull ?: 24_000).coerceIn(8_000, 48_000)
         val channels = ((payload["channels"] as? JsonPrimitive)?.intOrNull ?: 1).coerceIn(1, 2)
         val bitRate = ((payload["bitRate"] as? JsonPrimitive)?.intOrNull ?: 96_000).coerceIn(16_000, 256_000)
@@ -984,11 +1342,14 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Inline Audio Playback (`audio.*`)
 
-    private fun handleAudioPlay(requestId: String, payload: JsonObject) {
+    /** 播放请求保留最初认证代次，异步播放器准备完成仍使用同一归属。 */
+    private fun handleAudioPlay(requestId: String, payload: JsonObject, widgetGeneration: String?) {
         val loop = (payload["loop"] as? JsonPrimitive)?.booleanOrNull ?: false
         val volume = ((payload["volume"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).toFloat().coerceIn(0f, 1f)
         val rate = ((payload["rate"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).toFloat().coerceIn(0.5f, 2.0f)
         val startPosMs = ((payload["startPositionMs"] as? JsonPrimitive)?.intOrNull ?: 0).coerceAtLeast(0)
+        val expectedDuration = (payload["durationMs"] as? JsonPrimitive)?.doubleOrNull
+            ?.takeIf { it.isFinite() && it > 0 && it <= Int.MAX_VALUE }?.toInt() ?: 0
         val showInStatusBar = (payload["showInStatusBar"] as? JsonPrimitive)?.booleanOrNull ?: true
         val playTitle = payload["title"]?.strOrNull()?.trim().orEmpty()
         val playArtist = payload["artist"]?.strOrNull()?.trim().orEmpty()
@@ -1064,6 +1425,8 @@ class AndroidPluginNativeCapabilities(
             val isLocalTempSource = tempFile != null
             playbackId = playId
             playbackTempFile = tempFile
+            inlineAudioStream = dataSourceUrl?.let { InlineAudioStream(it, headers) }
+            expectedAudioDurationMs = expectedDuration
             playbackLoop = loop
             playbackVolume = volume
             playbackRate = rate
@@ -1081,11 +1444,12 @@ class AndroidPluginNativeCapabilities(
             // 起播缓冲阶段先把状态栏播控与前端状态置于 buffering（speed=0f），防止未出声期间进度条提前空跑。
             if (showInStatusBar && playTitle.isNotBlank()) {
                 applyNowPlayingNotification(
+                    widgetGeneration = widgetGeneration,
                     title = playTitle,
                     artist = playArtist,
                     album = playAlbum,
                     artworkUrl = playArtworkUrl,
-                    durationMs = null,
+                    durationMs = expectedDuration.takeIf { it > 0 }?.toLong(),
                     positionMs = startPosMs.toLong(),
                     isPlaying = true,
                     rate = rate,
@@ -1096,161 +1460,251 @@ class AndroidPluginNativeCapabilities(
             }
             emitPlaybackState()
 
-            runCatching {
-                val mp = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build(),
-                    )
-                    isLooping = loop
-                    setVolume(volume, volume)
-                    if (tempFile != null) {
-                        setDataSource(tempFile.absolutePath)
-                    } else if (headers != null && headers.isNotEmpty()) {
-                        setDataSource(appContext, Uri.parse(dataSourceUrl!!), headers)
-                    } else {
-                        setDataSource(dataSourceUrl!!)
-                    }
-                    setOnInfoListener { player, what, _ ->
-                        if (playbackId != playId) return@setOnInfoListener false
-                        when (what) {
-                            MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
-                                if (playbackDesiredPlaying) {
-                                    isMediaBuffering = true
-                                    pinnedBufferingPositionMs = runCatching { player.currentPosition }
-                                        .getOrDefault(pinnedBufferingPositionMs)
-                                        .coerceAtLeast(0)
-                                    if (playbackState != "buffering") {
-                                        playbackState = "buffering"
-                                        releaseVisualizer()
-                                        emitPlaybackState()
-                                    }
-                                }
-                            }
-                            MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
-                                isMediaBuffering = false
-                                maybePromoteBufferingToPlaying(player)
-                            }
-                            MEDIA_INFO_AUDIO_RENDERING_START_CODE -> {
-                                hasRenderedAudioSinceStartOrSeek = true
-                                isMediaBuffering = false
-                                maybePromoteBufferingToPlaying(player)
-                            }
-                        }
-                        false
-                    }
-                    setOnSeekCompleteListener { player ->
-                        if (playbackId != playId) return@setOnSeekCompleteListener
-                        isSeekPending = false
-                        val settledPos = runCatching { player.currentPosition }
-                            .getOrDefault(pinnedBufferingPositionMs)
-                            .coerceAtLeast(0)
-                        playbackAnchorPositionMs = settledPos
-                        pinnedBufferingPositionMs = settledPos
-                        maybePromoteBufferingToPlaying(player)
-                    }
-                    setOnPreparedListener { player ->
-                        if (playbackId != playId) return@setOnPreparedListener
-                        isMediaBuffering = false
-                        if (startPosMs > 0) {
-                            isSeekPending = !isLocalTempSource
-                            playbackAnchorPositionMs = startPosMs
-                            pinnedBufferingPositionMs = startPosMs
-                            runCatching { player.seekTo(startPosMs) }
-                        } else {
-                            playbackAnchorPositionMs = 0
-                            pinnedBufferingPositionMs = 0
-                        }
-                        if (rate != 1.0f) {
-                            runCatching { player.playbackParams = player.playbackParams.setSpeed(rate) }
-                        }
-                        if (playbackDesiredPlaying) {
-                            player.start()
-                        }
-                        playbackState = when {
-                            !playbackDesiredPlaying -> "paused"
-                            isLocalTempSource -> "playing"
-                            hasRenderedAudioSinceStartOrSeek && !isSeekPending && !isMediaBuffering -> "playing"
-                            else -> "buffering"
-                        }
-                        startPlaybackProgressTicker()
-                        val specActive = syncVisualizerState()
-                        val durMs = player.duration.coerceAtLeast(0)
-                        if (showInStatusBar && playTitle.isNotBlank()) {
-                            applyNowPlayingNotification(
-                                title = playTitle,
-                                artist = playArtist,
-                                album = playAlbum,
-                                artworkUrl = playArtworkUrl,
-                                durationMs = durMs.toLong(),
-                                positionMs = pinnedBufferingPositionMs.toLong(),
-                                isPlaying = playbackDesiredPlaying,
-                                rate = rate,
-                                canNext = nowPlayingCanNext,
-                                canPrevious = nowPlayingCanPrevious,
-                                canSeek = true,
-                            )
-                        }
-                        emitPlaybackState()
-                        sendSuccess(
-                            requestId,
-                            buildJsonObject {
-                                put("playbackId", playId)
-                                put("state", playbackState)
-                                put("durationMs", durMs)
-                                put("spectrumActive", specActive)
-                            },
+            prepareInlineAudioPlayer(
+                playId,
+                onReady = { duration, spectrumActive ->
+                    if (showInStatusBar && playTitle.isNotBlank()) {
+                        applyNowPlayingNotification(
+                            widgetGeneration = widgetGeneration,
+                            title = playTitle,
+                            artist = playArtist,
+                            album = playAlbum,
+                            artworkUrl = playArtworkUrl,
+                            durationMs = duration.toLong(),
+                            positionMs = pinnedBufferingPositionMs.toLong(),
+                            isPlaying = playbackDesiredPlaying,
+                            rate = playbackRate,
+                            canNext = nowPlayingCanNext,
+                            canPrevious = nowPlayingCanPrevious,
+                            canSeek = true,
                         )
                     }
-                    setOnCompletionListener { player ->
-                        if (playbackId != playId) return@setOnCompletionListener
-                        if (!playbackLoop) {
-                            playbackDesiredPlaying = false
-                            isMediaBuffering = false
-                            isSeekPending = false
-                            playbackState = "ended"
-                            stopPlaybackProgressTicker()
-                            releaseVisualizer()
-                            sendDeviceEvent(
-                                "audio.play.ended",
-                                buildJsonObject {
-                                    put("playbackId", playId)
-                                    put("durationMs", player.duration.coerceAtLeast(0))
-                                },
-                            )
-                            emitPlaybackState()
-                        }
-                    }
-                    setOnErrorListener { _, what, extra ->
-                        if (playbackId == playId) {
-                            playbackDesiredPlaying = false
-                            isMediaBuffering = false
-                            isSeekPending = false
-                            playbackState = "error"
-                            stopPlaybackProgressTicker()
-                            releaseVisualizer()
-                            sendDeviceEvent(
-                                "audio.play.error",
-                                buildJsonObject {
-                                    put("playbackId", playId)
-                                    put("code", "MEDIA_ERROR_${what}_$extra")
-                                    put("message", "音频播放异常 ($what/$extra)")
-                                },
-                            )
-                            sendError(requestId, "AUDIO_PLAY_FAILED", 500, "音频播放异常 ($what/$extra)")
-                        }
-                        true
-                    }
-                    prepareAsync()
-                }
-                mediaPlayer = mp
-            }.onFailure { err ->
-                stopInlinePlayback(emitEvent = false)
-                sendError(requestId, "AUDIO_PLAY_FAILED", 500, err.message ?: "无法启动原生音频播放")
-            }
+                    sendSuccess(requestId, buildJsonObject {
+                        put("playbackId", playId)
+                        put("state", playbackState)
+                        put("durationMs", duration)
+                        put("spectrumActive", spectrumActive)
+                    })
+                },
+                onStartupFailure = { message -> sendError(requestId, "AUDIO_PLAY_FAILED", 500, message) },
+            )
         }
+    }
+
+    /** 为当前曲目装载新解码器，恢复时复用播放身份、位置和用户控制状态。 */
+    private fun prepareInlineAudioPlayer(
+        playId: String,
+        onReady: ((Int, Boolean) -> Unit)? = null,
+        onStartupFailure: ((String) -> Unit)? = null,
+    ) {
+        val tempFile = playbackTempFile
+        val source = inlineAudioStream
+        inlineAudioPreparing = true
+        var prepared = false
+        runCatching {
+            val mp = MediaPlayer()
+            mediaPlayer = mp
+            mp.apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                isLooping = playbackLoop && tempFile != null
+                setVolume(playbackVolume, playbackVolume)
+                if (tempFile != null) {
+                    setDataSource(tempFile.absolutePath)
+                } else if (!source?.headers.isNullOrEmpty()) {
+                    val stream = checkNotNull(source)
+                    setDataSource(appContext, Uri.parse(stream.url), stream.headers)
+                } else {
+                    setDataSource(checkNotNull(source).url)
+                }
+                setOnInfoListener { player, what, _ ->
+                    if (playbackId != playId || mediaPlayer !== player || inlineAudioInterrupted) {
+                        return@setOnInfoListener false
+                    }
+                    when (what) {
+                        MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
+                            if (playbackDesiredPlaying) {
+                                isMediaBuffering = true
+                                if (!isSeekPending && !inlineAudioPreparing) {
+                                    val position = runCatching { player.currentPosition }.getOrDefault(0)
+                                    if (position > 0) pinnedBufferingPositionMs = position
+                                }
+                                if (playbackState != "buffering") {
+                                    playbackState = "buffering"
+                                    releaseVisualizer()
+                                    emitPlaybackState()
+                                }
+                            }
+                        }
+                        MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                            isMediaBuffering = false
+                            maybePromoteBufferingToPlaying(player)
+                        }
+                        MEDIA_INFO_AUDIO_RENDERING_START_CODE -> {
+                            hasRenderedAudioSinceStartOrSeek = true
+                            isMediaBuffering = false
+                            maybePromoteBufferingToPlaying(player)
+                        }
+                    }
+                    false
+                }
+                setOnSeekCompleteListener { player ->
+                    if (playbackId != playId || mediaPlayer !== player || inlineAudioInterrupted) {
+                        return@setOnSeekCompleteListener
+                    }
+                    isSeekPending = false
+                    val settledPos = runCatching { player.currentPosition }
+                        .getOrDefault(pinnedBufferingPositionMs)
+                        .coerceAtLeast(0)
+                    playbackAnchorPositionMs = settledPos
+                    pinnedBufferingPositionMs = settledPos
+                    if (playbackDesiredPlaying && !runCatching { player.isPlaying }.getOrDefault(false)) {
+                        runCatching { startInlineAudio(player) }.onFailure {
+                            handleInlineAudioTerminal(playId, player, "AUDIO_PLAY_FAILED")
+                            return@setOnSeekCompleteListener
+                        }
+                    }
+                    maybePromoteBufferingToPlaying(player)
+                }
+                setOnPreparedListener { player ->
+                    if (playbackId != playId || mediaPlayer !== player) return@setOnPreparedListener
+                    inlineAudioPreparing = false
+                    isMediaBuffering = false
+                    val startPosMs = pinnedBufferingPositionMs
+                    val ready = runCatching {
+                        if (startPosMs > 0) {
+                            isSeekPending = true
+                            playbackAnchorPositionMs = startPosMs
+                            player.seekTo(startPosMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+                        } else if (playbackDesiredPlaying) {
+                            startInlineAudio(player)
+                        }
+                    }
+                    if (ready.isFailure) {
+                        onStartupFailure?.invoke("无法启动原生音频播放")
+                        handleInlineAudioTerminal(playId, player, "AUDIO_PLAY_FAILED")
+                        return@setOnPreparedListener
+                    }
+                    prepared = true
+                    playbackState = when {
+                        !playbackDesiredPlaying -> "paused"
+                        tempFile != null && !isSeekPending -> "playing"
+                        hasRenderedAudioSinceStartOrSeek && !isSeekPending && !isMediaBuffering -> "playing"
+                        else -> "buffering"
+                    }
+                    startPlaybackProgressTicker()
+                    val specActive = syncVisualizerState()
+                    val duration = inlineAudioDuration(player)
+                    emitPlaybackState()
+                    onReady?.invoke(duration, specActive)
+                }
+                setOnCompletionListener { player ->
+                    handleInlineAudioTerminal(playId, player, null)
+                }
+                setOnErrorListener { player, what, extra ->
+                    if (playbackId == playId && mediaPlayer === player) {
+                        if (!prepared && onStartupFailure != null) {
+                            onStartupFailure("音频播放异常 ($what/$extra)")
+                        }
+                        handleInlineAudioTerminal(playId, player, "MEDIA_ERROR_${what}_$extra")
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+        }.onFailure {
+            if (onStartupFailure != null) onStartupFailure("无法启动原生音频播放")
+            mediaPlayer?.let { player -> handleInlineAudioTerminal(playId, player, "AUDIO_PLAY_FAILED") }
+                ?: pauseInlineAudioAfterInterruption(playId, "AUDIO_PLAY_FAILED")
+        }
+    }
+
+    /** 开始输出后应用设定倍速，避免设置倍速导致暂停中的播放器启动。 */
+    private fun startInlineAudio(player: MediaPlayer) {
+        player.start()
+        if (playbackRate != 1.0f) {
+            runCatching { player.playbackParams = player.playbackParams.setSpeed(playbackRate) }
+        }
+    }
+
+    /** 以可信总时长核对实际进度，远端异常先保留曲目并续读一次。 */
+    private fun handleInlineAudioTerminal(playId: String, player: MediaPlayer, errorCode: String?) {
+        if (playbackId != playId || mediaPlayer !== player || inlineAudioInterrupted ||
+            playbackState == "ended" || playbackState == "error") return
+        val duration = if (errorCode == null) inlineAudioDuration(player) else expectedAudioDurationMs
+        val position = if (errorCode == null) {
+            maxOf(pinnedBufferingPositionMs, runCatching { player.currentPosition }.getOrDefault(0))
+        } else {
+            pinnedBufferingPositionMs
+        }
+        val early = inlineAudioStream != null && inlineAudioEndedEarly(position, duration)
+        if (errorCode != null || early) {
+            pinnedBufferingPositionMs = position
+            if (inlineAudioStream != null && playbackDesiredPlaying && position > 0 &&
+                !inlineAudioRetried && !inlineAudioPreparing) {
+                inlineAudioRetried = true
+                restartInlineAudio(playId)
+            } else {
+                pauseInlineAudioAfterInterruption(playId, errorCode ?: "AUDIO_INTERRUPTED")
+            }
+            return
+        }
+        if (playbackLoop) {
+            if (inlineAudioStream != null && playbackDesiredPlaying) {
+                performInlineSeek(0)
+            }
+            return
+        }
+        playbackDesiredPlaying = false
+        isMediaBuffering = false
+        isSeekPending = false
+        playbackState = "ended"
+        stopPlaybackProgressTicker()
+        releaseVisualizer()
+        sendDeviceEvent("audio.play.ended", buildJsonObject {
+            put("playbackId", playId)
+            put("durationMs", duration)
+        })
+        emitPlaybackState()
+    }
+
+    /** 同一曲目重新建连，不重新发布初始播放响应。 */
+    private fun restartInlineAudio(playId: String) {
+        if (inlineAudioPreparing) return
+        stopPlaybackProgressTicker()
+        releaseVisualizer()
+        val oldPlayer = mediaPlayer
+        mediaPlayer = null
+        runCatching { oldPlayer?.release() }
+        inlineAudioInterrupted = false
+        isMediaBuffering = true
+        isSeekPending = false
+        hasRenderedAudioSinceStartOrSeek = false
+        playbackState = "buffering"
+        emitPlaybackState()
+        prepareInlineAudioPlayer(playId)
+    }
+
+    /** 中断后的手动继续使用原曲断点；起播失败仍按现有协议报错。 */
+    private fun pauseInlineAudioAfterInterruption(playId: String, code: String) {
+        inlineAudioPreparing = false
+        inlineAudioInterrupted = true
+        playbackDesiredPlaying = false
+        isMediaBuffering = false
+        isSeekPending = false
+        playbackState = if (pinnedBufferingPositionMs > 0 && inlineAudioStream != null) "paused" else "error"
+        stopPlaybackProgressTicker()
+        releaseVisualizer()
+        sendDeviceEvent("audio.play.error", buildJsonObject {
+            put("playbackId", playId)
+            put("code", if (playbackState == "paused") "AUDIO_INTERRUPTED" else code)
+            put("message", if (playbackState == "paused") "音频流读取中断，可继续播放" else "音频播放异常")
+        })
+        emitPlaybackState()
     }
 
     /** 当网络流完成缓冲且真正开始消费 PCM 音频帧后，将状态从 `buffering` 切换为 `playing` 并恢复通知栏进度推进。 */
@@ -1271,10 +1725,11 @@ class AndroidPluginNativeCapabilities(
         }
     }
 
+    /** 暂停包括正在重读的播放器。 */
     private fun handleAudioPause(requestId: String) {
         playbackDesiredPlaying = false
         mediaPlayer?.let {
-            pinnedBufferingPositionMs = runCatching { it.currentPosition }.getOrDefault(pinnedBufferingPositionMs).coerceAtLeast(0)
+            pinnedBufferingPositionMs = currentEffectivePlaybackPositionMs()
             if (runCatching { it.isPlaying }.getOrDefault(false)) {
                 runCatching { it.pause() }
             }
@@ -1285,16 +1740,23 @@ class AndroidPluginNativeCapabilities(
         sendSuccess(requestId, currentPlaybackStatusJson())
     }
 
+    /** 播放中断后为当前曲目重新发起流请求。 */
     private fun handleAudioResume(requestId: String) {
         playbackDesiredPlaying = true
-        mediaPlayer?.let {
-            val curPos = runCatching { it.currentPosition }.getOrDefault(pinnedBufferingPositionMs).coerceAtLeast(0)
-            playbackAnchorPositionMs = curPos
-            pinnedBufferingPositionMs = curPos
-            runCatching { it.start() }
-            playbackState = if (isMediaBuffering || isSeekPending) "buffering" else "playing"
-            startPlaybackProgressTicker()
-            syncVisualizerState()
+        val id = playbackId
+        if (inlineAudioInterrupted && inlineAudioStream != null && id != null) {
+            inlineAudioRetried = false
+            restartInlineAudio(id)
+        } else if (!inlineAudioPreparing) {
+            mediaPlayer?.let { player ->
+                val curPos = currentEffectivePlaybackPositionMs()
+                playbackAnchorPositionMs = curPos
+                pinnedBufferingPositionMs = curPos
+                if (!isSeekPending) runCatching { startInlineAudio(player) }
+                playbackState = if (isMediaBuffering || isSeekPending) "buffering" else "playing"
+                startPlaybackProgressTicker()
+                syncVisualizerState()
+            }
         }
         emitPlaybackState()
         sendSuccess(requestId, currentPlaybackStatusJson())
@@ -1313,7 +1775,7 @@ class AndroidPluginNativeCapabilities(
         playbackAnchorPositionMs = clampedPos
         nowPlayingPositionMs = clampedPos.toLong()
         val mp = mediaPlayer
-        if (mp != null) {
+        if (mp != null && !inlineAudioPreparing && !inlineAudioInterrupted) {
             val isRemoteStream = playbackTempFile == null
             if (isRemoteStream && playbackDesiredPlaying) {
                 isSeekPending = true
@@ -1357,6 +1819,7 @@ class AndroidPluginNativeCapabilities(
         )
     }
 
+    /** 停止曲目并清除中断状态，避免旧播放器影响新请求。 */
     private fun stopInlinePlayback(emitEvent: Boolean) {
         val oldId = playbackId
         stopPlaybackProgressTicker()
@@ -1369,11 +1832,16 @@ class AndroidPluginNativeCapabilities(
         playbackAnchorPositionMs = 0
         pinnedBufferingPositionMs = 0
         nowPlayingExplicitBuffering = false
-        runCatching { mediaPlayer?.stop() }
-        runCatching { mediaPlayer?.release() }
+        val oldPlayer = mediaPlayer
         mediaPlayer = null
+        runCatching { oldPlayer?.release() }
         runCatching { playbackTempFile?.delete() }
         playbackTempFile = null
+        inlineAudioStream = null
+        expectedAudioDurationMs = 0
+        inlineAudioPreparing = false
+        inlineAudioInterrupted = false
+        inlineAudioRetried = false
         playbackId = null
         playbackState = "idle"
         AndroidPluginCapsuleManager.syncAudioPlaybackState(
@@ -1747,7 +2215,7 @@ class AndroidPluginNativeCapabilities(
                         return
                     }
                     val pos = runCatching { mp.currentPosition }.getOrDefault(pinnedBufferingPositionMs).coerceAtLeast(0)
-                    val dur = runCatching { mp.duration }.getOrDefault(0).coerceAtLeast(0)
+                    val dur = inlineAudioDuration(mp)
                     pinnedBufferingPositionMs = pos
                     sendDeviceEvent(
                         "audio.play.progress",
@@ -1783,17 +2251,28 @@ class AndroidPluginNativeCapabilities(
     }
 
     private fun currentEffectivePlaybackPositionMs(): Int {
-        if (playbackState == "buffering" || playbackState == "loading" || isSeekPending) {
+        if (inlineAudioPreparing || inlineAudioInterrupted || playbackState == "buffering" ||
+            playbackState == "loading" || isSeekPending) {
             return pinnedBufferingPositionMs.coerceAtLeast(0)
         }
         val mp = mediaPlayer ?: return pinnedBufferingPositionMs.coerceAtLeast(0)
         return runCatching { mp.currentPosition }.getOrDefault(pinnedBufferingPositionMs).coerceAtLeast(0)
     }
 
+    /** 维持已知整曲时长，防止中断后的短响应缩小时间轴。 */
+    private fun inlineAudioDuration(player: MediaPlayer?): Int {
+        // Android 在准备中或错误态查询 duration 会使解码器进入错误态。
+        if (inlineAudioPreparing || inlineAudioInterrupted) return expectedAudioDurationMs
+        val reported = runCatching { player?.duration ?: 0 }.getOrDefault(0).coerceAtLeast(0)
+        expectedAudioDurationMs = maxOf(expectedAudioDurationMs, reported)
+        return expectedAudioDurationMs
+    }
+
+    /** 返回当前插件桥可见的播放状态。 */
     private fun currentPlaybackStatusJson(): JsonObject {
         val mp = mediaPlayer
         val pos = currentEffectivePlaybackPositionMs()
-        val dur = runCatching { mp?.duration ?: 0 }.getOrDefault(0).coerceAtLeast(0)
+        val dur = inlineAudioDuration(mp)
         return buildJsonObject {
             put("state", playbackState)
             playbackId?.let { put("playbackId", it) }
@@ -1818,7 +2297,8 @@ class AndroidPluginNativeCapabilities(
 
     // MARK: - Status Bar / MediaSession Now Playing (`audio.setNowPlaying` / `audio.clearNowPlaying`)
 
-    private fun handleAudioSetNowPlaying(requestId: String, payload: JsonObject) {
+    /** 由前端设置播放元数据时绑定请求入队时的认证代次。 */
+    private fun handleAudioSetNowPlaying(requestId: String, payload: JsonObject, widgetGeneration: String?) {
         val title = payload["title"]?.strOrNull()?.trim().orEmpty()
         if (title.isBlank()) {
             sendError(requestId, "INVALID_PARAMS", 400, "title 不能为空")
@@ -1863,6 +2343,7 @@ class AndroidPluginNativeCapabilities(
         }.orEmpty()
 
         applyNowPlayingNotification(
+            widgetGeneration = widgetGeneration,
             title = title,
             artist = artist,
             album = album,
@@ -2160,7 +2641,9 @@ class AndroidPluginNativeCapabilities(
         return session
     }
 
+    /** 仅为仍有效的原认证元数据更新媒体通知和桌面快照。 */
     private fun applyNowPlayingNotification(
+        widgetGeneration: String?,
         title: String,
         artist: String,
         album: String,
@@ -2179,6 +2662,8 @@ class AndroidPluginNativeCapabilities(
         liked: Boolean? = null,
         customActions: List<NowPlayingCustomAction> = emptyList(),
     ) {
+        if (widgetGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != widgetGeneration) return
+        nowPlayingWidgetGeneration = widgetGeneration
         nowPlayingActive = true
         nowPlayingTitle = title
         nowPlayingArtist = artist
@@ -2504,6 +2989,11 @@ class AndroidPluginNativeCapabilities(
 
     /** 同步当前播放元数据与状态至「正在播放」桌面小组件共享存储并发送广播刷新。 */
     private fun syncNowPlayingWidgetPrefs(active: Boolean, isPlaying: Boolean) {
+        val expectedGeneration = nowPlayingWidgetGeneration ?: return
+        val bridgeGeneration = sessionProvider()?.let { session ->
+            NativeWidgetSessionStore.generationForAuthentication(appContext, session.serverUrl, session.authToken)
+        }
+        if (bridgeGeneration != expectedGeneration) return
         val pid = activePluginId.trim()
         val pname = resolveActivePluginDisplayName()
         val title = if (active) nowPlayingTitle else ""
@@ -2526,28 +3016,30 @@ class AndroidPluginNativeCapabilities(
         val nowSec = System.currentTimeMillis() / 1000L
         executor.execute {
             runCatching {
-                val prefs = appContext.getSharedPreferences(PREF_NOW_PLAYING_WIDGET, Context.MODE_PRIVATE)
-                prefs.edit()
-                    .putBoolean("active", active)
-                    .putString("plugin_id", pid)
-                    .putString("plugin_name", pname)
-                    .putString("title", title)
-                    .putString("artist", artist)
-                    .putString("album", album)
-                    .putString("lyrics", lyrics)
-                    .putString("artwork_path", artPath)
-                    .putBoolean("is_playing", active && isPlaying)
-                    .putBoolean("liked", liked)
-                    .putBoolean("has_like", hasLike)
-                    .putBoolean("can_next", canNext)
-                    .putBoolean("can_prev", canPrev)
-                    .putLong("duration_ms", durMs)
-                    .putLong("position_ms", posMs)
-                    .putLong("updated_at", nowSec)
-                    .apply()
-                appContext.sendBroadcast(
-                    Intent(ACTION_NOW_PLAYING_UPDATED).setPackage(appContext.packageName),
-                )
+                NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
+                    val prefs = appContext.getSharedPreferences(PREF_NOW_PLAYING_WIDGET, Context.MODE_PRIVATE)
+                    NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), appContext)
+                        .putBoolean("active", active)
+                        .putString("plugin_id", pid)
+                        .putString("plugin_name", pname)
+                        .putString("title", title)
+                        .putString("artist", artist)
+                        .putString("album", album)
+                        .putString("lyrics", lyrics)
+                        .putString("artwork_path", artPath)
+                        .putBoolean("is_playing", active && isPlaying)
+                        .putBoolean("liked", liked)
+                        .putBoolean("has_like", hasLike)
+                        .putBoolean("can_next", canNext)
+                        .putBoolean("can_prev", canPrev)
+                        .putLong("duration_ms", durMs)
+                        .putLong("position_ms", posMs)
+                        .putLong("updated_at", nowSec)
+                        .apply()
+                    appContext.sendBroadcast(
+                        Intent(ACTION_NOW_PLAYING_UPDATED).setPackage(appContext.packageName),
+                    )
+                }
             }
         }
     }
@@ -2637,7 +3129,11 @@ class AndroidPluginNativeCapabilities(
     }
 
     /** 处理插件运行态推送桌面小组件数据（`widget.update`）。 */
-    private fun handleWidgetUpdate(requestId: String, payload: JsonObject) {
+    private fun handleWidgetUpdate(requestId: String, payload: JsonObject, expectedGeneration: String?) {
+        if (expectedGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != expectedGeneration) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "登录状态已过期，请重新登录后刷新小组件")
+            return
+        }
         val pluginId = activePluginId.trim()
         if (pluginId.isEmpty()) {
             sendError(requestId, "NO_ACTIVE_PLUGIN", 400, "当前无活跃插件上下文")
@@ -2708,13 +3204,19 @@ class AndroidPluginNativeCapabilities(
             return
         }
 
-        val prefs = appContext.getSharedPreferences(PREF_PLUGIN_WIDGETS, Context.MODE_PRIVATE)
-        val catalog = HashSet(prefs.getStringSet("rt_catalog", emptySet()) ?: emptySet())
-        catalog.add("$pluginId::$widgetKey")
-        prefs.edit()
-            .putString("rt_${pluginId}_$widgetKey", encoded)
-            .putStringSet("rt_catalog", catalog)
-            .apply()
+        val committed = NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
+            val prefs = appContext.getSharedPreferences(PREF_PLUGIN_WIDGETS, Context.MODE_PRIVATE)
+            val catalog = HashSet(prefs.getStringSet("rt_catalog", emptySet()) ?: emptySet())
+            catalog.add("$pluginId::$widgetKey")
+            NativeWidgetSessionStore.stampCurrentScope(prefs.edit(), appContext, nowMs = System.currentTimeMillis(), prefix = "rt_${pluginId}_${widgetKey}_")
+                .putString("rt_${pluginId}_$widgetKey", encoded)
+                .putStringSet("rt_catalog", catalog)
+                .apply()
+        }
+        if (!committed) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后刷新小组件")
+            return
+        }
 
         appContext.sendBroadcast(
             Intent(ACTION_PLUGIN_WIDGET_RUNTIME_UPDATED).setPackage(appContext.packageName),
@@ -2731,13 +3233,18 @@ class AndroidPluginNativeCapabilities(
     }
 
     /** 移除当前插件指定的运行态桌面小组件缓存（`widget.remove`）。 */
-    private fun handleWidgetRemove(requestId: String, payload: JsonObject) {
+    private fun handleWidgetRemove(requestId: String, payload: JsonObject, expectedGeneration: String?) {
+        if (expectedGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != expectedGeneration) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后操作小组件")
+            return
+        }
         val pluginId = activePluginId.trim()
         if (pluginId.isEmpty()) {
             sendError(requestId, "NO_ACTIVE_PLUGIN", 400, "当前无活跃插件上下文")
             return
         }
         val widgetKey = normalizeWidgetKey(payload["widgetKey"])
+        val committed = NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
         val prefs = appContext.getSharedPreferences(PREF_PLUGIN_WIDGETS, Context.MODE_PRIVATE)
         val catalog = HashSet(prefs.getStringSet("rt_catalog", emptySet()) ?: emptySet())
         catalog.removeAll { it.equals("$pluginId::$widgetKey", ignoreCase = true) }
@@ -2745,6 +3252,11 @@ class AndroidPluginNativeCapabilities(
             .remove("rt_${pluginId}_$widgetKey")
             .putStringSet("rt_catalog", catalog)
             .apply()
+        }
+        if (!committed) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后操作小组件")
+            return
+        }
         appContext.sendBroadcast(
             Intent(ACTION_PLUGIN_WIDGET_RUNTIME_UPDATED).setPackage(appContext.packageName),
         )
@@ -2759,7 +3271,11 @@ class AndroidPluginNativeCapabilities(
     }
 
     /** 列出当前活跃插件已注册的所有运行态桌面小组件摘要（`widget.list`）。 */
-    private fun handleWidgetList(requestId: String) {
+    private fun handleWidgetList(requestId: String, expectedGeneration: String?) {
+        if (expectedGeneration == null || NativeWidgetSessionStore.currentGeneration(appContext) != expectedGeneration) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后读取小组件")
+            return
+        }
         val pluginId = activePluginId.trim()
         if (pluginId.isEmpty()) {
             sendSuccess(requestId, buildJsonObject { put("widgets", buildJsonArray {}) })
@@ -2771,6 +3287,10 @@ class AndroidPluginNativeCapabilities(
         val summaries = buildJsonArray {
             catalog.filter { it.startsWith(prefix, ignoreCase = true) }.sorted().forEach { entry ->
                 val wKey = entry.substringAfter("::")
+                val envelopePrefix = "rt_${pluginId}_${wKey}_"
+                if (!NativeWidgetSessionStore.matchesActiveScope(appContext, prefs, envelopePrefix) ||
+                    NativeWidgetSessionStore.freshness(appContext, prefs, prefix = envelopePrefix) !in setOf(
+                        NativeWidgetSessionStore.Freshness.FRESH, NativeWidgetSessionStore.Freshness.STALE)) return@forEach
                 val raw = prefs.getString("rt_${pluginId}_$wKey", null) ?: return@forEach
                 val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@forEach
                 add(
@@ -2785,7 +3305,12 @@ class AndroidPluginNativeCapabilities(
                 )
             }
         }
-        sendSuccess(requestId, buildJsonObject { put("widgets", summaries) })
+        val committed = NativeWidgetSessionStore.commitIfCurrent(appContext, expectedGeneration) {
+            sendSuccess(requestId, buildJsonObject { put("widgets", summaries) })
+        }
+        if (!committed) {
+            sendError(requestId, "SESSION_EXPIRED", 401, "会话已切换，请重新登录后读取小组件")
+        }
     }
 
     private fun resolveStorageStreamUrl(
@@ -2925,6 +3450,14 @@ class AndroidPluginNativeCapabilities(
         return map
     }
 
+    /** 检查通知总开关与插件通知渠道，渠道被用户关闭时不返回虚假的安排成功。 */
+    private fun pluginNotificationsEnabled(): Boolean {
+        val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return NotificationManagerCompat.from(appContext).areNotificationsEnabled() &&
+            manager.getNotificationChannel(NOTIF_CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** 创建插件本地通知渠道；系统保留用户对既有渠道的权限选择。 */
     private fun ensureNotificationChannel() {
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (nm.getNotificationChannel(NOTIF_CHANNEL_ID) == null) {

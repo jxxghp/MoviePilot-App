@@ -144,7 +144,9 @@ function createHarmonyHarness({
   const entryExports = {}
   vm.runInNewContext(entryAbilityCode, {
     exports: entryExports,
+    canIUse: () => false,
     require(specifier) {
+      if (specifier === '@kit.PushKit') return {}
       if (specifier === '@kit.AbilityKit') {
         return {
           UIAbility: FakeUIAbility,
@@ -163,12 +165,15 @@ function createHarmonyHarness({
         return {
           HarmonyAdaptiveLayout: { resolveBreakpoint: () => 'sm' },
           HarmonyAppearanceStore,
+          harmonySystemLanguages: language => [language ?? 'zh-CN'],
           PlaybackPreferencesStore: { ensureAppStorageDefaults() {}, init: () => Promise.resolve() },
         }
       }
       if (specifier === '@moviepilot/core_rust_bridge') {
         return {
           RustCoreBridge: { parseDeepLinkJson: () => '', detectPlayableMediaKind: () => '' },
+          MoviePilotRepository: { shared: () => ({ setAgentApplicationForeground() {} }) },
+          HarmonyBusinessNotifications: { intentFromWant: () => null },
           NativeHuksStore: { shared: () => huksStore },
           CloudflareAccessOAuthManager: { shared: () => ({ handleCallbackUrl() {} }) },
           PasskeyAuthManager: { shared: () => ({ notifyAppForegrounded() {}, handleCallbackUrl() {} }) },
@@ -219,6 +224,40 @@ function createHarmonyHarness({
     setSystemColorModeSilently: nextMode => { currentSystemColorMode = nextMode },
   }
 }
+
+/** 验证系统回退、旧版配置迁移及地址预览只绑定一次，并用全新沙箱模拟进程重启。 */
+test('界面语言只保存在所属实例，取消连接草稿后按系统首选回退', async () => {
+  const first = createHarmonyHarness({ persistedAppearanceJson: '{"locale":"zh-TW"}' })
+  first.abilityInstance.onCreate({}, {})
+  await first.EntryAbility.storeInitPromise
+  const store = first.HarmonyAppearanceStore
+  const language = () => first.AppStorage.get(store.KEY_LOCALE)
+  assert.equal(language(), 'zh-TW')
+  store.activateLanguage('https://example.test/first', false)
+  first.abilityInstance.onConfigurationUpdate({ language: 'en-GB' })
+  assert.equal(language(), 'zh-TW')
+  store.selectLanguage('zh-CN')
+  assert.equal(language(), 'zh-TW')
+  store.cancelPendingLanguage()
+  store.activateLanguage('https://example.test/second', true)
+  assert.equal(language(), 'en-US')
+  store.selectLanguage('zh-CN')
+  store.activateLanguage('https://example.test/second', true)
+  assert.equal(language(), 'zh-CN')
+
+  const restored = createHarmonyHarness({ persistedAppearanceJson: store.exportSnapshot() })
+  restored.abilityInstance.onCreate({}, {})
+  await restored.EntryAbility.storeInitPromise
+  const persisted = restored.HarmonyAppearanceStore
+  persisted.syncSystemLanguage(['fr', 'zh-HK'])
+  persisted.activateLanguage('https://example.test/second', false)
+  assert.equal(restored.AppStorage.get(persisted.KEY_LOCALE), 'zh-CN')
+  persisted.forgetLanguage('https://example.test/second')
+  assert.equal(restored.AppStorage.get(persisted.KEY_LOCALE), 'zh-TW')
+  persisted.syncSystemLanguage(['fr', 'en-GB'])
+  persisted.activateLanguage('https://example.test/first', false)
+  assert.equal(restored.AppStorage.get(persisted.KEY_LOCALE), 'zh-TW')
+})
 
 test('冷启动恢复跟随系统快照时，不提前锁死深色并按系统当前浅色生效', async () => {
   const h = createHarmonyHarness({

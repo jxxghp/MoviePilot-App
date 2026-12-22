@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import {
   RustCoreBridge,
   MoviePilotRepository,
@@ -19,6 +20,14 @@ import {
   HarmonyThemeColors,
   HarmonyCardGridSkeleton,
   HarmonyWorkflowCanvasSkeleton,
+  HarmonyFormDivider,
+  HarmonyFormSectionHeader,
+  HarmonyFormSectionFooter,
+  HarmonyFormInputRow,
+  HarmonyEntityLogoPill,
+  HarmonyFormToggleRow,
+  HarmonyFormValueRow,
+  HarmonyFormSearchBar,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
@@ -103,7 +112,21 @@ export struct HarmonyWorkflowCanvasPage {
   @State private workflows: MpWorkflowItem[] = [];
   @State private shares: MpWorkflowShareItem[] = [];
   @State private loading: boolean = true;
+  @State private refreshingWorkflows: boolean = false;
+  @State private refreshingShares: boolean = false;
+  @State private workflowLoadError: string = '';
   @State private loadingShares: boolean = false;
+  @State private loadingMoreShares: boolean = false;
+  @State private failedSharePage: number = 0;
+  @State private sharesHaveMore: boolean = false;
+  @State private shareDraft: string = '';
+  private shareName: string = '';
+  private appliedShareName: string = '';
+  private shareOwner: number = -1;
+  private shareGeneration: number = 0;
+  private shareNextPage: number = 1;
+  private sharesReady: boolean = false;
+  private static readonly SHARE_PAGE_SIZE: number = 30;
   @State private busyWfId: number = -1;
   @State private forkingId: number = -1;
   @State private notice: string = '';
@@ -126,6 +149,8 @@ export struct HarmonyWorkflowCanvasPage {
   @State private canvasEdges: MpWorkflowFlowEdge[] = [];
   @State private actionCatalog: MpWorkflowActionDef[] = [];
   @State private canvasLoading: boolean = false;
+  @State private canvasDetailLoaded: boolean = false;
+  @State private canvasDetailError: string = '';
   @State private canvasSaving: boolean = false;
   @State private canvasDirty: boolean = false;
   @State private scaleVal: number = 0.90;
@@ -138,6 +163,7 @@ export struct HarmonyWorkflowCanvasPage {
   private nodeDragStartX: number = 0;
   private nodeDragStartY: number = 0;
   private canvasReady: boolean = false;
+  private canvasRequestId: number = 0;
   private settings: RenderingContextSettings = new RenderingContextSettings(true);
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings);
 
@@ -158,29 +184,90 @@ export struct HarmonyWorkflowCanvasPage {
 
   onBack: () => void = () => {};
 
+  /** 进入工作流页面时读取自己的工作流。 */
   aboutToAppear(): void {
     this.loadWorkflows();
+    if (this.wfTabIdx === 1) { this.loadSharePage(true); }
   }
 
+  /** 离开页面时使仍在读取的社区工作流失效。 */
+  aboutToDisappear(): void {
+    this.shareGeneration += 1;
+    this.loadingShares = false;
+    this.loadingMoreShares = false;
+  }
+
+  /** 读取工作流列表；请求失败时展示错误态，不伪装成空列表。 */
   private async loadWorkflows(): Promise<void> {
     this.loading = true;
+    this.workflowLoadError = '';
     try {
       this.workflows = await MoviePilotRepository.shared().fetchWorkflows();
     } catch {
       this.workflows = [];
+      this.workflowLoadError = '工作流列表读取失败，请检查连接后重试';
     }
     this.loading = false;
   }
 
-  private async loadSharesIfNeeded(): Promise<void> {
-    if (this.shares.length > 0 || this.loadingShares) { return; }
-    this.loadingShares = true;
-    try {
-      this.shares = await MoviePilotRepository.shared().fetchWorkflowShares();
-    } catch {
-      this.shares = [];
+  /** 只提交明确的搜索词，清空后恢复服务端的默认目录。 */
+  private submitShareSearch(): void {
+    this.shareName = this.shareDraft.trim();
+    this.loadSharePage(true);
+  }
+
+  /** 刷新从第一页开始，后续页保留已经显示的工作流与服务端顺序。 */
+  private async loadSharePage(reset: boolean): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.authLifecycleGeneration();
+    if (reset) {
+      this.shareGeneration += 1;
+      this.loadingShares = true;
+      this.loadingMoreShares = false;
+      if (this.shareOwner >= 0 && this.shareOwner !== owner) {
+        this.shareDraft = '';
+        this.shareName = '';
+      }
+      if (this.shareOwner !== owner || this.appliedShareName !== this.shareName) {
+        this.shareOwner = owner;
+        this.appliedShareName = this.shareName;
+        this.shares = [];
+        this.sharesReady = false;
+        this.sharesHaveMore = false;
+      }
+    } else {
+      if (this.shareOwner !== owner || this.loadingShares || this.loadingMoreShares ||
+        !this.sharesHaveMore || this.failedSharePage === 1) { return; }
+      this.loadingMoreShares = true;
     }
-    this.loadingShares = false;
+    const requested = this.shareGeneration;
+    const page = reset ? 1 : this.shareNextPage;
+    this.failedSharePage = 0;
+    try {
+      const batch = await repo.fetchWorkflowShares(page, HarmonyWorkflowCanvasPage.SHARE_PAGE_SIZE, this.shareName);
+      if (requested !== this.shareGeneration || owner !== repo.authLifecycleGeneration()) { return; }
+      const shown: MpWorkflowShareItem[] = reset ? [] : this.shares.slice();
+      const known = new Set<number>(shown.map((item: MpWorkflowShareItem): number => item.id));
+      for (const item of batch) {
+        if (!known.has(item.id)) {
+          known.add(item.id);
+          shown.push(item);
+        }
+      }
+      this.shares = shown;
+      this.shareNextPage = page + 1;
+      this.sharesHaveMore = batch.length >= HarmonyWorkflowCanvasPage.SHARE_PAGE_SIZE;
+      this.sharesReady = true;
+    } catch {
+      if (requested === this.shareGeneration && owner === repo.authLifecycleGeneration()) {
+        this.failedSharePage = page;
+      }
+    } finally {
+      if (requested === this.shareGeneration && owner === repo.authLifecycleGeneration()) {
+        this.loadingShares = false;
+        this.loadingMoreShares = false;
+      }
+    }
   }
 
   private stateLabel(state: string): string {
@@ -229,44 +316,84 @@ export struct HarmonyWorkflowCanvasPage {
     this.showWfEditorSheet = true;
   }
 
-  private openEditWorkflow(wf: MpWorkflowItem): void {
+  /** 打开基本信息编辑前读取完整详情，保存始终使用本次读取的定义版本。 */
+  private async openEditWorkflow(wf: MpWorkflowItem): Promise<void> {
+    this.notice = '正在读取工作流详情';
+    let detail: MpWorkflowItem | null = null;
+    try {
+      detail = await MoviePilotRepository.shared().fetchWorkflowDetail(wf.id);
+    } catch {
+      detail = null;
+    }
+    if (!detail) {
+      this.notice = '工作流详情读取失败，未打开编辑，请重试';
+      return;
+    }
+    if (detail.definitionRevision === undefined || detail.definitionRevision < 0) {
+      this.notice = '当前后端未提供工作流定义版本，请先升级 MoviePilot 后端';
+      return;
+    }
+    this.notice = '';
     this.wfEditCreate = false;
-    this.wfEditTarget = wf;
-    this.wfEditName = wf.name;
-    this.wfEditDesc = wf.description;
-    this.wfEditTriggerType = (wf.triggerType && wf.triggerType.length > 0) ? wf.triggerType : 'timer';
-    this.wfEditTimer = wf.timer.length > 0 ? wf.timer : '0 */6 * * *';
-    this.wfEditEventType = wf.eventType ?? '';
+    this.wfEditTarget = detail;
+    this.wfEditName = detail.name;
+    this.wfEditDesc = detail.description;
+    this.wfEditTriggerType = (detail.triggerType && detail.triggerType.length > 0) ? detail.triggerType : 'timer';
+    this.wfEditTimer = detail.timer;
+    this.wfEditEventType = detail.eventType ?? '';
     this.wfEditSaving = false;
     this.showWfEditorSheet = true;
   }
 
+  /** 使用打开编辑时取得的完整详情版本执行 CAS，失败时保留表单草稿。 */
   private async saveWorkflowForm(): Promise<void> {
     if (this.wfEditSaving || this.wfEditName.trim().length === 0) { return; }
     this.wfEditSaving = true;
     const repo = MoviePilotRepository.shared();
-    const res = this.wfEditCreate
-      ? await repo.createWorkflow(
+    let res: MpOperationOutcome;
+    try {
+    if (this.wfEditCreate) {
+      res = await repo.createWorkflow(
         this.wfEditName.trim(),
         this.wfEditDesc.trim(),
         this.wfEditTriggerType,
         this.wfEditTimer.trim(),
         this.wfEditEventType.trim()
-      )
-      : await repo.updateWorkflow({
-        id: this.wfEditTarget?.id ?? 0,
+      );
+    } else {
+      const detail = this.wfEditTarget;
+      if (!detail) {
+        this.wfEditSaving = false;
+        this.notice = '工作流详情读取失败，未保存任何修改，请重新打开后重试';
+        return;
+      }
+      if (detail.definitionRevision === undefined || detail.definitionRevision < 0) {
+        this.wfEditSaving = false;
+        this.notice = '当前后端未提供工作流定义版本，请先升级 MoviePilot 后端';
+        return;
+      }
+      res = await repo.updateWorkflow({
+        id: detail.id,
         name: this.wfEditName.trim(),
         description: this.wfEditDesc.trim(),
         triggerType: this.wfEditTriggerType,
         timer: this.wfEditTriggerType === 'timer' ? this.wfEditTimer.trim() : '',
         eventType: this.wfEditTriggerType === 'event' ? this.wfEditEventType.trim() : '',
-        state: this.wfEditTarget?.state ?? 'W',
-        result: this.wfEditTarget?.result ?? '',
-        runCount: this.wfEditTarget?.runCount ?? 0,
-        actionCount: this.wfEditTarget?.actionCount ?? 0,
-        actions: this.wfEditTarget?.actions ?? [],
-        flows: this.wfEditTarget?.flows ?? []
+        state: detail.state,
+        result: detail.result,
+        runCount: detail.runCount,
+        actionCount: detail.actionCount,
+        actions: detail.actions,
+        flows: detail.flows,
+        rawJson: detail.rawJson,
+        definitionRevision: detail.definitionRevision
       });
+    }
+    } catch {
+      this.wfEditSaving = false;
+      this.notice = '保存工作流失败，草稿已保留';
+      return;
+    }
     this.wfEditSaving = false;
     this.notice = res.message;
     if (res.ok) {
@@ -354,11 +481,15 @@ export struct HarmonyWorkflowCanvasPage {
     }
   }
 
+  /** 复用本账号可见的工作流分享并刷新自己的工作流列表。 */
   private async handleForkShare(sh: MpWorkflowShareItem): Promise<void> {
-    if (this.forkingId === sh.id) { return; }
+    const repo = MoviePilotRepository.shared();
+    if (this.forkingId === sh.id || this.shareOwner !== repo.authLifecycleGeneration()) { return; }
+    const owner = this.shareOwner;
     this.forkingId = sh.id;
-    const ok = await MoviePilotRepository.shared().forkWorkflow(sh);
+    const ok = await repo.forkWorkflow(sh);
     this.forkingId = -1;
+    if (owner !== repo.authLifecycleGeneration()) { return; }
     this.notice = ok ? `已复用工作流「${sh.shareTitle || sh.name}」` : '复用工作流失败';
     if (ok) {
       await this.loadWorkflows();
@@ -367,33 +498,63 @@ export struct HarmonyWorkflowCanvasPage {
 
   // ==================== 全屏可编辑画布 ====================
 
+  /** 先加载含定义版本的完整详情，成功前不开放编辑或保存。 */
   private async enterCanvas(wf: MpWorkflowItem): Promise<void> {
+    const requestId = ++this.canvasRequestId;
     this.canvasWorkflow = wf;
-    this.canvasNodes = normalizeNonOverlappingNodes(wf.actions ?? []);
-    this.canvasEdges = wf.flows ? wf.flows.slice() : [];
+    this.canvasNodes = [];
+    this.canvasEdges = [];
     this.selectedNodeId = '';
     this.scaleVal = 0.88;
     this.offsetX = 18;
     this.offsetY = 24;
     this.canvasDirty = false;
+    this.canvasSaving = false;
+    this.canvasDetailLoaded = false;
+    this.canvasDetailError = '';
     this.canvasReady = false;
     this.canvasMode = true;
     this.canvasLoading = true;
     const repo = MoviePilotRepository.shared();
-    const results = await Promise.all([
-      repo.fetchWorkflowDetail(wf.id),
-      this.actionCatalog.length > 0 ? Promise.resolve(this.actionCatalog) : repo.fetchWorkflowActionCatalog()
-    ]);
-    const detail = results[0];
-    const catalog = results[1];
-    if (detail) {
-      this.canvasWorkflow = detail;
-      this.canvasNodes = normalizeNonOverlappingNodes(detail.actions ?? []);
-      this.canvasEdges = detail.flows ? detail.flows.slice() : [];
+    try {
+      const detail = await repo.fetchWorkflowDetail(wf.id);
+      if (requestId !== this.canvasRequestId || !this.canvasMode) { return; }
+      if (!detail) {
+        this.canvasDetailError = '工作流详情读取失败，请重试';
+      } else if (detail.definitionRevision === undefined || detail.definitionRevision < 0) {
+        this.canvasDetailError = '当前后端未提供工作流定义版本，请先升级 MoviePilot 后端';
+        this.canvasWorkflow = detail;
+      } else if (!detail.rawJson || detail.rawJson.length < 2) {
+        this.canvasDetailError = '工作流详情不完整，未开放编辑，请重新加载';
+        this.canvasWorkflow = detail;
+      } else {
+        this.canvasWorkflow = detail;
+        this.canvasNodes = detail.actions ? detail.actions.slice() : [];
+        this.canvasEdges = detail.flows ? detail.flows.slice() : [];
+        this.canvasDetailLoaded = true;
+      }
+      if (this.actionCatalog.length === 0) {
+        try {
+          this.actionCatalog = await repo.fetchWorkflowActionCatalog();
+        } catch {
+          this.actionCatalog = [];
+        }
+      }
+    } catch {
+      if (requestId === this.canvasRequestId) {
+        this.canvasDetailError = '工作流详情读取失败，请重试';
+      }
+    } finally {
+      if (requestId === this.canvasRequestId) {
+        this.canvasLoading = false;
+        this.drawEdges();
+      }
     }
-    this.actionCatalog = catalog;
-    this.canvasLoading = false;
-    this.drawEdges();
+  }
+
+  /** 重新请求当前工作流详情，详情门禁未通过前仍禁止编辑。 */
+  private async retryCanvasDetail(): Promise<void> {
+    if (this.canvasWorkflow) { await this.enterCanvas(this.canvasWorkflow); }
   }
 
   private selectedNodeObj(): MpWorkflowActionNode | null {
@@ -429,7 +590,9 @@ export struct HarmonyWorkflowCanvasPage {
     return false;
   }
 
+  /** 仅在完整详情加载后修改连线，避免基于列表快照覆盖定义。 */
   private toggleEdgeBetween(sourceId: string, targetId: string, enabled: boolean): void {
+    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
     if (enabled) {
       if (!this.hasEdgeBetween(sourceId, targetId)) {
         const next = this.canvasEdges.slice();
@@ -450,7 +613,9 @@ export struct HarmonyWorkflowCanvasPage {
     this.drawEdges();
   }
 
+  /** 仅在完整详情加载后追加动作节点。 */
   private appendNodeFromCatalog(def: MpWorkflowActionDef): void {
+    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
     const anchor = this.selectedNodeObj() ?? (this.canvasNodes.length > 0 ? this.canvasNodes[this.canvasNodes.length - 1] : null);
     const newId = `node_${Date.now().toString(16).slice(-6)}_${this.canvasNodes.length + 1}`;
     const newX = anchor ? anchor.posX + NODE_CARD_W + 64 : 32;
@@ -482,7 +647,9 @@ export struct HarmonyWorkflowCanvasPage {
     this.drawEdges();
   }
 
+  /** 仅在完整详情加载后打开节点参数编辑器。 */
   private openNodeEditor(node: MpWorkflowActionNode): void {
+    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
     this.editNodeId = node.id;
     this.editNodeType = node.type;
     this.editNodeName = node.name;
@@ -512,7 +679,9 @@ export struct HarmonyWorkflowCanvasPage {
     this.showNodeEditorSheet = true;
   }
 
+  /** 应用节点参数草稿；详情门禁未通过时不接受编辑。 */
   private applyNodeEditorChanges(): void {
+    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
     const rebuilt: Record<string, Object> = {};
     for (let i = 0; i < this.editBoolParams.length; i++) {
       rebuilt[this.editBoolParams[i].key] = this.editBoolParams[i].value;
@@ -557,7 +726,9 @@ export struct HarmonyWorkflowCanvasPage {
     this.drawEdges();
   }
 
+  /** 删除选中节点及关联连线；仅在详情完整时允许变更。 */
   private deleteSelectedNode(): void {
+    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
     if (this.selectedNodeId.length === 0) { return; }
     const removing = this.selectedNodeId;
     this.canvasNodes = this.canvasNodes.filter((n: MpWorkflowActionNode) => n.id !== removing);
@@ -567,9 +738,18 @@ export struct HarmonyWorkflowCanvasPage {
     this.drawEdges();
   }
 
+  /** 使用详情版本提交节点定义；失败时保留草稿，成功后本地版本递增。 */
   private async saveCanvas(): Promise<void> {
     if (!this.canvasWorkflow || this.canvasSaving) { return; }
+    if (!this.canvasDetailLoaded || this.canvasWorkflow.definitionRevision === undefined
+      || this.canvasWorkflow.definitionRevision < 0) {
+      this.notice = this.canvasDetailError.length > 0
+        ? this.canvasDetailError : '工作流详情未完整读取，请重试后再保存';
+      return;
+    }
     this.canvasSaving = true;
+    const requestId = this.canvasRequestId;
+    const revision = this.canvasWorkflow.definitionRevision;
     const payload: MpWorkflowItem = {
       id: this.canvasWorkflow.id,
       name: this.canvasWorkflow.name,
@@ -578,17 +758,30 @@ export struct HarmonyWorkflowCanvasPage {
       triggerType: this.canvasWorkflow.triggerType ?? 'timer',
       eventType: this.canvasWorkflow.eventType ?? '',
       state: this.canvasWorkflow.state,
-      result: this.canvasWorkflow.result ?? '',
+      result: this.canvasWorkflow.result,
       runCount: this.canvasWorkflow.runCount,
       actionCount: this.canvasNodes.length,
-      actions: this.canvasNodes,
-      flows: this.canvasEdges
+      actions: this.canvasNodes.slice(),
+      flows: this.canvasEdges.slice(),
+      rawJson: this.canvasWorkflow.rawJson,
+      definitionRevision: this.canvasWorkflow.definitionRevision
     };
-    const res = await MoviePilotRepository.shared().updateWorkflow(payload);
+    let res: MpOperationOutcome;
+    try {
+      res = await MoviePilotRepository.shared().updateWorkflow(payload);
+    } catch {
+      if (requestId !== this.canvasRequestId || !this.canvasMode) { return; }
+      this.canvasSaving = false;
+      this.notice = '保存工作流失败，草稿已保留';
+      return;
+    }
+    if (requestId !== this.canvasRequestId || !this.canvasMode) { return; }
     this.canvasSaving = false;
     this.notice = res.message;
     if (res.ok) {
+      payload.definitionRevision = revision + 1;
       this.canvasWorkflow = payload;
+      this.workflows = this.workflows.map((item: MpWorkflowItem) => item.id === payload.id ? payload : item);
       this.canvasDirty = false;
     }
   }
@@ -681,12 +874,8 @@ export struct HarmonyWorkflowCanvasPage {
   @Builder
   private workflowCardMenuBuilder(wf: MpWorkflowItem) {
     Menu() {
-      MenuItem({ content: '编排画布' })
-        .onClick(() => { this.enterCanvas(wf); })
       MenuItem({ content: '编辑工作流' })
         .onClick(() => { this.openEditWorkflow(wf); })
-      MenuItem({ content: '从头运行' })
-        .onClick(() => { this.handleRun(wf, true); })
       MenuItem({ content: '继续运行' })
         .onClick(() => { this.handleRun(wf, false); })
       MenuItem({ content: this.isPaused(wf) ? '启用工作流' : '停用工作流' })
@@ -713,62 +902,77 @@ export struct HarmonyWorkflowCanvasPage {
         onAction: () => { this.saveWorkflowForm(); }
       })
       Scroll() {
-        Column({ space: 12 }) {
-          Text('工作流名称 *').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          TextInput({ placeholder: '例如：自动订阅清洗', text: this.wfEditName })
-            .fontColor(mpPrimaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .borderRadius(12)
-            .onChange((v: string) => { this.wfEditName = v; })
-
-          Text('描述（可选）').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          TextInput({ placeholder: '说明该工作流的用途', text: this.wfEditDesc })
-            .fontColor(mpPrimaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .borderRadius(12)
-            .onChange((v: string) => { this.wfEditDesc = v; })
-
-          Text('触发方式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          Row({ space: 8 }) {
-            NativeAdaptivePill({
-              title: '定时调度',
-              selected: this.wfEditTriggerType === 'timer',
-              onTap: () => { this.wfEditTriggerType = 'timer'; }
-            })
-            NativeAdaptivePill({
-              title: '事件触发',
-              selected: this.wfEditTriggerType === 'event',
-              onTap: () => { this.wfEditTriggerType = 'event'; }
-            })
-            NativeAdaptivePill({
-              title: '仅手动',
-              selected: this.wfEditTriggerType === 'manual',
-              onTap: () => { this.wfEditTriggerType = 'manual'; }
-            })
-          }.width('100%')
-
-          if (this.wfEditTriggerType === 'timer') {
-            Text('Cron 定时表达式').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-            TextInput({ placeholder: '0 */6 * * *', text: this.wfEditTimer })
-              .fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-              .borderRadius(12)
-              .onChange((v: string) => { this.wfEditTimer = v; })
-            if (this.wfEditTimer.trim().length > 0) {
-              Text(RustCoreBridge.analyzeCron(this.wfEditTimer.trim()).descriptionZh)
-                .fontSize(12)
-                .fontColor(this.accentHex)
-                .width('100%')
-            }
-          } else if (this.wfEditTriggerType === 'event') {
-            Text('事件标识').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-            TextInput({ placeholder: '例如：transfer.complete', text: this.wfEditEventType })
-              .fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-              .borderRadius(12)
-              .onChange((v: string) => { this.wfEditEventType = v; })
+        Column({ space: 14 }) {
+          HarmonyFormSectionHeader({ title: '基本信息' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            Column() {
+              HarmonyFormInputRow({
+                label: '工作流名称',
+                value: this.wfEditName,
+                placeholder: '例如：自动订阅清洗',
+                onChange: (v: string) => { this.wfEditName = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '描述',
+                value: this.wfEditDesc,
+                placeholder: '可选，说明该工作流用途',
+                onChange: (v: string) => { this.wfEditDesc = v; }
+              })
+            }.width('100%')
           }
-        }.padding({ bottom: 24 })
+
+          HarmonyFormSectionHeader({ title: '触发方式' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            Column() {
+              Row({ space: 8 }) {
+                NativeAdaptivePill({
+                  title: '定时调度',
+                  selected: this.wfEditTriggerType === 'timer',
+                  onTap: () => { this.wfEditTriggerType = 'timer'; }
+                })
+                NativeAdaptivePill({
+                  title: '事件触发',
+                  selected: this.wfEditTriggerType === 'event',
+                  onTap: () => { this.wfEditTriggerType = 'event'; }
+                })
+                NativeAdaptivePill({
+                  title: '仅手动',
+                  selected: this.wfEditTriggerType === 'manual',
+                  onTap: () => { this.wfEditTriggerType = 'manual'; }
+                })
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+
+              if (this.wfEditTriggerType === 'timer') {
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: 'Cron 表达式',
+                  value: this.wfEditTimer,
+                  placeholder: '0 */6 * * *',
+                  onChange: (v: string) => { this.wfEditTimer = v; }
+                })
+              } else if (this.wfEditTriggerType === 'event') {
+                HarmonyFormDivider()
+                HarmonyFormInputRow({
+                  label: '事件标识',
+                  value: this.wfEditEventType,
+                  placeholder: '例如：transfer.complete',
+                  onChange: (v: string) => { this.wfEditEventType = v; }
+                })
+              }
+            }.width('100%')
+          }
+
+          if (this.wfEditTriggerType === 'timer' && this.wfEditTimer.trim().length > 0) {
+            Text(RustCoreBridge.analyzeCron(this.wfEditTimer.trim()).descriptionZh)
+              .fontSize(12)
+              .fontColor(this.accentHex)
+              .padding({ left: 6, right: 6 })
+              .width('100%')
+          }
+        }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
     }.padding(20).width('100%').height('100%')
   }
@@ -781,21 +985,11 @@ export struct HarmonyWorkflowCanvasPage {
         cancelText: '关闭',
         onCancel: () => { this.showAddNodeSheet = false; }
       })
-      Row({ space: 8 }) {
-        SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(15).fontColor([mpSecondaryText(this.isDark)])
-        TextInput({ placeholder: '搜索动作名称或类型', text: this.nodeSearchQuery })
-          .layoutWeight(1)
-          .height(36)
-          .fontSize(14)
-          .fontColor(mpPrimaryText(this.isDark))
-          .placeholderColor(mpSecondaryText(this.isDark))
-          .backgroundColor(Color.Transparent)
-          .onChange((v: string) => { this.nodeSearchQuery = v; })
-      }
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 2, bottom: 2 })
-      .borderRadius(12)
-      .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+      HarmonyFormSearchBar({
+        value: this.nodeSearchQuery,
+        placeholder: '搜索动作名称或类型',
+        onChange: (v: string) => { this.nodeSearchQuery = v; }
+      })
 
       Scroll() {
         Column({ space: 8 }) {
@@ -834,97 +1028,121 @@ export struct HarmonyWorkflowCanvasPage {
         onAction: () => { this.applyNodeEditorChanges(); }
       })
       Scroll() {
-        Column({ space: 12 }) {
-          Text(`节点类型：${this.editNodeType}`).fontSize(12).fontColor(this.accentHex).width('100%')
-          Text('节点名称').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          TextInput({ placeholder: '节点名称', text: this.editNodeName })
-            .fontColor(mpPrimaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .borderRadius(12)
-            .onChange((v: string) => { this.editNodeName = v; })
-
-          Text('节点说明').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          TextInput({ placeholder: '可选说明', text: this.editNodeDesc })
-            .fontColor(mpPrimaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .borderRadius(12)
-            .onChange((v: string) => { this.editNodeDesc = v; })
-
-          Text('超时时间（秒，可选）').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          TextInput({ placeholder: '留空使用默认超时', text: this.editNodeTimeout })
-            .type(InputType.Number)
-            .fontColor(mpPrimaryText(this.isDark))
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-            .borderRadius(12)
-            .onChange((v: string) => { this.editNodeTimeout = v; })
-
-          if (this.editBoolParams.length > 0 || this.editTextParams.length > 0) {
-            Divider().color(HarmonyThemeColors.divider(this.isDark))
-            Text('动作参数').fontSize(13).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        Column({ space: 14 }) {
+          HarmonyFormSectionHeader({ title: '节点信息' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            Column() {
+              HarmonyFormValueRow({
+                label: '节点类型',
+                value: this.editNodeType,
+                valueColor: this.accentHex,
+                showChevron: false
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '节点名称',
+                value: this.editNodeName,
+                placeholder: '节点名称',
+                onChange: (v: string) => { this.editNodeName = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '节点说明',
+                value: this.editNodeDesc,
+                placeholder: '可选说明',
+                onChange: (v: string) => { this.editNodeDesc = v; }
+              })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '超时时间 (秒)',
+                value: this.editNodeTimeout,
+                placeholder: '留空使用默认',
+                inputType: InputType.Number,
+                onChange: (v: string) => { this.editNodeTimeout = v; }
+              })
+            }.width('100%')
           }
 
-          ForEach(this.editBoolParams, (bp: WorkflowBoolParamItem, idx: number) => {
-            CinematicPanel({ panelPadding: 12, cornerRadius: 12 }) {
-              Row() {
-                Text(bp.key).fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: bp.value })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => {
-                    const next = this.editBoolParams.slice();
-                    next[idx] = { key: bp.key, value: v };
-                    this.editBoolParams = next;
-                  })
+          if (this.editBoolParams.length > 0 || this.editTextParams.length > 0) {
+            HarmonyFormSectionHeader({ title: '动作参数' })
+            CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+              Column() {
+                ForEach(this.editBoolParams, (bp: WorkflowBoolParamItem, idx: number) => {
+                  Column() {
+                    if (idx > 0) {
+                      HarmonyFormDivider()
+                    }
+                    HarmonyFormToggleRow({
+                      label: bp.key,
+                      checked: bp.value,
+                      onChange: (v: boolean) => {
+                        const next = this.editBoolParams.slice();
+                        next[idx] = { key: bp.key, value: v };
+                        this.editBoolParams = next;
+                      }
+                    })
+                  }.width('100%')
+                }, (bp: WorkflowBoolParamItem) => `bp_${bp.key}`)
+
+                ForEach(this.editTextParams, (tp: WorkflowTextParamItem, idx: number) => {
+                  Column() {
+                    if (idx > 0 || this.editBoolParams.length > 0) {
+                      HarmonyFormDivider()
+                    }
+                    HarmonyFormInputRow({
+                      label: tp.key,
+                      value: tp.value,
+                      placeholder: tp.key,
+                      inputType: tp.isNumeric ? InputType.Number : InputType.Normal,
+                      onChange: (v: string) => {
+                        const next = this.editTextParams.slice();
+                        next[idx] = { key: tp.key, value: v, isNumeric: tp.isNumeric };
+                        this.editTextParams = next;
+                      }
+                    })
+                  }.width('100%')
+                }, (tp: WorkflowTextParamItem) => `tp_${tp.key}`)
               }.width('100%')
             }
-          }, (bp: WorkflowBoolParamItem) => `bp_${bp.key}`)
+          }
 
-          ForEach(this.editTextParams, (tp: WorkflowTextParamItem, idx: number) => {
-            Column({ space: 4 }) {
-              Text(tp.key).fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
-              TextInput({ placeholder: tp.key, text: tp.value })
-                .fontColor(mpPrimaryText(this.isDark))
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                .borderRadius(12)
-                .onChange((v: string) => {
-                  const next = this.editTextParams.slice();
-                  next[idx] = { key: tp.key, value: v, isNumeric: tp.isNumeric };
-                  this.editTextParams = next;
-                })
-            }.width('100%')
-          }, (tp: WorkflowTextParamItem) => `tp_${tp.key}`)
-
-          Divider().color(HarmonyThemeColors.divider(this.isDark))
-          Text('新增自定义参数').fontSize(13).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          Row({ space: 8 }) {
-            TextInput({ placeholder: '参数键', text: this.newParamKey })
-              .layoutWeight(1)
-              .fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-              .borderRadius(12)
-              .onChange((v: string) => { this.newParamKey = v; })
-            TextInput({ placeholder: '参数值', text: this.newParamVal })
-              .layoutWeight(1)
-              .fontColor(mpPrimaryText(this.isDark))
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-              .borderRadius(12)
-              .onChange((v: string) => { this.newParamVal = v; })
-            Button('添加')
-              .height(36)
-              .borderRadius(18)
-              .backgroundColor(this.accentHex)
-              .fontColor(Color.White)
-              .fontSize(12.5)
-              .onClick(() => {
-                const k = this.newParamKey.trim();
-                if (k.length === 0) { return; }
-                const next = this.editTextParams.slice();
-                next.push({ key: k, value: this.newParamVal.trim(), isNumeric: false });
-                this.editTextParams = next;
-                this.newParamKey = '';
-                this.newParamVal = '';
+          HarmonyFormSectionHeader({ title: '新增自定义参数' })
+          CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
+            Column() {
+              HarmonyFormInputRow({
+                label: '参数键',
+                value: this.newParamKey,
+                placeholder: '例如：timeout',
+                onChange: (v: string) => { this.newParamKey = v; }
               })
-          }.width('100%')
-        }.padding({ bottom: 24 })
+              HarmonyFormDivider()
+              HarmonyFormInputRow({
+                label: '参数值',
+                value: this.newParamVal,
+                placeholder: '参数内容',
+                onChange: (v: string) => { this.newParamVal = v; }
+              })
+            }.width('100%')
+          }
+          Button('添加自定义参数')
+            .width('100%')
+            .height(42)
+            .borderRadius(21)
+            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            .fontColor(this.newParamKey.trim().length > 0 ? this.accentHex : mpSecondaryText(this.isDark))
+            .fontWeight(FontWeight.Medium)
+            .fontSize(14)
+            .enabled(this.newParamKey.trim().length > 0)
+            .onClick(() => {
+              const k = this.newParamKey.trim();
+              if (k.length === 0) { return; }
+              const next = this.editTextParams.slice();
+              next.push({ key: k, value: this.newParamVal.trim(), isNumeric: false });
+              this.editTextParams = next;
+              this.newParamKey = '';
+              this.newParamVal = '';
+            })
+        }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
     }.padding(20).width('100%').height('100%')
   }
@@ -985,10 +1203,15 @@ export struct HarmonyWorkflowCanvasPage {
           trailingText: this.canvasSaving ? '保存中' : '保存',
           trailingPrimary: true,
           onBack: () => {
+            this.canvasRequestId++;
             this.canvasMode = false;
             this.loadWorkflows();
           },
           onSecondaryClick: () => {
+            if (!this.canvasDetailLoaded || this.canvasSaving) {
+              this.notice = this.canvasDetailError.length > 0 ? this.canvasDetailError : '请先完整加载工作流详情';
+              return;
+            }
             this.nodeSearchQuery = '';
             this.showAddNodeSheet = true;
           },
@@ -1052,14 +1275,26 @@ export struct HarmonyWorkflowCanvasPage {
               this.drawEdges();
             })
             .onClick(() => {
+              if (!this.canvasDetailLoaded) { return; }
               this.selectedNodeId = '';
               this.drawEdges();
             })
 
-          if (this.canvasLoading && this.canvasNodes.length === 0) {
+          if (this.canvasLoading) {
             Column() {
               HarmonyWorkflowCanvasSkeleton()
             }.width('100%').padding(20)
+          } else if (!this.canvasDetailLoaded) {
+            Column({ space: 12 }) {
+              Text(this.canvasDetailError.length > 0 ? this.canvasDetailError : '工作流详情尚未加载')
+                .fontSize(14).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
+              Button('重新加载详情')
+                .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
+                .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
+                .onClick(() => { this.retryCanvasDetail(); })
+            }
+            .width('100%').height('100%').padding(28)
+            .justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
           } else if (this.canvasNodes.length === 0) {
             Column({ space: 10 }) {
               Text('当前工作流还没有节点').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
@@ -1134,11 +1369,13 @@ export struct HarmonyWorkflowCanvasPage {
               .gesture(
                 PanGesture()
                   .onActionStart(() => {
+                    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
                     this.selectedNodeId = nd.id;
                     this.nodeDragStartX = nd.posX;
                     this.nodeDragStartY = nd.posY;
                   })
                   .onActionUpdate((ev: GestureEvent) => {
+                    if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
                     const nextX = Math.round(this.nodeDragStartX + ev.offsetX / this.scaleVal);
                     const nextY = Math.round(this.nodeDragStartY + ev.offsetY / this.scaleVal);
                     const nextNodes: MpWorkflowActionNode[] = [];
@@ -1263,19 +1500,9 @@ export struct HarmonyWorkflowCanvasPage {
       } else {
         NativeBackHeader({
           title: (this.loading && this.workflows.length === 0) ? '工作流' : `工作流 (${this.workflows.length})`,
-          secondarySymbol: 'sys.symbol.arrow_clockwise',
-          secondaryAccessibility: '刷新工作流',
           trailingText: '新增',
           trailingPrimary: true,
           onBack: () => this.onBack(),
-          onSecondaryClick: () => {
-            if (this.wfTabIdx === 0) {
-              this.loadWorkflows();
-            } else {
-              this.shares = [];
-              this.loadSharesIfNeeded();
-            }
-          },
           onTrailingClick: () => { this.openCreateWorkflow(); }
         })
 
@@ -1287,8 +1514,9 @@ export struct HarmonyWorkflowCanvasPage {
           selectedIndex: this.wfTabIdx,
           onSelect: (idx: number) => {
             this.wfTabIdx = idx;
-            if (idx === 1) {
-              this.loadSharesIfNeeded();
+            if (idx === 1 && (this.shareOwner !== MoviePilotRepository.shared().authLifecycleGeneration() ||
+              (!this.sharesReady && !this.loadingShares))) {
+              this.loadSharePage(true);
             }
           }
         })
@@ -1298,6 +1526,7 @@ export struct HarmonyWorkflowCanvasPage {
         }
 
         if (this.wfTabIdx === 0) {
+          Refresh({ refreshing: $$this.refreshingWorkflows }) {
           Scroll() {
             Column({ space: 12 }) {
               if (this.loading && this.workflows.length === 0) {
@@ -1310,13 +1539,21 @@ export struct HarmonyWorkflowCanvasPage {
               } else if (this.workflows.length === 0) {
                 CinematicPanel({ panelPadding: 24, cornerRadius: 18 }) {
                   Column({ space: 10 }) {
-                    Text('暂无已配置工作流').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-                    Text('点击右上角「新增」创建自动化工作流，或切至「工作流广场」一键复用社区模板。')
-                      .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
-                    Button('新建工作流')
-                      .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
-                      .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
-                      .onClick(() => this.openCreateWorkflow())
+                    if (this.workflowLoadError.length > 0) {
+                      Text(this.workflowLoadError).fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark))
+                      Button('重试')
+                        .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
+                        .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
+                        .onClick(() => { this.loadWorkflows(); })
+                    } else {
+                      Text('暂无已配置工作流').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                      Text('点击右上角「新增」创建自动化工作流，或切至「工作流广场」一键复用社区模板。')
+                        .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
+                      Button('新建工作流')
+                        .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
+                        .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
+                        .onClick(() => this.openCreateWorkflow())
+                    }
                   }.width('100%').alignItems(HorizontalAlign.Center)
                 }
               } else {
@@ -1361,44 +1598,13 @@ export struct HarmonyWorkflowCanvasPage {
                               Text(`已执行 ${wf.runCount} 次`).fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
                             }.width('100%')
 
-                            Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-                              NativeAdaptivePill({
-                                title: '画布',
-                                selected: true,
-                                onTap: () => { this.enterCanvas(wf); }
-                              })
-                              NativeAdaptivePill({
-                                title: '编辑',
-                                selected: false,
-                                onTap: () => { this.openEditWorkflow(wf); }
-                              })
+                            Row() {
+                              Blank()
                               NativeAdaptivePill({
                                 title: '运行',
                                 selected: false,
                                 onTap: () => { this.handleRun(wf, true); }
                               })
-                              NativeAdaptivePill({
-                                title: this.isPaused(wf) ? '启用' : '停用',
-                                selected: false,
-                                onTap: () => { this.handleToggleState(wf); }
-                              })
-                              NativeAdaptivePill({
-                                title: '分享',
-                                selected: false,
-                                onTap: () => { this.handleShareWorkflow(wf); }
-                              })
-                              NativeAdaptivePill({
-                                title: '重置',
-                                selected: false,
-                                onTap: () => { this.confirmResetWorkflow(wf); }
-                              })
-                              Button({ type: ButtonType.Circle }) {
-                                SymbolGlyph($r('sys.symbol.trash')).fontSize(13).fontColor(['#E84855'])
-                              }
-                              .width(30).height(30)
-                              .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-                              .accessibilityText('删除工作流')
-                              .onClick(() => this.confirmDeleteWorkflow(wf))
                             }.width('100%')
                           }
                         }
@@ -1415,20 +1621,58 @@ export struct HarmonyWorkflowCanvasPage {
                 .width('100%')
               }
             }.padding({ left: 16, right: 16, bottom: 44 })
-          }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+          }.align(Alignment.Top).scrollBar(BarState.Off).width('100%').height('100%')
+          }
+          .onRefreshing(() => {
+            this.loadWorkflows().finally(() => { this.refreshingWorkflows = false; });
+          })
+          .layoutWeight(1)
         } else {
-          if (this.loadingShares) {
+          Row({ space: 8 }) {
+            HarmonyFormSearchBar({
+              value: this.shareDraft,
+              placeholder: '搜索社区工作流',
+              onChange: (value: string) => {
+                this.shareDraft = value;
+                if (value.trim().length === 0 && this.shareName.length > 0) { this.submitShareSearch(); }
+              },
+              onSubmit: () => this.submitShareSearch()
+            }).layoutWeight(1)
+            NativeAdaptivePill({ title: '搜索', onTap: () => this.submitShareSearch() })
+          }.width('100%').padding({ left: 16, right: 16, top: 4, bottom: 6 })
+          if (this.failedSharePage === 1) {
+            Row({ space: 10 }) {
+              Text('暂时无法载入社区工作流').fontSize(13).fontColor(mpSecondaryText(this.isDark))
+              NativeAdaptivePill({ title: '重试', onTap: () => { this.loadSharePage(true); } })
+            }.width('100%').justifyContent(FlexAlign.Center).padding(8)
+          }
+          if (this.loadingShares && this.shares.length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'workflow',
               fillViewport: true,
               bottomPadding: 44
             })
-          } else if (this.shares.length === 0) {
-            Column({ space: 8 }) {
-              SymbolGlyph($r('sys.symbol.share')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
-              Text('暂无社区共享工作流').fontSize(14).fontColor(mpSecondaryText(this.isDark))
-            }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
-          } else {
+          } else if (this.shares.length === 0 && this.failedSharePage === 0) {
+            Refresh({ refreshing: $$this.refreshingShares }) {
+              Scroll() {
+                Column({ space: 8 }) {
+                  SymbolGlyph($r('sys.symbol.share')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
+                  Text('暂无匹配的社区工作流').fontSize(14).fontColor(mpSecondaryText(this.isDark))
+                }
+                .width('100%')
+                .constraintSize({ minHeight: '100%' })
+                .justifyContent(FlexAlign.Center)
+              }
+              .width('100%')
+              .height('100%')
+              .scrollBar(BarState.Off)
+            }
+            .onRefreshing(() => {
+              this.loadSharePage(true).finally(() => { this.refreshingShares = false; });
+            })
+            .layoutWeight(1)
+          } else if (this.shares.length > 0) {
+            Refresh({ refreshing: $$this.refreshingShares }) {
             Grid() {
               ForEach(this.shares, (sh: MpWorkflowShareItem) => {
                 GridItem() {
@@ -1464,9 +1708,27 @@ export struct HarmonyWorkflowCanvasPage {
             .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
             .columnsGap(12)
             .rowsGap(10)
-            .padding({ left: 16, right: 16, bottom: 44 })
+            .padding({ left: 16, right: 16, bottom: this.sharesHaveMore ? 12 : 44 })
             .scrollBar(BarState.Off)
+            .width('100%')
+            .height('100%')
+            }
+            .onRefreshing(() => {
+              this.loadSharePage(true).finally(() => { this.refreshingShares = false; });
+            })
             .layoutWeight(1)
+          }
+          if (this.sharesHaveMore && !this.loadingShares && this.failedSharePage !== 1) {
+            Row() {
+              if (this.loadingMoreShares) {
+                LoadingProgress().width(24).height(24).color(this.accentHex)
+              } else {
+                NativeAdaptivePill({
+                  title: this.failedSharePage > 1 ? '读取失败，重试' : '加载更多',
+                  onTap: () => { this.loadSharePage(false); }
+                })
+              }
+            }.width('100%').justifyContent(FlexAlign.Center).padding({ bottom: 24 })
           }
         }
       }

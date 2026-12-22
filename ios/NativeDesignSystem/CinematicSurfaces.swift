@@ -1,5 +1,54 @@
+import Combine
+import MoviePilotCore
 import SwiftUI
 import UIKit
+
+/// 存储可见卡片的窗口坐标，滚动时合并同一帧的布局回调。
+@MainActor
+enum NativePetCardEdges {
+  static let changes = PassthroughSubject<Void, Never>()
+  private static var frames: [UUID: CGRect] = [:]
+
+  /// 视图退出时移除原有支撑面。
+  static func update(_ id: UUID, _ frame: CGRect?) {
+    guard frames[id] != frame else { return }
+    frames[id] = frame
+    changes.send(())
+  }
+
+  /// 全屏舞台和主窗口共用逻辑点坐标，仅传递上沿，不传递页面内容。
+  static func snapshot(size: CGSize) -> [[Any]] {
+    frames.compactMap { id, rect -> [Any]? in
+      guard !rect.isEmpty, rect.minY >= 0, rect.minY < size.height,
+        rect.maxX > 0, rect.minX < size.width
+      else { return nil }
+      return [id.uuidString, rect.minX, rect.minY, rect.width]
+    }
+  }
+}
+
+/// 背景探针不参与布局或手势命中。
+private struct NativePetCardProbe: View {
+  @State private var id = UUID()
+
+  var body: some View {
+    GeometryReader { proxy in
+      let frame = proxy.frame(in: .global)
+      Color.clear
+        .onAppear { NativePetCardEdges.update(id, frame) }
+        .onChange(of: frame) { NativePetCardEdges.update(id, $0) }
+        .onDisappear { NativePetCardEdges.update(id, nil) }
+    }
+    .allowsHitTesting(false)
+  }
+}
+
+extension View {
+  /// 标记可供全屏助手站立的原生卡片。
+  func petCardEdge(_ enabled: Bool = true) -> some View {
+    background { if enabled { NativePetCardProbe() } }
+  }
+}
 
 /// 全局自适应语义色彩体系：基于 iOS UIColor 动态 trait 自动响应深色/浅色主题，统一保障导航栏底色、角标、胶囊、状态色与输入框的高对比可读性。
 enum NativeTheme {
@@ -269,6 +318,56 @@ struct NativeMediaRatingsRow: View {
       Image(systemName: "star.fill")
         .font(.system(size: compact ? 10.5 : 12, weight: .bold))
         .foregroundStyle(NativeTheme.warning)
+    }
+  }
+}
+
+/// 统一 38 点分区大胶囊页签：供词表管理、规则测试与媒体库一级切换复用，保持相同高度、字号与选中态。
+@MainActor
+struct NativeSectionTabPill: View {
+  let title: String
+  let symbol: String?
+  let isSelected: Bool
+  let minimumWidth: CGFloat?
+
+  @Environment(\.colorScheme) private var colorScheme
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+
+  init(
+    _ title: String, symbol: String? = nil, isSelected: Bool, minimumWidth: CGFloat? = nil
+  ) {
+    self.title = title
+    self.symbol = symbol
+    self.isSelected = isSelected
+    self.minimumWidth = minimumWidth
+  }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let symbol {
+        Image(systemName: symbol)
+      }
+      Text(title)
+        .lineLimit(1)
+    }
+    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+    .foregroundStyle(.primary.opacity(isSelected ? 0.98 : 0.78))
+    .padding(.horizontal, 16)
+    .frame(minWidth: minimumWidth, maxWidth: minimumWidth == nil ? .infinity : nil, minHeight: 38)
+    .background {
+      Capsule()
+        .fill(
+          isSelected
+            ? appearance.accentColor.opacity(colorScheme == .light ? 0.16 : 0.24)
+            : NativeTheme.chipFill
+        )
+        .overlay {
+          Capsule()
+            .strokeBorder(
+              isSelected ? appearance.accentColor.opacity(0.45) : NativeTheme.chipBorder,
+              lineWidth: 0.7
+            )
+        }
     }
   }
 }
@@ -549,77 +648,282 @@ enum CinematicStyle {
   static let separator = Color.white.opacity(0.085)
 }
 
-/// 缓慢微弱的同色系动态流光渐变：严格限定在用户当前所选渐变色板内呼吸流动（iOS 18+ 使用 GPU 加速 `MeshGradient`，
-/// 旧版使用柔和端点漂移），在减弱动态效果、低电量模式、后台态或关闭开关时自动静止，零额外耗电且不偏离设定色调。
+/// 动态壁纸的前台活跃态与低电量模式观察器：
+/// 应用由 UIKit `UIWindowSceneDelegate` + `UIHostingController` 承载，SwiftUI `@Environment(\.scenePhase)`
+/// 不保证同步为 `.active`，且 `ProcessInfo.isLowPowerModeEnabled` 变化不会自动触发视图刷新；
+/// 此观察器统一监听系统场景与低电量通知，保证前台稳定流动、退后台或低电量时立即静止零耗电。
+@MainActor
+private final class CinematicAmbientLifecycle: ObservableObject {
+  static let shared = CinematicAmbientLifecycle()
+
+  @Published private(set) var isForegroundActive: Bool
+  @Published private(set) var isLowPowerModeEnabled: Bool
+
+  /// 所有流光背景实例共享的连续相位时钟，保证退后台冻结、回前台无缝衔接且多页面相位一致。
+  private var phaseClock: CinematicAmbientPhaseClock
+  private var cancellables: Set<AnyCancellable> = []
+
+  /// 当前共享相位时钟是否处于运行推进状态。
+  var isClockRunning: Bool {
+    phaseClock.isRunning
+  }
+
+  /// 当前冻结相位（暂停态用于静态渲染，避免归零跳变）。
+  var frozenPhase: TimeInterval {
+    phaseClock.accumulatedPhase
+  }
+
+  /// 查询指定时间点对应的连续动画相位（秒）。
+  func phase(at date: Date) -> TimeInterval {
+    phaseClock.phase(at: date)
+  }
+
+  private init() {
+    let active = Self.detectForegroundActive(excluding: nil)
+    let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    let animateEnabled = NativeAppearanceStore.shared.animateBackground
+    isForegroundActive = active
+    isLowPowerModeEnabled = lowPower
+    let shouldRun = active && !lowPower && animateEnabled
+    phaseClock = CinematicAmbientPhaseClock(
+      initialPhase: 0,
+      runningSince: shouldRun ? Date() : nil
+    )
+    let center = NotificationCenter.default
+
+    center.publisher(for: UIScene.didActivateNotification)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        self?.setForegroundActive(true)
+      }
+      .store(in: &cancellables)
+
+    center.publisher(for: UIApplication.didBecomeActiveNotification)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        self?.setForegroundActive(true)
+      }
+      .store(in: &cancellables)
+
+    center.publisher(for: UIScene.willDeactivateNotification)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] notification in
+        let leaving = notification.object as? UIScene
+        self?.setForegroundActive(Self.detectForegroundActive(excluding: leaving))
+      }
+      .store(in: &cancellables)
+
+    center.publisher(for: UIScene.didEnterBackgroundNotification)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] notification in
+        let leaving = notification.object as? UIScene
+        self?.setForegroundActive(Self.detectForegroundActive(excluding: leaving))
+      }
+      .store(in: &cancellables)
+
+    center.publisher(for: UIApplication.willResignActiveNotification)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        self?.setForegroundActive(false)
+      }
+      .store(in: &cancellables)
+
+    center.publisher(for: UIApplication.didEnterBackgroundNotification)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        self?.setForegroundActive(false)
+      }
+      .store(in: &cancellables)
+
+    center.publisher(for: .NSProcessInfoPowerStateDidChange)
+      .receive(on: RunLoop.main)
+      .sink { [weak self] _ in
+        self?.refreshPowerState()
+      }
+      .store(in: &cancellables)
+
+    NativeAppearanceStore.shared.$animateBackground
+      .receive(on: RunLoop.main)
+      .sink { [weak self] enabled in
+        self?.syncClock(animateEnabled: enabled)
+      }
+      .store(in: &cancellables)
+  }
+
+  /// 视图挂载时核对一次前台与低电量状态，兜底冷启动早期尚未收到激活通知的窗口。
+  func refresh() {
+    setForegroundActive(Self.detectForegroundActive(excluding: nil))
+    refreshPowerState()
+    syncClock()
+  }
+
+  private func setForegroundActive(_ active: Bool) {
+    let changed = isForegroundActive != active
+    if changed {
+      isForegroundActive = active
+    }
+    syncClock()
+  }
+
+  private func refreshPowerState() {
+    let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    if isLowPowerModeEnabled != lowPower {
+      isLowPowerModeEnabled = lowPower
+    }
+    syncClock()
+  }
+
+  private func syncClock(animateEnabled: Bool? = nil) {
+    let enabled = animateEnabled ?? NativeAppearanceStore.shared.animateBackground
+    let shouldRun = isForegroundActive && !isLowPowerModeEnabled && enabled
+    phaseClock.setRunning(shouldRun, at: Date())
+  }
+
+  private static func detectForegroundActive(excluding scene: UIScene?) -> Bool {
+    let activeSceneExists = UIApplication.shared.connectedScenes.contains { candidate in
+      if let scene, candidate === scene { return false }
+      return candidate.activationState == .foregroundActive
+    }
+    if activeSceneExists { return true }
+    if scene != nil { return false }
+    return UIApplication.shared.applicationState == .active
+  }
+}
+
+/// 同色系动态流光渐变背景：严格围绕用户当前所选渐变色板缓慢穿梭流动（iOS 18+ 使用 GPU 加速 `MeshGradient`，
+/// 旧版使用动态多段渐变与柔和漂移光晕），在减弱动态效果、低电量模式、后台态、OLED 纯黑或关闭开关时自动静止，零额外耗电且不偏离设定色调。
 @MainActor
 struct CinematicAmbientGradient: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.scenePhase) private var scenePhase
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @ObservedObject private var lifecycle = CinematicAmbientLifecycle.shared
+  @State private var localFrozenPhase: TimeInterval?
 
-  /// 仅在前台、启用动态背景、未开启减弱动态、非纯黑模式与非低电量模式下缓慢流动。
+  /// 仅在前台活跃、启用动态背景、未开启减弱动态、非纯黑模式与非低电量模式下缓慢流动。
   private var isPaused: Bool {
-    !appearance.animateBackground || reduceMotion || scenePhase != .active
-      || (colorScheme == .dark && appearance.pureBlackDark)
-      || ProcessInfo.processInfo.isLowPowerModeEnabled
+    CinematicAmbientMotion.shouldPause(
+      animateBackground: appearance.animateBackground,
+      reduceMotion: reduceMotion,
+      isForegroundActive: lifecycle.isForegroundActive,
+      isDarkPureBlack: colorScheme == .dark && appearance.pureBlackDark,
+      isLowPowerModeEnabled: lifecycle.isLowPowerModeEnabled
+    )
   }
 
   var body: some View {
-    if colorScheme == .dark && appearance.pureBlackDark {
-      Color.black
-    } else if isPaused {
-      // 静态状态不创建动画时钟，避免隐藏的帧调度仍阻止界面进入空闲。
-      gradientView(at: 0)
-    } else {
-      TimelineView(.animation(minimumInterval: 1.0 / 15.0)) { timeline in
-        gradientView(at: timeline.date.timeIntervalSinceReferenceDate)
+    Group {
+      if colorScheme == .dark && appearance.pureBlackDark {
+        Color.black
+      } else if isPaused {
+        // 静态状态不创建动画时钟，并保留停驻前的连续相位，避免退后台或切换开关时跳回起点。
+        let staticPhase =
+          lifecycle.isClockRunning
+          ? (localFrozenPhase ?? lifecycle.frozenPhase)
+          : lifecycle.frozenPhase
+        gradientView(at: staticPhase)
+      } else {
+        TimelineView(
+          .animation(minimumInterval: 1.0 / CinematicAmbientMotion.preferredFramesPerSecond)
+        ) { timeline in
+          gradientView(at: lifecycle.phase(at: timeline.date))
+        }
+      }
+    }
+    .onAppear {
+      lifecycle.refresh()
+      if isPaused && lifecycle.isClockRunning {
+        localFrozenPhase = lifecycle.phase(at: Date())
+      }
+    }
+    .onChange(of: isPaused) { paused in
+      if paused {
+        localFrozenPhase = lifecycle.phase(at: Date())
+      } else {
+        localFrozenPhase = nil
       }
     }
   }
 
-  /// 按当前相位绘制 3×3 网格流光或温和线性漂移，所有色点 100% 取自当前主题色板。
+  /// 按当前相位绘制 3×3 网格流光或温和线性流光，所有色点严格由当前主题色板与克制强调微光推导。
   @ViewBuilder
   private func gradientView(at phase: TimeInterval) -> some View {
-    let palette = appearance.backgroundPalette(for: colorScheme)
-    let c0 = palette.indices.contains(0) ? palette[0] : CinematicStyle.background
-    let c1 = palette.indices.contains(1) ? palette[1] : c0
-    let c2 = palette.indices.contains(2) ? palette[2] : c1
-    let c3 = palette.indices.contains(3) ? palette[3] : c2
+    let isLight = colorScheme == .light
+    let traits = UITraitCollection(userInterfaceStyle: isLight ? .light : .dark)
+    let rgbPalette = appearance.backgroundPalette(for: colorScheme).map {
+      Self.ambientRGB(from: $0, traits: traits)
+    }
+    let accentRGB = Self.ambientRGB(from: appearance.accentColor, traits: traits)
 
     if #available(iOS 18.0, *) {
-      let topX: Float = 0.50 + 0.18 * Float(sin(phase * 0.21))
-      let leftY: Float = 0.50 + 0.16 * Float(cos(phase * 0.17 + 0.6))
-      let centerX: Float = 0.50 + 0.18 * Float(sin(phase * 0.15 + 1.4))
-      let centerY: Float = 0.50 + 0.17 * Float(cos(phase * 0.19 + 0.3))
-      let rightY: Float = 0.50 + 0.16 * Float(sin(phase * 0.18 + 2.2))
-      let bottomX: Float = 0.50 + 0.18 * Float(cos(phase * 0.23 + 1.1))
+      let points = CinematicAmbientMotion.meshPoints(at: phase).map {
+        SIMD2<Float>(Float($0.x), Float($0.y))
+      }
+      let colors = CinematicAmbientMotion.meshColors(
+        palette: rgbPalette,
+        accent: accentRGB,
+        isLight: isLight,
+        phase: phase
+      ).map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
+
       MeshGradient(
         width: 3,
         height: 3,
-        points: [
-          SIMD2(0.0, 0.0), SIMD2(topX, 0.0), SIMD2(1.0, 0.0),
-          SIMD2(0.0, leftY), SIMD2(centerX, centerY), SIMD2(1.0, rightY),
-          SIMD2(0.0, 1.0), SIMD2(bottomX, 1.0), SIMD2(1.0, 1.0),
-        ],
-        colors: [
-          c0, c0, c0,
-          c1, c2, c3,
-          c2, c3, c3,
-        ],
+        points: points,
+        colors: colors,
         smoothsColors: true
       )
     } else {
-      let startX = 0.08 + 0.12 * sin(phase * 0.19)
-      let startY = 0.06 + 0.08 * cos(phase * 0.15)
-      let endX = 0.92 + 0.08 * cos(phase * 0.17 + 1.0)
-      let endY = 0.94 + 0.06 * sin(phase * 0.21 + 0.8)
-      LinearGradient(
-        stops: appearance.backgroundStops(for: colorScheme),
-        startPoint: UnitPoint(x: startX, y: startY),
-        endPoint: UnitPoint(x: endX, y: endY)
-      )
+      let endpoints = CinematicAmbientMotion.linearEndpoints(at: phase)
+      let flowColors = CinematicAmbientMotion.linearColors(
+        palette: rgbPalette,
+        accent: accentRGB,
+        isLight: isLight,
+        phase: phase
+      ).map { Color(red: $0.red, green: $0.green, blue: $0.blue) }
+      let stops: [Gradient.Stop] = [
+        .init(color: flowColors[0], location: 0.0),
+        .init(color: flowColors[1], location: 0.34),
+        .init(color: flowColors[2], location: 0.68),
+        .init(color: flowColors[3], location: 1.0),
+      ]
+      let mesh = CinematicAmbientMotion.meshPoints(at: phase)
+      let glowCenter = UnitPoint(x: mesh[4].x, y: mesh[4].y)
+
+      ZStack {
+        LinearGradient(
+          stops: stops,
+          startPoint: UnitPoint(x: endpoints.start.x, y: endpoints.start.y),
+          endPoint: UnitPoint(x: endpoints.end.x, y: endpoints.end.y)
+        )
+        RadialGradient(
+          colors: [
+            flowColors[1].opacity(isLight ? 0.34 : 0.42),
+            .clear,
+          ],
+          center: glowCenter,
+          startRadius: 20,
+          endRadius: 360
+        )
+      }
     }
+  }
+
+  /// 将 SwiftUI `Color` 解析为当前深/浅色特征下的 sRGB 分量，供纯数学流光谐波计算使用。
+  private static func ambientRGB(from color: Color, traits: UITraitCollection) -> AmbientRGBColor {
+    let resolved = UIColor(color).resolvedColor(with: traits)
+    var red: CGFloat = 0
+    var green: CGFloat = 0
+    var blue: CGFloat = 0
+    var alpha: CGFloat = 0
+    if resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+      return AmbientRGBColor(red: Double(red), green: Double(green), blue: Double(blue))
+    }
+    var white: CGFloat = 0
+    if resolved.getWhite(&white, alpha: &alpha) {
+      return AmbientRGBColor(red: Double(white), green: Double(white), blue: Double(white))
+    }
+    return AmbientRGBColor(red: 0.22, green: 0.16, blue: 0.20)
   }
 }
 
@@ -778,6 +1082,7 @@ struct CinematicPanel<Content: View>: View {
       ]
     content
       .padding(padding)
+      .petCardEdge()
       .clipShape(shape)
       .modifier(
         CinematicPanelSurface(

@@ -13,9 +13,7 @@ struct NativeCalendarPage: View {
 
   @State private var anchorWeekStart: Date
   @State private var selectedDate: Date
-  @State private var entries: [NativeCalendarEntry] = []
-  @State private var isLoading = true
-  @State private var loadFailed = false
+  @State private var weekLoad: NativeCalendarWeekLoad?
   @State private var attempt = 0
   @Namespace private var detailZoomNamespace
 
@@ -63,7 +61,7 @@ struct NativeCalendarPage: View {
     .onChange(of: externalRefreshTrigger) { _ in
       attempt += 1
     }
-    .task(id: "\(Self.isoDate(anchorWeekStart))|\(attempt)") {
+    .task(id: "\(session.scope.generation)|\(Self.isoDate(anchorWeekStart))|\(attempt)") {
       await load(forceRefresh: attempt > 0)
     }
   }
@@ -111,19 +109,18 @@ struct NativeCalendarPage: View {
           .padding(.horizontal, 2)
         }
         weekStrip
-        if isLoading && entries.isEmpty {
+        if entries.isEmpty && (currentWeekLoad == nil || currentWeekLoad?.status == .loading) {
           VStack(alignment: .leading, spacing: 12) {
             NativeSkeletonBlock(width: 124, height: 18, cornerRadius: 5)
               .nativeSkeletonShimmer()
             NativeCardListSkeletonView(count: 4, style: .posterRow)
           }
           .transition(.opacity)
-        } else if loadFailed && entries.isEmpty {
-          failureCard
         } else {
-          selectedDaySection
-          if !entries.isEmpty {
-            weekOverviewSection
+          if currentWeekLoad?.status == .failed { failureCard }
+          if currentWeekLoad?.status != .failed || !entries.isEmpty {
+            selectedDaySection
+            if !entries.isEmpty { weekOverviewSection }
           }
         }
       }
@@ -306,6 +303,7 @@ struct NativeCalendarPage: View {
     }
   }
 
+  /// 在可跳转和只读日历卡片之间复用海报、分集和进度内容。
   private func calendarEntryCardBody(
     _ entry: NativeCalendarEntry, showChevron: Bool, zoomSourceID: String?
   ) -> some View {
@@ -385,41 +383,80 @@ struct NativeCalendarPage: View {
     return "追剧日历 · \(month)月"
   }
 
-  /// 请求可见周区间内的订阅播出排期（`end` 为开区间故 +7 天）；命中周缓存时静默复用，下拉刷新强制重拉。
-  private func load(forceRefresh: Bool = false) async {
-    let weekKey = "calendar|\(Self.isoDate(anchorWeekStart))"
-    if !forceRefresh,
-      let cached: [NativeCalendarEntry] = NativePageDataCache.shared.get(weekKey, session: session)
-    {
-      entries = cached
-      isLoading = false
-      loadFailed = false
-      return
+  /// 只在可见周和会话代次都相同时显示当前批次。
+  private var currentWeekLoad: NativeCalendarWeekLoad? {
+    guard let weekLoad, weekLoad.scope == session.scope, weekLoad.start == anchorWeekStart else {
+      return nil
     }
-    if entries.isEmpty { isLoading = true }
-    loadFailed = false
-    defer { isLoading = false }
-    let end = calendar.date(byAdding: .day, value: 7, to: anchorWeekStart) ?? anchorWeekStart
+    return weekLoad
+  }
+
+  /// 同一周刷新期间保留上一次完整读取的条目。
+  private var entries: [NativeCalendarEntry] { currentWeekLoad?.entries ?? [] }
+
+  /// 读取整周后一次性更新列表，切换周或会话后忽略旧请求的结果。
+  private func load(forceRefresh: Bool = false) async {
+    let start = anchorWeekStart
+    let cacheKey = "calendar|\(Self.isoDate(start))"
+    var load = NativeCalendarWeekLoad(scope: session.scope, start: start, entries: entries)
+    weekLoad = load
+
     do {
-      let endpoint = try APIEndpoint(
-        path: ["subscribe", "calendar"],
-        query: [
-          URLQueryItem(name: "start", value: Self.isoDate(anchorWeekStart)),
-          URLQueryItem(name: "end", value: Self.isoDate(end)),
-          URLQueryItem(name: "page", value: "1"),
-          URLQueryItem(name: "count", value: "100"),
-        ])
-      let page = try await session.request(
-        endpoint, as: NativeCalendarPagePayload.self, requiring: .init(category: .subscribe)
-      ).value
-      try Task.checkCancellation()
-      let loaded = page.items ?? []
-      entries = loaded
-      NativePageDataCache.shared.set(loaded, for: weekKey, session: session)
+      let permission = PermissionRequirement(category: .subscribe)
+      try session.checkActive(requiring: permission)
+      let cached: [NativeCalendarEntry]? =
+        forceRefresh ? nil : NativePageDataCache.shared.get(cacheKey, session: session)
+      if let cached {
+        load.entries = cached
+      } else {
+        load.entries = try await fetchWeek(
+          starting: start, requestID: load.id, permission: permission)
+      }
+      guard currentWeekLoad?.id == load.id else { return }
+      load.status = .ready
+      weekLoad = load
+      if cached == nil {
+        NativePageDataCache.shared.set(load.entries, for: cacheKey, session: session)
+      }
     } catch is CancellationError {
       return
     } catch {
-      if entries.isEmpty { loadFailed = true }
+      guard !Task.isCancelled, currentWeekLoad?.id == load.id else { return }
+      load.status = .failed
+      weekLoad = load
+    }
+  }
+
+  /// 在本地周日至下周日的区间逐页读取，用原始返回条数判断是否继续。
+  private func fetchWeek(
+    starting start: Date, requestID: UUID, permission: PermissionRequirement
+  ) async throws -> [NativeCalendarEntry] {
+    let end = calendar.date(byAdding: .day, value: 7, to: start) ?? start
+    let startKey = Self.isoDate(start)
+    let endKey = Self.isoDate(end)
+    let pageSize = 100
+    var pageNumber = 1
+    var consumed = 0
+    var seen = Set<String>()
+    var result: [NativeCalendarEntry] = []
+    while true {
+      guard currentWeekLoad?.id == requestID else { throw CancellationError() }
+      let endpoint = try APIEndpoint(
+        path: ["subscribe", "calendar"],
+        query: [
+          URLQueryItem(name: "start", value: startKey),
+          URLQueryItem(name: "end", value: endKey),
+          URLQueryItem(name: "page", value: String(pageNumber)),
+          URLQueryItem(name: "count", value: String(pageSize)),
+        ])
+      let page = try await session.request(
+        endpoint, as: NativeCalendarPagePayload.self, requiring: permission
+      ).value
+      consumed += page.items.count
+      result.append(contentsOf: page.items.filter { seen.insert($0.id).inserted })
+      let hasMore = page.total.map { consumed < $0 } ?? (page.items.count == pageSize)
+      guard !page.items.isEmpty, hasMore else { return result }
+      pageNumber += 1
     }
   }
 
@@ -446,9 +483,23 @@ struct NativeCalendarPage: View {
   }
 }
 
+/// 绑定页面状态与一次周历读取的实例、账号和日期。
+private struct NativeCalendarWeekLoad {
+  /// 区分等待、完成与失败，避免把请求错误显示成空排期。
+  enum Status: Equatable {
+    case loading, ready, failed
+  }
+
+  let id = UUID()
+  let scope: NativeSessionScope
+  let start: Date
+  var entries: [NativeCalendarEntry]
+  var status: Status = .loading
+}
+
 /// `GET /api/v1/subscribe/calendar` 分页返回结构。
 private struct NativeCalendarPagePayload: Decodable, Sendable {
-  let items: [NativeCalendarEntry]?
+  let items: [NativeCalendarEntry]
   let total: Int?
 }
 

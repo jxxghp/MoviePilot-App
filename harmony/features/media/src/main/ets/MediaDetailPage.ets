@@ -6,8 +6,10 @@ import {
   MpSeasonInfo,
   MpTmdbEpisodeItem,
   MpPersonDetail,
+  MpSubscribeItem,
   MpRemoteImage
 } from '@moviepilot/core_rust_bridge';
+import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
   CinematicPanel,
   NativeAdaptiveBadge,
@@ -70,12 +72,15 @@ export struct HarmonyMediaDetailPage {
   @State private activeSeasonNumber: number = 1;
   @State private tmdbEpisodes: MpTmdbEpisodeItem[] = [];
   @State private loadingDetail: boolean = true;
+  @State private refreshing: boolean = false;
   @State private loadingEpisodes: boolean = false;
   @State private playableSeriesMap: Record<string, Record<string, string>> = {};
   @State private remoteExistsMap: Record<string, number[]> = {};
   @State private availabilityLoaded: boolean = false;
   @State private statusMsg: string = '';
   @State private statusIsError: boolean = false;
+  @State private activeSubscribeEditor: MpSubscribeItem | null = null;
+  @State private showSubscribeEditorSheet: boolean = false;
   private userMutatedSubscribe: boolean = false;
   private detailLoadSeq: number = 0;
   private scroller: Scroller = new Scroller();
@@ -409,6 +414,7 @@ export struct HarmonyMediaDetailPage {
     }
   }
 
+  /** 按媒体和季发起订阅，新增成功后只编辑服务端已确认的详情。 */
   private async handleAddSubscribe(targetSeason?: number): Promise<void> {
     if (this.mutatingSubscribe) { return; }
     const media = this.activeMedia();
@@ -433,6 +439,20 @@ export struct HarmonyMediaDetailPage {
           ? `已订阅「${media.title}」第 ${seasonToUse} 季`
           : `已订阅「${media.title}」`);
         this.showToastSafe(this.statusMsg);
+        if (res.id > 0) {
+          const mtype = isTv ? '电视剧' : '电影';
+          const repo = MoviePilotRepository.shared();
+          if (await repo.shouldShowEditDialogOnSubscribe(mtype)) {
+            const loadedSub = await repo.fetchSubscriptionDetail(res.id);
+            if (loadedSub !== null) {
+              this.activeSubscribeEditor = loadedSub;
+              this.showSubscribeEditorSheet = true;
+            } else {
+              this.statusIsError = true;
+              this.statusMsg = '已订阅，规则读取失败，请到我的订阅中编辑';
+            }
+          }
+        }
       } else {
         this.statusIsError = true;
         this.statusMsg = res.message || '订阅添加失败，请检查数据源配置';
@@ -842,6 +862,7 @@ export struct HarmonyMediaDetailPage {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      Refresh({ refreshing: $$this.refreshing }) {
       Scroll(this.scroller) {
         Column({ space: this.isShortLandscape() ? 14 : 18 }) {
           // 全幅主视觉
@@ -1162,11 +1183,18 @@ export struct HarmonyMediaDetailPage {
         }
         .padding({ bottom: Math.max(48, this.safeBottomVp + 28) })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
         this.scrollOffsetY = off ? off.yOffset : 0;
         HarmonyMediaZoomStore.setDetailAtTop(this.scrollOffsetY <= 1);
+      })
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadDetail().finally(() => { this.refreshing = false; });
       })
       .width('100%')
       .height('100%')
@@ -1190,9 +1218,59 @@ export struct HarmonyMediaDetailPage {
       .accessibilityText('返回上一级')
       .position({ left: 16, top: Math.max(10, this.safeTopVp + 4) })
       .onClick(() => this.onBack())
+
+      Row().width(0).height(0).bindSheet($$this.showSubscribeEditorSheet, this.subscribeEditorSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  private subscribeEditorSheetBuilder() {
+    if (this.activeSubscribeEditor !== null) {
+      HarmonySubscribeEditorSheet({
+        item: this.activeSubscribeEditor,
+        isDefaultRule: false,
+        onDismiss: () => {
+          this.showSubscribeEditorSheet = false;
+          this.activeSubscribeEditor = null;
+        },
+        onSaved: (updated: MpSubscribeItem, msg: string) => {
+          const prev = this.activeSubscribeEditor;
+          if (prev && updated.type === '电视剧' && prev.season !== updated.season) {
+            const next = this.subscribedSeasons.filter((s: number) => s !== prev.season);
+            if (!next.includes(updated.season)) {
+              next.push(updated.season);
+              next.sort((a: number, b: number) => a - b);
+            }
+            this.subscribedSeasons = next;
+            this.subscribed = next.length > 0;
+          }
+          this.statusIsError = false;
+          this.statusMsg = msg;
+          this.showToastSafe(msg);
+        },
+        onDeleted: (deleted: MpSubscribeItem) => {
+          if (deleted.type === '电视剧') {
+            this.subscribedSeasons = this.subscribedSeasons.filter((s: number) => s !== deleted.season);
+            this.subscribed = this.subscribedSeasons.length > 0;
+            this.statusMsg = `已取消第 ${deleted.season} 季订阅`;
+          } else {
+            this.subscribed = false;
+            this.statusMsg = '已取消订阅';
+          }
+          this.statusIsError = false;
+          this.showToastSafe(this.statusMsg);
+        }
+      })
+    }
   }
 }
 
@@ -1369,6 +1447,7 @@ export struct HarmonyPersonDetailPage {
         }
         .padding({ left: 16, right: 16, bottom: 40 })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .layoutWeight(1)
     }
@@ -1414,8 +1493,11 @@ export struct HarmonyMediaSeasonDetailPage {
   @State private playingEpisodeNum: number = -1;
   @State private overviewExpanded: boolean = false;
   @State private loading: boolean = true;
+  @State private refreshing: boolean = false;
   @State private statusMsg: string = '';
   @State private statusIsError: boolean = false;
+  @State private activeSubscribeEditor: MpSubscribeItem | null = null;
+  @State private showSubscribeEditorSheet: boolean = false;
 
   onBack: () => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
@@ -1617,6 +1699,7 @@ export struct HarmonyMediaSeasonDetailPage {
     this.playingEpisodeNum = -1;
   }
 
+  /** 切换本季订阅状态并提示独立的详情加载结果。 */
   private async toggleSeasonSubscribe(): Promise<void> {
     if (this.mutatingSubscribe) { return; }
     const sNum = this.seasonInfo.seasonNumber;
@@ -1648,12 +1731,23 @@ export struct HarmonyMediaSeasonDetailPage {
     }
 
     this.mutatingSubscribe = true;
-    const res = await MoviePilotRepository.shared().addSubscribeWithMessage(this.seriesItem, sNum);
+    const repo = MoviePilotRepository.shared();
+    const res = await repo.addSubscribeWithMessage(this.seriesItem, sNum);
     this.mutatingSubscribe = false;
     if (res.ok) {
       this.isSubscribed = true;
       this.statusIsError = false;
       this.statusMsg = res.message || `已订阅${this.seasonDisplayTitle()}`;
+      if (res.id > 0 && await repo.shouldShowEditDialogOnSubscribe('电视剧')) {
+        const loadedSub = await repo.fetchSubscriptionDetail(res.id);
+        if (loadedSub !== null) {
+          this.activeSubscribeEditor = loadedSub;
+          this.showSubscribeEditorSheet = true;
+        } else {
+          this.statusIsError = true;
+          this.statusMsg = '已订阅，规则读取失败，请到我的订阅中编辑';
+        }
+      }
     } else {
       this.statusIsError = true;
       this.statusMsg = res.message || '订阅添加失败';
@@ -1664,12 +1758,10 @@ export struct HarmonyMediaSeasonDetailPage {
     Column({ space: 10 }) {
       NativeBackHeader({
         title: `${this.seriesItem.title} · ${this.seasonDisplayTitle()}`,
-        trailingSymbol: 'sys.symbol.arrow_clockwise',
-        trailingAccessibility: '刷新本季信息',
-        onBack: () => this.onBack(),
-        onTrailingClick: () => { this.loadSeasonAll(); }
+        onBack: () => this.onBack()
       })
 
+      Refresh({ refreshing: $$this.refreshing }) {
       Scroll() {
         Column({ space: 14 }) {
           // 1. 本季媒体信息头卡
@@ -2024,10 +2116,52 @@ export struct HarmonyMediaSeasonDetailPage {
         }
         .padding({ left: 16, right: 16, top: 4, bottom: Math.max(40, this.safeBottomVp + 24) })
       }
+      .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+      }
+      .onRefreshing(() => {
+        this.loadSeasonAll().finally(() => { this.refreshing = false; });
+      })
       .layoutWeight(1)
+
+      Blank().width(0).height(0).bindSheet($$this.showSubscribeEditorSheet, this.seasonSubscribeEditorSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
     }
     .width('100%')
     .height('100%')
+  }
+
+  @Builder
+  private seasonSubscribeEditorSheetBuilder() {
+    if (this.activeSubscribeEditor !== null) {
+      HarmonySubscribeEditorSheet({
+        item: this.activeSubscribeEditor,
+        isDefaultRule: false,
+        onDismiss: () => {
+          this.showSubscribeEditorSheet = false;
+          this.activeSubscribeEditor = null;
+        },
+        onSaved: (updated: MpSubscribeItem, msg: string) => {
+          if (updated.season !== this.seasonInfo.seasonNumber) {
+            this.isSubscribed = false;
+          }
+          this.statusIsError = false;
+          this.statusMsg = msg;
+        },
+        onDeleted: () => {
+          this.isSubscribed = false;
+          this.statusIsError = false;
+          this.statusMsg = `已取消${this.seasonDisplayTitle()}订阅`;
+        }
+      })
+    }
   }
 }

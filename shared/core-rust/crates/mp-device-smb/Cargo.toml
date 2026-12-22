@@ -1,0 +1,32 @@
+[package]
+name = "mp-device-smb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+bluray = ["dep:base64", "dep:rustix"]
+
+[dependencies]
+base64 = { workspace = true, optional = true }
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+mime_guess = "2"
+rustix = { version = "1", features = ["fs"], optional = true }
+serde.workspace = true
+serde_json.workspace = true
+smb2 = "=0.44.0"
+thiserror.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

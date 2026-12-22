@@ -2,6 +2,8 @@ export {
   HarmonySubtitleOption,
   HarmonyAudioTrackOption,
   HarmonyQueueItem,
+  MultipartPlaybackTimeline,
+  expandMultipartPlayback,
   HarmonyRepeatMode,
   HarmonyPlaybackRequest,
   StreamPlaybackBuildExtras,

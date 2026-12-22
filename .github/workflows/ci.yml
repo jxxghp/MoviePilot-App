@@ -2,7 +2,8 @@ name: Multiplatform CI
 
 on:
   push:
-    branches: ['**']
+    # Codex 临时分支由下方的 PR 事件检查合并结果。
+    branches-ignore: ['codex/**']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -40,6 +41,13 @@ jobs:
           cache-on-failure: true
       - name: Verify SSOT sync gate
         run: python3 tools/sync-all.py --check
+      - name: Install shared tooling dependencies in isolated environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/moviepilot-tooling"
+          "$RUNNER_TEMP/moviepilot-tooling/bin/python" -m pip install -r tools/requirements.txt
+          echo "$RUNNER_TEMP/moviepilot-tooling/bin" >> "$GITHUB_PATH"
+      - name: Validate shared machine contracts and golden fixtures
+        run: python3 tools/check-contracts.py
       - name: Run Python tooling and fixture tests
         run: python3 -m unittest discover -s tools/tests
       - name: Rust format, clippy, and golden fixture tests
@@ -50,19 +58,46 @@ jobs:
           cargo test --workspace
 
   ios:
-    runs-on: macos-26
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: standard
+            runner: xcode-27
+            native_test_class: NativeBluRayPlaybackTests
+            simulator_runtime: ''
+            project: MoviePilot.xcodeproj
+            lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          - variant: legacy
+            runner: macos-26
+            # 全量门禁使用验证过的 iOS 26.5 WebKit 与系统选择器。
+            native_test_class: ""
+            simulator_runtime: '26.5'
+            project: MoviePilotLegacy.xcodeproj
+            lockfile: ios/Package.legacy.resolved
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Select iOS compatibility toolchain
+        if: matrix.variant == 'legacy'
+        run: |
+          test -x /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild
+          echo 'DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer' >> "$GITHUB_ENV"
       - name: Toolchain
         run: xcodebuild -version
+      - name: Generate compatibility project
+        if: matrix.variant == 'legacy'
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          bash tools/ios/generate-legacy-project.sh
       - name: Cache Xcode SwiftPM dependencies
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/SourcePackages
-          key: spm-packages-${{ runner.os }}-${{ hashFiles('ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          key: spm-packages-${{ runner.os }}-${{ matrix.variant }}-${{ hashFiles(matrix.lockfile) }}
           restore-keys: |
-            spm-packages-${{ runner.os }}-
+            spm-packages-${{ runner.os }}-${{ matrix.variant }}-
       - name: Cache SwiftPM core build
         uses: actions/cache@v6
         with:
@@ -71,39 +106,54 @@ jobs:
           restore-keys: |
             swiftpm-core-${{ runner.os }}-
       - name: Swift core tests
+        if: matrix.variant == 'standard'
         run: zsh tools/ios/test-core.sh
       - name: Swift formatting check
         run: xcrun swift-format lint --strict ios/NativeDesignSystem/GeneratedTokens.swift
       - name: Build iOS simulator app & WidgetKit extension
         run: |
-          # 普通编译不接受测试专用参数；开启回归时才准备测试产物。
-          build_action=build
-          test_options=()
-          if [[ '${{ inputs.run_ios_ui_tests }}' == 'true' ]]; then
-            build_action=build-for-testing
-            test_options=(-enableCodeCoverage NO)
-          fi
-          xcodebuild "$build_action" "${test_options[@]}" \
-            -project ios/MoviePilot.xcodeproj \
+          # 默认编译原生能力测试；可选 UI smoke 复用同一份 Products。
+          xcodebuild build-for-testing -enableCodeCoverage NO -onlyUsePackageVersionsFromResolvedFile \
+            -project ios/${{ matrix.project }} \
             -scheme MoviePilot \
             -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath DerivedData \
+            -derivedDataPath "${{ runner.temp }}/DerivedData" \
             -clonedSourcePackagesDirPath "${{ runner.temp }}/SourcePackages" \
+            -resultBundlePath "${{ runner.temp }}/native-capability-build.xcresult" \
             ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES
-          test -d DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex
+          test -d "${{ runner.temp }}/DerivedData/Build/Products/Debug-iphonesimulator/MoviePilot.app/PlugIns/MoviePilotWidgets.appex"
+      - name: Run App-hosted native capability tests
+        if: ${{ always() }}
+        # 冷启动迁移可能耗时六分钟；为测试、严格摘要和专用设备清理一并留出预算。
+        timeout-minutes: 20
+        run: >-
+          python3 tools/ios/test-native-capabilities.py
+          --derived-data "${{ runner.temp }}/DerivedData"
+          --output-dir "${{ runner.temp }}/native-capability-results"
+          --test-class "${{ matrix.native_test_class }}"
+          --runtime-version "${{ matrix.simulator_runtime }}"
+      - name: Upload native capability failure evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-native-capability-results-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/native-capability-results
+            ${{ runner.temp }}/native-capability-build.xcresult
       - name: Run API-only simulator smoke tests
         if: ${{ inputs.run_ios_ui_tests == true }}
         timeout-minutes: 35
         run: >-
           python3 tools/ios/test-api-smoke.py
-          --derived-data DerivedData
+          --derived-data "${{ runner.temp }}/DerivedData"
           --output-dir "${{ runner.temp }}/api-smoke-results"
+          --runtime-version "${{ matrix.simulator_runtime }}"
       - name: Upload API smoke failure evidence
         if: ${{ failure() && inputs.run_ios_ui_tests == true }}
         uses: actions/upload-artifact@v7
         with:
-          name: ios-api-smoke-results
+          name: ios-api-smoke-results-${{ matrix.variant }}
           path: ${{ runner.temp }}/api-smoke-results
 
   android:
@@ -136,6 +186,15 @@ jobs:
         run: rustup target add aarch64-linux-android
       - name: Run Android unit tests and verify Release APK gate
         run: bash tools/android/build-android.sh artifacts
+      # 只保留共享传输测试报告，便于定位真实 Call 的取消异常，不上传构建目录。
+      - name: Upload Android core unit test failure evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-core-unit-test-results
+          path: |
+            android/core-rust-bridge/build/test-results/testDebugUnitTest
+            android/core-rust-bridge/build/reports/tests/testDebugUnitTest
 
   harmony:
     runs-on: ubuntu-latest
@@ -168,6 +227,6 @@ jobs:
             ohpm-${{ runner.os }}-
       - name: Install Rust OHOS target & build HarmonyOS HAP gate
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 meson ninja-build
           rustup target add aarch64-unknown-linux-ohos
           bash tools/harmony/build-harmony.sh artifacts

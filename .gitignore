@@ -22,6 +22,8 @@ xcuserdata/
 .env.*.local
 shared/core-rust/target/
 android/.gradle/
+android/.kotlin/
+android/**/.cxx/
 android/local.properties
 android/**/build/
 harmony/oh_modules/
@@ -35,3 +37,5 @@ harmony/**/oh-package-lock.json5
 ios/Frameworks/MoviePilotRustCore.xcframework/
 android/core-rust-bridge/src/main/jniLibs/
 harmony/commons/core_rust_bridge/libs/
+
+ios/MoviePilotLegacy.xcodeproj/

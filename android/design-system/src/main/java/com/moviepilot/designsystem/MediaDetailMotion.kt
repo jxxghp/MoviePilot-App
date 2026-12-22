@@ -184,7 +184,7 @@ fun rememberMediaZoomSourceTracker(
             }
         }
     }
-    return trackingModifier to captureAction
+    return trackingModifier.petCardEdge() to captureAction
 }
 
 /**

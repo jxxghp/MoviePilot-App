@@ -102,7 +102,31 @@ def verify_device_executable(binary: bytes, *, widget_metadata: bool = False, na
         verify_metadata_signature(signature, native_push=native_push, native_passkeys=native_passkeys)
 
 
-def verify_ipa(path: Path, version: str, build_number: str, *, native_passkeys: bool = True) -> dict:
+def verify_playback_frameworks(names: list[str], app_root: str, minimum_os: str, variant: str) -> None:
+    """核对最低系统、动态媒体框架及应随安装包分发的版权文本。"""
+    expected_os = {"standard": "17.4", "legacy": "16.0"}[variant]
+    if minimum_os != expected_os:
+        raise ValueError(f"iOS 最低系统必须为 {expected_os}，实际为 {minimum_os}")
+    libraries = {"avcodec", "avfilter", "avformat", "avutil", "swresample",
+                 "swscale", "dav1d", "zimg", "zvbi"}
+    prefix = f"{app_root}/Frameworks/"
+    framework_entries = [path.removeprefix(prefix) for path in names if path.startswith(prefix)]
+    binaries = {name for name in framework_entries if re.fullmatch(r"[^/]+\.framework/[^/]+", name)}
+    frameworks = {f"AetherLib{name}.framework/AetherLib{name}" for name in libraries}
+    if not frameworks.issubset(binaries) or any(
+        re.search(r"vlc|mpv|moltenvk|libass|libbluray|libplacebo|libtruehd|smbclient", name, re.I)
+        for name in binaries
+    ):
+        raise ValueError("iOS 媒体框架与预期的 AetherEngine 运行时不符")
+    for name in ("ThirdPartyNotices.txt", "AetherEngine.txt", "LGPL-2.1.txt", "LibDovi.txt",
+                 "dav1d.BSD-2-Clause.txt", "zimg.WTFPL.txt", "libzvbi-ure.MIT.txt"):
+        if f"{app_root}/{name}" not in names:
+            raise ValueError(f"IPA 缺少播放依赖版权文本 {name}")
+    if variant == "standard" and f"{app_root}/Anime4K.txt" not in names:
+        raise ValueError("标准包缺少 Anime4K 版权文本")
+
+
+def verify_ipa(path: Path, version: str, build_number: str, *, native_passkeys: bool = True, variant: str | None = None) -> dict:
     """默认要求原生通行密钥，分别验证主 App 与嵌入扩展的平台、版本、权限与签名边界。"""
     with zipfile.ZipFile(path) as archive:
         corrupt = archive.testzip()
@@ -139,6 +163,8 @@ def verify_ipa(path: Path, version: str, build_number: str, *, native_passkeys: 
         if not isinstance(executable, str) or "/" in executable or executable in {"", ".", ".."}:
             raise ValueError("App 主程序名称无效")
         app_root = plists[0].rsplit("/", 1)[0]
+        if variant is not None:
+            verify_playback_frameworks(names, app_root, info.get("MinimumOSVersion"), variant)
         extensions = sorted(name for name in names if name.endswith(".appex/Info.plist"))
         widgets_enabled = info.get("MoviePilotWidgetsEnabled") is True
         widget_metadata = f"{app_root}/PlugIns/{WIDGET_EXTENSION}.appex/Info.plist" in extensions
@@ -173,6 +199,7 @@ def verify_ipa(path: Path, version: str, build_number: str, *, native_passkeys: 
         "version": version,
         "build": build_number,
         "platform": "iPhoneOS",
+        "minimumOS": info.get("MinimumOSVersion"),
         "architecture": "arm64",
         "bundleIdentifier": BUNDLE_IDENTIFIER,
         "apnsEnvironment": "production",
@@ -191,12 +218,13 @@ def main() -> None:
     parser.add_argument("ipa", type=Path)
     parser.add_argument("--version", required=True)
     parser.add_argument("--build-number", default="1")
+    parser.add_argument("--variant", choices=("standard", "legacy"), help="校验播放依赖与最低系统")
     passkeys = parser.add_mutually_exclusive_group()
     passkeys.add_argument("--native-passkeys", dest="native_passkeys", action="store_true", help="验证默认启用的原生通行密钥与域名权限")
     passkeys.add_argument("--no-native-passkeys", dest="native_passkeys", action="store_false", help="仅验证显式禁用通行密钥的临时测试包")
     parser.set_defaults(native_passkeys=True)
     args = parser.parse_args()
-    print(json.dumps(verify_ipa(args.ipa, args.version, args.build_number, native_passkeys=args.native_passkeys), ensure_ascii=False))
+    print(json.dumps(verify_ipa(args.ipa, args.version, args.build_number, native_passkeys=args.native_passkeys, variant=args.variant), ensure_ascii=False))
 
 
 if __name__ == "__main__":

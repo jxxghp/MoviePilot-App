@@ -4,7 +4,7 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
-/// 原生订阅主页面：展示分类筛选、离散进度及上映/播出时间，保留媒体详情点击与精简长按菜单。
+/// 原生订阅主页面：展示分类筛选、影院暗卡、离散进度及上映/播出时间，保留媒体详情点击与精简长按菜单。
 @MainActor
 struct NativeSubscriptionsPage: View {
   /// 订阅列表的分类筛选维度。
@@ -56,6 +56,8 @@ struct NativeSubscriptionsPage: View {
   @FocusState private var isSearchFocused: Bool
   @State private var isLoading = true
   @State private var loadFailed = false
+  /// 当前载入失败的固定安全说明，仅在尚无缓存列表时随失败卡片展示。
+  @State private var failureReason: String?
   @State private var attempt = 0
   @State private var mutatingID: Int?
   @State private var detailDestination: NativeMediaIdentity?
@@ -64,6 +66,9 @@ struct NativeSubscriptionsPage: View {
   @State private var airRefreshToken = 0
   @State private var pendingDelete: NativeSubscribeItem?
   @State private var feedback: NativeSubscribeFeedback?
+  private var policyStore: NativeGlobalUserPolicyStore {
+    NativeGlobalUserPolicyStore.shared(for: session)
+  }
   @Namespace private var detailZoomNamespace
 
   /// 初始化订阅主页面，支持作为主标签挂载或按指定初始分类推入，并响应外部深链切换请求。
@@ -147,6 +152,11 @@ struct NativeSubscriptionsPage: View {
     .onAppear {
       consumeExternalRequestsIfNeeded()
     }
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled {
+        if filter == .music { filter = .all }
+      }
+    }
     .onChange(of: requestedFilter) { _ in
       consumeExternalRequestsIfNeeded()
     }
@@ -198,7 +208,7 @@ struct NativeSubscriptionsPage: View {
   /// 消费来自深链或小组件的分类筛选请求。
   private func consumeExternalRequestsIfNeeded() {
     if let targetFilter = requestedFilter {
-      filter = targetFilter
+      filter = !policyStore.isMusicEnabled && targetFilter == .music ? .all : targetFilter
       requestedFilter = nil
     }
   }
@@ -227,7 +237,7 @@ struct NativeSubscriptionsPage: View {
     canRevealPullSearch && (pullSearchState.isRevealed || isSearchActive)
   }
 
-  /// 展示自适应订阅网格，手动下拉时同步重载订阅数据与排期。
+  /// 展示自适应订阅网格，并在手动下拉时同步重载订阅数据和卡片排期。
   private func mineSubscriptionsScroll(resolvedWidth: CGFloat, margin: CGFloat) -> some View {
     let columnCount = NativeDeviceLayout.cardGridCount(
       for: resolvedWidth, isAccessibilitySize: dynamicTypeSize.isAccessibilitySize)
@@ -593,6 +603,7 @@ struct NativeSubscriptionsPage: View {
   private var filteredItems: [NativeSubscribeItem] {
     let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let matched = items.filter { item in
+      guard policyStore.isMusicEnabled || item.type != "音乐" else { return false }
       let matchesKind: Bool =
         switch filter {
         case .all: true
@@ -631,7 +642,7 @@ struct NativeSubscriptionsPage: View {
   private var filterBar: some View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
-        ForEach(Filter.allCases) { option in
+        ForEach(Filter.allCases.filter { policyStore.isMusicEnabled || $0 != .music }) { option in
           let count = countFor(option)
           let selected = filter == option
           Button {
@@ -680,13 +691,23 @@ struct NativeSubscriptionsPage: View {
 
   // MARK: - 单条订阅卡片
 
-  /// 单条订阅卡片展示媒体信息和下一次上线日期；点击打开媒体详情，长按仅提供订阅状态操作。
+  /// 单条订阅影院暗卡：海报主色深底 + 右侧增强可读性横版画窗（缺失横图时氛围柔焦防套娃）、`76×114pt` 2:3 海报、压图高对比状态胶囊、离散胶片刻度与上线时间条；点击打开媒体详情，长按仅提供订阅状态操作。
   private func subscribeCard(_ item: NativeSubscribeItem) -> some View {
     let poster = NativeMediaDetailPage.resolveArtwork(
       item.poster, source: item.mediaSource ?? "themoviedb")
-    return CinematicPanel(padding: 13, cornerRadius: 20, style: .subtle) {
+    let backdrop = NativeMediaDetailPage.resolveArtwork(
+      item.backdrop, source: item.mediaSource ?? "themoviedb")
+    let isMutating = mutatingID == item.id
+    return NativeSubscribeRowCardContainer(
+      session: session,
+      posterReference: poster,
+      backdropReference: backdrop,
+      mediaType: item.type,
+      isPaused: item.isPaused,
+      colorScheme: colorScheme
+    ) { onPosterResolved in
       HStack(alignment: .top, spacing: 13) {
-        posterView(poster, vote: item.vote)
+        posterView(poster, vote: item.vote, onImageResolved: onPosterResolved)
           .nativeMediaZoomSource(
             id: item.detailIdentity != nil ? "sub-card|\(item.id)" : nil,
             in: detailZoomNamespace, cornerRadius: 12)
@@ -696,16 +717,23 @@ struct NativeSubscriptionsPage: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
               Text(item.name)
                 .font(.headline)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Color(red: 0.973, green: 0.980, blue: 0.988))
+                .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
 
               if let seasonTag = item.seasonTag {
-                NativeAdaptiveBadge(seasonTag, tint: appearance.accentColor)
+                seasonTagBadge(seasonTag)
               }
             }
 
             Spacer(minLength: 4)
+            if isMutating {
+              // 长按菜单触发的暂停/恢复/搜索仍在进行时，在状态角标旁给出轻量进度反馈。
+              ProgressView()
+                .tint(.white.opacity(0.85))
+                .controlSize(.mini)
+            }
             stateBadge(item)
           }
 
@@ -713,14 +741,15 @@ struct NativeSubscriptionsPage: View {
             if let year = item.year, !year.isEmpty {
               Text(year)
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.white.opacity(0.80))
             }
             if let type = item.type, !type.isEmpty {
               Text(type)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.white.opacity(0.80))
             }
           }
+          .shadow(color: .black.opacity(0.45), radius: 1.5, y: 1)
 
           if let projection = item.progressProjection {
             subscribeTickStrip(projection, item: item)
@@ -735,7 +764,10 @@ struct NativeSubscriptionsPage: View {
               session: session,
               request: request,
               refreshToken: airRefreshToken,
-              tint: item.isPaused ? NativeTheme.badgeMutedText : appearance.accentColor
+              tint: item.isPaused
+                ? Color.white.opacity(0.68)
+                : NativeSubscribeOnMediaPalette.luminousAccent(appearance.accentColor),
+              onDarkMedia: true
             )
             .padding(.top, 2)
             .accessibilityIdentifier("native-subscribe-airtime-\(item.id)")
@@ -744,7 +776,7 @@ struct NativeSubscriptionsPage: View {
         .frame(minHeight: 114, alignment: .top)
       }
     }
-    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     .onTapGesture {
       guard let identity = item.detailIdentity else { return }
       detailZoomSourceID = "sub-card|\(item.id)"
@@ -755,6 +787,20 @@ struct NativeSubscriptionsPage: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("native-subscribe-card-\(item.id)")
+  }
+
+  /// 画上季号微胶囊：深色高遮蔽底配高对比白字，不随浅色模式丢失层次。
+  private func seasonTagBadge(_ text: String) -> some View {
+    Text(text)
+      .font(.caption2.weight(.semibold).monospacedDigit())
+      .foregroundStyle(Color.white.opacity(0.92))
+      .padding(.horizontal, 6.5)
+      .padding(.vertical, 2.5)
+      .background {
+        Capsule()
+          .fill(Color.white.opacity(0.16))
+          .overlay { Capsule().strokeBorder(Color.white.opacity(0.24), lineWidth: 0.5) }
+      }
   }
 
   /// 订阅卡片长按菜单仅提供暂停、恢复和取消订阅。
@@ -777,15 +823,17 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
-  /// 离散剧集/曲目胶片刻度格：以独立分格替代下载式连续进度条，支持逐集缺口与洗版三态呈现。
+  /// 离散剧集/曲目胶片刻度格：在剧照背景上强化空槽暗底与高对比浅色文字，支持逐集缺口与洗版三态清晰呈现。
   private func subscribeTickStrip(
     _ projection: SubscribeProgressProjection,
     item: NativeSubscribeItem
   ) -> some View {
     let activeTint: Color =
       item.isPaused
-      ? NativeTheme.badgeMutedText
-      : (projection.isBestVersion ? NativeTheme.warning : appearance.accentColor)
+      ? Color.white.opacity(0.62)
+      : (projection.isBestVersion
+        ? Color(red: 1.00, green: 0.82, blue: 0.44)
+        : NativeSubscribeOnMediaPalette.luminousAccent(appearance.accentColor))
     let tickCount = projection.ticks.count
     let spacing: CGFloat = tickCount <= 10 ? 4 : (tickCount <= 18 ? 3.5 : 2.5)
     let compactFixedWidth = tickCount <= 10
@@ -795,18 +843,20 @@ struct NativeSubscriptionsPage: View {
         Text(projection.summaryText)
           .font(.caption.weight(.medium).monospacedDigit())
           .foregroundStyle(
-            .primary.opacity(projection.completed > 0 || projection.acquired > 0 ? 0.88 : 0.68)
+            Color.white.opacity(projection.completed > 0 || projection.acquired > 0 ? 0.92 : 0.78)
           )
+          .shadow(color: .black.opacity(0.50), radius: 1.5, y: 1)
           .lineLimit(1)
         Spacer(minLength: 4)
         if let detail = projection.detailText {
           Text(detail)
-            .font(.caption2.weight(.medium).monospacedDigit())
+            .font(.caption2.weight(.semibold).monospacedDigit())
             .foregroundStyle(
               projection.missingNumbers.isEmpty
-                ? Color.primary.opacity(0.62)
-                : activeTint.opacity(colorScheme == .dark ? 0.92 : 0.88)
+                ? Color.white.opacity(0.76)
+                : activeTint
             )
+            .shadow(color: .black.opacity(0.55), radius: 1.5, y: 1)
             .lineLimit(1)
             .truncationMode(.tail)
         }
@@ -826,7 +876,7 @@ struct NativeSubscriptionsPage: View {
     .accessibilityIdentifier("native-subscribe-ticks-\(item.id)")
   }
 
-  /// 单个胶片刻度格：已收齐为发光实格、部分/初版为半透描边格、未获取为凹陷空槽。
+  /// 单个胶片刻度格：已收齐为发光实格、部分/初版为暗底半透描边格、未获取为深色凹陷空槽，在任何剧照之上均清晰可辨。
   private func subscribeTickCell(
     state: SubscribeTickState,
     tint: Color,
@@ -839,34 +889,26 @@ struct NativeSubscriptionsPage: View {
         shape
           .fill(
             LinearGradient(
-              colors: [tint.opacity(0.96), tint.opacity(0.76)],
+              colors: [tint, tint.opacity(0.80)],
               startPoint: .top,
               endPoint: .bottom
             )
           )
           .overlay {
-            shape.strokeBorder(
-              Color.white.opacity(colorScheme == .dark ? 0.24 : 0.34),
-              lineWidth: 0.5
-            )
+            shape.strokeBorder(Color.white.opacity(0.28), lineWidth: 0.5)
           }
       case .partial:
         shape
-          .fill(tint.opacity(colorScheme == .dark ? 0.34 : 0.28))
+          .fill(Color(red: 10 / 255, green: 15 / 255, blue: 24 / 255).opacity(0.45))
+          .overlay { shape.fill(tint.opacity(0.38)) }
           .overlay {
-            shape.strokeBorder(
-              tint.opacity(colorScheme == .dark ? 0.78 : 0.68),
-              lineWidth: 0.8
-            )
+            shape.strokeBorder(tint.opacity(0.88), lineWidth: 0.85)
           }
       case .empty:
         shape
-          .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
+          .fill(Color(red: 10 / 255, green: 15 / 255, blue: 24 / 255).opacity(0.50))
           .overlay {
-            shape.strokeBorder(
-              Color.primary.opacity(colorScheme == .dark ? 0.22 : 0.16),
-              lineWidth: 0.6
-            )
+            shape.strokeBorder(Color.white.opacity(0.26), lineWidth: 0.65)
           }
       }
     }
@@ -874,17 +916,26 @@ struct NativeSubscriptionsPage: View {
     .frame(maxWidth: fixedCompactWidth ? nil : .infinity)
   }
 
-  /// `76×114pt` 2:3 竖版海报，带微光玻璃描边与左下角评分徽标。
-  private func posterView(_ reference: String?, vote: Double?) -> some View {
+  /// `76×114pt` 2:3 竖版海报，带微光细描边、托底阴影与左下角评分徽标，并在加载完成后触发主色采样回调。
+  private func posterView(
+    _ reference: String?,
+    vote: Double?,
+    onImageResolved: ((UIImage) -> Void)? = nil
+  ) -> some View {
     let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     return NativeMediaArtwork(
-      session: session, reference: reference, role: .poster, maximumWidth: 420
+      session: session,
+      reference: reference,
+      role: .poster,
+      maximumWidth: 420,
+      onImageResolved: onImageResolved
     )
     .frame(width: 76, height: 114)
     .clipShape(shape)
     .overlay {
-      shape.strokeBorder(.primary.opacity(0.14), lineWidth: 0.6)
+      shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7)
     }
+    .shadow(color: .black.opacity(0.45), radius: 7, y: 4)
     .overlay(alignment: .bottomLeading) {
       if let vote, vote > 0 {
         HStack(spacing: 2.5) {
@@ -898,29 +949,31 @@ struct NativeSubscriptionsPage: View {
         .padding(.horizontal, 5.5)
         .padding(.vertical, 2.5)
         .background {
-          Capsule().fill(.black.opacity(0.68))
+          Capsule().fill(.black.opacity(0.72))
         }
         .padding(5)
       }
     }
   }
 
-  /// 订阅运行状态徽标。
+  /// 压图高对比订阅运行状态徽标：深色高遮蔽胶囊底 + 高亮语义色字与细描边，在明亮特效剧照上同样锐利。
   private func stateBadge(_ item: NativeSubscribeItem) -> some View {
     let text = item.isPaused ? "已暂停" : (item.bestVersion == 1 ? "洗版" : "订阅中")
     let tint: Color =
       item.isPaused
-      ? NativeTheme.badgeMutedText
-      : (item.bestVersion == 1 ? NativeTheme.warning : NativeTheme.success)
+      ? Color(red: 0.886, green: 0.910, blue: 0.941).opacity(0.84)
+      : (item.bestVersion == 1
+        ? Color(red: 1.00, green: 0.816, blue: 0.439)
+        : Color(red: 0.431, green: 0.906, blue: 0.659))
     return Text(text)
       .font(.caption2.weight(.semibold))
       .foregroundStyle(tint)
-      .padding(.horizontal, 8)
+      .padding(.horizontal, 8.5)
       .padding(.vertical, 4)
       .background {
         Capsule()
-          .fill(tint.opacity(0.13))
-          .overlay { Capsule().strokeBorder(tint.opacity(0.32), lineWidth: 0.6) }
+          .fill(Color(red: 10 / 255, green: 15 / 255, blue: 24 / 255).opacity(0.62))
+          .overlay { Capsule().strokeBorder(tint.opacity(0.48), lineWidth: 0.7) }
       }
   }
 
@@ -1056,11 +1109,18 @@ struct NativeSubscriptionsPage: View {
     }
   }
 
-  /// 载入失败重试卡片。
+  /// 载入失败重试卡片：明确展示网络、权限、响应过大或服务不可用等固定原因。
   private var failureCard: some View {
     CinematicPanel {
       VStack(alignment: .leading, spacing: 10) {
         Label("暂时无法载入订阅列表", systemImage: "exclamationmark.triangle").font(.headline)
+        if let failureReason {
+          Text(failureReason)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("native-subscriptions-failure-reason")
+        }
         Button("重试") { attempt += 1 }
           .frame(minHeight: 44)
           .accessibilityIdentifier("native-subscriptions-retry")
@@ -1071,6 +1131,10 @@ struct NativeSubscriptionsPage: View {
 
   // MARK: - 数据请求与状态变更
 
+  /// 订阅列表需一次提供完整的统计、分类计数、搜索与排序数据；大订阅实例展开后可能超过默认 4 MB
+  /// 响应上限，因此仅对该已认证端点放宽至 APIEndpoint 允许的上限，同时保留通用传输保护。
+  private static let subscriptionsResponseLimit = 32 * 1024 * 1024
+
   /// 从 `GET /api/v1/subscribe/` 拉取当前用户可见的全部订阅；命中缓存时静默复用，下拉刷新强制重拉。
   private func load(forceRefresh: Bool = false) async {
     let cacheKey = "subscriptions|list"
@@ -1080,13 +1144,19 @@ struct NativeSubscriptionsPage: View {
       items = cached
       isLoading = false
       loadFailed = false
+      failureReason = nil
       return
     }
     if items.isEmpty { isLoading = true }
     loadFailed = false
+    failureReason = nil
     defer { isLoading = false }
     do {
-      let endpoint = try APIEndpoint(path: ["subscribe"], trailingSlash: true)
+      let endpoint = try APIEndpoint(
+        path: ["subscribe"],
+        maximumResponseBytes: Self.subscriptionsResponseLimit,
+        trailingSlash: true
+      )
       let loaded = try await session.request(
         endpoint, as: [NativeSubscribeItem].self, requiring: .init(category: .subscribe)
       ).value
@@ -1096,7 +1166,62 @@ struct NativeSubscriptionsPage: View {
     } catch is CancellationError {
       return
     } catch {
-      if items.isEmpty { loadFailed = true }
+      if items.isEmpty {
+        loadFailed = true
+        failureReason = Self.loadFailureMessage(error)
+      }
+    }
+  }
+
+  /// 将订阅列表载入失败转换为固定安全说明，不暴露服务端正文、地址、凭据或底层错误信息。
+  private static func loadFailureMessage(_ error: any Error) -> String {
+    if let failure = error as? NativeSessionFailure {
+      switch failure {
+      case .api(let apiError):
+        return loadFailureMessage(apiError)
+      case .permissionDenied:
+        return "当前账号没有查看订阅的权限。"
+      case .notAuthenticated, .invalidated:
+        return "登录已过期，请重新登录。"
+      default:
+        return "请检查网络连接或服务状态后重试。"
+      }
+    }
+    if let apiError = error as? APIError {
+      return loadFailureMessage(apiError)
+    }
+    return "请检查网络连接或服务状态后重试。"
+  }
+
+  /// 按 `APIError` 稳定分类给出可操作的失败原因，避免所有异常都只显示同一句话。
+  private static func loadFailureMessage(_ error: APIError) -> String {
+    switch error {
+    case .responseTooLarge:
+      return "订阅列表响应数据过大，超出客户端载入上限，请减少订阅数量后重试。"
+    case .timedOut:
+      return "请求超时，请检查网络连接后重试。"
+    case .unauthorized:
+      return "登录已过期，请重新登录。"
+    case .forbidden:
+      return "当前账号没有查看订阅的权限。"
+    case .rateLimited:
+      return "请求过于频繁，请稍后再试。"
+    case .invalidResponse:
+      return "服务响应格式异常，请确认服务端版本后重试。"
+    case .invalidEndpoint:
+      return "无法构造订阅请求，请检查服务地址。"
+    case .cloudflareAccessRequired:
+      return "需要先完成 Cloudflare Access 验证。"
+    case .notFound:
+      return "服务端未提供订阅列表接口，请确认服务端版本。"
+    case .redirectRefused:
+      return "服务重定向被拒绝，请检查服务地址。"
+    case .unavailable, .httpStatus:
+      return "服务暂时不可用，请稍后重试。"
+    case .businessFailure:
+      return "服务端未能返回订阅列表，请稍后重试。"
+    default:
+      return "请检查网络连接或服务状态后重试。"
     }
   }
 
@@ -1160,6 +1285,7 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
   let musicType: String?
   let season: Int?
   let poster: String?
+  let backdrop: String?
   let mediaSource: String?
   let mediaID: String?
   var state: String?
@@ -1269,6 +1395,7 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
     musicType = try? container.decodeIfPresent(String.self, forKey: .musicType)
     season = try? container.decodeIfPresent(Int.self, forKey: .season)
     poster = try? container.decodeIfPresent(String.self, forKey: .poster)
+    backdrop = try? container.decodeIfPresent(String.self, forKey: .backdrop)
     mediaSource = try? container.decodeIfPresent(String.self, forKey: .mediaSource)
     mediaID = try? container.decodeIfPresent(String.self, forKey: .mediaID)
     state = try? container.decodeIfPresent(String.self, forKey: .state)
@@ -1304,6 +1431,7 @@ private struct NativeSubscribeItem: Decodable, Sendable, Identifiable {
     case musicType = "music_type"
     case season
     case poster
+    case backdrop
     case mediaSource = "media_source"
     case mediaID = "media_id"
     case state
@@ -1507,6 +1635,8 @@ struct NativeSubscribeAirTimeLine: View {
   let refreshToken: Int
   /// 强调色；暂停订阅时由调用方传入中性弱化色。
   let tint: Color
+  /// 是否绘制在影院暗卡剧照之上；为 `true` 时使用深色高遮蔽胶囊与固定浅色字。
+  var onDarkMedia: Bool = false
 
   @Environment(\.colorScheme) private var colorScheme
   @State private var snapshot: NativeSubscribeAirScheduleSnapshot?
@@ -1519,7 +1649,11 @@ struct NativeSubscribeAirTimeLine: View {
         content(projection(from: snapshot))
       } else if !failed {
         Capsule()
-          .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06))
+          .fill(
+            onDarkMedia
+              ? Color.white.opacity(0.14)
+              : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
+          )
           .frame(width: 128, height: 24)
           .accessibilityHidden(true)
       }
@@ -1593,16 +1727,19 @@ struct NativeSubscribeAirTimeLine: View {
   private func iconColor(for phase: SubscribeAirPhase) -> Color {
     switch phase {
     case .upcoming, .today: tint
-    case .passed, .pending: .secondary
+    case .passed, .pending: onDarkMedia ? Color.white.opacity(0.76) : .secondary
     }
   }
 
   /// 已过与待定弱化，今天采用强调色。
   private func titleColor(for phase: SubscribeAirPhase) -> Color {
     switch phase {
-    case .upcoming: .primary.opacity(0.88)
+    case .upcoming:
+      onDarkMedia
+        ? Color(red: 0.973, green: 0.980, blue: 0.988).opacity(0.94) : .primary.opacity(0.88)
     case .today: tint
-    case .passed, .pending: .secondary
+    case .passed, .pending:
+      onDarkMedia ? Color(red: 0.973, green: 0.980, blue: 0.988).opacity(0.78) : .secondary
     }
   }
 
@@ -1621,18 +1758,20 @@ struct NativeSubscribeAirTimeLine: View {
     if phase == .upcoming {
       Text(text)
         .font(.caption2.weight(.semibold).monospacedDigit())
-        .foregroundStyle(tint)
+        .foregroundStyle(onDarkMedia ? Color.white.opacity(0.96) : tint)
         .lineLimit(1)
         .fixedSize()
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background {
-          Capsule().fill(tint.opacity(colorScheme == .dark ? 0.24 : 0.16))
+          Capsule().fill(
+            onDarkMedia ? tint.opacity(0.28) : tint.opacity(colorScheme == .dark ? 0.24 : 0.16)
+          )
         }
     } else {
       Text("· \(text)")
         .font(.caption2.monospacedDigit())
-        .foregroundStyle(Color.secondary.opacity(0.82))
+        .foregroundStyle(onDarkMedia ? Color.white.opacity(0.64) : Color.secondary.opacity(0.82))
         .lineLimit(1)
         .fixedSize()
     }
@@ -1641,24 +1780,368 @@ struct NativeSubscribeAirTimeLine: View {
   /// 即将上线与今天使用强调描边胶囊，待定采用虚线描边，已过使用极淡无边框中性底色与正文区分。
   @ViewBuilder
   private func background(for phase: SubscribeAirPhase) -> some View {
-    switch phase {
-    case .upcoming:
-      Capsule()
-        .fill(tint.opacity(colorScheme == .dark ? 0.14 : 0.10))
-        .overlay { Capsule().strokeBorder(tint.opacity(0.30), lineWidth: 0.6) }
-    case .today:
-      Capsule()
-        .fill(tint.opacity(colorScheme == .dark ? 0.24 : 0.18))
-        .overlay { Capsule().strokeBorder(tint.opacity(0.50), lineWidth: 0.8) }
-    case .pending:
-      Capsule()
-        .strokeBorder(
-          Color.secondary.opacity(0.4),
-          style: StrokeStyle(lineWidth: 0.8, dash: [3, 2.5]))
-    case .passed:
-      Capsule()
-        .fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.04))
+    if onDarkMedia {
+      let darkPill = Color(red: 10 / 255, green: 15 / 255, blue: 24 / 255)
+      switch phase {
+      case .upcoming:
+        Capsule()
+          .fill(darkPill.opacity(0.58))
+          .overlay { Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7) }
+      case .today:
+        Capsule()
+          .fill(darkPill.opacity(0.66))
+          .overlay { Capsule().fill(tint.opacity(0.20)) }
+          .overlay { Capsule().strokeBorder(tint.opacity(0.68), lineWidth: 0.85) }
+      case .pending:
+        Capsule()
+          .fill(darkPill.opacity(0.36))
+          .overlay {
+            Capsule().strokeBorder(
+              Color.white.opacity(0.34),
+              style: StrokeStyle(lineWidth: 0.8, dash: [3, 2.5]))
+          }
+      case .passed:
+        Capsule()
+          .fill(darkPill.opacity(0.48))
+          .overlay { Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6) }
+      }
+    } else {
+      switch phase {
+      case .upcoming:
+        Capsule()
+          .fill(tint.opacity(colorScheme == .dark ? 0.14 : 0.10))
+          .overlay { Capsule().strokeBorder(tint.opacity(0.30), lineWidth: 0.6) }
+      case .today:
+        Capsule()
+          .fill(tint.opacity(colorScheme == .dark ? 0.24 : 0.18))
+          .overlay { Capsule().strokeBorder(tint.opacity(0.50), lineWidth: 0.8) }
+      case .pending:
+        Capsule()
+          .strokeBorder(
+            Color.secondary.opacity(0.4),
+            style: StrokeStyle(lineWidth: 0.8, dash: [3, 2.5]))
+      case .passed:
+        Capsule()
+          .fill(Color.primary.opacity(colorScheme == .dark ? 0.055 : 0.04))
+      }
     }
+  }
+}
+
+// MARK: - 订阅卡片影院暗卡画窗与海报主色采样缓存
+
+/// 压图高对比强调色辅助工具：将用户主题强调色向白混合，避免深蓝/深紫主题色在暗卡剧照上对比不足。
+private enum NativeSubscribeOnMediaPalette {
+  /// 返回适合在影院暗卡剧照上呈现的明亮强调色。
+  static func luminousAccent(_ color: Color) -> Color {
+    let ui = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+    var r: CGFloat = 0
+    var g: CGFloat = 0
+    var b: CGFloat = 0
+    var a: CGFloat = 1
+    guard ui.getRed(&r, green: &g, blue: &b, alpha: &a) else {
+      return Color(red: 0.56, green: 0.78, blue: 1.0)
+    }
+    let blend: CGFloat = 0.36
+    return Color(
+      red: Double(r + (1 - r) * blend),
+      green: Double(g + (1 - g) * blend),
+      blue: Double(b + (1 - b) * blend)
+    )
+  }
+}
+
+/// 进程内订阅海报主色缓存与后台 `24×36` 采样器：复用已解码的海报图像，列表滚动零额外网络请求。
+@MainActor
+private final class NativeSubscribePosterToneCache {
+  static let shared = NativeSubscribePosterToneCache()
+  private static let maxEntries = 256
+  private var cache: [String: SubscribePosterTone] = [:]
+  private var order: [String] = []
+
+  /// 读取已缓存的海报主色调。
+  func cachedTone(for key: String) -> SubscribePosterTone? {
+    cache[key]
+  }
+
+  /// 在后台线程将海报缩放到 `24×36` 非预乘 RGBA8888 后提取主色并写入内存缓存。
+  func extractIfNeeded(for key: String, image: UIImage) async -> SubscribePosterTone? {
+    if let hit = cache[key] {
+      return hit
+    }
+    guard let cgImage = image.cgImage else { return nil }
+    let tone = await Task.detached(priority: .utility) {
+      Self.sampleTone(from: cgImage)
+    }.value
+    if let tone {
+      store(tone, for: key)
+    }
+    return tone
+  }
+
+  private func store(_ tone: SubscribePosterTone, for key: String) {
+    if cache[key] == nil {
+      order.append(key)
+      if order.count > Self.maxEntries, let oldest = order.first {
+        order.removeFirst()
+        cache.removeValue(forKey: oldest)
+      }
+    }
+    cache[key] = tone
+  }
+
+  nonisolated private static func sampleTone(from cgImage: CGImage) -> SubscribePosterTone? {
+    let width = 24
+    let height = 36
+    let bytesPerRow = width * 4
+    var pixels = [UInt8](repeating: 0, count: height * bytesPerRow)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo =
+      CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+    guard
+      let context = CGContext(
+        data: &pixels,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: bytesPerRow,
+        space: colorSpace,
+        bitmapInfo: bitmapInfo
+      )
+    else { return nil }
+    context.interpolationQuality = .low
+    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+    // 将预乘 RGBA 还原为非预乘通道，与 Web Canvas / Android ARGB 采样严格对齐。
+    for index in stride(from: 0, to: pixels.count, by: 4) {
+      let alpha = Int(pixels[index + 3])
+      if alpha > 0 && alpha < 255 {
+        pixels[index] = UInt8(min(255, Int(pixels[index]) * 255 / alpha))
+        pixels[index + 1] = UInt8(min(255, Int(pixels[index + 1]) * 255 / alpha))
+        pixels[index + 2] = UInt8(min(255, Int(pixels[index + 2]) * 255 / alpha))
+      }
+    }
+    return SubscribePosterToneExtractor.extract(
+      rgbaPixels: pixels, width: width, height: height, bytesPerRow: bytesPerRow)
+  }
+}
+
+/// 订阅行卡影院暗卡容器：独立持有单卡的海报主色采样状态与右侧画窗淡入状态，避免单卡取色触发整表重绘。
+@MainActor
+private struct NativeSubscribeRowCardContainer<Content: View>: View {
+  let session: NativeSession
+  let posterReference: String?
+  let backdropReference: String?
+  let mediaType: String?
+  let isPaused: Bool
+  let colorScheme: ColorScheme
+  @ViewBuilder let content: (@escaping (UIImage) -> Void) -> Content
+
+  @State private var posterTone: SubscribePosterTone?
+  @State private var backdropReady = false
+
+  private var effectiveBackdropRef: String? {
+    SubscribeCardBackdropSpec.preferredBackdropReference(
+      backdrop: backdropReference, poster: posterReference)
+  }
+
+  private var toneCacheKey: String? {
+    SubscribeCardBackdropSpec.preferredToneReference(
+      backdrop: backdropReference, poster: posterReference)
+  }
+
+  private var isPosterFallback: Bool {
+    SubscribeCardBackdropSpec.usesPosterFallbackAsBackdrop(
+      backdrop: backdropReference, poster: posterReference)
+  }
+
+  private var resolvedToneColor: Color {
+    let fallback = Color(red: 23 / 255, green: 24 / 255, blue: 28 / 255)
+    guard let tone = posterTone else { return fallback }
+    let satScale = isPaused ? SubscribeCardBackdropSpec.pausedToneSaturationFactor : 1.0
+    let rgb = tone.srgbComponents(
+      lightness: SubscribeCardBackdropSpec.toneLightness,
+      saturationScale: satScale
+    )
+    return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+  }
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+    let currentTone =
+      backdropReady ? resolvedToneColor : Color(red: 23 / 255, green: 24 / 255, blue: 28 / 255)
+    return content { resolvedPoster in
+      handleToneImage(resolvedPoster)
+    }
+    .padding(13)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background {
+      backdropLayers(toneColor: currentTone)
+    }
+    .petCardEdge()
+    .clipShape(shape)
+    .overlay {
+      shape.strokeBorder(
+        colorScheme == .dark ? Color.white.opacity(0.11) : Color.black.opacity(0.14),
+        lineWidth: 0.75
+      )
+    }
+    .shadow(
+      color: colorScheme == .light ? Color.black.opacity(0.14) : Color.clear,
+      radius: colorScheme == .light ? 10 : 0,
+      y: colorScheme == .light ? 4 : 0
+    )
+    .onAppear {
+      if let key = toneCacheKey,
+        let cached = NativeSubscribePosterToneCache.shared.cachedTone(for: key)
+      {
+        posterTone = cached
+      }
+    }
+    .onChange(of: toneCacheKey) { nextKey in
+      if let nextKey, let cached = NativeSubscribePosterToneCache.shared.cachedTone(for: nextKey) {
+        posterTone = cached
+      } else {
+        posterTone = nil
+      }
+    }
+    .onChange(of: effectiveBackdropRef) { _ in
+      backdropReady = false
+    }
+  }
+
+  /// 接收已解码的海报或剧照图像并在后台采样主色；已命中内存缓存时直接复用。
+  private func handleToneImage(_ image: UIImage) {
+    guard let key = toneCacheKey else { return }
+    if let cached = NativeSubscribePosterToneCache.shared.cachedTone(for: key) {
+      if posterTone != cached {
+        withAnimation(.easeOut(duration: SubscribeCardBackdropSpec.fadeDuration)) {
+          posterTone = cached
+        }
+      }
+      return
+    }
+    Task {
+      let extracted = await NativeSubscribePosterToneCache.shared.extractIfNeeded(
+        for: key, image: image)
+      guard !Task.isCancelled, toneCacheKey == key, let extracted else { return }
+      withAnimation(.easeOut(duration: SubscribeCardBackdropSpec.fadeDuration)) {
+        posterTone = extracted
+      }
+    }
+  }
+
+  /// 绘制三端一致的影院暗底、右侧 82% 软边画窗、增强同色调暗影、底部暗渐变与右上角椭圆暗角。
+  @ViewBuilder
+  private func backdropLayers(toneColor: Color) -> some View {
+    GeometryReader { proxy in
+      let width = max(proxy.size.width, 1)
+      let height = max(proxy.size.height, 1)
+      let windowWidth = width * (1.0 - SubscribeCardBackdropSpec.windowStart)
+      ZStack(alignment: .trailing) {
+        toneColor
+          .animation(.easeOut(duration: SubscribeCardBackdropSpec.fadeDuration), value: toneColor)
+
+        if let backdropRef = effectiveBackdropRef {
+          ZStack {
+            NativeMediaArtwork(
+              session: session,
+              reference: backdropRef,
+              role: .backdrop,
+              maximumWidth: 780,
+              contentMode: .fill,
+              alignment: .top
+            ) { resolvedBackdrop in
+              if !backdropReady {
+                withAnimation(.easeOut(duration: SubscribeCardBackdropSpec.fadeDuration)) {
+                  backdropReady = true
+                }
+              }
+              // 仅无独立竖版海报时回退采样横版剧照主色。
+              if SubscribeCardBackdropSpec.normalizedArtworkReference(posterReference) == nil {
+                handleToneImage(resolvedBackdrop)
+              }
+            }
+            .saturation(
+              isPaused
+                ? SubscribeCardBackdropSpec.rowPausedSaturation
+                : SubscribeCardBackdropSpec.rowImageSaturation
+            )
+            .brightness(
+              isPaused
+                ? SubscribeCardBackdropSpec.rowPausedBrightnessDelta
+                : SubscribeCardBackdropSpec.rowImageBrightnessDelta
+            )
+            .scaleEffect(isPosterFallback ? SubscribeCardBackdropSpec.rowFallbackScale : 1.0)
+            .blur(radius: isPosterFallback ? SubscribeCardBackdropSpec.rowFallbackBlurRadius : 0)
+
+            if isPosterFallback {
+              toneColor.opacity(SubscribeCardBackdropSpec.rowFallbackExtraShadeOpacity)
+            }
+
+            LinearGradient(
+              stops: SubscribeCardBackdropSpec.rowWindowShadeStops.map {
+                Gradient.Stop(color: toneColor.opacity($0.opacity), location: $0.location)
+              },
+              startPoint: .leading,
+              endPoint: .trailing
+            )
+          }
+          .frame(width: windowWidth, height: height)
+          .clipped()
+          .mask {
+            LinearGradient(
+              stops: SubscribeCardBackdropSpec.windowMaskStops.map {
+                Gradient.Stop(color: Color.black.opacity($0.opacity), location: $0.location)
+              },
+              startPoint: .leading,
+              endPoint: .trailing
+            )
+          }
+          .opacity(backdropReady ? 1 : 0)
+
+          // 底部暗渐变托住胶片刻度与上线时间条，右上角椭圆暗角完整护住状态胶囊。
+          LinearGradient(
+            stops: SubscribeCardBackdropSpec.rowWindowBottomStops.map {
+              Gradient.Stop(color: Color.black.opacity($0.opacity), location: $0.location)
+            },
+            startPoint: .top,
+            endPoint: .bottom
+          )
+          .opacity(backdropReady ? 1 : 0)
+
+          RadialGradient(
+            colors: [
+              Color.black.opacity(SubscribeCardBackdropSpec.rowCornerAlpha),
+              Color.clear,
+            ],
+            center: .center,
+            startRadius: 0,
+            endRadius: 1
+          )
+          .frame(width: 2, height: 2)
+          .scaleEffect(
+            x: SubscribeCardBackdropSpec.rowCornerRadiusX,
+            y: SubscribeCardBackdropSpec.rowCornerRadiusY
+          )
+          .position(x: width, y: 0)
+          .opacity(backdropReady ? 1 : 0)
+        } else {
+          // 既无横图也无竖图时使用中性深石板占位，保证文字与控件对比度稳定。
+          LinearGradient(
+            colors: [
+              Color(red: 31 / 255, green: 41 / 255, blue: 55 / 255).opacity(0.65),
+              Color(red: 23 / 255, green: 24 / 255, blue: 28 / 255),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+        }
+      }
+      .frame(width: width, height: height)
+      .clipped()
+    }
+    .allowsHitTesting(false)
   }
 }
 
@@ -1667,6 +2150,7 @@ struct NativeSubscribeAirTimeLine: View {
 /// 原生「订阅历史」页面：对齐 Web `SubscribeHistoryDialog`，按「电影 / 电视剧 / 音乐」分页浏览已完成订阅记录，支持查看详情、重新订阅与删除记录。
 @MainActor
 struct NativeSubscribeHistoryPage: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   /// 后端 `GET /api/v1/subscribe/history/{mtype}` 支持的媒体类型分类。
   enum MediaType: String, CaseIterable, Identifiable, Hashable {
     case movie = "电影"
@@ -1775,6 +2259,9 @@ struct NativeSubscribeHistoryPage: View {
     .navigationTitle(L10n.text("订阅历史"))
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled && selectedType == .music { selectedType = .movie }
+    }
     .task(id: "\(selectedType.rawValue)|\(reloadToken)") {
       await reloadFromFirstPage()
     }
@@ -1814,7 +2301,7 @@ struct NativeSubscribeHistoryPage: View {
   /// 顶部媒体类型胶囊切换栏（电影 / 电视剧 / 音乐）。
   private var typeSwitcher: some View {
     HStack(spacing: 8) {
-      ForEach(MediaType.allCases) { option in
+      ForEach(MediaType.allCases.filter { policyStore.isMusicEnabled || $0 != .music }) { option in
         let selected = selectedType == option
         Button {
           guard selectedType != option else { return }
@@ -1951,13 +2438,6 @@ struct NativeSubscribeHistoryPage: View {
       }
     }
     .contextMenu {
-      Button {
-        Task { await reSubscribe(item) }
-      } label: {
-        Label(L10n.text("重新订阅"), systemImage: "arrow.clockwise")
-      }
-      .disabled(isBusy)
-
       Button(role: .destructive) {
         pendingDelete = item
       } label: {
@@ -2061,7 +2541,13 @@ struct NativeSubscribeHistoryPage: View {
 
   // MARK: - 订阅历史 API 请求
 
+  /// 音乐关闭时切换到电影历史，避免冷启动或保留页签请求音乐分支。
   private func reloadFromFirstPage() async {
+    await policyStore.ensureLoaded()
+    if !policyStore.isMusicEnabled && selectedType == .music {
+      selectedType = .movie
+      return
+    }
     loadGeneration += 1
     let generation = loadGeneration
     let targetType = selectedType
@@ -2238,8 +2724,9 @@ private struct NativeSubscribeHistoryItem: Decodable, Sendable, Identifiable {
 
   var isMusic: Bool { type == "音乐" }
 
+  /// 历史记录的特别篇保留第零季，未指定季号不显示标签。
   var seasonLabel: String? {
-    guard type == "电视剧", let season, season > 0 else { return nil }
+    guard type == "电视剧", let season, season >= 0 else { return nil }
     return "第 \(season) 季"
   }
 
@@ -2324,7 +2811,7 @@ private struct NativeSubscribeHistoryItem: Decodable, Sendable, Identifiable {
       payload["media_source"] = "bangumi"
       payload["media_id"] = String(bangumiID)
     }
-    if resolvedType == "电视剧", let season, season > 0 {
+    if resolvedType == "电视剧", let season, season >= 0 {
       payload["season"] = season
     }
     if let musicType, !musicType.isEmpty { payload["music_type"] = musicType }

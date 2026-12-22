@@ -7,6 +7,7 @@ public struct APISSEEvent: Sendable, Equatable {
   public let data: String
   public let controlHeader: String?
 
+  /// 保留响应声明的控制通道，避免把回执误当作正文。
   public init(event: String, data: String, controlHeader: String? = nil) {
     self.event = event
     self.data = data
@@ -377,6 +378,9 @@ public final class APIClient: Sendable {
           for (key, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: key)
           }
+          if endpoint.agentHistoryV2 {
+            request.setValue("2", forHTTPHeaderField: "X-MoviePilot-Agent-History")
+          }
           CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
 
           let (bytes, raw) = try await session.bytes(for: request)
@@ -385,59 +389,19 @@ public final class APIClient: Sendable {
             throw APIError.invalidResponse
           }
           try await Self.checkStatus(http, bytes: bytes)
+          if endpoint.agentHistoryV2 {
+            guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2",
+              http.mimeType?.lowercased() == "text/event-stream"
+            else { throw APIError.invalidResponse }
+          }
           let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
           if token != nil, let cookie = APIResourceCookie(response: http) {
             resourceCookies.capture(cookie)
           }
 
-          var currentEvent = "message"
-          var dataLines: [String] = []
-          var lineBuffer: [UInt8] = []
-          lineBuffer.reserveCapacity(512)
-
-          func flushFrame() {
-            guard !dataLines.isEmpty else { return }
-            let joined = dataLines.joined(separator: "\n")
-            continuation.yield(
-              APISSEEvent(event: currentEvent, data: joined, controlHeader: controlHeader))
-            currentEvent = "message"
-            dataLines.removeAll(keepingCapacity: true)
+          try await Self.consumeSSEBytes(bytes, controlHeader: controlHeader) { event in
+            continuation.yield(event)
           }
-
-          func processLineBytes(_ rawBytes: [UInt8]) {
-            var bytesSlice = rawBytes[...]
-            if bytesSlice.last == 0x0D {  // '\r'
-              bytesSlice = bytesSlice.dropLast()
-            }
-            if bytesSlice.isEmpty {
-              flushFrame()
-              return
-            }
-            let line = String(decoding: bytesSlice, as: UTF8.self)
-            if line.hasPrefix(":") {
-              return
-            } else if line.hasPrefix("event:") {
-              currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
-            } else if line.hasPrefix("data:") {
-              let value = String(line.dropFirst(5))
-              dataLines.append(value.hasPrefix(" ") ? String(value.dropFirst()) : value)
-            }
-          }
-
-          // 逐字节切行以完整保留 SSE 空行分隔符（URLSession.AsyncBytes.lines 在 iOS 上会吞掉空行导致全部事件粘连至流结束）。
-          for try await byte in bytes {
-            try Task.checkCancellation()
-            if byte == 0x0A {  // '\n'
-              processLineBytes(lineBuffer)
-              lineBuffer.removeAll(keepingCapacity: true)
-            } else {
-              lineBuffer.append(byte)
-            }
-          }
-          if !lineBuffer.isEmpty {
-            processLineBytes(lineBuffer)
-          }
-          flushFrame()
           continuation.finish()
         } catch is CancellationError {
           continuation.finish()
@@ -460,6 +424,162 @@ public final class APIClient: Sendable {
     }
   }
 
+  /// 通过同源短效资源 Cookie 真流式消费受 `verify_resource_token` 保护的 SSE 事件流（如站点资源搜索流）。
+  /// 首次收到 401 且尚未产出帧时自动续签一次资源 Cookie 重试，不污染主登录态；非 `text/event-stream` 响应直接拒绝以供调用方回退。
+  public func streamResourceEvents(
+    _ endpoint: APIEndpoint,
+    extraHeaders: [String: String] = [:]
+  ) -> AsyncThrowingStream<APISSEEvent, Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task {
+        do {
+          try Task.checkCancellation()
+          guard token != nil else { throw APIError.invalidCredential }
+          guard endpoint.responseContract == .eventStream else { throw APIError.invalidEndpoint }
+          let target = try endpoint.url(for: address)
+
+          let cookie = try await resourceCookies.resolve(for: target) {
+            let refreshEndpoint = try APIEndpoint(path: ["media", "source"])
+            _ = try await self.request(refreshEndpoint, as: [JSONValue].self)
+          }
+
+          var yieldedAny = false
+          do {
+            try await openResourceSSE(
+              endpoint, url: target, cookie: cookie, extraHeaders: extraHeaders
+            ) { event in
+              yieldedAny = true
+              continuation.yield(event)
+            }
+          } catch APIError.unauthorized where !yieldedAny {
+            resourceCookies.remove(cookie)
+            let renewed = try await resourceCookies.resolve(for: target) {
+              let refreshEndpoint = try APIEndpoint(path: ["media", "source"])
+              _ = try await self.request(refreshEndpoint, as: [JSONValue].self)
+            }
+            try await openResourceSSE(
+              endpoint, url: target, cookie: renewed, extraHeaders: extraHeaders
+            ) { event in
+              continuation.yield(event)
+            }
+          }
+          continuation.finish()
+        } catch is CancellationError {
+          continuation.finish()
+        } catch let error as APIError {
+          continuation.finish(throwing: error)
+        } catch let error as URLError {
+          if error.code == .cancelled {
+            continuation.finish()
+          } else {
+            continuation.finish(
+              throwing: error.code == .timedOut ? APIError.timedOut : APIError.unavailable)
+          }
+        } catch {
+          continuation.finish(throwing: APIError.unavailable)
+        }
+      }
+      continuation.onTermination = { _ in
+        task.cancel()
+      }
+    }
+  }
+
+  /// 以资源 Cookie 发起单次同源 SSE 请求并校验 `text/event-stream` 响应类型。
+  private func openResourceSSE(
+    _ endpoint: APIEndpoint,
+    url: URL,
+    cookie: APIResourceCookie,
+    extraHeaders: [String: String],
+    yield: (APISSEEvent) -> Void
+  ) async throws {
+    try Task.checkCancellation()
+    var request = URLRequest(
+      url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+      timeoutInterval: max(endpoint.timeout, 120))
+    request.httpMethod = endpoint.method.rawValue
+    request.httpBody = endpoint.body
+    request.httpShouldHandleCookies = false
+    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+    request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+    request.setValue(currentLanguage.rawValue, forHTTPHeaderField: "X-MoviePilot-Locale")
+    request.setValue(cookie.header, forHTTPHeaderField: "Cookie")
+    for (key, value) in extraHeaders {
+      request.setValue(value, forHTTPHeaderField: key)
+    }
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+
+    let (bytes, raw) = try await session.bytes(for: request)
+    defer { bytes.task.cancel() }
+    guard let http = raw as? HTTPURLResponse, http.url == url else {
+      throw APIError.invalidResponse
+    }
+    try await Self.checkStatus(http, bytes: bytes)
+    guard http.mimeType?.lowercased() == "text/event-stream" else {
+      throw APIError.invalidResponse
+    }
+    if token != nil, let refreshedCookie = APIResourceCookie(response: http) {
+      resourceCookies.capture(refreshedCookie)
+    }
+    let controlHeader = http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Control")
+    try await Self.consumeSSEBytes(bytes, controlHeader: controlHeader, yield: yield)
+  }
+
+  /// 逐字节切行消费 SSE 事件流，完整保留空行帧边界并兼容 CRLF。
+  private static func consumeSSEBytes(
+    _ bytes: URLSession.AsyncBytes,
+    controlHeader: String?,
+    yield: (APISSEEvent) -> Void
+  ) async throws {
+    var currentEvent = "message"
+    var dataLines: [String] = []
+    var lineBuffer: [UInt8] = []
+    lineBuffer.reserveCapacity(512)
+
+    func flushFrame() {
+      guard !dataLines.isEmpty else { return }
+      let joined = dataLines.joined(separator: "\n")
+      yield(APISSEEvent(event: currentEvent, data: joined, controlHeader: controlHeader))
+      currentEvent = "message"
+      dataLines.removeAll(keepingCapacity: true)
+    }
+
+    func processLineBytes(_ rawBytes: [UInt8]) {
+      var bytesSlice = rawBytes[...]
+      if bytesSlice.last == 0x0D {  // '\r'
+        bytesSlice = bytesSlice.dropLast()
+      }
+      if bytesSlice.isEmpty {
+        flushFrame()
+        return
+      }
+      let line = String(decoding: bytesSlice, as: UTF8.self)
+      if line.hasPrefix(":") {
+        return
+      } else if line.hasPrefix("event:") {
+        currentEvent = String(line.dropFirst(6)).trimmingCharacters(in: .whitespaces)
+      } else if line.hasPrefix("data:") {
+        let value = String(line.dropFirst(5))
+        dataLines.append(value.hasPrefix(" ") ? String(value.dropFirst()) : value)
+      }
+    }
+
+    // 逐字节切行以完整保留 SSE 空行分隔符（URLSession.AsyncBytes.lines 在 iOS 上会吞掉空行导致全部事件粘连至流结束）。
+    for try await byte in bytes {
+      try Task.checkCancellation()
+      if byte == 0x0A {  // '\n'
+        processLineBytes(lineBuffer)
+        lineBuffer.removeAll(keepingCapacity: true)
+      } else {
+        lineBuffer.append(byte)
+      }
+    }
+    if !lineBuffer.isEmpty {
+      processLineBytes(lineBuffer)
+    }
+    flushFrame()
+  }
+
   /// 通过标准 `multipart/form-data` 上传文件/图片/音频至同源接口并解码标准响应包装。
   public func uploadMultipart<Value: Decodable & Sendable>(
     _ endpoint: APIEndpoint,
@@ -471,7 +591,9 @@ public final class APIClient: Sendable {
     as type: Value.Type = Value.self
   ) async throws -> APIResult<Value> {
     try Task.checkCancellation()
-    guard fileData.count <= 32 * 1024 * 1024 else { throw APIError.invalidEndpoint }
+    guard fileData.count <= AgentAttachmentContract.maximumBytes else {
+      throw APIError.invalidEndpoint
+    }
     let url = try endpoint.url(for: address)
     let boundary = "Boundary-\(UUID().uuidString)"
     var body = Data()
@@ -653,8 +775,24 @@ public final class APIClient: Sendable {
     if APIImageSettings.shouldLoadViaBackendFirst(
       sourceURL, settings: settings, useCookies: useCookies, serverHost: address.url.host)
     {
-      return try await requestImage(
-        sourceURL, maximumWidth: maximumWidth, useCookies: useCookies)
+      do {
+        return try await requestImage(
+          sourceURL, maximumWidth: maximumWidth, useCookies: useCookies)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        // 插件页面等公开 HTTPS 外链图源在后端开启 GLOBAL_IMAGE_CACHE 但未加入 SECURITY_IMAGE_DOMAINS 时，
+        // 后端代理会拒绝该域名；此处仅对无凭据公开 HTTPS 源回退至隔离直连会话加载。
+        guard !useCookies,
+          !APIImageSettings.isDoubanImageURL(sourceURL),
+          !APIImageSettings.isInternalOrSameHost(sourceURL, serverHost: address.url.host),
+          sourceURL.scheme?.lowercased() == "https"
+        else { throw error }
+        let fallbackURL = APIImageSettings.rewriteImageSourceURL(
+          sourceURL, settings: settings, maximumWidth: maximumWidth)
+        guard Self.isValidImageSource(fallbackURL) else { throw error }
+        return try await receiveDirectExternalImage(fallbackURL)
+      }
     }
     let rewrittenURL = APIImageSettings.rewriteImageSourceURL(
       sourceURL, settings: settings, maximumWidth: maximumWidth)
@@ -770,6 +908,9 @@ public final class APIClient: Sendable {
       request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
     }
     if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    if endpoint.agentHistoryV2 {
+      request.setValue("2", forHTTPHeaderField: "X-MoviePilot-Agent-History")
+    }
     CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
     do {
       let (bytes, raw) = try await session.bytes(for: request)
@@ -778,6 +919,11 @@ public final class APIClient: Sendable {
         throw APIError.invalidResponse
       }
       try await Self.checkStatus(http, bytes: bytes)
+      if endpoint.agentHistoryV2 {
+        guard http.value(forHTTPHeaderField: "X-MoviePilot-Agent-History") == "2" else {
+          throw APIError.invalidResponse
+        }
+      }
       let hasBody = http.statusCode != 204 && endpoint.method != .head
       if hasBody {
         guard let mime = http.mimeType?.lowercased() else { throw APIError.invalidResponse }
@@ -946,8 +1092,7 @@ public final class APIClient: Sendable {
       "image/avif, image/webp, image/apng, image/jpeg, image/png, image/*;q=0.8",
       forHTTPHeaderField: "Accept")
     do {
-      let (bytes, raw) = try await directExternalImageSession.bytes(for: request)
-      defer { bytes.task.cancel() }
+      let (data, raw) = try await directExternalImageSession.data(for: request)
       guard let http = raw as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
         throw APIError.invalidResponse
       }
@@ -956,14 +1101,8 @@ public final class APIClient: Sendable {
         throw APIError.invalidResponse
       }
       let mimeType = APIImage.normalizedMIMEType(rawContentType)
-      guard http.expectedContentLength <= APIImage.maximumBytes else {
+      guard data.count <= APIImage.maximumBytes else {
         throw APIError.responseTooLarge
-      }
-      var data = Data()
-      for try await byte in bytes {
-        try Task.checkCancellation()
-        guard data.count < APIImage.maximumBytes else { throw APIError.responseTooLarge }
-        data.append(byte)
       }
       try Task.checkCancellation()
       return try APIImage(data: data, mimeType: mimeType)

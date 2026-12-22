@@ -4,23 +4,131 @@ import MoviePilotCore
 import MoviePilotSession
 import SwiftUI
 
-/// 原生高级系统设置页：对应原 Web 核心与高级系统参数（网络代理、元数据域名、性能缓存与更新日志），支持单次增量保存至 `POST /api/v1/system/env`。
+/// 原生高级系统设置页：对应原 Web 核心与高级系统参数（网络代理、元数据域名、性能缓存与更新日志），支持单次增量保存至 `POST /api/v1/system/env`；智能助手与模型音频配置统一收口于「智能助手」设置页。
 @MainActor
 struct NativeSystemSettingsPage: View {
   let session: NativeSession
 
-  @State private var loaded = NativeSystemEnvSnapshot()
-  @State private var draft = NativeSystemEnvSnapshot()
+  /// 高级设置沿用系统环境表单。
+  var body: some View {
+    NativeSystemEnvSettingsView(session: session, scope: .advanced)
+  }
+}
+
+/// 原生智能助手设置页：整合客户端悬浮智能助手开关与服务端智能助手、模型及音频配置。
+@MainActor
+struct NativeAssistantSettingsPage: View {
+  let session: NativeSession
+
+  /// 悬浮入口与服务器参数共用一个设置页。
+  var body: some View {
+    NativeSystemEnvSettingsView(session: session, scope: .assistant)
+  }
+}
+
+/// 系统环境设置页作用域：区分高级系统设置与智能助手设置。
+private enum NativeSystemSettingsScope: Equatable {
+  case advanced
+  case assistant
+
+  /// 收口到「智能助手」设置页的服务端配置分组。
+  static let assistantGroups: Set<String> = ["智能助手", "模型与音频"]
+
+  /// 设置页标题与设置首页入口保持一致。
+  var navigationTitle: String {
+    switch self {
+    case .advanced: "高级系统设置"
+    case .assistant: "智能助手"
+    }
+  }
+
+  /// 为两个入口保留独立的辅助功能标识。
+  var scrollAccessibilityID: String {
+    switch self {
+    case .advanced: "native-system-settings-scroll"
+    case .assistant: "native-assistant-settings-scroll"
+    }
+  }
+
+  /// 模块开关只在高级系统设置中使用。
+  var includesModulesCatalog: Bool {
+    self == .advanced
+  }
+
+  /// 保存后显示当前设置页对应的反馈。
+  var savedFeedbackMessage: String {
+    switch self {
+    case .advanced: "系统设置已保存"
+    case .assistant: "智能助手设置已保存"
+    }
+  }
+
+  /// 根据服务端同源表单定义划分设置页可见的分组。
+  func includes(group: String) -> Bool {
+    switch self {
+    case .advanced: !Self.assistantGroups.contains(group)
+    case .assistant: Self.assistantGroups.contains(group)
+    }
+  }
+}
+
+/// 共享系统环境变量编辑视图：按作用域承载高级系统设置或智能助手与模型音频设置。
+@MainActor
+private struct NativeSystemEnvSettingsView: View {
+  let session: NativeSession
+  let scope: NativeSystemSettingsScope
+
+  @State private var loaded: SystemPolicy?
+  @State private var draft: [String: String] = [:]
   @State private var isLoading = true
   @State private var loadFailed = false
   @State private var isSaving = false
   @State private var attempt = 0
   @State private var feedback: NativeSettingsFeedback?
-  @State private var serverUpdateStatus: NativeSystemUpdateStatus?
-  @State private var showServerUpdate = false
-  @Environment(\.scenePhase) private var scenePhase
+  // 智能助手增强状态：供应商目录、模型目录、OAuth 授权、可用性测试与 MCP 服务器。
+  @State private var llmProviders: [LlmProviderInfo] = []
+  @State private var llmModels: [LlmModelInfo] = []
+  @State private var loadingLlmProviders = false
+  @State private var loadingLlmModels = false
+  @State private var llmModelsError: String?
+  @State private var llmModelRequestId = 0
+  @State private var activeAuthSession: LlmProviderAuthSession?
+  @State private var authActionBusy = false
+  @State private var confirmDisconnectAuth = false
+  @State private var showModelPicker = false
+  @State private var testingLlm = false
+  @State private var llmTestRequestId = 0
+  @State private var llmTestFeedback: NativeSettingsFeedback?
+  @State private var mcpServers: [AgentMcpServerConfig] = []
+  @State private var loadingMcpServers = false
+  @State private var showMcpSheet = false
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  @AppStorage("nativeV2.showFloatingAssistant") private var showFloatingAssistant = true
+  @ObservedObject private var petStore: NativeAgentPetStore
 
-  /// 连续渐变背景、弱化层次分组玻璃卡（网络与代理、媒体与元数据、性能订阅、更新与日志）与原生保存按钮。
+  /// 仅长文本或逗号分隔列表采用上下两行编辑，其余单行参数统一右对齐放置在行尾。
+  private static let multilineFieldKeys: Set<String> = [
+    "DOH_RESOLVERS",
+    "DOH_DOMAINS",
+    "AI_RECOMMEND_USER_PREFERENCE",
+    "LLM_USER_AGENT",
+    "LOG_FILE_FORMAT",
+    "PLUGIN_LOCAL_REPO_PATHS",
+  ]
+
+  /// 复用当前登录会话的悬浮助手状态，开关修改即时同步到主界面。
+  init(session: NativeSession, scope: NativeSystemSettingsScope) {
+    self.session = session
+    self.scope = scope
+    _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
+  }
+
+  /// 普通用户只管理本机悬浮入口。
+  private var canEditServerSettings: Bool {
+    session.user.isSuperuser
+  }
+
+  /// 连续渐变背景、弱化层次分组玻璃卡与原生保存按钮。
   var body: some View {
     ZStack {
       CinematicBackground()
@@ -29,16 +137,21 @@ struct NativeSystemSettingsPage: View {
           if let feedback {
             feedbackBanner(feedback)
           }
-          if isLoading && !loaded.isLoaded {
-            systemSettingsSkeleton
-              .transition(.opacity)
-          } else if loadFailed && !loaded.isLoaded {
-            failureCard
-          } else {
-            networkSection
-            recognitionSection
-            performanceAndSubscribeSection
-            runtimeSection
+          if scope == .assistant {
+            floatingAssistantSection
+          }
+          if canEditServerSettings {
+            if isLoading && loaded == nil {
+              systemSettingsSkeleton
+                .transition(.opacity)
+            } else if loadFailed && loaded == nil {
+              failureCard
+            } else {
+              ForEach(groups, id: \.self) { group in
+                fieldSection(group)
+              }
+              .disabled(isSaving || isLoading)
+            }
           }
         }
         .frame(maxWidth: 820)
@@ -47,55 +160,255 @@ struct NativeSystemSettingsPage: View {
         .frame(maxWidth: .infinity)
       }
       .scrollIndicators(.hidden)
-      .refreshable { await load(forceRefresh: true) }
+      .refreshable {
+        if scope == .assistant {
+          _ = await policyStore.fetchLatestPolicy()
+          petStore.refresh()
+        }
+        if canEditServerSettings {
+          await load()
+        }
+      }
       .modifier(NativeSoftTopScrollEdge())
-      .accessibilityIdentifier("native-settings-scroll")
+      .accessibilityIdentifier(scope.scrollAccessibilityID)
     }
-    .navigationTitle("高级系统设置")
+    .navigationTitle(scope.navigationTitle)
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
-        Button {
-          Task { await save() }
-        } label: {
-          if isSaving {
-            ProgressView().tint(.primary)
-          } else {
-            Text("保存").fontWeight(.semibold)
+      if canEditServerSettings {
+        ToolbarItem(placement: .topBarTrailing) {
+          Button {
+            Task { await save() }
+          } label: {
+            if isSaving {
+              ProgressView().tint(.primary)
+            } else {
+              Text("保存").fontWeight(.semibold)
+            }
           }
+          .tint(.primary)
+          .disabled(!hasChanges || isSaving || isLoading || loaded == nil)
+          .accessibilityIdentifier("native-settings-save")
         }
-        .tint(.primary)
-        .disabled(!hasChanges || isSaving || !loaded.isLoaded)
-        .accessibilityIdentifier("native-settings-save")
       }
     }
-    .task(id: attempt) { await load(forceRefresh: attempt > 0) }
-    .task { await loadServerUpdateStatus() }
-    .onChange(of: scenePhase) { phase in
-      if phase == .active {
-        Task { await loadServerUpdateStatus() }
+    .task(id: attempt) {
+      if scope == .assistant {
+        petStore.refresh()
+      }
+      if canEditServerSettings {
+        await load()
+      } else {
+        isLoading = false
       }
     }
     .sheet(
-      isPresented: $showServerUpdate,
-      onDismiss: { Task { await loadServerUpdateStatus() } }
+      isPresented: Binding(
+        get: { activeAuthSession != nil },
+        set: { if !$0 { activeAuthSession = nil } }
+      )
     ) {
-      NativeServerUpdateSheet(session: session)
+      if let authSession = activeAuthSession {
+        NativeLlmProviderAuthSheet(
+          session: session,
+          providerName: selectedLlmProvider?.name ?? (draft["LLM_PROVIDER"] ?? ""),
+          providerId: draft["LLM_PROVIDER"] ?? "",
+          authSession: authSession
+        ) { status in
+          Task {
+            await loadLlmProviders(preserveBaseUrl: true)
+            if status == "authorized" {
+              await loadLlmModels(forceRefresh: true)
+              feedback = NativeSettingsFeedback(isError: false, message: "提供商授权成功")
+            }
+          }
+        }
+      }
+    }
+    .sheet(isPresented: $showModelPicker) {
+      NativeLlmModelPickerSheet(
+        models: llmModels,
+        selectedId: draft["LLM_MODEL"] ?? "",
+        isLoading: loadingLlmModels,
+        canRefresh: canRefreshLlmModels,
+        onRefresh: { await loadLlmModels(forceRefresh: true) },
+        onSelect: { modelId, modelInfo in
+          updateDraft("LLM_MODEL", value: modelId)
+          applyModelMetadata(modelInfo)
+        }
+      )
+    }
+    .sheet(isPresented: $showMcpSheet) {
+      NativeAgentMcpSettingsSheet(
+        session: session,
+        initialServers: mcpServers,
+        onSaved: { saved in
+          mcpServers = saved
+          feedback = NativeSettingsFeedback(isError: false, message: "MCP 配置已保存")
+        }
+      )
+    }
+    .confirmationDialog(
+      "断开当前提供商授权？",
+      isPresented: $confirmDisconnectAuth,
+      titleVisibility: .visible
+    ) {
+      Button("断开授权", role: .destructive) {
+        Task { await disconnectLlmAuth() }
+      }
+      Button("取消", role: .cancel) {}
+    }
+    .onDisappear {
+      llmTestRequestId += 1
+      llmModelRequestId += 1
+      testingLlm = false
     }
   }
 
-  /// 当前草稿相对已载入快照是否存在变更。
-  private var hasChanges: Bool { draft != loaded }
+  /// 当前草稿匹配的 LLM 供应商定义。
+  private var selectedLlmProvider: LlmProviderInfo? {
+    let target = (draft["LLM_PROVIDER"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return llmProviders.first { $0.id == target }
+  }
 
-  /// 高级系统设置加载期间与 4 大分组垂直输入框节奏 1:1 对齐的占位骨架。
+  /// 当前草稿匹配的 LLM 模型目录项。
+  private var selectedLlmModel: LlmModelInfo? {
+    let target = (draft["LLM_MODEL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return llmModels.first { $0.id == target }
+  }
+
+  /// 对齐 Web：存在 OAuth 授权方式时隐藏 Base URL 与 User-Agent。
+  private var showsLlmBaseUrlField: Bool {
+    guard scope == .assistant, let provider = selectedLlmProvider else { return true }
+    return provider.showsBaseUrlField
+  }
+
+  /// 对齐 Web：`supports_api_key == false` 时隐藏密钥输入。
+  private var showsLlmApiKeyField: Bool {
+    guard scope == .assistant, let provider = selectedLlmProvider else { return true }
+    return provider.supportsApiKey
+  }
+
+  /// 对齐 Web：仅 OpenAI 兼容入口或要求 Responses 的服务端工具显示协议选择。
+  private var showsLlmApiProtocolField: Bool {
+    guard scope == .assistant else { return true }
+    return LlmSettingsSnapshot.showsApiProtocolField(
+      provider: selectedLlmProvider,
+      selectedModel: selectedLlmModel
+    )
+  }
+
+  private var supportsBuiltinWebSearch: Bool {
+    selectedLlmModel?.builtinWebSearchCapability != nil
+  }
+
+  private var canRefreshLlmModels: Bool {
+    LlmSettingsSnapshot.canRefreshModels(provider: selectedLlmProvider, draft: draft)
+  }
+
+  private var canTestLlm: Bool {
+    let snapshot = LlmSettingsSnapshot(draft: draft)
+    return snapshot.canTest(providerConnected: selectedLlmProvider?.authStatus.connected == true)
+      && !isSaving && !testingLlm
+  }
+
+  /// 更新单项草稿并在配置变化时使在途的模型刷新与测试结果失效。
+  private func updateDraft(_ key: String, value: String) {
+    draft[key] = value
+    feedback = nil
+    if [
+      "LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL", "LLM_BASE_URL_PRESET",
+      "LLM_USE_PROXY", "LLM_USER_AGENT",
+    ].contains(key) {
+      llmModelRequestId += 1
+      loadingLlmModels = false
+    }
+    if key.hasPrefix("LLM_") || key == "AI_AGENT_ENABLE" {
+      llmTestRequestId += 1
+      testingLlm = false
+      llmTestFeedback = nil
+    }
+  }
+
+  /// 根据当前作用域、草稿和资源开关动态决定可见项与保存范围。
+  private var visibleFields: [SystemField] {
+    (loaded?.fields ?? []).filter { field in
+      guard scope.includes(group: field.group)
+        && field.visible(in: draft, search: false)
+      else { return false }
+      if scope == .assistant {
+        if field.key == "LLM_BASE_URL_PRESET" { return false }
+        if field.key == "LLM_BASE_URL" || field.key == "LLM_USER_AGENT" {
+          return showsLlmBaseUrlField
+        }
+        if field.key == "LLM_API_KEY" { return showsLlmApiKeyField }
+        if field.key == "LLM_API_PROTOCOL" { return showsLlmApiProtocolField }
+        if field.key == "AI_AGENT_PET" && draft["AI_AGENT_HIDE_ENTRY"] == "true" { return false }
+      }
+      return true
+    }
+  }
+
+  /// 动态模块排在共享表的固定分组之后。
+  private var groups: [String] {
+    var seen = Set<String>()
+    return visibleFields.map(\.group).filter { seen.insert($0).inserted }
+  }
+
+  /// 隐藏值不会单独触发提交；`LLM_BASE_URL_PRESET` 由基础地址预设联动写入。
+  private var hasChanges: Bool {
+    if visibleFields.contains(where: { draft[$0.key] != loaded?.initial[$0.key] }) { return true }
+    if scope == .assistant, draft["LLM_BASE_URL_PRESET"] != loaded?.initial["LLM_BASE_URL_PRESET"] {
+      return true
+    }
+    return false
+  }
+
+  /// 客户端悬浮智能助手入口开关；仅当后端启用了 Agent 且未隐藏入口时展示，变更即时生效。
+  @ViewBuilder
+  private var floatingAssistantSection: some View {
+    if petStore.canShowFloatingAssistant {
+      VStack(alignment: .leading, spacing: 8) {
+        mutedSectionHeader("悬浮入口")
+        CinematicPanel {
+          toggleSettingRow(
+            L10n.text("悬浮智能助手"),
+            isOn: Binding(
+              get: { petStore.canShowFloatingAssistant && showFloatingAssistant },
+              set: { next in
+                guard petStore.canShowFloatingAssistant else { return }
+                showFloatingAssistant = next
+              }
+            ),
+            id: "native-settings-hub-floating-assistant"
+          )
+        }
+      }
+    } else if !canEditServerSettings {
+      CinematicPanel {
+        Text("服务端当前未开启悬浮智能助手入口。")
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+  }
+
+  /// 首次读取使用与表单同宽的骨架。
   private var systemSettingsSkeleton: some View {
-    let sections: [(title: String, fieldRows: Int, toggleRows: Int)] = [
-      ("网络与代理", 4, 1),
-      ("媒体与元数据", 3, 1),
-      ("性能与订阅", 2, 2),
-      ("更新与日志", 2, 2),
-    ]
+    let sections: [(title: String, fieldRows: Int, toggleRows: Int)] =
+      scope == .assistant
+      ? [
+        ("智能助手", 2, 4),
+        ("模型与音频", 4, 2),
+      ]
+      : [
+        ("网络与代理", 4, 1),
+        ("媒体与元数据", 3, 1),
+        ("性能与订阅", 2, 2),
+        ("更新与日志", 2, 2),
+      ]
     return VStack(alignment: .leading, spacing: 20) {
       ForEach(Array(sections.enumerated()), id: \.offset) { _, section in
         VStack(alignment: .leading, spacing: 8) {
@@ -104,9 +417,10 @@ struct NativeSystemSettingsPage: View {
             VStack(spacing: 14) {
               ForEach(0..<section.fieldRows, id: \.self) { idx in
                 if idx > 0 { rowDivider }
-                VStack(alignment: .leading, spacing: 6) {
-                  NativeSkeletonBlock(width: 96, height: 13, cornerRadius: 4)
-                  NativeSkeletonBlock(height: 36, cornerRadius: 10)
+                HStack {
+                  NativeSkeletonBlock(width: 96, height: 15, cornerRadius: 5)
+                  Spacer()
+                  NativeSkeletonBlock(width: 120, height: 15, cornerRadius: 5)
                 }
               }
               ForEach(0..<section.toggleRows, id: \.self) { _ in
@@ -137,37 +451,6 @@ struct NativeSystemSettingsPage: View {
   /// 弱化行内分隔线。
   private var rowDivider: some View {
     Divider().overlay(.primary.opacity(0.08))
-  }
-
-  /// 统一文本输入配置行（无内嵌边框，与设置页分组列表 1:1 对齐）。
-  private func textSettingRow(
-    title: String,
-    placeholder: String,
-    text: Binding<String>,
-    isURL: Bool = true,
-    id: String
-  ) -> some View {
-    HStack(spacing: 12) {
-      Text(title)
-        .font(.body)
-        .foregroundStyle(.primary)
-        .layoutPriority(1)
-      Spacer(minLength: 8)
-      TextField(
-        placeholder,
-        text: text,
-        prompt: Text(placeholder).foregroundColor(.secondary.opacity(0.7))
-      )
-      .textFieldStyle(.plain)
-      .font(.subheadline)
-      .foregroundStyle(.primary)
-      .multilineTextAlignment(.trailing)
-      .textInputAutocapitalization(.never)
-      .autocorrectionDisabled()
-      .keyboardType(isURL ? .URL : .default)
-      .accessibilityIdentifier(id)
-    }
-    .frame(minHeight: 30)
   }
 
   /// 统一下拉菜单配置行（无边框，带 `.buttonStyle(.plain)` 保持高清晰文字对比度）。
@@ -223,250 +506,274 @@ struct NativeSystemSettingsPage: View {
       .accessibilityIdentifier(id)
   }
 
-  /// 1. 网络与代理高级配置（对应原高级设置「网络」）。
-  private var networkSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("网络与代理")
+  /// 使用设置页既有分隔行和卡片，并在智能助手页挂载 OAuth 授权、可用性测试与 MCP 入口。
+  private func fieldSection(_ group: String) -> some View {
+    let rows = visibleFields.filter { $0.group == group }
+    return VStack(alignment: .leading, spacing: 8) {
+      mutedSectionHeader(group)
       CinematicPanel {
         VStack(spacing: 14) {
-          textSettingRow(
-            title: "网络代理服务器",
-            placeholder: "http://127.0.0.1:7890",
-            text: $draft.proxyHost,
-            id: "native-settings-proxy-host"
-          )
-          rowDivider
-          textSettingRow(
-            title: "GitHub 加速代理",
-            placeholder: "https://gh-proxy.com/",
-            text: $draft.githubProxy,
-            id: "native-settings-github-proxy"
-          )
-          rowDivider
-          textSettingRow(
-            title: "PIP 镜像源",
-            placeholder: "https://pypi.tuna.tsinghua.edu.cn/simple",
-            text: $draft.pipProxy,
-            id: "native-settings-pip-proxy"
-          )
-          rowDivider
-          textSettingRow(
-            title: "外网访问域名",
-            placeholder: "https://mp.example.com",
-            text: $draft.appDomain,
-            id: "native-settings-app-domain"
-          )
-          rowDivider
-          toggleSettingRow("启用 DoH 域名解析", isOn: $draft.dohEnable, id: "native-settings-doh-enable")
-          if draft.dohEnable {
+          ForEach(rows, id: \.key) { field in
+            if field.key != rows.first?.key { rowDivider }
+            settingRow(field)
+            if scope == .assistant && field.key == "LLM_PROVIDER",
+              let provider = selectedLlmProvider, !provider.oauthMethods.isEmpty
+            {
+              rowDivider
+              providerAuthInlineCard(provider)
+            }
+          }
+          if scope == .assistant && group == "模型与音频" && draft["AI_AGENT_ENABLE"] == "true" {
             rowDivider
-            textSettingRow(
-              title: "DoH 解析服务器",
-              placeholder: "1.0.0.1,1.1.1.1,9.9.9.9",
-              text: $draft.dohResolvers,
-              isURL: false,
-              id: "native-settings-doh-resolvers"
-            )
+            llmTestActionRow
+          }
+          if scope == .assistant && group == "智能助手" && draft["AI_AGENT_ENABLE"] == "true" {
             rowDivider
-            textSettingRow(
-              title: "DoH 生效域名",
-              placeholder: "api.themoviedb.org,api.github.com",
-              text: $draft.dohDomains,
-              isURL: false,
-              id: "native-settings-doh-domains"
-            )
+            mcpSummaryRow
           }
         }
       }
     }
   }
 
-  /// 2. 媒体识别与元数据高级配置（对应原高级设置「媒体」）。
-  private var recognitionSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("媒体与元数据")
-      CinematicPanel {
-        VStack(spacing: 14) {
-          menuSettingRow(
-            title: "主识别来源",
-            value: draft.recognizeSource == "douban" ? "豆瓣" : "TheMovieDB",
-            options: [("themoviedb", "TheMovieDB"), ("douban", "豆瓣")],
-            selection: $draft.recognizeSource,
-            id: "native-settings-recognize-source"
-          )
-          rowDivider
-          textSettingRow(
-            title: "TheMovieDB API 域名",
-            placeholder: "api.themoviedb.org",
-            text: $draft.tmdbApiDomain,
-            id: "native-settings-tmdb-api-domain"
-          )
-          rowDivider
-          textSettingRow(
-            title: "TheMovieDB 图片域名",
-            placeholder: "image.tmdb.org",
-            text: $draft.tmdbImageDomain,
-            id: "native-settings-tmdb-image-domain"
-          )
-          rowDivider
-          toggleSettingRow(
-            "刮削跟随 TheMovieDB 语言",
-            isOn: $draft.scrapFollowTmdb,
-            id: "native-settings-scrap-follow-tmdb"
-          )
-          rowDivider
-          toggleSettingRow(
-            "优先使用识别插件",
-            isOn: $draft.recognizePluginFirst,
-            id: "native-settings-recognize-plugin-first"
-          )
-          rowDivider
-          toggleSettingRow(
-            "启用 Fanart 扩展图片",
-            isOn: $draft.fanartEnable,
-            id: "native-settings-fanart-enable"
-          )
-          rowDivider
-          toggleSettingRow(
-            "Bangumi 数据与图片代理",
-            isOn: $draft.bangumiProxyEnable,
-            id: "native-settings-bangumi-proxy"
-          )
-          rowDivider
-          toggleSettingRow(
-            "共享媒体识别缓存",
-            isOn: $draft.mediaRecognizeShare,
-            id: "native-settings-recognize-share"
-          )
+  /// 提供商 OAuth / 设备码授权区域。
+  private func providerAuthInlineCard(_ provider: LlmProviderInfo) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Label("提供商授权", systemImage: "person.badge.key")
+          .font(.subheadline.weight(.semibold))
+        Spacer()
+        if provider.authStatus.connected {
+          Text(provider.authStatus.label ?? provider.name)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(NativeTheme.success)
+        } else {
+          Text("未授权")
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
       }
-    }
-  }
-
-  /// 3. 性能、订阅与同步高级参数。
-  private var performanceAndSubscribeSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("性能、订阅与同步")
-      CinematicPanel {
-        VStack(spacing: 14) {
-          Stepper(value: $draft.subscribeRssInterval, in: 5...720, step: 5) {
-            HStack {
-              Text("订阅刷新周期").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text("\(draft.subscribeRssInterval) 分钟")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-          }
-          rowDivider
-          Stepper(value: $draft.mediaServerSyncInterval, in: 1...48) {
-            HStack {
-              Text("媒体库同步周期").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text("每 \(draft.mediaServerSyncInterval) 小时")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-          }
-          rowDivider
-          Stepper(value: $draft.transferThreads, in: 1...16) {
-            HStack {
-              Text("文件整理并发线程").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text("\(draft.transferThreads) 线程")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-          }
-          rowDivider
-          toggleSettingRow(
-            "大内存模式",
-            isOn: $draft.bigMemoryMode,
-            id: "native-settings-big-memory"
-          )
-          rowDivider
-          toggleSettingRow(
-            "全局图片缓存",
-            isOn: $draft.globalImageCache,
-            id: "native-settings-image-cache"
-          )
-          rowDivider
-          toggleSettingRow(
-            "数据库 WAL 模式",
-            isOn: $draft.dbWalEnable,
-            id: "native-settings-db-wal"
-          )
-        }
+      if let desc = provider.description, !desc.isEmpty {
+        Text(desc)
+          .font(.caption)
+          .foregroundStyle(.secondary)
       }
-    }
-  }
-
-  /// 4. 更新、日志与服务端信息。
-  private var runtimeSection: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      mutedSectionHeader("更新与日志")
-      CinematicPanel {
-        VStack(spacing: 14) {
-          toggleSettingRow(
-            "自动检查主程序版本更新",
-            isOn: $draft.moviePilotAutoUpdate,
-            id: "native-settings-auto-update-app"
-          )
-          rowDivider
-          Button {
-            showServerUpdate = true
-          } label: {
-            HStack(spacing: 10) {
-              Image(systemName: "arrow.down.circle")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-              VStack(alignment: .leading, spacing: 2) {
-                Text("服务器更新")
-                  .font(.subheadline)
-                  .foregroundStyle(.primary.opacity(0.84))
-                Text(serverUpdateSubtitle)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
+      if provider.authStatus.connected {
+        Text("当前已连接：\(provider.authStatus.label ?? provider.name)")
+          .font(.caption)
+          .foregroundStyle(NativeTheme.success)
+      }
+      ScrollView(.horizontal, showsIndicators: false) {
+        HStack(spacing: 8) {
+          ForEach(provider.oauthMethods) { method in
+            Button {
+              Task { await startLlmAuth(methodId: method.id) }
+            } label: {
+              if authActionBusy {
+                ProgressView().controlSize(.small)
+              } else {
+                Text(method.label)
+                  .font(.subheadline.weight(.medium))
               }
-              Spacer(minLength: 0)
-              Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(authActionBusy)
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("native-settings-server-update")
-          rowDivider
-          toggleSettingRow("调试模式", isOn: $draft.debug, id: "native-settings-debug")
-          rowDivider
-          menuSettingRow(
-            title: "日志级别",
-            value: draft.logLevel,
-            options: ["DEBUG", "INFO", "WARNING", "ERROR"].map { ($0, $0) },
-            selection: $draft.logLevel,
-            id: "native-settings-log-level"
-          )
-          if !draft.timezone.isEmpty {
-            rowDivider
-            HStack {
-              Text("服务端时区").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text(draft.timezone).font(.caption).foregroundStyle(.secondary)
+          if provider.authStatus.connected {
+            Button(role: .destructive) {
+              confirmDisconnectAuth = true
+            } label: {
+              Text("断开授权")
+                .font(.subheadline.weight(.medium))
             }
-          }
-          if !draft.appVersion.isEmpty {
-            rowDivider
-            HStack {
-              Text("后端版本").font(.subheadline).foregroundStyle(.primary.opacity(0.84))
-              Spacer()
-              Text(draft.appVersion)
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(authActionBusy)
           }
         }
       }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// LLM 可用性测试按钮与结果反馈。
+  private var llmTestActionRow: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text("模型可用性测试")
+          .font(.body)
+          .foregroundStyle(.primary)
+        Spacer()
+        Button {
+          Task { await testLlmConnection() }
+        } label: {
+          if testingLlm {
+            ProgressView().controlSize(.small)
+          } else {
+            Label("测试调用", systemImage: "bolt.horizontal")
+              .font(.subheadline.weight(.medium))
+          }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!canTestLlm)
+        .accessibilityIdentifier("native-llm-test-button")
+      }
+      if let llmTestFeedback {
+        Label(
+          llmTestFeedback.message,
+          systemImage: llmTestFeedback.isError
+            ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+        )
+        .font(.caption)
+        .foregroundStyle(llmTestFeedback.isError ? .orange : NativeTheme.success)
+        .accessibilityIdentifier("native-llm-test-feedback")
+      }
+    }
+  }
+
+  /// 外部 MCP 服务器摘要与配置入口。
+  private var mcpSummaryRow: some View {
+    let enabledCount = mcpServers.filter(\.enabled).count
+    return Button {
+      showMcpSheet = true
+    } label: {
+      HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("外部 MCP 工具")
+            .font(.body)
+            .foregroundStyle(.primary)
+          Text(
+            loadingMcpServers
+              ? "正在读取 MCP 配置…"
+              : "已配置 \(mcpServers.count) 个服务器，启用 \(enabledCount) 个"
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
+        Spacer()
+        Image(systemName: "chevron.right")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary.opacity(0.65))
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("native-agent-mcp-entry")
+  }
+
+  /// 判断字段是否属于需要独立多行编辑区的长文本或逗号分隔列表。
+  private func usesMultilineLayout(_ field: SystemField) -> Bool {
+    field.kind == "list" || Self.multilineFieldKeys.contains(field.key)
+  }
+
+  /// 按字段类型返回对应的原生键盘，避免数字与小数配置弹出无关按键。
+  private func keyboardType(for kind: String) -> UIKeyboardType {
+    switch kind {
+    case "integer": return .numberPad
+    case "decimal": return .decimalPad
+    default: return .default
+    }
+  }
+
+  /// 旧自动化标识保持兼容。密钥使用安全输入，未知枚举展示原值，非长文本参数优先右对齐放置在行尾。
+  @ViewBuilder private func settingRow(_ field: SystemField) -> some View {
+    let key = field.key
+    let id =
+      "native-settings-"
+      + ([
+        "GLOBAL_IMAGE_CACHE": "image-cache", "MOVIEPILOT_AUTO_UPDATE": "auto-update-app",
+        "AUTO_UPDATE_RESOURCE": "auto-update-resource",
+      ][key] ?? key.lowercased().replacingOccurrences(of: "_", with: "-"))
+    let value = Binding<String>(
+      get: { draft[key] ?? "" },
+      set: { updateDraft(key, value: $0) })
+    if scope == .assistant && key == "LLM_PROVIDER" && !llmProviders.isEmpty {
+      llmProviderPickerRow(field: field, id: id)
+    } else if scope == .assistant && key == "LLM_BASE_URL" {
+      llmBaseUrlRow(field: field, value: value, id: id)
+    } else if scope == .assistant && key == "LLM_MODEL" {
+      llmModelRow(field: field, value: value, id: id)
+    } else if scope == .assistant && key == "LLM_API_KEY" {
+      let label = selectedLlmProvider?.apiKeyLabel ?? field.title
+      let hint = selectedLlmProvider?.apiKeyHint
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 12) {
+          Text(label).font(.body).foregroundStyle(.primary).layoutPriority(1)
+          SecureField("未设置", text: value)
+            .accessibilityIdentifier(id)
+            .multilineTextAlignment(.trailing)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(.subheadline)
+            .frame(minWidth: 72, maxWidth: .infinity, alignment: .trailing)
+        }
+        .frame(minHeight: 30)
+        if let hint, !hint.isEmpty {
+          Text(hint).font(.caption2).foregroundStyle(.secondary)
+        }
+      }
+    } else if scope == .assistant && key == "AI_AGENT_PET" {
+      let options: [(value: String, label: String)] =
+        [("", "内置机器人")]
+        + petStore.declarations.map { (value: $0.id, label: $0.name) }
+      let selectedLabel =
+        options.first(where: { $0.value == value.wrappedValue })?.label
+        ?? (value.wrappedValue.isEmpty ? "内置机器人" : value.wrappedValue)
+      menuSettingRow(
+        title: "默认助手形象",
+        value: selectedLabel,
+        options: options,
+        selection: value,
+        id: id
+      )
+    } else if scope == .assistant && key == "LLM_WEB_SEARCH_MODE" && !field.options.isEmpty {
+      webSearchModeRow(field: field, selection: value, id: id)
+    } else if field.kind == "toggle" {
+      toggleSettingRow(
+        field.title,
+        isOn: Binding(
+          get: { value.wrappedValue == "true" }, set: { value.wrappedValue = String($0) }), id: id)
+    } else if !field.options.isEmpty {
+      let selected = field.options.firstIndex(of: value.wrappedValue).map { field.labels[$0] }
+      menuSettingRow(
+        title: field.title, value: selected ?? value.wrappedValue,
+        options: Array(zip(field.options, field.labels)), selection: value, id: id)
+    } else if usesMultilineLayout(field) {
+      VStack(alignment: .leading, spacing: 6) {
+        Text(field.title)
+          .font(.body)
+          .foregroundStyle(.primary)
+        TextField("未设置", text: value, axis: .vertical)
+          .accessibilityIdentifier(id)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .font(.subheadline)
+          .lineLimit(1...4)
+      }
+    } else {
+      HStack(spacing: 12) {
+        Text(field.title)
+          .font(.body)
+          .foregroundStyle(.primary)
+          .layoutPriority(1)
+        Group {
+          if field.kind == "secret" {
+            SecureField("未设置", text: value)
+          } else {
+            TextField("未设置", text: value)
+          }
+        }
+        .accessibilityIdentifier(id)
+        .multilineTextAlignment(.trailing)
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .font(.subheadline)
+        .keyboardType(keyboardType(for: field.kind))
+        .frame(minWidth: 72, maxWidth: .infinity, alignment: .trailing)
+      }
+      .frame(minHeight: 30)
     }
   }
 
@@ -505,82 +812,435 @@ struct NativeSystemSettingsPage: View {
     }
   }
 
-  /// 从 `GET /api/v1/system/env` 读取受控白名单字段；命中页面缓存时静默复用，下拉刷新强制重拉。
-  private func load(forceRefresh: Bool = false) async {
-    let cacheKey = "systemSettings|env"
-    if !forceRefresh,
-      let cached: NativeSystemEnvSnapshot = NativePageDataCache.shared.get(
-        cacheKey, session: session)
-    {
-      loaded = cached
-      draft = cached
-      isLoading = false
-      loadFailed = false
-      return
+  /// 模块目录只作为展示和允许编辑的依据，原始未知模块随差量保留。
+  private struct ModuleCatalog: Decodable, Sendable {
+    let modules: [SystemModuleOption]
+  }
+
+  /// 仅在当前管理员会话内组装基线，不缓存完整环境变量。
+  private func read() async throws -> SystemPolicy {
+    guard session.user.isSuperuser else { throw SystemPolicy.Failure.invalid }
+    let env = try await session.request(
+      APIEndpoint(path: ["system", "env"]),
+      as: [String: JSONValue].self, requiring: .init(category: .admin)
+    ).value
+    var modules: [SystemModuleOption] = []
+    if scope.includesModulesCatalog, env["MODULE_ENABLE"] != nil {
+      modules = try await session.request(
+        APIEndpoint(path: ["system", "module-settings"]),
+        as: ModuleCatalog.self, requiring: .init(category: .admin)
+      ).value.modules
     }
-    if !loaded.isLoaded { isLoading = true }
-    loadFailed = false
-    defer { isLoading = false }
+    return try SystemPolicy(environment: env, catalog: modules)
+  }
+
+  /// LLM 供应商下拉菜单，切换时重置默认地址/预设/协议/上下文并按需拉取模型。
+  private func llmProviderPickerRow(field: SystemField, id: String) -> some View {
+    let current = draft["LLM_PROVIDER"] ?? ""
+    let selectedLabel =
+      llmProviders.first(where: { $0.id == current })?.name
+      ?? (current.isEmpty ? "未选择" : current)
+    return Menu {
+      ForEach(llmProviders) { item in
+        Button {
+          selectLlmProvider(item)
+        } label: {
+          let label = item.authStatus.connected ? "\(item.name) · 已连接" : item.name
+          if item.id == current {
+            Label(label, systemImage: "checkmark")
+          } else {
+            Text(label)
+          }
+        }
+      }
+    } label: {
+      HStack(spacing: 10) {
+        Text(field.title).font(.body).foregroundStyle(.primary)
+        Spacer(minLength: 8)
+        if loadingLlmProviders {
+          ProgressView().controlSize(.small)
+        }
+        Text(selectedLabel).font(.subheadline).foregroundStyle(.secondary)
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary.opacity(0.65))
+      }
+      .frame(minHeight: 30)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
+  }
+
+  /// LLM 基础地址编辑行，支持供应商预设菜单快捷切换。
+  private func llmBaseUrlRow(field: SystemField, value: Binding<String>, id: String) -> some View {
+    let presets = selectedLlmProvider?.baseUrlPresets ?? []
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Text(field.title).font(.body).foregroundStyle(.primary).layoutPriority(1)
+        Spacer(minLength: 8)
+        if !presets.isEmpty {
+          Menu {
+            ForEach(presets) { preset in
+              Button {
+                updateDraft("LLM_BASE_URL_PRESET", value: preset.id)
+                updateDraft("LLM_BASE_URL", value: preset.value)
+              } label: {
+                if draft["LLM_BASE_URL_PRESET"] == preset.id {
+                  Label("\(preset.label) · \(preset.value)", systemImage: "checkmark")
+                } else {
+                  Text("\(preset.label) · \(preset.value)")
+                }
+              }
+            }
+          } label: {
+            Label("预设", systemImage: "list.bullet")
+              .font(.caption.weight(.medium))
+          }
+          .buttonStyle(.bordered)
+          .controlSize(.mini)
+        }
+      }
+      TextField(
+        selectedLlmProvider?.defaultBaseUrl.isEmpty == false
+          ? selectedLlmProvider!.defaultBaseUrl : "请输入 LLM API 基础 URL",
+        text: Binding(
+          get: { value.wrappedValue },
+          set: { next in
+            updateDraft("LLM_BASE_URL", value: next)
+            let matchedId = LlmSettingsSnapshot.matchingPresetId(
+              in: selectedLlmProvider, baseUrl: next)
+            draft["LLM_BASE_URL_PRESET"] = matchedId
+          }
+        )
+      )
+      .accessibilityIdentifier(id)
+      .textInputAutocapitalization(.never)
+      .autocorrectionDisabled()
+      .keyboardType(.URL)
+      .font(.subheadline)
+    }
+  }
+
+  /// LLM 模型编辑行，支持手动输入、刷新与打开可搜索模型选择器。
+  private func llmModelRow(field: SystemField, value: Binding<String>, id: String) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 8) {
+        Text(field.title).font(.body).foregroundStyle(.primary).layoutPriority(1)
+        TextField("请输入或选择模型", text: value)
+          .accessibilityIdentifier(id)
+          .multilineTextAlignment(.trailing)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .font(.subheadline)
+          .frame(minWidth: 72, maxWidth: .infinity, alignment: .trailing)
+        Button {
+          showModelPicker = true
+          if llmModels.isEmpty && canRefreshLlmModels {
+            Task { await loadLlmModels(forceRefresh: false) }
+          }
+        } label: {
+          Image(systemName: "chevron.up.chevron.down")
+            .font(.caption.weight(.semibold))
+            .frame(minWidth: 28, minHeight: 28)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .accessibilityIdentifier("native-llm-model-picker")
+        Button {
+          Task { await loadLlmModels(forceRefresh: true) }
+        } label: {
+          if loadingLlmModels {
+            ProgressView().controlSize(.mini)
+          } else {
+            Image(systemName: "arrow.clockwise")
+              .font(.caption.weight(.semibold))
+              .frame(minWidth: 28, minHeight: 28)
+          }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.mini)
+        .disabled(!canRefreshLlmModels || loadingLlmModels)
+        .accessibilityIdentifier("native-llm-model-refresh")
+      }
+      if let ctx = selectedLlmModel?.contextTokensK {
+        Text("已根据模型目录自动回填最大上下文为 \(ctx)K，来源：\(selectedLlmModel?.source ?? "models.dev")")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+      if let llmModelsError, !llmModelsError.isEmpty {
+        Text(llmModelsError)
+          .font(.caption2)
+          .foregroundStyle(.orange)
+      }
+    }
+  }
+
+  /// 联网搜索模式下拉菜单，模型不支持服务端搜索时禁用 `builtin` 选项。
+  private func webSearchModeRow(
+    field: SystemField, selection: Binding<String>, id: String
+  ) -> some View {
+    let options = Array(zip(field.options, field.labels))
+    let selectedLabel =
+      field.options.firstIndex(of: selection.wrappedValue).map { field.labels[$0] }
+      ?? selection.wrappedValue
+    return Menu {
+      ForEach(options, id: \.0) { optionValue, optionLabel in
+        let disabled = optionValue == "builtin" && !supportsBuiltinWebSearch
+        Button {
+          selection.wrappedValue = optionValue
+        } label: {
+          if selection.wrappedValue == optionValue {
+            Label(optionLabel, systemImage: "checkmark")
+          } else {
+            Text(disabled ? "\(optionLabel)（当前模型不支持）" : optionLabel)
+          }
+        }
+        .disabled(disabled)
+      }
+    } label: {
+      HStack(spacing: 10) {
+        Text(field.title).font(.body).foregroundStyle(.primary)
+        Spacer(minLength: 8)
+        Text(selectedLabel).font(.subheadline).foregroundStyle(.secondary)
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary.opacity(0.65))
+      }
+      .frame(minHeight: 30)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
+  }
+
+  /// 选择供应商后重置默认地址、预设、密钥、上下文与协议，并在有凭据时自动拉取模型。
+  private func selectLlmProvider(_ provider: LlmProviderInfo) {
+    updateDraft("LLM_PROVIDER", value: provider.id)
+    draft["LLM_BASE_URL"] = provider.defaultBaseUrl
+    draft["LLM_BASE_URL_PRESET"] = provider.baseUrlPresets.first?.id ?? ""
+    draft["LLM_API_KEY"] = ""
+    draft["LLM_MODEL"] = ""
+    if draft["LLM_MAX_CONTEXT_TOKENS"] != nil { draft["LLM_MAX_CONTEXT_TOKENS"] = "128" }
+    if draft["LLM_API_PROTOCOL"] != nil { draft["LLM_API_PROTOCOL"] = "auto" }
+    llmModels = []
+    llmModelsError = nil
+    if LlmSettingsSnapshot.canRefreshModels(provider: provider, draft: draft) {
+      Task { await loadLlmModels(forceRefresh: false) }
+    }
+  }
+
+  /// 回填模型目录返回的精确上下文窗口（K）。
+  private func applyModelMetadata(_ model: LlmModelInfo?) {
+    if let ctx = model?.contextTokensK, draft["LLM_MAX_CONTEXT_TOKENS"] != nil {
+      draft["LLM_MAX_CONTEXT_TOKENS"] = String(ctx)
+    }
+  }
+
+  /// 加载 LLM 供应商目录，并在首次加载时自动匹配基础地址预设。
+  private func loadLlmProviders(preserveBaseUrl: Bool) async {
+    loadingLlmProviders = true
+    defer { loadingLlmProviders = false }
     do {
-      let endpoint = try APIEndpoint(path: ["system", "env"])
-      let envelope = try await session.request(endpoint, as: NativeSystemEnvEnvelope.self).value
-      try Task.checkCancellation()
-      guard let raw = envelope.payload else {
-        if !loaded.isLoaded { loadFailed = true }
+      let providers = try await NativeLlmManageAPI.listProviders(session: session)
+      llmProviders = providers
+      if let provider = selectedLlmProvider {
+        let currentBaseUrl = (draft["LLM_BASE_URL"] ?? "").trimmingCharacters(
+          in: .whitespacesAndNewlines)
+        if !preserveBaseUrl || (currentBaseUrl.isEmpty && !provider.defaultBaseUrl.isEmpty) {
+          draft["LLM_BASE_URL"] = provider.defaultBaseUrl
+        }
+        if (draft["LLM_BASE_URL_PRESET"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+          .isEmpty
+        {
+          let matched = LlmSettingsSnapshot.matchingPresetId(
+            in: provider, baseUrl: draft["LLM_BASE_URL"] ?? "")
+          draft["LLM_BASE_URL_PRESET"] =
+            matched.isEmpty ? (provider.baseUrlPresets.first?.id ?? "") : matched
+        }
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      // 供应商目录不可用时保持普通表单编辑可用。
+    }
+  }
+
+  /// 拉取指定供应商模型目录并丢弃过期响应。
+  private func loadLlmModels(forceRefresh: Bool) async {
+    guard let provider = selectedLlmProvider else { return }
+    llmModelRequestId += 1
+    let requestId = llmModelRequestId
+    loadingLlmModels = true
+    llmModelsError = nil
+    defer { if requestId == llmModelRequestId { loadingLlmModels = false } }
+    do {
+      let payload = try await NativeLlmManageAPI.listModels(
+        providerId: provider.id,
+        draft: draft,
+        forceRefresh: forceRefresh,
+        session: session
+      )
+      guard requestId == llmModelRequestId else { return }
+      llmModels = payload.models
+      if let authStatus = payload.authStatus,
+        let index = llmProviders.firstIndex(where: { $0.id == provider.id })
+      {
+        llmProviders[index].authStatus = authStatus
+      }
+      let currentModel = (draft["LLM_MODEL"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if let matched = payload.models.first(where: { $0.id == currentModel }) {
+        applyModelMetadata(matched)
+      } else if let first = payload.models.first {
+        draft["LLM_MODEL"] = first.id
+        applyModelMetadata(first)
+      }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard requestId == llmModelRequestId else { return }
+      llmModelsError = error.localizedDescription
+    }
+  }
+
+  /// 发起提供商 OAuth 或设备码授权会话。
+  private func startLlmAuth(methodId: String) async {
+    guard let provider = selectedLlmProvider, !authActionBusy else { return }
+    authActionBusy = true
+    defer { authActionBusy = false }
+    do {
+      let sessionResult = try await NativeLlmManageAPI.startAuth(
+        providerId: provider.id,
+        methodId: methodId,
+        session: session
+      )
+      activeAuthSession = sessionResult
+    } catch {
+      feedback = NativeSettingsFeedback(isError: true, message: error.localizedDescription)
+    }
+  }
+
+  /// 断开当前提供商授权并刷新目录状态。
+  private func disconnectLlmAuth() async {
+    guard let provider = selectedLlmProvider, !authActionBusy else { return }
+    authActionBusy = true
+    defer { authActionBusy = false }
+    do {
+      try await NativeLlmManageAPI.disconnect(providerId: provider.id, session: session)
+      await loadLlmProviders(preserveBaseUrl: true)
+      feedback = NativeSettingsFeedback(isError: false, message: "已断开提供商授权")
+    } catch {
+      feedback = NativeSettingsFeedback(isError: true, message: error.localizedDescription)
+    }
+  }
+
+  /// 使用冻结配置快照测试 LLM 连通性，忽略已过期结果。
+  private func testLlmConnection() async {
+    guard canTestLlm else { return }
+    let snapshot = LlmSettingsSnapshot(draft: draft)
+    llmTestRequestId += 1
+    let requestId = llmTestRequestId
+    testingLlm = true
+    llmTestFeedback = nil
+    defer { if requestId == llmTestRequestId { testingLlm = false } }
+    do {
+      let result = try await NativeLlmManageAPI.testConnection(snapshot: snapshot, session: session)
+      guard requestId == llmTestRequestId, LlmSettingsSnapshot(draft: draft) == snapshot else {
         return
       }
-      let snapshot = NativeSystemEnvSnapshot(raw: raw)
-      loaded = snapshot
-      draft = snapshot
-      NativePageDataCache.shared.set(snapshot, for: cacheKey, session: session)
+      var detail = "LLM 调用测试成功"
+      if let duration = result?.durationMs { detail += "（\(duration)ms）" }
+      if let preview = result?.replyPreview?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !preview.isEmpty
+      {
+        detail += "：\(preview.prefix(40))"
+      }
+      llmTestFeedback = NativeSettingsFeedback(isError: false, message: detail)
     } catch is CancellationError {
       return
     } catch {
-      if !loaded.isLoaded { loadFailed = true }
+      guard requestId == llmTestRequestId, LlmSettingsSnapshot(draft: draft) == snapshot else {
+        return
+      }
+      llmTestFeedback = NativeSettingsFeedback(isError: true, message: error.localizedDescription)
     }
   }
 
-  /// 服务器更新入口副标题，完全跟随服务端状态，不在客户端本地判断版本。
-  private var serverUpdateSubtitle: String {
-    serverUpdateStatus?.entrySummary ?? "检查服务端版本与更新"
-  }
-
-  /// 自动读取服务端后台检查结果；读取失败时保持静默，入口仍可打开查看原因。
-  private func loadServerUpdateStatus() async {
+  /// 静默加载外部 MCP 服务器列表。
+  private func loadMcpServers() async {
+    loadingMcpServers = true
+    defer { loadingMcpServers = false }
     do {
-      serverUpdateStatus = try await NativeSystemUpdateAPI.status(session: session)
-    } catch is CancellationError {
-      return
+      mcpServers = try await NativeLlmManageAPI.fetchMcpServers(session: session)
     } catch {
-      return
+      // MCP 列表失败不阻塞基础智能助手设置编辑。
     }
   }
 
-  /// 仅将已修改的白名单字段单次提交到 `POST /api/v1/system/env`，不自动重试。
+  /// 首次加载或没有草稿时刷新，避免下拉刷新覆盖输入。
+  private func load() async {
+    guard !isSaving, !hasChanges else { return }
+    isLoading = true
+    defer { isLoading = false }
+    do {
+      let snapshot = try await read()
+      loaded = snapshot
+      draft = snapshot.initial
+      loadFailed = false
+      feedback = nil
+      if scope == .assistant {
+        async let providersTask: Void = loadLlmProviders(preserveBaseUrl: true)
+        async let mcpTask: Void = loadMcpServers()
+        _ = await (providersTask, mcpTask)
+      }
+    } catch is CancellationError { return } catch {
+      loadFailed = true
+      if loaded != nil { feedback = NativeSettingsFeedback(isError: true, message: "刷新设置失败") }
+    }
+  }
+
+  /// 单次差量写入并回读确认，失败保留原基线和编辑内容。
   private func save() async {
-    guard hasChanges else { return }
+    guard let loaded, hasChanges, !isSaving, !isLoading else { return }
     isSaving = true
     defer { isSaving = false }
-    let delta = draft.changedPayload(relativeTo: loaded)
-    guard !delta.isEmpty else { return }
     do {
-      let body = try JSONSerialization.data(withJSONObject: delta)
-      let endpoint = try APIEndpoint(path: ["system", "env"], method: .post, body: body)
-      try await session.perform(endpoint)
-      try Task.checkCancellation()
-      loaded = draft
-      NativePageDataCache.shared.set(draft, for: "systemSettings|env", session: session)
-      NativeGlobalImageSettingsStore.shared.applySystemEnvUpdate(
-        globalImageCache: draft.globalImageCache,
-        tmdbImageDomain: draft.tmdbImageDomain,
-        bangumiProxyEnable: draft.bangumiProxyEnable,
-        for: session
-      )
-      feedback = NativeSettingsFeedback(isError: false, message: "系统设置已保存。")
-    } catch is CancellationError {
-      return
+      var saved = try await read()
+      let delta = try loaded.patch(
+        draft, latest: saved, search: false)
+      if !delta.isEmpty {
+        let endpoint = try APIEndpoint(
+          path: ["system", "env"], method: .post, body: JSONEncoder().encode(delta))
+        try await session.perform(endpoint, requiring: .init(category: .admin))
+        saved = try await read()
+        guard
+          try loaded.patch(draft, latest: saved, search: false)
+            .isEmpty
+        else {
+          throw SystemPolicy.Failure.invalid
+        }
+      }
+      self.loaded = saved
+      draft = saved.initial
+      if scope == .assistant {
+        _ = await policyStore.fetchLatestPolicy()
+        petStore.refresh()
+      } else {
+        let images = NativeGlobalImageSettingsStore.shared
+        let current = images.currentSettings(for: session)
+        images.applySystemEnvUpdate(
+          globalImageCache: draft["GLOBAL_IMAGE_CACHE"].flatMap(Bool.init)
+            ?? current.globalImageCache,
+          tmdbImageDomain: draft["TMDB_IMAGE_DOMAIN"] ?? current.tmdbImageDomain,
+          bangumiProxyEnable: draft["BANGUMI_PROXY_ENABLE"].flatMap(Bool.init)
+            ?? current.bangumiProxyEnable,
+          for: session)
+      }
+      feedback = NativeSettingsFeedback(isError: false, message: scope.savedFeedbackMessage)
+    } catch is CancellationError { return } catch SystemPolicy.Failure.conflict {
+      feedback = NativeSettingsFeedback(isError: true, message: "设置已在其他位置修改，请重新打开核对")
     } catch {
-      feedback = NativeSettingsFeedback(isError: true, message: "保存系统设置失败，请稍后重试。")
+      feedback = NativeSettingsFeedback(isError: true, message: "未能保存全部设置，请检查输入后重试")
     }
   }
 }
@@ -589,304 +1249,6 @@ struct NativeSystemSettingsPage: View {
 private struct NativeSettingsFeedback {
   let isError: Bool
   let message: String
-}
-
-/// `GET /api/v1/system/env` 响应包装，兼容 `{success, data}` 包装与已解包对象格式。
-private struct NativeSystemEnvEnvelope: Decodable, Sendable {
-  let payload: NativeSystemEnvRaw?
-
-  /// 优先解码标准 `data` 负载，兼容历史扁平对象格式。
-  init(from decoder: Decoder) throws {
-    let container = try decoder.container(keyedBy: CodingKeys.self)
-    if container.contains(.data) {
-      payload = try container.decodeIfPresent(NativeSystemEnvRaw.self, forKey: .data)
-    } else {
-      payload = try NativeSystemEnvRaw(from: decoder)
-    }
-  }
-
-  private enum CodingKeys: String, CodingKey {
-    case data
-  }
-}
-
-/// 兼容后端环境配置可能以布尔或字符串返回的宽容解码辅助。
-private struct NativeFlexibleBool: Decodable, Sendable {
-  let value: Bool
-
-  init(from decoder: Decoder) throws {
-    let container = try decoder.singleValueContainer()
-    if let flag = try? container.decode(Bool.self) {
-      value = flag
-    } else if let text = try? container.decode(String.self) {
-      value = ["true", "1", "yes", "on", "release", "dev"].contains(
-        text.trimmingCharacters(in: .whitespaces).lowercased())
-    } else if let number = try? container.decode(Int.self) {
-      value = number != 0
-    } else {
-      value = false
-    }
-  }
-}
-
-/// 兼容后端环境配置可能以整数、浮点或数字字符串返回的宽容解码辅助。
-private struct NativeFlexibleInt: Decodable, Sendable {
-  let value: Int
-
-  init(from decoder: Decoder) throws {
-    let container = try decoder.singleValueContainer()
-    if let number = try? container.decode(Int.self) {
-      value = number
-    } else if let double = try? container.decode(Double.self) {
-      value = Int(double.rounded())
-    } else if let text = try? container.decode(String.self),
-      let parsed = Int(text.trimmingCharacters(in: .whitespaces))
-    {
-      value = parsed
-    } else {
-      throw DecodingError.dataCorruptedError(
-        in: container, debugDescription: "无法解析整型设置项")
-    }
-  }
-}
-
-/// `GET /api/v1/system/env` 非敏感白名单解码结构体（覆盖网络代理、元数据、性能缓存与更新日志）。
-private struct NativeSystemEnvRaw: Decodable, Sendable {
-  // 网络与代理
-  let proxyHost: String?
-  let githubProxy: String?
-  let pipProxy: String?
-  let appDomain: String?
-  let dohEnable: NativeFlexibleBool?
-  let dohResolvers: String?
-  let dohDomains: String?
-
-  // 媒体与元数据
-  let recognizeSource: String?
-  let searchSource: String?
-  let tmdbApiDomain: String?
-  let tmdbImageDomain: String?
-  let scrapFollowTmdb: NativeFlexibleBool?
-  let recognizePluginFirst: NativeFlexibleBool?
-  let fanartEnable: NativeFlexibleBool?
-  let bangumiProxyEnable: NativeFlexibleBool?
-  let mediaRecognizeShare: NativeFlexibleBool?
-
-  // 性能、订阅与同步
-  let subscribeMode: String?
-  let subscribeRssInterval: NativeFlexibleInt?
-  let torrentTag: String?
-  let mediaServerSyncInterval: NativeFlexibleInt?
-  let transferThreads: NativeFlexibleInt?
-  let bigMemoryMode: NativeFlexibleBool?
-  let globalImageCache: NativeFlexibleBool?
-  let dbWalEnable: NativeFlexibleBool?
-
-  // 更新与日志
-  let autoUpdateResource: NativeFlexibleBool?
-  let moviePilotAutoUpdate: NativeFlexibleBool?
-  let debug: NativeFlexibleBool?
-  let logLevel: String?
-  let timezone: String?
-  let appVersion: String?
-
-  /// 仅解码允许在移动端展示的非敏感环境键。
-  private enum CodingKeys: String, CodingKey {
-    case proxyHost = "PROXY_HOST"
-    case githubProxy = "GITHUB_PROXY"
-    case pipProxy = "PIP_PROXY"
-    case appDomain = "APP_DOMAIN"
-    case dohEnable = "DOH_ENABLE"
-    case dohResolvers = "DOH_RESOLVERS"
-    case dohDomains = "DOH_DOMAINS"
-
-    case recognizeSource = "RECOGNIZE_SOURCE"
-    case searchSource = "SEARCH_SOURCE"
-    case tmdbApiDomain = "TMDB_API_DOMAIN"
-    case tmdbImageDomain = "TMDB_IMAGE_DOMAIN"
-    case scrapFollowTmdb = "SCRAP_FOLLOW_TMDB"
-    case recognizePluginFirst = "RECOGNIZE_PLUGIN_FIRST"
-    case fanartEnable = "FANART_ENABLE"
-    case bangumiProxyEnable = "BANGUMI_PROXY_ENABLE"
-    case mediaRecognizeShare = "MEDIA_RECOGNIZE_SHARE"
-
-    case subscribeMode = "SUBSCRIBE_MODE"
-    case subscribeRssInterval = "SUBSCRIBE_RSS_INTERVAL"
-    case torrentTag = "TORRENT_TAG"
-    case mediaServerSyncInterval = "MEDIASERVER_SYNC_INTERVAL"
-    case transferThreads = "TRANSFER_THREADS"
-    case bigMemoryMode = "BIG_MEMORY_MODE"
-    case globalImageCache = "GLOBAL_IMAGE_CACHE"
-    case dbWalEnable = "DB_WAL_ENABLE"
-
-    case autoUpdateResource = "AUTO_UPDATE_RESOURCE"
-    case moviePilotAutoUpdate = "MOVIEPILOT_AUTO_UPDATE"
-    case debug = "DEBUG"
-    case logLevel = "LOG_LEVEL"
-    case timezone = "TZ"
-    case appVersion = "VERSION"
-  }
-}
-
-/// 可对比差异的设置草稿快照。
-private struct NativeSystemEnvSnapshot: Equatable {
-  var isLoaded = false
-
-  // 网络与代理
-  var proxyHost = ""
-  var githubProxy = ""
-  var pipProxy = ""
-  var appDomain = ""
-  var dohEnable = false
-  var dohResolvers = ""
-  var dohDomains = ""
-
-  // 媒体与元数据
-  var recognizeSource = "themoviedb"
-  var searchSource = "themoviedb"
-  var tmdbApiDomain = "api.themoviedb.org"
-  var tmdbImageDomain = "image.tmdb.org"
-  var scrapFollowTmdb = true
-  var recognizePluginFirst = false
-  var fanartEnable = false
-  var bangumiProxyEnable = false
-  var mediaRecognizeShare = true
-
-  // 性能、订阅与同步
-  var subscribeMode = "spider"
-  var subscribeRssInterval = 30
-  var torrentTag = "MOVIEPILOT"
-  var mediaServerSyncInterval = 6
-  var transferThreads = 1
-  var bigMemoryMode = false
-  var globalImageCache = true
-  var dbWalEnable = false
-
-  // 更新与日志
-  var autoUpdateResource = true
-  var moviePilotAutoUpdate = false
-  var debug = false
-  var logLevel = "INFO"
-  var timezone = ""
-  var appVersion = ""
-
-  /// 默认空草稿。
-  init() {}
-
-  /// 从后端非敏感字段构造已载入快照。
-  init(raw: NativeSystemEnvRaw) {
-    isLoaded = true
-
-    proxyHost = raw.proxyHost ?? ""
-    githubProxy = raw.githubProxy ?? ""
-    pipProxy = raw.pipProxy ?? ""
-    appDomain = raw.appDomain ?? ""
-    dohEnable = raw.dohEnable?.value ?? false
-    dohResolvers = raw.dohResolvers ?? ""
-    dohDomains = raw.dohDomains ?? ""
-
-    recognizeSource = raw.recognizeSource ?? "themoviedb"
-    searchSource = raw.searchSource ?? "themoviedb"
-    tmdbApiDomain = raw.tmdbApiDomain ?? "api.themoviedb.org"
-    tmdbImageDomain = raw.tmdbImageDomain ?? "image.tmdb.org"
-    scrapFollowTmdb = raw.scrapFollowTmdb?.value ?? true
-    recognizePluginFirst = raw.recognizePluginFirst?.value ?? false
-    fanartEnable = raw.fanartEnable?.value ?? false
-    bangumiProxyEnable = raw.bangumiProxyEnable?.value ?? false
-    mediaRecognizeShare = raw.mediaRecognizeShare?.value ?? true
-
-    subscribeMode = raw.subscribeMode ?? "spider"
-    subscribeRssInterval = min(max(raw.subscribeRssInterval?.value ?? 30, 5), 720)
-    torrentTag = raw.torrentTag ?? "MOVIEPILOT"
-    mediaServerSyncInterval = min(max(raw.mediaServerSyncInterval?.value ?? 6, 1), 48)
-    transferThreads = min(max(raw.transferThreads?.value ?? 1, 1), 16)
-    bigMemoryMode = raw.bigMemoryMode?.value ?? false
-    globalImageCache = raw.globalImageCache?.value ?? true
-    dbWalEnable = raw.dbWalEnable?.value ?? false
-
-    autoUpdateResource = raw.autoUpdateResource?.value ?? true
-    moviePilotAutoUpdate = raw.moviePilotAutoUpdate?.value ?? false
-    debug = raw.debug?.value ?? false
-    logLevel = (raw.logLevel ?? "INFO").uppercased()
-    timezone = raw.timezone ?? ""
-    appVersion = raw.appVersion ?? ""
-  }
-
-  /// 生成仅含用户本次变更键的增量 JSON 字典。
-  func changedPayload(relativeTo baseline: Self) -> [String: Any] {
-    var payload: [String: Any] = [:]
-
-    if proxyHost != baseline.proxyHost {
-      payload["PROXY_HOST"] = proxyHost.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if githubProxy != baseline.githubProxy {
-      payload["GITHUB_PROXY"] = githubProxy.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if pipProxy != baseline.pipProxy {
-      payload["PIP_PROXY"] = pipProxy.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if appDomain != baseline.appDomain {
-      payload["APP_DOMAIN"] = appDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if dohEnable != baseline.dohEnable { payload["DOH_ENABLE"] = dohEnable }
-    if dohResolvers != baseline.dohResolvers {
-      payload["DOH_RESOLVERS"] = dohResolvers.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if dohDomains != baseline.dohDomains {
-      payload["DOH_DOMAINS"] = dohDomains.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    if recognizeSource != baseline.recognizeSource { payload["RECOGNIZE_SOURCE"] = recognizeSource }
-    if searchSource != baseline.searchSource { payload["SEARCH_SOURCE"] = searchSource }
-    if tmdbApiDomain != baseline.tmdbApiDomain {
-      payload["TMDB_API_DOMAIN"] = tmdbApiDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if tmdbImageDomain != baseline.tmdbImageDomain {
-      payload["TMDB_IMAGE_DOMAIN"] = tmdbImageDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if scrapFollowTmdb != baseline.scrapFollowTmdb {
-      payload["SCRAP_FOLLOW_TMDB"] = scrapFollowTmdb
-    }
-    if recognizePluginFirst != baseline.recognizePluginFirst {
-      payload["RECOGNIZE_PLUGIN_FIRST"] = recognizePluginFirst
-    }
-    if fanartEnable != baseline.fanartEnable { payload["FANART_ENABLE"] = fanartEnable }
-    if bangumiProxyEnable != baseline.bangumiProxyEnable {
-      payload["BANGUMI_PROXY_ENABLE"] = bangumiProxyEnable
-    }
-    if mediaRecognizeShare != baseline.mediaRecognizeShare {
-      payload["MEDIA_RECOGNIZE_SHARE"] = mediaRecognizeShare
-    }
-
-    if subscribeMode != baseline.subscribeMode { payload["SUBSCRIBE_MODE"] = subscribeMode }
-    if subscribeRssInterval != baseline.subscribeRssInterval {
-      payload["SUBSCRIBE_RSS_INTERVAL"] = subscribeRssInterval
-    }
-    if torrentTag != baseline.torrentTag {
-      payload["TORRENT_TAG"] = torrentTag.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    if mediaServerSyncInterval != baseline.mediaServerSyncInterval {
-      payload["MEDIASERVER_SYNC_INTERVAL"] = mediaServerSyncInterval
-    }
-    if transferThreads != baseline.transferThreads {
-      payload["TRANSFER_THREADS"] = transferThreads
-    }
-    if bigMemoryMode != baseline.bigMemoryMode { payload["BIG_MEMORY_MODE"] = bigMemoryMode }
-    if globalImageCache != baseline.globalImageCache {
-      payload["GLOBAL_IMAGE_CACHE"] = globalImageCache
-    }
-    if dbWalEnable != baseline.dbWalEnable { payload["DB_WAL_ENABLE"] = dbWalEnable }
-
-    if autoUpdateResource != baseline.autoUpdateResource {
-      payload["AUTO_UPDATE_RESOURCE"] = autoUpdateResource
-    }
-    if moviePilotAutoUpdate != baseline.moviePilotAutoUpdate {
-      payload["MOVIEPILOT_AUTO_UPDATE"] = moviePilotAutoUpdate
-    }
-    if debug != baseline.debug { payload["DEBUG"] = debug }
-    if logLevel != baseline.logLevel { payload["LOG_LEVEL"] = logLevel }
-    return payload
-  }
 }
 
 /// 服务端单类更新状态（主程序或站点资源），由服务端后台检查维护。
@@ -984,21 +1346,179 @@ struct NativeSystemUpdateStatus: Decodable, Sendable {
 
   /// 设置入口统一展示的状态摘要，完全依据服务端返回的聚合状态生成。
   var entrySummary: String {
-    let ver = Self.formattedVersion(currentVersion)
-    switch state {
+    entrySummary(resourceSearchEnabled: true)
+  }
+
+  /// 按站点资源策略过滤后的设置入口状态摘要，避免关闭资源搜索时泄露站点资源状态。
+  func entrySummary(resourceSearchEnabled: Bool, language: AppLanguage = .current) -> String {
+    let plan = NativeServerUpdatePlan.resolve(
+      status: self,
+      resourceSearchEnabled: resourceSearchEnabled
+    )
+    let ver = Self.formattedVersion(plan.currentVersion)
+    switch plan.state {
     case "available":
-      return "\(ver) · 有可用更新"
+      return "\(ver) · \(L10n.text("有可用更新", language: language))"
     case "downloading":
-      return "正在下载更新 \(progress ?? 0)%"
+      return "\(L10n.text("正在下载更新", language: language)) \(plan.progress)%"
     case "ready":
-      return "待安装 · \(Self.formattedVersion(version))"
+      if let targetVersion = plan.targetVersion, !targetVersion.isEmpty {
+        return "\(L10n.text("待安装", language: language)) · \(Self.formattedVersion(targetVersion))"
+      }
+      return L10n.text("更新包已就绪 · 待安装", language: language)
     case "installing":
-      return "正在安装更新…"
+      return L10n.text("正在安装更新…", language: language)
     case "failed":
-      return "更新失败 · 点击查看"
+      return L10n.text("更新失败 · 点击查看", language: language)
     default:
-      return "\(ver) · 已是最新"
+      return "\(ver) · \(L10n.text("已是最新", language: language))"
     }
+  }
+}
+
+/// 单卡片服务器更新聚合视图模型：合并主程序与站点资源状态，并在多类均有更新时走合并目标同时更新。
+struct NativeServerUpdatePlan: Sendable {
+  let state: String
+  let currentVersion: String
+  let targetVersion: String?
+  let progress: Int
+  let downloadedBytes: Int
+  let totalBytes: Int
+  let downloadSizeBytes: Int
+  let downloadTarget: String?
+  let installTarget: String?
+  let updatesBoth: Bool
+  let error: String?
+  let releaseNotes: String?
+
+  /// 根据服务端状态快照与资源搜索策略计算单卡片的统一展示与操作目标。
+  static func resolve(
+    status: NativeSystemUpdateStatus,
+    resourceSearchEnabled: Bool
+  ) -> NativeServerUpdatePlan {
+    let app = status.applicationUpdate
+    let resources: NativeSystemUpdateItem? = nil
+    let visibleItems: [NativeSystemUpdateItem] = [app, resources].compactMap { $0 }
+    let supportsBatch = status.supportsBatchUpdate == true
+    let currentVersion =
+      !(app?.currentVersion ?? "").isEmpty
+      ? (app?.currentVersion ?? status.currentVersion)
+      : status.currentVersion
+
+    let state: String
+    if visibleItems.isEmpty {
+      state = status.state
+    } else if visibleItems.contains(where: { $0.state == "installing" }) {
+      state = "installing"
+    } else if visibleItems.contains(where: { $0.state == "downloading" }) {
+      state = "downloading"
+    } else if visibleItems.contains(where: { $0.state == "failed" }) {
+      state = "failed"
+    } else if visibleItems.contains(where: { $0.state == "available" }) {
+      state = "available"
+    } else if visibleItems.contains(where: { $0.state == "ready" }) {
+      state = "ready"
+    } else {
+      state = "idle"
+    }
+
+    let needsDownload = visibleItems.filter { $0.state == "available" || $0.state == "failed" }
+    let readyItems = visibleItems.filter { $0.state == "ready" }
+
+    let downloadTarget: String?
+    if visibleItems.isEmpty {
+      downloadTarget = (state == "available" || state == "failed") ? "application" : nil
+    } else if needsDownload.count >= 2 {
+      downloadTarget = supportsBatch ? "all" : "application"
+    } else {
+      downloadTarget = needsDownload.first?.type
+    }
+
+    let installTarget: String?
+    if visibleItems.isEmpty {
+      installTarget = state == "ready" ? "application" : nil
+    } else if !needsDownload.isEmpty {
+      installTarget = nil
+    } else if readyItems.count >= 2 {
+      installTarget = supportsBatch ? "all" : "application"
+    } else {
+      installTarget = readyItems.first?.type
+    }
+
+    let activeCount = visibleItems.filter { $0.state != "idle" }.count
+    let updatesBoth = resourceSearchEnabled && supportsBatch && activeCount >= 2
+
+    let downloadedBytes: Int
+    let totalBytes: Int
+    let progress: Int
+    if !resourceSearchEnabled, let app {
+      downloadedBytes = app.downloadedBytes ?? status.downloadedBytes ?? 0
+      totalBytes = app.totalBytes ?? status.totalBytes ?? 0
+      progress = app.progress ?? status.progress ?? 0
+    } else {
+      downloadedBytes = status.downloadedBytes ?? 0
+      totalBytes = status.totalBytes ?? 0
+      progress = status.progress ?? 0
+    }
+
+    let downloadSizeBytes: Int
+    if visibleItems.isEmpty {
+      downloadSizeBytes = max(0, status.totalBytes ?? 0)
+    } else {
+      downloadSizeBytes = needsDownload.reduce(0) { $0 + max(0, $1.totalBytes ?? 0) }
+    }
+
+    let error: String?
+    if !resourceSearchEnabled {
+      error =
+        (app?.error?.isEmpty == false ? app?.error : nil)
+        ?? (visibleItems.isEmpty && status.error?.isEmpty == false ? status.error : nil)
+    } else {
+      error =
+        visibleItems.first(where: { $0.error?.isEmpty == false })?.error
+        ?? (status.error?.isEmpty == false ? status.error : nil)
+    }
+
+    let appNotes = (app?.releaseNotes ?? status.releaseNotes ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let resNotes = (resources?.releaseNotes ?? "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let releaseNotes: String?
+    if !appNotes.isEmpty && !resNotes.isEmpty {
+      releaseNotes = "【主程序】\n\(appNotes)\n\n【站点资源】\n\(resNotes)"
+    } else if !appNotes.isEmpty {
+      releaseNotes = appNotes
+    } else if !resNotes.isEmpty {
+      releaseNotes = resNotes
+    } else {
+      releaseNotes = nil
+    }
+
+    let targetVersion: String?
+    if let appVer = app?.version, !appVer.isEmpty {
+      targetVersion = appVer
+    } else if let topVer = status.version, !topVer.isEmpty,
+      !resourceSearchEnabled || resources?.state != "ready"
+    {
+      targetVersion = topVer
+    } else {
+      targetVersion = nil
+    }
+
+    return NativeServerUpdatePlan(
+      state: state,
+      currentVersion: currentVersion,
+      targetVersion: targetVersion,
+      progress: progress,
+      downloadedBytes: downloadedBytes,
+      totalBytes: totalBytes,
+      downloadSizeBytes: downloadSizeBytes,
+      downloadTarget: downloadTarget,
+      installTarget: installTarget,
+      updatesBoth: updatesBoth,
+      error: error,
+      releaseNotes: releaseNotes
+    )
   }
 }
 
@@ -1098,7 +1618,7 @@ enum NativeSystemUpdateAPI {
   }
 }
 
-/// 服务器更新半屏面板：主程序（后端 + 前端）更新卡，操作全部转交服务端。
+/// 服务器更新半屏面板：单卡片聚合展示主程序与站点资源版本，统一检测与同时更新，所有操作转交服务端。
 @MainActor
 struct NativeServerUpdateSheet: View {
   let session: NativeSession
@@ -1111,75 +1631,38 @@ struct NativeServerUpdateSheet: View {
   @State private var toast: String?
   @State private var confirmTarget: String?
   @State private var pollTask: Task<Void, Never>?
-  @State private var expandedNotes: Set<String> = []
+  @State private var notesExpanded = false
 
+  /// 复用全局流光玻璃弹窗底面与透明导航栏，与设置中心其余原生弹窗视觉一致。
   var body: some View {
     NavigationStack {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16) {
-          if let toast {
-            banner(toast, isError: false)
-          }
-          if isLoading && status == nil {
-            HStack(spacing: 8) {
-              ProgressView()
-              Text("正在读取服务端更新状态…").font(.footnote).foregroundStyle(.secondary)
+      ZStack {
+        CinematicBackground()
+        ScrollView {
+          VStack(alignment: .leading, spacing: 14) {
+            if let toast {
+              banner(toast, isError: false)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-          } else if let status {
-            summaryCard(status)
-            packageCard(
-              title: "主程序",
-              subtitle: "后端与配套前端",
-              item: status.applicationUpdate,
-              fallbackState: status.state
-            )
-            if isDownloading(status) {
-              CinematicPanel {
-                VStack(alignment: .leading, spacing: 8) {
-                  HStack {
-                    Text("总进度").font(.caption).foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Text("\(status.progress ?? 0)%")
-                      .font(.caption)
-                      .foregroundStyle(Color.accentColor)
-                  }
-                  ProgressView(value: Double(status.progress ?? 0), total: 100)
-                  Text("\(byteText(status.downloadedBytes)) / \(byteText(status.totalBytes))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                  Button("下载中 \(status.progress ?? 0)%") {}
-                    .buttonStyle(.bordered)
-                    .disabled(true)
-                    .frame(maxWidth: .infinity)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-              }
-            }
+            unifiedCard
             Text("状态来自服务端检查结果；下载与安装均由服务端执行，安装会重启服务并短暂断连。")
               .font(.caption2)
               .foregroundStyle(.secondary)
-          } else if let errorMessage {
-            VStack(alignment: .leading, spacing: 8) {
-              banner(errorMessage, isError: true)
-              Button("重试") {
-                Task { await reload(showLoading: true) }
-              }
-              .buttonStyle(.bordered)
-            }
+              .padding(.horizontal, 4)
           }
+          .padding(.horizontal, CinematicStyle.margin)
+          .padding(.vertical, 16)
+          .frame(maxWidth: 820)
+          .frame(maxWidth: .infinity)
         }
-        .padding(.horizontal, CinematicStyle.margin)
-        .padding(.vertical, 16)
-        .frame(maxWidth: 820)
-        .frame(maxWidth: .infinity)
+        .scrollIndicators(.hidden)
       }
-      .scrollIndicators(.hidden)
       .navigationTitle("服务器更新")
       .navigationBarTitleDisplayMode(.inline)
+      .nativeTopNavigationBar()
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button("完成") { dismiss() }
+            .tint(.primary)
         }
       }
       .task { await reload(showLoading: true) }
@@ -1192,9 +1675,11 @@ struct NativeServerUpdateSheet: View {
           }
         }
       } message: {
-        Text("将重启服务并安装所选更新，重启期间会短暂断连。")
+        Text(installConfirmMessage)
       }
     }
+    .nativeGlassSheet()
+    .nativeAdaptiveSheetSizing()
   }
 
   private var installAlertBinding: Binding<Bool> {
@@ -1204,172 +1689,247 @@ struct NativeServerUpdateSheet: View {
     )
   }
 
-  /// 顶部服务端状态卡：当前版本、上次检查时间与服务端自动检查开关。
-  private func summaryCard(_ status: NativeSystemUpdateStatus) -> some View {
-    CinematicPanel {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(spacing: 8) {
-          Circle().fill(NativeTheme.success).frame(width: 8, height: 8)
-          Text("MoviePilot 服务器").font(.subheadline.weight(.medium))
-          Spacer(minLength: 0)
-          statusBadge(status.state)
-          Button {
-            Task { await check() }
-          } label: {
-            Image(systemName: "arrow.clockwise")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .frame(minWidth: 32, minHeight: 32)
-          }
-          .buttonStyle(.plain)
-          .disabled(busyLabel != nil)
-          .accessibilityIdentifier("native-server-update-refresh")
-        }
-        Text(NativeSystemUpdateStatus.formattedVersion(status.currentVersion))
-          .font(.title2.weight(.bold))
-          .monospacedDigit()
-        HStack {
-          Text("上次检查：\(formatTime(status.checkedAt))")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-          Spacer(minLength: 0)
-          Text(status.autoUpdate == true ? "服务端自动检查已开启" : "服务端自动检查未开启")
-            .font(.caption)
-            .foregroundStyle(status.autoUpdate == true ? Color.accentColor : .secondary)
-        }
-        if let error = status.error, !error.isEmpty {
-          Text(error).font(.caption).foregroundStyle(NativeTheme.danger)
-        }
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
+  private var installConfirmMessage: String {
+    if confirmTarget == "all" && false {
+      return "将重启服务并一次性安装主程序与站点资源更新，重启期间会短暂断连。"
     }
+    if confirmTarget == "resources" {
+      return "将重启服务并安装站点资源更新，重启期间会短暂断连。"
+    }
+    return "将重启服务并安装主程序更新，重启期间会短暂断连。"
   }
 
-  /// 单类更新卡：版本行、下载进度与按服务端状态切换的操作按钮。
-  private func packageCard(
-    title: String,
-    subtitle: String,
-    item: NativeSystemUpdateItem?,
-    fallbackState: String
-  ) -> some View {
-    let state = itemState(item, fallback: fallbackState)
-    return CinematicPanel {
-      VStack(alignment: .leading, spacing: 10) {
-        HStack(alignment: .top, spacing: 8) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline.weight(.medium))
-            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+  /// 唯一聚合更新卡片：顶部状态、版本号、各组件明细、更新日志、进度条与统一主操作按钮。
+  @ViewBuilder
+  private var unifiedCard: some View {
+    CinematicPanel {
+      if isLoading && status == nil {
+        VStack(alignment: .leading, spacing: 12) {
+          HStack(spacing: 8) {
+            Circle().fill(NativeTheme.success).frame(width: 8, height: 8)
+            Text("MoviePilot 服务器").font(.subheadline.weight(.medium))
+            Spacer(minLength: 0)
           }
-          Spacer(minLength: 0)
-          statusBadge(state)
-        }
-        VStack(spacing: 6) {
-          versionRow("后端", versionText(current: item?.currentVersion, target: item?.version))
-          versionRow("配套前端", frontendText(item))
-        }
-        if let notes = item?.releaseNotes, !notes.isEmpty {
-          Button {
-            toggleNotes(item?.type ?? "application")
-          } label: {
-            HStack {
-              Text("更新内容").font(.caption).foregroundStyle(.secondary)
-              Spacer(minLength: 0)
-              Image(
-                systemName: notesExpanded(item?.type ?? "application")
-                  ? "chevron.up" : "chevron.down"
-              )
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
+          HStack(spacing: 8) {
+            ProgressView()
+            Text("正在读取服务端更新状态…").font(.footnote).foregroundStyle(.secondary)
           }
-          .buttonStyle(.plain)
-          .accessibilityIdentifier("native-server-update-notes-\(item?.type ?? "application")")
-          if notesExpanded(item?.type ?? "application") {
-            ScrollView {
-              Text(notes)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } else if let status {
+        let plan = NativeServerUpdatePlan.resolve(
+          status: status,
+          resourceSearchEnabled: false
+        )
+        let app = status.applicationUpdate
+        let resources: NativeSystemUpdateItem? = nil
+        VStack(alignment: .leading, spacing: 14) {
+          HStack(spacing: 8) {
+            Circle().fill(stateColor(plan.state)).frame(width: 8, height: 8)
+            Text("MoviePilot 服务器").font(.subheadline.weight(.medium))
+            Spacer(minLength: 0)
+            statusBadge(plan.state)
+          }
+
+          VStack(alignment: .leading, spacing: 6) {
+            Text(NativeSystemUpdateStatus.formattedVersion(plan.currentVersion))
+              .font(.title2.weight(.bold))
+              .monospacedDigit()
+            HStack(spacing: 8) {
+              Text("上次检查：\(formatTime(status.checkedAt))")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
+              Spacer(minLength: 0)
+              Text(status.autoUpdate == true ? "自动检查已开启" : "自动检查未开启")
+                .font(.caption)
+                .foregroundStyle(status.autoUpdate == true ? Color.accentColor : .secondary)
             }
-            .frame(maxHeight: 200)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
           }
+
+          Divider().opacity(0.45)
+
+          VStack(spacing: 8) {
+            let appCurrent =
+              (app?.currentVersion?.isEmpty == false)
+              ? app?.currentVersion : status.currentVersion
+            versionRow(
+              "主程序后端",
+              versionText(current: appCurrent, target: app?.version),
+              highlighted: hasVersionUpgrade(current: appCurrent, target: app?.version)
+            )
+            versionRow(
+              "配套前端",
+              frontendText(app),
+              highlighted: !(app?.frontendVersion ?? "").isEmpty
+            )
+            if false {
+              versionRow(
+                "认证资源",
+                versionText(current: resources?.currentAuthVersion, target: resources?.authVersion),
+                highlighted: hasVersionUpgrade(
+                  current: resources?.currentAuthVersion, target: resources?.authVersion
+                )
+              )
+              versionRow(
+                "索引资源",
+                versionText(
+                  current: resources?.currentIndexerVersion, target: resources?.indexerVersion
+                ),
+                highlighted: hasVersionUpgrade(
+                  current: resources?.currentIndexerVersion, target: resources?.indexerVersion
+                )
+              )
+            }
+          }
+
+          if let notes = plan.releaseNotes, !notes.isEmpty {
+            Divider().opacity(0.45)
+            Button {
+              notesExpanded.toggle()
+            } label: {
+              HStack {
+                Text("更新内容").font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Image(systemName: notesExpanded ? "chevron.up" : "chevron.down")
+                  .font(.caption2.weight(.semibold))
+                  .foregroundStyle(.secondary)
+              }
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-server-update-notes")
+            if notesExpanded {
+              ScrollView {
+                Text(notes)
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(10)
+              }
+              .frame(maxHeight: 200)
+              .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+            }
+          }
+
+          if plan.state == "downloading" {
+            VStack(alignment: .leading, spacing: 6) {
+              ProgressView(value: Double(plan.progress), total: 100)
+              HStack {
+                Text("\(byteText(plan.downloadedBytes)) / \(byteText(plan.totalBytes))")
+                  .font(.caption)
+                  .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text("\(plan.progress)%")
+                  .font(.caption.monospacedDigit())
+                  .foregroundStyle(Color.accentColor)
+              }
+            }
+          }
+
+          if let displayError = errorMessage ?? plan.error, !displayError.isEmpty {
+            Text(displayError).font(.caption).foregroundStyle(NativeTheme.danger)
+          }
+
+          actionSection(plan)
         }
-        if state == "downloading" {
-          ProgressView(value: Double(item?.progress ?? 0), total: 100)
-          Text(
-            "\(byteText(item?.downloadedBytes)) / \(byteText(item?.totalBytes)) · \(item?.progress ?? 0)%"
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      } else if let errorMessage {
+        VStack(alignment: .leading, spacing: 12) {
+          HStack(spacing: 8) {
+            Circle().fill(NativeTheme.danger).frame(width: 8, height: 8)
+            Text("MoviePilot 服务器").font(.subheadline.weight(.medium))
+            Spacer(minLength: 0)
+            statusBadge("failed")
+          }
+          Text(errorMessage).font(.caption).foregroundStyle(NativeTheme.danger)
+          Button {
+            Task { await reload(showLoading: true) }
+          } label: {
+            Text("检测更新").frame(maxWidth: .infinity)
+          }
+          .buttonStyle(.bordered)
+          .disabled(busyLabel != nil)
+          .accessibilityIdentifier("native-server-update-check")
         }
-        if state == "failed", let message = item?.error, !message.isEmpty {
-          Text(message).font(.caption).foregroundStyle(NativeTheme.danger)
-        }
-        actionButton(state: state, item: item)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 
-  /// 按状态渲染唯一主操作，按钮文案与服务端状态保持一致。
+  /// 卡片底部唯一操作区：无更新时仅展示检测按钮；有更新时一键同时下载/安装并保留轻量重新检测。
   @ViewBuilder
-  private func actionButton(state: String, item: NativeSystemUpdateItem?) -> some View {
-    if state == "available" {
-      Button {
-        Task { await download(target: targetOf(item), label: downloadLabel(item)) }
-      } label: {
-        Text(downloadLabel(item)).frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.borderedProminent)
-      .disabled(busyLabel != nil)
-    } else if state == "downloading" {
-      Button("下载中 \(item?.progress ?? 0)%") {}
-        .buttonStyle(.bordered)
-        .disabled(true)
-    } else if state == "ready" {
-      Button("安装（需重启）") { confirmTarget = targetOf(item) }
+  private func actionSection(_ plan: NativeServerUpdatePlan) -> some View {
+    VStack(spacing: 8) {
+      if plan.state == "available", let target = plan.downloadTarget {
+        Button {
+          Task { await download(target: target, label: downloadLabel(plan)) }
+        } label: {
+          Text(downloadLabel(plan)).frame(maxWidth: .infinity)
+        }
         .buttonStyle(.borderedProminent)
         .disabled(busyLabel != nil)
-    } else if state == "installing" {
-      Button("正在安装…") {}
+        .accessibilityIdentifier("native-server-update-action")
+        secondaryRecheckButton
+      } else if plan.state == "downloading" {
+        Button("下载中 \(plan.progress)%") {}
+          .buttonStyle(.bordered)
+          .disabled(true)
+          .frame(maxWidth: .infinity)
+      } else if plan.state == "ready", let target = plan.installTarget {
+        Button {
+          confirmTarget = target
+        } label: {
+          Text("立即重启安装").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(busyLabel != nil)
+        .accessibilityIdentifier("native-server-update-action")
+        Text("重启期间服务会短暂中断，完成后自动恢复新版本。")
+          .font(.caption2)
+          .foregroundStyle(NativeTheme.warning)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        secondaryRecheckButton
+      } else if plan.state == "installing" {
+        Button("正在安装…") {}
+          .buttonStyle(.bordered)
+          .disabled(true)
+          .frame(maxWidth: .infinity)
+      } else if plan.state == "failed", let target = plan.downloadTarget {
+        Button {
+          Task { await download(target: target, label: "重试下载") }
+        } label: {
+          Text("重试下载").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(busyLabel != nil)
+        .accessibilityIdentifier("native-server-update-action")
+        secondaryRecheckButton
+      } else {
+        Button {
+          Task { await check() }
+        } label: {
+          Text(busyLabel == "检测更新" ? "正在检测…" : "检测更新")
+            .frame(maxWidth: .infinity)
+        }
         .buttonStyle(.bordered)
-        .disabled(true)
-    } else if state == "failed" {
-      Button {
-        Task { await download(target: targetOf(item), label: "重试下载") }
-      } label: {
-        Text("重试下载").frame(maxWidth: .infinity)
+        .disabled(busyLabel != nil)
+        .accessibilityIdentifier("native-server-update-check")
       }
-      .buttonStyle(.borderedProminent)
-      .disabled(busyLabel != nil)
-    } else {
-      Button {
-        Task { await check() }
-      } label: {
-        Text("检查更新").frame(maxWidth: .infinity)
-      }
-      .buttonStyle(.bordered)
-      .disabled(busyLabel != nil)
     }
   }
 
-  private func itemState(_ item: NativeSystemUpdateItem?, fallback: String) -> String {
-    item?.state ?? fallback
-  }
-
-  private func notesExpanded(_ type: String) -> Bool {
-    expandedNotes.contains(type)
-  }
-
-  private func toggleNotes(_ type: String) {
-    if expandedNotes.contains(type) {
-      expandedNotes.remove(type)
-    } else {
-      expandedNotes.insert(type)
+  private var secondaryRecheckButton: some View {
+    Button {
+      Task { await check() }
+    } label: {
+      Text(busyLabel == "检测更新" ? "正在检测…" : "重新检测")
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .padding(.vertical, 4)
     }
+    .buttonStyle(.plain)
+    .disabled(busyLabel != nil)
+    .accessibilityIdentifier("native-server-update-check")
   }
 
   private func statusBadge(_ state: String) -> some View {
@@ -1381,11 +1941,15 @@ struct NativeServerUpdateSheet: View {
       .foregroundStyle(stateColor(state))
   }
 
-  private func versionRow(_ label: String, _ value: String) -> some View {
+  private func versionRow(
+    _ label: String, _ value: String, highlighted: Bool = false
+  ) -> some View {
     HStack {
       Text(label).font(.caption).foregroundStyle(.secondary)
       Spacer(minLength: 0)
-      Text(value).font(.caption.monospacedDigit())
+      Text(value)
+        .font(.caption.monospacedDigit().weight(highlighted ? .medium : .regular))
+        .foregroundStyle(highlighted ? Color.accentColor : .primary)
     }
   }
 
@@ -1415,7 +1979,7 @@ struct NativeServerUpdateSheet: View {
   }
 
   private func check() async {
-    await run("检查更新") { try await NativeSystemUpdateAPI.check(session: session) }
+    await run("检测更新") { try await NativeSystemUpdateAPI.check(session: session) }
   }
 
   private func download(target: String, label: String) async {
@@ -1472,23 +2036,30 @@ struct NativeServerUpdateSheet: View {
   }
 
   private func isDownloading(_ status: NativeSystemUpdateStatus) -> Bool {
-    status.applicationUpdate?.state == "downloading"
+    NativeServerUpdatePlan.resolve(
+      status: status,
+      resourceSearchEnabled: false
+    ).state == "downloading"
   }
 
-  private func targetOf(_ item: NativeSystemUpdateItem?) -> String {
-    "application"
-  }
-
-  private func downloadLabel(_ item: NativeSystemUpdateItem?) -> String {
-    if let bytes = item?.totalBytes, bytes > 0 {
-      return "下载更新 · \(byteText(bytes))"
+  private func downloadLabel(_ plan: NativeServerUpdatePlan) -> String {
+    let base = plan.updatesBoth ? "同时下载更新" : "下载更新"
+    if plan.downloadSizeBytes > 0 {
+      return "\(base) · \(byteText(plan.downloadSizeBytes))"
     }
-    return "下载更新"
+    return base
   }
 
   private func frontendText(_ item: NativeSystemUpdateItem?) -> String {
     let frontend = item?.frontendVersion ?? ""
     return frontend.isEmpty ? "随主程序" : frontend
+  }
+
+  private func hasVersionUpgrade(current: String?, target: String?) -> Bool {
+    let targetText = (target ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !targetText.isEmpty else { return false }
+    let currentText = (current ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return targetText != currentText
   }
 
   private func versionText(current: String?, target: String?) -> String {

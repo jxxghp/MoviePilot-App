@@ -42,6 +42,7 @@ interface PluginCardCustomNode {
   children: PluginCardCustomNode[];
 }
 
+/** 仅接受普通对象，防止畸形插件载荷进入卡片模型。 */
 function asPluginRec(val: Object | null | undefined): Record<string, Object> | null {
   if (val !== null && val !== undefined && typeof val === 'object' && !Array.isArray(val)) {
     return val as Record<string, Object>;
@@ -49,6 +50,7 @@ function asPluginRec(val: Object | null | undefined): Record<string, Object> | n
   return null;
 }
 
+/** 解析有界指标列表，兼容旧 title 字段并忽略损坏数据。 */
 function parsePluginMetrics(rawJson: string): PluginCardMetric[] {
   const out: PluginCardMetric[] = [];
   try {
@@ -75,6 +77,7 @@ function parsePluginMetrics(rawJson: string): PluginCardMetric[] {
   return out;
 }
 
+/** 解析有界条目与进度，避免无效数值污染卡片布局。 */
 function parsePluginItems(rawJson: string): PluginCardListItem[] {
   const out: PluginCardListItem[] = [];
   try {
@@ -104,6 +107,7 @@ function parsePluginItems(rawJson: string): PluginCardListItem[] {
   return out;
 }
 
+/** 按深度和节点预算解析自定义布局，限制卡片渲染成本。 */
 function parseCustomNodeBounded(
   rawObj: Record<string, Object> | null,
   depth: number,
@@ -165,6 +169,7 @@ function parseCustomNodeBounded(
   };
 }
 
+/** 解析自定义布局根节点，畸形载荷回退到预设展示。 */
 function parseRootCustomNode(layoutJson: string): PluginCardCustomNode | null {
   try {
     if (layoutJson.length > 2) {
@@ -199,7 +204,9 @@ struct PluginWidgetCard {
   @LocalStorageProp('metricsJson') metricsJson: string = '[]';
   @LocalStorageProp('itemsJson') itemsJson: string = '[]';
   @LocalStorageProp('layoutJson') layoutJson: string = '';
+  @LocalStorageProp('statusText') statusText: string = '';
 
+  /** 只接受完整十六进制强调色，否则使用品牌默认色。 */
   private resolveAccent(): string {
     if (this.accentHex.startsWith('#') && this.accentHex.length === 7) {
       return this.accentHex;
@@ -207,6 +214,7 @@ struct PluginWidgetCard {
     return '#3B82F6';
   }
 
+  /** 将插件语义色映射到系统适配的卡片文字颜色。 */
   private resolveTone(tone: string): ResourceColor {
     if (tone.startsWith('#') && tone.length === 7) { return tone; }
     if (tone === 'accent' || tone === 'primary') { return this.resolveAccent(); }
@@ -217,6 +225,7 @@ struct PluginWidgetCard {
     return $r('sys.color.font_primary');
   }
 
+  /** 将插件页面或自定义动作交由主应用深链处理。 */
   private openPluginPage(surface: string = 'data', extraActionId: string = '', customRoute: string = ''): void {
     if (customRoute.length > 0) {
       postCardAction(this, {
@@ -258,6 +267,7 @@ struct PluginWidgetCard {
     });
   }
 
+  /** 绘制自定义布局叶节点，保留文本、进度与动作语义。 */
   @Builder
   private renderLeafNode(node: PluginCardCustomNode) {
     if (node.type === 'text') {
@@ -348,6 +358,7 @@ struct PluginWidgetCard {
     }
   }
 
+  /** 展开最深一层可视容器，保持卡片布局深度有界。 */
   @Builder
   private renderLevel2Node(node: PluginCardCustomNode) {
     if (node.type === 'row') {
@@ -380,6 +391,7 @@ struct PluginWidgetCard {
     }
   }
 
+  /** 展开中间容器并分派下一层节点。 */
   @Builder
   private renderLevel1Node(node: PluginCardCustomNode) {
     if (node.type === 'row') {
@@ -413,6 +425,7 @@ struct PluginWidgetCard {
     }
   }
 
+  /** 绘制自定义根布局并按容器类型组织子节点。 */
   @Builder
   private renderCustomTree(root: PluginCardCustomNode) {
     if (root.type === 'row') {
@@ -446,6 +459,7 @@ struct PluginWidgetCard {
     }
   }
 
+  /** 显示插件卡片内容、无快照引导与明确的刷新状态。 */
   build() {
     Column({ space: 8 }) {
       // 顶栏：插件卡片标题 + 多插件轮换按钮
@@ -485,6 +499,14 @@ struct PluginWidgetCard {
         }
       }
       .width('100%')
+
+      if (this.statusText.length > 0) {
+        Text(this.statusText)
+          .fontSize(11)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(2)
+          .width('100%')
+      }
 
       if (!this.hasWidget) {
         Blank()

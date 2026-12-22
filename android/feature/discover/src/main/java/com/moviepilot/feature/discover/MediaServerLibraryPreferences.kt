@@ -1,0 +1,52 @@
+package com.moviepilot.feature.discover
+
+import android.content.Context
+import java.util.Base64
+
+/** 当前媒体库持久化的本机排序、风格、年份和观看状态。 */
+internal data class MediaServerLibraryPreferences(
+    val sortBy: String = "date_created",
+    val genre: String = "",
+    val year: Int? = null,
+    val played: String = "all",
+)
+
+/** 按实例、账号和媒体库保存用户选择，搜索词由页面单独管理。 */
+internal class MediaServerLibraryPreferenceStore(context: Context) {
+    private val storage = context.getSharedPreferences("mp_media_library_preferences_v1", Context.MODE_PRIVATE)
+
+    /** 用无歧义的编码区分不同服务器及分库标识。 */
+    fun key(account: String?, server: String, libraryId: String): String? {
+        if (account == null) return null
+        val encoder = Base64.getUrlEncoder().withoutPadding()
+        return listOf(account, server, libraryId).joinToString(".") {
+            encoder.encodeToString(it.toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    /** 恢复最新选项，遇到不支持的旧值或损坏记录时回退默认。 */
+    fun restore(key: String?): MediaServerLibraryPreferences {
+        if (key == null) return MediaServerLibraryPreferences()
+        return runCatching {
+            MediaServerLibraryPreferences(
+                sortBy = storage.getString("$key.sort", null)
+                    ?.takeIf { it in setOf("date_created", "premiere_date", "rating", "name") } ?: "date_created",
+                genre = storage.getString("$key.genre", "").orEmpty(),
+                year = storage.getInt("$key.year", 0).takeIf { it > 0 },
+                played = storage.getString("$key.played", null)
+                    ?.takeIf { it == "played" || it == "unplayed" } ?: "all",
+            )
+        }.getOrDefault(MediaServerLibraryPreferences())
+    }
+
+    /** 在一次本机事务中保存当前分库的所有选择。 */
+    fun save(key: String?, value: MediaServerLibraryPreferences) {
+        if (key == null) return
+        storage.edit()
+            .putString("$key.sort", value.sortBy)
+            .putString("$key.genre", value.genre)
+            .putInt("$key.year", value.year ?: 0)
+            .putString("$key.played", value.played)
+            .apply()
+    }
+}

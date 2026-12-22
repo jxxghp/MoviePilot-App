@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,9 +35,12 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -64,14 +69,20 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.moviepilot.designsystem.NativeFormDivider
+import com.moviepilot.designsystem.NativeFormInputRow
+import com.moviepilot.designsystem.NativeFormMultilineRow
+import com.moviepilot.designsystem.NativeFormSearchBar
+import com.moviepilot.designsystem.NativeFormSection
+import com.moviepilot.designsystem.NativeFormToggleRow
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -95,9 +106,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -185,39 +198,131 @@ fun WorkflowsScreen(
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val authScope by repository.globalSearchSession.collectAsState()
+    val session by repository.session.collectAsState()
+    val focusManager = LocalFocusManager.current
+    val shareListState = rememberLazyListState()
 
-    var workflows by remember { mutableStateOf<List<WorkflowItemDto>>(emptyList()) }
-    var shares by remember { mutableStateOf<List<WorkflowShareDto>>(emptyList()) }
-    var isLoadingMy by remember { mutableStateOf(true) }
-    var isLoadingShares by remember { mutableStateOf(true) }
+    var workflows by remember(authScope) { mutableStateOf<List<WorkflowItemDto>>(emptyList()) }
+    var shares by remember(authScope) { mutableStateOf<List<WorkflowShareDto>>(emptyList()) }
+    var shareDraft by remember(authScope) { mutableStateOf("") }
+    var shareName by remember(authScope) { mutableStateOf("") }
+    var appliedShareName by remember(authScope) { mutableStateOf("") }
+    var shareReload by remember(authScope) { mutableStateOf(0) }
+    var shareGeneration by remember(authScope) { mutableStateOf(0) }
+    var sharesHaveMore by remember(authScope) { mutableStateOf(false) }
+    var loadingMoreShares by remember(authScope) { mutableStateOf(false) }
+    var nextSharePage by remember(authScope) { mutableStateOf(1) }
+    var failedSharePage by remember(authScope) { mutableStateOf<Int?>(null) }
+    var isLoadingMy by remember(authScope) { mutableStateOf(true) }
+    var isLoadingShares by remember(authScope) { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var editingWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
+    var editingBaseline by remember { mutableStateOf<WorkflowItemDto?>(null) }
+    var editReadError by remember { mutableStateOf<String?>(null) }
+    var isLoadingEdit by remember { mutableStateOf(false) }
+    var isSavingEdit by remember { mutableStateOf(false) }
+    var editReadTicket by remember { mutableStateOf(0) }
+    var myReadError by remember { mutableStateOf<String?>(null) }
+    var myReadTicket by remember(authScope) { mutableStateOf(0) }
     var confirmResetWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
     var confirmDeleteWorkflow by remember { mutableStateOf<WorkflowItemDto?>(null) }
-    var forkedShareIds by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var forkingShareId by remember { mutableStateOf<Int?>(null) }
+    var forkedShareIds by remember(authScope) { mutableStateOf<Set<Int>>(emptySet()) }
+    var forkingShareId by remember(authScope) { mutableStateOf<Int?>(null) }
 
-    suspend fun loadPage(page: Int) {
-        if (page == 0) {
-            workflows = repository.fetchWorkflows()
-            isLoadingMy = false
+    /** 从服务器第一页或下一页读取，续页失败保留当前列表。 */
+    suspend fun loadSharePage(reset: Boolean) {
+        val owner = session as? SessionState.Authenticated ?: return
+        val name = shareName
+        if (reset) {
+            shareGeneration++
+            isLoadingShares = true
+            loadingMoreShares = false
+            if (appliedShareName != name) {
+                appliedShareName = name
+                shares = emptyList()
+                sharesHaveMore = false
+            }
         } else {
-            shares = repository.fetchWorkflowShares(1)
-            isLoadingShares = false
+            if (isLoadingShares || loadingMoreShares || !sharesHaveMore || failedSharePage == 1) return
+            loadingMoreShares = true
         }
-        isRefreshing = false
+        val ticket = shareGeneration
+        val page = if (reset) 1 else nextSharePage
+        failedSharePage = null
+        try {
+            val result = repository.fetchWorkflowSharePage(page, 30, name, owner)
+            if (ticket != shareGeneration || name != shareName || repository.globalSearchSession.value !== authScope) return
+            result.fold(
+                onSuccess = { batch ->
+                    val existing = if (reset) emptyList() else shares
+                    val known = existing.mapTo(mutableSetOf()) { it.listKey }
+                    shares = existing + batch.items.filter { known.add(it.listKey) }
+                    sharesHaveMore = batch.hasMore
+                    nextSharePage = page + 1
+                    if (reset) shareListState.requestScrollToItem(0)
+                },
+                onFailure = { failedSharePage = page },
+            )
+        } finally {
+            if (ticket == shareGeneration) {
+                if (reset) isLoadingShares = false else loadingMoreShares = false
+            }
+        }
     }
 
-    LaunchedEffect(Unit) {
-        coroutineScope {
-            launch { loadPage(0) }
-            launch { loadPage(1) }
+    /** 提交名称搜索，清空焦点并从第一页刷新。 */
+    fun submitShareSearch() {
+        shareName = shareDraft.trim()
+        shareReload++
+        focusManager.clearFocus()
+    }
+
+    /** 失败保留已有列表；只有最新请求才能结束加载和更新错误状态。 */
+    suspend fun loadPage(page: Int) {
+        if (page == 1) {
+            loadSharePage(reset = true)
+            return
+        }
+        val ticket = ++myReadTicket
+        try {
+            val result = repository.fetchWorkflows()
+            if (ticket == myReadTicket) result.fold(
+                onSuccess = { workflows = it; myReadError = null },
+                onFailure = { myReadError = "工作流读取失败，请重试" },
+            )
+        } finally {
+            if (ticket == myReadTicket) {
+                isLoadingMy = false
+                isRefreshing = false
+            }
         }
     }
+
+    /** 元数据编辑同样必须先取得完整详情，不能拿列表旧快照整体保存。 */
+    fun openWorkflowEditor(target: WorkflowItemDto) {
+        val ticket = ++editReadTicket
+        editingWorkflow = target
+        editingBaseline = null
+        editReadError = null
+        isLoadingEdit = true
+        scope.launch {
+            try {
+                val result = repository.fetchWorkflowDetail(target.id)
+                if (ticket == editReadTicket && editingWorkflow?.id == target.id) result.fold(
+                    onSuccess = { editingBaseline = it },
+                    onFailure = { editReadError = "完整工作流详情读取失败，请重试" },
+                )
+            } finally { if (ticket == editReadTicket) isLoadingEdit = false }
+        }
+    }
+
+    LaunchedEffect(authScope) { loadPage(0) }
+    LaunchedEffect(authScope, shareReload) { loadSharePage(reset = true) }
 
     val myTabTitle = if (isLoadingMy && workflows.isEmpty()) "我的工作流" else "我的工作流 (${workflows.size})"
-    val sharesTabTitle = if (isLoadingShares && shares.isEmpty()) "社区分享" else "社区分享 (${shares.size})"
+    val sharesReadError = if (failedSharePage == 1) "社区分享读取失败，请重试" else null
 
     ExpressiveTintedScaffold(
         title = "工作流",
@@ -231,18 +336,32 @@ fun WorkflowsScreen(
         },
         headerExtra = {
             ExpressivePillTabRow(
-                tabs = listOf(myTabTitle, sharesTabTitle),
+                tabs = listOf(myTabTitle, "社区分享"),
                 selectedIndex = pagerState.currentPage,
                 onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
                 onTintedHeader = true,
             )
+            if (pagerState.currentPage == 1) {
+                NativeFormSearchBar(
+                    value = shareDraft,
+                    onValueChange = { value ->
+                        shareDraft = value
+                        if (value.trim().isEmpty() && shareName.isNotEmpty()) submitShareSearch()
+                    },
+                    placeholder = "搜索社区工作流",
+                    modifier = Modifier.padding(horizontal = margin),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submitShareSearch() }),
+                    trailing = { TextButton(onClick = { submitShareSearch() }) { Text("搜索") } },
+                )
+            }
         },
     ) {
         HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { pageIdx ->
             PullToRefreshBox(
-                isRefreshing = isRefreshing,
+                isRefreshing = if (pageIdx == 0) isRefreshing else isLoadingShares && shares.isNotEmpty(),
                 onRefresh = {
-                    isRefreshing = true
+                    if (pageIdx == 0) isRefreshing = true
                     scope.launch { loadPage(pageIdx) }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -260,12 +379,24 @@ fun WorkflowsScreen(
                     )
                 } else {
                     LazyColumn(
+                        state = if (pageIdx == 0) rememberLazyListState() else shareListState,
                         contentPadding = PaddingValues(start = margin, end = margin, top = 14.dp, bottom = 96.dp + bottomOverlayInset),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
+                        val readError = if (pageIdx == 0) myReadError else sharesReadError
+                        if (readError != null) {
+                            item {
+                                CinematicPanel(padding = 16.dp, showsShadow = false) {
+                                    Column {
+                                        Text(readError, color = colors.danger)
+                                        TextButton(onClick = { scope.launch { loadPage(pageIdx) } }) { Text("重试读取") }
+                                    }
+                                }
+                            }
+                        }
                         if (pageIdx == 0) {
-                            if (workflows.isEmpty()) {
+                            if (workflows.isEmpty() && myReadError == null) {
                                 item {
                                     CinematicPanel(padding = 28.dp, showsShadow = false) {
                                         Column(
@@ -308,13 +439,7 @@ fun WorkflowsScreen(
 
                                     CinematicPanel(
                                         padding = 16.dp,
-                                        modifier = Modifier.combinedClickable(
-                                            onClick = { onOpenCanvas(wf) },
-                                            onLongClick = {
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                rowMenuOpen = true
-                                            },
-                                        ),
+                                        modifier = Modifier.clickable { onOpenCanvas(wf) },
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Row(
@@ -339,31 +464,11 @@ fun WorkflowsScreen(
                                                     }
                                                     DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
                                                         DropdownMenuItem(
-                                                            text = { Text("编排画布") },
-                                                            leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null) },
-                                                            onClick = {
-                                                                rowMenuOpen = false
-                                                                onOpenCanvas(wf)
-                                                            },
-                                                        )
-                                                        DropdownMenuItem(
                                                             text = { Text("编辑工作流") },
                                                             leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
                                                             onClick = {
                                                                 rowMenuOpen = false
-                                                                editingWorkflow = wf
-                                                            },
-                                                        )
-                                                        DropdownMenuItem(
-                                                            text = { Text("从头运行") },
-                                                            leadingIcon = { Icon(Icons.Rounded.PlayCircle, contentDescription = null) },
-                                                            onClick = {
-                                                                rowMenuOpen = false
-                                                                scope.launch {
-                                                                    val (ok, msg) = repository.runWorkflow(wf.id, fromBegin = true)
-                                                                    if (ok) loadPage(0)
-                                                                    snackbar?.showSnackbar(msg)
-                                                                }
+                                                                openWorkflowEditor(wf)
                                                             },
                                                         )
                                                         DropdownMenuItem(
@@ -464,12 +569,6 @@ fun WorkflowsScreen(
                                                             }
                                                         },
                                                     )
-                                                    NativeAdaptivePill(
-                                                        title = "画布",
-                                                        selected = true,
-                                                        icon = Icons.Rounded.AccountTree,
-                                                        onClick = { onOpenCanvas(wf) },
-                                                    )
                                                 }
                                             }
                                         }
@@ -477,14 +576,14 @@ fun WorkflowsScreen(
                                 }
                             }
                         } else {
-                            if (shares.isEmpty()) {
+                            if (shares.isEmpty() && sharesReadError == null) {
                                 item {
                                     CinematicPanel(padding = 26.dp, showsShadow = false) {
-                                        Text("暂无社区分享工作流，下拉可重新刷新。", color = colors.textSecondary, fontSize = 14.sp)
+                                        Text("暂无匹配的社区工作流", color = colors.textSecondary, fontSize = 14.sp)
                                     }
                                 }
                             } else {
-                                items(shares, key = { "${it.id}_${it.name}" }) { sh ->
+                                items(shares, key = { it.listKey }) { sh ->
                                     val isForked = sh.id in forkedShareIds
                                     val isForking = forkingShareId == sh.id
                                     CinematicPanel(padding = 16.dp, showsShadow = false) {
@@ -533,10 +632,12 @@ fun WorkflowsScreen(
                                                     selected = !isForked,
                                                     icon = Icons.Rounded.Add,
                                                     onClick = {
-                                                        if (!isForked && !isForking) {
+                                                        val owner = session as? SessionState.Authenticated
+                                                        if (owner != null && !isForked && !isForking) {
                                                             forkingShareId = sh.id
                                                             scope.launch {
-                                                                val (ok, msg) = repository.forkWorkflowShare(sh)
+                                                                val (ok, msg) = repository.forkWorkflowShare(sh, owner)
+                                                                if (repository.globalSearchSession.value !== authScope) return@launch
                                                                 forkingShareId = null
                                                                 if (ok) {
                                                                     forkedShareIds = forkedShareIds + sh.id
@@ -552,6 +653,22 @@ fun WorkflowsScreen(
                                     }
                                 }
                             }
+                            if (sharesHaveMore && !isLoadingShares && failedSharePage != 1) {
+                                item {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        if (loadingMoreShares) {
+                                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                        } else {
+                                            TextButton(onClick = { scope.launch { loadSharePage(reset = false) } }) {
+                                                Text(if (failedSharePage != null) "读取失败，重试" else "加载更多")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -559,35 +676,55 @@ fun WorkflowsScreen(
         }
     }
 
-    if (showCreateSheet || editingWorkflow != null) {
+    if (editingWorkflow != null && editingBaseline == null) {
+        NativeGlassSheet(onDismissRequest = { if (!isSavingEdit) { editingWorkflow = null; editReadTicket++ } }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("读取完整工作流", color = colors.textPrimary, fontWeight = FontWeight.Bold)
+                if (isLoadingEdit) CircularProgressIndicator(color = colors.accent)
+                editReadError?.let { Text(it, color = colors.danger) }
+                TextButton(onClick = { editingWorkflow?.let(::openWorkflowEditor) }, enabled = !isLoadingEdit) { Text("重试读取") }
+            }
+        }
+    }
+    if (showCreateSheet || editingBaseline != null) {
         WorkflowEditorSheet(
-            existing = editingWorkflow,
+            existing = editingBaseline,
+            isSaving = isSavingEdit,
             onDismiss = {
-                showCreateSheet = false
-                editingWorkflow = null
+                if (!isSavingEdit) {
+                    showCreateSheet = false
+                    editingWorkflow = null
+                    editingBaseline = null
+                    editReadTicket++
+                }
             },
             onSave = { name, desc, triggerType, timer, eventType ->
-                val target = editingWorkflow
-                scope.launch {
-                    val (ok, msg) = if (target == null) {
-                        repository.createWorkflow(name, desc, triggerType, timer, eventType)
-                    } else {
-                        repository.updateWorkflow(
-                            target.copy(
-                                name = name,
-                                description = desc,
-                                triggerType = triggerType,
-                                timer = if (triggerType == "timer") timer else "",
-                                eventType = if (triggerType == "event") eventType else "",
-                            ),
-                        )
-                    }
-                    if (ok) {
-                        showCreateSheet = false
-                        editingWorkflow = null
-                        loadPage(0)
-                    }
-                    snackbar?.showSnackbar(msg)
+                val target = editingBaseline
+                if (!isSavingEdit) scope.launch {
+                    isSavingEdit = true
+                    try {
+                        val (ok, msg) = if (target == null) {
+                            repository.createWorkflow(name, desc, triggerType, timer, eventType)
+                        } else {
+                            repository.updateWorkflow(
+                                target.copy(
+                                    name = name,
+                                    description = desc,
+                                    triggerType = triggerType,
+                                    timer = if (triggerType == "timer") timer else "",
+                                    eventType = if (triggerType == "event") eventType else "",
+                                ),
+                                baseline = target,
+                            ).let { it.success to it.message }
+                        }
+                        if (ok) {
+                            showCreateSheet = false
+                            editingWorkflow = null
+                            editingBaseline = null
+                            loadPage(0)
+                        }
+                        snackbar?.showSnackbar(msg)
+                    } finally { isSavingEdit = false }
                 }
             },
         )
@@ -644,10 +781,12 @@ fun WorkflowsScreen(
     }
 }
 
+/** 完整详情就绪后编辑元数据，保存期间冻结草稿并按回执决定是否关闭。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkflowEditorSheet(
     existing: WorkflowItemDto?,
+    isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (name: String, description: String, triggerType: String, timer: String, eventType: String) -> Unit,
 ) {
@@ -658,14 +797,7 @@ private fun WorkflowEditorSheet(
     var timer by remember(existing) { mutableStateOf(existing?.timer?.ifBlank { "0 */6 * * *" } ?: "0 */6 * * *") }
     var eventType by remember(existing) { mutableStateOf(existing?.eventType ?: "") }
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = colors.accent,
-        unfocusedBorderColor = colors.borderSubtle,
-        focusedTextColor = colors.textPrimary,
-        unfocusedTextColor = colors.textPrimary,
-    )
-
-    NativeGlassSheet(onDismissRequest = onDismiss) {
+    NativeGlassSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -684,25 +816,26 @@ private fun WorkflowEditorSheet(
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TextButton(onClick = onDismiss, enabled = !isSaving) { Text("取消") }
             }
 
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("工作流名称 *") },
-                singleLine = true,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it },
-                label = { Text("描述（可选）") },
-                maxLines = 3,
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            NativeFormSection(title = "基本信息") {
+                NativeFormInputRow(
+                    label = "工作流名称 *",
+                    value = name,
+                    onValueChange = { if (!isSaving) name = it },
+                    placeholder = "输入工作流名称",
+                )
+                NativeFormDivider()
+                NativeFormMultilineRow(
+                    label = "描述",
+                    value = description,
+                    onValueChange = { if (!isSaving) description = it },
+                    placeholder = "可选描述说明",
+                    minLines = 2,
+                    maxLines = 4,
+                )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("触发方式", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -711,44 +844,40 @@ private fun WorkflowEditorSheet(
                         NativeAdaptivePill(
                             title = label,
                             selected = triggerType == id,
-                            onClick = { triggerType = id },
+                            onClick = { if (!isSaving) triggerType = id },
                         )
                     }
                 }
             }
 
             if (triggerType == "timer") {
-                OutlinedTextField(
-                    value = timer,
-                    onValueChange = { timer = it },
-                    label = { Text("Cron 定时表达式") },
-                    placeholder = { Text("0 */6 * * *") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (timer.isNotBlank()) {
-                    Text(
-                        text = RustCoreBridge.analyzeCron(timer).descriptionZh,
-                        color = colors.textSecondary,
-                        fontSize = 12.sp,
+                NativeFormSection(
+                    title = "定时配置",
+                    footer = timer.takeIf { it.isNotBlank() }?.let { RustCoreBridge.analyzeCron(it).descriptionZh },
+                ) {
+                    NativeFormInputRow(
+                        label = "Cron 表达式",
+                        value = timer,
+                        onValueChange = { if (!isSaving) timer = it },
+                        placeholder = "0 */6 * * *",
+                        monospace = true,
                     )
                 }
             } else if (triggerType == "event") {
-                OutlinedTextField(
-                    value = eventType,
-                    onValueChange = { eventType = it },
-                    label = { Text("事件标识") },
-                    placeholder = { Text("例如：transfer.complete") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                NativeFormSection(title = "事件配置") {
+                    NativeFormInputRow(
+                        label = "事件标识",
+                        value = eventType,
+                        onValueChange = { if (!isSaving) eventType = it },
+                        placeholder = "transfer.complete",
+                        monospace = true,
+                    )
+                }
             }
 
             Button(
                 onClick = { onSave(name.trim(), description.trim(), triggerType, timer.trim(), eventType.trim()) },
-                enabled = name.trim().isNotEmpty(),
+                enabled = !isSaving && name.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                 modifier = Modifier.fillMaxWidth().height(46.dp),
             ) {
@@ -784,11 +913,16 @@ fun WorkflowCanvasScreen(
     val nodeHeightPx = with(density) { nodeHeightDp.dp.toPx() }
 
     var activeWorkflow by remember(workflow.id) { mutableStateOf(workflow) }
-    var nodes by remember(workflow.id) { mutableStateOf(resolveNonOverlappingNodes(workflow.actions)) }
-    var edges by remember(workflow.id) { mutableStateOf(workflow.flows) }
+    var nodes by remember(workflow.id) { mutableStateOf(if (repository == null) resolveNonOverlappingNodes(workflow.actions) else emptyList()) }
+    var edges by remember(workflow.id) { mutableStateOf(if (repository == null) workflow.flows else emptyList()) }
     var actionCatalog by remember { mutableStateOf<List<WorkflowActionCatalogDto>>(emptyList()) }
     var isLoadingDetail by remember(workflow.id) { mutableStateOf(repository != null && workflow.id > 0) }
     var isSaving by remember { mutableStateOf(false) }
+    var baseline by remember(workflow.id) { mutableStateOf<WorkflowItemDto?>(null) }
+    var detailError by remember(workflow.id) { mutableStateOf<String?>(null) }
+    var catalogError by remember(workflow.id) { mutableStateOf<String?>(null) }
+    var catalogLoaded by remember(workflow.id) { mutableStateOf(false) }
+    var isLoadingCatalog by remember(workflow.id) { mutableStateOf(false) }
     var hasUnsavedChanges by remember(workflow.id) { mutableStateOf(false) }
 
     var scale by remember { mutableFloatStateOf(0.86f) }
@@ -800,25 +934,46 @@ fun WorkflowCanvasScreen(
     var showNodeEditorSheet by remember { mutableStateOf(false) }
     var showLinkSheet by remember { mutableStateOf(false) }
 
-    LaunchedEffect(workflow.id) {
-        if (repository != null && workflow.id > 0) {
-            coroutineScope {
-                launch {
-                    val detail = repository.fetchWorkflowDetail(workflow.id)
-                    if (detail != null) {
-                        activeWorkflow = detail
-                        nodes = resolveNonOverlappingNodes(detail.actions)
-                        edges = detail.flows
-                        hasUnsavedChanges = false
-                    }
-                    isLoadingDetail = false
-                }
-                launch {
-                    actionCatalog = repository.fetchWorkflowActionCatalog()
-                }
-            }
+    /** 完整详情成功前不展示列表快照为可编辑画布。 */
+    suspend fun loadDetail() {
+        val repo = repository ?: return
+        if (baseline != null) return
+        isLoadingDetail = true
+        try {
+            repo.fetchWorkflowDetail(workflow.id).fold(
+                onSuccess = { detail ->
+                    activeWorkflow = detail
+                    baseline = detail
+                    nodes = resolveNonOverlappingNodes(detail.actions)
+                    edges = detail.flows
+                    hasUnsavedChanges = false
+                    detailError = null
+                },
+                onFailure = { detailError = "完整工作流详情读取失败，请重试" },
+            )
+        } finally { isLoadingDetail = false }
+    }
+
+    /** 动作目录重试仅更新目录，保留画布中尚未保存的编辑。 */
+    suspend fun loadCatalog() {
+        val repo = repository ?: return
+        if (isLoadingCatalog) return
+        isLoadingCatalog = true
+        try {
+            repo.fetchWorkflowActionCatalog().fold(
+                onSuccess = { actionCatalog = it; catalogLoaded = true; catalogError = null },
+                onFailure = { catalogError = "动作目录读取失败，请重试" },
+            )
+        } finally { isLoadingCatalog = false }
+    }
+
+    LaunchedEffect(workflow.id, repository) {
+        if (repository != null && workflow.id > 0) coroutineScope {
+            launch { loadDetail() }
+            launch { loadCatalog() }
         }
     }
+    val canEdit = repository != null && baseline != null && !isLoadingDetail && !isSaving
 
     val selectedNode = nodes.firstOrNull { it.id == selectedNodeId }
     val (stateLabel, stateTone) = workflowStateMeta(activeWorkflow.state)
@@ -831,19 +986,24 @@ fun WorkflowCanvasScreen(
     }
     val isPaused = activeWorkflow.state.equals("P", ignoreCase = true)
 
+    /** 只有完整详情基线与实际编辑同时存在时才整体保存；失败保留当前草稿。 */
     fun saveCanvas() {
         val repo = repository ?: return
-        if (activeWorkflow.id <= 0 || isSaving) return
+        val original = baseline ?: return
+        if (activeWorkflow.id <= 0 || !canEdit || !hasUnsavedChanges) return
         isSaving = true
         scope.launch {
-            val payload = activeWorkflow.copy(actions = nodes, flows = edges)
-            val (ok, msg) = repo.updateWorkflow(payload)
-            isSaving = false
-            if (ok) {
-                activeWorkflow = payload
-                hasUnsavedChanges = false
-            }
-            snackbar?.showSnackbar(msg)
+            try {
+                val payload = activeWorkflow.copy(actions = nodes, flows = edges)
+                val result = repo.updateWorkflow(payload, baseline = original)
+                if (result.success) {
+                    val saved = payload.copy(definitionRevision = result.definitionRevision)
+                    activeWorkflow = saved
+                    baseline = saved
+                    hasUnsavedChanges = false
+                }
+                snackbar?.showSnackbar(result.message)
+            } finally { isSaving = false }
         }
     }
 
@@ -854,12 +1014,12 @@ fun WorkflowCanvasScreen(
             onBack = onBack,
             actions = {
                 if (repository != null && activeWorkflow.id > 0) {
-                    ExpressiveHeaderActionButton(
+                    if (canEdit && catalogLoaded) ExpressiveHeaderActionButton(
                         icon = Icons.Rounded.Add,
                         contentDescription = "添加动作节点",
                         onClick = { showAddNodeSheet = true },
                     )
-                    ExpressiveHeaderActionButton(
+                    if (canEdit && hasUnsavedChanges) ExpressiveHeaderActionButton(
                         icon = Icons.Rounded.Save,
                         contentDescription = "保存画布",
                         onClick = { saveCanvas() },
@@ -878,6 +1038,12 @@ fun WorkflowCanvasScreen(
             },
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                if (catalogError != null) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(catalogError!!, color = colors.danger, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { scope.launch { loadCatalog() } }, enabled = !isLoadingCatalog) { Text("重试目录") }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compactHeight) 4.dp else 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1021,7 +1187,14 @@ fun WorkflowCanvasScreen(
                         }
                     }
 
-                    if (isLoadingDetail && nodes.isEmpty()) {
+                    if (detailError != null && baseline == null && !isLoadingDetail) {
+                        CinematicPanel(padding = 24.dp, modifier = Modifier.align(Alignment.Center).padding(24.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(detailError!!, color = colors.danger)
+                                TextButton(onClick = { scope.launch { loadDetail() } }) { Text("重试读取详情") }
+                            }
+                        }
+                    } else if (isLoadingDetail && nodes.isEmpty()) {
                         CircularProgressIndicator(
                             color = colors.accent,
                             modifier = Modifier.align(Alignment.Center),
@@ -1043,7 +1216,7 @@ fun WorkflowCanvasScreen(
                                     fontSize = 12.5.sp,
                                     textAlign = TextAlign.Center,
                                 )
-                                if (repository != null) {
+                                if (canEdit && catalogLoaded) {
                                     NativeAdaptivePill(
                                         title = "添加动作节点",
                                         selected = true,
@@ -1084,8 +1257,8 @@ fun WorkflowCanvasScreen(
                                     color = if (isSelected) colors.accent else colors.borderSubtle.copy(alpha = 0.65f),
                                     shape = RoundedCornerShape(16.dp),
                                 )
-                                .pointerInput(node.id, scale) {
-                                    detectDragGestures(
+                                .pointerInput(node.id, scale, canEdit) {
+                                    if (canEdit) detectDragGestures(
                                         onDragStart = { selectedNodeId = node.id },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
@@ -1117,7 +1290,7 @@ fun WorkflowCanvasScreen(
             }
         }
 
-        if (selectedNode != null) {
+        if (selectedNode != null && canEdit) {
             CinematicPanel(
                 padding = if (compactHeight) 12.dp else 15.dp,
                 elevatedBlur = true,
@@ -1196,7 +1369,7 @@ fun WorkflowCanvasScreen(
         }
     }
 
-    if (showAddNodeSheet) {
+    if (showAddNodeSheet && canEdit && catalogLoaded) {
         WorkflowAddNodeSheet(
             catalog = actionCatalog,
             onDismiss = { showAddNodeSheet = false },
@@ -1232,7 +1405,7 @@ fun WorkflowCanvasScreen(
         )
     }
 
-    if (showNodeEditorSheet && selectedNode != null) {
+    if (showNodeEditorSheet && selectedNode != null && canEdit) {
         WorkflowNodeEditorSheet(
             node = selectedNode,
             onDismiss = { showNodeEditorSheet = false },
@@ -1244,7 +1417,7 @@ fun WorkflowCanvasScreen(
         )
     }
 
-    if (showLinkSheet && selectedNode != null) {
+    if (showLinkSheet && selectedNode != null && canEdit) {
         WorkflowNodeLinkSheet(
             sourceNode = selectedNode,
             allNodes = nodes,
@@ -1296,13 +1469,10 @@ private fun WorkflowAddNodeSheet(
                 Text("添加动作节点", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 TextButton(onClick = onDismiss) { Text("关闭") }
             }
-            OutlinedTextField(
+            NativeFormSearchBar(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("搜索动作名称或类型") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                placeholder = "搜索动作名称或类型",
             )
             if (filtered.isEmpty()) {
                 Text("暂无匹配的动作节点", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
@@ -1387,57 +1557,62 @@ private fun WorkflowNodeEditorSheet(
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
 
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("节点名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("节点说明") }, maxLines = 2, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(value = timeoutText, onValueChange = { timeoutText = it.filter { ch -> ch.isDigit() } }, label = { Text("超时时间（秒，可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            NativeFormSection(title = "基础信息") {
+                NativeFormInputRow(label = "节点名称", value = name, onValueChange = { name = it }, placeholder = "输入节点名称")
+                NativeFormDivider()
+                NativeFormMultilineRow(label = "节点说明", value = description, onValueChange = { description = it }, placeholder = "可选说明", minLines = 1, maxLines = 3)
+                NativeFormDivider()
+                NativeFormInputRow(label = "超时时间（秒）", value = timeoutText, onValueChange = { timeoutText = it.filter { ch -> ch.isDigit() } }, placeholder = "可选", monospace = true)
+            }
 
             if (boolParams.isNotEmpty() || textParams.isNotEmpty()) {
-                HorizontalDivider(color = colors.borderSubtle)
-                Text("动作参数", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-
-            boolParams.keys.sorted().forEach { key ->
-                val checked = boolParams[key] ?: false
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(key, color = colors.textPrimary, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = checked,
-                        onCheckedChange = { boolParams[key] = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
-                    )
+                val sortedBools = boolParams.keys.sorted()
+                val sortedTexts = textParams.keys.sorted()
+                NativeFormSection(title = "动作参数") {
+                    sortedBools.forEachIndexed { idx, key ->
+                        val checked = boolParams[key] ?: false
+                        NativeFormToggleRow(
+                            label = key,
+                            checked = checked,
+                            onCheckedChange = { boolParams[key] = it },
+                        )
+                        if (idx < sortedBools.lastIndex || sortedTexts.isNotEmpty()) NativeFormDivider()
+                    }
+                    sortedTexts.forEachIndexed { idx, key ->
+                        NativeFormInputRow(
+                            label = key,
+                            value = textParams[key] ?: "",
+                            onValueChange = { textParams[key] = it },
+                            placeholder = "输入参数值",
+                        )
+                        if (idx < sortedTexts.lastIndex) NativeFormDivider()
+                    }
                 }
             }
 
-            textParams.keys.sorted().forEach { key ->
-                OutlinedTextField(
-                    value = textParams[key] ?: "",
-                    onValueChange = { textParams[key] = it },
-                    label = { Text(key) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            HorizontalDivider(color = colors.borderSubtle)
-            Text("新增自定义参数", color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(value = newParamKey, onValueChange = { newParamKey = it }, label = { Text("参数键") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = newParamVal, onValueChange = { newParamVal = it }, label = { Text("参数值") }, singleLine = true, modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = {
-                        val k = newParamKey.trim()
-                        if (k.isNotEmpty()) {
-                            textParams[k] = newParamVal.trim()
-                            newParamKey = ""
-                            newParamVal = ""
+            NativeFormSection(title = "新增自定义参数") {
+                NativeFormInputRow(label = "参数键", value = newParamKey, onValueChange = { newParamKey = it }, placeholder = "例如：key", monospace = true)
+                NativeFormDivider()
+                NativeFormInputRow(
+                    label = "参数值",
+                    value = newParamVal,
+                    onValueChange = { newParamVal = it },
+                    placeholder = "输入值后点右侧添加",
+                    trailing = {
+                        IconButton(
+                            onClick = {
+                                val k = newParamKey.trim()
+                                if (k.isNotEmpty()) {
+                                    textParams[k] = newParamVal.trim()
+                                    newParamKey = ""
+                                    newParamVal = ""
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "添加参数", tint = colors.accent)
                         }
                     },
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "添加参数", tint = colors.accent)
-                }
+                )
             }
 
             Button(

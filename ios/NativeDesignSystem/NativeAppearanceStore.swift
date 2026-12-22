@@ -1,4 +1,5 @@
 import Combine
+import MoviePilotCore
 import SwiftUI
 import UIKit
 
@@ -219,7 +220,8 @@ final class NativeAppearanceStore: ObservableObject {
     customTextHex = defaults.string(forKey: Keys.textHex) ?? "#F5F2FF"
     customLightTextHex = defaults.string(forKey: Keys.lightTextHex) ?? "#1C1A24"
     animateBackground =
-      defaults.object(forKey: Keys.animateBackground) as? Bool ?? true
+      defaults.object(forKey: Keys.animateBackground) == nil
+      ? true : defaults.bool(forKey: Keys.animateBackground)
     pureBlackDark = defaults.bool(forKey: Keys.pureBlackDark)
     // 导航栏默认入口与返回按钮统一采用系统文本色，避免被主题强调色染成彩色。
     let navBar = UINavigationBar.appearance()
@@ -272,11 +274,10 @@ final class NativeAppearanceStore: ObservableObject {
   }
 
   /// 当前外观概要文案，供设置列表副标题展示。
-  var summaryText: String {
-    if mode != .light && pureBlackDark {
-      return "\(mode.title) · OLED 纯黑"
-    }
-    return "\(mode.title) · \(backgroundPreset.title)"
+  func summaryText(language: AppLanguage = .current) -> String {
+    let modeName = L10n.text(mode.title, language: language)
+    let color = mode != .light && pureBlackDark ? "OLED 纯黑" : backgroundPreset.title
+    return "\(modeName) · \(L10n.text(color, language: language))"
   }
 
   /// 当前自定义背景起/中/止三色 Color 投影。

@@ -2,6 +2,7 @@ import { common, Want } from '@kit.AbilityKit';
 import {
   RustCoreBridge,
   MoviePilotRepository,
+  MpLoginResult,
   NativeHuksStore,
   SavedServerEntry,
   CloudflareAccessOAuthManager
@@ -16,39 +17,23 @@ import {
   HarmonySurfaceModifier,
   HarmonyThemeColors,
   GeneratedDesignTokens,
+  HarmonyLanguageSelection,
+  harmonyLocaleOption,
+  harmonyText,
   mpPrimaryText,
   mpSecondaryText
 } from '@moviepilot/design_system';
 
-interface LocaleOptionItem {
-  code: string;
-  label: string;
-  shortLabel: string;
-}
-
-const LOCALE_OPTIONS: LocaleOptionItem[] = [
-  { code: 'zh-CN', label: '简体中文', shortLabel: '简体' },
-  { code: 'zh-TW', label: '繁體中文', shortLabel: '繁體' },
-  { code: 'en-US', label: 'English', shortLabel: 'EN' }
-];
-
-function shortLocaleBadge(code: string): string {
-  for (let i = 0; i < LOCALE_OPTIONS.length; i++) {
-    if (LOCALE_OPTIONS[i].code === code) {
-      return LOCALE_OPTIONS[i].shortLabel;
-    }
-  }
-  return '中文';
-}
-
 /**
- * 鸿蒙连接服务页面（固定顶栏对齐 iOS 黄金截图 + 语言选择菜单 + 自签名 HTTPS 开关 + 历史服务删除）。
+ * 鸿蒙连接服务页面（参考登录页做紧凑重设计，短宽横屏自动切换双栏）：
+ * 横排品牌页眉、单张服务地址卡片（含快捷前缀与自签名 TLS 开关）、主连接按钮、暖琥珀色 Cloudflare 入口、紧凑已保存服务列表与底部中性设备 SMB 入口。
  */
 @Component
 export struct HarmonyServerConnectionPage {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_PENDING_LOCALE) pendingLocale: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED) allowSelfSigned: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -69,82 +54,201 @@ export struct HarmonyServerConnectionPage {
   onConnectSuccess: (normalizedUrl: string, allowSelfSigned: boolean) => void = () => {};
   onSelectSaved: (entry: SavedServerEntry) => void = () => {};
   onDeleteSaved: (entry: SavedServerEntry) => void = () => {};
+  onOpenDeviceSmb: () => void = () => {};
 
+  /** 在短横屏中压缩表单留白。 */
   private isShortLandscape(): boolean {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
 
-  private sloganText(): string {
-    if (this.locale === 'en-US') {
-      return 'Your media universe, connected anywhere.';
-    }
-    return this.locale === 'zh-TW' ? '你的媒體世界，隨時連接。' : '你的媒体世界，随时连接。';
+  /** 沿用原生弹窗，选择后更新地址页的语言。 */
+  @Builder
+  connectionLanguageSheetBuilder() {
+    HarmonyLanguageSelection({
+      locale: this.pendingLocale || this.locale,
+      onCancel: () => { this.showLangSheet = false; },
+      onSelect: (code: string) => {
+        HarmonyAppearanceStore.selectLanguage(code);
+        NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
+        this.showLangSheet = false;
+      }
+    })
   }
 
+  /** 底部中性设备 SMB 入口胶囊，与登录页保持一致且不附加语义彩底。 */
   @Builder
-  languageSheetBuilder() {
-    Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: '选择界面语言',
-        cancelText: '关闭',
-        onCancel: () => { this.showLangSheet = false; }
-      })
-      Scroll() {
-        Column({ space: 10 }) {
-          ForEach(LOCALE_OPTIONS, (opt: LocaleOptionItem) => {
-            Column() {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16, interactive: true }) {
-                Row() {
-                  Text(opt.label)
-                    .fontSize(15)
-                    .fontWeight(this.locale === opt.code ? FontWeight.Bold : FontWeight.Medium)
-                    .fontColor(this.locale === opt.code ? this.accentHex : mpPrimaryText(this.isDark))
-                    .layoutWeight(1)
-                  if (this.locale === opt.code) {
-                    SymbolGlyph($r('sys.symbol.checkmark'))
-                      .fontSize(18)
-                      .fontColor([this.accentHex])
-                  }
-                }
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .onClick(() => {
-              this.locale = opt.code;
-              NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
-              this.showLangSheet = false;
-            })
-          }, (opt: LocaleOptionItem) => opt.code)
-        }
-        .width('100%')
+  private connectionDeviceSmbPillBuilder() {
+    Button() {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.folder'))
+          .fontSize(15)
+          .fontColor([mpSecondaryText(this.isDark)])
+        Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '设备 SMB'))
+          .fontSize(13.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpPrimaryText(this.isDark))
+        SymbolGlyph($r('sys.symbol.chevron_forward'))
+          .fontSize(12)
+          .fontColor([HarmonyThemeColors.mutedText(this.isDark)])
       }
-      .scrollBar(BarState.Off)
-      .width('100%')
+      .justifyContent(FlexAlign.Center)
+      .padding({ left: 16, right: 14 })
     }
-    .padding(20)
+    .height(44)
+    .borderRadius(22)
+    .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
+    .border({
+      width: 0.7,
+      color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark),
+      radius: 22
+    })
+    .onClick(() => { this.onOpenDeviceSmb(); })
+  }
+
+  /** 连接页暖琥珀色 Cloudflare Access 次级认证按钮。 */
+  @Builder
+  private connectionCloudflareButtonBuilder() {
+    Button() {
+      Row({ space: 6 }) {
+        if (this.cfBusy) {
+          LoadingProgress()
+            .width(16)
+            .height(16)
+            .color(GeneratedDesignTokens.semanticColor('warning', this.isDark))
+        } else {
+          SymbolGlyph($r('sys.symbol.lock_shield'))
+            .fontSize(15)
+            .fontColor([
+              !this.cfBusy
+                ? GeneratedDesignTokens.semanticColor('warning', this.isDark)
+                : mpSecondaryText(this.isDark)
+            ])
+        }
+        Text('Cloudflare')
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(!this.cfBusy ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .justifyContent(FlexAlign.Center)
+      .padding({ left: 12, right: 12 })
+    }
     .width('100%')
+    .height(46)
+    .borderRadius(23)
+    .backgroundColor(
+      HarmonyAppearanceStore.withAlpha(
+        GeneratedDesignTokens.semanticColor('warning', this.isDark),
+        this.isDark ? '2E' : '20'
+      )
+    )
+    .border({
+      width: 0.85,
+      color: HarmonyAppearanceStore.withAlpha(
+        GeneratedDesignTokens.semanticColor('warning', this.isDark),
+        !this.cfBusy ? (this.isDark ? '70' : '5C') : '33'
+      ),
+      radius: 23
+    })
+    .enabled(!this.cfBusy && this.address.trim().length > 0)
+    .onClick(() => {
+      if (!this.cfBusy) {
+        this.authenticateCloudflareAccess();
+      }
+    })
   }
 
   @Builder
   connectFormBodyBuilder() {
-    Column({ space: this.isShortLandscape() ? 12 : 16 }) {
-      CinematicPanel({ panelPadding: this.isShortLandscape() ? 14 : 16 }) {
-        Column({ space: 12 }) {
-          TextInput({ placeholder: 'MoviePilot 服务地址', text: this.address })
+    Column({ space: 0 }) {
+      if (this.errorText || this.cfStatusText) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.lock_shield'))
+            .fontSize(15)
+            .fontColor([
+              this.errorText
+                ? GeneratedDesignTokens.semanticColor('danger', this.isDark)
+                : GeneratedDesignTokens.semanticColor('success', this.isDark)
+            ])
+          Text(harmonyText(
+            this.pendingLocale || this.locale,
+            this.getUIContext(),
+            this.errorText || this.cfStatusText
+          ))
+            .fontSize(12.5)
             .fontColor(mpPrimaryText(this.isDark))
-            .placeholderColor(mpSecondaryText(this.isDark))
-            .backgroundColor(Color.Transparent)
-            .onChange((val: string) => {
-              this.address = val;
-              this.errorText = '';
-            })
-            .onSubmit(() => this.tryConnect())
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+        .margin({ bottom: 16 })
+        .borderRadius(14)
+        .backgroundColor(
+          HarmonyAppearanceStore.withAlpha(
+            this.errorText
+              ? GeneratedDesignTokens.semanticColor('danger', this.isDark)
+              : GeneratedDesignTokens.semanticColor('success', this.isDark),
+            this.isDark ? '24' : '18'
+          )
+        )
+        .border({
+          width: 0.7,
+          color: HarmonyAppearanceStore.withAlpha(
+            this.errorText
+              ? GeneratedDesignTokens.semanticColor('danger', this.isDark)
+              : GeneratedDesignTokens.semanticColor('success', this.isDark),
+            this.isDark ? '5A' : '42'
+          ),
+          radius: 14
+        })
+      }
 
-          Divider().color(HarmonyThemeColors.divider(this.isDark))
+      CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
+        Column({ space: 0 }) {
+          Row({ space: 10 }) {
+            SymbolGlyph($r('sys.symbol.link'))
+              .fontSize(18)
+              .fontColor([mpSecondaryText(this.isDark)])
+            TextInput({ placeholder: harmonyText(this.pendingLocale || this.locale, this.getUIContext(), 'MoviePilot 服务地址'), text: this.address })
+              .fontSize(16)
+              .fontColor(mpPrimaryText(this.isDark))
+              .placeholderColor(mpSecondaryText(this.isDark))
+              .backgroundColor(Color.Transparent)
+              .padding({ left: 0, right: 0 })
+              .layoutWeight(1)
+              .onChange((val: string) => {
+                this.address = val;
+                this.errorText = '';
+                this.cfStatusText = '';
+              })
+              .onSubmit(() => this.tryConnect())
+
+            if (this.address.length > 0) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.xmark'))
+                  .fontSize(14)
+                  .fontColor([mpSecondaryText(this.isDark)])
+              }
+              .width(34)
+              .height(34)
+              .backgroundColor(Color.Transparent)
+              .accessibilityText(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '清除地址'))
+              .onClick(() => {
+                this.address = '';
+                this.errorText = '';
+                this.cfStatusText = '';
+              })
+            }
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 56 })
+          .padding({ left: 18, right: 14, top: 4, bottom: 4 })
+
+          Divider().color(HarmonyThemeColors.divider(this.isDark)).margin({ left: 18, right: 18 })
 
           Row({ space: 8 }) {
-            Text('快捷前缀').fontSize(12).fontColor(mpSecondaryText(this.isDark))
+            Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '快捷前缀')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
             NativeAdaptivePill({
               title: 'https://',
               selected: this.address.startsWith('https://'),
@@ -157,21 +261,23 @@ export struct HarmonyServerConnectionPage {
             })
           }
           .width('100%')
+          .padding({ left: 18, right: 18, top: 10, bottom: 10 })
 
-          Divider().color(HarmonyThemeColors.divider(this.isDark))
+          Divider().color(HarmonyThemeColors.divider(this.isDark)).margin({ left: 18, right: 18 })
 
           Row() {
             Column({ space: 2 }) {
-              Text('信任自签名 HTTPS 证书')
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '信任自签名 HTTPS 证书'))
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(mpPrimaryText(this.isDark))
-              Text('局域网 NAS 自签证书无法通过系统校验时开启')
-                .fontSize(11)
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '局域网 NAS 自签证书无法通过系统校验时开启'))
+                .fontSize(11.5)
                 .fontColor(mpSecondaryText(this.isDark))
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
+            .padding({ right: 8 })
 
             Toggle({ type: ToggleType.Switch, isOn: this.allowSelfSigned })
               .selectedColor(this.accentHex)
@@ -181,18 +287,15 @@ export struct HarmonyServerConnectionPage {
               })
           }
           .width('100%')
+          .padding({ left: 18, right: 16, top: 10, bottom: 10 })
         }
       }
 
-      Text(this.errorText || '支持 HTTPS、局域网地址和部署子路径。')
-        .fontSize(12)
-        .fontColor(this.errorText ? GeneratedDesignTokens.semanticColor('danger', this.isDark) : mpSecondaryText(this.isDark))
-        .width('100%')
-
-      Button(this.locale === 'en-US' ? 'Connect →' : '连接 →')
+      Button(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接'))
         .width('100%')
         .height(this.isShortLandscape() ? 46 : 52)
         .borderRadius(this.isShortLandscape() ? 23 : 26)
+        .margin({ top: this.isShortLandscape() ? 16 : 22 })
         .backgroundColor(this.address.trim().length > 0 ? this.accentHex : (this.isDark ? '#28FFFFFF' : '#22000000'))
         .fontColor(Color.White)
         .fontSize(16)
@@ -200,120 +303,130 @@ export struct HarmonyServerConnectionPage {
         .onClick(() => this.tryConnect())
 
       if (this.address.trim().length > 0) {
-        CinematicPanel({ panelPadding: 14 }) {
-          Column({ space: 10 }) {
-            Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.lock_shield'))
-                .fontSize(18)
-                .fontColor([this.cfAuthorized ? '#2FB36D' : this.accentHex])
-              Column({ space: 2 }) {
-                Text(
-                  this.cfBusy
-                    ? '正在进行 Cloudflare Access 认证...'
-                    : (this.cfAuthorized ? '重新进行 Cloudflare Access 认证' : '通过 Cloudflare Access 认证')
-                )
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(mpPrimaryText(this.isDark))
-                Text(
-                  this.cfStatusText ||
-                  (this.cfAuthorized
-                    ? '已获取同源网关凭据，不影响 MoviePilot 账号令牌'
-                    : '若服务位于 Cloudflare Access 网关后可先完成 OAuth 授权')
-                )
-                  .fontSize(11)
-                  .fontColor(this.cfAuthorized ? '#2FB36D' : mpSecondaryText(this.isDark))
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
+        Column({ space: 10 }) {
+          this.connectionCloudflareButtonBuilder()
 
-              if (this.cfBusy) {
-                LoadingProgress().width(18).height(18).color(this.accentHex)
-              } else {
-                SymbolGlyph($r('sys.symbol.chevron_forward'))
-                  .fontSize(14)
-                  .fontColor([mpSecondaryText(this.isDark)])
-              }
-            }
-            .width('100%')
-            .onClick(() => {
-              if (!this.cfBusy) {
-                this.authenticateCloudflareAccess();
-              }
-            })
-
-            if (this.cfAuthorized && !this.cfBusy) {
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-              Text('清除 Cloudflare Access 授权')
-                .fontSize(13)
+          if (this.cfAuthorized && !this.cfBusy) {
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.checkmark_shield'))
+                .fontSize(16)
+                .fontColor([GeneratedDesignTokens.semanticColor('success', this.isDark)])
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), 'Cloudflare Access 已授权'))
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(GeneratedDesignTokens.semanticColor('success', this.isDark))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '清除'))
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
                 .fontColor(GeneratedDesignTokens.semanticColor('danger', this.isDark))
-                .width('100%')
+                .padding({ left: 8, right: 4, top: 4, bottom: 4 })
                 .onClick(() => this.clearCloudflareAccess())
             }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+            .borderRadius(14)
+            .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
+            .border({ width: 0.7, color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark), radius: 14 })
           }
-          .width('100%')
         }
+        .width('100%')
+        .margin({ top: 12 })
       }
 
+      Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '支持 HTTPS、局域网地址和部署子路径。'))
+        .fontSize(12)
+        .fontColor(HarmonyThemeColors.mutedText(this.isDark))
+        .textAlign(TextAlign.Center)
+        .width('100%')
+        .margin({ top: 14 })
+
       if (this.savedServers.length > 0) {
-        Text('已保存的服务')
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(mpSecondaryText(this.isDark))
+        Column({ space: 10 }) {
+          Row({ space: 8 }) {
+            Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '已保存的服务'))
+              .fontSize(13.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpSecondaryText(this.isDark))
+            Text(`${this.savedServers.length}`)
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpSecondaryText(this.isDark))
+              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+              .borderRadius(10)
+              .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
+          }
           .width('100%')
-          .margin({ top: 6 })
+          .padding({ left: 4, bottom: 2 })
 
-        ForEach(this.savedServers, (entry: SavedServerEntry) => {
-          CinematicPanel({ panelPadding: 14, interactive: true }) {
-            Row({ space: 10 }) {
-              Column({ space: 3 }) {
-                Text(entry.name)
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(mpPrimaryText(this.isDark))
-                Text(entry.url)
-                  .fontSize(12)
-                  .fontColor(mpSecondaryText(this.isDark))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-              .onClick(() => {
-                const selfSigned = Boolean(entry.allowSelfSigned);
-                this.allowSelfSigned = selfSigned;
-                MoviePilotRepository.shared().transport.setAllowSelfSigned(selfSigned);
-                this.onSelectSaved(entry);
-              })
+          ForEach(this.savedServers, (entry: SavedServerEntry) => {
+            CinematicPanel({ panelPadding: 13, cornerRadius: 18, interactive: true }) {
+              Row({ space: 12 }) {
+                Stack({ alignContent: Alignment.Center }) {
+                  SymbolGlyph($r('sys.symbol.link'))
+                    .fontSize(16)
+                    .fontColor([this.accentHex])
+                }
+                .width(36)
+                .height(36)
+                .borderRadius(10)
+                .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2E' : '1E'))
 
-              Button({ type: ButtonType.Circle }) {
-                SymbolGlyph($r('sys.symbol.trash'))
-                  .fontSize(15)
-                  .fontColor(['#E84855'])
-              }
-              .width(34)
-              .height(34)
-              .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-              .accessibilityText(`删除服务 ${entry.name}`)
-              .onClick(() => this.onDeleteSaved(entry))
-
-              SymbolGlyph($r('sys.symbol.chevron_forward'))
-                .fontSize(15)
-                .fontColor([mpSecondaryText(this.isDark)])
+                Column({ space: 2 }) {
+                  Text(entry.name)
+                    .fontSize(14.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(entry.url)
+                    .fontSize(12)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
                 .onClick(() => {
                   const selfSigned = Boolean(entry.allowSelfSigned);
                   this.allowSelfSigned = selfSigned;
                   MoviePilotRepository.shared().transport.setAllowSelfSigned(selfSigned);
                   this.onSelectSaved(entry);
                 })
+
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.trash'))
+                    .fontSize(15)
+                    .fontColor(['#E84855'])
+                }
+                .width(34)
+                .height(34)
+                .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .accessibilityText(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '删除服务 %@', entry.name))
+                .onClick(() => this.onDeleteSaved(entry))
+
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
+                  .fontSize(14)
+                  .fontColor([mpSecondaryText(this.isDark)])
+                  .onClick(() => {
+                    const selfSigned = Boolean(entry.allowSelfSigned);
+                    this.allowSelfSigned = selfSigned;
+                    MoviePilotRepository.shared().transport.setAllowSelfSigned(selfSigned);
+                    this.onSelectSaved(entry);
+                  })
+              }
+              .width('100%')
             }
-            .width('100%')
-          }
-        }, (entry: SavedServerEntry) => `${entry.url}_${entry.lastUsedMs}`)
+          }, (entry: SavedServerEntry) => `${entry.url}_${entry.lastUsedMs}`)
+        }
+        .width('100%')
+        .margin({ top: this.isShortLandscape() ? 18 : 26 })
       }
     }
     .width('100%')
-    .constraintSize({ maxWidth: 460 })
+    .constraintSize({ maxWidth: 440 })
   }
 
   build() {
@@ -325,7 +438,7 @@ export struct HarmonyServerConnectionPage {
             SymbolGlyph($r('sys.symbol.chevron_backward'))
               .fontSize(14)
               .fontColor([mpPrimaryText(this.isDark)])
-            Text(this.locale === 'en-US' ? 'Back' : (this.locale === 'zh-TW' ? '返回' : '返回'))
+            Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '返回'))
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor(mpPrimaryText(this.isDark))
@@ -336,24 +449,28 @@ export struct HarmonyServerConnectionPage {
           .borderRadius(17)
           .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 17, this.accentHex, true, this.dynamicLight))
           .hoverEffect(HoverEffect.Highlight)
-          .accessibilityText('返回上一页')
+          .accessibilityText(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '返回上一页'))
           .onClick(() => this.onBack())
         } else {
           Blank().width(64)
         }
 
-        Text(this.locale === 'en-US' ? 'Connect' : (this.locale === 'zh-TW' ? '連接服務' : '连接服务'))
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(mpPrimaryText(this.isDark))
-          .layoutWeight(1)
-          .textAlign(TextAlign.Center)
+        if (this.isShortLandscape()) {
+          Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接服务'))
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+        } else {
+          Blank().layoutWeight(1)
+        }
 
         Row({ space: 4 }) {
           SymbolGlyph($r('sys.symbol.worldclock'))
             .fontSize(13)
             .fontColor([mpPrimaryText(this.isDark)])
-          Text(shortLocaleBadge(this.locale))
+          Text(harmonyLocaleOption(this.pendingLocale || this.locale).shortLabel)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
@@ -385,7 +502,7 @@ export struct HarmonyServerConnectionPage {
               .fontSize(22)
               .fontWeight(FontWeight.Bold)
               .fontColor(mpPrimaryText(this.isDark))
-            Text(this.sloganText())
+            Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '你的媒体世界，随时连接。'))
               .fontSize(12.5)
               .fontColor(mpSecondaryText(this.isDark))
               .textAlign(TextAlign.Center)
@@ -396,8 +513,9 @@ export struct HarmonyServerConnectionPage {
           .alignItems(HorizontalAlign.Center)
 
           Scroll() {
-            Column() {
+            Column({ space: 18 }) {
               this.connectFormBodyBuilder()
+              this.connectionDeviceSmbPillBuilder()
             }
             .width('100%')
             .alignItems(HorizontalAlign.Center)
@@ -412,31 +530,52 @@ export struct HarmonyServerConnectionPage {
         .padding({ left: 20 + this.safeLeftVp, right: 20 + this.safeRightVp })
       } else {
         Scroll() {
-          Column({ space: 18 }) {
+          Column({ space: 0 }) {
             Column({ space: 10 }) {
-              Image($r('app.media.brandmark'))
-                .width(86)
-                .height(86)
-                .borderRadius(22)
-                .shadow({ radius: 22, color: HarmonyAppearanceStore.withAlpha(this.accentHex, '55') })
-              Text('MoviePilot')
-                .fontSize(28)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(mpPrimaryText(this.isDark))
-              Text(this.sloganText())
+              Row({ space: 13 }) {
+                Image($r('app.media.brandmark'))
+                  .width(44)
+                  .height(44)
+                  .borderRadius(12)
+
+                Column({ space: 2 }) {
+                  Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接服务'))
+                    .fontSize(26)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                  Text('MoviePilot')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpSecondaryText(this.isDark))
+                }
+                .alignItems(HorizontalAlign.Start)
+              }
+
+              Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '你的媒体世界，随时连接。'))
                 .fontSize(14)
                 .fontColor(mpSecondaryText(this.isDark))
             }
-            .margin({ top: 14, bottom: 8 })
+            .width('100%')
+            .constraintSize({ maxWidth: 440 })
+            .alignItems(HorizontalAlign.Start)
+            .margin({
+              top: this.savedServers.length === 0 ? Math.max(28, Math.round(this.windowHeightVp * 0.05)) : 10,
+              bottom: 24
+            })
 
             this.connectFormBodyBuilder()
+
+            Column() {
+              this.connectionDeviceSmbPillBuilder()
+            }
+            .margin({ top: this.savedServers.length === 0 ? Math.max(40, Math.round(this.windowHeightVp * 0.08)) : 24 })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)
           .padding({
-            left: 20 + this.safeLeftVp,
-            right: 20 + this.safeRightVp,
-            bottom: Math.max(32, this.safeBottomVp + 20)
+            left: 22 + this.safeLeftVp,
+            right: 22 + this.safeRightVp,
+            bottom: Math.max(28, this.safeBottomVp + 18)
           })
         }
         .scrollBar(BarState.Off)
@@ -444,7 +583,7 @@ export struct HarmonyServerConnectionPage {
         .width('100%')
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.languageSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.connectionLanguageSheetBuilder(), {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -529,7 +668,7 @@ export struct HarmonyLoginPage {
   @State private keepLogin: boolean = true;
   @State private rememberCreds: boolean = false;
   @State private showLangSheet: boolean = false;
-  @State private notice: string = '密码仅在本机加密安全保存，验证码不会保存。';
+  @State private notice: string = '';
   @State private isError: boolean = false;
   @State private loading: boolean = false;
   @State private passkeySupported: boolean = false;
@@ -539,7 +678,8 @@ export struct HarmonyLoginPage {
   @State private cfAuthorized: boolean = false;
   @State private cfChallengeDetected: boolean = false;
   onSwitchServer: () => void = () => {};
-  onLoginSuccess: (token: string, userName: string, isSuperuser: boolean, avatar: string, keepLogin: boolean, userLevel?: number) => void = () => {};
+  onOpenDeviceSmb: () => void = () => {};
+  onLoginSuccess: (result: MpLoginResult) => void = () => {};
 
   /** 页面进入时恢复当前实例凭据与可用的登录方式。 */
   aboutToAppear(): void {
@@ -555,255 +695,466 @@ export struct HarmonyLoginPage {
   onServerUrlChanged(): void {
     this.cancelPasskeyAuthentication();
     this.passkeySupported = false;
+    this.username = ''; this.password = ''; this.otpCode = ''; this.showOtp = false;
+    this.rememberCreds = false; this.notice = ''; this.isError = false;
     this.cfChallengeDetected = false;
     this.hydrateSavedCredentials();
   }
 
-  /** 读取当前实例的安全存储，并按实例匹配异步更新认证能力。 */
+  /** 凭据补读绑定页面代次；输入、离页或换实例后旧结果不得预填。 */
   private async hydrateSavedCredentials(): Promise<void> {
     if (!this.serverUrl) { return; }
     const targetUrl = this.serverUrl;
+    const attempt = this.passkeyAttempt;
+    const valid = (): boolean => this.passkeyAttempt === attempt && this.serverUrl === targetUrl;
     MoviePilotRepository.shared().transport.setAllowSelfSigned(this.allowSelfSigned);
     MoviePilotRepository.shared().probeNativePasskeyEnabled(targetUrl).then((enabled: boolean) => {
-      if (this.serverUrl === targetUrl) {
-        this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled;
-      }
+      if (valid()) { this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled; }
     }).catch(() => {});
     try {
-      await CloudflareAccessOAuthManager.shared().hydrateOrigin(this.serverUrl);
-      this.cfAuthorized = CloudflareAccessOAuthManager.shared().hasSession(this.serverUrl);
-    } catch {
-      // ignore cf hydrate error
-    }
-    try {
-      const cred = await NativeHuksStore.shared().loadCredentials(this.serverUrl);
+      await CloudflareAccessOAuthManager.shared().hydrateOrigin(targetUrl);
+      if (!valid()) { return; }
+      this.cfAuthorized = CloudflareAccessOAuthManager.shared().hasSession(targetUrl);
+      const cred = await NativeHuksStore.shared().loadCredentials(targetUrl);
+      if (!valid()) { return; }
       if (cred) {
-        this.username = cred.username;
-        this.password = cred.password;
-        this.rememberCreds = true;
+        this.username = cred.username; this.password = cred.password; this.rememberCreds = true;
       }
-    } catch {
-      // ignore credential load error
-    }
+    } catch { /* 恢复失败保留用户当前输入，不显示旧实例凭据。 */ }
   }
 
+  /** 密码与 OTP 使用同一可撤销尝试及不可变表单，成功落盘后才交给根页面。 */
   private async submitLogin(): Promise<void> {
-    if (this.loading || this.passkeyLoading) {
-      return;
-    }
+    if (this.loading || this.passkeyLoading) { return; }
     if (!this.username.trim() || !this.password) {
-      this.notice = '请输入用户名和密码';
-      this.isError = true;
-      return;
+      this.notice = '请输入用户名和密码'; this.isError = true; return;
     }
-    this.loading = true;
-    this.isError = false;
+    this.cancelPasskeyAuthentication();
+    const attempt = this.passkeyAttempt;
+    const serverUrl = this.serverUrl;
+    const username = this.username.trim(); const password = this.password; const otp = this.otpCode;
+    const remember = this.rememberCreds; const keepLogin = this.keepLogin; const selfSigned = this.allowSelfSigned;
+    const valid = (): boolean => this.passkeyAttempt === attempt && this.serverUrl === serverUrl;
+    this.loading = true; this.isError = false;
     try {
-      MoviePilotRepository.shared().transport.setAllowSelfSigned(this.allowSelfSigned);
-      const res = await MoviePilotRepository.shared().login(this.serverUrl, this.username, this.password, this.otpCode);
-      if (res.success) {
-        if (this.rememberCreds) {
-          await NativeHuksStore.shared().saveCredentials(this.serverUrl, this.username.trim(), this.password);
-        } else {
-          await NativeHuksStore.shared().clearCredentials(this.serverUrl);
-        }
-        this.onLoginSuccess(res.token, res.userName, res.isSuperuser, res.avatar, this.keepLogin, res.userLevel ?? 1);
+      const repo = MoviePilotRepository.shared();
+      repo.transport.setAllowSelfSigned(selfSigned);
+      const result = await repo.login(serverUrl, username, password, otp, valid);
+      if (!valid() || result.canceled) { return; }
+      if (result.success) {
+        await repo.commitLogin(result, keepLogin, selfSigned,
+          { username: username, password: password }, remember, valid, (): void => {
+            if (valid() && repo.isCommittedLogin(result)) { this.onLoginSuccess(result); }
+          });
       } else {
-        this.showOtp = res.requiresOtp || this.showOtp;
-        if (res.message && res.message.includes('Cloudflare Access')) {
-          this.cfChallengeDetected = true;
-        }
-        this.notice = res.message || '登录失败';
-        this.isError = true;
+        this.showOtp = result.requiresOtp || this.showOtp;
+        this.cfChallengeDetected = result.message.includes('Cloudflare Access');
+        this.notice = result.message || '登录失败'; this.isError = true;
       }
-    } catch {
-      this.notice = '网络请求失败，请检查服务地址或局域网连通性';
+    } catch (error) {
+      if (!valid()) { return; }
+      const message = (error as Error).message || '';
+      this.notice = message.includes('保存') || message.includes('存储') ? message : '网络请求失败，请检查服务地址或局域网连通性';
       this.isError = true;
-    }
-    this.loading = false;
+    } finally { if (valid()) { this.loading = false; } }
   }
 
-  /** 明确点击后直接调用系统 FIDO2 认证器，不创建 ArkWeb 或浏览器会话。 */
+  /** 系统通行密钥与密码共用页面和持久化归属，系统结果本身不会提前激活会话。 */
   private async submitPasskeyLogin(): Promise<void> {
     if (!this.serverUrl || this.loading || this.passkeyLoading || this.cfBusy) { return; }
-    this.passkeyLoading = true;
-    this.isError = false;
-    const attempt = ++this.passkeyAttempt;
-    const serverUrl = this.serverUrl;
+    this.cancelPasskeyAuthentication();
+    const attempt = this.passkeyAttempt; const serverUrl = this.serverUrl; const username = this.username;
+    const keepLogin = this.keepLogin; const selfSigned = this.allowSelfSigned;
+    const valid = (): boolean => this.passkeyAttempt === attempt && this.serverUrl === serverUrl;
+    this.passkeyLoading = true; this.isError = false;
     try {
-      MoviePilotRepository.shared().transport.setAllowSelfSigned(this.allowSelfSigned);
+      const repo = MoviePilotRepository.shared();
+      repo.transport.setAllowSelfSigned(selfSigned);
       const context = getContext(this) as common.UIAbilityContext;
-      const result = await MoviePilotRepository.shared().loginWithNativePasskey(
-        serverUrl,
-        this.username,
-        (optionsJson: string) => NativePasskeyAuthenticator.authenticate(context, optionsJson),
-        () => this.passkeyAttempt === attempt && this.serverUrl === serverUrl
-      );
-      if (this.passkeyAttempt !== attempt) { return; }
+      const result = await repo.loginWithNativePasskey(serverUrl, username,
+        (optionsJson: string) => NativePasskeyAuthenticator.authenticate(context, optionsJson), valid);
+      if (!valid() || result.canceled) { return; }
       if (result.success) {
-        this.onLoginSuccess(result.token, result.userName, result.isSuperuser, result.avatar, this.keepLogin, result.userLevel ?? 1);
-      } else if (!result.canceled) {
-        if (result.message.includes('Cloudflare Access')) { this.cfChallengeDetected = true; }
-        this.notice = result.message || '未能完成通行密钥验证，请重新尝试。';
-        this.isError = true;
+        await repo.commitLogin(result, keepLogin, selfSigned, null, null, valid, (): void => {
+          if (valid() && repo.isCommittedLogin(result)) { this.onLoginSuccess(result); }
+        });
+      } else {
+        this.cfChallengeDetected = result.message.includes('Cloudflare Access');
+        this.notice = result.message || '未能完成通行密钥验证，请重新尝试。'; this.isError = true;
       }
-    } catch {
-      if (this.passkeyAttempt !== attempt) { return; }
-      this.notice = '未能完成通行密钥验证，请重新尝试。';
+    } catch (error) {
+      if (!valid()) { return; }
+      const message = (error as Error).message || '';
+      this.notice = message.includes('保存') || message.includes('存储') ? message : '未能完成通行密钥验证，请重新尝试。';
       this.isError = true;
-    } finally {
-      if (this.passkeyAttempt === attempt) { this.passkeyLoading = false; }
-    }
+    } finally { if (valid()) { this.passkeyLoading = false; } }
   }
 
-  /** 页面离开或实例切换后作废当前挑战，迟到的系统结果不能提交或激活会话。 */
+  /** 关闭记忆立即清除当前实例密码，迟到失败只反馈给原页面与原选择。 */
+  private updateRememberCredentials(value: boolean): void {
+    this.cancelPasskeyAuthentication();
+    this.rememberCreds = value;
+    if (value) { return; }
+    const serverUrl = this.serverUrl; const attempt = this.passkeyAttempt;
+    NativeHuksStore.shared().clearCredentials(serverUrl).catch(() => {
+      if (serverUrl !== this.serverUrl || attempt !== this.passkeyAttempt) { return; }
+      this.notice = '无法清除已记住的密码，请重试'; this.isError = true;
+    });
+  }
+
+  /** 任何身份输入变化、离页或切换都同步撤销网络结果及挂起的安全存储提交。 */
   private cancelPasskeyAuthentication(): void {
     this.passkeyAttempt++;
-    this.passkeyLoading = false;
+    MoviePilotRepository.shared().cancelLoginAttempt();
+    this.passkeyLoading = false; this.loading = false; this.cfBusy = false;
   }
 
+  /** 在短横屏中压缩表单留白。 */
   private isShortLandscape(): boolean {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
 
+  /** 沿用原生弹窗，选择后更新当前服务的语言。 */
   @Builder
   languageSheetBuilder() {
-    Column({ space: 12 }) {
-      HarmonySheetHeader({
-        title: '选择界面语言',
-        cancelText: '关闭',
-        onCancel: () => { this.showLangSheet = false; }
-      })
-      Scroll() {
-        Column({ space: 10 }) {
-          ForEach(LOCALE_OPTIONS, (opt: LocaleOptionItem) => {
-            Column() {
-              CinematicPanel({ panelPadding: 14, cornerRadius: 16, interactive: true }) {
-                Row() {
-                  Text(opt.label)
-                    .fontSize(15)
-                    .fontWeight(this.locale === opt.code ? FontWeight.Bold : FontWeight.Medium)
-                    .fontColor(this.locale === opt.code ? this.accentHex : mpPrimaryText(this.isDark))
-                    .layoutWeight(1)
-                  if (this.locale === opt.code) {
-                    SymbolGlyph($r('sys.symbol.checkmark'))
-                      .fontSize(18)
-                      .fontColor([this.accentHex])
-                  }
-                }
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .onClick(() => {
-              this.locale = opt.code;
-              NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
-              this.showLangSheet = false;
-            })
-          }, (opt: LocaleOptionItem) => opt.code)
-        }
-        .width('100%')
+    HarmonyLanguageSelection({
+      locale: this.locale,
+      onCancel: () => { this.showLangSheet = false; },
+      onSelect: (code: string) => {
+        HarmonyAppearanceStore.selectLanguage(code, RustCoreBridge.normalizeServerAddress(this.serverUrl));
+        NativeHuksStore.shared().saveAppearanceJson(HarmonyAppearanceStore.exportSnapshot()).catch(() => {});
+        this.showLangSheet = false;
       }
-      .scrollBar(BarState.Off)
-      .width('100%')
-    }
-    .padding(20)
-    .width('100%')
+    })
   }
 
   @Builder
   serverPillBuilder() {
-    Text(`● ${this.serverUrl}`)
-      .fontSize(12)
-      .fontWeight(FontWeight.Medium)
-      .fontColor(this.isDark ? '#75E6A3' : '#18794E')
-      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-      .borderRadius(16)
-      .backgroundColor(this.isDark ? '#1EFFFFFF' : '#1418794E')
-      .border({ width: 0.6, color: this.isDark ? '#33FFFFFF' : '#3318794E', radius: 16 })
-      .maxLines(1)
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .onClick(() => this.onSwitchServer())
+    Row({ space: 7 }) {
+      Circle({ width: 7, height: 7 })
+        .fill(GeneratedDesignTokens.semanticColor('success', this.isDark))
+      Text(this.serverUrl)
+        .fontSize(12.5)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(mpSecondaryText(this.isDark))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 260 })
+      SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+        .fontSize(12)
+        .fontColor([HarmonyThemeColors.mutedText(this.isDark)])
+    }
+    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+    .borderRadius(16)
+    .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
+    .border({ width: 0.7, color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark), radius: 16 })
+    .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换服务地址'))
+    .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
+  }
+
+  /** 登录页单屏状态提示条，仅在报错、成功回执或需要输入 OTP 时出现。 */
+  private activeNoticeText(): string {
+    if (this.notice.trim().length > 0) {
+      return harmonyText(this.locale, this.getUIContext(), this.notice);
+    }
+    if (this.showOtp) {
+      return harmonyText(this.locale, this.getUIContext(), '请输入验证器当前显示的 6 位验证码，即将过期时请等待刷新。');
+    }
+    return '';
+  }
+
+  /** 返回当前状态提示条对应的语义强调色。 */
+  private activeNoticeTint(): string {
+    if (this.isError) {
+      return GeneratedDesignTokens.semanticColor('danger', this.isDark);
+    }
+    if (this.notice.includes('成功')) {
+      return GeneratedDesignTokens.semanticColor('success', this.isDark);
+    }
+    return this.accentHex;
+  }
+
+  /** 登录页行内紧凑偏好复选区，替代占整张卡片的两行独立开关。 */
+  @Builder
+  private loginPreferenceStripBuilder() {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+      Row({ space: 8 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.keepLogin) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(12)
+              .fontColor([Color.White])
+          }
+        }
+        .width(20)
+        .height(20)
+        .borderRadius(6)
+        .backgroundColor(this.keepLogin ? this.accentHex : Color.Transparent)
+        .border({
+          width: this.keepLogin ? 0 : 1.4,
+          color: this.keepLogin ? this.accentHex : HarmonyThemeColors.mutedText(this.isDark),
+          radius: 6
+        })
+
+        Text(harmonyText(this.locale, this.getUIContext(), '保持登录'))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpPrimaryText(this.isDark))
+      }
+      .height(44)
+      .padding({ left: 6, right: 22 })
+      .onClick(() => {
+        this.cancelPasskeyAuthentication();
+        this.keepLogin = !this.keepLogin;
+      })
+
+      Row({ space: 8 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.rememberCreds) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(12)
+              .fontColor([Color.White])
+          }
+        }
+        .width(20)
+        .height(20)
+        .borderRadius(6)
+        .backgroundColor(this.rememberCreds ? this.accentHex : Color.Transparent)
+        .border({
+          width: this.rememberCreds ? 0 : 1.4,
+          color: this.rememberCreds ? this.accentHex : HarmonyThemeColors.mutedText(this.isDark),
+          radius: 6
+        })
+
+        Text(harmonyText(this.locale, this.getUIContext(), '记住账号密码'))
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpPrimaryText(this.isDark))
+      }
+      .height(44)
+      .padding({ left: 4, right: 8 })
+      .onClick(() => {
+        this.updateRememberCredentials(!this.rememberCreds);
+      })
+    }
+    .width('100%')
+  }
+
+  /** 登录页单行 Cloudflare Access 状态条，仅在已授权、认证中或收到网关质询时展示。 */
+  @Builder
+  private compactCloudflareStripBuilder() {
+    Row({ space: 8 }) {
+      if (this.cfBusy) {
+        LoadingProgress()
+          .width(15)
+          .height(15)
+          .color(GeneratedDesignTokens.semanticColor('warning', this.isDark))
+      } else {
+        SymbolGlyph($r(this.cfAuthorized ? 'sys.symbol.checkmark_shield' : 'sys.symbol.lock_shield'))
+          .fontSize(16)
+          .fontColor([
+            this.cfAuthorized
+              ? GeneratedDesignTokens.semanticColor('success', this.isDark)
+              : GeneratedDesignTokens.semanticColor('warning', this.isDark)
+          ])
+      }
+
+      Text(harmonyText(
+        this.locale,
+        this.getUIContext(),
+        this.cfBusy
+          ? '正在进行 Cloudflare Access 认证…'
+          : (this.cfAuthorized ? 'Cloudflare Access 已授权' : '当前服务要求 Cloudflare Access 授权')
+      ))
+        .fontSize(12.5)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(
+          this.cfAuthorized
+            ? GeneratedDesignTokens.semanticColor('success', this.isDark)
+            : mpSecondaryText(this.isDark)
+        )
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+
+      if (this.cfAuthorized && !this.cfBusy) {
+        Text(harmonyText(this.locale, this.getUIContext(), '清除'))
+          .fontSize(12.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(GeneratedDesignTokens.semanticColor('danger', this.isDark))
+          .padding({ left: 8, right: 4, top: 4, bottom: 4 })
+          .onClick(() => this.clearCloudflareAccess())
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+    .borderRadius(14)
+    .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
+    .border({ width: 0.7, color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark), radius: 14 })
+  }
+
+  /** 底部中性设备 SMB 入口胶囊，不附加语义彩底以弱化于主登录操作。 */
+  @Builder
+  private deviceSmbPillBuilder() {
+    Button() {
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.folder'))
+          .fontSize(15)
+          .fontColor([mpSecondaryText(this.isDark)])
+        Text(harmonyText(this.locale, this.getUIContext(), '设备 SMB'))
+          .fontSize(13.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpPrimaryText(this.isDark))
+        SymbolGlyph($r('sys.symbol.chevron_forward'))
+          .fontSize(12)
+          .fontColor([HarmonyThemeColors.mutedText(this.isDark)])
+      }
+      .justifyContent(FlexAlign.Center)
+      .padding({ left: 16, right: 14 })
+    }
+    .height(44)
+    .borderRadius(22)
+    .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
+    .border({
+      width: 0.7,
+      color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark),
+      radius: 22
+    })
+    .onClick(() => { this.onOpenDeviceSmb(); })
   }
 
   @Builder
   loginFormBodyBuilder() {
-    Column({ space: this.isShortLandscape() ? 12 : 16 }) {
-      CinematicPanel({ panelPadding: 14 }) {
-        Column({ space: 10 }) {
-          TextInput({ placeholder: this.locale === 'en-US' ? 'Username' : '用户名', text: this.username })
+    Column({ space: 0 }) {
+      if (this.activeNoticeText().length > 0) {
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.lock_shield'))
+            .fontSize(15)
+            .fontColor([this.activeNoticeTint()])
+          Text(this.activeNoticeText())
+            .fontSize(12.5)
             .fontColor(mpPrimaryText(this.isDark))
-            .placeholderColor(mpSecondaryText(this.isDark))
-            .backgroundColor(Color.Transparent)
-            .onChange((v: string) => { this.username = v; })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+        .margin({ bottom: 16 })
+        .borderRadius(14)
+        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.activeNoticeTint(), this.isDark ? '24' : '18'))
+        .border({
+          width: 0.7,
+          color: HarmonyAppearanceStore.withAlpha(this.activeNoticeTint(), this.isDark ? '5A' : '42'),
+          radius: 14
+        })
+      }
 
-          Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-          Row({ space: 6 }) {
-            TextInput({ placeholder: this.locale === 'en-US' ? 'Password' : '密码', text: this.password })
-              .type(this.showPassword ? InputType.Normal : InputType.Password)
-              .showPasswordIcon(false)
+      CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
+        Column({ space: 0 }) {
+          Row({ space: 12 }) {
+            SymbolGlyph($r('sys.symbol.person_fill'))
+              .fontSize(19)
+              .fontColor([mpSecondaryText(this.isDark)])
+            TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '用户名'), text: this.username })
+              .fontSize(16)
               .fontColor(mpPrimaryText(this.isDark))
               .placeholderColor(mpSecondaryText(this.isDark))
               .backgroundColor(Color.Transparent)
+              .padding({ left: 0, right: 0 })
               .layoutWeight(1)
-              .onChange((v: string) => { this.password = v; })
+              .onChange((v: string) => {
+                this.cancelPasskeyAuthentication();
+                if (v !== this.username) {
+                  this.notice = '';
+                  this.isError = false;
+                }
+                this.username = v;
+              })
+          }
+          .width('100%')
+          .constraintSize({ minHeight: 56 })
+          .padding({ left: 18, right: 18, top: 4, bottom: 4 })
+
+          Divider().color(HarmonyThemeColors.divider(this.isDark)).margin({ left: 18, right: 18 })
+
+          Row({ space: 12 }) {
+            SymbolGlyph($r('sys.symbol.lock_fill'))
+              .fontSize(19)
+              .fontColor([mpSecondaryText(this.isDark)])
+            TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '密码'), text: this.password })
+              .type(this.showPassword ? InputType.Normal : InputType.Password)
+              .showPasswordIcon(false)
+              .fontSize(16)
+              .fontColor(mpPrimaryText(this.isDark))
+              .placeholderColor(mpSecondaryText(this.isDark))
+              .backgroundColor(Color.Transparent)
+              .padding({ left: 0, right: 0 })
+              .layoutWeight(1)
+              .onChange((v: string) => {
+                this.cancelPasskeyAuthentication();
+                if (v !== this.password) {
+                  this.notice = '';
+                  this.isError = false;
+                }
+                this.password = v;
+              })
               .onSubmit(() => this.submitLogin())
 
             Button({ type: ButtonType.Circle }) {
               SymbolGlyph($r(this.showPassword ? 'sys.symbol.eye_slash' : 'sys.symbol.eye'))
-                .fontSize(18)
+                .fontSize(19)
                 .fontColor([mpSecondaryText(this.isDark)])
             }
-            .width(36)
-            .height(36)
+            .width(40)
+            .height(40)
             .backgroundColor(Color.Transparent)
-            .accessibilityText(this.showPassword ? '隐藏密码' : '显示密码')
+            .accessibilityText(harmonyText(this.locale, this.getUIContext(), this.showPassword ? '隐藏密码' : '显示密码'))
             .onClick(() => { this.showPassword = !this.showPassword; })
           }
           .width('100%')
+          .constraintSize({ minHeight: 56 })
+          .padding({ left: 18, right: 12, top: 4, bottom: 4 })
 
           if (this.showOtp) {
-            Divider().color(HarmonyThemeColors.divider(this.isDark))
-            TextInput({ placeholder: '6 位动态验证码 (OTP)', text: this.otpCode })
-              .type(InputType.Number)
-              .fontColor(mpPrimaryText(this.isDark))
-              .placeholderColor(mpSecondaryText(this.isDark))
-              .backgroundColor(Color.Transparent)
-              .onChange((v: string) => { this.otpCode = v; })
-              .onSubmit(() => this.submitLogin())
+            Divider().color(HarmonyThemeColors.divider(this.isDark)).margin({ left: 18, right: 18 })
+            Row({ space: 12 }) {
+              SymbolGlyph($r('sys.symbol.lock_shield'))
+                .fontSize(19)
+                .fontColor([this.accentHex])
+              TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '6 位动态验证码 (OTP)'), text: this.otpCode })
+                .type(InputType.Number)
+                .fontSize(16)
+                .fontColor(mpPrimaryText(this.isDark))
+                .placeholderColor(mpSecondaryText(this.isDark))
+                .backgroundColor(Color.Transparent)
+                .padding({ left: 0, right: 0 })
+                .layoutWeight(1)
+                .onChange((v: string) => {
+                  this.cancelPasskeyAuthentication();
+                  this.otpCode = v;
+                })
+                .onSubmit(() => this.submitLogin())
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 56 })
+            .padding({ left: 18, right: 18, top: 4, bottom: 4 })
           }
         }
       }
 
-      CinematicPanel({ panelPadding: 14 }) {
-        Column({ space: 8 }) {
-          Row() {
-            Text('保持登录').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.keepLogin })
-              .selectedColor(this.accentHex)
-              .onChange((v: boolean) => { this.keepLogin = v; })
-          }.width('100%')
-
-          Divider().color(HarmonyThemeColors.divider(this.isDark))
-
-          Row() {
-            Text('记住账号密码').fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.rememberCreds })
-              .selectedColor(this.accentHex)
-              .onChange((v: boolean) => { this.rememberCreds = v; })
-          }.width('100%')
-        }
+      Column() {
+        this.loginPreferenceStripBuilder()
       }
+      .width('100%')
+      .margin({ top: 12 })
 
-      Text(this.notice)
-        .fontSize(12)
-        .fontColor(this.isError ? GeneratedDesignTokens.semanticColor('danger', this.isDark) : mpSecondaryText(this.isDark))
-        .width('100%')
+      Column() {
+        this.primaryLoginButtonBuilder()
+      }
+      .width('100%')
+      .margin({ top: this.isShortLandscape() ? 12 : 18 })
 
-      this.primaryLoginButtonBuilder()
       if (this.passkeySupported || this.serverUrl.trim().length > 0) {
-        Row({ space: 10 }) {
+        Row({ space: 12 }) {
           if (this.passkeySupported) {
             this.passkeyButtonBuilder()
           }
@@ -812,50 +1163,27 @@ export struct HarmonyLoginPage {
           }
         }
         .width('100%')
+        .margin({ top: 14 })
       }
 
-      if (this.cfAuthorized || this.cfChallengeDetected) {
-        CinematicPanel({ panelPadding: 14 }) {
-          Column({ space: 10 }) {
-            Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.lock_shield'))
-                .fontSize(18)
-                .fontColor([this.cfAuthorized ? '#2FB36D' : this.accentHex])
-              Column({ space: 2 }) {
-                Text(
-                  this.cfAuthorized ? 'Cloudflare Access 已授权' : '检测到 Cloudflare Access 验证要求'
-                )
-                  .fontSize(14)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(mpPrimaryText(this.isDark))
-                Text(
-                  this.cfAuthorized
-                    ? '已获取同源网关凭据，不影响 MoviePilot 账号令牌'
-                    : '当前服务位于 Cloudflare Access 保护后，请先完成网关授权'
-                )
-                  .fontSize(11)
-                  .fontColor(this.cfAuthorized ? '#2FB36D' : mpSecondaryText(this.isDark))
-              }
-              .alignItems(HorizontalAlign.Start)
-              .layoutWeight(1)
-            }
-            .width('100%')
-
-            if (this.cfAuthorized) {
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-              Text('清除 Cloudflare Access 授权')
-                .fontSize(13)
-                .fontColor(GeneratedDesignTokens.semanticColor('danger', this.isDark))
-                .width('100%')
-                .onClick(() => this.clearCloudflareAccess())
-            }
-          }
-          .width('100%')
+      if (this.cfAuthorized || this.cfChallengeDetected || this.cfBusy) {
+        Column() {
+          this.compactCloudflareStripBuilder()
         }
+        .width('100%')
+        .margin({ top: 14 })
       }
+
+      Text(harmonyText(this.locale, this.getUIContext(), '密码仅在本机加密安全保存，验证码不会保存。'))
+        .fontSize(12)
+        .fontColor(HarmonyThemeColors.mutedText(this.isDark))
+        .textAlign(TextAlign.Center)
+        .width('100%')
+        .padding({ left: 8, right: 8 })
+        .margin({ top: 16 })
     }
     .width('100%')
-    .constraintSize({ maxWidth: 460 })
+    .constraintSize({ maxWidth: 440 })
   }
 
   /** 登录主按钮在所有屏幕方向下保持独立完整宽度。 */
@@ -866,7 +1194,7 @@ export struct HarmonyLoginPage {
         if (this.loading) {
           LoadingProgress().width(18).height(18).color(Color.White)
         }
-        Text(this.loading ? '正在登录...' : (this.locale === 'en-US' ? 'Sign In' : '登录'))
+        Text(harmonyText(this.locale, this.getUIContext(), this.loading ? '正在登录...' : '登录'))
           .fontSize(16)
           .fontWeight(FontWeight.Medium)
           .fontColor(
@@ -889,7 +1217,7 @@ export struct HarmonyLoginPage {
     .onClick(() => this.submitLogin())
   }
 
-  /** 通行密钥图标按钮按次级认证行的可用宽度自适应。 */
+  /** 通行密钥图标按钮按次级认证行的可用宽度自适应，使用主题强调色着色。 */
   @Builder
   private passkeyButtonBuilder() {
     Button() {
@@ -897,12 +1225,12 @@ export struct HarmonyLoginPage {
         if (this.passkeyLoading) {
           LoadingProgress().width(16).height(16).color(this.accentHex)
         } else {
-          SymbolGlyph($r('sys.symbol.lock_shield'))
+          SymbolGlyph($r('sys.symbol.key'))
             .fontSize(15)
             .fontColor([(!this.loading && !this.cfBusy) ? this.accentHex : mpSecondaryText(this.isDark)])
         }
-        Text(this.locale === 'en-US' ? 'Passkey' : '通行密钥')
-          .fontSize(12)
+        Text(harmonyText(this.locale, this.getUIContext(), '通行密钥'))
+          .fontSize(12.5)
           .fontWeight(FontWeight.Medium)
           .fontColor((!this.loading && !this.cfBusy) ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
           .maxLines(1)
@@ -912,32 +1240,36 @@ export struct HarmonyLoginPage {
       .padding({ left: 12, right: 12 })
     }
     .layoutWeight(1)
-    .height(44)
-    .borderRadius(22)
-    .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '24' : '18'))
+    .height(46)
+    .borderRadius(23)
+    .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '2E' : '20'))
     .border({
       width: 0.85,
-      color: HarmonyAppearanceStore.withAlpha(this.accentHex, (!this.loading && !this.cfBusy) ? '6B' : '33'),
-      radius: 22
+      color: HarmonyAppearanceStore.withAlpha(this.accentHex, (!this.loading && !this.cfBusy) ? (this.isDark ? '75' : '5C') : '33'),
+      radius: 23
     })
     .enabled(!this.loading && !this.passkeyLoading && !this.cfBusy)
     .onClick(() => this.submitPasskeyLogin())
   }
 
-  /** Cloudflare Access 图标按钮与通行密钥按钮按当前可用数量等宽排列。 */
+  /** Cloudflare Access 图标按钮与通行密钥按钮按当前可用数量等宽排列，使用暖琥珀语义色区分。 */
   @Builder
   private cloudflareButtonBuilder() {
     Button() {
       Row({ space: 6 }) {
         if (this.cfBusy) {
-          LoadingProgress().width(16).height(16).color(this.accentHex)
+          LoadingProgress().width(16).height(16).color(GeneratedDesignTokens.semanticColor('warning', this.isDark))
         } else {
           SymbolGlyph($r('sys.symbol.lock_shield'))
             .fontSize(15)
-            .fontColor([(!this.loading && !this.passkeyLoading) ? this.accentHex : mpSecondaryText(this.isDark)])
+            .fontColor([
+              (!this.loading && !this.passkeyLoading)
+                ? GeneratedDesignTokens.semanticColor('warning', this.isDark)
+                : mpSecondaryText(this.isDark)
+            ])
         }
         Text('Cloudflare')
-          .fontSize(12)
+          .fontSize(12.5)
           .fontWeight(FontWeight.Medium)
           .fontColor((!this.loading && !this.passkeyLoading && !this.cfBusy) ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
           .maxLines(1)
@@ -947,22 +1279,37 @@ export struct HarmonyLoginPage {
       .padding({ left: 8, right: 8 })
     }
     .layoutWeight(1)
-    .height(44)
-    .borderRadius(22)
-    .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '24' : '18'))
-    .border({ width: 0.85, color: HarmonyAppearanceStore.withAlpha(this.accentHex, (!this.loading && !this.passkeyLoading && !this.cfBusy) ? '6B' : '33'), radius: 22 })
+    .height(46)
+    .borderRadius(23)
+    .backgroundColor(
+      HarmonyAppearanceStore.withAlpha(
+        GeneratedDesignTokens.semanticColor('warning', this.isDark),
+        this.isDark ? '2E' : '20'
+      )
+    )
+    .border({
+      width: 0.85,
+      color: HarmonyAppearanceStore.withAlpha(
+        GeneratedDesignTokens.semanticColor('warning', this.isDark),
+        (!this.loading && !this.passkeyLoading && !this.cfBusy) ? (this.isDark ? '70' : '5C') : '33'
+      ),
+      radius: 23
+    })
     .enabled(!this.loading && !this.passkeyLoading && !this.cfBusy && this.serverUrl.trim().length > 0)
     .onClick(() => this.authenticateCloudflareAccess())
   }
 
+  /** 网关认证回调同样绑定原实例，离页后不再改写表单。 */
   private async authenticateCloudflareAccess(): Promise<void> {
     if (!this.serverUrl) { return; }
+    const serverUrl = this.serverUrl; const attempt = this.passkeyAttempt;
+    const valid = (): boolean => attempt === this.passkeyAttempt && serverUrl === this.serverUrl;
     this.cfBusy = true;
     this.isError = false;
     try {
       const ctx = getContext(this) as common.UIAbilityContext;
       await CloudflareAccessOAuthManager.shared().authenticate(
-        this.serverUrl,
+        serverUrl,
         this.allowSelfSigned,
         (authorizeUrl: string) => {
           const want: Want = {
@@ -970,26 +1317,31 @@ export struct HarmonyLoginPage {
             entities: ['entity.system.browsable'],
             uri: authorizeUrl
           };
-          ctx.startAbility(want).catch(() => {});
+          if (valid()) { ctx.startAbility(want).catch(() => {}); }
         }
       );
+      if (!valid()) { return; }
       this.cfAuthorized = true;
       this.cfChallengeDetected = false;
       this.notice = 'Cloudflare Access 认证成功，请继续登录';
       this.isError = false;
       MoviePilotRepository.shared().probeNativePasskeyEnabled(this.serverUrl).then((enabled: boolean) => {
-        this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled;
+        if (valid()) { this.passkeySupported = NativePasskeyAuthenticator.isSupported() && enabled; }
       }).catch(() => {});
     } catch (e) {
+      if (!valid()) { return; }
       this.notice = (e as Error).message || 'Cloudflare Access 认证失败';
       this.isError = true;
     }
-    this.cfBusy = false;
+    if (valid()) { this.cfBusy = false; }
   }
 
+  /** 清理网关时只更新发起页面，避免串到后来的实例。 */
   private async clearCloudflareAccess(): Promise<void> {
     if (!this.serverUrl) { return; }
-    await CloudflareAccessOAuthManager.shared().clearSession(this.serverUrl);
+    const serverUrl = this.serverUrl; const attempt = this.passkeyAttempt;
+    await CloudflareAccessOAuthManager.shared().clearSession(serverUrl);
+    if (attempt !== this.passkeyAttempt || serverUrl !== this.serverUrl) { return; }
     this.cfAuthorized = false;
     this.notice = '已清除当前服务的 Cloudflare Access 授权';
     this.isError = false;
@@ -1003,7 +1355,7 @@ export struct HarmonyLoginPage {
           SymbolGlyph($r('sys.symbol.chevron_backward'))
             .fontSize(14)
             .fontColor([mpPrimaryText(this.isDark)])
-          Text(this.locale === 'en-US' ? 'Switch' : '切换')
+          Text(harmonyText(this.locale, this.getUIContext(), '切换'))
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
@@ -1013,21 +1365,25 @@ export struct HarmonyLoginPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(18)
         .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
-        .accessibilityText('切换服务地址')
-        .onClick(() => this.onSwitchServer())
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换服务地址'))
+        .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
 
-        Text(this.locale === 'en-US' ? 'Sign In' : (this.locale === 'zh-TW' ? '登錄' : '登录'))
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(mpPrimaryText(this.isDark))
-          .layoutWeight(1)
-          .textAlign(TextAlign.Center)
+        if (this.isShortLandscape()) {
+          Text(harmonyText(this.locale, this.getUIContext(), '登录'))
+            .fontSize(17)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+        } else {
+          Blank().layoutWeight(1)
+        }
 
         Row({ space: 4 }) {
           SymbolGlyph($r('sys.symbol.worldclock'))
             .fontSize(13)
             .fontColor([mpPrimaryText(this.isDark)])
-          Text(shortLocaleBadge(this.locale))
+          Text(harmonyLocaleOption(this.locale).shortLabel)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
@@ -1037,7 +1393,7 @@ export struct HarmonyLoginPage {
         .justifyContent(FlexAlign.Center)
         .borderRadius(18)
         .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
-        .accessibilityText('切换界面语言')
+        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换界面语言'))
         .onClick(() => { this.showLangSheet = true; })
       }
       .width('100%')
@@ -1070,7 +1426,7 @@ export struct HarmonyLoginPage {
           .alignItems(HorizontalAlign.Center)
 
           Scroll() {
-            Column() {
+            Column({ space: 12 }) {
               this.loginFormBodyBuilder()
             }
             .width('100%')
@@ -1086,29 +1442,45 @@ export struct HarmonyLoginPage {
         .padding({ left: 20 + this.safeLeftVp, right: 20 + this.safeRightVp })
       } else {
         Scroll() {
-          Column({ space: 16 }) {
-            Image($r('app.media.brandmark'))
-              .width(82)
-              .height(82)
-              .borderRadius(20)
-              .margin({ top: 14 })
-              .shadow({ radius: 20, color: HarmonyAppearanceStore.withAlpha(this.accentHex, '55') })
+          Column({ space: 0 }) {
+            Column({ space: 12 }) {
+              Row({ space: 13 }) {
+                Image($r('app.media.brandmark'))
+                  .width(44)
+                  .height(44)
+                  .borderRadius(12)
 
-            Text('MoviePilot')
-              .fontSize(26)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(mpPrimaryText(this.isDark))
+                Column({ space: 2 }) {
+                  Text(harmonyText(this.locale, this.getUIContext(), '登录'))
+                    .fontSize(26)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                  Text('MoviePilot')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpSecondaryText(this.isDark))
+                }
+                .alignItems(HorizontalAlign.Start)
+              }
 
-            this.serverPillBuilder()
+              this.serverPillBuilder()
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: 440 })
+            .alignItems(HorizontalAlign.Start)
+            .margin({
+              top: Math.max(28, Math.round(this.windowHeightVp * 0.06)),
+              bottom: 26
+            })
 
             this.loginFormBodyBuilder()
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)
           .padding({
-            left: 20 + this.safeLeftVp,
-            right: 20 + this.safeRightVp,
-            bottom: Math.max(32, this.safeBottomVp + 20)
+            left: 22 + this.safeLeftVp,
+            right: 22 + this.safeRightVp,
+            bottom: Math.max(28, this.safeBottomVp + 18)
           })
         }
         .scrollBar(BarState.Off)

@@ -303,6 +303,9 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
 
   private var isDragging: Bool = false
   private var isIdleDocked: Bool = false
+  private var desiredDocked: Bool = false
+  private var desiredDockOnLeft: Bool = false
+  private var canvasStateSyncScheduled: Bool = false
   private var lastLayoutSize: CGSize = .zero
   private var lastReportedRect: CGRect = .zero
   private var lastReportedDragging: Bool = false
@@ -449,13 +452,6 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     self.verticalBarEdge = verticalBarEdge
     self.isCompactVerticalClass = isCompactVerticalClass
 
-    if canvasState.isThinking != thinking {
-      canvasState.isThinking = thinking
-    }
-    if canvasState.motionActive != motionActive {
-      canvasState.motionActive = motionActive
-    }
-
     if thinkingChanged && thinking {
       isIdleDocked = false
       idleDockTask?.cancel()
@@ -475,9 +471,6 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
         randomIdleTask = nil
         if isDragging {
           isDragging = false
-          if canvasState.isDragging {
-            canvasState.isDragging = false
-          }
           repositionAndReport(animated: false, forceReport: true)
         }
       }
@@ -487,6 +480,33 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
       repositionAndReport(animated: false)
     } else if bounds.width > 1, bounds.height > 1, !isDragging {
       reportHitRect(center: mascotBox.center, dragging: false)
+    }
+
+    scheduleCanvasStateSync()
+  }
+
+  /// 将画布 `@Published` 状态变更合并投递到下一主线程循环，避免 `updateUIView`/`layoutSubviews` 期间同步触发 SwiftUI 状态发布告警。
+  private func scheduleCanvasStateSync() {
+    guard !canvasStateSyncScheduled else { return }
+    canvasStateSyncScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.canvasStateSyncScheduled = false
+      if self.canvasState.isThinking != self.thinking {
+        self.canvasState.isThinking = self.thinking
+      }
+      if self.canvasState.motionActive != self.motionActive {
+        self.canvasState.motionActive = self.motionActive
+      }
+      if self.canvasState.isDocked != self.desiredDocked {
+        self.canvasState.isDocked = self.desiredDocked
+      }
+      if self.canvasState.dockOnLeft != self.desiredDockOnLeft {
+        self.canvasState.dockOnLeft = self.desiredDockOnLeft
+      }
+      if self.canvasState.isDragging != self.isDragging {
+        self.canvasState.isDragging = self.isDragging
+      }
     }
   }
 
@@ -569,15 +589,9 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     let effectiveDocked = isIdleDocked && !isDragging && !thinking && edge.canDock
     let targetCenter = CGPoint(x: effectiveDocked ? edge.dockedX : base.x, y: base.y)
 
-    if canvasState.isDocked != effectiveDocked {
-      canvasState.isDocked = effectiveDocked
-    }
-    if canvasState.dockOnLeft != edge.dockLeft {
-      canvasState.dockOnLeft = edge.dockLeft
-    }
-    if canvasState.isDragging != isDragging {
-      canvasState.isDragging = isDragging
-    }
+    desiredDocked = effectiveDocked
+    desiredDockOnLeft = edge.dockLeft
+    scheduleCanvasStateSync()
 
     mascotBox.layer.removeAllAnimations()
     if animated && !UIAccessibility.isReduceMotionEnabled {
@@ -654,6 +668,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
 
       isIdleDocked = false
       isDragging = true
+      desiredDocked = false
       canvasState.isDocked = false
       canvasState.isDragging = true
       canvasState.activeAction = nil

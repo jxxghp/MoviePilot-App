@@ -11,7 +11,7 @@ import SwiftUI
 /// - 支持自动洗版与剧集「全集洗版」联动、TMDB 剧集组接口实时拉取、第 0 季（特别篇）~ 第 100 季、二级分类快选及多行自定义识别词。
 @MainActor
 struct NativeSubscribeEditorSheet: View {
-    /// 区分新增订阅、编辑订阅与编辑默认规则的表单模式。
+  /// 区分新增订阅、编辑订阅与编辑默认规则的表单模式。
   enum Mode: Equatable {
     case subscribe(id: Int, title: String)
     case create(NativeSubscribeCreateSeed)
@@ -21,9 +21,11 @@ struct NativeSubscribeEditorSheet: View {
   let session: NativeSession
   let mode: Mode
   let onSaved: () -> Void
+  let onDeleted: (() -> Void)?
   let onCreated: ((Int?) -> Void)?
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
   @State private var loaded: NativeSubscribeDetailDraft?
   @State private var draft = NativeSubscribeDetailDraft()
   @State private var ruleGroups: [String] = []
@@ -43,7 +45,7 @@ struct NativeSubscribeEditorSheet: View {
 
   @Environment(\.dismiss) private var dismiss
 
-    /// 标识自定义输入弹窗当前编辑的订阅字段。
+  /// 标识自定义输入弹窗当前编辑的订阅字段。
   private enum CustomInputTarget: Identifiable {
     case quality
     case resolution
@@ -91,20 +93,28 @@ struct NativeSubscribeEditorSheet: View {
     session: NativeSession,
     subscribeID: Int,
     title: String,
-    onSaved: @escaping () -> Void
+    onSaved: @escaping () -> Void,
+    onDeleted: (() -> Void)? = nil
   ) {
     self.session = session
     self.mode = .subscribe(id: subscribeID, title: title)
     self.onSaved = onSaved
+    self.onDeleted = onDeleted
     self.onCreated = nil
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
   }
 
   /// 提交前编辑新订阅，取消不会先行创建任何记录。
-  init(session: NativeSession, creating seed: NativeSubscribeCreateSeed, onSaved: @escaping (Int?) -> Void) {
+  init(
+    session: NativeSession, creating seed: NativeSubscribeCreateSeed,
+    onSaved: @escaping (Int?) -> Void
+  ) {
     self.session = session
     self.mode = .create(seed)
     self.onSaved = {}
+    self.onDeleted = nil
     self.onCreated = onSaved
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
   }
 
   /// 编辑全局默认订阅规则（电影 / 电视剧 / 音乐）。
@@ -116,7 +126,9 @@ struct NativeSubscribeEditorSheet: View {
     self.session = session
     self.mode = .defaultRule(mediaType: defaultMediaType)
     self.onSaved = onSaved
+    self.onDeleted = nil
     self.onCreated = nil
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
   }
 
   private var isDefaultMode: Bool {
@@ -145,9 +157,25 @@ struct NativeSubscribeEditorSheet: View {
     return lower == "电视剧" || lower == "tv" || lower == "series"
   }
 
+  /// 音乐订阅使用音质配置和独立站点范围。
   private var isMusicSubscribe: Bool {
     let lower = draft.mediaType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     return lower == "音乐" || lower == "music"
+  }
+
+  /// 保存前校验可见的集数，表单与保存方法共用同一条件。
+  private var validNumbers: Bool {
+    isDefaultMode || !isTvSubscribe
+      || (Self.validNumber(draft.totalText) && Self.validNumber(draft.startText))
+  }
+
+  /// 集数允许留空，禁止将小数、负数或溢出输入改写成其它合法值。
+  private static func validNumber(_ text: String, maximum: Int = Int(Int32.max)) -> Bool {
+    if text.isEmpty { return true }
+    guard text.utf8.allSatisfy({ (48...57).contains($0) }), let value = Int(text) else {
+      return false
+    }
+    return value <= maximum
   }
 
   private var hasChanges: Bool {
@@ -240,7 +268,7 @@ struct NativeSubscribeEditorSheet: View {
             Text(isSaving ? "保存中…" : "保存").fontWeight(.semibold)
           }
           .tint(.primary)
-          .disabled(isSaving || loaded == nil || !hasChanges)
+          .disabled(isSaving || loaded == nil || !hasChanges || !validNumbers)
           .accessibilityIdentifier("native-subscribe-editor-save")
         }
       }
@@ -267,6 +295,7 @@ struct NativeSubscribeEditorSheet: View {
           applyCustomPrompt(prompt, value: customInputBuffer)
           activeCustomPrompt = nil
         }
+        .disabled(prompt == .season && !Self.validNumber(customInputBuffer, maximum: 100))
         Button("取消", role: .cancel) {
           activeCustomPrompt = nil
         }
@@ -286,7 +315,21 @@ struct NativeSubscribeEditorSheet: View {
       }
     }
     .nativeGlassSheet()
-    .task { await load() }
+    .onChange(of: false) { enabled in
+      if !enabled, let loaded { draft.intervalText = loaded.intervalText }
+    }
+    .onChange(of: policyStore.isMusicEnabled) { enabled in
+      if !enabled && isMusicSubscribe { dismiss() }
+    }
+    .task {
+      await policyStore.ensureLoaded()
+      guard policyStore.isMusicEnabled || !isMusicSubscribe else {
+        dismiss()
+        return
+      }
+      await load()
+      if !policyStore.isMusicEnabled && isMusicSubscribe { dismiss() }
+    }
   }
 
   // MARK: - 0. 关联文件入口
@@ -352,7 +395,7 @@ struct NativeSubscribeEditorSheet: View {
     groupedSection("集数范围") {
       episodeNumberRow(
         label: "总集数",
-        value: $draft.totalEpisode,
+        text: $draft.totalText,
         emptyPlaceholder: "自动获取",
         unitSuffix: "集",
         id: "total-episode"
@@ -360,7 +403,7 @@ struct NativeSubscribeEditorSheet: View {
       CinematicFormDivider()
       episodeNumberRow(
         label: "开始集数",
-        value: $draft.startEpisode,
+        text: $draft.startText,
         emptyPlaceholder: "从第 1 集起",
         unitSuffix: "集",
         id: "start-episode"
@@ -408,6 +451,7 @@ struct NativeSubscribeEditorSheet: View {
     }
   }
 
+  /// 音乐默认规则和单条订阅共享格式及音质门槛，数值保持服务端单位。
   private var musicQualitySection: some View {
     groupedSection("音乐音质与洗版") {
       presetMenuRow(
@@ -424,11 +468,15 @@ struct NativeSubscribeEditorSheet: View {
         id: "audio-format"
       )
       CinematicFormDivider()
-      intMenuRow("最低码率", selection: $draft.minBitrate, options: Self.audioBitrateOptions)
+      intMenuRow(
+        "最低码率", selection: $draft.minBitrate, options: Self.audioBitrateOptions, id: "bitrate")
       CinematicFormDivider()
-      intMenuRow("最低位深", selection: $draft.minBitDepth, options: Self.audioBitDepthOptions)
+      intMenuRow(
+        "最低位深", selection: $draft.minBitDepth, options: Self.audioBitDepthOptions, id: "bit-depth")
       CinematicFormDivider()
-      intMenuRow("最低采样率", selection: $draft.minSampleRate, options: Self.audioSampleRateOptions)
+      intMenuRow(
+        "最低采样率", selection: $draft.minSampleRate, options: Self.audioSampleRateOptions,
+        id: "sample-rate")
       CinematicFormDivider()
       toggleRow("自动洗版（升级更高音质）", isOn: $draft.bestVersion, id: "best-version")
       if isDefaultMode {
@@ -514,7 +562,10 @@ struct NativeSubscribeEditorSheet: View {
           Text("指定剧集组").font(.body).foregroundStyle(.primary)
           Spacer(minLength: 8)
           Text(draft.episodeGroup.isEmpty ? "不指定" : (matchedName ?? draft.episodeGroup))
-            .font(matchedName == nil && !draft.episodeGroup.isEmpty ? .caption.monospaced() : .subheadline)
+            .font(
+              matchedName == nil && !draft.episodeGroup.isEmpty
+                ? .caption.monospaced() : .subheadline
+            )
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -700,7 +751,7 @@ struct NativeSubscribeEditorSheet: View {
     }
   }
 
-    /// 生成显示字段标题与当前值的统一菜单标签。
+  /// 生成显示字段标题与当前值的统一菜单标签。
   private func menuRowLabel(_ title: String, value: String, monospaced: Bool = false) -> some View {
     HStack(spacing: 10) {
       Text(title)
@@ -722,7 +773,7 @@ struct NativeSubscribeEditorSheet: View {
     .contentShape(Rectangle())
   }
 
-    /// 生成清除当前可选订阅值的快捷按钮。
+  /// 生成清除当前可选订阅值的快捷按钮。
   private func clearValueButton(action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: "xmark.circle.fill")
@@ -759,7 +810,7 @@ struct NativeSubscribeEditorSheet: View {
       .accessibilityIdentifier("native-subscribe-editor-\(id)")
   }
 
-    /// 构建同时支持预设选项和自定义值的菜单行。
+  /// 构建同时支持预设选项和自定义值的菜单行。
   private func presetOrCustomMenuRow(
     _ label: String,
     selection: Binding<String>,
@@ -794,7 +845,7 @@ struct NativeSubscribeEditorSheet: View {
     .accessibilityIdentifier("native-subscribe-editor-\(id)")
   }
 
-    /// 构建仅从预设列表中选择值的菜单行。
+  /// 构建仅从预设列表中选择值的菜单行。
   private func presetMenuRow(
     _ label: String,
     selection: Binding<String>,
@@ -802,7 +853,8 @@ struct NativeSubscribeEditorSheet: View {
     id: String
   ) -> some View {
     let matchedTitle = options.first(where: { $0.value == selection.wrappedValue })?.title
-    let displayTitle = matchedTitle ?? (selection.wrappedValue.isEmpty ? "全部" : selection.wrappedValue)
+    let displayTitle =
+      matchedTitle ?? (selection.wrappedValue.isEmpty ? "全部" : selection.wrappedValue)
     return Menu {
       ForEach(options, id: \.value) { item in
         Button {
@@ -822,13 +874,16 @@ struct NativeSubscribeEditorSheet: View {
     .accessibilityIdentifier("native-subscribe-editor-\(id)")
   }
 
-    /// 构建带整数选项及自定义入口的参数菜单。
+  /// 展示整数预设值，保留其他客户端写入的自定义数值。
   private func intMenuRow(
     _ label: String,
     selection: Binding<Int>,
-    options: [(value: Int, title: String)]
+    options: [(value: Int, title: String)],
+    id: String
   ) -> some View {
-    let displayTitle = options.first(where: { $0.value == selection.wrappedValue })?.title ?? "\(selection.wrappedValue)"
+    let displayTitle =
+      options.first(where: { $0.value == selection.wrappedValue })?.title
+      ?? "\(selection.wrappedValue)"
     return Menu {
       ForEach(options, id: \.value) { item in
         Button {
@@ -845,57 +900,53 @@ struct NativeSubscribeEditorSheet: View {
       menuRowLabel(label, value: displayTitle)
     }
     .buttonStyle(.plain)
+    .accessibilityIdentifier("native-subscribe-editor-\(id)")
   }
 
-    /// 构建剧集序号输入行并统一过滤非数字字符。
+  /// 保留未完成的集数输入，步进和手动输入都能清空并回到默认值。
   private func episodeNumberRow(
     label: String,
-    value: Binding<Int>,
+    text: Binding<String>,
     emptyPlaceholder: String,
     unitSuffix: String,
     id: String
   ) -> some View {
-    HStack(spacing: 8) {
-      Text(label).font(.body).foregroundStyle(.primary)
-      Spacer(minLength: 8)
-      TextField(
-        emptyPlaceholder,
-        text: Binding(
-          get: { value.wrappedValue > 0 ? String(value.wrappedValue) : "" },
-          set: { raw in
-            let digits = raw.filter(\.isNumber)
-            value.wrappedValue = min(max(Int(digits) ?? 0, 0), 9999)
-          }
-        )
-      )
-      .textFieldStyle(.plain)
-      .keyboardType(.numberPad)
-      .font(.subheadline.monospacedDigit())
-      .foregroundStyle(.primary)
-      .multilineTextAlignment(.trailing)
-      .frame(maxWidth: 110)
-      .accessibilityIdentifier("native-subscribe-editor-\(id)")
-
-      if value.wrappedValue > 0 {
-        Text(unitSuffix)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
+    let valid = Self.validNumber(text.wrappedValue)
+    return HStack(spacing: 8) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(label).font(.body).foregroundStyle(.primary)
+        if !valid {
+          Text("请填写非负整数").font(.caption2).foregroundStyle(NativeTheme.danger)
+        }
       }
-
+      Spacer(minLength: 8)
+      TextField(emptyPlaceholder, text: text)
+        .textFieldStyle(.plain)
+        .keyboardType(.numberPad)
+        .font(.subheadline.monospacedDigit())
+        .foregroundStyle(valid ? .primary : NativeTheme.danger)
+        .multilineTextAlignment(.trailing)
+        .frame(maxWidth: 110)
+        .accessibilityIdentifier("native-subscribe-editor-\(id)")
+      if !text.wrappedValue.isEmpty {
+        Text(unitSuffix).font(.subheadline).foregroundStyle(.secondary)
+      }
       Stepper(
         "",
         value: Binding(
-          get: { value.wrappedValue },
-          set: { value.wrappedValue = min(max($0, 0), 9999) }
+          get: { valid ? (Int(text.wrappedValue) ?? 0) : 0 },
+          set: { text.wrappedValue = $0 > 0 ? String($0) : "" }
         ),
-        in: 0...9999
+        in: 0...Int(Int32.max)
       )
       .labelsHidden()
+      .disabled(!valid)
     }
     .padding(.horizontal, 16).padding(.vertical, 10)
     .frame(minHeight: 52)
   }
 
+  /// 规则和路径使用统一的行内文本输入。
   private func inputRow(
     _ label: String, text: Binding<String>, placeholder: String, id: String
   ) -> some View {
@@ -919,13 +970,13 @@ struct NativeSubscribeEditorSheet: View {
     .frame(minHeight: 52)
   }
 
-    /// 打开指定字段的自定义值编辑弹窗。
+  /// 打开指定字段的自定义值编辑弹窗。
   private func openCustomPrompt(_ target: CustomInputTarget, initial: String) {
     customInputBuffer = initial
     activeCustomPrompt = target
   }
 
-    /// 校验并把弹窗输入写回对应的订阅草稿字段。
+  /// 校验并把弹窗输入写回对应的订阅草稿字段。
   private func applyCustomPrompt(_ target: CustomInputTarget, value: String) {
     let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
     switch target {
@@ -950,15 +1001,24 @@ struct NativeSubscribeEditorSheet: View {
 
   // MARK: - 网络加载与保存
 
-    /// 根据媒体类型选择后端默认订阅配置键。
+  /// 根据媒体类型选择后端默认订阅配置键。
   private static func defaultConfigSettingKey(for mediaType: String) -> String {
-    switch mediaType {
-    case "电影": return "DefaultMovieSubscribeConfig"
-    case "电视剧": return "DefaultTvSubscribeConfig"
-    default: return "DefaultMusicSubscribeConfig"
-    }
+    DefaultSubscribeEditDialogPolicy.settingKey(for: mediaType) ?? "DefaultMusicSubscribeConfig"
   }
 
+  /// 查询默认订阅配置，判断是否需要在新增订阅后弹出更多规则编辑弹层（对齐 Web `show_edit_dialog`）。
+  static func shouldPresentAfterSubscribe(session: NativeSession, mediaType: String) async -> Bool {
+    guard let key = DefaultSubscribeEditDialogPolicy.settingKey(for: mediaType),
+      let endpoint = try? APIEndpoint(
+        path: ["system", "setting", "public", key], responseContract: .payload),
+      let data = try? await session.requestPayload(endpoint).value
+    else {
+      return false
+    }
+    return DefaultSubscribeEditDialogPolicy.shouldShowEditDialog(from: data)
+  }
+
+  /// 确认订阅目标类型后加载对应的选站范围，音乐站点读取失败时保留已有草稿。
   private func load() async {
     isLoading = true
     loadFailed = false
@@ -981,13 +1041,18 @@ struct NativeSubscribeEditorSheet: View {
         let detail = try await session.request(
           detailEndpoint, as: NativeSubscribeDetailRaw.self, requiring: .init(category: .subscribe)
         ).value
+        guard detail.id == subID, let type = detail.type, !type.isEmpty else {
+          throw APIError.invalidResponse
+        }
         snapshot = NativeSubscribeDetailDraft(raw: detail).normalizedFilterOptions()
       case .create(let seed):
         let key = Self.defaultConfigSettingKey(for: seed.mediaType)
-        let ep = try APIEndpoint(path: ["system", "setting", "public", key], responseContract: .payload)
-        let rawData = (try? await session.requestPayload(ep).value) ?? Data()
-        var initial = NativeSubscribeDetailDraft.fromDefaultSettingPayload(
-          rawData, fallbackMediaType: seed.mediaType).normalizedFilterOptions()
+        let ep = try APIEndpoint(
+          path: ["system", "setting", "public", key], responseContract: .payload)
+        let rawData = try await session.requestPayload(ep).value
+        var initial = try NativeSubscribeDetailDraft.fromDefaultSettingPayload(
+          rawData, fallbackMediaType: seed.mediaType
+        ).normalizedFilterOptions()
         initial.mediaSource = seed.mediaSource
         initial.mediaID = seed.mediaID
         initial.season = seed.season
@@ -998,9 +1063,10 @@ struct NativeSubscribeEditorSheet: View {
         snapshot = initial
       case .defaultRule(let mediaType):
         let key = Self.defaultConfigSettingKey(for: mediaType)
-        let ep = try APIEndpoint(path: ["system", "setting", "public", key], responseContract: .payload)
+        let ep = try APIEndpoint(
+          path: ["system", "setting", "public", key], responseContract: .payload)
         let rawData = try await session.requestPayload(ep).value
-        snapshot = NativeSubscribeDetailDraft.fromDefaultSettingPayload(
+        snapshot = try NativeSubscribeDetailDraft.fromDefaultSettingPayload(
           rawData, fallbackMediaType: mediaType
         ).normalizedFilterOptions()
       }
@@ -1015,14 +1081,16 @@ struct NativeSubscribeEditorSheet: View {
 
       // 电视剧 + TMDB 来源时自动拉取剧集组（对齐 Web `getEpisodeGroups`）
       if !isDefaultMode,
-        snapshot.mediaSource == "themoviedb",
-        !snapshot.mediaID.isEmpty,
-        (snapshot.mediaType == "电视剧" || snapshot.mediaType.lowercased() == "tv")
+        ["themoviedb", "tmdb"].contains(snapshot.mediaSource.lowercased()),
+        snapshot.mediaID.first != "0", (Int(snapshot.mediaID) ?? 0) > 0,
+        snapshot.mediaID.utf8.allSatisfy({ (48...57).contains($0) }),
+        snapshot.mediaType == "电视剧" || snapshot.mediaType.lowercased() == "tv"
       {
         if let ep = try? APIEndpoint(path: ["media", "groups", snapshot.mediaID]),
           let groups = try? await session.request(ep, as: [NativeSubEpisodeGroupOption].self).value
         {
-          episodeGroups = groups
+          var seen = Set<String>()
+          episodeGroups = groups.filter { !$0.id.isEmpty && seen.insert($0.id).inserted }
         }
       }
     } catch is CancellationError {
@@ -1032,7 +1100,7 @@ struct NativeSubscribeEditorSheet: View {
     }
   }
 
-    /// 读取影视类别与服务端分类名称的映射表。
+  /// 读取影视类别与服务端分类名称的映射表。
   private func loadMediaCategoryMap() async -> [String: [String]]? {
     guard let ep = try? APIEndpoint(path: ["media", "category"], responseContract: .payload),
       let data = try? await session.requestPayload(ep).value,
@@ -1042,7 +1110,9 @@ struct NativeSubscribeEditorSheet: View {
     var result: [String: [String]] = [:]
     for (typeKey, rawVal) in container {
       if let arr = rawVal as? [String] {
-        result[typeKey] = arr.filter { !$0.isEmpty }
+        var seen = Set<String>()
+        result[typeKey] = arr.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+          .filter { !$0.isEmpty && seen.insert($0).inserted }
       } else if let dict = rawVal as? [String: Any] {
         result[typeKey] = dict.keys.filter { !$0.isEmpty }.sorted()
       }
@@ -1050,8 +1120,9 @@ struct NativeSubscribeEditorSheet: View {
     return result
   }
 
+  /// 保存成功后才通知父页刷新，拒绝或超时均保留当前草稿。
   private func save() async {
-    guard let baseline = loaded, hasChanges else { return }
+    guard !isSaving, let baseline = loaded, hasChanges, validNumbers else { return }
     isSaving = true
     errorMessage = nil
     defer { isSaving = false }
@@ -1070,9 +1141,11 @@ struct NativeSubscribeEditorSheet: View {
         payload["media_source"] = seed.mediaSource
         payload["media_id"] = seed.mediaID
         payload["best_version"] = draft.bestVersion ? 1 : 0
-        payload["best_version_full"] = draft.bestVersion && draft.bestVersionFull && seed.season != nil ? 1 : 0
+        payload["best_version_full"] =
+          draft.bestVersion && draft.bestVersionFull && seed.season != nil ? 1 : 0
         payload["keyword"] = draft.keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        payload["media_category"] = draft.mediaCategory.trimmingCharacters(in: .whitespacesAndNewlines)
+        payload["media_category"] = draft.mediaCategory.trimmingCharacters(
+          in: .whitespacesAndNewlines)
         payload["custom_words"] = draft.customWords.trimmingCharacters(in: .whitespacesAndNewlines)
         if let season = seed.season {
           payload["season"] = draft.season ?? season
@@ -1081,21 +1154,21 @@ struct NativeSubscribeEditorSheet: View {
           payload["episode_group"] = draft.episodeGroup
         }
         let body = try JSONSerialization.data(withJSONObject: payload)
-        let endpoint = try APIEndpoint(path: ["subscribe"], method: .post, body: body, trailingSlash: true)
+        let endpoint = try APIEndpoint(
+          path: ["subscribe"], method: .post, body: body, trailingSlash: true)
         try await session.perform(endpoint, requiring: .init(category: .subscribe))
         try Task.checkCancellation()
         onCreated?(seed.season != nil ? (draft.season ?? seed.season) : nil)
       case .defaultRule(let mediaType):
         let key = Self.defaultConfigSettingKey(for: mediaType)
-        let payload = draft.defaultRuleWritePayload(mediaType: mediaType)
+        let payload = try draft.updatedDefaultRule(relativeTo: baseline)
         let body = try JSONSerialization.data(withJSONObject: payload)
         let endpoint = try APIEndpoint(
           path: ["system", "setting", key],
           method: .post,
-          body: body,
-          responseContract: .payload
+          body: body
         )
-        _ = try await session.requestPayload(endpoint)
+        try await session.perform(endpoint, requiring: .init(category: .admin))
       }
       try Task.checkCancellation()
       loaded = draft
@@ -1108,6 +1181,7 @@ struct NativeSubscribeEditorSheet: View {
     }
   }
 
+  /// 经用户确认后按订阅编号删除并刷新父页。
   private func deleteSubscribe() async {
     guard let subID = subscribeID else { return }
     isDeleting = true
@@ -1115,7 +1189,11 @@ struct NativeSubscribeEditorSheet: View {
     do {
       let ep = try APIEndpoint(path: ["subscribe", String(subID)], method: .delete)
       try await session.perform(ep, requiring: .init(category: .subscribe))
-      onSaved()
+      if let onDeleted {
+        onDeleted()
+      } else {
+        onSaved()
+      }
       dismiss()
     } catch {
       errorMessage = "取消订阅失败，请稍后重试。"
@@ -1157,8 +1235,9 @@ struct NativeSubscribeEditorSheet: View {
   private static let audioFormatOptions: [(String, String)] = [
     ("", "全部"),
     ("DSD|FLAC|ALAC|APE|WAV|AIFF|PCM", "无损格式"),
-    ("FLAC", "FLAC"), ("DSD", "DSD"), ("ALAC", "ALAC"), ("WAV", "WAV"),
-    ("MP3", "MP3"), ("AAC", "AAC"), ("OGG", "OGG"), ("OPUS", "OPUS"),
+    ("DSD", "DSD"), ("FLAC", "FLAC"), ("ALAC", "ALAC"), ("APE", "APE"),
+    ("WAV", "WAV"), ("AIFF", "AIFF"), ("PCM", "PCM"),
+    ("MP3", "MP3"), ("AAC", "AAC"), ("OGG", "OGG"), ("OPUS", "OPUS"), ("WMA", "WMA"),
   ]
 
   private static let audioBitrateOptions: [(Int, String)] = [
@@ -1171,7 +1250,8 @@ struct NativeSubscribeEditorSheet: View {
   ]
 
   private static let audioSampleRateOptions: [(Int, String)] = [
-    (0, "不限"), (44100, "44.1 kHz"), (48000, "48 kHz"), (96000, "96 kHz"), (192000, "192 kHz"),
+    (0, "不限"), (44100, "44.1 kHz"), (48000, "48 kHz"), (88200, "88.2 kHz"),
+    (96000, "96 kHz"), (176400, "176.4 kHz"), (192000, "192 kHz"),
   ]
 }
 
@@ -1238,29 +1318,30 @@ private struct NativeSubEpisodeGroupOption: Decodable, Sendable, Identifiable {
   let groupCount: Int
   let episodeCount: Int
 
-    /// 映射剧集分组接口字段及其兼容命名。
+  /// 映射剧集分组接口字段及其兼容命名。
   private enum CodingKeys: String, CodingKey {
     case id, name
     case groupCount = "group_count"
     case episodeCount = "episode_count"
   }
 
+  /// 缺少标识的分组交给列表丢弃，避免生成无法提交的本地标识。
   init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    if let strID = try? c.decode(String.self, forKey: .id) {
-      id = strID
-    } else if let intID = try? c.decode(Int.self, forKey: .id) {
-      id = String(intID)
-    } else {
-      id = UUID().uuidString
-    }
-    name = (try? c.decode(String.self, forKey: .name)) ?? id
-    groupCount = (try? c.decode(Int.self, forKey: .groupCount)) ?? 0
-    episodeCount = (try? c.decode(Int.self, forKey: .episodeCount)) ?? 0
+    let c = try? decoder.container(keyedBy: CodingKeys.self)
+    let stringID = try? c?.decode(String.self, forKey: .id)
+    let numberID = try? c?.decode(Int.self, forKey: .id)
+    id = (stringID ?? numberID.map(String.init) ?? "").trimmingCharacters(
+      in: .whitespacesAndNewlines)
+    let title = (try? c?.decode(String.self, forKey: .name)) ?? ""
+    name = title.isEmpty ? id : title
+    groupCount = (try? c?.decode(Int.self, forKey: .groupCount)) ?? 0
+    episodeCount = (try? c?.decode(Int.self, forKey: .episodeCount)) ?? 0
   }
 }
 
+/// 单条详情与默认规则共用的服务端订阅字段。
 private struct NativeSubscribeDetailRaw: Decodable, Sendable {
+  let id: Int?
   let type: String?
   let mediaSource: String?
   let mediaID: String?
@@ -1291,9 +1372,9 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   let minBitDepth: Int?
   let minSampleRate: Int?
 
-    /// 映射剧集分组接口字段及其兼容命名。
+  /// 映射单条订阅与默认规则的服务端字段。
   private enum CodingKeys: String, CodingKey {
-    case type, quality, resolution, effect, sites, keyword, include, exclude, season, downloader
+    case id, type, quality, resolution, effect, sites, keyword, include, exclude, season, downloader
     case mediaSource = "media_source"
     case mediaID = "media_id"
     case bestVersion = "best_version"
@@ -1315,8 +1396,10 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
     case minSampleRate = "min_sample_rate"
   }
 
+  /// 兼容历史标志位与不同来源的媒体编号。
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
+    id = try? c.decode(Int.self, forKey: .id)
     type = try? c.decode(String.self, forKey: .type)
     mediaSource = try? c.decode(String.self, forKey: .mediaSource)
     if let strMid = try? c.decode(String.self, forKey: .mediaID) {
@@ -1345,6 +1428,9 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
       showEditDialog = boolDialog
     } else if let intDialog = try? c.decode(Int.self, forKey: .showEditDialog) {
       showEditDialog = intDialog == 1
+    } else if let strDialog = try? c.decode(String.self, forKey: .showEditDialog) {
+      let lower = strDialog.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      showEditDialog = lower == "1" || lower == "true"
     } else {
       showEditDialog = nil
     }
@@ -1369,7 +1455,9 @@ private struct NativeSubscribeDetailRaw: Decodable, Sendable {
   }
 }
 
+/// 编辑中的订阅字段，默认规则额外保留原始对象以便增量合并。
 private struct NativeSubscribeDetailDraft: Equatable {
+  private var defaultSettingData: Data?
   var mediaType = ""
   var mediaSource = ""
   var mediaID = ""
@@ -1380,7 +1468,18 @@ private struct NativeSubscribeDetailDraft: Equatable {
   var bestVersionFull = false
   var searchImdbID = false
   var showEditDialog = false
-  var searchInterval: Int? = nil
+  var intervalText: String?
+
+  /// 只接受由十进制数字组成的有效小时数，明确关闭自定义时才清空草稿。
+  var searchInterval: Int? {
+    get {
+      guard let intervalText, intervalText.utf8.allSatisfy({ (48...57).contains($0) }),
+        let hours = Int(intervalText), (1...8760).contains(hours)
+      else { return nil }
+      return hours
+    }
+    set { intervalText = newValue.map(String.init) }
+  }
   var sites: Set<Int> = []
   var filterGroups: Set<String> = []
   var keyword = ""
@@ -1390,8 +1489,16 @@ private struct NativeSubscribeDetailDraft: Equatable {
   var mediaCategory = ""
   var episodeGroup = ""
   var season: Int? = nil
-  var totalEpisode = 0
-  var startEpisode = 0
+  var totalText = ""
+  var startText = ""
+  var totalEpisode: Int {
+    get { Int(totalText) ?? 0 }
+    set { totalText = newValue > 0 ? String(newValue) : "" }
+  }
+  var startEpisode: Int {
+    get { Int(startText) ?? 0 }
+    set { startText = newValue > 0 ? String(newValue) : "" }
+  }
   var downloader = ""
   var savePath = ""
   var audioQuality = ""
@@ -1400,8 +1507,10 @@ private struct NativeSubscribeDetailDraft: Equatable {
   var minBitDepth = 0
   var minSampleRate = 0
 
+  /// 仅供首次载入前展示空状态。
   init() {}
 
+  /// 按字段还原编辑状态，音频数值保留服务端单位。
   init(raw: NativeSubscribeDetailRaw) {
     mediaType = raw.type ?? ""
     mediaSource = raw.mediaSource ?? ""
@@ -1413,11 +1522,7 @@ private struct NativeSubscribeDetailDraft: Equatable {
     bestVersionFull = bestVersion && (raw.bestVersionFull ?? false)
     searchImdbID = (raw.searchImdbID ?? 0) == 1
     showEditDialog = raw.showEditDialog ?? false
-    if let interval = raw.searchInterval, interval > 0 {
-      searchInterval = interval
-    } else {
-      searchInterval = nil
-    }
+    intervalText = raw.searchInterval.map(String.init)
     sites = Set(raw.sites ?? [])
     filterGroups = Set(raw.filterGroups ?? [])
     keyword = raw.keyword ?? ""
@@ -1438,29 +1543,37 @@ private struct NativeSubscribeDetailDraft: Equatable {
     minSampleRate = max(raw.minSampleRate ?? 0, 0)
   }
 
-    /// 从默认设置负载构造编辑草稿，并使用媒体类型补全缺省值。
-  static func fromDefaultSettingPayload(_ data: Data, fallbackMediaType: String) -> Self {
-    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      var empty = Self()
-      empty.mediaType = fallbackMediaType
-      return empty
-    }
-    let outer = (json["data"] as? [String: Any]) ?? json
-    let valueDict = (outer["value"] as? [String: Any]) ?? [:]
-    if let valueData = try? JSONSerialization.data(withJSONObject: valueDict),
-      let decoded = try? JSONDecoder().decode(NativeSubscribeDetailRaw.self, from: valueData)
-    {
-      var built = Self(raw: decoded)
-      built.mediaType = fallbackMediaType
-      return built
-    }
-    var empty = Self()
-    empty.mediaType = fallbackMediaType
-    return empty
+  /// 只把明确未设置的 null 当空规则，损坏或缺失的配置交给界面重试。
+  static func fromDefaultSettingPayload(_ data: Data, fallbackMediaType: String) throws -> Self {
+    guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let success = envelope["success"] as? NSNumber,
+      CFGetTypeID(success) == CFBooleanGetTypeID(), success.boolValue,
+      let container = envelope["data"] as? [String: Any], let value = container["value"],
+      let fields = value is NSNull ? [:] : value as? [String: Any]
+    else { throw APIError.invalidResponse }
+    let valueData = try JSONSerialization.data(withJSONObject: fields)
+    var built = Self(raw: try JSONDecoder().decode(NativeSubscribeDetailRaw.self, from: valueData))
+    built.defaultSettingData = valueData
+    built.mediaType = fallbackMediaType
+    return built
   }
 
+  /// 默认设置接口替换整份对象，仅覆盖用户修改的字段，保留其它客户端的扩展字段及旧写法。
+  func updatedDefaultRule(relativeTo baseline: Self) throws -> [String: Any] {
+    guard let data = baseline.defaultSettingData,
+      var original = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { throw APIError.invalidResponse }
+    let previous = baseline.defaultRuleWritePayload(mediaType: baseline.mediaType) as NSDictionary
+    for (key, value) in defaultRuleWritePayload(mediaType: baseline.mediaType) {
+      if (previous[key] as? NSObject)?.isEqual(value) != true { original[key] = value }
+    }
+    return original
+  }
+
+  /// 单条更新仅发送变化字段，显式清空的值写作 null。
   func writePayload(id: Int, relativeTo baseline: Self) -> [String: Any] {
     var payload: [String: Any] = ["id": id]
+    /// 文本清空时标记为 null，未变动的字段不发。
     func assignOptional(_ key: String, _ current: String, _ old: String) {
       let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
       let oldTrimmed = old.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1521,7 +1634,7 @@ private struct NativeSubscribeDetailDraft: Equatable {
     return payload
   }
 
-    /// 生成写回指定媒体类型默认订阅规则的请求负载。
+  /// 生成写回指定媒体类型默认订阅规则的请求负载。
   func defaultRuleWritePayload(mediaType: String) -> [String: Any] {
     var payload: [String: Any] = [
       "type": mediaType,
@@ -1534,7 +1647,7 @@ private struct NativeSubscribeDetailDraft: Equatable {
       "downloader": downloader.trimmingCharacters(in: .whitespacesAndNewlines),
       "save_path": savePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         ? NSNull() : savePath.trimmingCharacters(in: .whitespacesAndNewlines),
-      "search_interval": (searchInterval ?? 0) > 0 ? searchInterval! : NSNull(),
+      "search_interval": searchInterval ?? NSNull(),
       "include": include.trimmingCharacters(in: .whitespacesAndNewlines),
       "exclude": exclude.trimmingCharacters(in: .whitespacesAndNewlines),
     ]

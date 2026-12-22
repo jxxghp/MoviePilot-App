@@ -1,0 +1,18 @@
+MoviePilot Android bundled scanner
+
+CameraX 1.5.3 (camera-core, camera-camera2, camera-lifecycle, camera-view, transitive camera-video and featurecombinationquery)
+Copyright The Android Open Source Project
+https://developer.android.com/jetpack/androidx/releases/camera
+Apache License 2.0; camera-core additionally includes the libyuv BSD notice in libyuv-LICENSE.txt.
+
+AndroidX tracing-ktx 1.2.0 (CameraX transitive dependency)
+Copyright The Android Open Source Project
+Apache License 2.0; see AndroidX-tracing-ktx-LICENSE.txt.
+
+ZXing core 3.5.4
+Copyright ZXing authors
+https://github.com/zxing/zxing/tree/zxing-3.5.4/core
+Apache License 2.0; see ZXing-LICENSE.txt.
+Only the core decoder is included. No external Barcode Scanner app, GMS barcode service or downloadable model is required.
+
+The complete license texts are distributed beside this notice inside assets/scanner-licenses/.

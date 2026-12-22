@@ -291,4 +291,97 @@ struct MediaServerBrowseModelTests {
     #expect(
       MediaServerEpisodeQueueResolver.seasonQuery(for: movieDetail, fallbackServer: "Emby") == nil)
   }
+
+  /// 剧集/分季容器页回退分集多版本时应保留完整版本列表、按条目隔离 `media_source_id`，并在切版本后重算音轨与字幕默认项。
+  @Test func prePlaySelectionStateSupportsSeriesEpisodeFallbackAndPerItemIsolation() throws {
+    let mainSourceJSON = """
+      {
+        "id": "src-main",
+        "name": "防风少年 S01E13 1080p",
+        "container": "mkv",
+        "size": 344680628,
+        "streams": [
+          {"index": 0, "type": "video", "codec": "av1", "width": 1920, "height": 1080},
+          {"index": 1, "type": "audio", "codec": "opus", "language": "jpn", "display_title": "日语", "is_default": true},
+          {"index": 2, "type": "subtitle", "codec": "ass", "language": "chi", "display_title": "简中主线", "is_external": false}
+        ]
+      }
+      """
+    let ncSourceJSON = """
+      {
+        "id": "src-nc",
+        "name": "NC.ver",
+        "container": "mkv",
+        "size": 339294420,
+        "streams": [
+          {"index": 0, "type": "video", "codec": "av1", "width": 1920, "height": 1080},
+          {"index": 1, "type": "audio", "codec": "flac", "language": "eng", "display_title": "英语", "is_default": false},
+          {"index": 2, "type": "audio", "codec": "opus", "language": "jpn", "display_title": "日语 NC", "is_default": true},
+          {"index": 3, "type": "subtitle", "codec": "srt", "language": "eng", "display_title": "English", "is_default": true, "is_external": false},
+          {"index": 4, "type": "subtitle", "codec": "srt", "language": "chi", "display_title": "简中 NC", "is_external": true, "subtitle_id": "sub-nc-zh"}
+        ]
+      }
+      """
+    let ep1SourceJSON = """
+      {
+        "id": "src-ep1",
+        "name": "S01E01 1080p",
+        "container": "mkv",
+        "size": 310000000,
+        "streams": [
+          {"index": 0, "type": "video", "codec": "hevc", "width": 1920, "height": 1080},
+          {"index": 1, "type": "audio", "codec": "aac", "language": "jpn", "display_title": "日语", "is_default": true}
+        ]
+      }
+      """
+    let decoder = JSONDecoder()
+    let mainSource = try decoder.decode(MediaServerSourceDTO.self, from: Data(mainSourceJSON.utf8))
+    let ncSource = try decoder.decode(MediaServerSourceDTO.self, from: Data(ncSourceJSON.utf8))
+    let ep1Source = try decoder.decode(MediaServerSourceDTO.self, from: Data(ep1SourceJSON.utf8))
+
+    var state = MediaServerPrePlaySelectionState()
+    state.applyDetail(itemID: "series-1", mediaSources: [], preferChineseSub: true)
+    #expect(state.activeSources.isEmpty)
+
+    // 预加载 S01E01（单版本）
+    state.applyEpisodeSources([ep1Source], for: "ep-1", activate: true, preferChineseSub: true)
+    #expect(state.activeOwnerItemID == "ep-1")
+    #expect(state.activeSources.count == 1)
+    #expect(
+      state.resolvedTrackSelection(for: "ep-1", preferChineseSub: true)?.mediaSourceID == "src-ep1")
+    // 未加载的 S01E13 绝不会串用 S01E01 的 media_source_id
+    #expect(state.resolvedTrackSelection(for: "ep-13", preferChineseSub: true) == nil)
+
+    // 加载 S01E13（多版本）且此时它并非原播前卡展示条目 -> 应提示选择版本
+    state.applyEpisodeSources(
+      [mainSource, ncSource], for: "ep-13", activate: true, preferChineseSub: true)
+    #expect(state.activeSources.count == 2)
+    #expect(state.shouldPromptVersionPicker(for: "ep-13", wasAlreadyActivePreview: false) == true)
+    #expect(state.shouldPromptVersionPicker(for: "ep-13", wasAlreadyActivePreview: true) == false)
+    #expect(state.shouldPromptVersionPicker(for: "ep-1", wasAlreadyActivePreview: false) == false)
+
+    // 选择 NC.ver 后应同步重算音轨（索引 1 的默认日语）与外挂中文字幕（sub-nc-zh）
+    let rawPicked = state.selectSource(id: "src-nc", for: "ep-13", preferChineseSub: true)
+    let picked = try #require(rawPicked)
+    #expect(picked.mediaSourceID == "src-nc")
+    #expect(picked.audioOrdinal == 1)
+    #expect(picked.audioDisplayTitle == "日语 NC")
+    #expect(picked.subtitleDisabled == false)
+    #expect(picked.subtitleExternalID == "sub-nc-zh")
+    #expect(state.shouldPromptVersionPicker(for: "ep-13", wasAlreadyActivePreview: false) == false)
+
+    // 停播刷新重拉 S01E13 媒体源列表时，仍保留用户已选的 NC.ver
+    state.applyEpisodeSources(
+      [mainSource, ncSource], for: "ep-13", activate: true, preferChineseSub: true)
+    #expect(state.activeSource?.id == "src-nc")
+    #expect(
+      state.resolvedTrackSelection(for: "ep-13", preferChineseSub: true)?.mediaSourceID == "src-nc")
+
+    // 若服务端移除 NC.ver，刷新后应安全回落到现存首个版本
+    state.applyEpisodeSources([mainSource], for: "ep-13", activate: true, preferChineseSub: true)
+    #expect(state.activeSource?.id == "src-main")
+    #expect(
+      state.resolvedTrackSelection(for: "ep-13", preferChineseSub: true)?.mediaSourceID
+        == "src-main")
+  }
 }

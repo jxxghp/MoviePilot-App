@@ -205,6 +205,34 @@ public final class NativeSession {
     }
   }
 
+  /// 资源 Cookie 鉴权的真流式 SSE 订阅（如站点资源搜索流），资源令牌失效只影响当前流，绝不触发主登录会话强制退出。
+  public func streamResourceEvents(
+    _ endpoint: APIEndpoint,
+    extraHeaders: [String: String] = [:],
+    requiring permission: PermissionRequirement? = nil
+  ) throws -> AsyncThrowingStream<APISSEEvent, Error> {
+    try checkActive(requiring: permission)
+    let upstream = api.streamResourceEvents(endpoint, extraHeaders: extraHeaders)
+    return AsyncThrowingStream { continuation in
+      let forwarding = Task {
+        do {
+          for try await event in upstream {
+            try Task.checkCancellation()
+            continuation.yield(event)
+          }
+          continuation.finish()
+        } catch is CancellationError {
+          continuation.finish()
+        } catch {
+          continuation.finish(throwing: error)
+        }
+      }
+      continuation.onTermination = { _ in
+        forwarding.cancel()
+      }
+    }
+  }
+
   /// 供外部同源会话客户端（如媒体播放清单接口）在收到 401/令牌校验失败时立即通知当前会话过期。
   public func handleExternalUnauthorized() {
     guard active else { return }

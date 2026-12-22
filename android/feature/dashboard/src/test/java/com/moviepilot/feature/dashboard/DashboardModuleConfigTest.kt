@@ -11,6 +11,21 @@ import org.junit.Test
 /** 「我的」自定义模块（含单个插件仪表盘合并、迁移、排序与隔离）单元测试。 */
 class DashboardModuleConfigTest {
 
+    /** 同插件的其他分区可继续编排，刷新后按已保存的开关重新尝试渲染。 */
+    @Test
+    fun unavailableVueWidgetIsHiddenOnlyUntilRefresh() {
+        val metas = listOf(meta("demo", "a"), meta("demo", "b"), meta("demo", "c"))
+        val modules = defaultDashboardModules(metas)
+        val hidden = setOf(pluginDashboardModuleId(metas[1]))
+        val visible = visibleDashboardModules(modules, false, hidden)
+        assertEquals(listOf(metas[0], metas[2]), enabledPluginDashboardMetas(visible))
+        assertFalse(visible.any { it.id == DOWNLOADER_DASHBOARD_MODULE_ID })
+        val moved = moveVisibleDashboardModule(modules, pluginDashboardModuleId(metas[2]), true, false, hidden)
+        assertEquals(listOf(metas[2], metas[0]), enabledPluginDashboardMetas(visibleDashboardModules(moved, false, hidden)))
+        assertEquals(metas.toSet(), enabledPluginDashboardMetas(visibleDashboardModules(moved, true)).toSet())
+        assertEquals(metas, enabledPluginDashboardMetas(visibleDashboardModules(modules, true)))
+    }
+
     /** 默认合并包含全部插件仪表盘，不再受旧的 4 项上限截断。 */
     @Test
     fun mergeIncludesMoreThanFourPluginDashboardsByDefault() {

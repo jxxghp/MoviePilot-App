@@ -114,6 +114,7 @@ struct AppDeepLinkTests {
       AppDeepLink(url: URL(string: "moviepilot://agent?prompt=hello")!) == .agent(prompt: "hello"))
   }
 
+  /// 核对详情、设置和诊断入口，拒绝高级设置的多余路径。
   @Test func parsesMediaDetailSettingsAndDiagnosticsRoutes() {
     #expect(
       AppDeepLink(url: URL(string: "moviepilot://media/tmdb/550?type=movie")!)
@@ -132,6 +133,9 @@ struct AppDeepLinkTests {
         == .mediaDetail(source: "themoviedb", mediaID: "1399", mediaType: "电视剧"))
 
     #expect(AppDeepLink(url: URL(string: "moviepilot://settings/system")!) == .systemSettings)
+    #expect(AppDeepLink(url: URL(string: "moviepilot://system-settings")!) == .systemSettings)
+    #expect(AppDeepLink(url: URL(string: "moviepilot://system-settings/invalid")!) == nil)
+    #expect(AppDeepLink(url: URL(string: "moviepilot://settings/system/invalid")!) == nil)
     #expect(AppDeepLink(url: URL(string: "moviepilot://settings/playback")!) == .playbackSettings)
     #expect(
       AppDeepLink(url: URL(string: "moviepilot://settings/downloaders")!) == .downloadersManage)

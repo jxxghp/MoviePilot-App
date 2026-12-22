@@ -18,5 +18,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_env = "ohos")'.dependencies]
+mp-device-smb = { path = "../mp-device-smb", features = ["bluray"] }
 napi-ohos = { version = "1.0", default-features = false, features = ["napi8", "serde-json"] }
 napi-derive-ohos = "1.0"

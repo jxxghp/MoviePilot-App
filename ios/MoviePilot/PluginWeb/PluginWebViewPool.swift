@@ -5,9 +5,16 @@ import MoviePilotSession
 import UIKit
 @preconcurrency import WebKit
 
+/// 文件缓存跟随真正 WebView 寿命，归还热池或 panel 关闭不删除正在被页面读取的 URL。
+@MainActor
+final class PluginRuntimeWebView: WKWebView {
+  let htmlFileStore = PluginHTMLFileURLStore()
+}
+
 /// 单个可热复用的本地联邦运行时 WebView 实例槽。
 @MainActor
 final class PooledPluginWebView: NSObject {
+  /// 槽位物理存活与本次插件绑定分开，空闲复用不能复活已撤销的 HTML 请求。
   enum State: Equatable {
     case cold
     case warming
@@ -16,7 +23,7 @@ final class PooledPluginWebView: NSObject {
     case disposed
   }
 
-  let webView: WKWebView
+  let webView: PluginRuntimeWebView
   let schemeHandler: PluginShellSchemeHandler
   let bridge: PluginHostBridgeV2
   var sessionContext: PluginShellSchemeHandler.SessionContext?
@@ -27,9 +34,39 @@ final class PooledPluginWebView: NSObject {
   var isShellReady: Bool = false
   var onShellReadyCallbacks: [() -> Void] = []
   var onProcessTerminated: (() -> Void)?
+  private(set) var htmlFilePanel: PluginHTMLFilePanelCoordinator?
+  private(set) weak var htmlFileScene: UIWindowScene?
+  private var htmlFileBindingID = UUID()
 
+  /// 延迟策略归原槽位和协调器所有，撤销必须立即结算，不能等 JS 返回才取消导航。
+  private struct PendingHTMLFrameNavigation {
+    let bindingID: UUID
+    let panel: PluginHTMLFilePanelCoordinator
+    let decisionHandler: @MainActor (WKNavigationActionPolicy) -> Void
+    var task: Task<Void, Never>?
+  }
+  private var pendingHTMLFrameNavigations: [UUID: PendingHTMLFrameNavigation] = [:]
+  #if DEBUG
+    /// 正式主文档导航的只读阶段，用于关联同一个 WebKit 导航实例。
+    enum MainNavigationPhase: String {
+      case started
+      case committed
+      case finished
+      case failed
+      case provisionalFailure
+    }
+
+    /// 仅转发真实 delegate 事件，默认关闭，不参与导航策略或槽位状态变更。
+    var onMainNavigationObserved:
+      (@MainActor (WKNavigation?, MainNavigationPhase, URL?, Error?) -> Void)?
+
+    /// 仅被动观察系统真实导航策略元数据；默认关闭，观察者不能替代或决定生产 policy。
+    var onHTMLFrameNavigationPolicyObserved: (@MainActor (WKNavigationAction) -> Void)?
+  #endif
+
+  /// 槽位只保存当前绑定；旧 driver 由自己的关闭 ACK 链持有到物理结束。
   init(
-    webView: WKWebView,
+    webView: PluginRuntimeWebView,
     schemeHandler: PluginShellSchemeHandler,
     bridge: PluginHostBridgeV2
   ) {
@@ -39,11 +76,93 @@ final class PooledPluginWebView: NSObject {
     super.init()
   }
 
+  /// 可见活动宿主首次激活时建立新代次，热复用或最小化恢复均不复活旧 coordinator。
+  func ensureHTMLFilePanel() -> PluginHTMLFilePanelCoordinator? {
+    guard #available(iOS 18.4, *), state == .active, sessionContext != nil,
+      webView.window?.windowScene?.activationState == .foregroundActive
+    else { return nil }
+    if let htmlFilePanel { return htmlFilePanel }
+    htmlFileScene = webView.window?.windowScene
+    let driver = PluginHTMLFilePanelDriver(fileStore: webView.htmlFileStore) { [weak webView] in
+      var responder: UIResponder? = webView
+      while let current = responder {
+        if let controller = current as? UIViewController { return controller }
+        responder = current.next
+      }
+      return nil
+    }
+    let panel = PluginHTMLFilePanelCoordinator(
+      webView: webView, environment: driver.environment,
+      onBusy: { [weak bridge] in
+        bridge?.onToast?(
+          PluginToastPayload(level: "warning", message: L10n.text("请先关闭正在使用的相机或文件选择窗口")))
+      },
+      onFailure: { [weak bridge] error in
+        let message =
+          (error as? PluginHTMLFileURLStore.Failure)?.errorDescription
+          ?? L10n.text("无法打开文件选择器，请重试")
+        bridge?.onToast?(PluginToastPayload(level: "error", message: message))
+      })
+    htmlFilePanel = panel
+    htmlFileBindingID = UUID()
+    return panel
+  }
+
+  /// 同步固定真实 frame 的导航起点；异步复核 nonce 后仍只由原绑定结算待决策略。
+  func prepareHTMLFrameNavigation(
+    _ frame: WKFrameInfo, to destination: URL, allowsFragmentOnly: Bool,
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+  ) {
+    guard state == .active, sessionContext != nil, let panel = htmlFilePanel else {
+      decisionHandler(.cancel)
+      return
+    }
+    let sourceURL = frame.request.url
+    let identifier = UUID()
+    pendingHTMLFrameNavigations[identifier] = PendingHTMLFrameNavigation(
+      bindingID: htmlFileBindingID, panel: panel, decisionHandler: decisionHandler)
+    let task = Task { @MainActor [weak self] in
+      await panel.prepareForFrameNavigation(
+        frame, from: sourceURL, to: destination, allowsFragmentOnly: allowsFragmentOnly)
+      self?.finishHTMLFrameNavigation(identifier)
+    }
+    pendingHTMLFrameNavigations[identifier]?.task = task
+  }
+
+  /// 先移除条目才回调，旧任务、重复 revoke 或重入导航均不能二次 allow/cancel。
+  private func finishHTMLFrameNavigation(_ identifier: UUID) {
+    guard let pending = pendingHTMLFrameNavigations.removeValue(forKey: identifier) else { return }
+    let current =
+      pending.bindingID == htmlFileBindingID && htmlFilePanel === pending.panel
+      && state == .active && sessionContext != nil && pending.task?.isCancelled == false
+    pending.decisionHandler(current ? .allow : .cancel)
+  }
+
+  /// 槽位失效同步取消每个待决策略；JS 即使仍未返回也不能阻止 WebKit 收到取消决定。
+  private func cancelHTMLFrameNavigations() {
+    let pending = Array(pendingHTMLFrameNavigations.values)
+    pendingHTMLFrameNavigations.removeAll()
+    for navigation in pending {
+      navigation.task?.cancel()
+      navigation.decisionHandler(.cancel)
+    }
+  }
+
+  /// 立即撤销旧回包，实际权限/窗口关闭后才释放旧租约，文件缓存继续跟随 WebView。
+  func revokeHTMLFilePanel() {
+    let prior = htmlFilePanel
+    htmlFilePanel = nil
+    htmlFileScene = nil
+    htmlFileBindingID = UUID()
+    cancelHTMLFrameNavigations()
+    prior?.cleanup()
+  }
+
   /// 绑定当前槽位对应的联邦插件标识与显示名称，并经壳桥接同步至底层原生能力实例。
   func bindActivePlugin(id: String, name: String) {
     activePluginID = id
     activePluginName = name
-    PluginNativeCapabilitiesService.registerActivePlugin(id: id, name: name)
+    bridge.bindActivePlugin(id: id, name: name)
     whenShellReady { [weak self] in
       guard let self else { return }
       let envelope: [String: Any] = [
@@ -64,6 +183,7 @@ final class PooledPluginWebView: NSObject {
     }
   }
 
+  /// 壳完成后唤醒排队挂载，重复 ready 不消费后续绑定的回调。
   func markShellReady() {
     guard !isShellReady else { return }
     isShellReady = true
@@ -77,6 +197,7 @@ final class PooledPluginWebView: NSObject {
     }
   }
 
+  /// 已就绪即执行，否则保留当前挂载的启动回调。
   func whenShellReady(_ callback: @escaping () -> Void) {
     if isShellReady {
       callback()
@@ -100,7 +221,9 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
   private weak var activeSlot: PooledPluginWebView?
   private var prewarmTask: Task<Void, Never>?
   private var memoryWarningObserver: NSObjectProtocol?
+  private var sceneBackgroundObserver: NSObjectProtocol?
 
+  /// 监听原宿主场景与内存事件，后台化不允许遗留 HTML 系统交互。
   private override init() {
     super.init()
     memoryWarningObserver = NotificationCenter.default.addObserver(
@@ -110,6 +233,17 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) { [weak self] _ in
       Task { @MainActor [weak self] in
         self?.handleMemoryWarning()
+      }
+    }
+    sceneBackgroundObserver = NotificationCenter.default.addObserver(
+      forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { [weak self] notification in
+      let scene = notification.object as? UIScene
+      MainActor.assumeIsolated {
+        guard let self, let active = self.activeSlot,
+          active.htmlFileScene === scene
+        else { return }
+        active.revokeHTMLFilePanel()
       }
     }
   }
@@ -153,8 +287,16 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     activeSlot
   }
 
+  /// 胶囊恢复不经过 acquire，需重新登记前台身份，不能沿用另一个插件的槽位。
+  func activateRestoredSlot(_ slot: PooledPluginWebView) {
+    guard slot.state != .disposed else { return }
+    slot.state = .active
+    activeSlot = slot
+  }
+
   /// 归还 `WKWebView` 槽：先发送 `plugin.unmount` 并中断所有在途请求与会话上下文，符合配额则回池复用。
   func release(_ slot: PooledPluginWebView, forceDispose: Bool = false) {
+    slot.revokeHTMLFilePanel()
     slot.bridge.sendUnmount()
     slot.bridge.abortAllInFlightRequests()
     slot.bridge.cleanupNativeCapabilities()
@@ -201,6 +343,7 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
       disposeSlot(idle)
     }
     if let active = activeSlot {
+      active.revokeHTMLFilePanel()
       active.bridge.abortAllInFlightRequests()
       active.bridge.cleanupNativeCapabilities()
       active.bridge.updateSessionContext(nil)
@@ -213,6 +356,7 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
+  /// 内存告警只销毁空闲槽，活跃槽由页面自身生命周期收口。
   private func handleMemoryWarning() {
     if let idle = idleSlot {
       idleSlot = nil
@@ -220,6 +364,7 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
+  /// 首次导航前安装 all-frame tracker，低系统版本继续 WebKit 原有选择流程。
   private func createWarmingSlot() -> PooledPluginWebView {
     let schemeHandler = PluginShellSchemeHandler()
     let bridge = PluginHostBridgeV2()
@@ -236,13 +381,19 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
       WeakPluginHostBridgeV2Handler(bridge),
       name: PluginHostBridgeV2.handlerName
     )
+    if #available(iOS 18.4, *) {
+      config.userContentController.addUserScript(
+        WKUserScript(
+          source: PluginHTMLFileInputTracker.source, injectionTime: .atDocumentStart,
+          forMainFrameOnly: false, in: .page))
+    }
 
     let initialBounds = UIScreen.main.bounds
     let initialFrame =
       initialBounds.width > 0 && initialBounds.height > 0
       ? initialBounds
       : CGRect(x: 0, y: 0, width: 390, height: 844)
-    let webView = WKWebView(frame: initialFrame, configuration: config)
+    let webView = PluginRuntimeWebView(frame: initialFrame, configuration: config)
     webView.navigationDelegate = self
     webView.uiDelegate = self
     // Layer 1：彻底透明背景，包括回弹露底（underPageBackgroundColor）与滚动容器，透出底层原生流光背景。
@@ -264,7 +415,9 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     return slot
   }
 
+  /// 销毁先撤销原生交互，再取消网络和停止页面，迟到 ACK 不接管后续槽。
   private func disposeSlot(_ slot: PooledPluginWebView) {
+    slot.revokeHTMLFilePanel()
     slot.state = .disposed
     slot.bridge.abortAllInFlightRequests()
     slot.bridge.cleanupNativeCapabilities()
@@ -285,6 +438,52 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   // MARK: - WKUIDelegate（仅对可信虚拟源 mp-plugin:// 放行网页标准麦克风/相机捕获权限）
 
+  /// 按实际 WebView 身份路由，保活但不可见的旧页面不能借用当前前台宿主。
+  private func slot(for webView: WKWebView) -> PooledPluginWebView? {
+    if let active = activeSlot, active.webView === webView { return active }
+    if let parked = PluginCapsuleManager.shared.currentSession?.slot,
+      parked.webView === webView
+    {
+      return parked
+    }
+    return nil
+  }
+
+  /// 只接收 tracker 的保留 prompt，普通网页 prompt 保持原来未提供对话框的取消行为。
+  func webView(
+    _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
+    defaultText: String?, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping @MainActor @Sendable (String?) -> Void
+  ) {
+    guard
+      let action = PluginHTMLFilePanelCoordinator.promptAction(prompt, defaultText: defaultText),
+      let slot = slot(for: webView)
+    else {
+      completionHandler(nil)
+      return
+    }
+    let panel = slot.htmlFilePanel ?? (action == "acquire" ? slot.ensureHTMLFilePanel() : nil)
+    completionHandler(panel?.handlePrompt(prompt, defaultText: defaultText, frame: frame))
+  }
+
+  /// WebKit 提供权威 frame 与系统参数，只有同一绑定的预留能启动真实系统选择器。
+  @available(iOS 18.4, *)
+  func webView(
+    _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+    initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void
+  ) {
+    guard let slot = slot(for: webView), slot.state == .active,
+      slot.webView.window?.windowScene?.activationState == .foregroundActive,
+      let panel = slot.htmlFilePanel
+    else {
+      completionHandler(nil)
+      return
+    }
+    panel.openPanel(parameters: parameters, frame: frame, completion: completionHandler)
+  }
+
+  /// 标准媒体权限仍限定可信虚拟源，HTML chooser 使用独立的系统交互协调器。
   func webView(
     _ webView: WKWebView,
     requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -301,6 +500,48 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   // MARK: - WKNavigationDelegate
 
+  #if DEBUG
+    /// 只读记录提交前的真实导航身份，便于把 POST 的早期失败归到本次请求。
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .started, webView.url, nil)
+    }
+
+    /// 提交回调只供测试绑定真实 POST 的导航身份，不改变正式页面生命周期。
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .committed, webView.url, nil)
+    }
+
+    /// 完成回调保留 WebKit 的原始导航身份，避免用 URL 与 isLoading 推断文档已经完成。
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .finished, webView.url, nil)
+    }
+
+    /// 已提交导航失败同样只读转发，观察者不能改变生产恢复与 chooser 行为。
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+      slot(for: webView)?.onMainNavigationObserved?(navigation, .failed, webView.url, error)
+    }
+
+    /// 提交前失败保留错误的原始身份，测试可立即结束本次导航而不是等待加载超时。
+    func webView(
+      _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+      withError error: Error
+    ) {
+      slot(for: webView)?.onMainNavigationObserved?(
+        navigation, .provisionalFailure, webView.url, error)
+    }
+  #endif
+
+  /// 只有普通 GET 导航可按 URL 判断 hash 保留，reload、表单及带 body 的请求都可能换文档。
+  private func allowsHTMLFragmentNavigation(_ action: WKNavigationAction) -> Bool {
+    guard action.navigationType == .linkActivated || action.navigationType == .other else {
+      return false
+    }
+    let request = action.request
+    return (request.httpMethod ?? "GET").uppercased() == "GET"
+      && request.httpBody == nil && request.httpBodyStream == nil
+  }
+
+  /// 主文档换页撤销绑定，子 frame 仅在原 nonce 证明归属后撤销；跨源外链仍交系统浏览器。
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
@@ -312,6 +553,29 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     // 主框架仅允许加载本机虚拟源壳页，任何外链或跨源导航全部交由系统浏览器打开。
     if url.scheme?.lowercased() == PluginShellSchemeHandler.scheme {
+      let allowsFragmentOnly = allowsHTMLFragmentNavigation(navigationAction)
+      if navigationAction.targetFrame?.isMainFrame == true {
+        var candidate = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        var previous = webView.url.flatMap {
+          URLComponents(url: $0, resolvingAgainstBaseURL: false)
+        }
+        let fragmentChanged = candidate?.fragment != previous?.fragment
+        candidate?.fragment = nil
+        previous?.fragment = nil
+        if !(allowsFragmentOnly && fragmentChanged && candidate?.url == previous?.url) {
+          slot(for: webView)?.revokeHTMLFilePanel()
+        }
+      } else if let target = navigationAction.targetFrame,
+        let slot = slot(for: webView), slot.htmlFilePanel != nil
+      {
+        #if DEBUG
+          slot.onHTMLFrameNavigationPolicyObserved?(navigationAction)
+        #endif
+        slot.prepareHTMLFrameNavigation(
+          target, to: url, allowsFragmentOnly: allowsFragmentOnly,
+          decisionHandler: decisionHandler)
+        return
+      }
       decisionHandler(.allow)
       return
     }
@@ -324,15 +588,22 @@ final class PluginWebViewPool: NSObject, WKNavigationDelegate, WKUIDelegate {
     decisionHandler(.cancel)
   }
 
+  /// WebContent 已终止就立即撤销原生交互，不等待用户重新加载页面。
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     if let idle = idleSlot, idle.webView === webView {
       idleSlot = nil
       disposeSlot(idle)
       return
     }
-    if let active = activeSlot, active.webView === webView {
-      active.state = .disposed
-      active.onProcessTerminated?()
+    if let terminated = slot(for: webView) {
+      let callback = terminated.onProcessTerminated
+      terminated.state = .disposed
+      terminated.revokeHTMLFilePanel()
+      terminated.bridge.cleanupNativeCapabilities()
+      if PluginCapsuleManager.shared.isSlotParked(terminated) {
+        PluginCapsuleManager.shared.closeAndRelease()
+      }
+      callback?()
     }
   }
 }
@@ -720,10 +991,13 @@ final class PluginCapsuleManager: ObservableObject {
     }
   }
 
+  /// 最小化保留页面、文件缓存与音频，只撤销不可见宿主的相机、扫码和选择器。
   func parkSession(_ session: MinimizedPluginSession) {
     if let existing = currentSession, existing.slot !== session.slot {
       PluginWebViewPool.shared.release(existing.slot)
     }
+    session.slot.revokeHTMLFilePanel()
+    session.slot.bridge.revokeTransientNativeInteractions()
     session.slot.webView.removeFromSuperview()
     session.slot.activePluginID = session.pluginID
     session.slot.activePluginName = session.pluginName
@@ -806,11 +1080,16 @@ final class PluginCapsuleManager: ObservableObject {
     }
   }
 
+  /// 只恢复同插件同实例且进程仍存活的页面，已失效胶囊必须走全新挂载。
   func consumeMatchingSession(pluginID: String, serverURL: URL) -> MinimizedPluginSession? {
     guard let cur = currentSession,
       cur.pluginID.caseInsensitiveCompare(pluginID) == .orderedSame,
       cur.serverURL.absoluteString == serverURL.absoluteString
     else { return nil }
+    guard cur.slot.state != .disposed else {
+      closeAndRelease()
+      return nil
+    }
     currentSession = nil
     isMiniCardExpanded = false
     return cur

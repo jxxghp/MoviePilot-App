@@ -7,6 +7,7 @@
     "@moviepilot/core_rust_bridge": "file:../../commons/core_rust_bridge",
     "@moviepilot/design_system": "file:../../commons/design_system",
     "@moviepilot/medal_3d": "file:../../commons/medal_3d",
-    "@moviepilot/plugin_host": "file:../../commons/plugin_host"
+    "@moviepilot/plugin_host": "file:../../commons/plugin_host",
+    "@moviepilot/subscribe": "file:../subscribe"
   }
 }

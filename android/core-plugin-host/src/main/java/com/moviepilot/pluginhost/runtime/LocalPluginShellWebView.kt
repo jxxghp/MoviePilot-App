@@ -9,12 +9,10 @@ import android.net.Uri
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.FileProvider
-import java.io.File
-import java.util.UUID
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -28,6 +26,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +74,7 @@ import com.moviepilot.rustbridge.RustCoreBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -109,16 +109,19 @@ private data class RemotePluginEntryMeta(
  * Android 端本地预热极简联邦运行时宿主（Route A）：
  * - 透明 `WebView` 直接叠加在 Compose 原生背景上，自动响应深浅主题、Material You 与 AMOLED 纯黑；
  * - 零前端 3000 端口依赖，零 WebView Bearer Token 暴露；
- * - 失败时提供「重新加载」与「用兼容网页容器打开」一键回退。
+ * - 独立页失败时提供重新加载和兼容网页入口，内嵌仪表板由宿主移除。
  */
 @Composable
 fun LocalPluginShellWebView(
     pluginId: String,
     session: VuePluginSessionPayload,
     surface: VuePluginSurface = VuePluginSurface.DataPage,
+    mountProps: JsonObject = JsonObject(emptyMap()),
+    dashboardActive: Boolean = true,
     chromeController: VuePluginChromeController? = null,
     pluginHasPage: Boolean = false,
     onFallbackToLegacy: () -> Unit,
+    onDashboardUnavailable: (() -> Unit)? = null,
     onRequestExit: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -132,15 +135,14 @@ fun LocalPluginShellWebView(
     var reloadNonce by remember { mutableIntStateOf(0) }
     var activeSlot by remember { mutableStateOf<PooledAndroidPluginWebView?>(null) }
     var isMounted by remember(pluginId, surface, reloadNonce) { mutableStateOf(false) }
+    val isEmbeddedDashboard = surface == VuePluginSurface.Dashboard
+    var measuredDashboardHeightDp by remember(pluginId, surface, reloadNonce) { mutableStateOf<Float?>(null) }
     var errorMessage by remember(pluginId, surface, reloadNonce) { mutableStateOf<String?>(null) }
     var activeToast by remember { mutableStateOf<AndroidPluginToast?>(null) }
     var standaloneConfirm by remember { mutableStateOf<VuePluginConfirmation?>(null) }
 
     // Activity 作用域原生能力回调（权限申请、相册/相机/文件选取、设备认证、屏幕常亮、DeepLink 路由与播放）
     val pendingPermissionCb = remember { mutableStateOf<((Boolean) -> Unit)?>(null) }
-    val pendingSinglePickCb = remember { mutableStateOf<((List<Uri>) -> Unit)?>(null) }
-    val pendingMultiPickCb = remember { mutableStateOf<((List<Uri>) -> Unit)?>(null) }
-    val pendingCameraCb = remember { mutableStateOf<Pair<Uri, (List<Uri>) -> Unit>?>(null) }
     val pendingAuthCb = remember { mutableStateOf<((Boolean, String) -> Unit)?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -148,74 +150,42 @@ fun LocalPluginShellWebView(
         pendingPermissionCb.value = null
         cb?.invoke(granted)
     }
-    val openSingleDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val cb = pendingSinglePickCb.value
-        pendingSinglePickCb.value = null
-        cb?.invoke(if (uri != null) listOf(uri) else emptyList())
-    }
-    val openMultiDocLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val cb = pendingMultiPickCb.value
-        pendingMultiPickCb.value = null
-        cb?.invoke(uris)
-    }
-    val takePictureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
-        val pending = pendingCameraCb.value
-        pendingCameraCb.value = null
-        if (pending != null) {
-            pending.second(if (saved) listOf(pending.first) else emptyList())
-        }
-    }
     val authLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val cb = pendingAuthCb.value
         pendingAuthCb.value = null
         cb?.invoke(result.resultCode == Activity.RESULT_OK, "deviceCredential")
     }
 
+    val pickerLauncher = remember(context) { AndroidPluginPickerLauncher(context, { context.findHostActivity() as? ComponentActivity }) }
+    val scannerLauncher = remember(context) { AndroidPluginScannerLauncher(context, { context.findHostActivity() as? ComponentActivity }) }
     val activityHost = remember(context) {
         object : AndroidPluginActivityHost {
+            /** 不覆盖尚未返回的系统权限回调；失败由调用方按未获授权处理。 */
             override fun requestPermission(permission: String, onResult: (Boolean) -> Unit) {
+                if (pendingPermissionCb.value != null) throw IllegalStateException("已有系统权限请求正在使用")
                 pendingPermissionCb.value = onResult
-                permissionLauncher.launch(permission)
-            }
-
-            override fun pickMedia(mediaType: String, multiple: Boolean, fromCamera: Boolean, onResult: (List<Uri>) -> Unit) {
-                if (fromCamera) {
-                    runCatching {
-                        val dir = File(context.cacheDir, "plugin_camera").apply { mkdirs() }
-                        val photo = File(dir, "cam_${UUID.randomUUID()}.jpg")
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", photo)
-                        pendingCameraCb.value = uri to onResult
-                        takePictureLauncher.launch(uri)
-                    }.onFailure {
-                        onResult(emptyList())
-                    }
-                    return
-                }
-                val mimeTypes = when (mediaType) {
-                    "video" -> arrayOf("video/*")
-                    "any" -> arrayOf("image/*", "video/*")
-                    else -> arrayOf("image/*")
-                }
-                if (multiple) {
-                    pendingMultiPickCb.value = onResult
-                    openMultiDocLauncher.launch(mimeTypes)
-                } else {
-                    pendingSinglePickCb.value = onResult
-                    openSingleDocLauncher.launch(mimeTypes)
+                try { permissionLauncher.launch(permission) } catch (error: Exception) {
+                    pendingPermissionCb.value = null
+                    onResult(false)
                 }
             }
 
-            override fun pickFile(accept: List<String>, multiple: Boolean, onResult: (List<Uri>) -> Unit) {
-                val mimes = accept.filter { it.contains("/") }.ifEmpty { listOf("*/*") }.toTypedArray()
-                if (multiple) {
-                    pendingMultiPickCb.value = onResult
-                    openMultiDocLauncher.launch(mimes)
-                } else {
-                    pendingSinglePickCb.value = onResult
-                    openSingleDocLauncher.launch(mimes)
-                }
-            }
+            /** 媒体与文件都交由请求级 registry 驱动，避免共享回调槽被复用覆盖。 */
+            override fun pickMedia(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit) = pickerLauncher.pick(owner, options, onResult)
 
+            /** 过滤语义已规范化，HTML 与 SDK 使用同一套忙碌与回调隔离。 */
+            override fun pickFile(owner: Any, options: AndroidPluginPickerOptions, onResult: (AndroidPluginPickerOutcome) -> Unit) = pickerLauncher.pick(owner, options, onResult)
+
+            /** 系统交互归属撤销后，旧 registry 回调不再可投递。 */
+            override fun cancelPicker(owner: Any) = pickerLauncher.cancel(owner)
+
+            /** 应用内相机和随包 decoder 由独立 owner 协调，不复用选择器 callback。 */
+            override fun scanCode(owner: Any, options: AndroidPluginScanOptions, onResult: (AndroidPluginScanOutcome) -> Unit) = scannerLauncher.start(owner, options, onResult)
+
+            /** 先撤销请求，再由实际相机 CLOSED 与界面移除共同释放租约。 */
+            override fun cancelScan(owner: Any) = scannerLauncher.cancel(owner)
+
+            /** 仅改变当前前台 Activity 窗口的常亮标志。 */
             override fun setKeepAwake(enabled: Boolean) {
                 val act = context.findHostActivity() ?: return
                 if (enabled) {
@@ -225,6 +195,7 @@ fun LocalPluginShellWebView(
                 }
             }
 
+            /** 深链限定本应用处理，不从扫码结果隐式调用。 */
             override fun openDeepLink(deepLink: String) {
                 runCatching {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink)).apply {
@@ -236,6 +207,7 @@ fun LocalPluginShellWebView(
             }
 
             @Suppress("DEPRECATION")
+            /** 系统设备凭据交互独立于扫码和媒体选择器。 */
             override fun authenticate(reason: String, onResult: (Boolean, String) -> Unit) {
                 val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                 val intent = km?.createConfirmDeviceCredentialIntent("身份验证", reason)
@@ -307,13 +279,16 @@ fun LocalPluginShellWebView(
     }
 
     // 挂载远程插件
-    LaunchedEffect(pluginId, surface, session.serverUrl, session.authToken, reloadNonce) {
+    LaunchedEffect(pluginId, surface, session.serverUrl, session.authToken, mountProps, reloadNonce) {
         isMounted = false
         errorMessage = null
         chromeController?.isReady = false
 
         activeSlot?.let { old ->
             activeSlot = null
+            if (isEmbeddedDashboard) {
+                clearDashboardEmbedStyle(old.webView)
+            }
             if (!AndroidPluginCapsuleManager.isSlotParked(old)) {
                 AndroidPluginWebViewPool.release(old, context)
             }
@@ -365,6 +340,7 @@ fun LocalPluginShellWebView(
                         pluginName = snap.pluginName,
                         surface = surface,
                         pluginHasPage = pluginHasPage,
+                        mountProps = mountProps,
                         serverUrl = session.serverUrl,
                         slot = slot,
                         snapshot = snap,
@@ -422,7 +398,13 @@ fun LocalPluginShellWebView(
         }
 
         // 若该插件正处于最小化胶囊保活状态，零重载直接恢复原 WebView 实例
-        val resumed = AndroidPluginCapsuleManager.consumeMatchingSession(pluginId, session.serverUrl)
+        val resumed = AndroidPluginCapsuleManager.consumeMatchingSession(
+            pluginId = pluginId,
+            serverUrl = session.serverUrl,
+            surface = surface,
+            pluginHasPage = pluginHasPage,
+            mountProps = mountProps,
+        )
         if (resumed != null) {
             val slot = resumed.slot
             slot.interceptor.updateSession(session)
@@ -465,14 +447,43 @@ fun LocalPluginShellWebView(
             pluginHasPage = pluginHasPage,
             session = session,
             visualTokens = visualTokens,
+            mountProps = mountProps,
         )
         slot.whenShellReady {
             slot.bridge.sendToWeb("plugin.mount", payload = mountPayload)
         }
     }
 
+    // 内嵌仪表板按真实 DOM 内容高度收缩，避免 `100vh` / `fillMaxSize` 造成底部大面积强制留白。
+    LaunchedEffect(isEmbeddedDashboard, isMounted, dashboardActive, activeSlot) {
+        val slot = activeSlot
+        if (!isEmbeddedDashboard || !isMounted || !dashboardActive || slot == null) return@LaunchedEffect
+        val measureOnce = {
+            slot.webView.evaluateJavascript(DASHBOARD_MEASURE_JS) { raw ->
+                val measured = raw?.trim()?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
+                if (!measured.isFinite() || measured <= 0f) return@evaluateJavascript
+                val clamped = measured.coerceIn(DASHBOARD_MIN_HEIGHT_DP, DASHBOARD_MAX_HEIGHT_DP)
+                val previous = measuredDashboardHeightDp
+                if (previous == null || abs(clamped - previous) >= 2f) {
+                    measuredDashboardHeightDp = clamped
+                }
+            }
+        }
+        measureOnce()
+        for (waitMs in longArrayOf(120L, 300L, 650L, 1200L)) {
+            delay(waitMs)
+            measureOnce()
+        }
+        while (true) {
+            delay(1500L)
+            measureOnce()
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            pickerLauncher.dispose()
+            scannerLauncher.dispose()
             pendingBackFallback.value?.let { backHandler.removeCallbacks(it) }
             pendingBackFallback.value = null
             chromeController?.invokeActionHandler = null
@@ -480,6 +491,9 @@ fun LocalPluginShellWebView(
             chromeController?.respondConfirmationHandler = null
             activeSlot?.let { slot ->
                 activeSlot = null
+                if (isEmbeddedDashboard) {
+                    clearDashboardEmbedStyle(slot.webView)
+                }
                 if (!AndroidPluginCapsuleManager.isSlotParked(slot)) {
                     AndroidPluginWebViewPool.release(slot, context)
                 }
@@ -487,7 +501,21 @@ fun LocalPluginShellWebView(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // 联邦入口缺失、组件加载或渲染失败均不在仪表板内展示网页错误页。
+    if (isEmbeddedDashboard && onDashboardUnavailable != null && errorMessage != null) {
+        LaunchedEffect(pluginId, mountProps) { onDashboardUnavailable() }
+        return
+    }
+
+    val containerModifier = if (isEmbeddedDashboard) {
+        modifier
+            .fillMaxWidth()
+            .height((measuredDashboardHeightDp ?: DASHBOARD_INITIAL_HEIGHT_DP).dp)
+    } else {
+        modifier.fillMaxSize()
+    }
+
+    Box(modifier = containerModifier) {
         val currentSlot = activeSlot
         if (currentSlot != null) {
             AndroidView(
@@ -566,7 +594,7 @@ fun LocalPluginShellWebView(
         } else if (!isMounted) {
             NativeCardListSkeleton(
                 style = SkeletonCardStyle.FormPanel,
-                count = 3,
+                count = if (isEmbeddedDashboard) 1 else 3,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 modifier = Modifier.fillMaxSize(),
             )
@@ -606,6 +634,8 @@ fun LocalPluginShellWebView(
         }
     }
 
+    scannerLauncher.presentation?.let { AndroidPluginScannerSheet(it, scannerLauncher) }
+
     standaloneConfirm?.let { conf ->
         AlertDialog(
             onDismissRequest = {
@@ -638,6 +668,68 @@ fun LocalPluginShellWebView(
     }
 }
 
+/** 内嵌仪表板最小/初始/最大高度（dp），避免矮卡片被强制拉高或极端高度撑爆页面。 */
+private const val DASHBOARD_MIN_HEIGHT_DP = 48f
+private const val DASHBOARD_INITIAL_HEIGHT_DP = 140f
+private const val DASHBOARD_MAX_HEIGHT_DP = 640f
+
+/**
+ * 注入到内嵌仪表板 WebView 的自适应高度脚本：
+ * - 解除 `plugin-shell` 面向独立页面的 `100vh` 最小高度与多余上下留白；
+ * - 返回 `.mp-shell-mount-stage` 真实渲染高度（CSS px ≈ dp），供外层 Compose 容器收缩贴合内容。
+ */
+private const val DASHBOARD_MEASURE_JS = """
+(function() {
+  try {
+    var id = 'mp-dashboard-embed-style';
+    if (!document.getElementById(id)) {
+      var style = document.createElement('style');
+      style.id = id;
+      style.textContent = [
+        'html,body,#app,.v-application,.v-application__wrap,.v-main,.mp-shell-root{min-height:0!important;min-block-size:0!important;height:auto!important;}',
+        '.mp-shell-root{padding-block:0 4px!important;}',
+        '.mp-shell-mount-stage{display:flow-root!important;}'
+      ].join('');
+      (document.head || document.documentElement).appendChild(style);
+    }
+    var target = document.querySelector('.mp-shell-mount-stage') || document.querySelector('.mp-shell-root') || document.body;
+    if (!target) return 0;
+    var h = 0;
+    if (target.classList && target.classList.contains('mp-shell-mount-stage')) {
+      var root = target.closest('.mp-shell-root');
+      var padTop = 0, padBottom = 0;
+      if (root && window.getComputedStyle) {
+        var cs = window.getComputedStyle(root);
+        padTop = parseFloat(cs.paddingTop) || 0;
+        padBottom = parseFloat(cs.paddingBottom) || 0;
+      }
+      h = target.getBoundingClientRect().height + padTop + padBottom;
+      var firstChild = target.firstElementChild;
+      if (firstChild) {
+        h = Math.max(h, firstChild.getBoundingClientRect().height + padTop + padBottom);
+      }
+    } else {
+      h = Math.max(target.getBoundingClientRect().height, target.scrollHeight || 0);
+    }
+    if (!isFinite(h) || h <= 0) return 0;
+    return Math.ceil(h);
+  } catch (e) {
+    return 0;
+  }
+})();
+"""
+
+/** 回收共享 WebView 槽位前清理仪表板内嵌样式，防止影响后续复用的全屏插件页。 */
+private fun clearDashboardEmbedStyle(webView: android.webkit.WebView) {
+    runCatching {
+        webView.evaluateJavascript(
+            "(function(){try{var s=document.getElementById('mp-dashboard-embed-style');if(s&&s.parentNode)s.parentNode.removeChild(s);}catch(e){}})();",
+            null,
+        )
+    }
+}
+
+/** 从 Compose 上下文包装链中解析当前 Activity，不保留过期窗口。 */
 private tailrec fun Context.findHostActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findHostActivity()
@@ -726,9 +818,11 @@ private fun buildMountPayload(
     pluginHasPage: Boolean,
     session: VuePluginSessionPayload,
     visualTokens: AndroidPluginVisualTokens,
+    mountProps: JsonObject,
 ): JsonObject {
     val surfaceName = when (surface) {
         VuePluginSurface.DataPage -> "dataPage"
+        VuePluginSurface.Dashboard -> "dashboard"
         VuePluginSurface.Config -> "config"
         is VuePluginSurface.AppPage -> "appPage"
     }
@@ -740,6 +834,7 @@ private fun buildMountPayload(
         if (!descriptor.version.isNullOrBlank()) put("pluginVersion", descriptor.version)
         put("remoteEntryUrl", virtualEntryUrl)
         put("surface", surfaceName)
+        if (mountProps.isNotEmpty()) put("props", mountProps)
         if (surface is VuePluginSurface.AppPage) put("navKey", surface.navKey)
         put("showSwitch", pluginHasPage)
         put("locale", "zh-CN")
@@ -748,7 +843,7 @@ private fun buildMountPayload(
             "safeArea",
             buildJsonObject {
                 put("top", 0)
-                put("bottom", 16)
+                put("bottom", if (surface == VuePluginSurface.Dashboard) 0 else 16)
                 put("left", 0)
                 put("right", 0)
             },

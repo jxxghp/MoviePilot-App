@@ -570,6 +570,7 @@ impl AppDeepLink {
         }
     }
 
+    /// 将已校验的路径片段映射到白名单路由，高级设置仅允许两个精确入口。
     fn route_segments(segments: &[String], query: &HashMap<String, String>) -> Option<Self> {
         let first = segments
             .first()
@@ -595,10 +596,11 @@ impl AppDeepLink {
             }
             "explore" => Some(Self::Explore { source: second }),
             "dashboard" | "mine" => Some(Self::Dashboard),
+            "system-settings" if second.is_none() => Some(Self::SystemSettings),
             "setting" | "settings" => {
                 match second.as_deref().map(str::to_ascii_lowercase).as_deref() {
                     None => Some(Self::Settings),
-                    Some("system") => Some(Self::SystemSettings),
+                    Some("system") => third.is_none().then_some(Self::SystemSettings),
                     Some("playback") => Some(Self::PlaybackSettings),
                     Some("appearance") => Some(Self::Appearance),
                     Some("users") => Some(Self::Users),
@@ -819,6 +821,18 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// 高级设置只消费完整入口，附加任意子路径均无效。
+    #[test]
+    fn rejects_extra_system_settings_segments() {
+        for raw in [
+            "moviepilot://system-settings/invalid",
+            "moviepilot://settings/system/invalid",
+        ] {
+            assert_eq!(AppDeepLink::parse(raw), None);
+        }
+    }
+
+    /// 使用共享夹具核对实际序列化的路由名和参数。
     #[test]
     fn passes_all_shared_deeplink_golden_fixtures() {
         let fixture_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
