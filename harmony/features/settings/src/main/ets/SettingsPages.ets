@@ -3612,7 +3612,6 @@ export struct HarmonySettingsHubPage {
     const owner = repo.settingsSessionGeneration();
     if (!repo.canConfigureSystem(owner) || this.scrapingSaving) { return; }
     const sequence = ++this.scrapingLoadSeq;
-    this.showDirectoriesSheet = false;
     this.showScrapingSheet = true;
     this.scrapingPolicy = null;
     this.scrapingDraft = {};

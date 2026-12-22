@@ -79,6 +79,21 @@ import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 
 const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 'settings'];
 
+interface HarmonyTabRouteState {
+  routes: string[];
+  zoomKeys: string[];
+  exploreSource: string;
+  libraryId: string;
+  libraryServer: string;
+  subscribeHistoryType: string;
+  media: MpMediaItem | null;
+  seasonSeries: MpMediaItem | null;
+  season: MpSeasonInfo;
+  seasonSeriesItemId: string;
+  seasonServer: string;
+  person: MpCastMember | null;
+}
+
 /**
  * MoviePilot HarmonyOS NEXT / HarmonyOS 7 主入口页面：
  * - 启动时自动恢复 HUKS 安全凭据会话、已保存服务器与主题外观快照，401/令牌失效自动全局登出；
@@ -89,6 +104,7 @@ const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 
 @Component
 struct Index {
   private readonly resourceSearchEnable: boolean = false;
+  private tabRouteStates: Map<HarmonyMainTab, HarmonyTabRouteState> = new Map();
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) @Watch('onDarkChanged') isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) @Watch('onLanguageChanged') locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) @Watch('onAppearanceModeChanged') appearanceMode: string = 'dark';
@@ -699,11 +715,9 @@ struct Index {
     return {
       routes: this.routeStack,
       zoomKeys: this.routeZoomKeys,
-      fileRequest: this.fileResumeRequest || this.fileOpenRequest,
       exploreSource: this.exploreSource,
       libraryId: this.activeLibraryId,
       libraryServer: this.activeLibraryServer,
-      searchKeyword: this.resourceSearchKeyword,
       subscribeHistoryType: this.subscribeHistoryType,
       media: this.selectedMedia,
       seasonSeries: this.selectedSeasonSeries,
@@ -718,12 +732,9 @@ struct Index {
   private restoreTabRoutes(state?: HarmonyTabRouteState): void {
     this.routeStack = state?.routes ?? [];
     this.routeZoomKeys = state?.zoomKeys ?? [];
-    this.fileOpenRequest = state?.fileRequest ?? '';
-    this.fileResumeRequest = '';
     this.exploreSource = state?.exploreSource ?? 'tmdb_movies';
     this.activeLibraryId = state?.libraryId ?? '';
     this.activeLibraryServer = state?.libraryServer ?? '';
-    this.resourceSearchKeyword = state?.searchKeyword ?? '';
     const historyType = state?.subscribeHistoryType ?? '电影';
     this.subscribeHistoryType = historyType === '音乐' && !this.musicEnabled ? '电影' : historyType;
     this.selectedMedia = state?.media ?? null;
@@ -745,12 +756,6 @@ struct Index {
       if (denied.length > 0) { return denied; }
     }
     return '';
-  }
-
-  /** 记录当前文件目录及其远端标识，保持恢复请求独立于正在工作的文件页。 */
-  private rememberFileLocation(request: string, storage: string, path: string, directories: MpStorageFile[]): void {
-    if (this.currentRoute() !== 'files' || request !== this.fileOpenRequest) { return; }
-    this.fileResumeRequest = JSON.stringify({ storage, path, directories, revision: ++this.fileOpenSequence });
   }
 
   /** 根路由操作回到当前栏目的一级页并释放其二级转场。 */

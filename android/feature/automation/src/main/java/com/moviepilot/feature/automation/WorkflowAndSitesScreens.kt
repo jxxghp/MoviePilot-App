@@ -137,6 +137,7 @@ import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.skeletonRootSemantics
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.RustCoreBridge
+import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.WorkflowActionCatalogDto
 import com.moviepilot.rustbridge.WorkflowActionDto
 import com.moviepilot.rustbridge.WorkflowFlowEdgeDto

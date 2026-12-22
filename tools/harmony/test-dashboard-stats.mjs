@@ -56,6 +56,7 @@ function createRepoHarness(getHandler) {
       loadString: async () => '',
       saveString: async () => {},
       saveWidgetSnapshot: async () => {},
+      invalidateAuthWrites: () => {},
     }),
   }
   const cfAccess = {
