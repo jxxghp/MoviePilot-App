@@ -412,6 +412,111 @@ struct AgentHistoryRecoveryTests {
     #expect(query == [next])
   }
 
+  /// 服务端在准入前明确拒绝输入时，不应留下永远等不到提交回执的本地轮次。
+  @Test(arguments: [
+    "智能助手未启用，请先在系统设置中开启。", "智能助手服务尚未就绪，请稍后重试。",
+    "未知命令", "语音识别失败，请稍后重试。",
+  ])
+  func rejectionBeforeAdmissionDoesNotWaitForReceipt(_ reason: String) throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: session)
+    var rows: [AgentConversationMessage] = []
+    let initial = try initialSnapshot()
+    try #require(
+      adapter.restoreSnapshot(initial, requestedSessionID: session, messages: &rows) == .applied)
+    rows.append(
+      .init(
+        id: "input", isUser: true, content: "你好", tools: [], segments: [.text("你好")],
+        attachments: [], choices: [], isProtected: false))
+    let run = adapter.registerRequest(assistantUIID: "reply", userUIID: "input", messages: &rows)
+    _ = try adapter.beginHistoryTurn(
+      ["text": .string("你好")], context: run, messages: &rows, clientID: client)
+    let result = try adapter.apply(
+      eventName: "message", data: bytes(["type": "error", "message": reason]),
+      context: run, messages: &rows)
+    #expect(result == .rejected(reason, draft: "你好"))
+    #expect(!adapter.isRequestOpen(run))
+    #expect(!adapter.hasPendingTurns)
+    #expect(adapter.nextHistoryQuery().isEmpty)
+    #expect(adapter.pendingRows(in: rows).isEmpty)
+    #expect(rows.isEmpty)
+  }
+
+  /// 撤销被拒绝的轮次不影响并行未知输入，附件引用和正文也不能丢失。
+  @Test func rejectedAttachmentPreservesOtherPendingInput() throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: session)
+    var rows: [AgentConversationMessage] = []
+    let initial = try initialSnapshot()
+    try #require(
+      adapter.restoreSnapshot(initial, requestedSessionID: session, messages: &rows) == .applied)
+    rows.append(
+      .init(
+        id: "earlier", isUser: true, content: "上一条", tools: [], segments: [],
+        attachments: [], choices: [], isProtected: false))
+    let earlier = adapter.registerRequest(
+      assistantUIID: "earlier-reply", userUIID: "earlier", messages: &rows)
+    _ = try adapter.beginHistoryTurn([:], context: earlier, messages: &rows, clientID: client)
+    let attachment = AgentConversationAttachment(
+      kind: "file", url: "message/agent/file/fixture", downloadURL: nil,
+      name: "合成附件.txt", mimeType: "text/plain", size: 12, sha256: nil, ref: "fixture-ref")
+    rows.append(
+      .init(
+        id: "rejected", isUser: true, content: "保留附件", tools: [], segments: [],
+        attachments: [attachment], choices: [], isProtected: false))
+    let run = adapter.registerRequest(
+      assistantUIID: "reply", userUIID: "rejected", messages: &rows)
+    _ = try adapter.beginHistoryTurn([:], context: run, messages: &rows)
+    let result = try adapter.apply(
+      eventName: "message", data: bytes(["type": "error", "message": "拒绝"]),
+      context: run, messages: &rows)
+    #expect(result == .rejected("拒绝", draft: nil))
+    #expect(adapter.nextHistoryQuery() == [client])
+    #expect(adapter.isRequestOpen(earlier))
+    #expect(rows.map { $0.id } == ["earlier", "rejected"])
+    #expect(rows.last?.content == "保留附件")
+    #expect(rows.last?.attachments == [attachment])
+    #expect(rows.last?.status == "error")
+    #expect(rows.last?.localTurnID == nil)
+    #expect(adapter.rejectRequest(message: "重复", context: run, messages: &rows) == nil)
+  }
+
+  /// 已准入后报错和准入前网络断开仍属结果未知，不能据此撤销输入或重发。
+  @Test(arguments: [true, false])
+  func ambiguousOrAdmittedFailureKeepsPendingTurn(_ admitted: Bool) throws {
+    var adapter = AgentConversationAdapter(scopeID: "scope", sessionID: session)
+    var rows: [AgentConversationMessage] = []
+    let initial = try initialSnapshot()
+    try #require(
+      adapter.restoreSnapshot(initial, requestedSessionID: session, messages: &rows) == .applied)
+    rows.append(
+      .init(
+        id: "input", isUser: true, content: "你好", tools: [], segments: [],
+        attachments: [], choices: [], isProtected: false))
+    let run = adapter.registerRequest(assistantUIID: "reply", userUIID: "input", messages: &rows)
+    _ = try adapter.beginHistoryTurn([:], context: run, messages: &rows, clientID: client)
+    if admitted {
+      _ = try adapter.apply(
+        eventName: "message",
+        data: bytes([
+          "type": "start", "session_id": session, "assistant_message_id": "reply",
+          "turn": [
+            "client_turn_id": client, "display_state": "accepted",
+            "server_turn_id": "00000000-0000-4000-8000-000000000003",
+            "message_ids": [], "commit_revision": NSNull(),
+            "display_epoch": epoch, "display_revision": "10", "replayed": false,
+          ],
+        ]), context: run, messages: &rows)
+      #expect(adapter.rejectRequest(message: "HTTP 拒绝", context: run, messages: &rows) == nil)
+      _ = try adapter.apply(
+        eventName: "message", data: bytes(["type": "error", "message": "执行失败"]),
+        context: run, messages: &rows)
+    } else {
+      _ = adapter.finishRequest(context: run, messages: &rows)
+    }
+    #expect(adapter.hasPendingTurns)
+    #expect(adapter.nextHistoryQuery() == [client])
+    #expect(adapter.pendingRows(in: rows).contains { $0.id == "input" })
+  }
+
   /// 准备阶段失败且尚未分配轮次身份时撤回纯文本消息并返回草稿，不误标为服务端未确认。
   @Test func rollbackUnsentRequestRestoresPlainDraftAndPreservesEarlierPendingOrAttachments()
     throws
