@@ -561,7 +561,7 @@ struct NativeDiscoverPage: View {
                     HStack {
                       Spacer()
                       Button(action: onManageModules) {
-                        Label(t("管理发现模块"), systemImage: "slider.horizontal.3")
+                        Label(t("自定义发现模块"), systemImage: "slider.horizontal.3")
                           .font(.footnote.weight(.medium))
                           .foregroundStyle(.primary.opacity(0.82))
                           .padding(.horizontal, 16)
@@ -1295,11 +1295,17 @@ struct NativeDiscoverPage: View {
           Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
         }
       }
-      .foregroundStyle(.white)
+      .foregroundStyle(Color(red: 0.46, green: 0.90, blue: 0.64))
       .padding(.horizontal, 5)
       .frame(minWidth: 21, minHeight: 21)
-      .background(Color(red: 0.17, green: 0.78, blue: 0.34), in: Capsule())
-      .overlay { Capsule().strokeBorder(.white.opacity(0.92), lineWidth: 1.4) }
+      .background(.black.opacity(0.68), in: Capsule())
+      .overlay {
+        Capsule()
+          .strokeBorder(
+            Color(red: 0.46, green: 0.90, blue: 0.64).opacity(0.45),
+            lineWidth: 0.8
+          )
+      }
       .padding(6)
       .accessibilityHidden(true)
     }

@@ -374,66 +374,48 @@ fun ExpressivePillTabRow(
             animationSpec = tween(200),
             label = "pillTabFg",
         )
-        val indicatorWidth by animateDpAsState(
-            targetValue = if (selected) 24.dp else 0.dp,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "pillTabInd",
-        )
 
-        Column(
-            modifier = itemModifier,
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (compactHeight) 3.dp else 6.dp),
+        Box(
+            modifier = itemModifier
+                .then(if (scrollable) Modifier else Modifier.fillMaxWidth())
+                .heightIn(min = if (compactHeight) 36.dp else 42.dp)
+                .clip(CircleShape)
+                .background(bg, CircleShape)
+                .then(
+                    if (!selected && !onTintedHeader) {
+                        Modifier.border(0.8.dp, colors.borderSubtle.copy(alpha = 0.72f), CircleShape)
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickable { onSelect(idx) }
+                .padding(
+                    horizontal = when {
+                        denseEqualRow -> 10.dp
+                        compactHeight -> if (customIcon != null) 14.dp else 16.dp
+                        else -> if (customIcon != null) 16.dp else 18.dp
+                    },
+                    vertical = if (compactHeight) 5.dp else 9.dp,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .then(if (scrollable) Modifier else Modifier.fillMaxWidth())
-                    .heightIn(min = if (compactHeight) 36.dp else 42.dp)
-                    .clip(CircleShape)
-                    .background(bg, CircleShape)
-                    .then(
-                        if (!selected && !onTintedHeader) {
-                            Modifier.border(0.8.dp, colors.borderSubtle.copy(alpha = 0.72f), CircleShape)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clickable { onSelect(idx) }
-                    .padding(
-                        horizontal = when {
-                            denseEqualRow -> 10.dp
-                            compactHeight -> if (customIcon != null) 14.dp else 16.dp
-                            else -> if (customIcon != null) 16.dp else 18.dp
-                        },
-                        vertical = if (compactHeight) 5.dp else 9.dp,
-                    ),
-                contentAlignment = Alignment.Center,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactHeight || denseEqualRow) 5.dp else 7.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (compactHeight || denseEqualRow) 5.dp else 7.dp),
-                ) {
-                    customIcon?.invoke()
-                    Text(
-                        text = label,
-                        color = fg,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = if (compactHeight || denseEqualRow) 13.sp else 14.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        ),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                customIcon?.invoke()
+                Text(
+                    text = label,
+                    color = fg,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = if (compactHeight || denseEqualRow) 13.sp else 14.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Box(
-                modifier = Modifier
-                    .width(indicatorWidth)
-                    .height(if (compactHeight) 2.5.dp else 3.dp)
-                    .clip(CircleShape)
-                    .background(if (selected) scheme.primary else Color.Transparent),
-            )
         }
     }
 

@@ -972,6 +972,17 @@ export struct HarmonyDashboardPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 将勋章英文分类标识映射为本地化中文文案。 */
+  private medalCategoryLabel(raw: string): string {
+    const key = raw.trim().toLowerCase();
+    if (key === 'community') { return '社区'; }
+    if (key === 'core') { return '核心'; }
+    if (key === 'honor') { return '荣誉'; }
+    if (key === 'beta') { return '测试'; }
+    if (key === 'event') { return '活动'; }
+    return raw;
+  }
+
   @Builder
   medalDetailActionBodyBuilder(medal: MpCommunityMedal) {
     Column({ space: 12 }) {
@@ -981,10 +992,10 @@ export struct HarmonyDashboardPage {
           isTiered: medal.id === 'code' || medal.id === 'plugin',
           compact: false
         })
-        NativeAdaptiveBadge({ text: medal.category, tintHex: this.accentHex })
+        NativeAdaptiveBadge({ text: this.medalCategoryLabel(medal.category), tintHex: this.accentHex })
         NativeAdaptiveBadge({
           text: medal.earned ? '已解锁' : '未解锁',
-          tintHex: medal.earned ? '#34C759' : '#9AA4B2'
+          tintHex: medal.earned ? '#75E6A3' : '#9AA4B2'
         })
         if (medal.worn || this.community.wornMedalId === medal.id) {
           NativeAdaptiveBadge({ text: '当前佩戴', tintHex: this.accentHex, filled: true })
@@ -1029,7 +1040,7 @@ export struct HarmonyDashboardPage {
             .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).lineHeight(18).width('100%')
           if ((medal.facts ?? []).length > 0) {
             ForEach(medal.facts ?? [], (fact: string, fIdx: number) => {
-              Text(`• ${fact}`).fontSize(12).fontColor(this.accentHex).width('100%')
+              Text(`• ${fact}`).fontSize(12).fontColor(mpPrimaryText(this.isDark)).width('100%')
             }, (fact: string, fIdx: number) => `dmf_${fIdx}_${fact}`)
           }
         }.alignItems(HorizontalAlign.Start)

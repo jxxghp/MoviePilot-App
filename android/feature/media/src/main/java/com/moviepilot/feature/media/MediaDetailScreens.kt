@@ -1275,6 +1275,19 @@ fun MediaDetailScreen(
             }
         }
 
+        // 顶部浅色海报保护暗角渐变，保证状态栏与返回图标在亮背景上清晰可读
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(if (isCompactLandscape) 84.dp else 112.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.52f), Color.Transparent),
+                    ),
+                ),
+        )
+
         // 顶部状态栏渐进柔化罩（上滚后仅在绘制层平滑浮现，保护状态栏文字与悬浮返回按钮清晰可读）
         NativeTopStatusBarProgressiveBlur(
             visibilityProgressProvider = easedProvider,

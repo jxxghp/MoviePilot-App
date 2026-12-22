@@ -833,9 +833,6 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
                                     }
                                 }
                             }
-                            repeat(paletteCols - row.size) {
-                                Spacer(Modifier.weight(1f))
-                            }
                         }
                     }
                 }

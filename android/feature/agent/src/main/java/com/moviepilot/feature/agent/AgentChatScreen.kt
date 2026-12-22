@@ -864,7 +864,7 @@ fun AgentChatScreen(
                         Icon(Icons.Rounded.Add, contentDescription = "附件与命令", tint = colors.accent, modifier = Modifier.size(20.dp))
                     }
                     Box(modifier = Modifier.weight(1f)) {
-                        if (input.isEmpty()) Text("输入消息、/ 命令或添加附件...", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (input.isEmpty()) Text("输入消息或 / 命令…", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         BasicTextField(
                             value = input,
                             onValueChange = {

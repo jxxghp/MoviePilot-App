@@ -1593,10 +1593,18 @@ export struct HarmonyAgentChatPage {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r(this.sending && !this.hasDraft() ? 'sys.symbol.square_fill' : 'sys.symbol.arrow_up'))
             .fontSize(18)
-            .fontColor([Color.White])
+            .fontColor([
+              (this.sending && !this.hasDraft()) || this.canSubmit()
+                ? Color.White
+                : (this.isDark ? '#6E7789' : '#9AA1AE')
+            ])
         }
         .width(36).height(36)
-        .backgroundColor(this.sending && !this.hasDraft() ? '#E84855' : this.accentHex)
+        .backgroundColor(
+          this.sending && !this.hasDraft()
+            ? '#E84855'
+            : (this.canSubmit() ? this.accentHex : (this.isDark ? '#1FFFFFFF' : '#14000000'))
+        )
         .enabled(this.canSubmit() || (this.sending && !this.hasDraft() && !this.loadingMessages))
         .accessibilityText(this.sending && !this.hasDraft() ? '停止生成' : '发送消息')
         .id('native-agent-send-or-stop')

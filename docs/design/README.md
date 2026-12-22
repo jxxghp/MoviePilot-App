@@ -9,6 +9,7 @@
 | [三端实现一致性与完整性审计](three-platform-implementation-audit.md) | 基于 2026-12-10 源码核对三端功能差异、核心风险、代码依据与分项验收建议 |
 | [Web 与三端功能、表单和布局对照](three-platform-parity.md) | 最高优先级的功能差异、字段与端内界面验收，先核对音乐规则 |
 | [三端整改路线图](three-platform-remediation-roadmap.md) | 39 组审计项的阶段、叶子、依赖、验收标准与实施状态 |
+| [三端美学优化执行规范](aesthetic-optimization-spec.md) | 面向执行型开发代理的确定性 UI/美学整改清单（精确色值、对比度、显隐矩阵、文件行号与验收脚本） |
 | [Vue 联邦插件本地运行时](vue-plugin-local-runtime-design.md) | 本地联邦壳、预热池、虚拟同源、原生桥接和视觉融合方案 |
 | [原生视频播放控制](player-controls.md) | 三端统一布局、手动横竖屏与章节进度条 |
 | [多内核播放](multi-engine-playback-design.md) | 原生与增强播放内核、切换和失败回退设计 |

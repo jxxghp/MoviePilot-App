@@ -2640,16 +2640,13 @@ struct HarmonySettingsRow {
       } else if (this.symbolName.length > 0) {
         Stack({ alignContent: Alignment.Center }) {
           SymbolGlyph($r(this.symbolName))
-            .fontSize(16)
-            .fontColor([this.symbolTint.length > 0 ? this.symbolTint : this.accentHex])
+            .fontSize(17)
+            .fontColor([this.isDark ? '#E6EAF2' : '#1C1F26'])
         }
-        .width(28)
-        .height(28)
-        .borderRadius(8)
-        .backgroundColor(HarmonyAppearanceStore.withAlpha(
-          this.symbolTint.length > 0 ? this.symbolTint : this.accentHex,
-          this.isDark ? '26' : '18'
-        ))
+        .width(32)
+        .height(32)
+        .borderRadius(9)
+        .backgroundColor(this.isDark ? '#1FFFFFFF' : '#0D000000')
       }
 
       Text(this.title).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
@@ -5482,7 +5479,7 @@ export struct HarmonySettingsHubPage {
 
           Text('鸿蒙主题色板').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           Grid() {
-            ForEach(HARMONY_PALETTES, (p: HarmonyPalettePreset) => {
+            ForEach(HARMONY_PALETTES, (p: HarmonyPalettePreset, idx: number) => {
               GridItem() {
                 Row({ space: 10 }) {
                   Stack() {
@@ -5514,6 +5511,8 @@ export struct HarmonySettingsHubPage {
                   this.persistAppearanceToDisk();
                 })
               }
+              .columnStart(this.windowWidthVp < 680 && HARMONY_PALETTES.length % 2 === 1 && idx === HARMONY_PALETTES.length - 1 ? 0 : undefined)
+              .columnEnd(this.windowWidthVp < 680 && HARMONY_PALETTES.length % 2 === 1 && idx === HARMONY_PALETTES.length - 1 ? 1 : undefined)
             }, (p: HarmonyPalettePreset) => p.id)
           }
           .columnsTemplate(this.windowWidthVp >= 680 ? '1fr 1fr 1fr' : '1fr 1fr')
@@ -9510,8 +9509,7 @@ export struct HarmonySettingsHubPage {
                       title: this.settingsText('订阅与搜索'),
                       sub: this.settingsText(this.subscribeMode === 'rss' ? 'RSS 刷新' : (this.subscribeMode === 'auto' ? '智能自动' : '自动爬虫')),
                       loadingSub: this.loadingSummary,
-                      symbolName: 'sys.symbol.bookmark',
-                      symbolTint: '#26B8A8',
+                      symbolName: 'sys.symbol.magnifyingglass',
                       onTap: () => { this.openSubscribeSearchSettings(); }
                     })
                     Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -9520,8 +9518,7 @@ export struct HarmonySettingsHubPage {
                     title: this.settingsText('媒体数据源'),
                     sub: this.recognizeSource === 'douban' ? '豆瓣' : 'TMDB',
                     loadingSub: this.loadingSummary,
-                    logoKind: 'media_source',
-                    logoValue: this.recognizeSource,
+                    symbolName: 'sys.symbol.worldclock',
                     onTap: () => { this.openMediaSourcesSettings(); }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -9530,8 +9527,7 @@ export struct HarmonySettingsHubPage {
                       title: this.settingsText('下载器'),
                       sub: this.settingsText('%d 个', this.downloaders.length),
                       loadingSub: this.loadingSummary,
-                      logoKind: 'downloader',
-                      logoValue: this.primaryDownloaderType(),
+                      symbolName: 'sys.symbol.arrow_down_circle',
                       onTap: () => { this.openDownloadersSheet(); }
                     })
                     Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -9540,8 +9536,7 @@ export struct HarmonySettingsHubPage {
                     title: this.settingsText('媒体服务器'),
                     sub: this.settingsText('%d 个', this.visibleServers().length),
                     loadingSub: this.loadingSummary,
-                    logoKind: 'mediaserver',
-                    logoValue: this.primaryMediaServerType(),
+                    symbolName: 'sys.symbol.play_round_rectangle',
                     onTap: () => { this.showMediaServersSheet = true; }
                   })
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -9549,8 +9544,7 @@ export struct HarmonySettingsHubPage {
                     title: this.settingsText('整理与目录'),
                     sub: this.settingsText('%d 组映射', this.directories.length),
                     loadingSub: this.loadingSummary,
-                    logoKind: 'storage',
-                    logoValue: this.primaryStorageType(),
+                    symbolName: 'sys.symbol.folder',
                     onTap: () => {
                       this.showDirectoriesSheet = true;
                       this.loadAdminStoragesAndUsages();
@@ -9576,8 +9570,7 @@ export struct HarmonySettingsHubPage {
                     title: this.settingsText('通知渠道'),
                     sub: this.settingsText('%d 个渠道', this.channelCount),
                     loadingSub: this.loadingSummary,
-                    logoKind: 'notification',
-                    logoValue: this.primaryNotificationType(),
+                    symbolName: 'sys.symbol.bell',
                     onTap: () => { this.openNotifications(); }
                   })
                 }
@@ -9595,8 +9588,7 @@ export struct HarmonySettingsHubPage {
                     this.playbackScaleMode, this.playbackDefaultSpeed, this.playbackAutoPip,
                     (label: string): string => this.settingsText(label)
                   ),
-                  symbolName: 'sys.symbol.play_circle_fill',
-                  symbolTint: '#5AC8FA',
+                  symbolName: 'sys.symbol.play_fill',
                   onTap: () => { this.openPlaybackSettingsSheet(); }
                 })
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
@@ -9604,8 +9596,7 @@ export struct HarmonySettingsHubPage {
                   title: this.settingsText('主题与外观'),
                   sub: this.settingsText('%@ · %@', this.settingsText(HarmonyAppearanceStore.paletteById(this.paletteId).titleZh),
                     this.settingsText(this.dynamicLight ? HarmonyDynamicLight.materialLevelLabel() : '标准')),
-                  symbolName: 'sys.symbol.ai_edit',
-                  symbolTint: this.accentHex,
+                  symbolName: 'sys.symbol.paintbrush',
                   onTap: () => { this.showAppearanceSheet = true; }
                 })
                 if (this.isSuperuser || this.agentFloatingAvailable) {
@@ -9614,7 +9605,6 @@ export struct HarmonySettingsHubPage {
                     title: this.settingsText('智能助手'),
                     sub: this.settingsText(this.isSuperuser ? '悬浮开关、模型与音频' : (this.showAiMascot ? '悬浮助手已开启' : '悬浮助手已关闭')),
                     symbolName: 'sys.symbol.message',
-                    symbolTint: this.accentHex,
                     onTap: () => { this.openAssistantSettingsSheet(); }
                   })
                 }

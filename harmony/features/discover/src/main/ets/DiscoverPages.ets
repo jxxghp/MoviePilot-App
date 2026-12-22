@@ -1530,7 +1530,11 @@ export struct HarmonyDiscoverPage {
                           .textAlign(TextAlign.Center)
                           .maxLines(this.isShortLandscape() ? 1 : 2)
                       }
-                      Text([hero.type, hero.year, hero.subtitle].filter((s: string) => s.length > 0).join(' · '))
+                      Text([
+                        hero.type,
+                        (hero.year.length > 0 && hero.subtitle.includes(hero.year)) ? '' : hero.year,
+                        hero.subtitle
+                      ].filter((s: string) => s.length > 0).join(' · '))
                         .fontSize(this.isShortLandscape() ? 12 : 13)
                         .fontWeight(FontWeight.Medium)
                         .fontColor(this.isDark ? '#E6FFFFFF' : mpPrimaryText(false))

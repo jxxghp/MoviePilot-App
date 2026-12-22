@@ -608,13 +608,6 @@ export struct HarmonyPillTabBar {
       .focusable(true)
       .accessibilityText(`${label}${this.selectedIndex === idx ? '，已选中' : ''}`)
       .onClick(() => this.onSelect(idx))
-
-      Column()
-        .width(this.selectedIndex === idx ? 22 : 0)
-        .height(3)
-        .borderRadius(1.5)
-        .backgroundColor(this.accentHex)
-        .animation({ duration: HarmonyMotionTokens.DURATION_LOCAL, curve: HarmonyMotionTokens.CURVE_STANDARD })
     }
     .layoutWeight(equalWidth ? 1 : 0)
     .alignItems(HorizontalAlign.Center)
@@ -698,6 +691,7 @@ export struct HarmonySheetHeader {
   @Prop cancelText: string = '取消';
   @Prop actionText: string = '';
   @Prop actionEnabled: boolean = true;
+  @Prop actionSecondary: boolean = false;
   onCancel: () => void = () => {};
   onAction: () => void = () => {};
 
@@ -724,9 +718,16 @@ export struct HarmonySheetHeader {
           .padding({ left: 14, right: 14 })
           .borderRadius(17)
           .fontSize(13)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(Color.White)
-          .backgroundColor(this.actionEnabled ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
+          .fontWeight(this.actionSecondary ? FontWeight.Medium : FontWeight.Bold)
+          .fontColor(this.actionSecondary
+            ? mpPrimaryText(this.isDark)
+            : (this.actionEnabled ? Color.White : mpSecondaryText(this.isDark)))
+          .backgroundColor(this.actionSecondary
+            ? HarmonyThemeColors.chipFill(this.isDark)
+            : (this.actionEnabled ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark)))
+          .border(this.actionSecondary
+            ? { width: 0.7, color: HarmonyThemeColors.borderSubtle(this.isDark), radius: 17 }
+            : { width: 0, color: Color.Transparent })
           .enabled(this.actionEnabled)
           .onClick(() => this.onAction())
       } else if (this.cancelText.length > 0) {
@@ -1750,16 +1751,37 @@ export struct NativeAdaptiveBadge {
     return this.tintHex.length > 0 ? this.tintHex : this.accentHex;
   }
 
+  /** 为非填充柔底徽标提供符合 WCAG AA 的可读文字色，避免暗色模式深蓝或高饱和字看不清。 */
+  private resolvedSoftTextColor(): string {
+    const tint = this.resolvedTint().toUpperCase();
+    if (!this.isDark) {
+      return tint;
+    }
+    if (tint === '#317AF7' || tint === '#64A2FF') { return '#8FD3FF'; }
+    if (tint === '#34C759' || tint === '#3DC78F') { return '#8CF0B4'; }
+    if (tint === '#F2A33D' || tint === '#F29B38' || tint === '#F5C451') { return '#FFD98A'; }
+    if (tint === '#E84855' || tint === '#FF453A') { return '#FFA3AB'; }
+    if (tint === '#8E7BFF' || tint === '#9E7AF5') { return '#C8B8FF'; }
+    return this.resolvedTint();
+  }
+
   build() {
     Text(this.text)
       .fontSize(11)
       .fontWeight(FontWeight.Medium)
-      .fontColor(this.filled ? Color.White : this.resolvedTint())
+      .fontColor(this.filled ? Color.White : this.resolvedSoftTextColor())
       .padding({ left: 8, right: 8, top: 3, bottom: 3 })
       .borderRadius(10)
       .backgroundColor(this.filled
         ? this.resolvedTint()
-        : HarmonyAppearanceStore.withAlpha(this.resolvedTint(), this.isDark ? '26' : '16'))
+        : HarmonyAppearanceStore.withAlpha(this.resolvedTint(), this.isDark ? '29' : '18'))
+      .border(this.filled
+        ? { width: 0, color: Color.Transparent }
+        : {
+          width: 0.6,
+          color: HarmonyAppearanceStore.withAlpha(this.resolvedTint(), this.isDark ? '42' : '28'),
+          radius: 10
+        })
   }
 }
 

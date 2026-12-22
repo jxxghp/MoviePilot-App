@@ -2248,9 +2248,13 @@ struct NativePluginApexChartView: View {
           .stroke(seg.color, style: StrokeStyle(lineWidth: 16, lineCap: .butt))
           .rotationEffect(.degrees(-90))
       }
-      Text(String(format: "%.1f", total))
-        .font(.caption.monospacedDigit().bold())
-        .foregroundStyle(.primary)
+      Text(
+        abs(total.rounded() - total) < 0.01
+          ? "\(Int(total.rounded()))"
+          : String(format: "%.1f", total)
+      )
+      .font(.caption.monospacedDigit().bold())
+      .foregroundStyle(.primary)
     }
   }
 

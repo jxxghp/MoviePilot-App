@@ -50,6 +50,7 @@ struct NativeWorkflowCanvasPage: View {
     .navigationTitle(detail?.name ?? workflowTitle)
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
+    .toolbar(.hidden, for: .tabBar)
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         Button {

@@ -302,8 +302,9 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
   private var isCompactVerticalClass: Bool = false
 
   private var isDragging: Bool = false
-  private var isIdleDocked: Bool = false
-  private var desiredDocked: Bool = false
+  /// 默认以贴边休眠态进入，仅在用户拖拽或 AI 思考时展开，避免切页时悬停遮挡按钮。
+  private var isIdleDocked: Bool = true
+  private var desiredDocked: Bool = true
   private var desiredDockOnLeft: Bool = false
   private var canvasStateSyncScheduled: Bool = false
   private var lastLayoutSize: CGSize = .zero
