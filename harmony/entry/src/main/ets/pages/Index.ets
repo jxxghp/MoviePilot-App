@@ -444,6 +444,11 @@ struct Index {
       const obj = JSON.parse(rawJson) as Record<string, Object>;
       const target = String(obj['kind'] ?? 'discover');
       const kind = target === 'settings' && obj['sub'] === 'system' ? 'systemSettings' : target;
+      if (kind === 'messages' || kind === 'files' || kind === 'history' ||
+        kind === 'workflows' || kind === 'plugins' || kind === 'pluginDetail' || kind === 'diagnostics') {
+        this.routeStack = [];
+        return;
+      }
       const denied = this.deepLinkDeniedReason(kind, String(obj['source'] ?? ''));
       if (denied.length > 0) {
         this.showPermissionToast(denied);
@@ -466,9 +471,6 @@ struct Index {
       } else if (kind === 'dashboard') {
         this.routeStack = [];
         this.switchTab('dashboard');
-      } else if (kind === 'messages' || kind === 'files' || kind === 'history' ||
-        kind === 'workflows' || kind === 'plugins' || kind === 'pluginDetail' || kind === 'diagnostics') {
-        this.routeStack = [];
       } else if (kind === 'search') {
         this.routeStack = ['search'];
       } else if (kind === 'agent') {

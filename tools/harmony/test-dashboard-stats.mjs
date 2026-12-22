@@ -67,6 +67,7 @@ function createRepoHarness(getHandler) {
   }
   class StubTransport {
     setBaseUrl() {}
+    setSessionToken() {}
     setAllowSelfSigned() {}
     clearCookies() {}
     hasCookie() { return false }

@@ -264,6 +264,7 @@ fun DashboardScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val session by repository.session.collectAsState()
+    val resourceSession by repository.dashboardResourceSession.collectAsState()
     val auth = session as? SessionState.Authenticated
     val isAdmin = permissions?.admin != false
     val dashboardScopeKey = auth?.let {
@@ -325,9 +326,7 @@ fun DashboardScreen(
     val resourceState by resourceMonitor.readings.collectAsState()
     val includeCpu = modules.any { it.id == "cpu" && it.enabled }
     val includeMemory = modules.any { it.id == "memory" && it.enabled }
-    val includeDownloader = false && isAdmin && auth?.permissions?.admin == true && modules.any {
-        it.id == DOWNLOADER_DASHBOARD_MODULE_ID && it.enabled
-    }
+    val includeDownloader = false
     var resourceForeground by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
