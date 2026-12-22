@@ -4,6 +4,10 @@ MoviePilot 官方单仓三端全原生移动与大屏客户端，基于单一事
 
 👉 **[查看三端实测界面图册](screenshots/README.md)**
 
+📦 下载地址：https://github.com/jxxghp/MoviePilot-App/releases/latest
+
+📱 iOS TestFlight： https://testflight.apple.com/join/S2F8nY8N
+
 ## 插件开发文档
 
 - **[App 插件开发者接入指南](docs/plugin-development-guide.md)**：JSON 表单与 Vue 联邦插件接入、宿主 SDK、鉴权请求、原生交互、返回键、最小化胶囊、录音、设备能力、原生播放及三端差异。
