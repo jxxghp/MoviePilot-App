@@ -1757,6 +1757,7 @@ fun MoviePilotRootShell(
                                                             )
                                                             MainTab.Dashboard -> DashboardScreen(
                                                                 repository = repository,
+                                                                onOpenDiagnosticTab = {},
                                                                 onOpenMedalShowcase = { profile, key -> activeMedalShowcase = profile to key },
                                                                 permissions = s.permissions,
                                                                 isVisible = isActiveRoot && activePlayerRequest == null &&
@@ -1855,8 +1856,7 @@ fun MoviePilotRootShell(
 
                                                                     is AppRoute.GlobalSearch -> GlobalSearchScreen(
                                                                         repository = repository,
-                                                                        initialQuery = route.query,
-                                                                        initialKind = route.kind,
+                                                                        searchState = checkNotNull(routeSearchState),
                                                                         onBack = ::popRoute,
                                                                         onOpenMedia = ::openMediaSmart,
                                                                         onOpenPerson = { pushRoute(AppRoute.PersonDetail(it)) },
@@ -2043,11 +2043,6 @@ fun MoviePilotRootShell(
                                                                         onPlayAudio = ::startPlayback,
                                                                         onOpenAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
                                                                         repository = repository,
-                                                                        initialSource = "music",
-                                                                        onBack = ::popRoute,
-                                                                        onOpenMedia = ::openMediaSmart,
-                                                                        onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
-                                                                        onPlayAudio = ::startPlayback,
                                                                     )
                                                                     is AppRoute.MusicAlbumDetail -> MusicAlbumDetailScreen(
                                                                         seed = route.album,

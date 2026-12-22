@@ -42,7 +42,6 @@ internal fun defaultBuiltinDashboardModules(): List<DashboardModuleToggle> = lis
     DashboardModuleToggle("community", "社区勋章", true),
     DashboardModuleToggle("media_stats", "媒体库统计", true),
     DashboardModuleToggle("storage", "存储空间", true),
-    DashboardModuleToggle("downloader", "下载器", true),
     DashboardModuleToggle("cpu", "CPU 占用", true),
     DashboardModuleToggle("memory", "内存占用", true),
     DashboardModuleToggle("trend", "整理趋势", true),
@@ -233,9 +232,8 @@ internal fun reconcilePersistedDashboardModules(
 
     previousSaved.forEach { entry ->
         val preserveHiddenPlugin = isPluginDashboardModuleId(entry.id) && entry.id !in visibleIds
-        val preserveHiddenGatedBuiltin = entry.id == DOWNLOADER_DASHBOARD_MODULE_ID && entry.id !in visibleIds
         val preserveLegacyPlaceholder = !hasVisiblePlugin && entry.id == LEGACY_PLUGIN_WIDGETS_MODULE_ID && entry.id !in visibleIds
-        if (preserveHiddenPlugin || preserveHiddenGatedBuiltin || preserveLegacyPlaceholder) {
+        if (preserveHiddenPlugin || preserveLegacyPlaceholder) {
             result += entry
             visibleIds += entry.id
         }

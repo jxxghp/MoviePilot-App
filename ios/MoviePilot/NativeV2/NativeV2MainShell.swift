@@ -389,6 +389,7 @@ struct NativeV2MainShell: View {
         }
       }
     }
+    .environmentObject(policyStore)
   }
 
   /// 仅在一级根 Tab 停留时展示浮动助手，推入详情、设置、插件或工作流画布后自动隐藏以免遮挡内容与按钮。
