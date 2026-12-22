@@ -10,9 +10,24 @@ import {
 
 /**
  * 鸿蒙原生 4 大主导航目标：
- * 发现 · 订阅 · 我的 · 设置（手机底部采用 4+1 分离式圆角悬浮动态光感胶囊栏，折叠屏/平板自动切换为左侧竖向侧栏）。
+ * 发现 · 订阅 · 我的 · 更多（手机底部采用 4+1 分离式圆角悬浮动态光感胶囊栏，折叠屏/平板自动切换为左侧竖向侧栏）。
  */
 export type HarmonyMainTab = 'discover' | 'subscribe' | 'dashboard' | 'settings';
+
+/** 手机和宽屏共用导航词条，保持面向辅助功能和可见标签的一致性。 */
+function harmonyMainTabLabel(tab: HarmonyMainTab, locale: string, context: UIContext): string {
+  if (tab === 'discover') { return harmonyText(locale, context, '发现'); }
+  if (tab === 'subscribe') { return harmonyText(locale, context, '订阅'); }
+  if (tab === 'dashboard') { return harmonyText(locale, context, '我的'); }
+  return harmonyText(locale, context, '设置');
+}
+
+/** 使用同一语种读出名称和选中状态。 */
+function harmonyMainTabAccessibility(tab: HarmonyMainTab, selected: HarmonyMainTab, locale: string,
+  context: UIContext): string {
+  const title = harmonyMainTabLabel(tab, locale, context);
+  return selected === tab ? harmonyText(locale, context, '%@，已选中', title) : title;
+}
 
 export function mpPrimaryText(isDark: boolean): string {
   return HarmonyThemeColors.primaryText(isDark);
@@ -745,17 +760,19 @@ export struct HarmonyBottomNavBar {
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
 
-  private tabLabel(tab: HarmonyMainTab): string {
-    if (tab === 'discover') { return '发现'; }
-    if (tab === 'subscribe') { return '订阅'; }
-    if (tab === 'dashboard') { return '我的'; }
-    return '设置';
+  /** 按当前用户权限生成可见的主导航项目。 */
+  private visibleTabs(): HarmonyMainTab[] {
+    const tabs: HarmonyMainTab[] = [];
+    if (this.canDiscover) { tabs.push('discover'); }
+    if (this.canSubscribe) { tabs.push('subscribe'); }
+    tabs.push('dashboard', 'settings');
+    return tabs;
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
-    return 'sys.symbol.gearshape';
+    return 'sys.symbol.dot_grid_2x2';
   }
 
   private isCompact(): boolean {
@@ -770,7 +787,7 @@ export struct HarmonyBottomNavBar {
     Row() {
       Row({ space: this.isCompact() ? 10 : 12 }) {
         Row({ space: 2 }) {
-          ForEach(['discover', 'subscribe', 'dashboard', 'settings'] as HarmonyMainTab[], (tab: HarmonyMainTab) => {
+          ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
             Column({ space: 2 }) {
               if (tab === 'dashboard') {
                 if (this.userAvatar.length > 0) {
@@ -895,17 +912,19 @@ export struct HarmonySideNavRail {
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
   onSearchClick: () => void = () => {};
 
-  private tabLabel(tab: HarmonyMainTab): string {
-    if (tab === 'discover') { return '发现'; }
-    if (tab === 'subscribe') { return '订阅'; }
-    if (tab === 'dashboard') { return '我的'; }
-    return '设置';
+  /** 按当前用户权限生成可见的侧栏主导航项目。 */
+  private visibleTabs(): HarmonyMainTab[] {
+    const tabs: HarmonyMainTab[] = [];
+    if (this.canDiscover) { tabs.push('discover'); }
+    if (this.canSubscribe) { tabs.push('subscribe'); }
+    tabs.push('dashboard', 'settings');
+    return tabs;
   }
 
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
-    return 'sys.symbol.gearshape';
+    return 'sys.symbol.dot_grid_2x2';
   }
 
   private isCompact(): boolean {
@@ -934,7 +953,7 @@ export struct HarmonySideNavRail {
 
       Scroll() {
         Column({ space: this.isCompact() ? 4 : 10 }) {
-          ForEach(['discover', 'subscribe', 'dashboard', 'settings'] as HarmonyMainTab[], (tab: HarmonyMainTab) => {
+          ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
             Column({ space: this.isCompact() ? 2 : 4 }) {
               if (tab === 'dashboard') {
                 if (this.userAvatar.length > 0) {

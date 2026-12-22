@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
@@ -240,13 +241,15 @@ private fun successfulPluginDashboardBody(body: String): Boolean {
 
 /**
  * 「我的」个人中心与仪表盘：顶部展示用户头像与身份铭牌卡（`DashboardUserProfileCard`），
- * 支持自定义模块显隐与顺序编排、媒体库统计、存储环形图、
+ * 顶栏右上角仅保留「消息中心」，支持自定义模块显隐与顺序编排、媒体库统计、存储环形图、
  * 下载器双速卡、社区勋章陈列墙、7 天整理趋势、系统负载、后台服务与插件仪表盘小组件。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     repository: MoviePilotRepository,
+    onOpenMessages: (() -> Unit)? = null,
+    onOpenDiagnosticTab: (String) -> Unit,
     onOpenMedalShowcase: (CommunityProfile, String) -> Unit,
     permissions: PermissionsFfi? = null,
     isVisible: Boolean = true,
@@ -265,6 +268,7 @@ fun DashboardScreen(
     val listState = rememberLazyListState()
     val session by repository.session.collectAsState()
     val resourceSession by repository.dashboardResourceSession.collectAsState()
+    val resourceSearchEnabled = false
     val auth = session as? SessionState.Authenticated
     val isAdmin = permissions?.admin != false
     val dashboardScopeKey = auth?.let {
@@ -296,11 +300,17 @@ fun DashboardScreen(
                 ?.let { pluginDashboardModuleId(meta) to PluginDashboardCardState(body = it, stale = true) }
         }.toMap()
     }
-    var showModulesSheet by remember(dashboardScopeKey) { mutableStateOf(false) }
-    var isInitialLoading by remember(dashboardScopeKey) { mutableStateOf(initialCache == null) }
-    var isRefreshing by remember(dashboardScopeKey) { mutableStateOf(false) }
-    var dashboardRefreshRevision by remember(dashboardScopeKey) { mutableIntStateOf(0) }
-    val modules = remember(dashboardScopeKey) {
+    var showModulesSheet by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(false) }
+    var isInitialLoading by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(initialCache == null) }
+    var isRefreshing by remember(repository, resourceSession, dashboardScopeKey) { mutableStateOf(false) }
+    var dashboardRefreshRevision by remember(repository, resourceSession, dashboardScopeKey) { mutableIntStateOf(0) }
+    var lastLoadedRevision by remember(repository, resourceSession, dashboardScopeKey) {
+        mutableIntStateOf(if (initialCache != null) 0 else -1)
+    }
+    var loadedDownloaderStats by remember(repository, resourceSession, dashboardScopeKey) {
+        mutableStateOf(initialCache?.includesDownloaderStats == true)
+    }
+    val modules = remember(repository, resourceSession, dashboardScopeKey) {
         mutableStateListOf<DashboardModuleToggle>().apply {
             addAll(mergeDashboardModules(savedModules, pluginMetas))
         }
@@ -326,7 +336,9 @@ fun DashboardScreen(
     val resourceState by resourceMonitor.readings.collectAsState()
     val includeCpu = modules.any { it.id == "cpu" && it.enabled }
     val includeMemory = modules.any { it.id == "memory" && it.enabled }
-    val includeDownloader = false
+    val includeDownloader = isAdmin && auth?.permissions?.admin == true && resourceSearchEnabled && modules.any {
+        it.id == DOWNLOADER_DASHBOARD_MODULE_ID && it.enabled
+    }
     var resourceForeground by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
     }
@@ -524,10 +536,11 @@ fun DashboardScreen(
         return parseCompletePluginDashboardMetadata(response.body)
     }
 
-    suspend fun loadDashboard(requestRevision: Int) {
+    suspend fun loadDashboard(expected: DashboardResourceSessionSnapshot, requestRevision: Int) {
+        val allowDownloader = false
         try {
             coroutineScope {
-                val statsDef = async { repository.fetchDashboardStats() }
+                val statsDef = async { repository.fetchDashboardStats(includeDownloader = allowDownloader) }
                 val medalDef = async { repository.fetchCommunityProfileJson() }
                 val svcDef = async { if (isAdmin) repository.fetchScheduledServices() else emptyList() }
                 val metaDef = async { fetchCompletePluginMetadata(expected) }
@@ -544,7 +557,8 @@ fun DashboardScreen(
                     communityProfile = runCatching { medalJson.decodeFromString<CommunityProfile>(raw) }.getOrNull()
                 }
                 bgServices = loadedServices
-                pluginMetas = metas
+                lastLoadedRevision = requestRevision
+                loadedDownloaderStats = allowDownloader
 
                 // 只有经过 HTTP、信封和完整条目校验的 meta 才能删除旧卡；失败保留原编排和正文。
                 if (metas != null) {
@@ -562,9 +576,10 @@ fun DashboardScreen(
                     stats = loadedStats,
                     communityProfileJson = rawMedal ?: previous?.communityProfileJson,
                     schedules = loadedServices,
-                    pluginMetas = metas,
-                    pluginWidgets = widgetMap,
-                )
+                    pluginMetas = pluginMetas,
+                    pluginWidgets = successfulPluginBodies(expected, previous),
+                    includesDownloaderStats = allowDownloader,
+                ))
             }
         } finally {
             if (acceptsDashboardRequest(expected, requestRevision)) {
@@ -574,18 +589,28 @@ fun DashboardScreen(
         }
     }
 
-    LaunchedEffect(dashboardScopeKey, dashboardRefreshRevision) {
-        if (auth == null) return@LaunchedEffect
-        if (initialCache == null || dashboardRefreshRevision > 0) {
-            isRefreshing = initialCache != null || dashboardRefreshRevision > 0
-            loadDashboard(dashboardRefreshRevision)
-        } else {
-            fetchMissingEnabledPluginWidgets()
+    LaunchedEffect(repository, resourceSession, dashboardScopeKey, dashboardRefreshRevision, resourceSearchEnabled) {
+        val expected = resourceSession ?: return@LaunchedEffect
+        if (auth == null || !isCurrentSessionScope()) return@LaunchedEffect
+        val needsRevisionLoad = dashboardRefreshRevision > lastLoadedRevision
+        val needsDownloaderLoad = resourceSearchEnabled && !loadedDownloaderStats
+        if (needsRevisionLoad || needsDownloaderLoad) {
+            isRefreshing = !isInitialLoading
+            loadDashboard(expected, dashboardRefreshRevision)
         }
     }
 
     ExpressiveTintedScaffold(
         title = "我的",
+        actions = {
+            if (onOpenMessages != null) {
+                ExpressiveHeaderActionButton(
+                    icon = Icons.Outlined.Notifications,
+                    contentDescription = "消息中心",
+                    onClick = onOpenMessages,
+                )
+            }
+        },
     ) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,
@@ -647,6 +672,57 @@ fun DashboardScreen(
                                         )
                                         Text("已用 / 总容量", color = colors.textSecondary, fontSize = 13.sp)
                                         Text("剩余 ${formatStorage(freeBytes)}", color = colors.success, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "downloader" -> {
+                        val downloaderActive = resourcesActive && includeDownloader
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            NativeSectionHeader(
+                                title = "下载器",
+                                subtitle = dashboardDownloaderHeaderLabel(
+                                    downloadSpeed = resourceState.downloadSpeed,
+                                    uploadSpeed = resourceState.uploadSpeed,
+                                    active = downloaderActive,
+                                ),
+                            )
+                            CinematicPanel(padding = 16.dp) {
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        SpeedSubBox(
+                                            label = "下载速度",
+                                            icon = Icons.Rounded.ArrowDownward,
+                                            tint = colors.success,
+                                            modifier = Modifier.weight(1f),
+                                            reading = resourceState.downloadSpeed,
+                                        )
+                                        SpeedSubBox(
+                                            label = "上传速度",
+                                            icon = Icons.Rounded.ArrowUpward,
+                                            tint = colors.info,
+                                            modifier = Modifier.weight(1f),
+                                            reading = resourceState.uploadSpeed,
+                                        )
+                                    }
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                                            Text(
+                                                "累计下载 ${dashboardDownloaderTotalLabel(resourceState.totalDownloadBytes.value)}",
+                                                color = colors.textSecondary,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                        Text(
+                                            dashboardDownloaderReadingStatusLabel(
+                                                reading = resourceState.totalDownloadBytes,
+                                                active = downloaderActive,
+                                            ),
+                                            color = if (resourceState.totalDownloadBytes.failed) colors.warning else colors.textMuted,
+                                            fontSize = 11.sp,
+                                        )
                                     }
                                 }
                             }
@@ -750,13 +826,14 @@ fun DashboardScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             NativeSectionHeader(
                                 title = "后台服务",
-                                subtitle = "${bgServices.size} 项",
+                                subtitle = "${bgServices.size} 项 · 查看全部",
+                                onClickMore = { onOpenDiagnosticTab("定时服务") },
                             )
                             CinematicPanel(padding = 14.dp, showsShadow = false) {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     bgServices.take(5).forEach { svc ->
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth().clickable { onOpenDiagnosticTab("定时服务") },
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
@@ -779,11 +856,12 @@ fun DashboardScreen(
 
             fun isPairableModule(id: String): Boolean = when (id) {
                 "storage", "cpu", "memory", "trend" -> true
+                DOWNLOADER_DASHBOARD_MODULE_ID -> resourceSearchEnabled
                 "bg_services" -> bgServices.isNotEmpty()
                 else -> false
             }
 
-            val enabledModules = modules.filter { it.enabled }
+            val enabledModules = visibleDashboardModules(modules, resourceSearchEnabled, unavailable.value).filter { it.enabled }
 
             if (isInitialLoading) {
                 NativeDashboardSkeleton()
@@ -924,7 +1002,7 @@ fun DashboardScreen(
                             }
                         }
 
-                        "storage", "cpu", "memory", "trend" -> {
+                        "storage", "downloader", "cpu", "memory", "trend" -> {
                             val singleId = mod.id
                             item(key = "dash_$singleId") {
                                 RenderPairableDashboardModule(singleId)
@@ -1041,18 +1119,25 @@ fun DashboardScreen(
                         title = "恢复默认",
                         selected = false,
                         onClick = {
+                            val reset = resetDashboardModulesPreservingGated(
+                                previousModules = modules.toList(),
+                                previousSaved = savedModules,
+                                pluginMetas = pluginMetas,
+                                resourceSearchEnabled = resourceSearchEnabled,
+                            )
                             modules.clear()
-                            modules.addAll(defaultDashboardModules(pluginMetas))
+                            modules.addAll(reset)
                             persistVisibleModules(resetToDefaults = true)
                         },
                     )
                 }
+                val editableModules = visibleDashboardModules(modules, resourceSearchEnabled, unavailable.value)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
                 ) {
-                    items(modules.size, key = { modules[it].id }) { idx ->
-                        val mod = modules[idx]
+                    items(editableModules.size, key = { editableModules[it].id }) { visibleIdx ->
+                        val mod = editableModules[visibleIdx]
                         CinematicPanel(padding = 12.dp, showsShadow = false) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1080,47 +1165,57 @@ fun DashboardScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (idx > 0) {
-                                            val item = modules.removeAt(idx)
-                                            modules.add(idx - 1, item)
-                                            persistVisibleModules()
-                                        }
+                                        val reordered = moveVisibleDashboardModule(
+                                            modules = modules.toList(),
+                                            moduleId = mod.id,
+                                            unavailable = unavailable.value,
+                                            moveUp = true,
+                                            resourceSearchEnabled = resourceSearchEnabled,
+                                        )
+                                        modules.clear()
+                                        modules.addAll(reordered)
+                                        persistVisibleModules()
                                     },
-                                    enabled = idx > 0,
+                                    enabled = visibleIdx > 0,
                                     modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
                                         contentDescription = "上移",
-                                        tint = if (idx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
+                                        tint = if (visibleIdx > 0) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (idx < modules.lastIndex) {
-                                            val item = modules.removeAt(idx)
-                                            modules.add(idx + 1, item)
-                                            persistVisibleModules()
-                                        }
+                                        val reordered = moveVisibleDashboardModule(
+                                            modules = modules.toList(),
+                                            moduleId = mod.id,
+                                            unavailable = unavailable.value,
+                                            moveUp = false,
+                                            resourceSearchEnabled = resourceSearchEnabled,
+                                        )
+                                        modules.clear()
+                                        modules.addAll(reordered)
+                                        persistVisibleModules()
                                     },
-                                    enabled = idx < modules.lastIndex,
+                                    enabled = visibleIdx < editableModules.lastIndex,
                                     modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
                                         contentDescription = "下移",
-                                        tint = if (idx < modules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
+                                        tint = if (visibleIdx < editableModules.lastIndex) colors.textSecondary else colors.textMuted.copy(alpha = 0.35f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                                 Switch(
                                     checked = mod.enabled,
                                     onCheckedChange = { checked ->
-                                        modules[idx] = mod.copy(enabled = checked)
-                                        persistVisibleModules()
-                                        if (checked && mod.pluginMeta != null) {
-                                            scope.launch { fetchMissingEnabledPluginWidgets() }
+                                        val rawIdx = modules.indexOfFirst { it.id == mod.id }
+                                        if (rawIdx >= 0) {
+                                            modules[rawIdx] = mod.copy(enabled = checked)
+                                            persistVisibleModules()
                                         }
                                     },
                                     colors = SwitchDefaults.colors(
@@ -1297,6 +1392,238 @@ private fun DashboardUserProfileCard(
     }
 }
 
+/**
+ * 独立原生消息中心页面（1:1 复刻 iOS `NativeMessagesPage.swift` & `native-v2-live-messages.jpg` + Android 横滑分类 Tab）：
+ * - 支持「全部 / 订阅 / 整理 / 下载 / 站点」胶囊与 `HorizontalPager` 内容区左右滑动切换；
+ * - 每条消息卡片顶部展示 156dp 全宽圆角媒体配图 `AsyncImage(model = msg.image)`；
+ * - 支持下拉刷新与触底自动分页加载 + 顶部状态栏渐进模糊。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MessagesCenterScreen(
+    repository: MoviePilotRepository,
+    onBack: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val cardCols = AdaptiveDeviceLayout.cardGridColumns()
+    val bottomOverlayInset = LocalBottomOverlayInset.current
+    val scope = rememberCoroutineScope()
+    val resourceSearchEnabled = false
+    val categories = remember(resourceSearchEnabled) {
+        if (resourceSearchEnabled) {
+            listOf("全部", "订阅", "整理", "下载", "站点")
+        } else {
+            listOf("全部", "订阅", "整理", "下载")
+        }
+    }
+    val pagerState = rememberPagerState(pageCount = { categories.size })
+
+    LaunchedEffect(categories) {
+        if (pagerState.currentPage >= categories.size) {
+            pagerState.scrollToPage(0)
+        }
+    }
+
+    val messageSession = repository.notificationSyncSession.collectAsState().value
+    val pageSize = 20
+    var messages by remember(messageSession) { mutableStateOf<List<SystemMessageDto>>(emptyList()) }
+    var nextPage by remember(messageSession) { mutableIntStateOf(2) }
+    var hasMore by remember(messageSession) { mutableStateOf(false) }
+    var isLoading by remember(messageSession) { mutableStateOf(true) }
+    var isLoadingMore by remember(messageSession) { mutableStateOf(false) }
+    var failedPage by remember(messageSession) { mutableStateOf<Int?>(null) }
+    var generation by remember(messageSession) { mutableIntStateOf(0) }
+
+    /** 刷新可以替换在途的旧分页，续页失败保留时间线和游标。 */
+    suspend fun loadPage(first: Boolean) {
+        val owner = messageSession ?: return
+        val page = if (first) 1 else nextPage
+        if (first) {
+            generation += 1
+            isLoading = true
+            isLoadingMore = false
+        } else {
+            if (!hasMore || isLoading || isLoadingMore || failedPage == 1) return
+            isLoadingMore = true
+        }
+        val requestGeneration = generation
+        failedPage = null
+        try {
+            val received = repository.fetchMessages(page, pageSize, owner)
+            if (generation != requestGeneration || !repository.isNotificationSyncSessionCurrent(owner)) return
+            if (received == null) {
+                failedPage = page
+                return
+            }
+            if (first) {
+                messages = received.distinctBy { it.id to it.date }
+            } else {
+                val seen = messages.mapTo(mutableSetOf()) { it.id to it.date }
+                messages = messages + received.filter { seen.add(it.id to it.date) }
+            }
+            nextPage = page + 1
+            hasMore = received.size >= pageSize
+        } finally {
+            if (generation == requestGeneration) {
+                if (first) isLoading = false else isLoadingMore = false
+            }
+        }
+    }
+
+    LaunchedEffect(messageSession) { loadPage(first = true) }
+    val paginationAction = when (failedPage) {
+        1 -> "刷新失败，重试"
+        null -> "查看更早消息"
+        else -> "读取失败，重试"
+    }
+
+    ExpressiveTintedScaffold(
+        title = "消息中心",
+        onBack = onBack,
+        headerExtra = {
+            ExpressivePillTabRow(
+                tabs = categories,
+                selectedIndex = pagerState.currentPage.coerceIn(0, (categories.size - 1).coerceAtLeast(0)),
+                onSelect = { idx -> scope.launch { pagerState.animateScrollToPage(idx) } },
+                scrollable = true,
+                onTintedHeader = true,
+            )
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Spacer(Modifier.height(10.dp))
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            ) { pageIdx ->
+                val cat = categories.getOrElse(pageIdx) { "全部" }
+                val filtered = remember(messages, cat) {
+                    if (cat == "全部") messages else messages.filter { it.category.contains(cat) }
+                }
+                PullToRefreshBox(
+                    isRefreshing = isLoading && messages.isNotEmpty(),
+                    onRefresh = { scope.launch { loadPage(first = true) } },
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    if (isLoading && messages.isEmpty()) {
+                        NativeCardListSkeleton(
+                            style = SkeletonCardStyle.MessageCard,
+                            count = 4,
+                            columns = AdaptiveDeviceLayout.cardGridColumns(),
+                            contentPadding = PaddingValues(start = margin, end = margin, top = 8.dp, bottom = bottomOverlayInset + 28.dp),
+                        )
+                    } else if (filtered.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize().padding(horizontal = margin), contentAlignment = Alignment.Center) {
+                            CinematicPanel(padding = 24.dp) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Icon(Icons.Outlined.Notifications, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(34.dp))
+                                    val emptyTitle = when {
+                                        failedPage == 1 -> "暂时无法载入消息中心"
+                                        hasMore -> "已载入的消息中暂无匹配"
+                                        else -> "暂无「$cat」通知消息"
+                                    }
+                                    Text(emptyTitle, color = colors.textSecondary, fontSize = 14.sp)
+                                    if (isLoadingMore) {
+                                        CircularProgressIndicator(Modifier.size(24.dp))
+                                    } else if (!isLoading && (hasMore || failedPage != null)) {
+                                        TextButton(onClick = { scope.launch { loadPage(first = failedPage == 1) } }) {
+                                            Text(paginationAction)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(cardCols),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = margin, end = margin, top = 8.dp, bottom = bottomOverlayInset + 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            gridItemsIndexed(filtered, key = { idx, item -> "${item.id}_$idx" }) { _, msg ->
+                                CinematicPanel(padding = 13.dp, cornerRadius = 20.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        // 1:1 复刻 iOS `NativeMessagesPage`: 媒体配图置顶呈现，宽屏双列网格避免细条裁切
+                                        if (!msg.image.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = msg.image,
+                                                contentDescription = msg.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(if (cardCols >= 2) 144.dp else 156.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(colors.chipFill)
+                                                    .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            NativeAdaptiveBadge(msg.category.ifBlank { "系统" }, tint = colors.accent)
+                                            if (msg.date.isNotBlank()) {
+                                                Text(
+                                                    text = msg.date,
+                                                    color = colors.textMuted,
+                                                    fontSize = 11.sp,
+                                                    fontFamily = FontFamily.Monospace,
+                                                )
+                                            }
+                                        }
+                                        if (msg.title.isNotBlank()) {
+                                            Text(
+                                                text = msg.title,
+                                                color = colors.textPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                        if (msg.text.isNotBlank()) {
+                                            Text(
+                                                text = msg.text.trim(),
+                                                color = colors.textSecondary,
+                                                fontSize = 13.sp,
+                                                lineHeight = 19.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (hasMore || failedPage != null) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    val isSelected = pageIdx == pagerState.settledPage
+                                    LaunchedEffect(nextPage, isSelected, isLoading) {
+                                        if (isSelected && failedPage == null) loadPage(first = false)
+                                    }
+                                    if (isLoadingMore) {
+                                        NativeCardListSkeleton(
+                                            style = SkeletonCardStyle.MessageCard,
+                                            count = cardCols,
+                                            columns = cardCols,
+                                            contentPadding = PaddingValues(0.dp),
+                                            scrollable = false,
+                                        )
+                                    } else if (!isLoading) {
+                                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                            TextButton(onClick = { scope.launch { loadPage(first = failedPage == 1) } }) {
+                                                Text(paginationAction)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun StatGridCard(
     count: String,
@@ -1336,6 +1663,41 @@ private fun StatGridCard(
     }
 }
 
+/** 下载器单向速率卡；可独立显示失败、陈旧提示与最后成功时间。 */
+@Composable
+private fun SpeedSubBox(
+    reading: DashboardResourceReading,
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalMoviePilotColors.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(colors.chipFill)
+            .border(0.6.dp, colors.chipBorder, RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(30.dp).clip(CircleShape).background(tint),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(dashboardDownloaderSpeedLabel(reading.value), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = colors.textMuted, fontSize = 11.sp)
+            if (reading.failed || reading.stale) {
+                Text(if (reading.failed) "更新失败" else "数据待更新", color = colors.warning, fontSize = 10.sp)
+            }
+        }
+    }
+}
+
 /** 单类词表的说明、输入框占位与格式示例元数据（随切换词表类型动态切换）。 */
 private data class WordCategoryMeta(
     val key: String,
@@ -1362,6 +1724,1046 @@ private fun resolveModuleLogoKind(mod: SystemModuleStatusDto): Pair<String, Stri
         listOf("u115", "115", "alipan", "阿里云", "rclone", "smb", "storage", "本地").any { probe.contains(it) } ->
             "storage" to probe
         else -> null
+    }
+}
+
+/**
+ * 捷径与系统诊断中心页面（统一采用 `ExpressiveTintedScaffold` + `ExpressivePillTabRow`）：
+ * 全量接入 MoviePilot V3 真实后端接口：
+ * - `健康检查`：`GET /api/v1/module/modulelist` + `GET /api/v1/module/moduletest/{id}`；
+ * - `名称识别`：`GET /api/v1/media/recognize?title=...`（支持副标题、一键执行与跳转影视详情）；
+ * - `网络测试`：`GET /api/v1/system/nettest/targets` + `GET /api/v1/system/nettest?target_id=...`（对齐 iOS）；
+ * - `实时日志`：`GET /api/v1/system/logging`（支持日志级别胶囊过滤、关键字检索与手动刷新）；
+ * - `定时服务`：`GET /api/v1/dashboard/schedule` + `/api/v1/system/runscheduler`；
+ * - `词表`：5 类识别/屏蔽/剧集规则词表读取与保存。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ShortcutsDiagnosticsScreen(
+    repository: MoviePilotRepository,
+    initialTab: String = "词表",
+    onBack: () -> Unit,
+    onOpenMedia: (MediaCardItem) -> Unit = {},
+) {
+    val colors = LocalMoviePilotColors.current
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val bottomOverlayInset = LocalBottomOverlayInset.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbarHostState.current
+
+    val validTools = remember { listOf("健康检查", "名称识别", "网络测试", "实时日志", "定时服务", "词表") }
+    val normalizedInitialTool = remember(initialTab) {
+        when (initialTab) {
+            "系统检查", "健康检查" -> "健康检查"
+            "词表管理", "词表" -> "词表"
+            else -> if (initialTab in validTools) initialTab else "健康检查"
+        }
+    }
+    val activeTool = normalizedInitialTool
+    val displayTitle = when (activeTool) {
+        "健康检查" -> "系统检查"
+        "词表" -> "词表管理"
+        else -> activeTool
+    }
+    var services by remember { mutableStateOf<List<ScheduledServiceDto>>(emptyList()) }
+    var isLoadingServices by remember { mutableStateOf(false) }
+    var liveLogs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var logLevelFilter by remember { mutableStateOf("全部") }
+    var logKeyword by remember { mutableStateOf("") }
+    var isRefreshingLogs by remember { mutableStateOf(false) }
+
+    // 健康检查真实状态
+    var systemModules by remember { mutableStateOf<List<SystemModuleStatusDto>>(emptyList()) }
+    var isLoadingModules by remember { mutableStateOf(false) }
+    var isTestingAllModules by remember { mutableStateOf(false) }
+    val testingModuleIds = remember { mutableStateMapOf<String, Boolean>() }
+
+    // 名称识别真实状态
+    var recognizeTitle by remember { mutableStateOf("") }
+    var recognizeSubtitle by remember { mutableStateOf("") }
+    var isRecognizing by remember { mutableStateOf(false) }
+    var recognizeResult by remember { mutableStateOf<RecognizeResultDto?>(null) }
+    var recognizeError by remember { mutableStateOf<String?>(null) }
+
+    // 网络测试真实状态（严格对齐 iOS `nettestContent`：拉取服务端目标清单并逐项测速）
+    var netTargets by remember { mutableStateOf<List<NetTestTargetDto>>(emptyList()) }
+    var isLoadingNetTargets by remember { mutableStateOf(false) }
+    var isTestingAllNet by remember { mutableStateOf(false) }
+    var testingNetTargetId by remember { mutableStateOf<String?>(null) }
+    val netResults = remember { mutableStateMapOf<String, NetTestResultDto>() }
+
+    var activeWordTab by remember { mutableStateOf("识别词") }
+    var wordEditorText by remember { mutableStateOf("") }
+    var isLoadingWords by remember { mutableStateOf(false) }
+    var saveMsg by remember { mutableStateOf<String?>(null) }
+
+    val wordMetas = remember {
+        linkedMapOf(
+            "识别词" to WordCategoryMeta(
+                key = "CustomIdentifiers",
+                title = "自定义识别词",
+                description = "添加规则对种子名或文件名进行预处理，以校正媒体识别结果。",
+                placeholder = "每行输入一组识别规则",
+                inlineHint = "支持正则表达式，特殊字符需要 \\ 转义，一行为一组",
+                guideTitle = "支持的配置格式（注意空格）：",
+                guideExamples = listOf(
+                    "屏蔽词",
+                    "被替换词 => 替换词",
+                    "前定位词 <> 后定位词 >> 集偏移量 (EP)",
+                    "被替换词 => 替换词 && 前定位词 <> 后定位词 >> 集偏移量 (EP)",
+                ),
+                guideNote = "替换词支持 {[tmdbid/doubanid/bangumiid/anilistid=xxx;type=movie/tv;g=xxx;s=xxx;e=xxx]} 直接指定媒体 ID 识别。",
+            ),
+            "制作组" to WordCategoryMeta(
+                key = "CustomReleaseGroups",
+                title = "自定义制作组 / 字幕组",
+                description = "添加系统无法自动识别的制作组或字幕组名称，方便过滤与重命名。",
+                placeholder = "每行输入一个制作组或字幕组名称",
+                inlineHint = "支持正则表达式，特殊字符需要 \\ 转义，一行代表一个制作组/字幕组",
+                guideTitle = "配置示例：",
+                guideExamples = listOf(
+                    "ANi",
+                    "LoliHouse",
+                    "KitaujiSub",
+                    "Nekomoe\\s*kissaten",
+                ),
+                guideNote = "匹配成功后将作为资源制作组字段写入元数据，并可用于优先级规则组过滤。",
+            ),
+            "占位符" to WordCategoryMeta(
+                key = "Customization",
+                title = "自定义占位符",
+                description = "添加自定义占位符识别正则，可在重命名模板中通过 {customization} 引用匹配文本。",
+                placeholder = "每行输入一个占位符识别正则",
+                inlineHint = "支持正则表达式，特殊字符需要 \\ 转义，多个匹配对象请换行分隔",
+                guideTitle = "配置示例：",
+                guideExamples = listOf(
+                    "简日内嵌",
+                    "繁日双语",
+                    "60fps",
+                    "HQ&Hi10P",
+                ),
+                guideNote = "支持使用 & 连接多个子模式（同时匹配时按顺序拼接），未匹配时 {customization} 自动留空。",
+            ),
+            "屏蔽词" to WordCategoryMeta(
+                key = "TransferExcludeWords",
+                title = "文件整理屏蔽词",
+                description = "目录名或文件名中包含屏蔽词时跳过整理，避免样片、花絮或广告文件入库。",
+                placeholder = "每行输入一个文件整理屏蔽词",
+                inlineHint = "支持正则表达式，特殊字符需要 \\ 转义，一行代表一个屏蔽词",
+                guideTitle = "常见屏蔽示例：",
+                guideExamples = listOf(
+                    "Sample",
+                    "Trailer",
+                    "NCOP|NCED",
+                    "宣传片|花絮",
+                ),
+                guideNote = "仅作用于文件整理入库流程，不影响站点资源搜索与下载器接管。",
+            ),
+            "剧集规则" to WordCategoryMeta(
+                key = "EpisodeFormatRuleTable",
+                title = "自定义剧集识别规则",
+                description = "当剧集命名特殊导致季/集号识别失败时，通过正则捕获组显式提取季号与集号。",
+                placeholder = "每行输入一条剧集识别正则规则",
+                inlineHint = "使用命名捕获组 (?P<ep>\\d+) 提取集数，一行一条规则，按顺序匹配",
+                guideTitle = "正则捕获格式示例：",
+                guideExamples = listOf(
+                    "第(?P<ep>\\d+)话",
+                    "EP(?P<ep>\\d{1,3})",
+                    "S(?P<season>\\d+)E(?P<ep>\\d+)",
+                ),
+                guideNote = "修改后点击右上角「保存」即刻生效，可用于番剧、纪录片等特殊集号命名。",
+            ),
+        )
+    }
+    val wordTabLabels = remember(wordMetas) { wordMetas.keys.toList() }
+    val currentWordMeta = wordMetas[activeWordTab] ?: wordMetas.values.first()
+
+    /** 保留上次诊断内容并展示加载失败，取消旧请求时正常传递取消信号。 */
+    suspend fun reloadSystemModules() {
+        isLoadingModules = true
+        try {
+            systemModules = repository.fetchSystemModules()
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            snackbar?.showSnackbar(error.message ?: "加载系统模块失败")
+        } finally {
+            isLoadingModules = false
+        }
+    }
+
+    suspend fun testSingleModule(moduleId: String) {
+        testingModuleIds[moduleId] = true
+        val (ok, msg) = repository.testSystemModule(moduleId)
+        systemModules = systemModules.map { m ->
+            if (m.id == moduleId) m.copy(ok = ok, message = msg) else m
+        }
+        testingModuleIds.remove(moduleId)
+    }
+
+    suspend fun runSingleNetTest(target: NetTestTargetDto) {
+        testingNetTargetId = target.id
+        try {
+            netResults[target.id] = repository.runNetworkTestTarget(target)
+        } finally {
+            if (testingNetTargetId == target.id) {
+                testingNetTargetId = null
+            }
+        }
+    }
+
+    suspend fun runAllNetTests(targets: List<NetTestTargetDto> = netTargets) {
+        if (isTestingAllNet || targets.isEmpty()) return
+        isTestingAllNet = true
+        netResults.clear()
+        try {
+            targets.forEach { target -> runSingleNetTest(target) }
+        } finally {
+            isTestingAllNet = false
+            testingNetTargetId = null
+        }
+    }
+
+    LaunchedEffect(activeTool) {
+        when (activeTool) {
+            "健康检查" -> if (systemModules.isEmpty()) {
+                isLoadingModules = true
+                reloadSystemModules()
+                isLoadingModules = false
+            }
+            "定时服务" -> {
+                if (services.isEmpty()) isLoadingServices = true
+                services = repository.fetchScheduledServices()
+                isLoadingServices = false
+            }
+            "网络测试" -> {
+                if (netTargets.isEmpty()) {
+                    isLoadingNetTargets = true
+                    val loaded = try {
+                        repository.fetchNetworkTestTargets()
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        snackbar?.showSnackbar(error.message ?: "暂时无法载入网络测试目标")
+                        emptyList()
+                    } finally {
+                        isLoadingNetTargets = false
+                    }
+                    netTargets = loaded
+                    if (loaded.isNotEmpty() && netResults.isEmpty()) {
+                        runAllNetTests(loaded)
+                    }
+                }
+            }
+            "实时日志" -> {
+                isRefreshingLogs = true
+                liveLogs = repository.fetchSystemLogs(150)
+                isRefreshingLogs = false
+            }
+        }
+    }
+    LaunchedEffect(activeWordTab, activeTool) {
+        if (activeTool == "词表") {
+            isLoadingWords = true
+            val list = repository.fetchCustomWordList(currentWordMeta.key)
+            wordEditorText = list.joinToString("\n")
+            isLoadingWords = false
+        }
+    }
+
+    val filteredLogs = remember(liveLogs, logLevelFilter, logKeyword) {
+        liveLogs.filter { line ->
+            val levelOk = when (logLevelFilter) {
+                "ERROR" -> line.contains("ERROR", ignoreCase = true) || line.contains("CRITICAL", ignoreCase = true)
+                "WARNING" -> line.contains("WARN", ignoreCase = true)
+                "INFO" -> line.contains("INFO", ignoreCase = true)
+                "DEBUG" -> line.contains("DEBUG", ignoreCase = true)
+                else -> true
+            }
+            val kwOk = logKeyword.isBlank() || line.contains(logKeyword.trim(), ignoreCase = true)
+            levelOk && kwOk
+        }
+    }
+
+    ExpressiveTintedScaffold(
+        title = displayTitle,
+        onBack = onBack,
+        actions = when (activeTool) {
+            "词表" -> {
+                {
+                    Surface(
+                        onClick = {
+                            val lines = wordEditorText.lines().map { it.trim() }.filter { it.isNotBlank() }
+                            val body = lines.joinToString(",", "[", "]") { "\"${it.replace("\"", "\\\"")}\"" }
+                            scope.launch {
+                                val ok = repository.saveSettingValue(currentWordMeta.key, body)
+                                saveMsg = if (ok) "已保存「$activeWordTab」(${lines.size} 条)" else "保存失败，请重试"
+                            }
+                        },
+                        shape = CircleShape,
+                        color = colors.accent,
+                        contentColor = colors.primaryButtonFg,
+                    ) {
+                        Text(
+                            "保存",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+            "健康检查" -> {
+                {
+                    Surface(
+                        onClick = {
+                            if (!isTestingAllModules && systemModules.isNotEmpty()) {
+                                scope.launch {
+                                    isTestingAllModules = true
+                                    systemModules.forEach { mod -> testSingleModule(mod.id) }
+                                    isTestingAllModules = false
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        color = colors.accent,
+                        contentColor = colors.primaryButtonFg,
+                    ) {
+                        Text(
+                            if (isTestingAllModules) "检测中…" else "全部自检",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+            "实时日志" -> null
+            "网络测试" -> {
+                {
+                    Surface(
+                        onClick = {
+                            if (!isTestingAllNet && !isLoadingNetTargets) {
+                                scope.launch {
+                                    if (netTargets.isEmpty()) {
+                                        isLoadingNetTargets = true
+                                        netTargets = runCatching { repository.fetchNetworkTestTargets() }.getOrDefault(emptyList())
+                                        isLoadingNetTargets = false
+                                    }
+                                    runAllNetTests(netTargets)
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        color = colors.accent,
+                        contentColor = colors.primaryButtonFg,
+                    ) {
+                        Text(
+                            if (isTestingAllNet) "测速中…" else "全部测速",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+            else -> null
+        },
+        headerExtra = if (activeTool == "词表") {
+            {
+                val wIdx = wordTabLabels.indexOf(activeWordTab).coerceAtLeast(0)
+                ExpressivePillTabRow(
+                    tabs = wordTabLabels,
+                    selectedIndex = wIdx,
+                    onSelect = { idx ->
+                        activeWordTab = wordTabLabels[idx]
+                        saveMsg = null
+                    },
+                    scrollable = true,
+                    onTintedHeader = true,
+                )
+            }
+        } else {
+            null
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize().imePadding()) {
+            saveMsg?.let {
+                Text(it, color = colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+            }
+
+            if (activeTool == "实时日志") {
+                PullToRefreshBox(
+                    isRefreshing = isRefreshingLogs && liveLogs.isNotEmpty(),
+                    onRefresh = {
+                        scope.launch {
+                            isRefreshingLogs = true
+                            liveLogs = repository.fetchSystemLogs(150)
+                            isRefreshingLogs = false
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(
+                            start = margin,
+                            end = margin,
+                            top = 14.dp,
+                            bottom = bottomOverlayInset + 28.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        item(key = "live_log_filter_bar") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val levels = listOf("全部", "INFO", "WARNING", "ERROR", "DEBUG")
+                                    items(levels) { lv ->
+                                        NativeAdaptivePill(
+                                            title = lv,
+                                            selected = logLevelFilter == lv,
+                                            onClick = { logLevelFilter = lv },
+                                        )
+                                    }
+                                }
+                                NativeFormSearchBar(
+                                    value = logKeyword,
+                                    onValueChange = { logKeyword = it },
+                                    placeholder = "过滤日志关键字（模块名 / 异常信息）",
+                                )
+                            }
+                        }
+                        if (isRefreshingLogs && liveLogs.isEmpty()) {
+                            item(key = "logs_skeleton") {
+                                NativeCardListSkeleton(
+                                    style = SkeletonCardStyle.LogLines,
+                                    count = 8,
+                                    contentPadding = PaddingValues(0.dp),
+                                    scrollable = false,
+                                )
+                            }
+                        } else if (filteredLogs.isEmpty()) {
+                            item {
+                                CinematicPanel(padding = 18.dp, showsShadow = false) {
+                                    Text(
+                                        text = if (liveLogs.isEmpty()) "暂无服务端实时日志输出" else "当前筛选条件下无匹配日志",
+                                        color = colors.textSecondary,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(filteredLogs) { idx, line ->
+                                val tint = when {
+                                    line.contains("ERROR", true) || line.contains("CRITICAL", true) -> colors.danger
+                                    line.contains("WARN", true) -> colors.warning
+                                    line.contains("DEBUG", true) -> colors.textMuted
+                                    else -> colors.textSecondary
+                                }
+                                CinematicPanel(padding = 10.dp, showsShadow = false) {
+                                    Text(
+                                        text = line,
+                                        color = tint,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = margin,
+                    end = margin,
+                    top = 14.dp,
+                    bottom = bottomOverlayInset + 28.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                when (activeTool) {
+                    "词表" -> {
+                        if (isLoadingWords && wordEditorText.isEmpty()) {
+                            item(key = "word_skeleton_$activeWordTab") {
+                                NativeCardListSkeleton(
+                                    style = SkeletonCardStyle.FormPanel,
+                                    count = 2,
+                                    contentPadding = PaddingValues(0.dp),
+                                    scrollable = false,
+                                )
+                            }
+                        } else {
+                        item(key = "word_editor_$activeWordTab") {
+                            val lineCount = wordEditorText.lines().count { it.isNotBlank() }
+                            NativeFormSection(footer = "ⓘ ${currentWordMeta.inlineHint}") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(currentWordMeta.title, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    NativeAdaptiveBadge("$lineCount 条", tint = colors.info)
+                                }
+                                Text(
+                                    currentWordMeta.description,
+                                    color = colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                                NativeFormDivider()
+                                NativeFormMultilineRow(
+                                    label = "规则内容",
+                                    value = wordEditorText,
+                                    onValueChange = { wordEditorText = it },
+                                    placeholder = currentWordMeta.placeholder,
+                                    minLines = 6,
+                                    maxLines = 14,
+                                    monospace = true,
+                                )
+                            }
+                        }
+                        item(key = "word_guide_$activeWordTab") {
+                            CinematicPanel(padding = 16.dp) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("ⓘ ${currentWordMeta.guideTitle}", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.chipFill)
+                                            .padding(12.dp),
+                                    ) {
+                                        Text(
+                                            text = currentWordMeta.guideExamples.joinToString("\n"),
+                                            color = colors.textPrimary,
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                        )
+                                    }
+                                    Text(
+                                        currentWordMeta.guideNote,
+                                        color = colors.textSecondary,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                        }
+                    }
+
+                    "定时服务" -> {
+                        if (isLoadingServices && services.isEmpty()) {
+                            item(key = "services_skeleton") {
+                                NativeCardListSkeleton(
+                                    style = SkeletonCardStyle.IconRow,
+                                    count = 5,
+                                    contentPadding = PaddingValues(0.dp),
+                                    scrollable = false,
+                                )
+                            }
+                        } else if (services.isEmpty()) {
+                            item {
+                                CinematicPanel(padding = 20.dp) {
+                                    Text("暂无已注册的后台定时服务", color = colors.textSecondary, fontSize = 13.5.sp)
+                                }
+                            }
+                        } else {
+                            items(services, key = { it.id }) { svc ->
+                                CinematicPanel(padding = 14.dp) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(svc.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                            Text("${svc.provider} · 下次：${svc.nextRun.ifBlank { svc.status }}", color = colors.textMuted, fontSize = 12.sp)
+                                        }
+                                        NativeAdaptivePill("触发", selected = false, icon = Icons.Rounded.PlayArrow, onClick = {
+                                            scope.launch {
+                                                repository.authedRequest(listOf("system", "runscheduler"), query = listOf("jobid" to svc.id))
+                                                saveMsg = "已触发定时任务：${svc.name}"
+                                            }
+                                        })
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "健康检查" -> {
+                        if (isLoadingModules && systemModules.isEmpty()) {
+                            item(key = "modules_skeleton") {
+                                NativeCardListSkeleton(
+                                    style = SkeletonCardStyle.IconRow,
+                                    count = 5,
+                                    contentPadding = PaddingValues(0.dp),
+                                    scrollable = false,
+                                )
+                            }
+                        } else if (systemModules.isEmpty()) {
+                            item {
+                                CinematicPanel(padding = 20.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("未获取到系统模块列表", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("请检查当前账号是否具备管理员权限，或点击下方重新拉取。", color = colors.textSecondary, fontSize = 13.sp)
+                                        NativeAdaptivePill(
+                                            title = "重新加载模块",
+                                            selected = true,
+                                            icon = Icons.Rounded.Refresh,
+                                            onClick = {
+                                                scope.launch {
+                                                    isLoadingModules = true
+                                                    reloadSystemModules()
+                                                    isLoadingModules = false
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            item(key = "health_summary_header") {
+                                val passCount = systemModules.count { it.ok == true }
+                                val failCount = systemModules.count { it.ok == false }
+                                CinematicPanel(padding = 14.dp, showsShadow = false) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text("共 ${systemModules.size} 个系统组件", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                            Text("点击右上角「全部自检」或单项「检测」调用服务端 moduletest", color = colors.textMuted, fontSize = 12.sp)
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (passCount > 0) NativeAdaptiveBadge("通过 $passCount", tint = colors.success)
+                                            if (failCount > 0) NativeAdaptiveBadge("异常 $failCount", tint = colors.danger)
+                                        }
+                                    }
+                                }
+                            }
+                            items(systemModules, key = { it.id }) { mod ->
+                                val isTesting = testingModuleIds[mod.id] == true
+                                val logoSpec = remember(mod.id, mod.name, mod.moduleType, mod.subType) { resolveModuleLogoKind(mod) }
+                                val badgeTint = when (mod.ok) {
+                                    true -> colors.success
+                                    false -> colors.danger
+                                    null -> colors.textMuted
+                                }
+                                val badgeLabel = when {
+                                    isTesting -> "检测中…"
+                                    mod.ok == true -> "正常"
+                                    mod.ok == false -> "异常"
+                                    else -> "待检测"
+                                }
+                                CinematicPanel(padding = 14.dp) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (logoSpec != null) {
+                                            NativeEntityLogo(
+                                                kind = logoSpec.first,
+                                                value = logoSpec.second,
+                                                size = 38.dp,
+                                                cornerRadius = 10.dp,
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(badgeTint.copy(alpha = 0.16f)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (mod.ok == false) Icons.Rounded.ErrorOutline else Icons.Rounded.Shield,
+                                                    contentDescription = null,
+                                                    tint = badgeTint,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(mod.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                                NativeAdaptiveBadge(badgeLabel, tint = badgeTint)
+                                            }
+                                            val metaLine = listOf(mod.moduleType, mod.subType).filter { it.isNotBlank() }.joinToString(" · ")
+                                            if (metaLine.isNotBlank()) {
+                                                Text(metaLine, color = colors.textMuted, fontSize = 11.5.sp)
+                                            }
+                                            if (mod.message.isNotBlank() && mod.message != "待检测") {
+                                                Text(
+                                                    text = mod.message,
+                                                    color = if (mod.ok == false) colors.danger else colors.textSecondary,
+                                                    fontSize = 12.sp,
+                                                )
+                                            }
+                                        }
+                                        NativeAdaptivePill(
+                                            title = if (isTesting) "…" else "检测",
+                                            selected = false,
+                                            onClick = {
+                                                if (!isTesting) {
+                                                    scope.launch { testSingleModule(mod.id) }
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "名称识别" -> {
+                        item(key = "recognize_input_card") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                NativeFormSection(
+                                    title = "媒体名称与种子元数据识别",
+                                    footer = "调用服务端 /api/v1/media/recognize 实时验证识别词、剧集季集号与 TMDB 匹配结果。",
+                                ) {
+                                    NativeFormMultilineRow(
+                                        label = "种子标题 / 文件名",
+                                        value = recognizeTitle,
+                                        onValueChange = { recognizeTitle = it },
+                                        placeholder = "例如：Dune.Part.Two.2024.2160p.UHD.BluRay.REMUX.DV.Atmos",
+                                        minLines = 2,
+                                        maxLines = 4,
+                                        monospace = true,
+                                    )
+                                    NativeFormDivider()
+                                    NativeFormInputRow(
+                                        label = "副标题 / 描述",
+                                        value = recognizeSubtitle,
+                                        onValueChange = { recognizeSubtitle = it },
+                                        placeholder = "例如：第1-12集 全集（可选）",
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Surface(
+                                            onClick = {
+                                                val target = recognizeTitle.trim()
+                                                if (target.isBlank()) {
+                                                    recognizeError = "请输入待识别的种子标题或文件名"
+                                                    return@Surface
+                                                }
+                                                scope.launch {
+                                                    isRecognizing = true
+                                                    recognizeError = null
+                                                    val res = repository.recognizeMediaTitle(target, recognizeSubtitle)
+                                                    isRecognizing = false
+                                                    if (res == null || (res.recognizedTitle.isBlank() && res.cnName.isBlank() && res.enName.isBlank() && res.tmdbId == null)) {
+                                                        recognizeResult = res
+                                                        recognizeError = "未能匹配到明确的影视元数据，请检查标题或自定义识别词"
+                                                    } else {
+                                                        recognizeResult = res
+                                                    }
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            color = colors.accent,
+                                            contentColor = colors.primaryButtonFg,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (isRecognizing) {
+                                                    CircularProgressIndicator(
+                                                        color = colors.primaryButtonFg,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                } else {
+                                                    Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(17.dp))
+                                                }
+                                                Text(if (isRecognizing) "正在识别…" else "开始识别", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                        if (recognizeTitle.isNotBlank() || recognizeResult != null) {
+                                            NativeAdaptivePill(
+                                                title = "清空",
+                                                selected = false,
+                                                onClick = {
+                                                    recognizeTitle = ""
+                                                    recognizeSubtitle = ""
+                                                    recognizeResult = null
+                                                    recognizeError = null
+                                                },
+                                            )
+                                        }
+                                    }
+                                    recognizeError?.let { err ->
+                                        Text(err, color = colors.warning, fontSize = 12.5.sp)
+                                    }
+                            }
+                        }
+
+                        recognizeResult?.let { res ->
+                            item(key = "recognize_result_card") {
+                                CinematicPanel(padding = 16.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
+                                            if (!res.posterPath.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = res.posterPath,
+                                                    contentDescription = res.recognizedTitle,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier
+                                                        .width(84.dp)
+                                                        .height(122.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(colors.chipFill),
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                val displayTitle = res.recognizedTitle.ifBlank { res.cnName.ifBlank { res.enName.ifBlank { res.rawTitle } } }
+                                                Text(
+                                                    text = buildString {
+                                                        append(displayTitle)
+                                                        if (res.year.isNotBlank()) append(" (${res.year})")
+                                                    },
+                                                    color = colors.textPrimary,
+                                                    fontSize = 17.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                                if (res.enName.isNotBlank() && res.enName != displayTitle) {
+                                                    Text(res.enName, color = colors.textSecondary, fontSize = 12.5.sp)
+                                                }
+                                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                    if (res.type.isNotBlank()) NativeAdaptiveBadge(res.type, tint = colors.brand)
+                                                    if (res.category.isNotBlank()) NativeAdaptiveBadge(res.category, tint = colors.info)
+                                                    res.tmdbId?.let { id ->
+                                                        NativeAdaptiveBadge("TMDB #$id", tint = colors.success)
+                                                    }
+                                                }
+                                                val specs = listOf(
+                                                    res.seasonEpisode,
+                                                    res.resourcePix,
+                                                    res.resourceType,
+                                                    res.videoEncode,
+                                                    res.audioEncode,
+                                                    res.resourceTeam,
+                                                ).filter { it.isNotBlank() }
+                                                if (specs.isNotEmpty()) {
+                                                    Text(
+                                                        text = specs.joinToString(" · "),
+                                                        color = colors.accent,
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (res.overview.isNotBlank()) {
+                                            Text(res.overview, color = colors.textSecondary, fontSize = 12.5.sp, maxLines = 4)
+                                        }
+                                        if (res.tmdbId != null) {
+                                            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                                NativeAdaptivePill(
+                                                    title = "打开影视详情",
+                                                    selected = true,
+                                                    onClick = { onOpenMedia(res.toMediaCardItem()) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "网络测试" -> {
+                        if (isLoadingNetTargets && netTargets.isEmpty()) {
+                            item(key = "nettest_skeleton") {
+                                CinematicPanel(padding = 16.dp) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.accent,
+                                        )
+                                        Text("正在加载服务端网络测试目标…", color = colors.textSecondary, fontSize = 13.5.sp)
+                                    }
+                                }
+                            }
+                        } else if (netTargets.isEmpty()) {
+                            item(key = "nettest_empty") {
+                                CinematicPanel(padding = 18.dp) {
+                                    Text(
+                                        text = "暂无网络测试目标",
+                                        color = colors.textSecondary,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        } else {
+                            items(netTargets, key = { it.id }) { target ->
+                                NetTestResultCard(
+                                    title = target.name,
+                                    url = target.address,
+                                    result = netResults[target.id],
+                                    isTesting = testingNetTargetId == target.id,
+                                    anyTesting = testingNetTargetId != null || isTestingAllNet,
+                                    onRetest = {
+                                        scope.launch { runSingleNetTest(target) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        item(key = "live_log_filter_bar") {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val levels = listOf("全部", "INFO", "WARNING", "ERROR", "DEBUG")
+                                    items(levels) { lv ->
+                                        NativeAdaptivePill(
+                                            title = lv,
+                                            selected = logLevelFilter == lv,
+                                            onClick = { logLevelFilter = lv },
+                                        )
+                                    }
+                                }
+                                NativeFormSearchBar(
+                                    value = logKeyword,
+                                    onValueChange = { logKeyword = it },
+                                    placeholder = "过滤日志关键字（模块名 / 异常信息）",
+                                )
+                            }
+                        }
+                        if (isRefreshingLogs && liveLogs.isEmpty()) {
+                            item(key = "logs_skeleton") {
+                                NativeCardListSkeleton(
+                                    style = SkeletonCardStyle.LogLines,
+                                    count = 8,
+                                    contentPadding = PaddingValues(0.dp),
+                                    scrollable = false,
+                                )
+                            }
+                        } else if (filteredLogs.isEmpty()) {
+                            item {
+                                CinematicPanel(padding = 18.dp, showsShadow = false) {
+                                    Text(
+                                        text = if (liveLogs.isEmpty()) "暂无服务端实时日志输出" else "当前筛选条件下无匹配日志",
+                                        color = colors.textSecondary,
+                                        fontSize = 13.sp,
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(filteredLogs) { idx, line ->
+                                val tint = when {
+                                    line.contains("ERROR", true) || line.contains("CRITICAL", true) -> colors.danger
+                                    line.contains("WARN", true) -> colors.warning
+                                    line.contains("DEBUG", true) -> colors.textMuted
+                                    else -> colors.textSecondary
+                                }
+                                CinematicPanel(padding = 10.dp, showsShadow = false) {
+                                    Text(
+                                        text = line,
+                                        color = tint,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetTestResultCard(
+    title: String,
+    url: String,
+    result: NetTestResultDto?,
+    isTesting: Boolean,
+    anyTesting: Boolean,
+    onRetest: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    CinematicPanel(padding = 13.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                if (url.isNotBlank()) {
+                    Text(
+                        text = url,
+                        color = colors.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                    )
+                }
+                if (result != null) {
+                    Text(
+                        text = result.message,
+                        color = if (result.ok) colors.success else colors.danger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+            Surface(
+                onClick = { if (!anyTesting) onRetest() },
+                enabled = !anyTesting,
+                shape = CircleShape,
+                color = colors.chipFill,
+                border = BorderStroke(0.6.dp, colors.borderSubtle),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.8.dp,
+                            color = colors.textPrimary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Text(
+                        text = "测速",
+                        color = colors.textPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 }
 

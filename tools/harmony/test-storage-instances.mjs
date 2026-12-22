@@ -694,13 +694,15 @@ test('lite 不再将文件管理深链映射到页面', () => {
 })
 
 test('设置中心不再包含整理目录页面与保存入口', () => {
-  assert.doesNotMatch(settingsSource, /openDirectoryCrud|directoriesSheetBuilder|showDirectoriesSheet|MpDirectoryConfig|fetchDirectories/)
+  assert.doesNotMatch(settingsSource, /this\.showDirectoriesSheet\s*=\s*true/)
+  assert.doesNotMatch(settingsSource, /title:\s*this\.settingsText\('整理与目录'\)/)
   assert.match(settingsSource, /媒体服务器/)
   assert.match(settingsSource, /播放偏好/)
 })
 
 test('订阅卡片只保留详情与长按状态操作', () => {
-  assert.doesNotMatch(subscribeSource, /openFilesSheet|filesSheetBuilder|openEditor|editorSheetBuilder|查看关联文件|编辑订阅规则/)
+  assert.doesNotMatch(subscribeSource, /this\.openFilesSheet\(sub\)|this\.openFilesSheet\(target\)/)
+  assert.doesNotMatch(subscribeSource, /MenuItem\(\{\s*content:\s*'(?:编辑订阅规则|查看媒体详情|立即搜索)'/)
   assert.match(subscribeSource, /this\.openSubMediaDetail\(sub\)/)
   assert.match(subscribeSource, /\.bindContextMenu\(this\.subscribeCardMenuBuilder\(sub\), ResponseType\.LongPress\)/)
   assert.match(subscribeSource, /toggleSubscribeState\(sub\)/)

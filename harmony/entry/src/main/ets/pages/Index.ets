@@ -60,6 +60,7 @@ import {
   HarmonyPersonDetailPage
 } from '@moviepilot/media';
 import { HarmonySubscriptionsPage } from '@moviepilot/subscribe';
+import { HarmonyBluRaySheet, HarmonyDeviceSmbSheet } from '@moviepilot/library';
 import { HarmonyDashboardPage } from '@moviepilot/dashboard';
 import { HarmonyAgentChatPage } from '@moviepilot/agent';
 import { HarmonySettingsHubPage } from '@moviepilot/settings';
@@ -78,6 +79,7 @@ import EntryAbility from '../entryability/EntryAbility';
 import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 
 const MAIN_TAB_ORDER: HarmonyMainTab[] = ['discover', 'subscribe', 'dashboard', 'settings'];
+const DIAGNOSTIC_SECTIONS: string[] = [];
 
 interface HarmonyTabRouteState {
   routes: string[];
@@ -787,6 +789,17 @@ struct Index {
   }
 
   /** 切换时恢复目标 Tab 自己的二级栈，再点当前 Tab 保留返回一级页的入口。 */
+  private onMusicPolicyChanged(): void {
+    if (this.musicEnabled) { return; }
+    if (this.exploreSource === 'music') { this.exploreSource = 'tmdb_movies'; }
+    if (this.subscribeHistoryType === '音乐') { this.subscribeHistoryType = '电影'; }
+    if (HarmonyAudioSession.shared().isSessionBound()) {
+      HarmonyAudioSession.shared().stopAndRelease();
+      this.miniMusic = null;
+    }
+    if (this.activePlayer?.isAudio && this.activePlayer.isSessionBound !== false) { this.activePlayer = null; }
+  }
+
   private switchTab(tab: HarmonyMainTab, reset: boolean = false): void {
     const tabRoute = tab === 'discover' ? 'explore' : (tab === 'subscribe' ? 'subscriptions' : '');
     if (tabRoute.length > 0) {

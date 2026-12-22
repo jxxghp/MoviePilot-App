@@ -490,6 +490,7 @@ export struct HarmonyAgentChatPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
   @StorageProp('mp_agent_pet_name') activePetName: string = '';
+  @StorageProp(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND) @Watch('replyForegroundChanged') appForeground: boolean = false;
   @State private activeSessionId: string = `harmony-${Date.now()}`;
   @State private activeSessionTitle: string = '新对话';
   @State private sessions: MpAgentSessionSummary[] = [];
@@ -1100,7 +1101,7 @@ export struct HarmonyAgentChatPage {
         const host = this.getUIContext().getHostContext();
         if (!host) { throw new Error('音频缓存目录不可用'); }
         const path = host.cacheDir + '/agent_reply_' + util.generateRandomUUID() + '.audio';
-        await this.replyAudio.play(bytes, path, () => current() && this.appForeground,
+        await this.replyAudio.play(bytes, path, (): boolean => current() && this.appForeground,
           () => this.stopReplyAction(), () => {
             this.stopReplyAction();
             this.notice = '播放附件失败，请重试。';

@@ -17,6 +17,7 @@ import java.util.Locale
 internal const val DASHBOARD_MODULES_PREFS_NAME = "mp_dashboard_modules_v4"
 internal const val LEGACY_DASHBOARD_MODULES_SPEC_KEY = "modules_spec"
 internal const val LEGACY_PLUGIN_WIDGETS_MODULE_ID = "plugin_widgets"
+internal const val DOWNLOADER_DASHBOARD_MODULE_ID = "downloader"
 internal const val PLUGIN_MODULE_ID_PREFIX = "plugin:"
 
 private val dashboardModulesJson = Json { ignoreUnknownKeys = true; isLenient = true }
@@ -41,6 +42,7 @@ internal fun defaultBuiltinDashboardModules(): List<DashboardModuleToggle> = lis
     DashboardModuleToggle("community", "社区勋章", true),
     DashboardModuleToggle("media_stats", "媒体库统计", true),
     DashboardModuleToggle("storage", "存储空间", true),
+    DashboardModuleToggle("downloader", "下载器", true),
     DashboardModuleToggle("cpu", "CPU 占用", true),
     DashboardModuleToggle("memory", "内存占用", true),
     DashboardModuleToggle("trend", "整理趋势", true),
@@ -82,6 +84,67 @@ internal fun defaultDashboardModules(
     val uniquePlugins = pluginMetas.distinctBy(::pluginDashboardModuleId)
     return defaultBuiltinDashboardModules() + uniquePlugins.map { meta ->
         toPluginDashboardModuleToggle(meta, enabled = true)
+    }
+}
+
+/** 判断仪表盘模块在当前 `APP_RESOURCE_SEARCH_ENABLE` 策略下是否应对用户展示与可编辑。 */
+internal fun isDashboardModuleVisible(
+    moduleId: String,
+    resourceSearchEnabled: Boolean,
+    unavailable: Set<String> = emptySet(),
+): Boolean = (resourceSearchEnabled || moduleId != DOWNLOADER_DASHBOARD_MODULE_ID) && moduleId !in unavailable
+
+/** 按当前 `APP_RESOURCE_SEARCH_ENABLE` 策略过滤可展示（及自定义弹窗中可编辑）的模块列表。 */
+internal fun visibleDashboardModules(
+    modules: List<DashboardModuleToggle>,
+    resourceSearchEnabled: Boolean,
+    unavailable: Set<String> = emptySet(),
+): List<DashboardModuleToggle> = modules.filter { isDashboardModuleVisible(it.id, resourceSearchEnabled, unavailable) }
+
+/**
+ * 在保留受策略隐藏模块（如关闭资源搜索时隐藏的 `downloader`）原有条目的前提下，
+ * 将指定可见模块向上或向下移动一个可见位。
+ */
+internal fun moveVisibleDashboardModule(
+    modules: List<DashboardModuleToggle>,
+    moduleId: String,
+    moveUp: Boolean,
+    resourceSearchEnabled: Boolean,
+    unavailable: Set<String> = emptySet(),
+): List<DashboardModuleToggle> {
+    val visibleRawIndices = modules.indices.filter { idx ->
+        isDashboardModuleVisible(modules[idx].id, resourceSearchEnabled, unavailable)
+    }
+    val visiblePos = visibleRawIndices.indexOfFirst { modules[it].id == moduleId }
+    if (visiblePos < 0) return modules
+    val targetVisiblePos = if (moveUp) visiblePos - 1 else visiblePos + 1
+    if (targetVisiblePos !in visibleRawIndices.indices) return modules
+
+    val fromRawIdx = visibleRawIndices[visiblePos]
+    val toRawIdx = visibleRawIndices[targetVisiblePos]
+    val mutable = modules.toMutableList()
+    val item = mutable.removeAt(fromRawIdx)
+    mutable.add(toRawIdx, item)
+    return mutable
+}
+
+/**
+ * 重置模块列表为默认编排；当 `resourceSearchEnabled == false` 时，保留隐藏的 `downloader` 模块原有开关偏好，
+ * 避免用户在策略关闭期间点“恢复默认”误改后续恢复展示时的偏好。
+ */
+internal fun resetDashboardModulesPreservingGated(
+    previousModules: List<DashboardModuleToggle>,
+    previousSaved: List<PersistedDashboardModule>,
+    pluginMetas: List<PluginDashboardMetaDto>,
+    resourceSearchEnabled: Boolean,
+): List<DashboardModuleToggle> {
+    val defaults = defaultDashboardModules(pluginMetas)
+    if (resourceSearchEnabled) return defaults
+    val preservedDownloaderEnabled = previousModules.firstOrNull { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }?.enabled
+        ?: previousSaved.firstOrNull { it.id == DOWNLOADER_DASHBOARD_MODULE_ID }?.enabled
+        ?: return defaults
+    return defaults.map { item ->
+        if (item.id == DOWNLOADER_DASHBOARD_MODULE_ID) item.copy(enabled = preservedDownloaderEnabled) else item
     }
 }
 
@@ -170,8 +233,9 @@ internal fun reconcilePersistedDashboardModules(
 
     previousSaved.forEach { entry ->
         val preserveHiddenPlugin = isPluginDashboardModuleId(entry.id) && entry.id !in visibleIds
+        val preserveHiddenGatedBuiltin = entry.id == DOWNLOADER_DASHBOARD_MODULE_ID && entry.id !in visibleIds
         val preserveLegacyPlaceholder = !hasVisiblePlugin && entry.id == LEGACY_PLUGIN_WIDGETS_MODULE_ID && entry.id !in visibleIds
-        if (preserveHiddenPlugin || preserveLegacyPlaceholder) {
+        if (preserveHiddenPlugin || preserveHiddenGatedBuiltin || preserveLegacyPlaceholder) {
             result += entry
             visibleIds += entry.id
         }

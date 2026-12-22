@@ -82,6 +82,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -189,7 +190,7 @@ private const val SUBSCRIPTIONS_CONTENT_CONSUMER = "subscriptions"
 /**
  * Android Material 3 我的订阅页面：
  * - `HorizontalPager` 支持左右手势在「全部 / 电影 / 电视剧 / 音乐」分类间丝滑切换 + 原生下拉刷新；
- * - 卡片显示上映/首个缺集的播出时间，点击查看媒体详情，长按仅暂停/恢复或取消订阅；暂停/恢复支持 Snackbar「撤销」；
+ * - 卡片展示上映/播出时间，所有操作通过长按菜单进入；暂停/恢复仍支持 Snackbar「撤销」；
  * - 删除操作使用 Material 3 `AlertDialog` 确认。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -214,6 +215,8 @@ fun SubscriptionsScreen(
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     val listState = rememberLazyListState()
+    val resourceSearchEnabled = false
+    val session by key(repository) { repository.session.collectAsState() }
 
     val filterKeys = remember(musicFeatureEnabled) { listOf("all", "movie", "tv", "music").filter { musicFeatureEnabled || it != "music" } }
     var selectedCategory by rememberSaveable(initialCategory) {
@@ -230,12 +233,65 @@ fun SubscriptionsScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     var lastLoadedAtMs by remember { mutableLongStateOf(initialCachedAtMs) }
     var isAutoReloading by remember { mutableStateOf(false) }
+    val avatarSession = session as? SessionState.Authenticated
+    val avatarIdentity = avatarSession?.identity
+    // 完整凭据仅在 remember 内存作用域中比较；资料头像水合不更换目录缓存代次。
+    val avatarScope = remember(
+        repository, avatarSession?.serverUrl, avatarSession?.token,
+        avatarIdentity?.id, avatarIdentity?.name, avatarIdentity?.isSuperuser,
+    ) {
+        SubscriptionAvatarScope(repository, avatarSession?.serverUrl, avatarSession?.token, avatarIdentity)
+    }
+    val currentAvatarScope by rememberUpdatedState(avatarScope)
+    val subscriptionOwners = remember(items) { subscriptionOwnerNames(items) }
+    val currentSubscriptionOwners by rememberUpdatedState(subscriptionOwners)
+    // collectAsState自身切换Flow时可能短暂保留旧值，key保证新认证作用域同步使用空目录。
+    val directory = key(avatarScope) { avatarScope.directory.collectAsState().value }
+    // 每帧只投影当前列表的精确来源；账号优先级和插件图标回退与网页一致。
+    val subscriptionAvatarSources = subscriptionAvatarSources(
+        currentUser = avatarIdentity,
+        ownerNames = subscriptionOwners,
+        directory = directory,
+        resolveImage = { repository.resolveImageUrl(it, maxWidth = 96) },
+    )
+    val canAdmin = avatarSession?.permissions?.admin == true
+    val editor = remember(avatarScope, canAdmin, musicFeatureEnabled) {
+        val initialMusicEnabled = musicFeatureEnabled
+        SubscriptionRuleEditor(canAdmin, initialMusicEnabled) {
+            val latest = repository.session.value as? SessionState.Authenticated
+            latest != null && latest.permissions.admin == canAdmin &&
+                repository.musicEnabled.value == initialMusicEnabled && currentAvatarScope === avatarScope &&
+                avatarScope.matches(repository, latest.serverUrl, latest.token, latest.identity)
+        }
+    }
+
+    /** 快捷入口和卡片长按均等待服务端详情，读取失败时不挂载空表单。 */
+    fun openRules(type: String, id: Int? = null) {
+        if (!repository.allowsMediaType(type)) return
+        scope.launch {
+            val opened = editor.open(type, id) {
+                if (id == null) repository.fetchDefaultSubscribeConfig(type).getOrNull()
+                else repository.fetchSubscriptionDetail(id)
+            }
+            if (!opened) editor.error?.let { snackbar?.showSnackbar(it) }
+        }
+    }
+
+    var viewingFilesItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var confirmDeleteItem by remember { mutableStateOf<SubscribeItemDto?>(null) }
-    var actionSheetSub by remember { mutableStateOf<SubscribeItemDto?>(null) }
-    /** 手动刷新时使可见卡片重新读取排期。 */
+    var actionSheetSub by remember(avatarScope) { mutableStateOf<SubscribeItemDto?>(null) }
+    var searchingSubId by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(musicFeatureEnabled) {
+        if (!musicFeatureEnabled) {
+            if (selectedCategory == "music") selectedCategory = "all"
+            if (viewingFilesItem?.type == "音乐") viewingFilesItem = null
+            if (actionSheetSub?.type == "音乐") actionSheetSub = null
+        }
+    }
+    /** 下拉刷新时递增，驱动卡片上线时间条丢弃缓存重新拉取。 */
     var airRefreshToken by remember { mutableIntStateOf(0) }
 
-    /** 拉取订阅列表，普通状态变化保留整季排期缓存。 */
+    /** 拉取订阅列表，并复用原有刷新与前台补拉生命周期。 */
     suspend fun loadSubs(forceRefresh: Boolean = true) {
         items = repository.fetchSubscriptions(forceRefresh = forceRefresh)
         lastLoadedAtMs = System.currentTimeMillis()
@@ -295,6 +351,27 @@ fun SubscriptionsScreen(
         if (foregroundRevision > 0) autoReloadIfNeeded()
     }
 
+    /** 同一时刻仅触发一次订阅搜索。 */
+    fun triggerSubSearch(sub: SubscribeItemDto) {
+        if (!repository.resourceSearchEnabled.value) return
+        if (searchingSubId != null) return
+        searchingSubId = sub.id
+        scope.launch {
+            try {
+                val (ok, message) = repository.searchSubscription(sub.id, sub.name)
+                snackbar?.showSnackbar(message = message, duration = SnackbarDuration.Short)
+                if (ok) {
+                    loadSubs(forceRefresh = true)
+                }
+            } finally {
+                if (searchingSubId == sub.id) {
+                    searchingSubId = null
+                }
+            }
+        }
+    }
+
+    /** 切换暂停状态并保留撤销操作。 */
     fun toggleSubWithUndo(sub: SubscribeItemDto) {
         val prevState = sub.state
         val nextState = if (prevState == "S") "R" else "S"
@@ -467,9 +544,7 @@ fun SubscriptionsScreen(
                                 },
                                 modifier = Modifier.combinedClickable(
                                     onClickLabel = "查看影视详情",
-                                    onClick = {
-                                        if (sub.canOpenMediaDetail()) onOpenMedia(sub.toDetailMediaCard())
-                                    },
+                                    onClick = { if (sub.canOpenMediaDetail()) onOpenMedia(sub.toDetailMediaCard()) },
                                     onLongClickLabel = "更多订阅操作",
                                     onLongClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -660,6 +735,24 @@ fun SubscriptionsScreen(
                 Spacer(Modifier.height(4.dp))
                 CinematicPanel(padding = 4.dp, showsShadow = false) {
                     Column {
+                        if (resourceSearchEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = searchingSubId == null) {
+                                        actionSheetSub = null
+                                        triggerSubSearch(target)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                                Text("立即搜索", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            }
+                            HorizontalDivider(color = colors.divider)
+                        }
+                        // lite: 长按菜单仅保留暂停/恢复和取消订阅（点击卡片直接查看媒体详情）。
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -706,12 +799,72 @@ fun SubscriptionsScreen(
         }
     }
 
-    // Material 3 取消订阅二次确认 AlertDialog
+    // 分组订阅编辑玻璃弹窗
+    editor.draft?.let { current ->
+        SubscribeEditorSheet(
+            item = current,
+            repository = repository,
+            isDefaultRule = current.id == 0,
+            isSaving = editor.saving,
+            saveError = editor.error,
+            onDismiss = editor::dismiss,
+            onOpenFiles = if (current.id > 0) {
+                {
+                    editor.dismiss()
+                    viewingFilesItem = current
+                }
+            } else null,
+            onDelete = if (current.id > 0) {
+                {
+                    editor.dismiss()
+                    confirmDeleteItem = current
+                }
+            } else null,
+            onSave = { updated ->
+                scope.launch {
+                    val message = editor.save(
+                        updated,
+                        saveDefault = repository::saveDefaultSubscribeConfig,
+                        saveItem = { repository.createOrUpdateSubscriptionWithMessage(it, isUpdate = true) },
+                    ) ?: return@launch
+                    if (current.id > 0) items = items.map { if (it.id == current.id) updated else it }
+                    snackbar?.showSnackbar(message)
+                }
+            },
+        )
+    }
+
+    // 订阅关联文件详情弹窗
+    viewingFilesItem?.let { targetSub ->
+        SubscribeFilesSheet(
+            subscribeId = targetSub.id,
+            seedSubscribe = targetSub,
+            repository = repository,
+            onDismiss = { viewingFilesItem = null },
+            onPlayMedia = onPlayMedia,
+            onOpenServerItem = onOpenServerItem?.let { cb ->
+                { itemId, server, fallbackTitle ->
+                    viewingFilesItem = null
+                    cb(itemId, server, fallbackTitle)
+                }
+            },
+            onOpenMediaDetail = if (targetSub.canOpenMediaDetail()) {
+                {
+                    viewingFilesItem = null
+                    onOpenMedia(targetSub.toDetailMediaCard())
+                }
+            } else {
+                null
+            },
+        )
+    }
+
+    // Material 3 破坏性删除二次确认 AlertDialog
     confirmDeleteItem?.let { target ->
         AlertDialog(
             onDismissRequest = { confirmDeleteItem = null },
-            title = { Text("取消订阅「${target.name}」？") },
-            text = { Text("取消后将停止关注该媒体，已保存的个人内容不会受影响。") },
+            title = { Text("删除订阅「${target.name}」？") },
+            text = { Text("删除后将停止自动追更该媒体，已下载到媒体库的文件不会受影响。") },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteItem = null }) { Text("取消") }
             },
@@ -721,10 +874,10 @@ fun SubscriptionsScreen(
                     scope.launch {
                         repository.deleteSubscription(target.id)
                         items = items.filterNot { it.id == target.id }
-                        snackbar?.showSnackbar("已取消订阅「${target.name}」")
+                        snackbar?.showSnackbar("已删除订阅「${target.name}」")
                     }
                 }) {
-                    Text("确认取消", color = colors.danger)
+                    Text("确认删除", color = colors.danger)
                 }
             },
         )
@@ -751,6 +904,7 @@ fun SubscribeEditorSheet(
     }
     if (!repository.allowsMediaType(item.type)) return
     val colors = LocalMoviePilotColors.current
+    val resourceSearchEnabled = false
     var seasonText by remember(item) { mutableStateOf(item.season?.toString().orEmpty()) }
     var totalEpText by remember(item) { mutableStateOf(if (item.totalEpisode > 0) item.totalEpisode.toString() else "") }
     var startEpText by remember(item) { mutableStateOf(item.startEpisode?.toString().orEmpty()) }
@@ -767,21 +921,75 @@ fun SubscribeEditorSheet(
     var bestVersion by remember(item) { mutableStateOf(item.bestVersion) }
     var bestVersionFull by remember(item) { mutableStateOf(item.bestVersion && item.bestVersionFull) }
 
-    var selectedFilterGroups by remember(item) { mutableStateOf(item.filterGroups.toSet()) }
-    var showGroupsPicker by remember { mutableStateOf(false) }
+    var downloader by remember(item) { mutableStateOf(item.downloader.ifBlank { "默认" }) }
+    var savePath by remember(item) { mutableStateOf(item.savePath) }
 
+    var selectedSiteIds by remember(item) { mutableStateOf(item.sites.toSet()) }
+    var selectedFilterGroups by remember(item) { mutableStateOf(item.filterGroups.toSet()) }
+    var showSitesPicker by remember { mutableStateOf(false) }
+    var showGroupsPicker by remember { mutableStateOf(false) }
+    var searchImdbId by remember(item) { mutableStateOf(item.searchImdbId) }
+    var showEditDialog by remember(item) { mutableStateOf(item.showEditDialog) }
+    var interval by remember(item) { mutableStateOf(SubscriptionInterval(item.searchInterval?.toString())) }
+    val validSeason = validSubscriptionNumber(seasonText, 100) || seasonText == item.season?.toString()
+    val validTotal = validSubscriptionNumber(totalEpText)
+    val validStart = validSubscriptionNumber(startEpText)
+    val canSave = !isSaving && (!resourceSearchEnabled || interval.valid) &&
+        (isDefaultRule || item.type != "电视剧" || (validSeason && validTotal && validStart))
+
+    var keyword by remember(item) { mutableStateOf(item.keyword) }
     var includeWord by remember(item) { mutableStateOf(item.include) }
     var excludeWord by remember(item) { mutableStateOf(item.exclude) }
     var mediaCategory by remember(item) { mutableStateOf(item.mediaCategory) }
     var customWords by remember(item) { mutableStateOf(item.customWords) }
 
+    var categories by remember(item) { mutableStateOf<List<String>>(emptyList()) }
+    var episodeGroups by remember(item) { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    LaunchedEffect(item, isDefaultRule) {
+        if (!isDefaultRule) categories = repository.fetchSubscriptionCategories(item.type)
+    }
+    LaunchedEffect(item, isDefaultRule) {
+        if (!isDefaultRule) episodeGroups = repository.fetchSubscriptionEpisodeGroups(item)
+    }
+    var allSites by remember { mutableStateOf<List<com.moviepilot.rustbridge.SiteItemDto>>(emptyList()) }
+    val siteIcons = remember { mutableStateMapOf<Int, String>() }
     var allRuleGroups by remember { mutableStateOf<List<String>>(emptyList()) }
+    var allDownloaders by remember { mutableStateOf<List<com.moviepilot.rustbridge.ServiceConfigDto>>(emptyList()) }
     var isLoadingOptions by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(resourceSearchEnabled, item.type) {
+        if (!resourceSearchEnabled) {
+            showSitesPicker = false
+        }
         isLoadingOptions = true
-        allRuleGroups = repository.fetchFilterRuleGroups().map { it.name }.filter { it.isNotBlank() }
-        isLoadingOptions = false
+        coroutineScope {
+            val sitesDef = if (resourceSearchEnabled) {
+                async { repository.fetchSites(musicSubscription = item.type == "音乐").filter { it.isActive } }
+            } else {
+                null
+            }
+            val groupsDef = async { repository.fetchSubscriptionRuleOptions().orEmpty().map { it.name } }
+            val dlsDef = if (resourceSearchEnabled) {
+                async { repository.fetchDownloaders().filter { it.enabled } }
+            } else {
+                null
+            }
+            val activeSites = sitesDef?.await().orEmpty()
+            allSites = activeSites
+            allRuleGroups = groupsDef.await()
+            allDownloaders = dlsDef?.await().orEmpty()
+            isLoadingOptions = false
+            if (resourceSearchEnabled) {
+                activeSites.forEach { s ->
+                    s.iconUrl?.takeIf { it.isNotBlank() }?.let { siteIcons[s.id] = it }
+                    launch {
+                        repository.fetchSiteIcon(s.id)?.let { icon ->
+                            repository.resolveImageUrl(icon)?.let { siteIcons[s.id] = it }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     NativeGlassSheet(onDismissRequest = { if (!isSaving) onDismiss() }) {
@@ -830,13 +1038,18 @@ fun SubscribeEditorSheet(
                                 minSampleRate = minSampleRate,
                                 bestVersion = bestVersion,
                                 bestVersionFull = bestVersion && bestVersionFull,
-                                downloader = item.downloader,
-                                savePath = item.savePath,
-                                sites = item.sites,
+                                downloader = if (resourceSearchEnabled) {
+                                    if (downloader == "默认") "" else downloader
+                                } else {
+                                    item.downloader
+                                },
+                                savePath = if (resourceSearchEnabled) savePath.trim() else item.savePath,
+                                sites = selectedSiteIds.toList().sorted(),
                                 filterGroups = selectedFilterGroups.toList(),
-                                searchImdbId = item.searchImdbId,
-                                searchInterval = item.searchInterval,
-                                keyword = item.keyword,
+                                searchImdbId = searchImdbId,
+                                showEditDialog = showEditDialog,
+                                searchInterval = if (resourceSearchEnabled) interval.hours else item.searchInterval,
+                                keyword = if (resourceSearchEnabled) keyword else item.keyword,
                                 include = includeWord,
                                 exclude = excludeWord,
                                 mediaCategory = mediaCategory,
@@ -884,18 +1097,46 @@ fun SubscribeEditorSheet(
                 }
             }
 
-            // 分组 0：集数范围（仅剧集显示）
-            if (item.type == "电视剧") {
-                Text("集数范围", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+            // 分组 0：搜索与集数范围（默认规则模式下隐藏；关闭资源搜索时隐藏关键词；非剧集直接隐藏整组，保存时仍保留原关键词）
+            if (!isDefaultRule && (resourceSearchEnabled || item.type == "电视剧")) {
+                val group0Title = when {
+                    resourceSearchEnabled && item.type == "电视剧" -> "搜索与集数范围"
+                    resourceSearchEnabled -> "搜索关键词"
+                    else -> "集数范围"
+                }
+                Text(group0Title, color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
                 CinematicPanel(padding = 0.dp, showsShadow = false) {
                     Column {
-                        EditorInlineInputRow("总集数", totalEpText, "留空自动获取") { totalEpText = it.filter(Char::isDigit) }
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("开始集数", startEpText, "从第几集开始订阅") { startEpText = it.filter(Char::isDigit) }
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("指定季号", seasonText, "0(特别篇)~100，留空默认") { seasonText = it.filter(Char::isDigit) }
-                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
-                        EditorInlineInputRow("指定剧集组", episodeGroup, "可选 TMDB 剧集组") { episodeGroup = it }
+                        if (resourceSearchEnabled) {
+                            EditorInlineInputRow("搜索关键词", keyword, "默认使用片名") { keyword = it }
+                        }
+                        if (item.type == "电视剧") {
+                            if (resourceSearchEnabled) {
+                                HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                            NativeFormInputRow(
+                                label = "总集数", value = totalEpText, placeholder = "留空自动获取",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                errorText = if (validTotal) null else "请填写非负整数",
+                                onValueChange = { totalEpText = it },
+                            )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            NativeFormInputRow(
+                                label = "开始集数", value = startEpText, placeholder = "从第几集开始订阅",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                errorText = if (validStart) null else "请填写非负整数",
+                                onValueChange = { startEpText = it },
+                            )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            NativeFormInputRow(
+                                label = "指定季号", value = seasonText, placeholder = "0(特别篇)~100，留空默认",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                errorText = if (validSeason) null else "可填 0–100，0 为特别篇",
+                                onValueChange = { seasonText = it },
+                            )
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            EditorSuggestedInput("指定剧集组", episodeGroup, "默认季集", episodeGroups) { episodeGroup = it }
+                        }
                     }
                 }
             }
@@ -966,15 +1207,111 @@ fun SubscribeEditorSheet(
                 }
             }
 
-            // 分组 2：优先级规则
+            // 分组 2：下载器与保存路径（关闭资源搜索时整组隐藏，并在保存时保持原 downloader 与 savePath 不变）
+            if (resourceSearchEnabled) {
+                Text("下载与保存", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                CinematicPanel(padding = 0.dp, showsShadow = false) {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("下载器", color = colors.textPrimary, fontSize = 15.sp)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                NativeAdaptivePill(
+                                    title = "默认",
+                                    leadingContent = { NativeEntityLogo("downloader", "default", size = 16.dp, cornerRadius = 4.dp) },
+                                    selected = downloader == "默认",
+                                    onClick = { downloader = "默认" },
+                                )
+                                allDownloaders.forEach { dl ->
+                                    NativeAdaptivePill(
+                                        title = dl.name,
+                                        leadingContent = {
+                                            NativeEntityLogo("downloader", dl.type.ifBlank { dl.name }, size = 16.dp, cornerRadius = 4.dp)
+                                        },
+                                        selected = downloader == dl.name,
+                                        onClick = { downloader = dl.name },
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        EditorInlineInputRow("保存路径", savePath, "留空遵循目录配置") { savePath = it }
+                    }
+                }
+            }
+
+            // 分组 3：站点与优先级规则（关闭资源搜索时仅保留优先级规则组，并保持已有站点/IMDB/间隔配置不被清空）
             Text(
-                "优先级规则",
+                if (resourceSearchEnabled) "站点与优先级规则" else "优先级规则",
                 color = colors.textSecondary,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(start = 6.dp),
             )
             CinematicPanel(padding = 0.dp, showsShadow = false) {
                 Column {
+                    if (resourceSearchEnabled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showSitesPicker = !showSitesPicker }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("订阅站点", color = colors.textPrimary, fontSize = 15.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (selectedSiteIds.isEmpty()) "跟随系统设置" else "已选 ${selectedSiteIds.size} 站", color = colors.accent, fontSize = 14.sp)
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(18.dp).rotate(if (showSitesPicker) 90f else 0f),
+                                )
+                            }
+                        }
+                        if (showSitesPicker) {
+                            if (isLoadingOptions && allSites.isEmpty()) {
+                                NativeInlineChipRowSkeleton(
+                                    widths = listOf(76.dp, 88.dp, 82.dp, 94.dp),
+                                    height = 34.dp,
+                                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    role = SkeletonSurfaceRole.Bar,
+                                )
+                            } else if (allSites.isNotEmpty()) {
+                                FlowRow(
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    NativeAdaptivePill("跟随系统", selected = selectedSiteIds.isEmpty(), onClick = { selectedSiteIds = emptySet() })
+                                    allSites.forEach { s ->
+                                        val picked = s.id in selectedSiteIds
+                                        val resolvedIcon = siteIcons[s.id] ?: repository.resolveImageUrl(s.iconUrl)
+                                        NativeAdaptivePill(
+                                            title = s.name,
+                                            leadingContent = {
+                                                NativeNetworkEntityLogo(
+                                                    imageUrl = resolvedIcon,
+                                                    kind = "site",
+                                                    value = s.name,
+                                                    size = 16.dp,
+                                                    cornerRadius = 4.dp,
+                                                )
+                                            },
+                                            selected = picked,
+                                            onClick = {
+                                                selectedSiteIds = if (picked) selectedSiteIds - s.id else selectedSiteIds + s.id
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1016,6 +1353,39 @@ fun SubscribeEditorSheet(
                                     })
                                 }
                             }
+                        }
+                    }
+                    if (resourceSearchEnabled && item.type != "音乐") {
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("使用 IMDB ID 精确搜索", color = colors.textPrimary, fontSize = 15.sp)
+                            Switch(checked = searchImdbId, onCheckedChange = { searchImdbId = it }, colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg))
+                        }
+                    }
+                    if (resourceSearchEnabled) {
+                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                        NativeFormToggleRow(
+                            label = "自定义搜索间隔",
+                            subtitle = if (interval.text == null) "跟随系统" else null,
+                            checked = interval.text != null,
+                            enabled = !isSaving,
+                            onCheckedChange = { interval = interval.custom(it) },
+                        )
+                        interval.text?.let { text ->
+                            HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                            NativeFormInputRow(
+                                label = "搜索间隔（小时）",
+                                value = text,
+                                placeholder = "1–8760",
+                                errorText = if (interval.valid) null else "请输入 1–8760 的整数小时",
+                                enabled = !isSaving,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                onValueChange = { interval = SubscriptionInterval(it) },
+                            )
                         }
                     }
                 }
