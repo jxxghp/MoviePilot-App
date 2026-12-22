@@ -125,9 +125,17 @@ import com.moviepilot.rustbridge.DownloaderSettings
 import com.moviepilot.rustbridge.DownloaderMapping
 import com.moviepilot.rustbridge.MediaServerDraft
 import com.moviepilot.rustbridge.SessionState
+import com.moviepilot.rustbridge.SiteItemDto
+import com.moviepilot.rustbridge.StorageCatalogOptionDto
 import com.moviepilot.rustbridge.StorageConfigDto
 import com.moviepilot.rustbridge.StorageIdentity
-import com.moviepilot.rustbridge.UserIdentity
+import com.moviepilot.rustbridge.StorageInstancePayload
+import com.moviepilot.rustbridge.StorageUsageDto
+import com.moviepilot.rustbridge.SubscribeSearchSettingsDto
+import com.moviepilot.rustbridge.ManagedUser
+import com.moviepilot.rustbridge.UserForm
+import com.moviepilot.rustbridge.UserFormOptions
+import com.moviepilot.designsystem.NativeFormSearchBar
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -150,6 +158,17 @@ fun UsersManagementScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
+    val owner by repository.globalSearchSession.collectAsState()
+    val session by repository.session.collectAsState()
+    val currentId = (session as? SessionState.Authenticated)?.identity?.id ?: 0
+    var users by remember(owner) { mutableStateOf<List<ManagedUser>>(emptyList()) }
+    var query by remember(owner) { mutableStateOf("") }
+    var loading by remember(owner) { mutableStateOf(true) }
+    var failed by remember(owner) { mutableStateOf(false) }
+    var editing by remember(owner) { mutableStateOf<ManagedUser?>(null) }
+    var showEditor by remember(owner) { mutableStateOf(false) }
+    var confirmDeleteUser by remember(owner) { mutableStateOf<ManagedUser?>(null) }
+    var refresh by remember(owner) { mutableStateOf(0) }
 
     LaunchedEffect(owner, refresh) {
         loading = true
@@ -240,118 +259,12 @@ fun UsersManagementScreen(
         }
     }
 
-    if (showCreateSheet) {
-        var newName by remember { mutableStateOf("") }
-        var newPassword by remember { mutableStateOf("") }
-        var newEmail by remember { mutableStateOf("") }
-        var isSuperuser by remember { mutableStateOf(false) }
-        var isActive by remember { mutableStateOf(true) }
-        var permDiscovery by remember { mutableStateOf(true) }
-        var permSubscribe by remember { mutableStateOf(true) }
-        var permManage by remember { mutableStateOf(false) }
-        var creating by remember { mutableStateOf(false) }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
-
-        NativeGlassSheet(onDismissRequest = { showCreateSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("新增用户账号", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("用户名") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = newPassword,
-                    onValueChange = { newPassword = it },
-                    label = { Text("初始登录密码") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = newEmail,
-                    onValueChange = { newEmail = it },
-                    label = { Text("邮箱（可选）") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("设为超级管理员", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(
-                        checked = isSuperuser,
-                        onCheckedChange = { isSuperuser = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用此账号", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(
-                        checked = isActive,
-                        onCheckedChange = { isActive = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
-                    )
-                }
-                if (!isSuperuser) {
-                    HorizontalDivider(color = colors.divider)
-                    Text("细粒度功能权限", color = colors.textSecondary, fontSize = 12.5.sp)
-                    PermissionToggleRow("探索与推荐浏览", permDiscovery) { permDiscovery = it }
-                    PermissionToggleRow("影视订阅管理", permSubscribe) { permSubscribe = it }
-                    PermissionToggleRow("下载与整理文件管理", permManage) { permManage = it }
-                }
-                Button(
-                    enabled = !creating && newName.isNotBlank() && newPassword.isNotBlank(),
-                    onClick = {
-                        creating = true
-                        scope.launch {
-                            val perms = if (isSuperuser) {
-                                mapOf("discovery" to true, "search" to true, "subscribe" to true, "manage" to true)
-                            } else {
-                                mapOf(
-                                    "discovery" to permDiscovery,
-                                    "search" to true,
-                                    "subscribe" to permSubscribe,
-                                    "manage" to permManage,
-                                )
-                            }
-                            val (ok, msg) = repository.createUser(
-                                name = newName,
-                                password = newPassword,
-                                email = newEmail,
-                                isSuperuser = isSuperuser,
-                                isActive = isActive,
-                                permissions = perms,
-                            )
-                            creating = false
-                            if (ok) {
-                                showCreateSheet = false
-                                reloadUsers()
-                            }
-                            snackbar?.showSnackbar(msg)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Text(if (creating) "正在创建…" else "创建用户", fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.height(16.dp))
+    if (showEditor) {
+        androidx.compose.runtime.key(owner, editing) {
+            UserEditorSheet(repository, owner, editing, editing?.isCurrent(currentId, currentUserName) == true, onDismiss = { showEditor = false }) { message ->
+                showEditor = false
+                refresh++
+                scope.launch { snackbar?.showSnackbar(message) }
             }
         }
     }
@@ -1332,6 +1245,891 @@ private fun SubscriptionPolicyForm(settings: SubscribeSearchSettingsDto, enabled
         NativeFormDivider()
         NativeFormToggleRow("下载站点字幕", policy.downloadSubtitle == true,
             { update(settings.copy(policy = policy.copy(downloadSubtitle = it))) }, enabled = enabled && policy.downloadSubtitle != null)
+    }
+}
+
+/**
+ * 订阅与搜索配置页（统一使用 `ExpressiveTintedScaffold`，站点多选面板展示真实站点 Favicon 与 `logo_site` 回退）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SubscribeSearchSettingsScreen(
+    repository: MoviePilotRepository,
+    onBack: () -> Unit,
+) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val colors = LocalMoviePilotColors.current
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val bottomOverlayInset = LocalBottomOverlayInset.current
+    val scope = rememberCoroutineScope()
+
+    val settingsOwner by repository.globalSearchSession.collectAsState()
+    var settings by remember(settingsOwner) { mutableStateOf(SubscribeSearchSettingsDto()) }
+    var isSaving by remember { mutableStateOf(false) }
+    var rulePickerTarget by remember { mutableStateOf<String?>(null) }
+    var allSites by remember { mutableStateOf<List<SiteItemDto>>(emptyList()) }
+    var musicSites by remember { mutableStateOf<List<SiteItemDto>?>(null) }
+    var sitesLoaded by remember { mutableStateOf(false) }
+    var isLoadingSites by remember { mutableStateOf(false) }
+    var siteReadError by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(true) }
+    val siteIcons = remember { mutableStateMapOf<Int, String>() }
+    var pickerTarget by remember { mutableStateOf<String?>(null) } // "rss" | "indexer" | "music" | "musicRss"
+    var defaultRuleDraft by remember { mutableStateOf<com.moviepilot.rustbridge.SubscribeItemDto?>(null) }
+    var isSavingDefaultRule by remember { mutableStateOf(false) }
+    var savedNotice by remember { mutableStateOf<String?>(null) }
+    var noticeIsError by remember { mutableStateOf(false) }
+    var defaultRuleType by remember { mutableStateOf<String?>(null) }
+    var isLoadingDefaultRule by remember { mutableStateOf(false) }
+    var defaultRuleReadFailed by remember { mutableStateOf(false) }
+
+    /** 站点目录失败保留未知状态与选择，重试成功后才允许打开选站面板。 */
+    suspend fun loadSiteOptions() {
+        isLoadingSites = true
+        try {
+            repository.fetchSettingSiteOptions().fold(
+                onSuccess = { rows ->
+                    allSites = rows
+                    sitesLoaded = true
+                    siteReadError = null
+                    rows.forEach { site -> site.iconUrl?.let { siteIcons[site.id] = it } }
+                },
+                onFailure = { siteReadError = "站点目录读取失败，请重试" },
+            )
+            if (musicFeatureEnabled) {
+                repository.fetchSettingSiteOptions(music = true).fold(
+                    onSuccess = { musicSites = it },
+                    onFailure = { siteReadError = "音乐站点目录读取失败，请重试" },
+                )
+            }
+        } finally { isLoadingSites = false }
+    }
+
+    /** 重试只补齐未知字段，避免覆盖已编辑的设置。 */
+    suspend fun reloadSettings() {
+        isLoading = true
+        try {
+            val reloaded = repository.fetchSubscribeSearchSettings()
+            settings = settings.mergeUnread(reloaded)
+        } finally { isLoading = false }
+    }
+
+    /** 详情读取失败时保留错误与重试入口，不打开可覆盖默认值的编辑器。 */
+    fun loadDefaultRule(type: String) {
+        if (isLoadingDefaultRule || isSavingDefaultRule) return
+        defaultRuleType = type
+        isLoadingDefaultRule = true
+        scope.launch {
+            try {
+                repository.fetchDefaultSubscribeConfig(type).fold(
+                    onSuccess = { defaultRuleDraft = it; savedNotice = null; noticeIsError = false; defaultRuleReadFailed = false },
+                    onFailure = { savedNotice = "${type}默认订阅规则读取失败，请重试"; noticeIsError = true; defaultRuleReadFailed = true },
+                )
+            } finally { isLoadingDefaultRule = false }
+        }
+    }
+
+    LaunchedEffect(settingsOwner) {
+        isLoading = true
+        coroutineScope {
+            val settingsDef = async { repository.fetchSubscribeSearchSettings() }
+            val sitesDef = async { loadSiteOptions() }
+            settings = settingsDef.await()
+            sitesDef.await()
+        }
+        isLoading = false
+    }
+
+    ExpressiveTintedScaffold(
+        title = "订阅与搜索",
+        subtitle = "站点范围、优先级规则组与刷新策略",
+        onBack = onBack,
+        actions = {
+            Surface(
+                onClick = {
+                    if (!isLoading && !isSaving && settings.changedValues().isNotEmpty()) {
+                    isSaving = true
+                    scope.launch {
+                        try {
+                            val receipt = repository.saveSubscribeSearchSettings(settings)
+                            settings = receipt.settings
+                            noticeIsError = !receipt.success
+                            savedNotice = if (receipt.success) "已保存订阅与搜索设置" else "部分设置保存失败，草稿已保留，请重试"
+                        } finally {
+                            isSaving = false
+                        }
+                    }
+                    }
+                },
+                enabled = !isLoading && !isSaving && settings.changedValues().isNotEmpty(),
+                shape = CircleShape,
+                color = colors.accent,
+                contentColor = colors.primaryButtonFg,
+            ) {
+                Text(
+                    "保存",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                )
+            }
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            savedNotice?.let {
+                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+            }
+
+            if (defaultRuleType != null && defaultRuleReadFailed && !isLoadingDefaultRule) {
+                TextButton(onClick = { defaultRuleType?.let(::loadDefaultRule) }) { Text("重试读取默认订阅规则") }
+            }
+            if (!isLoading && settings.needsReload(musicFeatureEnabled)) {
+                Text("部分设置尚未成功读取，仅可保存已读取并修改的字段", color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
+                TextButton(onClick = { scope.launch { reloadSettings() } }, enabled = !isSaving) { Text("重试读取设置") }
+            }
+            siteReadError?.let { message ->
+                Text(message, color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
+                TextButton(onClick = { scope.launch { loadSiteOptions() } }, enabled = !isSaving && !isLoadingSites) { Text("重试读取站点") }
+            }
+            if (isLoadingDefaultRule) {
+                Text("正在读取默认订阅规则…", color = colors.textSecondary, modifier = Modifier.padding(horizontal = margin))
+            }
+            if (isLoading) {
+                NativeCardListSkeleton(
+                    style = SkeletonCardStyle.FormPanel,
+                    count = 3,
+                    contentPadding = PaddingValues(
+                        start = margin,
+                        end = margin,
+                        top = 14.dp,
+                        bottom = bottomOverlayInset + 28.dp,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = margin,
+                        end = margin,
+                        top = 14.dp,
+                        bottom = bottomOverlayInset + 28.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("站点范围", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                            CinematicPanel(padding = 0.dp, showsShadow = false) {
+                                Column {
+                                    SimpleSettingRow("订阅站点", if ("RssSites" in settings.loadedValues) "已选 ${settings.rssSiteIds.size} 站" else "读取失败") { if (!isSaving && sitesLoaded && "RssSites" in settings.loadedValues) pickerTarget = "rss" }
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                    SimpleSettingRow("搜索站点", if ("IndexerSites" in settings.loadedValues) "已选 ${settings.indexerSiteIds.size} 站" else "读取失败") { if (!isSaving && sitesLoaded && "IndexerSites" in settings.loadedValues) pickerTarget = "indexer" }
+                                    if (musicFeatureEnabled && "MusicIndexerSites" in settings.loadedValues) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                        val count = settings.musicIndexerSiteIds.size
+                                        SimpleSettingRow("音乐搜索站点", if (count == 0) "全部音乐站点" else "已选 ${count} 站") {
+                                            if (!isSaving && musicSites != null) pickerTarget = "music"
+                                        }
+                                    }
+                                    if (musicFeatureEnabled && "MusicRssSites" in settings.loadedValues) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                        val count = settings.musicRssSiteIds.size
+                                        SimpleSettingRow("音乐订阅站点", if (count == 0) "全部音乐站点" else "已选 ${count} 站") {
+                                            if (!isSaving && musicSites != null) pickerTarget = "musicRss"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("优先级规则组", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                            CinematicPanel(padding = 0.dp, showsShadow = false) {
+                                Column {
+                                    SimpleSettingRow("订阅优先级规则", if ("SubscribeFilterRuleGroups" !in settings.loadedValues) "读取失败" else if (settings.subscribeRuleGroups.isEmpty()) "默认" else "已选 ${settings.subscribeRuleGroups.size} 组") { if (!isSaving) rulePickerTarget = "subscribe" }
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                    SimpleSettingRow("洗版优先级规则", if ("BestVersionFilterRuleGroups" !in settings.loadedValues) "读取失败" else if (settings.bestVersionRuleGroups.isEmpty()) "默认" else "已选 ${settings.bestVersionRuleGroups.size} 组") { if (!isSaving) rulePickerTarget = "best" }
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                    SimpleSettingRow("搜索优先级规则", if ("SearchFilterRuleGroups" !in settings.loadedValues) "读取失败" else if (settings.searchRuleGroups.isEmpty()) "默认" else "已选 ${settings.searchRuleGroups.size} 组") { if (!isSaving) rulePickerTarget = "search" }
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            SubscriptionPolicyForm(settings, !isSaving) { settings = it }
+                        }
+                    }
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("默认订阅规则", color = colors.textSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
+                            CinematicPanel(padding = 0.dp, showsShadow = false) {
+                                Column {
+                                    SimpleSettingRow("电影默认订阅规则", "画质与过滤预设") {
+                                        loadDefaultRule("电影")
+                                    }
+                                    HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                    SimpleSettingRow("电视剧默认订阅规则", "画质与洗版预设") {
+                                        loadDefaultRule("电视剧")
+                                    }
+                                    if (musicFeatureEnabled) {
+                                        HorizontalDivider(color = colors.divider, modifier = Modifier.padding(horizontal = 16.dp))
+                                        SimpleSettingRow("音乐默认订阅规则", "音质与码率预设") {
+                                            loadDefaultRule("音乐")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    defaultRuleDraft?.takeIf { musicFeatureEnabled || repository.allowsMediaType(it.type) }?.let { ruleDraft ->
+        SubscribeEditorSheet(
+            item = ruleDraft,
+            repository = repository,
+            isDefaultRule = true,
+            isSaving = isSavingDefaultRule,
+            onDismiss = { if (!isSavingDefaultRule) defaultRuleDraft = null },
+            onSave = { updated ->
+                scope.launch {
+                    isSavingDefaultRule = true
+                    try {
+                        val (ok, msg) = if (updated == ruleDraft) true to "没有需要保存的修改" else repository.saveDefaultSubscribeConfig(ruleDraft.type, updated)
+                        savedNotice = msg
+                        noticeIsError = !ok
+                        if (ok) defaultRuleDraft = null
+                    } finally {
+                        isSavingDefaultRule = false
+                    }
+                }
+            },
+        )
+    }
+
+    rulePickerTarget?.let { target ->
+        val selected = when (target) {
+            "subscribe" -> settings.subscribeRuleGroups
+            "best" -> settings.bestVersionRuleGroups
+            else -> settings.searchRuleGroups
+        }
+        NativeGlassSheet(onDismissRequest = { rulePickerTarget = null }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(when (target) { "subscribe" -> "订阅优先级规则"; "best" -> "洗版优先级规则"; else -> "搜索优先级规则" }, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                if (!settings.ruleGroupsLoaded) {
+                    Text("规则组加载失败，请重试", color = colors.textSecondary)
+                    TextButton(onClick = { scope.launch { reloadSettings() } }) { Text("重新加载") }
+                } else {
+                    val options = (settings.filterRuleGroups.map { it.name } + selected).distinct()
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                        items(listOf("") + options, key = { it }) { group ->
+                            val checked = if (group.isEmpty()) selected.isEmpty() else group in selected
+                            SimpleSettingRow(if (group.isEmpty()) "默认" else group, if (checked) "已选" else "") {
+                                if (!isSaving && !isLoading) {
+                                val next = if (group.isEmpty()) emptyList() else if (checked) selected - group else selected + group
+                                settings = when (target) {
+                                    "subscribe" -> settings.copy(subscribeRuleGroups = next)
+                                    "best" -> settings.copy(bestVersionRuleGroups = next)
+                                    else -> settings.copy(searchRuleGroups = next)
+                                }
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = { rulePickerTarget = null }, modifier = Modifier.align(Alignment.End)) { Text("完成") }
+                }
+            }
+        }
+    }
+
+    pickerTarget?.takeIf { (it != "music" && it != "musicRss") || musicFeatureEnabled }?.let { target ->
+        val musicScope = target == "music" || target == "musicRss"
+        val options = if (musicScope) musicSites.orEmpty() else allSites
+        val (title, currentIds) = when (target) {
+            "musicRss" -> "选择音乐订阅站点" to settings.musicRssSiteIds
+            "music" -> "选择音乐搜索站点" to settings.musicIndexerSiteIds
+            "rss" -> "选择订阅站点" to settings.rssSiteIds
+            else -> "选择搜索站点" to settings.indexerSiteIds
+        }
+        NativeGlassSheet(onDismissRequest = { pickerTarget = null }) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(title, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (musicScope) {
+                    TextButton(onClick = {
+                        settings = if (target == "musicRss") settings.copy(musicRssSiteIds = emptyList())
+                        else settings.copy(musicIndexerSiteIds = emptyList())
+                    }, enabled = !isSaving && currentIds.isNotEmpty()) {
+                        Text("使用全部音乐站点")
+                    }
+                }
+                if (isLoading && options.isEmpty()) {
+                    NativeCardListSkeleton(
+                        style = SkeletonCardStyle.IconRow,
+                        count = 4,
+                        contentPadding = PaddingValues(0.dp),
+                        scrollable = false,
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(options, key = { it.id }) { site ->
+                        LaunchedEffect(site.id) {
+                            if (!siteIcons.containsKey(site.id)) {
+                                repository.fetchSiteIcon(site.id)?.let { siteIcons[site.id] = it }
+                            }
+                        }
+                        val selected = site.id in currentIds
+                        CinematicPanel(
+                            padding = 12.dp,
+                            modifier = Modifier.clickable {
+                                if (!isSaving && !isLoading) {
+                                    val next = if (selected) currentIds - site.id else currentIds + site.id
+                                    settings = when (target) {
+                                        "rss" -> settings.copy(rssSiteIds = next)
+                                        "musicRss" -> settings.copy(musicRssSiteIds = next)
+                                        "music" -> settings.copy(musicIndexerSiteIds = next)
+                                        else -> settings.copy(indexerSiteIds = next)
+                                    }
+                                }
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                NativeNetworkEntityLogo(
+                                    imageUrl = siteIcons[site.id] ?: site.iconUrl,
+                                    kind = "site",
+                                    value = site.name,
+                                    size = 30.dp,
+                                    cornerRadius = 8.dp,
+                                )
+                                Text(
+                                    site.name,
+                                    color = colors.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CheckCircleMark(selected = selected)
+                            }
+                        }
+                    }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+/**
+ * 媒体数据源配置页（统一使用 `ExpressiveTintedScaffold` + 官方 `TMDB` / `豆瓣` / `Bangumi` / `MusicBrainz` 徽标与精细化角标）。
+ */
+@Composable
+fun MediaSourcesSettingsScreen(
+    repository: MoviePilotRepository,
+    onBack: () -> Unit,
+) {
+    val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val colors = LocalMoviePilotColors.current
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val bottomOverlayInset = LocalBottomOverlayInset.current
+    val scope = rememberCoroutineScope()
+
+    /** 页面中可选择的媒体元数据来源。 */
+    data class SourceSpec(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val categoryTag: String,
+        val hasBrandLogo: Boolean,
+        val monogram: String = "",
+        val monogramTint: Color = Color(0xFF5D4BCE),
+    )
+
+    val allSources = remember {
+        listOf(
+            SourceSpec("themoviedb", "TheMovieDb", "全球电影剧集海报、ClearLogo 与元数据", "影视核心", hasBrandLogo = true),
+            SourceSpec("douban", "豆瓣电影", "中文影评、院线热映与高分榜单", "中文影视", hasBrandLogo = true),
+            SourceSpec("bangumi", "Bangumi 番组计划", "每日新番放送与动画剧集索引", "番剧动画", hasBrandLogo = true),
+            SourceSpec("musicbrainz", "MusicBrainz", "全球音乐艺人、专辑发行与曲目索引", "无损音乐", hasBrandLogo = true),
+            SourceSpec("douban_music", "豆瓣音乐", "中文唱片排行、专辑封面与评分", "华语音乐", hasBrandLogo = true),
+            SourceSpec("imdb", "IMDb", "全球权威影视评分与演职员资料库", "评分索引", hasBrandLogo = false, monogram = "IMDb", monogramTint = Color(0xFFEAB308)),
+            SourceSpec("tvdb", "TheTVDB", "剧集分季、特殊集号与播出排期", "剧集排期", hasBrandLogo = false, monogram = "TVDB", monogramTint = Color(0xFF10B981)),
+            SourceSpec("theaudiodb", "TheAudioDB", "音乐艺人写真、专辑高清封面库", "音乐封面", hasBrandLogo = false, monogram = "ADB", monogramTint = Color(0xFF06B6D4)),
+        )
+    }
+
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var baseline by remember { mutableStateOf<Set<String>?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
+    var readError by remember { mutableStateOf<String?>(null) }
+    var noticeIsError by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(true) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    /** 只有成功响应才能成为可编辑和可保存的原值。 */
+    suspend fun loadSources() {
+        isLoading = true
+        try {
+            repository.fetchSearchSources().fold(
+                onSuccess = { selected = it; baseline = it; readError = null },
+                onFailure = { readError = "媒体来源读取失败，请重试" },
+            )
+        } finally { isLoading = false }
+    }
+    LaunchedEffect(Unit) { loadSources() }
+
+    ExpressiveTintedScaffold(
+        title = "媒体数据源",
+        subtitle = if (isLoading) "正在同步搜索与刮削来源…" else "已启用 ${selected.count { repository.allowsMediaSource(it) }} 个搜索与刮削来源",
+        onBack = onBack,
+        actions = {
+            Surface(
+                onClick = {
+                    if (!isLoading && !isSaving && baseline != null && selected != baseline) {
+                        isSaving = true
+                        scope.launch {
+                            try {
+                                val draft = selected
+                                val ok = repository.saveSettingValue("SEARCH_SOURCE", kotlinx.serialization.json.JsonPrimitive(draft.joinToString(",")).toString())
+                                noticeIsError = !ok
+                                notice = if (ok) "已保存媒体搜索数据源" else "保存失败，草稿已保留，请重试"
+                                if (ok) baseline = draft
+                            } finally { isSaving = false }
+                        }
+                    }
+                },
+                enabled = !isLoading && !isSaving && baseline != null && selected != baseline,
+                shape = CircleShape,
+                color = colors.accent,
+                contentColor = colors.primaryButtonFg,
+            ) {
+                Text(
+                    "保存",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                )
+            }
+        },
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            notice?.let {
+                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+            }
+
+            readError?.let { error ->
+                Text(error, color = colors.danger, modifier = Modifier.padding(horizontal = margin))
+                TextButton(onClick = { scope.launch { loadSources() } }, enabled = !isLoading && !isSaving) { Text("重试读取") }
+            }
+            if (isLoading) {
+                NativeCardListSkeleton(
+                    style = SkeletonCardStyle.IconRow,
+                    count = 6,
+                    contentPadding = PaddingValues(
+                        start = margin,
+                        end = margin,
+                        top = 14.dp,
+                        bottom = bottomOverlayInset + 28.dp,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = margin,
+                        end = margin,
+                        top = 14.dp,
+                        bottom = bottomOverlayInset + 28.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    items(allSources.filter { musicFeatureEnabled || repository.allowsMediaSource(it.id) }, key = { it.id }) { src ->
+                        val isSel = src.id in selected
+                        CinematicPanel(
+                            padding = 14.dp,
+                            cornerRadius = 18.dp,
+                            modifier = Modifier
+                                .then(
+                                    if (isSel) Modifier.border(1.4.dp, colors.accent, RoundedCornerShape(18.dp)) else Modifier,
+                                )
+                                .clickable {
+                                    if (!isSaving && baseline != null) selected = if (isSel && selected.size > 1) selected - src.id else selected + src.id
+                                },
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (src.hasBrandLogo) {
+                                    NativeEntityLogo(
+                                        kind = "datasource",
+                                        value = src.id,
+                                        size = 42.dp,
+                                        cornerRadius = 12.dp,
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(src.monogramTint.copy(alpha = if (colors.isDark) 0.24f else 0.16f))
+                                            .border(0.8.dp, src.monogramTint.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = src.monogram,
+                                            color = src.monogramTint,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(src.title, color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                        NativeAdaptiveBadge(src.categoryTag, tint = if (isSel) colors.accent else colors.textMuted)
+                                    }
+                                    Text(src.subtitle, color = colors.textSecondary, fontSize = 12.sp)
+                                }
+                                CheckCircleMark(selected = isSel)
+                            }
+                        }
+                    }
+                    item {
+                        Text(
+                            "仅展示后端已支持的媒体数据源模块；关闭或启用底层插件模块可在插件中心与 Web 高级设置中调整。",
+                            color = colors.textMuted,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 下载器管理页（统一使用 `ExpressiveTintedScaffold`，在卡片与编辑面板类型胶囊全量展示 `qBittorrent` / `Transmission` / `rTorrent` 官方品牌 Logo）。
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun DownloadersSettingsScreen(
+    repository: MoviePilotRepository,
+    onBack: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val bottomOverlayInset = LocalBottomOverlayInset.current
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbarHostState.current
+    val owner by repository.globalSearchSession.collectAsState()
+    var list by remember(owner) { mutableStateOf<List<DownloaderSettings>>(emptyList()) }
+    var storages by remember(owner) { mutableStateOf<List<StorageConfigDto>>(emptyList()) }
+    var isLoading by remember(owner) { mutableStateOf(true) }
+    var failed by remember(owner) { mutableStateOf(false) }
+    var editingItem by remember(owner) { mutableStateOf<DownloaderSettings?>(null) }
+    var confirmDelete by remember(owner) { mutableStateOf<DownloaderSettings?>(null) }
+    var saving by remember(owner) { mutableStateOf(false) }
+    var feedback by remember(owner) { mutableStateOf("") }
+
+    /** 加载失败时只提供重试，防止用户把未知列表当作新配置。 */
+    suspend fun reload() {
+        isLoading = true
+        val result = repository.fetchDownloaderSettings(owner)
+        if (!repository.isGlobalSearchSessionCurrent(owner)) return
+        failed = result.isFailure
+        list = result.getOrNull().orEmpty()
+        isLoading = false
+    }
+    LaunchedEffect(owner) { reload() }
+    LaunchedEffect(owner, editingItem) {
+        if (editingItem == null) return@LaunchedEffect
+        val instances = repository.fetchStorages()
+        val types = repository.fetchStorageCatalog().filter { item -> instances.none { it.type == item.type } }
+        if (repository.isGlobalSearchSessionCurrent(owner)) {
+            storages = (instances + types.map { StorageConfigDto(it.displayName, it.type) }).distinctBy { it.reference }
+        }
+    }
+
+    ExpressiveTintedScaffold(
+        title = "下载器",
+        subtitle = if (isLoading && list.isEmpty()) "qBittorrent · Transmission · rTorrent" else "已配置 ${list.size} 个下载客户端",
+        onBack = onBack,
+        actions = {
+            if (!failed && !isLoading && !saving) ExpressiveHeaderActionButton(
+                icon = Icons.Rounded.Add,
+                contentDescription = "添加下载器",
+                onClick = {
+                    feedback = ""
+                    editingItem = DownloaderSettings.create(list.isEmpty())
+                },
+            )
+        },
+    ) {
+        if (isLoading && list.isEmpty()) {
+            NativeCardListSkeleton(
+                style = SkeletonCardStyle.IconRow,
+                count = 3,
+                contentPadding = PaddingValues(
+                    start = margin,
+                    end = margin,
+                    top = 14.dp,
+                    bottom = bottomOverlayInset + 28.dp,
+                ),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = margin,
+                    end = margin,
+                    top = 14.dp,
+                    bottom = bottomOverlayInset + 28.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (failed) {
+                    item { TextButton(onClick = { scope.launch { reload() } }) { Text("读取下载器失败，点击重试") } }
+                } else if (list.isEmpty()) {
+                    item(key = "dl_empty") {
+                        CinematicPanel(padding = 20.dp) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("暂未配置下载器", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                Text("点击右上角「+」即可接入 qBittorrent、Transmission 或 rTorrent 下载客户端。", color = colors.textSecondary, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+                items(list, key = { it.service.name }) { row ->
+                    val dl = row.service
+                    CinematicPanel(
+                        padding = 16.dp,
+                        modifier = Modifier.clickable {
+                            feedback = ""
+                            editingItem = row
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            NativeEntityLogo(
+                                kind = "downloader",
+                                value = dl.type.ifBlank { dl.name },
+                                size = 42.dp,
+                                cornerRadius = 12.dp,
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(dl.name, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                    if (dl.isDefault) NativeAdaptiveBadge("默认", tint = colors.brand)
+                                }
+                                Text(
+                                    "${dl.type} · ${dl.host.ifBlank { "已配置" }}",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            NativeAdaptiveBadge(if (dl.enabled) "已启用" else "已停用", tint = if (dl.enabled) colors.success else colors.warning)
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingItem?.let { row ->
+        val current = row.service
+        val isCreateMode = current.name.isEmpty()
+        var apiKey by remember(row) { mutableStateOf(current.apikey) }
+        var switches by remember(row) { mutableStateOf(row.switches) }
+        var mappings by remember(row) { mutableStateOf(row.mappings) }
+        var name by remember(current, isCreateMode) { mutableStateOf(current.name) }
+        var type by remember(current, isCreateMode) { mutableStateOf(current.type.ifBlank { "qbittorrent" }) }
+        var host by remember(current, isCreateMode) { mutableStateOf(current.host) }
+        var username by remember(current, isCreateMode) { mutableStateOf(current.username) }
+        var password by remember(current, isCreateMode) { mutableStateOf(current.password) }
+        var enabled by remember(current, isCreateMode) { mutableStateOf(current.enabled) }
+        var isDefault by remember(current, isCreateMode) { mutableStateOf(current.isDefault) }
+        val duplicate = list.any { it !== row && it.service.name.trim() == name.trim() }
+        val apiKeyActive = type == "qbittorrent" && apiKey.isNotBlank()
+        val downloaderTypes = remember {
+            listOf(
+                "qbittorrent" to "qBittorrent",
+                "transmission" to "Transmission",
+                "rtorrent" to "rTorrent",
+            )
+        }
+
+        NativeGlassSheet(onDismissRequest = { if (!saving) editingItem = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(if (isCreateMode) "新增下载器" else "编辑下载器", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    downloaderTypes.forEach { (k, lbl) ->
+                        NativeAdaptivePill(
+                            title = lbl,
+                            selected = type.equals(k, ignoreCase = true),
+                            leadingContent = {
+                                NativeEntityLogo(kind = "downloader", value = k, size = 18.dp, cornerRadius = 5.dp)
+                            },
+                            onClick = { if (!saving) type = k },
+                        )
+                    }
+                }
+                NativeFormSection(title = "连接参数") {
+                    NativeFormInputRow(label = "名称", value = name, onValueChange = { name = it }, placeholder = "例如：qBittorrent", enabled = !saving, errorText = if (duplicate) "名称已存在" else null)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "服务地址", value = host, onValueChange = { host = it }, placeholder = "http://127.0.0.1:8080", monospace = true, enabled = !saving)
+                    NativeFormDivider()
+                    if (type == "qbittorrent") {
+                        NativeFormInputRow("API Key", apiKey, { apiKey = it }, placeholder = "可选", isPassword = true, enabled = !saving)
+                        NativeFormDivider()
+                    }
+                    NativeFormInputRow(label = "用户名", value = username, onValueChange = { username = it }, placeholder = "输入用户名", enabled = !saving && !apiKeyActive)
+                    NativeFormDivider()
+                    NativeFormInputRow(label = "密码", value = password, onValueChange = { password = it }, placeholder = "输入密码", isPassword = true, enabled = !saving && !apiKeyActive)
+                }
+                NativeFormSection {
+                    NativeFormToggleRow(label = "启用此下载器", checked = enabled, onCheckedChange = { enabled = it; if (!it) isDefault = false }, enabled = !saving)
+                    NativeFormDivider()
+                    NativeFormToggleRow(label = "设为默认下载器", checked = isDefault, onCheckedChange = { isDefault = it }, enabled = enabled && !saving)
+                }
+                val options = DownloaderSettings.options(type)
+                if (options.isNotEmpty()) {
+                    NativeFormSection(title = "下载选项") {
+                        options.entries.forEachIndexed { index, (key, label) ->
+                            if (index > 0) NativeFormDivider()
+                            NativeFormToggleRow(label, switches.getValue(key), { switches = switches + (key to it) },
+                                enabled = !saving, subtitle = if (key == "incomplete_files_ext" || key == "rename_partial_files")
+                                    "同步到下载器全局设置" else null)
+                        }
+                    }
+                }
+                DownloaderMappings(mappings, storages, !saving) { mappings = it }
+                if (feedback.isNotBlank()) Text(feedback, color = colors.danger)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!isCreateMode) {
+                        Button(
+                            onClick = { confirmDelete = row }, enabled = !saving,
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.18f), contentColor = colors.danger),
+                            shape = CircleShape,
+                            modifier = Modifier.height(48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("删除", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Button(
+                        enabled = !saving && !duplicate && name.isNotBlank() && host.isNotBlank() && mappings.all { it.valid },
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                val ok = repository.updateDownloader(owner, row, current.copy(name = name, type = type, host = host,
+                                    username = username, password = password, apikey = apiKey, enabled = enabled, isDefault = isDefault), switches, mappings)
+                                if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                                saving = false
+                                if (!ok) {
+                                    feedback = "保存失败，请检查配置或重新读取列表"
+                                    return@launch
+                                }
+                                editingItem = null
+                                reload()
+                                if (repository.isGlobalSearchSessionCurrent(owner)) snackbar?.showSnackbar("已保存下载器「$name」")
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Text(if (saving) "保存中..." else "保存配置", fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+    }
+
+    confirmDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("确认删除下载器") },
+            text = { Text("确定要删除「${target.service.name}」吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val deleting = target
+                    confirmDelete = null
+                    saving = true
+                    scope.launch {
+                        val ok = repository.updateDownloader(owner, deleting, null)
+                        if (!repository.isGlobalSearchSessionCurrent(owner)) return@launch
+                        saving = false
+                        if (!ok) {
+                            feedback = "删除失败，请重新读取列表"
+                            return@launch
+                        }
+                        editingItem = null
+                        reload()
+                        if (repository.isGlobalSearchSessionCurrent(owner)) snackbar?.showSnackbar("已删除下载器「${deleting.service.name}」")
+                    }
+                }) { Text("删除", color = colors.danger) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
+        )
+    }
+}
+
+/** 分开编辑存储和下载器路径，保留旧提供方别名、未知实例以及 Windows 盘符。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DownloaderMappings(rows: List<DownloaderMapping>, storages: List<StorageConfigDto>, enabled: Boolean,
+    onChange: (List<DownloaderMapping>) -> Unit) {
+    NativeFormSection(title = "路径映射") {
+        rows.forEachIndexed { index, row ->
+            val current = StorageIdentity.find(storages, row.storage)?.reference ?: row.storage
+            val options = (storages + StorageConfigDto("本地", "local") + StorageConfigDto(current, current)).distinctBy { it.reference }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (option in options) {
+                    NativeAdaptivePill(title = option.name, selected = option.reference == current,
+                        leadingContent = { NativeEntityLogo(kind = "storage", value = option.type, size = 18.dp, cornerRadius = 5.dp) },
+                        onClick = { if (enabled) onChange(rows.toMutableList().apply { set(index, row.select(option.reference)) }) })
+                }
+            }
+            NativeFormInputRow("存储路径", row.path, { value ->
+                onChange(rows.toMutableList().apply { set(index, row.copy(source = row.prefix + value)) })
+            }, enabled = enabled, placeholder = "绝对路径")
+            NativeFormDivider()
+            NativeFormInputRow("下载器路径", row.destination, { value ->
+                onChange(rows.toMutableList().apply { set(index, row.copy(destination = value)) })
+            }, enabled = enabled, placeholder = "绝对路径", errorText = if (row.valid) null else "请填写两侧绝对路径")
+            TextButton(enabled = enabled, onClick = { onChange(rows.filterIndexed { i, _ -> i != index }) }) { Text("移除映射") }
+            NativeFormDivider()
+        }
+        TextButton(enabled = enabled, onClick = { onChange(rows + DownloaderMapping()) }) { Text("添加路径映射") }
     }
 }
 
@@ -2450,731 +3248,6 @@ fun DirectoriesStorageSettingsScreen(
                 }) { Text("删除", color = colors.danger) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
-        )
-    }
-}
-
-private data class NotificationFieldSpec(val key: String, val label: String, val secret: Boolean = false)
-private data class NotificationTypeMeta(val id: String, val label: String, val fields: List<NotificationFieldSpec>)
-
-private val ALL_NOTIFICATION_TYPES: List<NotificationTypeMeta> = listOf(
-    NotificationTypeMeta(
-        "telegram",
-        "Telegram",
-        listOf(
-            NotificationFieldSpec("TELEGRAM_TOKEN", "Bot Token", secret = true),
-            NotificationFieldSpec("TELEGRAM_CHAT_ID", "Chat ID"),
-            NotificationFieldSpec("TELEGRAM_ADMINS", "管理员 ID（可选）"),
-        ),
-    ),
-    NotificationTypeMeta(
-        "wechat",
-        "微信 / 企业微信",
-        listOf(
-            NotificationFieldSpec("WECHAT_CORPID", "企业 ID (CorpID)"),
-            NotificationFieldSpec("WECHAT_APP_ID", "应用 AgentId"),
-            NotificationFieldSpec("WECHAT_APP_SECRET", "应用 Secret", secret = true),
-            NotificationFieldSpec("WECHAT_PROXY", "微信代理地址（可选）"),
-        ),
-    ),
-    NotificationTypeMeta(
-        "feishu",
-        "飞书",
-        listOf(
-            NotificationFieldSpec("FEISHU_APP_ID", "飞书 App ID / Webhook"),
-            NotificationFieldSpec("FEISHU_APP_SECRET", "飞书 App Secret", secret = true),
-        ),
-    ),
-    NotificationTypeMeta(
-        "clawbot",
-        "ClawBot",
-        listOf(
-            NotificationFieldSpec("CLAWBOT_HOST", "ClawBot 服务地址"),
-            NotificationFieldSpec("CLAWBOT_TOKEN", "访问令牌 Token", secret = true),
-        ),
-    ),
-    NotificationTypeMeta(
-        "qq",
-        "QQ",
-        listOf(
-            NotificationFieldSpec("QQ_BOT_URL", "OneBot / NapCat HTTP 地址"),
-            NotificationFieldSpec("QQ_TOKEN", "Access Token（可选）", secret = true),
-            NotificationFieldSpec("QQ_USER_ID", "目标 QQ 号或群号"),
-        ),
-    ),
-    NotificationTypeMeta(
-        "vocechat",
-        "VoceChat",
-        listOf(
-            NotificationFieldSpec("VOCECHAT_HOST", "VoceChat 地址"),
-            NotificationFieldSpec("VOCECHAT_API_KEY", "Bot API Key", secret = true),
-            NotificationFieldSpec("VOCECHAT_CHANNEL_ID", "频道或用户 ID"),
-        ),
-    ),
-    NotificationTypeMeta(
-        "synologychat",
-        "SynologyChat",
-        listOf(
-            NotificationFieldSpec("SYNOLOGYCHAT_WEBHOOK", "Incoming Webhook 地址"),
-            NotificationFieldSpec("SYNOLOGYCHAT_TOKEN", "Outgoing Token（可选）", secret = true),
-        ),
-    ),
-    NotificationTypeMeta(
-        "slack",
-        "Slack",
-        listOf(
-            NotificationFieldSpec("SLACK_OAUTH_TOKEN", "Bot User OAuth Token", secret = true),
-            NotificationFieldSpec("SLACK_APP_TOKEN", "App-Level Token（可选）", secret = true),
-            NotificationFieldSpec("SLACK_CHANNEL", "默认频道名（如 #moviepilot）"),
-        ),
-    ),
-    NotificationTypeMeta(
-        "discord",
-        "Discord",
-        listOf(
-            NotificationFieldSpec("DISCORD_BOT_TOKEN", "Bot Token 或 Webhook", secret = true),
-            NotificationFieldSpec("DISCORD_GUILD_ID", "服务器 / 频道 ID"),
-        ),
-    ),
-    NotificationTypeMeta(
-        "dingtalk",
-        "钉钉",
-        listOf(
-            NotificationFieldSpec("DINGTALK_WEBHOOK", "机器人 Webhook / AppKey"),
-            NotificationFieldSpec("DINGTALK_SECRET", "加签密钥 / AppSecret", secret = true),
-        ),
-    ),
-    NotificationTypeMeta(
-        "webpush",
-        "WebPush",
-        listOf(
-            NotificationFieldSpec("WEBPUSH_SUBJECT", "推送联系邮箱 (mailto:...)"),
-        ),
-    ),
-)
-
-private val NOTIFICATION_SCENARIOS = listOf(
-    "资源下载",
-    "整理入库",
-    "订阅",
-    "媒体服务器",
-    "手动处理",
-    "插件",
-    "其它",
-)
-
-private fun notificationTypeLabel(type: String): String =
-    ALL_NOTIFICATION_TYPES.firstOrNull { it.id.equals(type.trim(), ignoreCase = true) }?.label ?: type
-
-/**
- * 通知渠道完整管理页（新增 / 点击编辑 / 删除 CRUD，持久化至 `/api/v1/system/setting/Notifications`）：
- * 全量支持全部 11 类官方通知渠道品牌徽标（`微信`、`ClawBot`、`飞书`、`Telegram`、`QQ`、`VoceChat`、`SynologyChat`、`Slack`、`Discord`、`钉钉`、`WebPush`）。
- */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable
-fun NotificationsSettingsScreen(
-    repository: MoviePilotRepository,
-    onBack: () -> Unit,
-) {
-    val colors = LocalMoviePilotColors.current
-    val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val bottomOverlayInset = LocalBottomOverlayInset.current
-    val scope = rememberCoroutineScope()
-    val snackbar = LocalSnackbarHostState.current
-
-    var channels by remember { mutableStateOf<List<ServiceConfigDto>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var editingChannel by remember { mutableStateOf<ServiceConfigDto?>(null) }
-    var isCreateMode by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf<ServiceConfigDto?>(null) }
-
-    suspend fun reload() {
-        channels = repository.fetchNotificationChannels()
-        isLoading = false
-    }
-    LaunchedEffect(Unit) { reload() }
-
-    ExpressiveTintedScaffold(
-        title = "通知渠道",
-        subtitle = if (isLoading && channels.isEmpty()) "消息推送通道配置" else "已配置 ${channels.size} 个消息推送通道",
-        onBack = onBack,
-        actions = {
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.Add,
-                contentDescription = "添加通知渠道",
-                onClick = {
-                    isCreateMode = true
-                    editingChannel = ServiceConfigDto(
-                        name = "",
-                        type = "telegram",
-                        enabled = true,
-                        switchs = listOf("资源下载", "整理入库", "订阅"),
-                    )
-                },
-            )
-        },
-    ) {
-        if (isLoading && channels.isEmpty()) {
-            NativeCardListSkeleton(
-                style = SkeletonCardStyle.IconRow,
-                count = 4,
-                contentPadding = PaddingValues(
-                    start = margin,
-                    end = margin,
-                    top = 14.dp,
-                    bottom = bottomOverlayInset + 28.dp,
-                ),
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = margin,
-                    end = margin,
-                    top = 14.dp,
-                    bottom = bottomOverlayInset + 28.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (channels.isEmpty()) {
-                    item(key = "notif_empty") {
-                        CinematicPanel(padding = 20.dp) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("暂未配置通知渠道", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                                Text("点击右上角「+」即可添加微信、Telegram、飞书、Slack、Discord、钉钉、QQ 等 11 类消息渠道。", color = colors.textSecondary, fontSize = 13.sp)
-                            }
-                        }
-                    }
-                }
-                items(channels, key = { it.name }) { ch ->
-                    CinematicPanel(
-                        padding = 16.dp,
-                        modifier = Modifier.clickable {
-                            isCreateMode = false
-                            editingChannel = ch
-                        },
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                NativeEntityLogo(
-                                    kind = "notification",
-                                    value = ch.type.ifBlank { ch.name },
-                                    size = 42.dp,
-                                    cornerRadius = 12.dp,
-                                )
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(ch.name, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                    Text(notificationTypeLabel(ch.type), color = colors.textSecondary, fontSize = 12.sp)
-                                }
-                                NativeAdaptiveBadge(if (ch.enabled) "已启用" else "已停用", tint = if (ch.enabled) colors.success else colors.warning)
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
-                            }
-                            val visibleSwitchs = ch.switchs.filter { it != "站点" }
-                            if (visibleSwitchs.isNotEmpty()) {
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    visibleSwitchs.forEach { sw -> NativeAdaptiveBadge(sw) }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    editingChannel?.let { current ->
-        var name by remember(current, isCreateMode) { mutableStateOf(current.name) }
-        var type by remember(current, isCreateMode) { mutableStateOf(current.type.ifBlank { "telegram" }.lowercase()) }
-        var enabled by remember(current, isCreateMode) { mutableStateOf(current.enabled) }
-        var switchs by remember(current, isCreateMode) { mutableStateOf(current.switchs.toSet()) }
-        val draftConfig = remember(current, isCreateMode) {
-            mutableStateMapOf<String, String>().apply { putAll(current.config) }
-        }
-        var saving by remember { mutableStateOf(false) }
-
-        val activeMeta = remember(type) {
-            ALL_NOTIFICATION_TYPES.firstOrNull { it.id.equals(type, ignoreCase = true) } ?: ALL_NOTIFICATION_TYPES.first()
-        }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = colors.textPrimary,
-            unfocusedTextColor = colors.textPrimary,
-            focusedBorderColor = colors.accent,
-            unfocusedBorderColor = colors.fieldBorder,
-        )
-
-        NativeGlassSheet(onDismissRequest = { editingChannel = null }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    if (isCreateMode) "新增通知渠道" else "编辑通知渠道",
-                    color = colors.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text("选择渠道平台（11 类官方通道）", color = colors.textSecondary, fontSize = 12.5.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ALL_NOTIFICATION_TYPES.forEach { meta ->
-                        val selected = type.equals(meta.id, ignoreCase = true)
-                        NativeAdaptivePill(
-                            title = meta.label,
-                            selected = selected,
-                            leadingContent = {
-                                NativeEntityLogo(
-                                    kind = "notification",
-                                    value = meta.id,
-                                    size = 18.dp,
-                                    cornerRadius = 5.dp,
-                                )
-                            },
-                            onClick = {
-                                type = meta.id
-                                if (isCreateMode && name.isBlank()) {
-                                    name = meta.label
-                                }
-                            },
-                        )
-                    }
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("渠道实例名称") },
-                    placeholder = { Text("例如：我的 ${activeMeta.label}") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                activeMeta.fields.forEach { spec ->
-                    OutlinedTextField(
-                        value = draftConfig[spec.key].orEmpty(),
-                        onValueChange = { draftConfig[spec.key] = it },
-                        label = { Text(spec.label) },
-                        singleLine = true,
-                        visualTransformation = if (spec.secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-                        colors = fieldColors,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Text("推送消息场景（多选）", color = colors.textSecondary, fontSize = 12.5.sp)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NOTIFICATION_SCENARIOS.forEach { sc ->
-                        val isSel = sc in switchs
-                        NativeAdaptivePill(
-                            title = sc,
-                            selected = isSel,
-                            onClick = { switchs = if (isSel) switchs - sc else switchs + sc },
-                        )
-                    }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("启用此通知渠道", color = colors.textPrimary, fontSize = 14.sp)
-                    Switch(
-                        checked = enabled,
-                        onCheckedChange = { enabled = it },
-                        colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.primaryButtonFg),
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (!isCreateMode) {
-                        Button(
-                            onClick = { confirmDelete = current },
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.danger.copy(alpha = 0.18f), contentColor = colors.danger),
-                            shape = CircleShape,
-                            modifier = Modifier.height(48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("删除", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Button(
-                        enabled = !saving && name.isNotBlank(),
-                        onClick = {
-                            saving = true
-                            scope.launch {
-                                val ok = repository.saveNotificationChannel(
-                                    item = current.copy(
-                                        name = name.trim(),
-                                        type = type,
-                                        enabled = enabled,
-                                        switchs = NOTIFICATION_SCENARIOS.filter { it in switchs },
-                                        config = draftConfig.toMap(),
-                                    ),
-                                    originalName = if (isCreateMode) null else current.name,
-                                )
-                                saving = false
-                                editingChannel = null
-                                reload()
-                                snackbar?.showSnackbar(if (ok) "已保存通知渠道「${name.trim()}」" else "保存通知渠道失败")
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
-                        shape = CircleShape,
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) {
-                        Text(if (saving) "保存中…" else "保存渠道配置", fontWeight = FontWeight.Bold)
-                    }
-                }
-                Spacer(Modifier.height(18.dp))
-            }
-        }
-    }
-
-    confirmDelete?.let { target ->
-        AlertDialog(
-            onDismissRequest = { confirmDelete = null },
-            title = { Text("确认删除通知渠道") },
-            text = { Text("确定要删除通知渠道「${target.name}」吗？") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val deleting = target
-                    confirmDelete = null
-                    editingChannel = null
-                    scope.launch {
-                        val ok = repository.deleteNotificationChannel(deleting.name)
-                        reload()
-                        snackbar?.showSnackbar(if (ok) "已删除通知渠道「${deleting.name}」" else "删除失败")
-                    }
-                }) { Text("删除", color = colors.danger) }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
-        )
-    }
-}
-
-/**
- * 渠道授权管理页（对接 `/api/v1/authorization`）：
- * - 支持一键生成 5 分钟短效绑定授权码（实时倒计时 + 复制验证码/复制绑定指令）；
- * - 支持查看已授权及待审批的机器人交互账号，管理员可直接批准或移除绑定。
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ChannelAuthorizationScreen(
-    repository: MoviePilotRepository,
-    isAdmin: Boolean = true,
-    onBack: () -> Unit,
-) {
-    val colors = LocalMoviePilotColors.current
-    val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val bottomOverlayInset = LocalBottomOverlayInset.current
-    val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    val snackbar = LocalSnackbarHostState.current
-
-    var bindingCode by remember { mutableStateOf<ChannelBindingCodeDto?>(null) }
-    var remainingSeconds by remember { mutableIntStateOf(0) }
-    var isGenerating by remember { mutableStateOf(false) }
-    var codeError by remember { mutableStateOf<String?>(null) }
-
-    var records by remember { mutableStateOf<List<ChannelAuthRecordDto>>(emptyList()) }
-    var isLoadingRecords by remember { mutableStateOf(true) }
-    var confirmRemoveRecord by remember { mutableStateOf<ChannelAuthRecordDto?>(null) }
-
-    /** 列表异常保留已有结果并提示用户，不让网络错误终止页面协程。 */
-    suspend fun reloadRecords() {
-        isLoadingRecords = true
-        try {
-            records = repository.fetchChannelAuthorizations()
-        } catch (error: kotlinx.coroutines.CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            snackbar?.showSnackbar(error.message ?: "加载渠道授权失败")
-        } finally {
-            isLoadingRecords = false
-        }
-    }
-
-    LaunchedEffect(Unit) { reloadRecords() }
-
-    LaunchedEffect(bindingCode) {
-        val codeSnap = bindingCode ?: return@LaunchedEffect
-        while (true) {
-            val elapsed = ((System.currentTimeMillis() - codeSnap.createdAtEpochMs) / 1000L).toInt()
-            val left = (codeSnap.expiresInSeconds - elapsed).coerceAtLeast(0)
-            remainingSeconds = left
-            if (left <= 0) break
-            delay(1_000L)
-        }
-    }
-
-    ExpressiveTintedScaffold(
-        title = "渠道授权",
-        subtitle = "机器人 5 分钟绑定码与授权审批",
-        onBack = onBack,
-        actions = {
-            ExpressiveHeaderActionButton(
-                icon = Icons.Rounded.Refresh,
-                contentDescription = "刷新授权列表",
-                onClick = { scope.launch { reloadRecords() } },
-            )
-        },
-    ) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = margin,
-                end = margin,
-                top = 14.dp,
-                bottom = bottomOverlayInset + 28.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            item(key = "auth_code_generator") {
-                CinematicPanel(padding = 18.dp) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accent.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.Key, contentDescription = null, tint = colors.accent, modifier = Modifier.size(21.dp))
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("5 分钟短效绑定授权码", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text("在机器人私聊中发送绑定指令即可关联当前 MoviePilot 账号", color = colors.textSecondary, fontSize = 12.sp)
-                            }
-                        }
-
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("telegram", "wechat", "feishu", "slack", "discord", "dingtalk", "qq", "vocechat", "clawbot").forEach { ch ->
-                                NativeEntityLogo(kind = "notification", value = ch, size = 26.dp, cornerRadius = 7.dp)
-                            }
-                        }
-
-                        val activeCode = bindingCode?.takeIf { remainingSeconds > 0 }
-                        if (activeCode != null) {
-                            val mm = remainingSeconds / 60
-                            val ss = remainingSeconds % 60
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(colors.chipFill)
-                                    .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                                    .padding(16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = activeCode.code,
-                                    color = colors.accent,
-                                    fontSize = 28.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                NativeAdaptiveBadge(
-                                    text = String.format("有效期剩余 %02d:%02d", mm, ss),
-                                    tint = if (remainingSeconds <= 60) colors.warning else colors.success,
-                                )
-                                Text(
-                                    text = activeCode.commandHint,
-                                    color = colors.textSecondary,
-                                    fontSize = 12.5.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    NativeAdaptivePill(
-                                        title = "复制绑定码",
-                                        selected = false,
-                                        icon = Icons.Rounded.ContentCopy,
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(activeCode.code))
-                                            scope.launch { snackbar?.showSnackbar("已复制绑定码 ${activeCode.code}") }
-                                        },
-                                    )
-                                    NativeAdaptivePill(
-                                        title = "复制完整指令",
-                                        selected = true,
-                                        icon = Icons.Rounded.ContentCopy,
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(activeCode.commandHint))
-                                            scope.launch { snackbar?.showSnackbar("已复制指令 ${activeCode.commandHint}") }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        codeError?.let { err ->
-                            Text(err, color = colors.warning, fontSize = 12.5.sp)
-                        }
-
-                        Button(
-                            enabled = !isGenerating,
-                            onClick = {
-                                scope.launch {
-                                    isGenerating = true
-                                    codeError = null
-                                    repository.generateChannelBindingCode()
-                                        .onSuccess { dto ->
-                                            bindingCode = dto
-                                            remainingSeconds = dto.expiresInSeconds
-                                        }
-                                        .onFailure { e ->
-                                            codeError = e.message ?: "生成绑定码失败"
-                                        }
-                                    isGenerating = false
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.primaryButtonFg),
-                            shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                        ) {
-                            if (isGenerating) {
-                                CircularProgressIndicator(color = colors.primaryButtonFg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                            }
-                            Text(
-                                if (isGenerating) "正在生成…" else if (activeCode != null) "重新生成绑定码" else "生成 5 分钟绑定码",
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
-                }
-            }
-
-            item(key = "auth_records_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("已关联与待审批渠道账号", color = colors.textSecondary, fontSize = 13.sp)
-                    if (isLoadingRecords && records.isEmpty()) {
-                        ProvideSkeletonShimmer {
-                            NativeSkeletonBlock(cornerRadius = 4.dp, role = SkeletonSurfaceRole.Bar, modifier = Modifier.size(width = 36.dp, height = 12.dp))
-                        }
-                    } else {
-                        Text("${records.size} 项", color = colors.textMuted, fontSize = 12.sp)
-                    }
-                }
-            }
-
-            if (isLoadingRecords && records.isEmpty()) {
-                item(key = "auth_records_loading") {
-                    NativeCardListSkeleton(
-                        style = SkeletonCardStyle.IconRow,
-                        count = 3,
-                        contentPadding = PaddingValues(0.dp),
-                        scrollable = false,
-                    )
-                }
-            } else if (records.isEmpty()) {
-                item(key = "auth_records_empty") {
-                    CinematicPanel(padding = 20.dp, showsShadow = false) {
-                        Text(
-                            "暂无已绑定的外部渠道账号。生成上方 5 分钟授权码后，在 Telegram / 微信 / 飞书等机器人对话框发送绑定指令即可完成授权。",
-                            color = colors.textSecondary,
-                            fontSize = 13.sp,
-                        )
-                    }
-                }
-            } else {
-                items(records, key = { it.id }) { rec ->
-                    val isPending = rec.status == "pending"
-                    CinematicPanel(padding = 15.dp) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            NativeEntityLogo(
-                                kind = "notification",
-                                value = rec.channel,
-                                size = 40.dp,
-                                cornerRadius = 11.dp,
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = rec.channelUsername.ifBlank { rec.channelUserId },
-                                        color = colors.textPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    NativeAdaptiveBadge(
-                                        text = when (rec.status) {
-                                            "pending" -> "待审批"
-                                            "approved" -> "已授权"
-                                            "disabled" -> "已停用"
-                                            "rejected" -> "已拒绝"
-                                            else -> rec.status
-                                        },
-                                        tint = if (rec.status == "approved") colors.success else colors.warning,
-                                    )
-                                }
-                                val sub = buildList {
-                                    add(notificationTypeLabel(rec.channel))
-                                    if (rec.boundUsername.isNotBlank()) add("绑定至 ${rec.boundUsername}")
-                                    if (rec.createdAt.isNotBlank()) add(rec.createdAt)
-                                }.joinToString(" · ")
-                                Text(sub, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (isPending && isAdmin) {
-                                NativeAdaptivePill(
-                                    title = "批准",
-                                    selected = true,
-                                    onClick = {
-                                        scope.launch {
-                                            val (ok, msg) = repository.approveChannelAuthorization(rec.id)
-                                            if (ok) reloadRecords()
-                                            snackbar?.showSnackbar(msg)
-                                        }
-                                    },
-                                )
-                            }
-                            if (isAdmin) {
-                                IconButton(
-                                    onClick = { confirmRemoveRecord = rec },
-                                    modifier = Modifier.size(34.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "解除绑定", tint = colors.danger, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    confirmRemoveRecord?.let { target ->
-        AlertDialog(
-            onDismissRequest = { confirmRemoveRecord = null },
-            title = { Text("解除渠道授权？") },
-            text = { Text("确定要移除「${target.channelUsername.ifBlank { target.channelUserId }}」的渠道绑定权限吗？") },
-            dismissButton = {
-                TextButton(onClick = { confirmRemoveRecord = null }) { Text("取消") }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val removing = target
-                        confirmRemoveRecord = null
-                        scope.launch {
-                            val (ok, msg) = repository.deleteChannelAuthorization(removing.id)
-                            if (ok) reloadRecords()
-                            snackbar?.showSnackbar(msg)
-                        }
-                    },
-                ) {
-                    Text("解除绑定", color = colors.danger)
-                }
-            },
         )
     }
 }
@@ -4862,6 +4935,44 @@ private fun MediaServerAccountBindSheet(
                     }
                 }
             }
+        }
+    }
+}
+
+/** 同类设置统一展示标题、当前值和进入选择的箭头。 */
+@Composable
+private fun SimpleSettingRow(title: String, value: String, onClick: () -> Unit) {
+    val colors = LocalMoviePilotColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, color = colors.textSecondary, fontSize = 14.sp)
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun CheckCircleMark(selected: Boolean) {
+    val colors = LocalMoviePilotColors.current
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(if (selected) colors.accent else Color.Transparent)
+            .border(1.6.dp, if (selected) colors.accent else colors.textMuted, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(Icons.Rounded.Check, contentDescription = "已选", tint = colors.primaryButtonFg, modifier = Modifier.size(15.dp))
         }
     }
 }

@@ -2255,8 +2255,8 @@ fun MediaServerDetailScreen(
         MediaServerDetailTopBar(
             easedProvider = easedProvider,
             isCompactLandscape = isCompactLandscape,
-            backModifier = remoteNavigation.backModifier(),
-            toolbarModifier = remoteNavigation.toolbarModifier(),
+            backModifier = Modifier,
+            toolbarModifier = Modifier,
             onBack = onBack,
             resourceSearchEnabled = false,
             showMoreMenu = showTopMoreMenu,
@@ -2282,7 +2282,7 @@ fun MediaServerDetailScreen(
                     prePlayOverride = prePlayOverride,
                 )
             },
-            onSearchResource = onSearchResource,
+            onSearchResource = {},
             onOpenMetadataPage = { current ->
                 onOpenMedia(toCardSeed(current).copy(serverItemId = null, serverName = null))
             },

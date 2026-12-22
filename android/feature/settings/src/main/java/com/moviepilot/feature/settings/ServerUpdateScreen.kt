@@ -32,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,7 +62,148 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
- * 服务器更新页：只读取服务端后台检查状态，展示主程序（后端 + 前端）更新。
+ * 单卡片服务器更新聚合视图模型：合并主程序与站点资源状态，多类同时可用时统一使用合并目标下载并一次重启安装。
+ */
+internal data class ServerUpdatePlan(
+    val state: String,
+    val currentVersion: String,
+    val targetVersion: String?,
+    val progress: Int,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val downloadSizeBytes: Long,
+    val downloadTarget: String?,
+    val installTarget: String?,
+    val updatesBoth: Boolean,
+    val error: String?,
+    val releaseNotes: String?,
+)
+
+/**
+ * 根据服务端更新状态与站点资源开关，计算单卡片统一状态与批量/单类目标。
+ */
+internal fun resolveServerUpdatePlan(
+    status: SystemUpdateStatusDto,
+    resourceSearchEnabled: Boolean,
+): ServerUpdatePlan {
+    val app = status.applicationUpdate
+    val resources = if (resourceSearchEnabled) status.resourcesUpdate else null
+    val visibleItems = listOfNotNull(app, resources)
+    val supportsBatch = status.supportsBatchUpdate
+    val currentVersion = app?.currentVersion?.takeIf { it.isNotBlank() } ?: status.currentVersion
+
+    val state = when {
+        visibleItems.isEmpty() -> status.state
+        visibleItems.any { it.state == "installing" } -> "installing"
+        visibleItems.any { it.state == "downloading" } -> "downloading"
+        visibleItems.any { it.state == "failed" } -> "failed"
+        visibleItems.any { it.state == "available" } -> "available"
+        visibleItems.any { it.state == "ready" } -> "ready"
+        else -> "idle"
+    }
+
+    val needsDownload = visibleItems.filter { it.state == "available" || it.state == "failed" }
+    val readyItems = visibleItems.filter { it.state == "ready" }
+
+    val downloadTarget = when {
+        visibleItems.isEmpty() -> if (state == "available" || state == "failed") "application" else null
+        needsDownload.size >= 2 -> if (supportsBatch) "all" else "application"
+        else -> needsDownload.firstOrNull()?.type
+    }
+
+    val installTarget = when {
+        visibleItems.isEmpty() -> if (state == "ready") "application" else null
+        needsDownload.isNotEmpty() -> null
+        readyItems.size >= 2 -> if (supportsBatch) "all" else "application"
+        else -> readyItems.firstOrNull()?.type
+    }
+
+    val activeCount = visibleItems.count { it.state != "idle" }
+    val updatesBoth = resourceSearchEnabled && supportsBatch && activeCount >= 2
+
+    val downloadedBytes: Long
+    val totalBytes: Long
+    val progress: Int
+    if (!resourceSearchEnabled && app != null) {
+        downloadedBytes = app.downloadedBytes
+        totalBytes = app.totalBytes
+        progress = app.progress
+    } else {
+        downloadedBytes = status.downloadedBytes
+        totalBytes = status.totalBytes
+        progress = status.progress
+    }
+
+    val downloadSizeBytes = if (visibleItems.isEmpty()) {
+        status.totalBytes.coerceAtLeast(0L)
+    } else {
+        needsDownload.sumOf { it.totalBytes.coerceAtLeast(0L) }
+    }
+
+    val error = if (!resourceSearchEnabled) {
+        app?.error?.takeIf { it.isNotBlank() }
+            ?: if (visibleItems.isEmpty()) status.error?.takeIf { it.isNotBlank() } else null
+    } else {
+        visibleItems.firstOrNull { !it.error.isNullOrBlank() }?.error
+            ?: status.error?.takeIf { it.isNotBlank() }
+    }
+
+    val appNotes = (app?.releaseNotes ?: status.releaseNotes).orEmpty().trim()
+    val resNotes = resources?.releaseNotes.orEmpty().trim()
+    val releaseNotes = when {
+        appNotes.isNotEmpty() && resNotes.isNotEmpty() -> "【主程序】\n$appNotes\n\n【站点资源】\n$resNotes"
+        appNotes.isNotEmpty() -> appNotes
+        resNotes.isNotEmpty() -> resNotes
+        else -> null
+    }
+
+    val targetVersion = when {
+        !app?.version.isNullOrBlank() -> app?.version
+        !status.version.isNullOrBlank() && (!resourceSearchEnabled || resources?.state != "ready") -> status.version
+        else -> null
+    }
+
+    return ServerUpdatePlan(
+        state = state,
+        currentVersion = currentVersion,
+        targetVersion = targetVersion,
+        progress = progress,
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
+        downloadSizeBytes = downloadSizeBytes,
+        downloadTarget = downloadTarget,
+        installTarget = installTarget,
+        updatesBoth = updatesBoth,
+        error = error,
+        releaseNotes = releaseNotes,
+    )
+}
+
+/**
+ * 设置页入口副标题：与服务端聚合状态和站点资源策略保持一致。
+ */
+internal fun formatServerUpdateEntrySummary(
+    status: SystemUpdateStatusDto,
+    resourceSearchEnabled: Boolean,
+    text: (String) -> String = { it },
+): String {
+    val plan = resolveServerUpdatePlan(status, resourceSearchEnabled)
+    val ver = formatServerVersionLabel(plan.currentVersion)
+    return when (plan.state) {
+        "available" -> "$ver · ${text("有可用更新")}"
+        "downloading" -> "${text("正在下载更新")} ${plan.progress}%"
+        "ready" -> {
+            val target = plan.targetVersion?.takeIf { it.isNotBlank() }
+            if (target != null) "${text("待安装")} · ${formatServerVersionLabel(target)}" else text("更新包已就绪 · 待安装")
+        }
+        "installing" -> text("正在安装更新…")
+        "failed" -> text("更新失败 · 点击查看")
+        else -> "$ver · ${text("已是最新")}"
+    }
+}
+
+/**
+ * 服务器更新页：单卡片聚合展示主程序与站点资源版本，统一检测并在有更新时同时下载安装。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +217,7 @@ fun ServerUpdateScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
+    val resourceSearchEnabled = false
 
     var status by remember { mutableStateOf<SystemUpdateStatusDto?>(null) }
     var isLoading by remember { mutableStateOf(true) }
@@ -124,19 +267,23 @@ fun ServerUpdateScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val plan = status?.let { resolveServerUpdatePlan(it, false) }
+    val plan = status?.let { resolveServerUpdatePlan(it, resourceSearchEnabled) }
     val downloading = plan?.state == "downloading"
-    LaunchedEffect(downloading) {
+    LaunchedEffect(downloading, resourceSearchEnabled) {
         if (!downloading) return@LaunchedEffect
         while (true) {
             delay(2_000)
             val next = repository.fetchSystemUpdateStatus().getOrNull() ?: continue
             status = next
-            if (resolveServerUpdatePlan(next, false).state != "downloading") break
+            if (resolveServerUpdatePlan(next, resourceSearchEnabled).state != "downloading") break
         }
     }
 
-    val applicationUpdate = status?.applicationUpdate
+    LaunchedEffect(resourceSearchEnabled) {
+        if (!resourceSearchEnabled && (pendingTarget == "resources" || pendingTarget == "all")) {
+            pendingTarget = null
+        }
+    }
 
     ExpressiveTintedScaffold(
         title = "服务器更新",
@@ -157,7 +304,7 @@ fun ServerUpdateScreen(
                 UnifiedServerUpdateCard(
                     status = status,
                     plan = plan,
-                    resourceSearchEnabled = false,
+                    resourceSearchEnabled = resourceSearchEnabled,
                     isLoading = isLoading,
                     loadError = loadError,
                     busyAction = busyAction,
@@ -176,50 +323,6 @@ fun ServerUpdateScreen(
                     onInstall = { target -> pendingTarget = target },
                 )
             }
-            if (downloading) {
-                item {
-                    status?.let { snapshot ->
-                        CinematicPanel(padding = 16.dp) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text("总进度", color = colors.textSecondary, fontSize = 12.sp)
-                                    Text("${snapshot.progress}%", color = colors.accent, fontSize = 12.sp)
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(7.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.chipFill),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth((snapshot.progress.coerceIn(0, 100)) / 100f)
-                                            .height(7.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accent),
-                                    )
-                                }
-                                Text(
-                                    "${formatBytes(snapshot.downloadedBytes)} / ${formatBytes(snapshot.totalBytes)}",
-                                    color = colors.textMuted,
-                                    fontSize = 12.sp,
-                                )
-                                Button(
-                                    onClick = {},
-                                    modifier = Modifier.fillMaxWidth(),
-                                    enabled = false,
-                                ) {
-                                    Text("下载中 ${snapshot.progress}%")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             item {
                 Text(
                     "状态来自服务端检查结果；下载与安装均由服务端执行，安装会重启服务并短暂断连。",
@@ -236,7 +339,16 @@ fun ServerUpdateScreen(
             onDismissRequest = { pendingTarget = null },
             title = { Text("确认安装更新？") },
             text = {
-                Text("将重启服务并安装主程序更新，重启期间会短暂断连。")
+                Text(
+                    when {
+                        target == "all" && resourceSearchEnabled ->
+                            "将重启服务并一次性安装主程序与站点资源更新，重启期间会短暂断连。"
+                        target == "resources" ->
+                            "将重启服务并安装站点资源更新，重启期间会短暂断连。"
+                        else ->
+                            "将重启服务并安装主程序更新，重启期间会短暂断连。"
+                    },
+                )
             },
             dismissButton = {
                 TextButton(onClick = { pendingTarget = null }) { Text("取消") }

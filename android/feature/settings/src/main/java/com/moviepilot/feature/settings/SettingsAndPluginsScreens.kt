@@ -222,9 +222,10 @@ fun SettingsHubScreen(
     onOpenMediaServerBindings: () -> Unit = {},
     onOpenPlayback: () -> Unit,
     onOpenNotifications: () -> Unit,
-    onOpenAssistantSettings: () -> Unit,
-    canShowFloatingAssistant: Boolean,
+    onOpenAssistantSettings: () -> Unit = {},
+    canShowFloatingAssistant: Boolean = false,
     onOpenAppearance: () -> Unit,
+    onOpenChannelAuth: () -> Unit = {},
     onOpenServerUpdate: () -> Unit = {},
     onLogout: () -> Boolean,
     onSwitchServer: (() -> Unit)? = null,
@@ -266,8 +267,56 @@ fun SettingsHubScreen(
     }
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val bottomOverlayInset = LocalBottomOverlayInset.current
+    val host = serverUrl.substringAfter("://").substringBefore("/")
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
+    val siteOwner by repository.globalSearchSession.collectAsState()
+
+    val updateRepository = remember(context) { AppUpdateRepository(context) }
+    val installedAppVersion = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull()?.removePrefix("v")?.takeIf(String::isNotBlank) ?: ""
+    }
+    var showClientUpdateSheet by remember { mutableStateOf(false) }
+    var cacheClearedNotice by remember { mutableStateOf(false) }
+    if (showClientUpdateSheet) {
+        NativeGlassSheet(onDismissRequest = { showClientUpdateSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = strings.text("客户端更新"),
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    TextButton(onClick = { showClientUpdateSheet = false }) {
+                        Text(strings.text("完成"), color = colors.textSecondary)
+                    }
+                }
+                AppUpdateSettingsPanel(
+                    updateRepository = updateRepository,
+                    onAutomaticChecksChanged = onAutomaticAppUpdateChecksChanged,
+                )
+            }
+        }
+    }
+
+    var showGitHubAuthorization by remember(siteOwner) { mutableStateOf(false) }
+    val canAuthorizeGitHub = isAdmin && repository.canConfigureSystem(siteOwner)
+    if (showGitHubAuthorization && canAuthorizeGitHub) {
+        GitHubAuthorizationSheet(repository, siteOwner) { showGitHubAuthorization = false }
+    }
 
     var showPasskeySettings by remember { mutableStateOf(false) }
     if (showPasskeySettings) {
@@ -298,6 +347,7 @@ fun SettingsHubScreen(
                 notificationsCount = notifDef.await()
                 authorizedCount = authDef.await()
             }
+            val previous = repository.cachedSettingsSummary
             repository.cachedSettingsSummary = com.moviepilot.rustbridge.SettingsSummarySnapshot(
                 stats = stats,
                 usersCount = usersCount,
@@ -323,6 +373,8 @@ fun SettingsHubScreen(
     }
 
     val showInlineShimmer = isLoading && !isRefreshing
+    val usedRatio = if (stats.totalBytes > 0) (stats.usedBytes / stats.totalBytes).toFloat().coerceIn(0.02f, 1f) else 0f
+    val freeBytes = (stats.totalBytes - stats.usedBytes).coerceAtLeast(0.0)
     val serverUpdateSummary = serverUpdate?.let {
         formatServerUpdateEntrySummary(it, false, { key -> strings.text(key) })
     } ?: strings.text("检查服务端版本与更新")
@@ -612,8 +664,6 @@ fun SettingsHubScreen(
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
                                 if (isAdmin) {
-                                    SettingsRow(Icons.Outlined.Settings, strings.text("高级设置"), strings.text("网络、更新与系统参数"), onOpenSystemSettings)
-                                    NativeSettingsDivider()
                                     SettingsRow(Icons.Rounded.Refresh, strings.text("服务器更新"), serverUpdateSummary, onOpenServerUpdate)
                                     NativeSettingsDivider()
                                 }
@@ -685,6 +735,38 @@ fun SettingsHubScreen(
                 }
             }
             }
+            }
+        }
+    }
+}
+
+/** 设置首页并列快捷统计磁贴。 */
+@Composable
+private fun QuickTile(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    dotColor: Color,
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    CinematicPanel(padding = 14.dp, modifier = modifier.clickable(onClick = onClick)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(icon, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+            Text(title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+                if (isLoading) {
+                    NativeSkeletonBlock(
+                        cornerRadius = 4.dp,
+                        role = SkeletonSurfaceRole.Bar,
+                        modifier = Modifier.size(width = 48.dp, height = 11.dp),
+                    )
+                } else {
+                    Text(subtitle, color = colors.textSecondary, fontSize = 11.sp, maxLines = 1)
+                }
             }
         }
     }
