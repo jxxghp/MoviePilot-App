@@ -170,6 +170,9 @@ export {
   MpChannelManageResult,
   MpNotificationSwitchItem,
   MpSubscribeItem,
+  MpSubscribeOption,
+  MpSiteItem,
+  MpResourceItem,
   MpDownloadTask,
   MpStorageFile,
   MpStorageActionResult,
@@ -217,6 +220,7 @@ export {
   storageFileRequestItem,
   stringifyStorageRequest,
   MpFilterRuleGroup,
+  MpSubscribeRuleSettings,
   MpExternalSubtitle,
   MpPlaybackChapter,
   MpVideoStreamInfo,
@@ -252,6 +256,7 @@ export {
   MpAgentChatMessage,
   MpAgentPetDeclaration,
   MpAgentGlobalPolicy,
+  parseResourceSearchEnable,
   MpAgentPetSelection,
   MpNetworkTestTarget,
   MpNetworkTestOutcome,
@@ -283,8 +288,6 @@ export {
   formatByteSize,
   formatSpeed
 } from './src/main/ets/api/MoviePilotRepository';
-
-export { SubscribeAirSchedule, SubscribeAirSnapshot, SubscribeAirProjection } from './src/main/ets/api/SubscribeAirSchedule';
 
 export {
   HarmonyPermissionCategory,

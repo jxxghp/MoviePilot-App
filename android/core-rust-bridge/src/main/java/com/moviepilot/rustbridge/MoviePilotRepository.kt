@@ -141,14 +141,145 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
     private val _session = MutableStateFlow<SessionState>(SessionState.Unconnected)
     val session: StateFlow<SessionState> = _session.asStateFlow()
+    private val agentConversationSessionOwner = Any()
+    private val _agentConversationSession = MutableStateFlow<AgentConversationSessionSnapshot?>(null)
+    /** Agent 认证代次独立于资料水合，页面不得用地址或账号字符串替代此资格。 */
+    val agentConversationSession: StateFlow<AgentConversationSessionSnapshot?> = _agentConversationSession.asStateFlow()
+    private var cachedAgentConversation: Pair<AgentConversationSessionSnapshot, AgentConversationController>? = null
+
+    /** 同一仓库当前认证代次才能接收 Agent 网络结果与界面操作。 */
+    fun isAgentConversationSessionCurrent(snapshot: AgentConversationSessionSnapshot): Boolean = synchronized(sessionLock) {
+        agentConversationAuth(snapshot) != null
+    }
+
+    /** 调用方持有认证锁；不把同 URL / token 的新登录误认为原代次。 */
+    private fun agentConversationAuth(snapshot: AgentConversationSessionSnapshot): SessionState.Authenticated? {
+        if (snapshot.owner !== agentConversationSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
+
+    private val notificationSyncSessionOwner = Any()
+    private val _notificationSyncSession = MutableStateFlow<NotificationSyncSessionSnapshot?>(null)
+    /** 通知同步的认证代次，前台、服务和 Worker 共同观察，不受头像/权限水合影响。 */
+    val notificationSyncSession: StateFlow<NotificationSyncSessionSnapshot?> = _notificationSyncSession.asStateFlow()
+
+    /** 核验通知结果仍属于当前认证代次。 */
+    fun isNotificationSyncSessionCurrent(snapshot: NotificationSyncSessionSnapshot): Boolean = synchronized(sessionLock) {
+        notificationSyncAuth(snapshot) != null
+    }
+
+    /** 在认证锁内提交当前通知批次，避免登出/重登与迟到结果的本地副作用交错。 */
+    fun commitNotificationSyncIfCurrent(snapshot: NotificationSyncSessionSnapshot, commit: () -> Int): Int = synchronized(sessionLock) {
+        if (notificationSyncAuth(snapshot) == null) 0 else commit()
+    }
+
+    /** 在会话锁内解析通知快照，仅接受本仓库当前认证代次。 */
+    private fun notificationSyncAuth(snapshot: NotificationSyncSessionSnapshot): SessionState.Authenticated? {
+        if (snapshot.owner !== notificationSyncSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
+
+    private val dashboardResourceSessionOwner = Any()
+    private val _dashboardResourceSession = MutableStateFlow<DashboardResourceSessionSnapshot?>(null)
+    /** 仪表盘实时指标的认证代次；资料水合不重启轮询，登出或切换登录使旧轮次失效。 */
+    val dashboardResourceSession: StateFlow<DashboardResourceSessionSnapshot?> = _dashboardResourceSession.asStateFlow()
+
+    /** 在会话锁内核验资源结果仍属于当前仓库和认证代次。 */
+    fun isDashboardResourceSessionCurrent(snapshot: DashboardResourceSessionSnapshot): Boolean = synchronized(sessionLock) {
+        dashboardResourceAuth(snapshot) != null
+    }
+
+    /** 调用方持有 sessionLock；允许同代资料水合，但不允许凭据或实例换代。 */
+    private fun dashboardResourceAuth(snapshot: DashboardResourceSessionSnapshot): SessionState.Authenticated? {
+        if (snapshot.owner !== dashboardResourceSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
+
     /** 在恢复会话前创建，登出与切换实例的初始化路径也可安全使排期失效。 */
     private val subscribeAirScheduleCache = SubscribeAirScheduleCache()
+    private val pluginFormSessionOwner = Any()
+    private val _pluginFormSession = MutableStateFlow<PluginFormSessionSnapshot?>(null)
+    /** 原生插件草稿的认证代次；用户资料水合不会重建表单或丢失输入。 */
+    val pluginFormSession: StateFlow<PluginFormSessionSnapshot?> = _pluginFormSession.asStateFlow()
+    private val _pluginInstalledListSync = MutableStateFlow<PluginInstalledListSyncState?>(null)
+    /** 已安装插件列表的变更/读取水位；同一认证会话的页面可独立观察并静默强刷。 */
+    val pluginInstalledListSync: StateFlow<PluginInstalledListSyncState?> = _pluginInstalledListSync.asStateFlow()
+
+    /** 仅将指定插件会话的已安装列表标记为待刷新。 */
+    private fun invalidateInstalledPluginListLocked(expectedSession: PluginFormSessionSnapshot?): Boolean {
+        if (pluginFormAuth(expectedSession) == null) return false
+        val current = _pluginInstalledListSync.value
+        val state = current?.takeIf { it.session == expectedSession }
+            ?: PluginInstalledListSyncState(checkNotNull(expectedSession), snapshot = cachedInstalledPlugins)
+        _pluginInstalledListSync.value = state.invalidate()
+        return true
+    }
+
+    /** 在会话锁内拒绝旧登录的缓存失效请求。 */
+    private fun invalidateInstalledPluginListForAuthLocked(auth: SessionState.Authenticated): Boolean {
+        if (_session.value !== auth) return false
+        return invalidateInstalledPluginListLocked(_pluginFormSession.value)
+    }
+
+    /** 为当前插件会话领取可校验的列表读取凭据。 */
+    private fun beginInstalledPluginListReadLocked(expectedSession: PluginFormSessionSnapshot): PluginInstalledListReadTicket? {
+        if (pluginFormAuth(expectedSession) == null) return null
+        val current = _pluginInstalledListSync.value
+        val state = current?.takeIf { it.session == expectedSession }
+            ?: PluginInstalledListSyncState(expectedSession)
+        val (next, ticket) = state.beginRead()
+        _pluginInstalledListSync.value = next
+        return ticket
+    }
+
+    /** 仅接纳仍属当前会话且没有被新请求取代的列表。 */
+    private fun completeInstalledPluginListReadLocked(
+        ticket: PluginInstalledListReadTicket,
+        parsed: List<PluginItemDto>,
+    ): Boolean {
+        val state = _pluginInstalledListSync.value ?: return false
+        if (pluginFormAuth(ticket.session) == null || !state.accepts(ticket)) return false
+        cachedInstalledPlugins = parsed
+        _pluginInstalledListSync.value = state.complete(ticket, parsed)
+        return true
+    }
+
+    /** 最近一次权威已安装快照；待同步和读取失败均不丢弃，展示层只读投影。 */
+    fun installedPluginSnapshot(expectedSession: PluginFormSessionSnapshot?): List<PluginItemDto>? = synchronized(sessionLock) {
+        if (pluginFormAuth(expectedSession) == null) return@synchronized null
+        _pluginInstalledListSync.value?.takeIf { it.session == expectedSession }?.snapshot
+    }
+
+
+    /** 捕获加载表单的认证代次，之后不可将旧草稿绑定到另一个登录会话。 */
+    fun capturePluginFormSession(): PluginFormSessionSnapshot? = synchronized(sessionLock) { _pluginFormSession.value }
+
+    /** 核验表单仍属于当前仓库和认证代次，不按令牌文本复用旧表单。 */
+    fun isPluginFormSessionCurrent(snapshot: PluginFormSessionSnapshot): Boolean = synchronized(sessionLock) {
+        pluginFormAuth(snapshot) != null
+    }
+
+    /** 调用方持有 sessionLock；同代资料刷新允许使用当前认证信息。 */
+    private fun pluginFormAuth(snapshot: PluginFormSessionSnapshot?): SessionState.Authenticated? {
+        if (snapshot == null || snapshot.owner !== pluginFormSessionOwner || snapshot.generation != sessionGeneration) return null
+        return _session.value as? SessionState.Authenticated
+    }
 
     private val _savedServers = MutableStateFlow(secretStore.loadServers())
     val savedServers: StateFlow<List<SavedServerEntry>> = _savedServers.asStateFlow()
 
+    private val _musicEnabled = MutableStateFlow(true)
+    /** 实例音乐全局开关；切服及登出时重置为兼容默认开启。 */
+    val musicEnabled: StateFlow<Boolean> = _musicEnabled.asStateFlow()
+
+    private val _resourceSearchEnabled = MutableStateFlow(false)
+    /** 后端 `/api/v1/system/global/user` 下发的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认开启，登出或切服重置为 true）。 */
+    val resourceSearchEnabled: StateFlow<Boolean> = _resourceSearchEnabled.asStateFlow()
+
+    private val siteIconCache = ConcurrentHashMap<Int, String>()
     private val mediaLogoCache = ConcurrentHashMap<String, String>()
     private val multiRatingsCache = ConcurrentHashMap<String, List<MediaRatingBadgeDto>>()
+    private val resourceRawCache = ConcurrentHashMap<String, JsonObject>()
     @Volatile
     private var resourceCookiePrimed = false
     @Volatile
@@ -188,8 +319,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         cachedSettingsSummary = null
         cachedInstalledPlugins = null
         cachedMarketPlugins = null
+        siteIconCache.clear()
         mediaLogoCache.clear()
         multiRatingsCache.clear()
+        resourceRawCache.clear()
+        _resourceSearchEnabled.value = false
+        _musicEnabled.value = true
     }
 
     /**
@@ -423,12 +558,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         setSession(SessionState.NeedsLogin(activeUrl, notice))
     }
 
-    /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片配置并预热短效资源 Cookie。 */
+    /** 恢复会话后异步刷新 `/user/current`（拿真实头像与权限）、同步全局图片与用户策略并预热短效资源 Cookie。 */
     suspend fun hydrateAuthenticatedSession() {
-        val auth = _session.value as? SessionState.Authenticated ?: return
-        refreshGlobalImageSettings(auth.serverUrl)
-        primeResourceCookie()
-        val meResp = authedRequest(listOf("user", "current")).getOrNull() ?: return
+        val auth = synchronized(sessionLock) { _session.value as? SessionState.Authenticated } ?: return
+        refreshGlobalImageSettings(auth.serverUrl, expectedSession = auth)
+        if (_session.value !== auth) return
+        primeResourceCookie(auth)
+        if (_session.value !== auth) return
+        fetchGlobalAgentPolicy(auth)
+        if (_session.value !== auth) return
+        val meResp = authedRequest(listOf("user", "current"), expectedSession = auth, cancellable = true).getOrNull() ?: return
         if (meResp.status in 200..299) {
             val dataObj = extractObject(meResp.body) ?: return
             val isSu = dataObj.bool("is_superuser") ?: auth.identity.isSuperuser
@@ -533,18 +672,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     /** 返回实例连接页并废弃前一会话的失效回调。 */
     fun openServerConnection() {
-        setSession(SessionState.Unconnected)
-    }
-
-    /** 忘记实例；若正处于该实例，则同时清理当前会话与缓存。 */
-    fun forgetServer(url: String) {
-        cloudflareOAuth.clearSession(url)
-        secretStore.forgetServer(url)
-        _savedServers.value = secretStore.loadServers()
-        if ((_session.value as? SessionState.NeedsLogin)?.serverUrl == url ||
-            (_session.value as? SessionState.Authenticated)?.serverUrl == url
-        ) {
-            clearSessionCaches()
+        synchronized(sessionLock) {
+            NativeWidgetSessionStore.clearPrivateData(appContext)
+            _resourceSearchEnabled.value = false
+            _musicEnabled.value = true
             setSession(SessionState.Unconnected)
         }
     }
@@ -1008,20 +1139,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             if (!persistLoginSecretsLocked(attempt, token, identity) { commitContext.ensureActive() }) {
                 return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存登录状态失败，请重试")
             }
-            if (secretStore.keepLogin) secretStore.saveToken(cleanUrl, token)
-            secretStore.upsertServer(
-                SavedServerEntry(
-                    id = cleanUrl.hashCode().toString(),
-                    name = cleanUrl.substringAfter("://").substringBefore("/").substringBefore(":"),
-                    url = cleanUrl,
-                    username = identity.name,
-                    lastUsedEpochMs = System.currentTimeMillis(),
-                ),
-            )
-            _savedServers.value = secretStore.loadServers()
-            resourceCookiePrimed = false
-            globalImageConfig = secretStore.loadGlobalImageConfig(cleanUrl) ?: GlobalImageConfigSnapshot()
-            setSession(SessionState.Authenticated(cleanUrl, token, identity, permissions))
+            commitLoginSessionLocked(cleanUrl, token, identity, permissions, attempt.cookies)
         }
         return LoginOutcome.Success(identity)
     }
@@ -1060,7 +1178,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         _savedServers.value = secretStore.loadServers()
         clearSessionCaches()
         resourceCookiePrimed = false
-        // lite: resource search disabled
+        _resourceSearchEnabled.value = false
         _musicEnabled.value = true
         globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
         setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
@@ -1257,13 +1375,17 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             bangumiProxyEnable = data.bool("BANGUMI_PROXY_ENABLE") ?: prev.bangumiProxyEnable,
             bangumiImageDomain = (data.str("BANGUMI_IMAGE_DOMAIN") ?: prev.bangumiImageDomain).trim(),
         )
-        globalImageConfig = updated
-        secretStore.saveGlobalImageConfig(urlBase, updated)
-        if (updated != prev) {
-            cachedDiscover = null
-            cachedExplore.clear()
-
-            mediaLogoCache.clear()
+        synchronized(sessionLock) {
+            if (sessionGeneration != generation) return globalImageConfig
+            globalImageConfig = updated
+            secretStore.saveGlobalImageConfig(urlBase, updated)
+            if (updated != prev) {
+                cachedDiscover = null
+                cachedExplore.clear()
+                siteIconCache.clear()
+                mediaLogoCache.clear()
+            }
+            return updated
         }
     }
 
@@ -3253,6 +3375,33 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return ok
     }
 
+    /** 触发单条订阅立即搜索（对齐 Web `POST /api/v1/subscribe/search/{id}`），区分新排程与进行中状态。 */
+    suspend fun searchSubscription(id: Int, name: String): Pair<Boolean, String> {
+        val resp = authedRequest(
+            segments = listOf("subscribe", "search", id.toString()),
+            method = "POST",
+        ).getOrNull() ?: return false to "触发订阅搜索失败，请稍后重试"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        if (resp.status !in 200..299 || obj?.bool("success") == false) {
+            val errMsg = obj?.str("message")?.takeIf { it.isNotBlank() }
+                ?: obj?.str("detail")?.takeIf { it.isNotBlank() }
+                ?: "触发订阅搜索失败，请稍后重试"
+            return false to errMsg
+        }
+        val dataObj = obj?.get("data")?.asObj()
+        val queuedCount = dataObj?.int("queued_count")
+        val ongoingCount = dataObj?.int("ongoing_count") ?: 0
+        val alreadyRunning = queuedCount == 0 && ongoingCount > 0
+        invalidateSubscriptionCache()
+        val displayName = name.ifBlank { "订阅 #$id" }
+        val message = if (alreadyRunning) {
+            "$displayName 已经在搜索中，请稍候"
+        } else {
+            "$displayName 已安排搜索，很快开始"
+        }
+        return true to message
+    }
+
     /** 以服务端缺失清单判断指定季是否完整；网络、格式或身份不明时保持未知，不从历史或本地集数猜测。 */
     suspend fun fetchMediaLibraryComplete(item: MediaCardItem, season: Int? = null): Boolean? {
         val identity = normalizeCanonicalMediaIdentity(item.source, item.mediaId, item.tmdbId, item.doubanId,
@@ -3465,8 +3614,257 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return ok
     }
 
-    /** 读取桌面小组件使用的任务快照。 */
-    suspend fun fetchDownloads(downloaderName: String? = null): List<DownloadTaskDto> {
+    // ==================== 站点资源（Rust 9 维筛选分组） & 下载 ====================
+
+    /** 展开嵌套资源字段并为后续下载操作保留原始记录。 */
+    private fun parseResourceItems(values: List<JsonElement>): List<ResourceItemDto> = values.mapNotNull { el ->
+        val obj = el.asObj() ?: return@mapNotNull null
+        val torrent = obj["torrent_info"].asObj() ?: obj
+        val meta = obj["meta_info"].asObj()
+        val media = obj["media_info"].asObj()
+        val id = torrent.str("id") ?: torrent.str("enclosure") ?: torrent.str("page_url") ?: torrent.str("title") ?: ""
+        if (id.isNotBlank()) {
+            resourceRawCache[id] = obj
+        }
+        ResourceItemDto(
+            id = id,
+            title = torrent.str("title") ?: return@mapNotNull null,
+            siteName = torrent.str("site_name") ?: "站点",
+            size = torrent.lng("size") ?: (torrent.dbl("size") ?: 0.0).toLong(),
+            seeders = torrent.int("seeders") ?: 0,
+            peers = torrent.int("peers") ?: 0,
+            resourcePix = meta?.str("resource_pix") ?: torrent.str("resource_pix") ?: "",
+            resourceType = meta?.str("resource_type") ?: torrent.str("resource_type") ?: "",
+            videoEncode = meta?.str("video_encode") ?: torrent.str("video_encode") ?: "",
+            audioEncode = meta?.str("audio_encode") ?: torrent.str("audio_encode") ?: "",
+            resourceTeam = meta?.str("resource_team") ?: torrent.str("resource_team") ?: "",
+            edition = meta?.str("edition") ?: torrent.str("edition") ?: "",
+            downloadvolumefactor = torrent.dbl("downloadvolumefactor") ?: 1.0,
+            uploadvolumefactor = torrent.dbl("uploadvolumefactor") ?: 1.0,
+            labels = torrent["labels"].asArr()?.mapNotNull { it.asPrim()?.content?.takeIf { s -> s != "null" } } ?: emptyList(),
+            description = torrent.str("description") ?: "",
+            enclosure = torrent.str("enclosure") ?: "",
+            mediaTitle = media?.str("title") ?: meta?.str("cn_name") ?: meta?.str("en_name") ?: "",
+            mediaYear = media?.str("year") ?: meta?.str("year") ?: "",
+            mediaType = media?.str("type") ?: meta?.str("type") ?: "",
+            seasonEpisode = meta?.str("season_episode") ?: "",
+        )
+    }
+
+    /** 按关键词和站点范围搜索资源，关键词搜索失败时由页面提示并保留原结果。 */
+    suspend fun searchResources(keyword: String, siteIds: List<Int> = emptyList()): List<ResourceItemDto> {
+        if (keyword.isNotBlank()) {
+            val owner = _globalSearchSession.value
+            val query = mutableListOf("keyword" to keyword)
+            if (siteIds.isNotEmpty()) query += "sites" to siteIds.joinToString(",")
+            // 后端跨多个已识别名称搜索时才返回完整结果，沿用 iOS 的资源搜索读超时。
+            val response = authedRequest(
+                listOf("search", "title"),
+                query = query,
+                readTimeoutSeconds = 90L,
+                cancellable = true,
+                expectedSettingsOwner = owner,
+            ).getOrThrow()
+            synchronized(sessionLock) {
+                if (_globalSearchSession.value !== owner) throw CancellationException("资源搜索所属会话已变更")
+                check(response.status in 200..299) { "资源搜索失败（HTTP ${response.status}）" }
+                val payload = json.parseToJsonElement(response.body)
+                val envelope = payload.asObj()
+                // 后端用这一业务回执表示搜索已正常结束，只是没有匹配资源。
+                if (envelope?.bool("success") == false) {
+                    if (envelope.str("message") == "未搜索到任何资源") return emptyList()
+                    error("资源搜索失败")
+                }
+                return parseResourceItems(extractArrayPayload(payload) ?: error("资源搜索响应格式错误"))
+            }
+        }
+        return when {
+            siteIds.isEmpty() -> parseResourceItems(extractArray(authedRequest(listOf("search", "last")).getOrNull()?.body))
+            siteIds.size == 1 -> parseResourceItems(extractArray(authedRequest(listOf("site", "resource", siteIds.first().toString())).getOrNull()?.body))
+            else -> coroutineScope {
+                siteIds.take(10).map { sid ->
+                    async {
+                        parseResourceItems(extractArray(authedRequest(listOf("site", "resource", sid.toString())).getOrNull()?.body))
+                    }
+                }.flatMap { it.await() }
+            }
+        }
+    }
+
+    /**
+     * 通过 SSE 流式接口（`GET /api/v1/search/title/stream`）执行站点资源搜索并实时回调阶段进度与增量结果；
+     * 若服务端不支持流式、Cookie 续签仍 401 或发生传输/协议异常，自动回退至普通 REST 搜索接口，
+     * 遇到明确业务错误事件（`type == "error"`）则直接终止并抛出 [ResourceSearchBusinessException]。
+     */
+    suspend fun streamSearchResources(
+        keyword: String,
+        siteIds: List<Int> = emptyList(),
+        onProgress: (ResourceSearchStreamProgress) -> Unit = {},
+    ): List<ResourceItemDto> {
+        if (keyword.isBlank()) {
+            val results = searchResources(keyword, siteIds)
+            onProgress(
+                ResourceSearchStreamProgress(
+                    items = results,
+                    totalItems = results.size,
+                    finalResultApplied = true,
+                    isCompleted = true,
+                ),
+            )
+            return results
+        }
+
+        val (owner, auth) = synchronized(sessionLock) {
+            val current = _session.value as? SessionState.Authenticated
+                ?: throw IllegalStateException("请先登录 MoviePilot")
+            _globalSearchSession.value to current
+        }
+        val query = mutableListOf("keyword" to keyword)
+        if (siteIds.isNotEmpty()) query += "sites" to siteIds.joinToString(",")
+        val streamUrl = RustCoreBridge.buildEndpointUrl(auth.serverUrl, listOf("search", "title", "stream"), query)
+
+        try {
+            primeResourceCookie(expectedSession = auth, forceRefresh = false)
+            currentCoroutineContext().ensureActive()
+            if (_globalSearchSession.value !== owner) throw CancellationException("资源搜索所属会话已变更")
+
+            val reducer = ResourceSearchStreamReducer(json, ::parseResourceItems)
+            var receivedAnyFrame = false
+
+            suspend fun collectOnce(cookieRequest: NativeCookieRequest) {
+                transport.streamResourceSse(
+                    url = streamUrl,
+                    cookieRequest = cookieRequest,
+                ).collect { frame ->
+                    currentCoroutineContext().ensureActive()
+                    if (_globalSearchSession.value !== owner) {
+                        throw CancellationException("资源搜索所属会话已变更")
+                    }
+                    val rawData = frame.data.trim()
+                    if (rawData.isEmpty() || rawData == "[DONE]") return@collect
+                    receivedAnyFrame = true
+                    val snapshot = reducer.applyFrameJson(rawData)
+                    onProgress(snapshot)
+                    snapshot.businessError?.let { throw ResourceSearchBusinessException(it) }
+                }
+            }
+
+            try {
+                collectOnce(captureRequestCookies(auth))
+            } catch (_: NativeResourceSseUnauthorizedException) {
+                if (receivedAnyFrame) throw ResourceSearchStreamException.IncompleteStream()
+                primeResourceCookie(expectedSession = auth, forceRefresh = true)
+                currentCoroutineContext().ensureActive()
+                if (_globalSearchSession.value !== owner) {
+                    throw CancellationException("资源搜索所属会话已变更")
+                }
+                collectOnce(captureRequestCookies(auth))
+            }
+
+            if (_globalSearchSession.value !== owner) {
+                throw CancellationException("资源搜索所属会话已变更")
+            }
+            val finished = reducer.finish()
+            onProgress(finished)
+            return finished.items
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (business: ResourceSearchBusinessException) {
+            throw business
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (_globalSearchSession.value !== owner) {
+                throw CancellationException("资源搜索所属会话已变更")
+            }
+            val fallback = searchResources(keyword, siteIds)
+            onProgress(
+                ResourceSearchStreamProgress(
+                    items = fallback,
+                    totalItems = fallback.size,
+                    finalResultApplied = true,
+                    isCompleted = true,
+                ),
+            )
+            return fallback
+        }
+    }
+
+    /** 将可选单站点条件转换成统一的站点列表。 */
+    suspend fun searchResources(keyword: String, siteId: Int?): List<ResourceItemDto> =
+        searchResources(keyword, siteId?.let { listOf(it) } ?: emptyList())
+
+    /** 将资源与筛选条件交给共享 Rust 核心分组筛选。 */
+    fun filterResourcesWithRust(items: List<ResourceItemDto>, criteriaJson: String = ""): ResourceFilterResultDto {
+        val rawJson = json.encodeToString(kotlinx.serialization.builtins.ListSerializer(ResourceItemDto.serializer()), items)
+        val outJson = RustCoreBridge.filterResources(rawJson, criteriaJson)
+        return runCatching { json.decodeFromString<ResourceFilterResultDto>(outJson) }
+            .getOrDefault(ResourceFilterResultDto())
+    }
+
+    /** 提交真实站点种子下载请求（调用 `POST /api/v1/download/add`，无损携带服务端原始 `torrent_info`）。 */
+    suspend fun addDownload(
+        item: ResourceItemDto,
+        downloader: String? = null,
+        savePath: String? = null,
+    ): Pair<Boolean, String> {
+        val rawWrapper = resourceRawCache[item.id]
+        val torrentObj = rawWrapper?.get("torrent_info").asObj() ?: rawWrapper ?: JsonObject(
+            mapOf(
+                "title" to JsonPrimitive(item.title),
+                "description" to JsonPrimitive(item.description),
+                "enclosure" to JsonPrimitive(item.enclosure),
+                "site_name" to JsonPrimitive(item.siteName),
+                "size" to JsonPrimitive(item.size),
+                "seeders" to JsonPrimitive(item.seeders),
+                "peers" to JsonPrimitive(item.peers),
+                "downloadvolumefactor" to JsonPrimitive(item.downloadvolumefactor),
+                "uploadvolumefactor" to JsonPrimitive(item.uploadvolumefactor),
+                "labels" to JsonArray(item.labels.map { JsonPrimitive(it) }),
+            ),
+        )
+        val payloadMap = mutableMapOf<String, JsonElement>(
+            "torrent_in" to torrentObj,
+        )
+        val dlClean = downloader?.trim().orEmpty()
+        val pathClean = savePath?.trim().orEmpty()
+        if (dlClean.isNotBlank() && dlClean != "默认下载器") {
+            payloadMap["downloader"] = JsonPrimitive(dlClean)
+        }
+        if (pathClean.isNotBlank() && pathClean != "自动目录") {
+            payloadMap["save_path"] = JsonPrimitive(pathClean)
+        }
+        var resp = authedRequest(
+            segments = listOf("download", "add"),
+            method = "POST",
+            body = JsonObject(payloadMap).toString(),
+        ).getOrNull()
+        // 兼容直接接收扁平 TorrentInfo + Query 参数的实例签名
+        val firstObj = runCatching { resp?.body?.let { json.parseToJsonElement(it).asObj() } }.getOrNull()
+        val firstOk = firstObj?.bool("success") ?: (resp != null && resp.status in 200..299)
+        if (resp != null && (resp.status == 422 || (!firstOk && (firstObj?.str("message")?.contains("为空") == true)))) {
+            val flatMap = torrentObj.toMutableMap()
+            if (dlClean.isNotBlank() && dlClean != "默认下载器") flatMap["downloader"] = JsonPrimitive(dlClean)
+            if (pathClean.isNotBlank() && pathClean != "自动目录") flatMap["save_path"] = JsonPrimitive(pathClean)
+            val fallbackQuery = buildList {
+                if (dlClean.isNotBlank() && dlClean != "默认下载器") add("downloader" to dlClean)
+                if (pathClean.isNotBlank() && pathClean != "自动目录") add("save_path" to pathClean)
+            }
+            resp = authedRequest(
+                segments = listOf("download", "add"),
+                method = "POST",
+                query = fallbackQuery,
+                body = JsonObject(flatMap).toString(),
+            ).getOrNull()
+        }
+        if (resp == null) return false to "下载请求发送失败，请检查网络连接"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        val msg = obj?.str("message") ?: if (ok) "已添加下载任务：${item.title}" else "添加下载失败（HTTP ${resp.status}）"
+        return ok to msg
+    }
+
+    /** 拉取下载任务；小组件严格模式要求成功 HTTP 与可解析数组，避免网络失败被当成空任务列表。 */
+    suspend fun fetchDownloads(downloaderName: String? = null, strictWidget: Boolean = false): List<DownloadTaskDto> {
         val query = if (!downloaderName.isNullOrBlank()) listOf("name" to downloaderName) else emptyList()
         val resp = if (strictWidget) widgetResponseOrThrow(listOf("download"), query = query, trailingSlash = true)
         else authedRequest(listOf("download"), query = query, trailingSlash = true).getOrNull() ?: return emptyList()
@@ -3493,6 +3891,39 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 trackerHost = downloadTaskTrackerHost(obj),
             )
         }
+    }
+
+    /** 恢复指定下载任务（`GET /api/v1/download/start/{hash}?name=...`）。 */
+    suspend fun startDownload(hash: String, downloaderName: String? = null): Pair<Boolean, String> {
+        if (hash.isBlank()) return false to "任务缺少 Hash 标识"
+        val q = if (!downloaderName.isNullOrBlank()) listOf("name" to downloaderName) else emptyList()
+        val resp = authedRequest(listOf("download", "start", hash), method = "GET", query = q).getOrNull()
+            ?: return false to "网络请求失败"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        return ok to (obj?.str("message") ?: if (ok) "已恢复下载任务" else "恢复失败（HTTP ${resp.status}）")
+    }
+
+    /** 暂停指定下载任务（`GET /api/v1/download/stop/{hash}?name=...`）。 */
+    suspend fun stopDownload(hash: String, downloaderName: String? = null): Pair<Boolean, String> {
+        if (hash.isBlank()) return false to "任务缺少 Hash 标识"
+        val q = if (!downloaderName.isNullOrBlank()) listOf("name" to downloaderName) else emptyList()
+        val resp = authedRequest(listOf("download", "stop", hash), method = "GET", query = q).getOrNull()
+            ?: return false to "网络请求失败"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        return ok to (obj?.str("message") ?: if (ok) "已暂停下载任务" else "暂停失败（HTTP ${resp.status}）")
+    }
+
+    /** 删除指定下载任务（`DELETE /api/v1/download/{hash}?name=...`）。 */
+    suspend fun removeDownload(hash: String, downloaderName: String? = null): Pair<Boolean, String> {
+        if (hash.isBlank()) return false to "任务缺少 Hash 标识"
+        val q = if (!downloaderName.isNullOrBlank()) listOf("name" to downloaderName) else emptyList()
+        val resp = authedRequest(listOf("download", hash), method = "DELETE", query = q).getOrNull()
+            ?: return false to "网络请求失败"
+        val obj = runCatching { json.parseToJsonElement(resp.body).asObj() }.getOrNull()
+        val ok = obj?.bool("success") ?: (resp.status in 200..299)
+        return ok to (obj?.str("message") ?: if (ok) "已移除下载任务" else "移除失败（HTTP ${resp.status}）")
     }
 
     // ==================== 文件 / 整理历史 / 队列 ====================
@@ -3837,13 +4268,101 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== 仪表盘 / 定时服务 / 插件图表 / 系统日志 / 真实诊断 ====================
 
-    /** 拉取仪表盘核心统计数据。 */
-    suspend fun fetchDashboardStats(): DashboardStatsDto {
-        val statObj = extractObject(authedRequest(listOf("dashboard", "statistic")).getOrNull()?.body)
-        val storageObj = extractObject(authedRequest(listOf("dashboard", "storage")).getOrNull()?.body)
-        val transferArr = extractArray(authedRequest(listOf("dashboard", "transfer")).getOrNull()?.body)
-        val cpuResp = authedRequest(listOf("dashboard", "cpu")).getOrNull()?.body
-        val memObj = extractObject(authedRequest(listOf("dashboard", "memory")).getOrNull()?.body)
+    /**
+     * 只读取所选 CPU/内存/下载器指标，不刷新整页、不写缓存或桌面小组件。
+     * 每个请求固定认证信息并限制读超时 5 秒、总调用 6 秒；取消会中止底层请求并向上传播。
+     * 下载器还受管理员权限及资源搜索全局开关约束；会话失效或字段失败返回 null，不能解释为零。
+     */
+    suspend fun fetchDashboardResourceUsage(
+        expectedSession: DashboardResourceSessionSnapshot,
+        includeCpu: Boolean = true,
+        includeMemory: Boolean = true,
+        includeDownloader: Boolean = false,
+    ): DashboardResourceUsageResult = coroutineScope {
+        currentCoroutineContext().ensureActive()
+        val auth = synchronized(sessionLock) { dashboardResourceAuth(expectedSession) }
+            ?: return@coroutineScope DashboardResourceUsageResult()
+
+        /** 同时核对资源开关与当前仪表板会话的管理权限。 */
+        fun downloaderAllowed(): Boolean = _resourceSearchEnabled.value && synchronized(sessionLock) {
+            dashboardResourceAuth(expectedSession)?.permissions?.admin == true
+        }
+
+        /** 以固定会话和超时读取单项指标，失效或失败时返回空值。 */
+        suspend fun <T> readMetric(metric: String, parse: (String?) -> T?): T? {
+            currentCoroutineContext().ensureActive()
+            if (!isDashboardResourceSessionCurrent(expectedSession)) return null
+            if (metric == "downloader" && !downloaderAllowed()) return null
+            val response = authedRequest(
+                segments = listOf("dashboard", metric),
+                expectedSession = auth,
+                readTimeoutSeconds = 5L,
+                callTimeoutSeconds = 6L,
+                cancellable = true,
+                expectedResourceSession = expectedSession,
+            ).getOrElse { failure ->
+                if (failure is CancellationException) throw failure
+                currentCoroutineContext().ensureActive()
+                return null
+            }
+            currentCoroutineContext().ensureActive()
+            if (metric == "downloader" && !downloaderAllowed()) return null
+            return if (response.status in 200..299) parse(response.body) else null
+        }
+
+        val cpu = if (includeCpu) async { readMetric("cpu", DashboardResourceUsageParser::cpuPercent) } else null
+        val memory = if (includeMemory) async { readMetric("memory", DashboardResourceUsageParser::memoryPercent) } else null
+        val downloader = if (includeDownloader && downloaderAllowed()) {
+            async { readMetric("downloader", DashboardResourceUsageParser::downloader) }
+        } else null
+        val result = DashboardResourceUsageResult(cpu?.await(), memory?.await(), downloader?.await())
+        currentCoroutineContext().ensureActive()
+        synchronized(sessionLock) {
+            if (dashboardResourceAuth(expectedSession) == null) DashboardResourceUsageResult()
+            else if (!downloaderAllowed()) result.copy(downloader = null)
+            else result
+        }
+    }
+
+    /** 拉取仪表盘核心统计；普通页面允许局部降级，但只有关键响应全成功才发布桌面快照，失败保留原期限缓存。 */
+    suspend fun fetchDashboardStats(
+        includeDownloader: Boolean = false,
+        strictWidget: Boolean = false,
+    ): DashboardStatsDto {
+        val (snapshotAuth, snapshotGeneration) = synchronized(sessionLock) {
+            (_session.value as? SessionState.Authenticated) to sessionGeneration
+        }
+        val expectedWidgetGeneration = snapshotAuth?.let {
+            NativeWidgetSessionStore.generationForAuthentication(appContext, it.serverUrl, it.token)
+        }
+        val statisticResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "statistic"))
+            else authedRequest(listOf("dashboard", "statistic")).getOrNull()
+        val storageResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "storage"))
+            else authedRequest(listOf("dashboard", "storage")).getOrNull()
+        val statObj = extractObject(statisticResponse?.body)
+        val storageObj = extractObject(storageResponse?.body)
+        if (strictWidget) require(statObj != null && storageObj != null) { "仪表盘统计响应格式无效" }
+        val downloaderResponse = if (includeDownloader) {
+            if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "downloader"))
+                else authedRequest(listOf("dashboard", "downloader")).getOrNull()
+        } else null
+        val dlObj = extractObject(downloaderResponse?.body)
+        if (strictWidget && includeDownloader) require(dlObj != null) { "下载器统计响应格式无效" }
+        val transferResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "transfer"))
+            else authedRequest(listOf("dashboard", "transfer")).getOrNull()
+        val transferArr = extractArray(transferResponse?.body)
+        if (strictWidget) require(hasArrayPayload(transferResponse?.body)) { "流量统计响应格式无效" }
+        val cpuResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "cpu"))
+            else authedRequest(listOf("dashboard", "cpu")).getOrNull()
+        val cpuResp = cpuResponse?.body
+        if (strictWidget) {
+            val cpuRoot = runCatching { json.parseToJsonElement(cpuResp.orEmpty()) }.getOrNull()
+            require(cpuRoot is JsonPrimitive || (cpuRoot as? JsonObject)?.get("data") is JsonPrimitive) { "CPU 统计响应格式无效" }
+        }
+        val memoryResponse = if (strictWidget) widgetResponseOrThrow(listOf("dashboard", "memory"))
+            else authedRequest(listOf("dashboard", "memory")).getOrNull()
+        val memObj = extractObject(memoryResponse?.body)
+        if (strictWidget) require(memObj != null) { "内存统计响应格式无效" }
 
         val cpuVal = runCatching {
             val root = json.parseToJsonElement(cpuResp ?: "{}")
@@ -3874,6 +4393,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             musicCountMonth = statObj?.int("music_count_month") ?: 0,
             usedBytes = storageObj?.dbl("used_storage") ?: 0.0,
             totalBytes = storageObj?.dbl("total_storage") ?: 0.0,
+            downloadSpeed = dlObj?.dbl("download_speed") ?: 0.0,
+            uploadSpeed = dlObj?.dbl("upload_speed") ?: 0.0,
+            totalDownloadBytes = dlObj?.dbl("download_size") ?: 0.0,
             cpuPercent = cpuVal,
             memoryPercent = memUsage,
             transfer7Days = days,
@@ -4596,6 +5118,501 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== 站点管理 + 实时流量聚合 + 单站历史趋势 + 图标 ====================
 
+    /** 音乐订阅编辑使用服务端过滤的启用站点，保留站点管理页的完整目录。 */
+    suspend fun fetchSites(musicSubscription: Boolean = false): List<SiteItemDto> =
+        loadSiteDirectory(musicSubscription, captureGlobalSearchSession(), managing = false).getOrDefault(emptyList())
+
+    /** 管理页面区分真实空目录、权限撤销和读取失败，拒绝无法安全定位的卡片。 */
+    suspend fun fetchManagedSites(owner: Any): Result<List<SiteItemDto>> =
+        loadSiteDirectory(musicSubscription = false, owner = owner, managing = true)
+
+    /** 站点摘要与最新流量绑定同一登录实例，流量请求单独失败不阻断管理。 */
+    private suspend fun loadSiteDirectory(musicSubscription: Boolean, owner: Any, managing: Boolean): Result<List<SiteItemDto>> = runCatching {
+        require(!managing || canManageSites(owner))
+        val siteResp = if (musicSubscription) {
+            authedRequest(listOf("site", "rss"), query = listOf("media_type" to "music"), expectedSettingsOwner = owner).getOrThrow()
+        } else {
+            authedRequest(listOf("site"), trailingSlash = true, expectedSettingsOwner = owner).getOrThrow()
+        }
+        require(siteResp.status in 200..299 && owner === captureGlobalSearchSession())
+        val source = json.parseToJsonElement(siteResp.body)
+        val envelope = source.asObj()
+        require(envelope == null || "success" !in envelope || envelope.strictBoolean("success") == true)
+        val rows = if (managing) {
+            require(canManageSites(owner))
+            val data = requireNotNull((envelope?.get("data") ?: source).asArr())
+            val ids = mutableSetOf<Int>()
+            for (row in data) {
+                val item = requireNotNull(row.asObj())
+                val id = requireNotNull(item["id"].asPrim()?.takeUnless { it.isString }?.intOrNull)
+                require(id > 0 && ids.add(id) && item["name"].asPrim()?.isString == true)
+            }
+            data
+        } else extractArray(siteResp.body)
+        val udResp = authedRequest(listOf("site", "userdata", "latest"), expectedSettingsOwner = owner).getOrNull()
+        require(owner === captureGlobalSearchSession() && (!managing || canManageSites(owner)))
+        val udMap = mutableMapOf<String, SiteUserDataPointDto>()
+        extractArray(udResp?.body).forEach { el ->
+            val obj = el.asObj() ?: return@forEach
+            val domain = obj.str("domain") ?: return@forEach
+            udMap[domain.lowercase()] = parseSiteUserDataPoint(obj)
+        }
+        rows.mapNotNull { el ->
+            val obj = el.asObj() ?: return@mapNotNull null
+            val id = obj.int("id") ?: 0
+            val domain = obj.str("domain") ?: ""
+            val ud = udMap[domain.lowercase()]
+            SiteItemDto(
+                id = id,
+                name = obj.str("name") ?: return@mapNotNull null,
+                domain = domain,
+                url = obj.str("url") ?: "",
+                pri = obj.int("pri") ?: 0,
+                isActive = obj.bool("is_active") ?: true,
+                uploadBytes = ud?.uploadBytes ?: obj.dbl("upload") ?: 0.0,
+                downloadBytes = ud?.downloadBytes ?: obj.dbl("download") ?: 0.0,
+                ratio = ud?.ratio ?: obj.dbl("ratio") ?: 0.0,
+                seedingCount = ud?.seedingCount ?: obj.int("seeding") ?: 0,
+                seedingSizeBytes = ud?.seedingSizeBytes ?: 0.0,
+                bonus = ud?.bonus ?: 0.0,
+                userLevel = ud?.userLevel ?: "",
+                username = ud?.username ?: "",
+                joinAt = ud?.joinAt ?: "",
+                updatedDay = ud?.updatedDay ?: "",
+                iconUrl = siteIconCache[id],
+            )
+        }.sortedBy { it.pri }
+    }
+
+    /** 站点管理页同时遵守资源搜索策略、当前登录代次及站点细分权限。 */
+    fun canManageSites(owner: Any): Boolean = synchronized(sessionLock) {
+        val auth = _session.value as? SessionState.Authenticated ?: return@synchronized false
+        if (owner !== _globalSearchSession.value || !_resourceSearchEnabled.value) return@synchronized false
+        if (auth.identity.isSuperuser) return@synchronized true
+        if (!auth.permissions.manage) return@synchronized false
+        val features = auth.identity.permissions["features"] ?: return@synchronized true
+        val flags = features.asObj() ?: return@synchronized false
+        "manage.site" !in flags || flags.strictBoolean("manage.site") == true
+    }
+
+    /** 高级设置独立于资源搜索开关，要求当前实例的超级管理员身份。 */
+    fun canConfigureSystem(owner: Any): Boolean = synchronized(sessionLock) {
+        owner === _globalSearchSession.value && (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true
+    }
+
+    /** 重新读取当前超级管理员实例的脱敏 GitHub 授权。 */
+    suspend fun gitHubTokenStatus(owner: Any): GitHubTokenStatus =
+        json.decodeFromJsonElement(gitHubAuthorizationRequest(owner, "status").getValue("data"))
+
+    /** 开始设备授权，核验回执包含官方验证地址及有效的轮询时限。 */
+    suspend fun startGitHubDeviceAuthorization(owner: Any): GitHubDeviceCode {
+        val code = json.decodeFromJsonElement<GitHubDeviceCode>(
+            gitHubAuthorizationRequest(owner, "start", "POST").getValue("data"),
+        )
+        require(code.verificationUri == GitHubDeviceCode.VERIFICATION_PAGE &&
+            code.sessionId.isNotBlank() && code.sessionId.length <= 128 && code.userCode.isNotBlank() &&
+            code.expiresIn > 0 && code.intervalSeconds > 0)
+        return code
+    }
+
+    /** 使用当前设备授权会话编号换取一次后端轮询结果。 */
+    suspend fun pollGitHubDeviceAuthorization(owner: Any, sessionId: String): GitHubDevicePoll {
+        require(sessionId.isNotBlank() && sessionId.length <= 128)
+        val body = buildJsonObject { put("session_id", sessionId) }.toString()
+        return json.decodeFromJsonElement(gitHubAuthorizationRequest(owner, "poll", "POST", body).getValue("data"))
+    }
+
+    /** 通过当前实例的专用接口保存手动令牌，只交付脱敏回执。 */
+    suspend fun saveGitHubToken(owner: Any, token: String): GitHubTokenStatus {
+        val value = token.trim()
+        require(value.isNotEmpty() && value.length <= 512)
+        val body = buildJsonObject { put("token", value) }.toString()
+        return json.decodeFromJsonElement(gitHubAuthorizationRequest(owner, "manual", "POST", body).getValue("data"))
+    }
+
+    /** 撤销当前实例的授权并验证服务端业务回执。 */
+    suspend fun disconnectGitHubAuthorization(owner: Any) {
+        gitHubAuthorizationRequest(owner, "token", "DELETE")
+    }
+
+    /** 网络请求始终固定发起时的设置认证代次，失败信息不包含凭据。 */
+    private suspend fun gitHubAuthorizationRequest(
+        owner: Any,
+        endpoint: String,
+        method: String = "GET",
+        body: String? = null,
+    ): JsonObject {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(
+            listOf("github", "auth", endpoint),
+            method = method,
+            body = body,
+            cancellable = true,
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        require(envelope.strictBoolean("success") == true)
+        return envelope
+    }
+
+    /** 严格解包管理员配置，防止串用旧会话与失败信封。 */
+    private suspend fun systemObject(owner: Any, vararg path: String): JsonObject {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("system", *path), expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val root = json.parseToJsonElement(reply.body) as JsonObject
+        require(root.strictBoolean("success") == true)
+        return root.getValue("data") as JsonObject
+    }
+
+    /** 两个接口共享严格的业务回执判断，任何一次失败都保留原草稿。 */
+    private suspend fun writeSystemValue(owner: Any, path: List<String>, value: JsonElement) {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("system") + path, method = "POST", body = value.toString(),
+            expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        require(json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true)
+    }
+
+    /** 解包显式空值和真实策略表，缺少 value 或损坏响应时禁止写入。 */
+    suspend fun readScrapingPolicy(owner: Any): Result<ScrapingPolicy> = runCatching {
+        val raw = systemObject(owner, "setting", "ScrapingSwitchs").getValue("value")
+        ScrapingPolicy(owner, if (raw == JsonNull) JsonObject(emptyMap()) else raw as JsonObject)
+    }
+
+    /** 回写前核对最新值和管理员身份，部分保存后仅重试尚未生效的行。 */
+    suspend fun saveScrapingPolicy(policy: ScrapingPolicy, draft: Map<String, String>): Result<ScrapingPolicy> = runCatching {
+        val owner = policy.owner
+        val latest = readScrapingPolicy(owner).getOrThrow()
+        val music = musicEnabled.value
+        val payload = policy.update(draft, latest, music) ?: return@runCatching latest
+        writeSystemValue(owner, listOf("setting", "ScrapingSwitchs"), payload)
+        val saved = readScrapingPolicy(owner).getOrThrow()
+        check(policy.update(draft, saved, music) == null)
+        saved
+    }
+
+    /** 模块标识由服务端返回，旧后端缺少模块配置时只编辑已提供的环境项。 */
+    suspend fun readSystemPolicy(owner: Any): Result<SystemPolicy> = runCatching {
+        val env = systemObject(owner, "env")
+        val catalog = if ("MODULE_ENABLE" in env) systemObject(owner, "module-settings").getValue("modules") as JsonArray
+            else JsonArray(emptyList())
+        SystemPolicy(owner, env, catalog)
+    }
+
+    /** 仅发一次差量，再读回确认。失败时保留原基线以便重试未生效字段。 */
+    suspend fun saveSystemPolicy(policy: SystemPolicy, draft: Map<String, String>): Result<SystemPolicy> = runCatching {
+        val owner = policy.owner
+        val latest = readSystemPolicy(owner).getOrThrow()
+        val patch = policy.patch(draft, latest, resourceSearchEnabled.value)
+        if (patch.isEmpty()) return@runCatching latest
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(listOf("system", "env"), method = "POST", body = patch.toString(),
+            expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        require(json.parseToJsonElement(reply.body).asObj()?.strictBoolean("success") == true)
+        val saved = readSystemPolicy(owner).getOrThrow()
+        check(policy.patch(draft, saved, resourceSearchEnabled.value).isEmpty())
+        saved
+    }
+
+    /** 调用 `POST /api/v1/llm/manage`，透传服务端 `message` 以便准确提示失败原因。 */
+    private suspend fun llmManageRequest(
+        owner: Any,
+        target: String,
+        action: String,
+        params: JsonObject = JsonObject(emptyMap()),
+    ): JsonObject {
+        require(canConfigureSystem(owner))
+        val payload = buildJsonObject {
+            put("target", target)
+            put("action", action)
+            put("params", params)
+        }
+        val reply = authedRequest(
+            listOf("llm", "manage"),
+            method = "POST",
+            body = payload.toString(),
+            cancellable = true,
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "操作失败" })
+        }
+        return envelope
+    }
+
+    /** 查询全部 LLM 提供商目录及当前授权状态。 */
+    suspend fun listLlmProviders(owner: Any): Result<List<LlmProviderInfo>> = runCatching {
+        val data = llmManageRequest(owner, "", "list_providers")["data"] as? JsonArray ?: JsonArray(emptyList())
+        data.mapNotNull { (it as? JsonObject)?.let(LlmProviderInfo::fromJson) }
+    }
+
+    /** 按当前草稿查询指定供应商的可用模型目录。 */
+    suspend fun listLlmModels(
+        owner: Any,
+        providerId: String,
+        draft: Map<String, String>,
+        forceRefresh: Boolean,
+    ): Result<LlmModelCatalogData> = runCatching {
+        val params = buildJsonObject {
+            put("force_refresh", forceRefresh)
+            put("use_proxy", draft["LLM_USE_PROXY"] == "true")
+            listOf(
+                "LLM_API_KEY" to "api_key",
+                "LLM_BASE_URL" to "base_url",
+                "LLM_BASE_URL_PRESET" to "base_url_preset",
+                "LLM_USER_AGENT" to "user_agent",
+            ).forEach { (draftKey, paramKey) ->
+                val value = draft[draftKey].orEmpty().trim()
+                if (value.isNotEmpty()) put(paramKey, value)
+            }
+        }
+        val data = llmManageRequest(owner, providerId, "list_models", params)["data"] as? JsonObject
+            ?: throw IllegalStateException("获取模型列表失败")
+        LlmModelCatalogData.fromJson(data)
+    }
+
+    /** 启动指定供应商的 OAuth / 设备码授权会话。 */
+    suspend fun startLlmAuth(owner: Any, providerId: String, methodId: String): Result<LlmProviderAuthSession> = runCatching {
+        val params = buildJsonObject { put("method", methodId) }
+        val data = llmManageRequest(owner, providerId, "start_auth", params)["data"] as? JsonObject
+            ?: throw IllegalStateException("发起授权失败")
+        LlmProviderAuthSession.fromJson(data)
+    }
+
+    /** 查询或轮询授权会话进度；浏览器 OAuth 使用只读 `auth_status`。 */
+    suspend fun checkLlmAuth(
+        owner: Any,
+        providerId: String,
+        session: LlmProviderAuthSession,
+    ): Result<LlmProviderAuthSession> = runCatching {
+        val params = buildJsonObject { put("session_id", session.sessionId) }
+        val data = llmManageRequest(owner, providerId, session.pollActionName, params)["data"] as? JsonObject
+            ?: throw IllegalStateException("检查授权状态失败")
+        session.merging(LlmProviderAuthSession.fromJson(data))
+    }
+
+    /** 断开指定供应商的已保存 OAuth 授权。 */
+    suspend fun disconnectLlmAuth(owner: Any, providerId: String): Result<Unit> = runCatching {
+        llmManageRequest(owner, providerId, "disconnect")
+    }
+
+    /** 使用当前冻结配置快照执行一次最小 LLM 可用性测试。 */
+    suspend fun testLlmConnection(owner: Any, snapshot: LlmSettingsSnapshot): Result<LlmTestResult> = runCatching {
+        val data = llmManageRequest(owner, snapshot.provider, "test", snapshot.toTestParams())["data"] as? JsonObject
+        LlmTestResult.fromJson(data)
+    }
+
+    /** 读取已配置的外部 MCP 服务器列表。 */
+    suspend fun fetchAgentMcpServers(owner: Any): Result<List<AgentMcpServerConfig>> = runCatching {
+        require(canConfigureSystem(owner))
+        val reply = authedRequest(
+            listOf("message", "agent", "mcp", "servers"),
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "读取 MCP 服务器失败" })
+        }
+        val servers = (envelope["data"] as? JsonObject)?.get("servers") as? JsonArray ?: JsonArray(emptyList())
+        servers.mapNotNull { (it as? JsonObject)?.let(AgentMcpServerConfig::fromJson) }
+    }
+
+    /** 保存外部 MCP 服务器列表。 */
+    suspend fun saveAgentMcpServers(owner: Any, servers: List<AgentMcpServerConfig>): Result<Unit> = runCatching {
+        require(canConfigureSystem(owner))
+        val payload = buildJsonObject {
+            put("servers", JsonArray(servers.map { it.toJson() }))
+        }
+        val reply = authedRequest(
+            listOf("message", "agent", "mcp", "servers"),
+            method = "POST",
+            body = payload.toString(),
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "MCP 配置保存失败" })
+        }
+    }
+
+    /** 测试单个 MCP 服务器连接并返回发现的工具清单。 */
+    suspend fun testAgentMcpServer(owner: Any, server: AgentMcpServerConfig): Result<AgentMcpTestResult> = runCatching {
+        require(canConfigureSystem(owner))
+        val payload = buildJsonObject { put("server", server.toJson()) }
+        val reply = authedRequest(
+            listOf("message", "agent", "mcp", "servers", "test"),
+            method = "POST",
+            body = payload.toString(),
+            cancellable = true,
+            expectedSettingsOwner = owner,
+        ).getOrThrow()
+        require(canConfigureSystem(owner) && reply.status in 200..299)
+        val envelope = json.parseToJsonElement(reply.body) as JsonObject
+        if (envelope.strictBoolean("success") != true) {
+            throw IllegalStateException((envelope["message"] as? JsonPrimitive)?.content.orEmpty().ifBlank { "MCP 连接测试失败" })
+        }
+        AgentMcpTestResult.fromJson(envelope["data"] as? JsonObject)
+    }
+
+    /** 站点系统配置仅供当前实例的超级管理员使用。 */
+    fun canConfigureSites(owner: Any): Boolean = synchronized(sessionLock) {
+        canManageSites(owner) && (_session.value as? SessionState.Authenticated)?.identity?.isSuperuser == true
+    }
+
+    /** 严格解包并仅保存表单所需的十四项设置。 */
+    suspend fun readSitePolicy(owner: Any): Result<SitePolicy> = runCatching {
+        require(canConfigureSites(owner))
+        val reply = authedRequest(listOf("system", "env"), expectedSettingsOwner = owner).getOrThrow()
+        require(canConfigureSites(owner) && reply.status in 200..299)
+        val root = json.parseToJsonElement(reply.body) as JsonObject
+        require(root.strictBoolean("success") == true)
+        SitePolicy(owner, root.getValue("data") as JsonObject)
+    }
+
+    /** 仅提交有变化的字段，部分成功时允许用原草稿重试。 */
+    suspend fun saveSitePolicy(policy: SitePolicy, draft: Map<String, String>): Pair<Boolean, String> {
+        val latest = readSitePolicy(policy.owner).getOrNull() ?: return false to "无法核对当前站点设置"
+        val patch = try { policy.patch(draft, latest) } catch (_: IllegalStateException) {
+            return false to "站点设置已变化，请重新打开"
+        } catch (_: IllegalArgumentException) { return false to "请检查站点设置" }
+        if (!canConfigureSites(policy.owner)) return false to "当前会话不可配置站点"
+        if (patch.isNotEmpty()) {
+            val reply = authedRequest(listOf("system", "env"), method = "POST", body = patch.toString(),
+                expectedSettingsOwner = policy.owner).getOrNull()
+            if (!canConfigureSites(policy.owner) || !siteOperationSucceeded(reply)) return false to "未能保存全部设置，请重试"
+        }
+        return true to "站点设置已保存"
+    }
+
+    /** 显式执行已保存配置的同步或经用户确认的重置，禁止失败后自动重发。 */
+    suspend fun runSiteMaintenance(owner: Any, reset: Boolean): Boolean {
+        if (!canConfigureSites(owner)) return false
+        val reply = authedRequest(listOf("site", if (reset) "reset" else "cookiecloud"), method = "POST",
+            body = "{}", expectedSettingsOwner = owner).getOrNull()
+        if (!canConfigureSites(owner) || !siteOperationSucceeded(reply)) return false
+        if (reset) siteIconCache.clear()
+        return true
+    }
+
+    /** 详情读取失败或身份不一致时禁止编辑，新增站点由后端按地址识别名称。 */
+    suspend fun openSiteEditor(owner: Any, id: Int): Result<SiteEditor> = runCatching {
+        require(canManageSites(owner) && id >= 0)
+        if (id == 0) return@runCatching SiteEditor(owner, 0, null, SiteDraft())
+        val response = authedRequest(listOf("site", id.toString()), expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && canManageSites(owner))
+        val root = requireNotNull(json.parseToJsonElement(response.body).asObj())
+        val row = if ("success" in root) {
+            require(root.strictBoolean("success") == true)
+            requireNotNull(root["data"].asObj())
+        } else root
+        SiteEditor.read(owner, id, row)
+    }
+
+    /** 下载器只读公开名称和类型，列表离线时保留草稿原本的引用。 */
+    suspend fun siteDownloaderOptions(owner: Any): Result<Map<String, String>> = runCatching {
+        require(canManageSites(owner))
+        val response = authedRequest(listOf("download", "clients"), expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && canManageSites(owner))
+        val root = json.parseToJsonElement(response.body)
+        val rows = root.asArr() ?: root.asObj()?.takeIf { it.strictBoolean("success") == true }?.get("data").asArr()
+            ?: error("下载器列表格式错误")
+        rows.associate { row ->
+            val obj = requireNotNull(row.asObj())
+            requireNotNull(obj.str("name")?.takeIf { it.isNotBlank() }) to obj.str("type").orEmpty()
+        }.also { require(it.size == rows.size) }
+    }
+
+    /** 详情在编辑期间变化时停止写入，避免整行更新覆盖其它客户端的修改。 */
+    suspend fun saveSite(editor: SiteEditor, draft: SiteDraft): Pair<Boolean, String> {
+        val owner = editor.owner
+        if (!canManageSites(owner)) return false to "当前会话不可编辑站点"
+        val create = editor.source == null
+        draft.validationError(create)?.let { return false to it }
+        if (!create) {
+            val latest = openSiteEditor(owner, editor.id).getOrNull() ?: return false to "无法核对站点详情，请重试"
+            if (latest.source != editor.source) return false to "站点配置已变化，请重新打开"
+        }
+        if (!canManageSites(owner)) return false to "当前会话不可编辑站点"
+        val response = authedRequest(listOf("site"), method = if (create) "POST" else "PUT",
+            body = editor.payload(draft).toString(), trailingSlash = true, expectedSettingsOwner = owner).getOrNull()
+        if (!canManageSites(owner) || !siteOperationSucceeded(response)) return false to "站点保存失败，请检查配置后重试"
+        return true to if (create) "已新增站点" else "已保存站点配置"
+    }
+
+    /** 站点的写操作与连接检查必须同时满足 HTTP 和业务成功。 */
+    private fun siteOperationSucceeded(response: NativeHttpResponse?): Boolean = response != null &&
+        response.status in 200..299 && runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
+
+    /** 仅删除确认时所属实例内的指定站点。 */
+    suspend fun deleteSite(siteId: Int, owner: Any): Boolean {
+        if (!canManageSites(owner) || siteId <= 0) return false
+        val response = authedRequest(listOf("site", siteId.toString()), method = "DELETE", expectedSettingsOwner = owner).getOrNull()
+        return canManageSites(owner) && siteOperationSucceeded(response)
+    }
+
+    /** 读取站点图标。 */
+    suspend fun fetchSiteIcon(siteId: Int, owner: Any = captureGlobalSearchSession()): String? {
+        if (owner !== captureGlobalSearchSession()) return null
+        siteIconCache[siteId]?.let { return it }
+        val resp = authedRequest(listOf("site", "icon", siteId.toString()), expectedSettingsOwner = owner).getOrNull() ?: return null
+        val icon = extractObject(resp.body)?.str("icon") ?: return null
+        synchronized(sessionLock) {
+            if (owner !== _globalSearchSession.value) return null
+            siteIconCache[siteId] = icon
+        }
+        return icon
+    }
+
+    /** 仅显式刷新才触发后台更新，历史读取失败保留旧记录。 */
+    suspend fun fetchSiteUserDataHistory(siteId: Int, owner: Any, refresh: Boolean): Result<List<SiteUserDataPointDto>> = runCatching {
+        require(canManageSites(owner) && siteId > 0)
+        val path = listOf("site", "userdata", siteId.toString())
+        if (refresh) {
+            val receipt = authedRequest(path, method = "POST", body = "{}", expectedSettingsOwner = owner).getOrThrow()
+            require(canManageSites(owner) && siteOperationSucceeded(receipt))
+        }
+        val response = authedRequest(path, query = listOf("page" to "1", "count" to "90", "latest_seeding_only" to "true"),
+            expectedSettingsOwner = owner).getOrThrow()
+        require(canManageSites(owner) && response.status in 200..299)
+        val root = requireNotNull(json.parseToJsonElement(response.body).asObj())
+        val rows = requireNotNull(root["data"].asArr())
+        require(root.strictBoolean("success") == true || (rows.isEmpty() && !refresh && root.strictBoolean("success") == false))
+        rows.map { parseSiteUserDataPoint(requireNotNull(it.asObj())) }
+            .sortedWith(compareBy({ it.updatedDay }, { it.updatedTime }))
+    }
+
+    /** 检查站点连接并返回测试结果。 */
+    suspend fun testSiteConnection(siteId: Int, owner: Any = captureGlobalSearchSession()): Pair<Boolean, String> {
+        if (!canManageSites(owner) || siteId <= 0) return false to "当前会话不可操作站点"
+        val response = authedRequest(listOf("site", "test", siteId.toString()), expectedSettingsOwner = owner).getOrNull()
+        val ok = canManageSites(owner) && siteOperationSucceeded(response)
+        return ok to if (ok) "连通正常" else "连接失败"
+    }
+
+    /** 解析站点用户数据的单个采样点。 */
+    private fun parseSiteUserDataPoint(obj: JsonObject) = SiteUserDataPointDto(
+        domain = obj.str("domain") ?: "",
+        name = obj.str("name") ?: "",
+        username = obj.str("username") ?: "",
+        userLevel = obj.str("user_level") ?: "",
+        joinAt = obj.str("join_at") ?: "",
+        uploadBytes = obj.dbl("upload") ?: 0.0,
+        downloadBytes = obj.dbl("download") ?: 0.0,
+        ratio = obj.dbl("ratio") ?: 0.0,
+        seedingCount = obj.int("seeding") ?: 0,
+        seedingSizeBytes = obj.dbl("seeding_size") ?: 0.0,
+        bonus = obj.dbl("bonus") ?: 0.0,
+        updatedDay = obj.str("updated_day") ?: "",
+        updatedTime = obj.str("updated_time") ?: "",
+    )
+
     // ==================== 用户管理 ====================
 
     /** 读取实例用户列表。 */
@@ -4665,7 +5682,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             (form.active != target.identity.isActive || form.superuser != target.identity.isSuperuser || form.permissions.isNotEmpty())) {
             return false to "不能修改当前账号的状态或权限"
         }
-        val payload = form.payload(password, musicEnabled.value, false)
+        val payload = form.payload(password, musicEnabled.value, resourceSearchEnabled.value)
         return writeManagedUser(owner, listOf("user"), if (creating) "POST" else "PUT", payload.toString(),
             if (creating) "已新增用户" else "已更新用户")
     }
@@ -4828,6 +5845,32 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return ok
     }
 
+    /** 下载与订阅页仅消费可选项，管理页单独区分空列表和读取失败。 */
+    suspend fun fetchDownloaders(): List<ServiceConfigDto> = fetchDownloaderSettings(captureGlobalSearchSession())
+        .getOrNull().orEmpty().map { it.service }
+
+    /** 加载完整快照，只有明确的空值可以表示未配置。 */
+    suspend fun fetchDownloaderSettings(owner: Any): Result<List<DownloaderSettings>> = runCatching {
+        val response = authedRequest(listOf("system", "setting", "Downloaders"), expectedSettingsOwner = owner).getOrThrow()
+        require(response.status in 200..299 && isGlobalSearchSessionCurrent(owner))
+        val root = requireNotNull(json.parseToJsonElement(response.body).asObj())
+        require(root.strictBoolean("success") == true)
+        DownloaderSettings.parse(requireNotNull(root["data"].asObj()?.get("value")))
+    }
+
+    /** 写入前重读当前登录的配置并比对原行，空草稿表示删除。 */
+    suspend fun updateDownloader(owner: Any, original: DownloaderSettings, draft: ServiceConfigDto?,
+        switches: Map<String, Boolean> = original.switches, mappings: List<DownloaderMapping> = original.mappings): Boolean {
+        val rows = fetchDownloaderSettings(owner).getOrNull() ?: return false
+        val next = runCatching { DownloaderSettings.replace(rows, original, draft, switches, mappings) }.getOrNull() ?: return false
+        if (!resourceSearchEnabled.value) return false
+        val response = authedRequest(listOf("system", "setting", "Downloaders"), method = "POST", body = next.toString(),
+            expectedSettingsOwner = owner).getOrNull() ?: return false
+        return response.status in 200..299 && isGlobalSearchSessionCurrent(owner) &&
+            runCatching { json.parseToJsonElement(response.body).asObj()?.strictBoolean("success") }.getOrNull() == true
+    }
+
+    /** 获取媒体服务器配置列表。 */
     suspend fun fetchMediaServers(): List<ServiceConfigDto> {
         val arr = fetchSettingValue("MediaServers").asArr() ?: return emptyList()
         return arr.mapNotNull { el ->
@@ -5998,16 +7041,133 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return Result.success(sources)
     }
 
-    /** 只读获取订阅规则编辑器需要的规则组，不读取或写入已移除的系统搜索配置。 */
-    suspend fun fetchFilterRuleGroups(): List<FilterRuleGroupDto> {
-        val response = authedRequest(listOf("rule", "groups"), query = listOf("include_usage" to "false")).getOrNull()
-            ?: return emptyList()
-        if (response.status !in 200..299) return emptyList()
-        return extractObject(response.body)?.get("rule_groups").asArr()?.mapNotNull { value ->
-            val obj = value.asObj() ?: return@mapNotNull null
-            val name = obj.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            FilterRuleGroupDto(name, obj.str("rule_string").orEmpty())
-        }.orEmpty().distinctBy { it.name }
+    /** 设置选站独立读取完整目录；网络错误或坏条目不能冒充空目录并丢失已有选择。 */
+    suspend fun fetchSettingSiteOptions(music: Boolean = false): Result<List<SiteItemDto>> {
+        val path = if (music) listOf("site", "media", "music") else listOf("site")
+        val root = readEditableResource(path, trailingSlash = !music).getOrElse { return Result.failure(it) }
+        val rows = root.asArr() ?: return Result.failure(IllegalStateException("站点目录格式错误，请重试"))
+        val sites = rows.map { row ->
+            val item = row.asObj() ?: return Result.failure(IllegalStateException("站点目录不完整，请重试"))
+            val id = item["id"].asPrim()?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
+                ?: return Result.failure(IllegalStateException("站点目录缺少有效 ID，请重试"))
+            val name = item["name"].asPrim()?.takeIf { it.isString }?.content
+                ?: return Result.failure(IllegalStateException("站点目录缺少名称，请重试"))
+            SiteItemDto(id = id, name = name, pri = item.int("pri") ?: 0, iconUrl = siteIconCache[id])
+        }
+        if (sites.map { it.id }.toSet().size != sites.size) return Result.failure(IllegalStateException("站点目录包含重复 ID，请重试"))
+        return Result.success(sites.sortedBy { it.pri })
+    }
+
+    /** 单条编辑只需规则候选，避免请求管理页的站点和系统参数。 */
+    suspend fun fetchSubscriptionRuleOptions(): List<FilterRuleGroupDto>? {
+        val rows = readEditableResource(listOf("rule", "groups"), query = listOf("include_usage" to "false"))
+            .getOrNull().asObj()?.get("rule_groups").asArr() ?: return null
+        return rows.map { row ->
+            val item = row.asObj() ?: return null
+            val name = item["name"].asPrim()?.takeIf { it.isString && it.content.isNotBlank() }?.content ?: return null
+            FilterRuleGroupDto(name, item.str("rule_string").orEmpty())
+        }.distinctBy { it.name }
+    }
+
+    /** 环境开关严格按类型读取，保留服务端已有的自定义周期和旧模式。 */
+    private suspend fun readSubscriptionPolicy(): SubscriptionPolicy {
+        val response = authedRequest(listOf("system", "env")).getOrNull() ?: return SubscriptionPolicy()
+        if (response.status !in 200..299) return SubscriptionPolicy()
+        val root = runCatching { json.parseToJsonElement(response.body).asObj() }.getOrNull()
+        if (root?.get("success") != JsonPrimitive(true)) return SubscriptionPolicy()
+        val env = root["data"].asObj() ?: return SubscriptionPolicy()
+        /** 区分未读和合法的空标签。 */
+        fun text(key: String) = env[key].asPrim()?.takeIf { it.isString }?.content
+        /** 字符串布尔值不是环境配置的有效回执。 */
+        fun flag(key: String) = env[key].asPrim()?.takeUnless { it.isString }?.booleanOrNull
+        /** 周期只接受正整数，不能把错误响应变为默认时间。 */
+        fun period(key: String) = env[key].asPrim()?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 }
+        return SubscriptionPolicy(
+            mode = text("SUBSCRIBE_MODE")?.takeIf { it.isNotBlank() },
+            refreshMinutes = period("SUBSCRIBE_RSS_INTERVAL"), timedSearch = flag("SUBSCRIBE_SEARCH"),
+            searchHours = period("SUBSCRIBE_SEARCH_INTERVAL"), checkLibrary = flag("LOCAL_EXISTS_SEARCH"),
+            multipleNames = flag("SEARCH_MULTIPLE_NAME"), downloadSubtitle = flag("DOWNLOAD_SUBTITLE"),
+            torrentTag = text("TORRENT_TAG"),
+        )
+    }
+
+    /** 逐字段读取订阅与搜索设置，原值只包含成功且格式正确的字段。 */
+    suspend fun fetchSubscribeSearchSettings(): SubscribeSearchSettingsDto {
+        val owner = captureGlobalSearchSession()
+        val values = mutableMapOf<String, String>()
+        /** 站点 ID 列表只有整列有效才具备保存基线。 */
+        suspend fun siteIds(key: String): List<Int> {
+            val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
+            val rows = if (value == JsonNull) JsonArray(emptyList()) else value.asArr() ?: return emptyList()
+            if (rows.any { it.asPrim()?.takeUnless { value -> value.isString }?.intOrNull == null }) return emptyList()
+            val ids = rows.map { it.asPrim()!!.intOrNull!! }
+            values[key] = JsonArray(ids.map { JsonPrimitive(it) }).toString()
+            return ids
+        }
+        val rss = siteIds("RssSites")
+        val indexer = siteIds("IndexerSites")
+        val musicRss = if (musicEnabled.value) siteIds("MusicRssSites") else emptyList()
+        val musicIndexer = if (musicEnabled.value) siteIds("MusicIndexerSites") else emptyList()
+        val policy = readSubscriptionPolicy()
+        values.putAll(policy.values())
+        val raw = fetchEditableSettingValue("SubscribeSearchStrategy").getOrNull()
+        val strategy = if (raw == JsonNull) "smart" else raw.asPrim()?.takeIf { it.isString && it.content.isNotBlank() }?.content
+        if (strategy != null) values["SubscribeSearchStrategy"] = JsonPrimitive(strategy).toString()
+        val groups = fetchSubscriptionRuleOptions()
+        /** 规则组选择保留合法空值，同时拒绝部分无效列表。 */
+        suspend fun selection(key: String): List<String> {
+            val value = fetchEditableSettingValue(key).getOrNull() ?: return emptyList()
+            val rows = if (value == JsonNull) JsonArray(emptyList()) else value.asArr() ?: return emptyList()
+            if (rows.any { it.asPrim()?.isString != true }) return emptyList()
+            val names = rows.map { it.asPrim()!!.content }.distinct()
+            values[key] = JsonArray(names.map { JsonPrimitive(it) }).toString()
+            return names
+        }
+        val subscribe = selection("SubscribeFilterRuleGroups")
+        val best = selection("BestVersionFilterRuleGroups")
+        val search = selection("SearchFilterRuleGroups")
+        if (!isGlobalSearchSessionCurrent(owner)) return SubscribeSearchSettingsDto()
+        return SubscribeSearchSettingsDto(
+            sessionOwner = owner, policy = policy, strategy = strategy,
+            rssSiteIds = rss, indexerSiteIds = indexer, musicIndexerSiteIds = musicIndexer,
+            musicRssSiteIds = musicRss, filterRuleGroups = groups.orEmpty(),
+            subscribeRuleGroups = subscribe, bestVersionRuleGroups = best, searchRuleGroups = search,
+            ruleGroupsLoaded = groups != null && listOf("SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups", "SearchFilterRuleGroups").all { it in values }, loadedValues = values,
+        )
+    }
+
+    /** 只写回成功读取且真实修改的字段；逐字段推进成功原值以安全重试剩余草稿。 */
+    suspend fun saveSubscribeSearchSettings(settings: SubscribeSearchSettingsDto): SubscribeSearchSettingsSaveResult {
+        val saved = settings.loadedValues.toMutableMap()
+        val failed = mutableSetOf<String>()
+        val env = settings.policy.values()
+        val changes = settings.changedValues()
+        val owner = settings.sessionOwner
+        for ((key, value) in changes) {
+            if (owner == null || !isGlobalSearchSessionCurrent(owner)) {
+                return SubscribeSearchSettingsSaveResult(SubscribeSearchSettingsDto(), changes.keys)
+            }
+            if ((key == "MusicIndexerSites" || key == "MusicRssSites") && !musicEnabled.value) continue
+            val valid = when (key) {
+                "SubscribeSearchStrategy" -> settings.strategy in setOf("smart", "single_page", "full")
+                "SUBSCRIBE_MODE" -> settings.policy.mode in setOf("spider", "rss")
+                "SUBSCRIBE_SEARCH_INTERVAL", "SUBSCRIBE_RSS_INTERVAL" -> (value.toIntOrNull() ?: 0) > 0
+                else -> true
+            }
+            if (!valid) {
+                failed += key
+                continue
+            }
+            // 每个环境字段单独确认，部分失败时无需重放已经生效的设置。
+            val path = if (key in env) listOf("system", "env") else listOf("system", "setting", key)
+            val body = if (key in env) JsonObject(mapOf(key to json.parseToJsonElement(value))).toString() else value
+            val response = authedRequest(path, method = "POST", body = body, expectedSettingsOwner = owner).getOrNull()
+            if (!isGlobalSearchSessionCurrent(owner)) return SubscribeSearchSettingsSaveResult(SubscribeSearchSettingsDto(), changes.keys)
+            val success = response != null && response.status in 200..299 &&
+                runCatching { json.parseToJsonElement(response.body).asObj()?.get("success") }.getOrNull() == JsonPrimitive(true)
+            if (success) saved[key] = value else failed += key
+        }
+        return SubscribeSearchSettingsSaveResult(settings.copy(loadedValues = saved), failed)
     }
 
     /** 读取自定义识别词列表。 */
@@ -8717,16 +9877,70 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return resp.status in 200..299
     }
 
-    /** 读取后端全局用户设置中的 Agent 开关与默认形象策略。 */
-    suspend fun fetchGlobalAgentPolicy(): AgentGlobalPolicyDto? {
-        val resp = authedRequest(listOf("system", "global", "user")).getOrNull() ?: return null
+    /**
+     * 严格解析 `/api/v1/system/global/user` 中的 `APP_RESOURCE_SEARCH_ENABLE` 字段：
+     * - 缺失键、`JsonNull`、空白字符串或无法识别的值一律向后兼容默认返回 `true`；
+     * - 仅显式布尔 `false`、整数 `0` 或不区分大小写的 `"false"` / `"0"` / `"no"` / `"off"` 返回 `false`；
+     * - 显式布尔 `true`、整数 `1` 或不区分大小写的 `"true"` / `"1"` / `"yes"` / `"on"` 返回 `true`。
+     */
+    internal fun parseResourceSearchEnable(obj: JsonObject?): Boolean =
+        parseDefaultEnabledFeature(obj, "APP_RESOURCE_SEARCH_ENABLE")
+
+    /** 解析默认开启的全局布尔策略，未知字段和值保持旧后端兼容。 */
+    private fun parseDefaultEnabledFeature(obj: JsonObject?, key: String): Boolean {
+        val raw = obj?.get(key) ?: return true
+        if (raw is JsonNull) return true
+        val prim = raw.asPrim() ?: return true
+        if (!prim.isString) {
+            prim.booleanOrNull?.let { return it }
+            return when (prim.longOrNull) {
+                0L -> false
+                1L -> true
+                else -> true
+            }
+        }
+        return when (prim.content.trim().lowercase()) {
+            "" -> true
+            "false", "0", "no", "off" -> false
+            "true", "1", "yes", "on" -> true
+            else -> true
+        }
+    }
+
+    /** 读取智能助手、资源搜索和音乐策略，仅在原会话仍活跃时同步状态流。 */
+    suspend fun fetchGlobalAgentPolicy(expectedSession: SessionState.Authenticated? = null): AgentGlobalPolicyDto? {
+        val (startingAuth, startingGen) = synchronized(sessionLock) {
+            if (expectedSession != null && _session.value !== expectedSession) return null
+            (_session.value as? SessionState.Authenticated) to sessionGeneration
+        }
+        val resp = authedRequest(listOf("system", "global", "user"), expectedSession = startingAuth, cancellable = true).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
-        val obj = extractObject(resp.body) ?: return AgentGlobalPolicyDto()
-        return AgentGlobalPolicyDto(
-            enabled = obj.bool("AI_AGENT_ENABLE") == true,
-            hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
-            defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
-        )
+        val obj = extractObject(resp.body)
+        val policy = if (obj == null) {
+            AgentGlobalPolicyDto()
+        } else {
+            AgentGlobalPolicyDto(
+                enabled = obj.bool("AI_AGENT_ENABLE") == true,
+                hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
+                defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
+                resourceSearchEnabled = false,
+                musicEnabled = parseDefaultEnabledFeature(obj, "MUSIC_ENABLE"),
+            )
+        }
+        synchronized(sessionLock) {
+            val currentAuth = _session.value as? SessionState.Authenticated
+            if (
+                startingAuth != null &&
+                currentAuth != null &&
+                sessionGeneration == startingGen &&
+                currentAuth.serverUrl == startingAuth.serverUrl &&
+                currentAuth.token == startingAuth.token
+            ) {
+                _resourceSearchEnabled.value = false
+                _musicEnabled.value = policy.musicEnabled
+            }
+        }
+        return policy
     }
 
         /** 读取管理员配置的默认助手形象标识。 */
