@@ -1,6 +1,6 @@
 {
   "name": "@moviepilot/library",
-  "version": "2.1.4",
+  "version": "2.1.5",
   "description": "MoviePilot HarmonyOS NEXT library HAR",
   "main": "Index.ets",
   "dependencies": {
