@@ -5,6 +5,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
   /// 默认策略：智能助手关闭，音乐默认开启以兼容未下发开关的旧版后端。
   public static let `default` = GlobalUserPolicy()
 
+  /// 服务端是否启用了 APP 智能助手总开关（`APP_AGENT_ENABLE`，旧后端缺省开启）。
+  public let isAppAgentEnabled: Bool
   /// 服务端是否启用了智能助手（`AI_AGENT_ENABLE`）。
   public let isAgentEnabled: Bool
   /// 服务端是否隐藏了全局悬浮助手入口（`AI_AGENT_HIDE_ENTRY`）。
@@ -16,20 +18,22 @@ public struct GlobalUserPolicy: Equatable, Sendable {
 
   /// 创建全局用户功能策略快照。
   public init(
+    isAppAgentEnabled: Bool = true,
     isAgentEnabled: Bool = false,
     isAgentEntryHidden: Bool = false,
     defaultPetID: String = "",
     isMusicEnabled: Bool = true
   ) {
+    self.isAppAgentEnabled = isAppAgentEnabled
     self.isAgentEnabled = isAgentEnabled
     self.isAgentEntryHidden = isAgentEntryHidden
     self.defaultPetID = defaultPetID
     self.isMusicEnabled = isMusicEnabled
   }
 
-  /// 仅当后端启用了智能助手且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。
+  /// 仅当后端开启 APP 智能助手开关、启用了智能助手且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。
   public var canShowFloatingAssistant: Bool {
-    isAgentEnabled && !isAgentEntryHidden
+    isAppAgentEnabled && isAgentEnabled && !isAgentEntryHidden
   }
 
   /// 关闭音乐时屏蔽音乐与音频类型，影视及未指定类型继续沿用原有行为。
@@ -57,12 +61,14 @@ public struct GlobalUserPolicy: Equatable, Sendable {
   /// 从 `/api/v1/system/global/user` 的字典响应解析全局用户策略，同时兼容 `{"data": {...}}` 外层封装与扁平字典。
   public static func parse(from json: [String: Any]) -> GlobalUserPolicy {
     let data = (json["data"] as? [String: Any]) ?? json
+    let isAppAgentEnabled = parseBool(data["APP_AGENT_ENABLE"], defaultValue: true)
     let isAgentEnabled = parseBool(data["AI_AGENT_ENABLE"], defaultValue: false)
     let isAgentEntryHidden = parseBool(data["AI_AGENT_HIDE_ENTRY"], defaultValue: false)
     let defaultPetID =
       ((data["AI_AGENT_PET"] as? String) ?? "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
     return GlobalUserPolicy(
+      isAppAgentEnabled: isAppAgentEnabled,
       isAgentEnabled: isAgentEnabled,
       isAgentEntryHidden: isAgentEntryHidden,
       defaultPetID: defaultPetID,

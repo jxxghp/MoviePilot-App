@@ -1835,6 +1835,7 @@ export interface MpAgentPetDeclaration {
 
 /** 描述后端 `/api/v1/system/global/user` 返回的 Agent 与 App 资源搜索策略。 */
 export interface MpAgentGlobalPolicy {
+  appAgentEnable?: boolean;
   enabled: boolean;
   hideEntry: boolean;
   defaultPetId: string;
@@ -2338,6 +2339,11 @@ export function parseResourceSearchEnable(root: Record<string, Object> | null): 
   return parseDefaultEnabledFeature(root, 'APP_RESOURCE_SEARCH_ENABLE');
 }
 
+/** 解析默认开启的 APP 智能助手开关，缺省、空值或旧后端默认返回 `true`，仅显式禁用值返回 `false`。 */
+export function parseAppAgentEnable(root: Record<string, Object> | null): boolean {
+  return parseDefaultEnabledFeature(root, 'APP_AGENT_ENABLE');
+}
+
 /** 解析默认开启的音乐策略，旧后端不提供字段时保留原有行为。 */
 export function parseMusicEnable(root: Record<string, Object> | null): boolean {
   return parseDefaultEnabledFeature(root, 'MUSIC_ENABLE');
@@ -2459,6 +2465,8 @@ export class MoviePilotRepository {
   static readonly KEY_DASHBOARD_FOREGROUND: string = 'mp_dashboard_foreground';
   /** 仅共享登录代次，切换身份时清空速率。 */
   static readonly KEY_DASHBOARD_SESSION: string = 'mp_dashboard_session';
+  /** 当前实例 APP 智能助手开关的响应式存储键，默认开启。 */
+  static readonly KEY_APP_AGENT_ENABLE: string = 'mp_app_agent_enable';
   /** 当前实例音乐策略的响应式存储键，默认开启。 */
   static readonly KEY_MUSIC_ENABLE: string = 'mp_music_enable';
   private static instance: MoviePilotRepository | null = null;
@@ -2562,6 +2570,16 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 更新实例 APP 智能助手开关，兼容无 ArkUI 的测试环境。 */
+  private static setAppStorageAppAgentEnable(enabled: boolean): void {
+    try { AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_APP_AGENT_ENABLE, enabled); } catch { }
+  }
+
+  /** 读取当前实例 APP 智能助手开关，缺省为开启。 */
+  static isAppAgentEnabled(): boolean {
+    try { return AppStorage.get<boolean>(MoviePilotRepository.KEY_APP_AGENT_ENABLE) !== false; } catch { return true; }
+  }
+
   /** 更新实例音乐策略，兼容无 ArkUI 的测试环境。 */
   private static setMusicEnabled(enabled: boolean): void {
     try { AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_MUSIC_ENABLE, enabled); } catch { }
@@ -2619,6 +2637,9 @@ export class MoviePilotRepository {
         return CloudflareAccessOAuthManager.shared().getAccessTokenForUrl(requestUrl);
       };
       try {
+        if (AppStorage.get<boolean>(MoviePilotRepository.KEY_APP_AGENT_ENABLE) === undefined) {
+          MoviePilotRepository.setAppStorageAppAgentEnable(true);
+        }
         if (AppStorage.get<boolean>(MoviePilotRepository.KEY_MUSIC_ENABLE) === undefined) {
           MoviePilotRepository.setMusicEnabled(true);
         }
@@ -11094,13 +11115,17 @@ export class MoviePilotRepository {
     const root = unwrapObject(parseJsonSafe(resp.body));
     if (!root) {
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      MoviePilotRepository.setAppStorageAppAgentEnable(true);
       MoviePilotRepository.setMusicEnabled(true);
-      return { enabled: false, hideEntry: false, defaultPetId: '', resourceSearchEnable: true };
+      return { appAgentEnable: true, enabled: false, hideEntry: false, defaultPetId: '', resourceSearchEnable: true };
     }
     const resourceSearchEnable = parseResourceSearchEnable(root);
+    const appAgentEnable = parseAppAgentEnable(root);
     MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);
+    MoviePilotRepository.setAppStorageAppAgentEnable(appAgentEnable);
     MoviePilotRepository.setMusicEnabled(parseMusicEnable(root));
     return {
+      appAgentEnable: appAgentEnable,
       enabled: boolVal(root, 'AI_AGENT_ENABLE', false),
       hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),
       defaultPetId: strVal(root, 'AI_AGENT_PET').trim(),

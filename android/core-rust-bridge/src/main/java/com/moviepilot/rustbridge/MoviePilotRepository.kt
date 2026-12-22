@@ -268,6 +268,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     private val _savedServers = MutableStateFlow(secretStore.loadServers())
     val savedServers: StateFlow<List<SavedServerEntry>> = _savedServers.asStateFlow()
 
+    private val _appAgentEnabled = MutableStateFlow(true)
+    /** 后端 `/api/v1/system/global/user` 下发的 `APP_AGENT_ENABLE` 状态（默认开启，登出或切服重置为 true）。 */
+    val appAgentEnabled: StateFlow<Boolean> = _appAgentEnabled.asStateFlow()
+
     private val _musicEnabled = MutableStateFlow(true)
     /** 实例音乐全局开关；切服及登出时重置为兼容默认开启。 */
     val musicEnabled: StateFlow<Boolean> = _musicEnabled.asStateFlow()
@@ -324,6 +328,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         multiRatingsCache.clear()
         resourceRawCache.clear()
         _resourceSearchEnabled.value = false
+        _appAgentEnabled.value = true
         _musicEnabled.value = true
     }
 
@@ -675,6 +680,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         synchronized(sessionLock) {
             NativeWidgetSessionStore.clearPrivateData(appContext)
             _resourceSearchEnabled.value = false
+            _appAgentEnabled.value = true
             _musicEnabled.value = true
             setSession(SessionState.Unconnected)
         }
@@ -1179,6 +1185,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         clearSessionCaches()
         resourceCookiePrimed = false
         _resourceSearchEnabled.value = false
+        _appAgentEnabled.value = true
         _musicEnabled.value = true
         globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
         setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
@@ -9920,6 +9927,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             AgentGlobalPolicyDto()
         } else {
             AgentGlobalPolicyDto(
+                appAgentEnabled = parseDefaultEnabledFeature(obj, "APP_AGENT_ENABLE"),
                 enabled = obj.bool("AI_AGENT_ENABLE") == true,
                 hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
                 defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
@@ -9937,6 +9945,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 currentAuth.token == startingAuth.token
             ) {
                 _resourceSearchEnabled.value = false
+                _appAgentEnabled.value = policy.appAgentEnabled
                 _musicEnabled.value = policy.musicEnabled
             }
         }

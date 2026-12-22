@@ -209,7 +209,7 @@ export class HarmonyAgentPetManager {
     try {
       const policy = await repo.fetchGlobalAgentPolicy();
       if (policy !== null) {
-        this.agentEnabled = policy.enabled;
+        this.agentEnabled = (policy.appAgentEnable !== false) && policy.enabled;
         this.agentEntryHidden = policy.hideEntry;
         this.adminDefaultPetId = policy.defaultPetId;
         this.hasLoadedPolicy = true;

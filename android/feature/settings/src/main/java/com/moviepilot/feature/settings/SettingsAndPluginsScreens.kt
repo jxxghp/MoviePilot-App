@@ -270,6 +270,7 @@ fun SettingsHubScreen(
     val host = serverUrl.substringAfter("://").substringBefore("/")
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
+    val appAgentEnabled by repository.appAgentEnabled.collectAsState()
     val siteOwner by repository.globalSearchSession.collectAsState()
 
     val updateRepository = remember(context) { AppUpdateRepository(context) }
@@ -635,7 +636,7 @@ fun SettingsHubScreen(
                                 SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
                                 NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
-                                if (isAdmin || canShowFloatingAssistant) {
+                                if (appAgentEnabled && (isAdmin || canShowFloatingAssistant)) {
                                     NativeSettingsDivider()
                                     SettingsRow(
                                         icon = Icons.Outlined.SmartToy,
@@ -657,22 +658,13 @@ fun SettingsHubScreen(
                     }
                 }
 
-                // 4. 系统维护
-                item(key = "settings_maintenance") {
+                // 4. 账号安全
+                item(key = "settings_account_security") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("系统维护"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
+                        Text(strings.text("账号安全"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
-                                if (isAdmin) {
-                                    SettingsRow(Icons.Rounded.Refresh, strings.text("服务器更新"), serverUpdateSummary, onOpenServerUpdate)
-                                    NativeSettingsDivider()
-                                }
-                                SettingsRow(
-                                    icon = Icons.Rounded.SystemUpdateAlt,
-                                    title = strings.text("客户端更新"),
-                                    value = if (installedAppVersion.isNotBlank()) "v$installedAppVersion" else "",
-                                    onClick = { showClientUpdateSheet = true },
-                                )
+                                SettingsRow(Icons.Outlined.Key, strings.text("通行密钥"), strings.text("管理当前账号的登录密钥"), onClick = { showPasskeySettings = true })
                                 NativeSettingsDivider()
                                 SettingsRow(
                                     icon = Icons.Outlined.CleaningServices,
@@ -685,27 +677,6 @@ fun SettingsHubScreen(
                                         scope.launch { snackbar?.showSnackbar(strings.text("已清理本地缓存")) }
                                     },
                                 )
-                            }
-                        }
-                    }
-                }
-
-                // 5. 账号安全
-                item(key = "settings_account_security") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("账号安全"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
-                        CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
-                            Column {
-                                SettingsRow(Icons.Outlined.Key, strings.text("通行密钥"), strings.text("管理当前账号的登录密钥"), onClick = { showPasskeySettings = true })
-                                if (canAuthorizeGitHub) {
-                                    NativeSettingsDivider()
-                                    SettingsRow(
-                                        icon = Icons.Outlined.Key,
-                                        title = strings.text("GitHub 授权"),
-                                        value = "",
-                                        onClick = { showGitHubAuthorization = true },
-                                    )
-                                }
                                 if (onSwitchServer != null) {
                                     NativeSettingsDivider()
                                     SettingsRow(

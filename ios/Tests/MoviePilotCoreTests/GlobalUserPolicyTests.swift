@@ -80,10 +80,36 @@ struct GlobalUserPolicyTests {
     #expect(GlobalUserPolicy.parse(from: rawData) == parsedEnvelope)
 
     let defaultParsed = GlobalUserPolicy.parse(from: ["data": [:]])
+    #expect(defaultParsed.isAppAgentEnabled == true)
     #expect(defaultParsed.isAgentEnabled == false)
     #expect(defaultParsed.isAgentEntryHidden == false)
     #expect(defaultParsed.defaultPetID == "")
     #expect(defaultParsed.canShowFloatingAssistant == false)
+  }
+
+  /// `APP_AGENT_ENABLE` 默认开启以兼容旧后端，显式关闭时隐藏所有助手入口与设置项。
+  @Test("APP_AGENT_ENABLE 默认开启，显式关闭时禁用悬浮助手")
+  func appAgentEnableDefaultsAndOverrides() {
+    for payload: [String: Any] in [
+      [:], ["APP_AGENT_ENABLE": NSNull()], ["APP_AGENT_ENABLE": "unknown"],
+      ["APP_AGENT_ENABLE": true], ["APP_AGENT_ENABLE": 1], ["APP_AGENT_ENABLE": "on"],
+    ] {
+      var merged = payload
+      merged["AI_AGENT_ENABLE"] = true
+      let policy = GlobalUserPolicy.parse(from: merged)
+      #expect(policy.isAppAgentEnabled == true)
+      #expect(policy.canShowFloatingAssistant == true)
+    }
+
+    for falsy: Any in [false, 0, "false", "0", "no", "off", "FALSE"] {
+      let policy = GlobalUserPolicy.parse(from: [
+        "APP_AGENT_ENABLE": falsy,
+        "AI_AGENT_ENABLE": true,
+        "AI_AGENT_HIDE_ENTRY": false,
+      ])
+      #expect(policy.isAppAgentEnabled == false)
+      #expect(policy.canShowFloatingAssistant == false)
+    }
   }
   /// 音乐开关默认开启，明确关闭时涵盖中英文类型与纯音乐来源。
   @Test("音乐默认开启，兼容旧后端并按显式值关闭")

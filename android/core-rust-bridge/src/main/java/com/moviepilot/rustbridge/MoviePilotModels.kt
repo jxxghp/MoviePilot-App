@@ -893,10 +893,12 @@ data class AgentPetDeclarationDto(
 
 /**
  * 后端 `/api/v1/system/global/user` 返回的用户可见全局策略：
+ * - `appAgentEnabled`：`APP_AGENT_ENABLE` 开关，缺失或旧版后端兼容默认 `true`；
  * - `enabled` / `hideEntry` / `defaultPetId`：AI 智能助手开关、入口可见性与默认形象；
  * - `resourceSearchEnabled`：`APP_RESOURCE_SEARCH_ENABLE` 开关，缺失或旧版后端兼容默认 `true`。
  */
 data class AgentGlobalPolicyDto(
+    val appAgentEnabled: Boolean = true,
     val enabled: Boolean = false,
     val hideEntry: Boolean = false,
     val defaultPetId: String = "",
@@ -904,8 +906,8 @@ data class AgentGlobalPolicyDto(
     /** 音乐全局开关，旧后端缺省时保持开启。 */
     val musicEnabled: Boolean = true,
 ) {
-    /** 仅当后端启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。 */
-    val canShowFloatingAssistant: Boolean get() = enabled && !hideEntry
+    /** 仅当后端开启 APP 智能助手开关、启用了 Agent 且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。 */
+    val canShowFloatingAssistant: Boolean get() = appAgentEnabled && enabled && !hideEntry
 }
 
 /** 用户保存在 `user/config/AgentPet` 中的形象选择。 */

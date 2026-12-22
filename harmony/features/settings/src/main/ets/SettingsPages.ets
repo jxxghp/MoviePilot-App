@@ -102,6 +102,7 @@ import {
   MpDanmakuConfigTestResult,
   MpDanmakuCacheClearResult,
   MpRemoteImage,
+  MpImageLoader,
   MpSubscribeItem,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
@@ -163,6 +164,7 @@ import {
 } from '@moviepilot/medal_3d';
 import {
   HarmonyAgentPetManager,
+  HarmonyPluginRemoteCache,
   HarmonyVueChromeController,
   HarmonyPluginCapsuleManager,
   NativePluginDataPageView,
@@ -2676,6 +2678,7 @@ struct HarmonySettingsRow {
  */
 @Component
 export struct HarmonySettingsHubPage {
+  @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) appAgentEnabled: boolean = true;
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) appearanceMode: string = 'dark';
@@ -2762,6 +2765,7 @@ export struct HarmonySettingsHubPage {
   @State private businessNotificationFeedback: string = '';
   private businessNotificationGeneration: number = 0;
   @State private showClientUpdateSheet: boolean = false;
+  @State private cacheClearedNotice: boolean = false;
   @State private clientUpdateBusy: boolean = false;
   @State private clientUpdateFailed: boolean = false;
   @State private clientReleaseOpenFailed: boolean = false;
@@ -9576,7 +9580,7 @@ export struct HarmonySettingsHubPage {
                   symbolTint: this.accentHex,
                   onTap: () => { this.showAppearanceSheet = true; }
                 })
-                if (this.isSuperuser || this.agentFloatingAvailable) {
+                if (this.appAgentEnabled && (this.isSuperuser || this.agentFloatingAvailable)) {
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                   HarmonySettingsRow({
                     title: this.settingsText('智能助手'),
@@ -9601,44 +9605,7 @@ export struct HarmonySettingsHubPage {
               }
             }
 
-            // 4. 系统维护
-            Text(this.settingsText('系统维护'))
-              .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-            CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
-              Column() {
-                if (this.isSuperuser) {
-                  HarmonySettingsRow({
-                    title: this.settingsText('高级设置'),
-                    sub: this.settingsText('代理 · 性能与日志'),
-                    symbolName: 'sys.symbol.slider_horizontal_2',
-                    symbolTint: '#AF52DE',
-                    onTap: () => { this.openSystemEnvSheet(); }
-                  })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
-                  HarmonySettingsRow({
-                    title: this.settingsText('服务器更新'),
-                    sub: this.serverUpdateSummaryText(),
-                    symbolName: 'sys.symbol.arrow_down_circle',
-                    symbolTint: this.accentHex,
-                    onTap: () => { this.openServerUpdateSheet(); }
-                  })
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
-                }
-                HarmonySettingsRow({
-                  title: this.settingsText('客户端更新'),
-                  sub: this.clientInstallation.version.length > 0 ? 'v' + this.clientInstallation.version : '—',
-                  symbolName: 'sys.symbol.arrow_down_circle',
-                  symbolTint: this.accentHex,
-                  onTap: () => {
-                    this.showClientUpdateSheet = true;
-                    this.clientReleaseOpenFailed = false;
-                    this.checkClientUpdate();
-                  }
-                })
-              }
-            }
-
-            // 5. 账号安全
+            // 4. 账号安全
             Text(this.settingsText('账号安全')).fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
               Column() {
@@ -9649,15 +9616,22 @@ export struct HarmonySettingsHubPage {
                   symbolTint: this.accentHex,
                   onTap: () => { this.showPasskeySettingsSheet = true; }
                 })
-                if (this.isSuperuser) {
-                  Divider().color(HarmonyThemeColors.divider(this.isDark))
-                  HarmonySettingsRow({
-                    title: this.settingsText('GitHub 授权'),
-                    symbolName: 'sys.symbol.key',
-                    symbolTint: this.accentHex,
-                    onTap: () => { this.openGitHubAuthorization(); }
-                  })
-                }
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                HarmonySettingsRow({
+                  title: this.settingsText('本地缓存清理'),
+                  sub: this.settingsText(this.cacheClearedNotice ? '已清理' : '释放图片与插件缓存'),
+                  symbolName: 'sys.symbol.trash',
+                  symbolTint: this.accentHex,
+                  onTap: () => {
+                    MpImageLoader.clearCache();
+                    const hostCtx = this.getUIContext().getHostContext();
+                    if (hostCtx) {
+                      HarmonyPluginRemoteCache.clearAll(hostCtx.cacheDir);
+                    }
+                    this.cacheClearedNotice = true;
+                    this.notice = this.settingsText('已清理本地缓存');
+                  }
+                })
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 Row({ space: 12 }) {
                   Stack({ alignContent: Alignment.Center }) {

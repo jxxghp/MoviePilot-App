@@ -42,6 +42,7 @@ struct NativeSettingsHubPage: View {
   @AppStorage("nativeV2.playback.defaultRate") private var playbackDefaultRate = 1.0
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var petStore: NativeAgentPetStore
+  @ObservedObject private var policyStore: NativeGlobalUserPolicyStore
 
   init(
     session: NativeSession,
@@ -62,6 +63,7 @@ struct NativeSettingsHubPage: View {
     self.onSwitchServer = onSwitchServer
     self.onLogout = onLogout
     _petStore = ObservedObject(wrappedValue: NativeAgentPetStore.shared(for: session))
+    _policyStore = ObservedObject(wrappedValue: NativeGlobalUserPolicyStore.shared(for: session))
     if snapshot.user.isSuperuser,
       let cached: NativeSettingsHubOverviewCache = NativePageDataCache.shared.get(
         NativeSettingsHubOverviewCache.cacheKey, session: session)
@@ -102,7 +104,6 @@ struct NativeSettingsHubPage: View {
 
           notificationsSection
           preferencesSection
-          systemMaintenanceSection
           accountSecuritySection
           appVersionFooter
         }
@@ -434,7 +435,7 @@ struct NativeSettingsHubPage: View {
         symbol: "paintpalette",
         id: "native-settings-hub-appearance"
       ) { onNavigate(.appearance) }
-      if snapshot.user.isSuperuser || petStore.canShowFloatingAssistant {
+      if policyStore.isAppAgentEnabled && (snapshot.user.isSuperuser || petStore.canShowFloatingAssistant) {
         settingsRowDivider
         navRow(
           title: t("智能助手"),
@@ -485,43 +486,9 @@ struct NativeSettingsHubPage: View {
     }
   }
 
-  // MARK: - 4. 分组四：系统维护
+  // MARK: - 4. 分组四：账号安全
 
-  private var systemMaintenanceSection: some View {
-    settingsGroup(t("系统维护")) {
-      if snapshot.user.isSuperuser {
-        navRow(
-          title: t("高级设置"), subtitle: t("网络、更新与系统参数"), symbol: "slider.horizontal.3",
-          id: "native-workspace-settings"
-        ) { onNavigate(.settings) }
-        settingsRowDivider
-        navRow(
-          title: t("服务器更新"),
-          subtitle: serverUpdateStatus?.entrySummary(
-            resourceSearchEnabled: false, language: currentLanguage
-          ) ?? t("检查服务端版本与更新"),
-          symbol: "arrow.clockwise.circle",
-          id: "native-settings-hub-server-update"
-        ) { showsServerUpdate = true }
-        settingsRowDivider
-      }
-      navRow(
-        title: t("客户端更新"), subtitle: NativeClientUpdateSheet.installedVersion,
-        symbol: "arrow.down.app", id: "native-settings-client-update"
-      ) { showsClientUpdate = true }
-      settingsRowDivider
-      navRow(
-        title: t("本地缓存清理"),
-        subtitle: cacheClearedNotice ? t("已清理") : Self.formatBytes(Double(cacheBytes)),
-        symbol: "internaldrive",
-        id: "native-settings-clear-cache"
-      ) { showsClearCacheConfirm = true }
-    }
-  }
-
-  // MARK: - 5. 分组五：账号安全
-
-  /// 账号身份、授权与实例切换入口按当前用户权限与系统能力展示。
+  /// 账号身份、缓存清理与实例切换入口按当前用户权限与系统能力展示。
   private var accountSecuritySection: some View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("账号安全")) {
@@ -532,13 +499,13 @@ struct NativeSettingsHubPage: View {
         ) { showsPasskeySettings = true }
         settingsRowDivider
       }
-      if snapshot.user.isSuperuser {
-        navRow(
-          title: t("GitHub 授权"), symbol: "person.badge.key",
-          id: "native-github-authorization"
-        ) { showsGitHubAuthorization = true }
-        settingsRowDivider
-      }
+      navRow(
+        title: t("本地缓存清理"),
+        subtitle: cacheClearedNotice ? t("已清理") : Self.formatBytes(Double(cacheBytes)),
+        symbol: "internaldrive",
+        id: "native-settings-clear-cache"
+      ) { showsClearCacheConfirm = true }
+      settingsRowDivider
       navRow(
         title: t("切换服务"), subtitle: host, symbol: "arrow.left.arrow.right.circle",
         id: "native-v2-switch"
