@@ -561,7 +561,7 @@ struct NativeDiscoverPage: View {
                     HStack {
                       Spacer()
                       Button(action: onManageModules) {
-                        Label(t("自定义发现模块"), systemImage: "slider.horizontal.3")
+                        Label(t("管理发现模块"), systemImage: "slider.horizontal.3")
                           .font(.footnote.weight(.medium))
                           .foregroundStyle(.primary.opacity(0.82))
                           .padding(.horizontal, 16)

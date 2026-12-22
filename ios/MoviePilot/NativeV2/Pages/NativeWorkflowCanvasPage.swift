@@ -51,6 +51,12 @@ struct NativeWorkflowCanvasPage: View {
     .navigationBarTitleDisplayMode(.inline)
     .nativeTopNavigationBar()
     .toolbar(.hidden, for: .tabBar)
+    .onAppear {
+      NativeAgentPetWindowCoordinator.shared.setCanvasOccluded(true)
+    }
+    .onDisappear {
+      NativeAgentPetWindowCoordinator.shared.setCanvasOccluded(false)
+    }
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         Button {

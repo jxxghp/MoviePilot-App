@@ -899,6 +899,10 @@ struct HarmonyPluginAgentPetWebLayer {
             this.dragDy = this.dragStartDy + ev.offsetY;
           })
           .onActionEnd(() => {
+            // 靠近右边缘释放时自动吸附回停靠位，避免轻微误拖后长期悬停遮挡正文。
+            if (Math.abs(this.dragDx) < 60) {
+              this.dragDx = 0;
+            }
             AppStorage.setOrCreate('mp_agent_pet_dx', this.dragDx);
             AppStorage.setOrCreate('mp_agent_pet_dy', this.dragDy);
           })

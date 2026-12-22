@@ -205,7 +205,7 @@ export struct CommunityMedal3DComponent {
   @Prop @Watch('onMedalPropsChanged') medalId: string = 'code';
   @Prop @Watch('onMedalPropsChanged') frontAsset: string = 'code-front-t4.webp';
   @Prop @Watch('onMedalPropsChanged') backAsset: string = 'code-back.webp';
-  @Prop @Watch('onMedalPropsChanged') title: string = '核心代码贡献';
+  @Prop @Watch('onMedalPropsChanged') title: string = '编剧';
   @Prop @Watch('onMedalPropsChanged') subtitle: string = 'Tier 4';
   @Prop @Watch('onMedalPropsChanged') ownerName: string = 'MoviePilot';
   @Prop @Watch('onMedalPropsChanged') earnedDate: string = '2026-11';

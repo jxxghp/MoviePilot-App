@@ -570,6 +570,7 @@ final class NativeAgentPetPassthroughWindow: UIWindow {
 @MainActor
 final class NativeAgentPetWindowState: ObservableObject {
   @Published var isModalOccluded: Bool = false
+  @Published var isCanvasOccluded: Bool = false
   @Published var isSceneActive: Bool = false
   @Published var hardwareSafeArea: EdgeInsets = .init(top: 59, leading: 0, bottom: 34, trailing: 0)
   @Published var presentation = NativeAgentPetPresentationState()
@@ -806,6 +807,13 @@ final class NativeAgentPetWindowCoordinator {
     applyDesiredHitRegion()
   }
 
+  /// 更新工作流画布等全屏编辑页面的遮挡状态，进入时隐藏悬浮入口、退出时恢复。
+  func setCanvasOccluded(_ occluded: Bool) {
+    if windowState.isCanvasOccluded != occluded {
+      windowState.isCanvasOccluded = occluded
+    }
+  }
+
   /// 依据展示状态和实际窗口附着检查控制器层级中的系统模态界面。
   private static func hasPresentedModal(in vc: UIViewController) -> Bool {
     if let presented = vc.presentedViewController {
@@ -967,7 +975,7 @@ private struct NativeAgentPetWindowRootView: View {
   }
 
   private var effectiveVisible: Bool {
-    isVisible && !panelOpen && !windowState.isModalOccluded
+    isVisible && !panelOpen && !windowState.isModalOccluded && !windowState.isCanvasOccluded
   }
 
   var body: some View {
@@ -978,7 +986,7 @@ private struct NativeAgentPetWindowRootView: View {
           pet: pet,
           petStore: petStore,
           isVisible: effectiveVisible,
-          panelOpen: panelOpen || windowState.isModalOccluded,
+          panelOpen: panelOpen || windowState.isModalOccluded || windowState.isCanvasOccluded,
           dockVisible: dockVisible,
           thinking: thinking,
           motionActive: effectiveVisible && windowState.isSceneActive && !reduceMotion,

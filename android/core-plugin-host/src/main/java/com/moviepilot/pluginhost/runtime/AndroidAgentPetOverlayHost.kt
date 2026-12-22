@@ -971,6 +971,10 @@ private fun AndroidPluginAgentPetRuntimeOverlay(
                                     .pointerInput(pet.id) {
                                         detectDragGestures(
                                             onDragEnd = {
+                                                // 靠近右边缘释放时自动吸附回停靠位，避免轻微误拖后悬停遮挡正文。
+                                                if (dragOffX in -120f..120f) {
+                                                    dragOffX = 0f
+                                                }
                                                 prefs.edit()
                                                     .putFloat("renderer_dx", dragOffX)
                                                     .putFloat("renderer_dy", dragOffY)
