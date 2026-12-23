@@ -327,7 +327,11 @@ internal fun checkRoutePermission(
     perms: PermissionsFfi,
     resourceSearchEnabled: Boolean = true,
     musicEnabled: Boolean = true,
+    appAgentEnabled: Boolean = true,
 ): String? {
+    if (!appAgentEnabled && (route is AppRoute.Agent || route == AppRoute.AssistantSettings)) {
+        return "当前服务器已关闭 APP 智能助手功能"
+    }
     if (!musicEnabled && isMusicRoute(route)) return "当前服务器已关闭音乐功能"
     if (!resourceSearchEnabled && isResourceSearchGatedRoute(route)) {
         return "当前服务器已关闭 APP 资源搜索功能"
@@ -410,6 +414,7 @@ fun MoviePilotRootShell(
     val session by repository.session.collectAsState()
     val savedServers by repository.savedServers.collectAsState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val appAgentEnabled by repository.appAgentEnabled.collectAsState()
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val saveableStateHolder = rememberSaveableStateHolder()
@@ -566,7 +571,7 @@ fun MoviePilotRootShell(
         }
         val auth = repository.session.value as? SessionState.Authenticated
         if (auth != null) {
-            val deniedReason = checkRoutePermission(route, auth.permissions, repository.resourceSearchEnabled.value, repository.musicEnabled.value)
+            val deniedReason = checkRoutePermission(route, auth.permissions, repository.resourceSearchEnabled.value, repository.musicEnabled.value, repository.appAgentEnabled.value)
             if (deniedReason != null) {
                 scope.launch { snackbarHostState.showSnackbar(deniedReason) }
                 return
@@ -1633,6 +1638,11 @@ fun MoviePilotRootShell(
     }
     LaunchedEffect(AndroidAgentPetManager.isAgentEnabled, currentRoute) {
         if (!AndroidAgentPetManager.isAgentEnabled && currentRoute is AppRoute.Agent) {
+            popRoute()
+        }
+    }
+    LaunchedEffect(appAgentEnabled, currentRoute) {
+        if (!appAgentEnabled && (currentRoute is AppRoute.Agent || currentRoute == AppRoute.AssistantSettings)) {
             popRoute()
         }
     }

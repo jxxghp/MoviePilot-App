@@ -458,7 +458,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "logs-empty", "logs-failed", "pet-cookie-refresh-once", "animated-images", "plugin-images",
                     "watch-state", "watch-state-refreshed", "vue-no-close", "cookie-artwork", "storage-instances",
                     "file-recognition", "file-recognition-empty", "file-recognition-rejected", "history-pages",
-                    "dashboard-mixed", "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "music-ready", "music-disabled",
+                    "dashboard-mixed", "agent-disabled", "agent-entry-hidden", "resource-search-disabled", "app-policies-disabled", "music-ready", "music-disabled",
                     "music-disabled-refreshed", "music-subscription",
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
                     "agent-directory-pages",
@@ -2455,7 +2455,10 @@ class NativeHandler(BaseHTTPRequestHandler):
                 "data": {"modules": [
                     {"id": "TheMovieDbModule", "name": "TMDB 元数据", "name_i18n": "TMDB 元数据"},
                     {"id": "QbittorrentModule", "name": "Qbittorrent 下载器", "name_i18n": "Qbittorrent 下载器"},
-                ]},
+                ] + ([
+                    {"id": "IndexerModule", "name": "站点索引", "name_i18n": "站点索引"},
+                    {"id": "SubtitleModule", "name": "站点字幕", "name_i18n": "站点字幕"},
+                ] if mode == "app-policies-disabled" else [])},
             })
             return
         if endpoint.startswith("api/v1/system/moduletest/"):
@@ -2499,7 +2502,8 @@ class NativeHandler(BaseHTTPRequestHandler):
                         "AI_AGENT_ENABLE": mode != "agent-disabled",
                         "AI_AGENT_HIDE_ENTRY": mode == "agent-entry-hidden",
                         "AI_AGENT_PET": "",
-                        "APP_RESOURCE_SEARCH_ENABLE": mode != "resource-search-disabled",
+                        "APP_AGENT_ENABLE": mode != "app-policies-disabled",
+                        "APP_RESOURCE_SEARCH_ENABLE": mode not in {"resource-search-disabled", "app-policies-disabled"},
                         **({"MUSIC_ENABLE": False} if mode in {"music-disabled", "music-disabled-refreshed"} else {}),
                     },
                 },

@@ -10,6 +10,7 @@ struct SiteEditorTests {
     let policy = GlobalUserPolicy.parse(from: ["data": ["APP_EDITION": "lite", "AI_AGENT_ENABLE": true]])
     #expect(policy.isLite && !policy.isAgentEnabled && policy.isMusicEnabled)
     let legacy = GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": true])
+    #expect(!policy.canShowAssistantSettings(isAdministrator: true))
     #expect(!legacy.isLite && legacy.isAgentEnabled)
     let editor = try SiteEditor(response: Data(detail.utf8), expectedID: 8)
     let data = try editor.payload(editor.initial, latest: editor, isLite: policy.isLite)

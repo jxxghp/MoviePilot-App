@@ -26,9 +26,18 @@ export class SystemField {
     this.expected = expected;
   }
 
+  /** 系统检查和高级设置使用同一批后端模块 ID，与显示语言无关。 */
+  static isResourceModule(id: string): boolean {
+    return ['indexermodule', 'subtitlemodule', 'filtermodule', 'qbittorrentmodule', 'rtorrentmodule',
+      'transmissionmodule'].includes(id.trim().toLowerCase());
+  }
+
   /** 控件与提交共用依赖条件，隐藏值留在草稿中。 */
   visible(draft: Record<string, string>, search: boolean): boolean {
-    return (search || this.key !== 'AUTO_UPDATE_RESOURCE') && draft[this.key] !== undefined &&
+    if (!search && (['AUTO_UPDATE_RESOURCE', 'DATA_CLEANUP_DOWNLOAD_HISTORY_DAYS', 'DATA_CLEANUP_SITE_USERDATA_DAYS',
+      'DATA_CLEANUP_DOWNLOAD_FAILURE_DAYS', 'MUSIC_SITE_ACCESS_ENABLE'].includes(this.key) ||
+      (this.key.startsWith('module:') && SystemField.isResourceModule(this.key.slice(7))))) { return false; }
+    return draft[this.key] !== undefined &&
       this.parents.every((key: string, index: number) => draft[key] === this.expected[index]);
   }
 

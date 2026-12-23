@@ -88,7 +88,7 @@ interface DeleteModeOption {
 
 const HISTORY_DELETE_MODES: DeleteModeOption[] = [
   { label: '仅删除历史记录', desc: '保留源文件与媒体库整理文件', deleteSrc: false, deleteDest: false, danger: false },
-  { label: '删除历史记录及源文件', desc: '同时清理下载目录中的源文件', deleteSrc: true, deleteDest: false, danger: true },
+  { label: '删除历史记录及源文件', desc: '同时清理原目录中的源文件', deleteSrc: true, deleteDest: false, danger: true },
   { label: '删除历史记录及媒体库文件', desc: '同时移除目标媒体库已整理文件', deleteSrc: false, deleteDest: true, danger: true },
   { label: '同时删除源文件与媒体库文件', desc: '彻底删除记录、源文件与媒体库文件', deleteSrc: true, deleteDest: true, danger: true }
 ];

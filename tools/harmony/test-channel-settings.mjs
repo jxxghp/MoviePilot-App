@@ -140,6 +140,18 @@ test('新版渠道聚合读取、排序、连接/通知/交互 CRUD、凭据轮�
   )
 })
 
+test('渠道审批不默认授予禁用权限，全选和清空不丢失隐藏及扩展事件', () => {
+  const { helper } = createHarness()
+  const selected = ['站点', '资源下载', '智能体', '扩展事件']
+  const options = helper.visibleChannelMessages(helper.CHANNEL_MESSAGE_TYPES, false, false)
+  const all = helper.toggleVisibleMessages(selected, options)
+  assert.deepEqual(Array.from(options), ['整理入库', '订阅', '媒体服务器', '手动处理', '插件', '其它'])
+  assert.deepEqual(Array.from(helper.toggleVisibleMessages(all, options)), selected)
+  assert.deepEqual(Array.from(helper.visibleChannelScopes(['search', 'subscribe', 'download', 'schedule'], false)), ['subscribe', 'schedule'])
+  assert.deepEqual(Array.from(helper.visibleChannelMessages(selected, false, true)), ['智能体', '扩展事件'])
+  assert.deepEqual(Array.from(helper.visibleChannelMessages(selected, true, false)), ['站点', '资源下载', '扩展事件'])
+})
+
 test('拒绝重复渠道、错位规则、损坏的内嵌项和虚构的表单版本', async () => {
   const { repo } = createHarness()
   const { helper } = createHarness()

@@ -18,6 +18,7 @@ const compilerPath = [process.env.DEVECO_SDK_HOME, process.env.HOS_SDK_HOME,
 assert.ok(compilerPath, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
 const ts = require(compilerPath)
 
+/** 提取生产管理器，不加载依赖 ArkUI 的视图构建代码。 */
 function extractManagerSource() {
   const source = fs.readFileSync(
     path.join(root, 'harmony/commons/plugin_host/src/main/ets/runtime/HarmonyAgentPetOverlayHost.ets'),
@@ -34,6 +35,7 @@ const managerCode = ts.transpileModule(extractManagerSource(), {
   reportDiagnostics: true,
 }).outputText
 
+/** 使用隔离的 AppStorage 和受控网络运行助手策略。 */
 function createManagerHarness(repoMock) {
   const storage = new Map()
   const AppStorage = {
@@ -189,8 +191,8 @@ test('源码接线约束：设置页开关、根壳悬浮宿主与聊天页形�
 
   assert.match(settingsSrc, /if \(this\.agentFloatingAvailable\) \{[\s\S]*?显示悬浮智能助手/)
   assert.match(settingsSrc, /if \(!this\.agentFloatingAvailable\) \{ return; \}/)
-  assert.match(indexSrc, /if \(this\.agentFloatingAvailable && this\.showAiMascot\)/)
-  assert.match(indexSrc, /if \(this\.authStage === 'main' && this\.agentFloatingAvailable\)[\s\S]*?bindSheet\(\$\$this\.showAgentPetPicker,\s*this\.agentPetPickerSheetBuilder\(\)/)
+  assert.match(indexSrc, /if \(this\.appAgentEnabled && this\.agentFloatingAvailable && this\.showAiMascot\)/)
+  assert.match(indexSrc, /if \(this\.authStage === 'main' && this\.appAgentEnabled && this\.agentFloatingAvailable\)[\s\S]*?bindSheet\(\$\$this\.showAgentPetPicker,\s*this\.agentPetPickerSheetBuilder\(\)/)
   assert.match(indexSrc, /canOpenPetPicker:\s*this\.agentFloatingAvailable/)
   assert.match(chatSrc, /if \(this\.canOpenPetPicker\)/)
 })

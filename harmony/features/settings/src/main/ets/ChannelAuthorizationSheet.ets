@@ -25,6 +25,7 @@ import {
 } from '@moviepilot/design_system';
 import {
   CHANNEL_SCOPE_OPTIONS,
+  visibleChannelScopes,
   ChannelLabeledOption,
   formatBindingCommand,
   scopeDisplayLabel
@@ -37,6 +38,7 @@ import {
  */
 @Component
 export struct ChannelAuthorizationSheet {
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop isSuperuser: boolean = false;
@@ -71,10 +73,11 @@ export struct ChannelAuthorizationSheet {
   @State private draftDisplayName: string = '';
   @State private draftStatus: string = 'approved';
   @State private draftRole: string = 'member';
-  @State private draftScopes: string[] = ['search', 'subscribe', 'download'];
+  @State private draftScopes: string[] = [];
 
   private disposed: boolean = false;
 
+  /** 进入授权页后读取成员及连接列表。 */
   aboutToAppear(): void {
     this.disposed = false;
     if (this.isSuperuser) {
@@ -82,10 +85,12 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  /** 离开授权页时作废旧请求。 */
   aboutToDisappear(): void {
     this.disposed = true;
   }
 
+  /** 读取当前渠道的授权快照和连接选项。 */
   private async reloadSnapshot(): Promise<void> {
     if (!this.isSuperuser) { return; }
     this.loading = true;
@@ -111,6 +116,7 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  /** 为选定的渠道生成绑定指令。 */
   private async generateBindingCode(): Promise<void> {
     if (this.bindingGenerating) { return; }
     this.bindingGenerating = true;
@@ -133,6 +139,7 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  /** 将当前绑定指令写入系统剪贴板。 */
   private copyBindingCommand(): void {
     const cmd = formatBindingCommand(this.bindingCode);
     if (cmd.length === 0) { return; }
@@ -147,6 +154,7 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  /** 按当前筛选条件返回授权成员。 */
   private filteredMembers(): MpAuthorizationItem[] {
     if (this.filterTab === 0) {
       return this.members.filter((m: MpAuthorizationItem) => m.status === 'pending');
@@ -160,6 +168,7 @@ export struct ChannelAuthorizationSheet {
     return this.members;
   }
 
+  /** 按照实例能力初始化新成员草稿。 */
   private openCreateMember(): void {
     const firstEnabled = this.channels.find((c: MpAuthorizationChannel) => c.enabled) ?? (this.channels.length > 0 ? this.channels[0] : null);
     this.formMode = 'create';
@@ -169,10 +178,11 @@ export struct ChannelAuthorizationSheet {
     this.draftDisplayName = '';
     this.draftStatus = 'approved';
     this.draftRole = 'member';
-    this.draftScopes = ['search', 'subscribe', 'download'];
+    this.draftScopes = visibleChannelScopes(['search', 'subscribe', 'download'], this.resourceSearchEnable);
     this.feedback = '';
   }
 
+  /** 保留既有成员的原始权限，以便无损修改其他字段。 */
   private openEditMember(item: MpAuthorizationItem): void {
     this.formMode = 'edit';
     this.editMemberId = item.id;
@@ -181,10 +191,11 @@ export struct ChannelAuthorizationSheet {
     this.draftDisplayName = item.displayName || item.name;
     this.draftStatus = item.status === 'pending' ? 'approved' : item.status;
     this.draftRole = item.role === 'admin' ? 'admin' : 'member';
-    this.draftScopes = item.scopes && item.scopes.length > 0 ? item.scopes.slice() : ['search', 'subscribe', 'download'];
+    this.draftScopes = item.scopes && item.scopes.length > 0 ? item.scopes.slice() : visibleChannelScopes(['search', 'subscribe', 'download'], this.resourceSearchEnable);
     this.feedback = '';
   }
 
+  /** 切换成员草稿中的单项权限。 */
   private toggleDraftScope(scope: string): void {
     if (this.draftScopes.includes(scope)) {
       this.draftScopes = this.draftScopes.filter((s: string) => s !== scope);
@@ -195,9 +206,13 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  /** 仅为新审批成员授予当前可用的权限，保留已授权成员的既有设置。 */
   private async submitMemberForm(): Promise<void> {
     if (this.busy) { return; }
-    if (this.draftScopes.length === 0) {
+    const member = this.members.find((row: MpAuthorizationItem) => row.id === this.editMemberId);
+    const scopes = this.formMode === 'edit' && member?.status === 'approved' ? this.draftScopes :
+      visibleChannelScopes(this.draftScopes, this.resourceSearchEnable);
+    if (scopes.length === 0) {
       this.feedbackErr = true;
       this.feedback = '请至少选择一项成员能力范围';
       return;
@@ -218,7 +233,7 @@ export struct ChannelAuthorizationSheet {
           this.draftDisplayName.trim(),
           this.draftStatus,
           this.draftRole,
-          this.draftScopes
+          scopes
         );
         this.feedback = '已添加并授权该渠道成员';
       } else {
@@ -226,7 +241,7 @@ export struct ChannelAuthorizationSheet {
           this.editMemberId,
           this.draftStatus,
           this.draftRole,
-          this.draftScopes
+          scopes
         );
         this.feedback = '已更新渠道成员授权';
       }
@@ -278,6 +293,7 @@ export struct ChannelAuthorizationSheet {
     });
   }
 
+  /** 将成员加入或移出批量操作范围。 */
   private toggleBatchSelection(id: string): void {
     if (this.selectedIds.includes(id)) {
       this.selectedIds = this.selectedIds.filter((x: string) => x !== id);
@@ -317,7 +333,7 @@ export struct ChannelAuthorizationSheet {
           MoviePilotRepository.shared().batchAuthorizations(
             action,
             targets,
-            action === 'approve' ? ['search', 'subscribe', 'download'] : undefined,
+            action === 'approve' ? visibleChannelScopes(['search', 'subscribe', 'download'], this.resourceSearchEnable) : undefined,
             action === 'delete' && hasApproved
           ).then(async () => {
             this.selectedIds = [];
@@ -339,6 +355,7 @@ export struct ChannelAuthorizationSheet {
     });
   }
 
+  /** 把成员审批状态转换为显示文字。 */
   private statusBadgeText(status: string): string {
     if (status === 'pending') { return '待审批'; }
     if (status === 'approved') { return '已授权'; }
@@ -346,12 +363,14 @@ export struct ChannelAuthorizationSheet {
     return '已拒绝';
   }
 
+  /** 根据成员审批状态选择徽标颜色。 */
   private statusBadgeColor(status: string): string {
     if (status === 'approved') { return '#34C759'; }
     if (status === 'pending') { return '#F29B38'; }
     return '#E84855';
   }
 
+  /** 展示渠道绑定、授权成员与编辑表单。 */
   build() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
@@ -431,6 +450,7 @@ export struct ChannelAuthorizationSheet {
     .height('100%')
   }
 
+  /** 展示绑定指令和复制操作。 */
   @Builder
   private buildBindingCard() {
     CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
@@ -472,6 +492,7 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  /** 展示成员状态、可操作权限与审批按钮。 */
   @Builder
   private buildMembersSection() {
     Row({ space: 8 }) {
@@ -567,7 +588,7 @@ export struct ChannelAuthorizationSheet {
             if (!this.batchMode) {
               Row({ space: 8 }) {
                 if (auth.scopes && auth.scopes.length > 0) {
-                  Text(auth.scopes.map((s: string) => scopeDisplayLabel(s)).join(' · '))
+                  Text(visibleChannelScopes(auth.scopes, this.resourceSearchEnable).map((s: string) => scopeDisplayLabel(s)).join(' · '))
                     .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1).maxLines(1)
                 } else {
                   Blank()
@@ -578,11 +599,14 @@ export struct ChannelAuthorizationSheet {
                     .backgroundColor('#34C759').fontColor(Color.White)
                     .onClick(async () => {
                       try {
+                        const requested = auth.scopes && auth.scopes.length > 0 ? auth.scopes : ['search', 'subscribe', 'download'];
+                        const allowed = visibleChannelScopes(requested, this.resourceSearchEnable);
+                        if (allowed.length === 0) { this.openEditMember(auth); return; }
                         await MoviePilotRepository.shared().updateAuthorization(
                           auth.id,
                           'approved',
                           auth.role || 'member',
-                          auth.scopes && auth.scopes.length > 0 ? auth.scopes : ['search', 'subscribe', 'download']
+                          allowed
                         );
                         this.feedbackErr = false;
                         this.feedback = `已批准「${auth.name}」`;
@@ -609,6 +633,7 @@ export struct ChannelAuthorizationSheet {
     }
   }
 
+  /** 仅展示本实例可配置的成员权限。 */
   @Builder
   private buildMemberForm() {
     if (this.formMode === 'create') {
@@ -667,7 +692,7 @@ export struct ChannelAuthorizationSheet {
     HarmonyFormSectionHeader({ title: '授权能力范围' })
     CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
       Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-        ForEach(CHANNEL_SCOPE_OPTIONS, (sc: ChannelLabeledOption) => {
+        ForEach(CHANNEL_SCOPE_OPTIONS.filter((opt: ChannelLabeledOption) => visibleChannelScopes([opt.value], this.resourceSearchEnable).length > 0), (sc: ChannelLabeledOption) => {
           NativeAdaptivePill({
             title: sc.label,
             selected: this.draftScopes.includes(sc.value),

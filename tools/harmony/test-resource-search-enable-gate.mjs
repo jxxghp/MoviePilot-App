@@ -35,6 +35,10 @@ const compiledPermissions = ts.transpileModule(permissionSource, {
   reportDiagnostics: true,
 })
 assert.equal(compiledPermissions.diagnostics?.length ?? 0, 0, 'HarmonyPermissions.ets 应无 TypeScript 诊断错误')
+const fieldContract = {}
+vm.runInNewContext(ts.transpileModule(read('harmony/commons/core_rust_bridge/src/main/ets/api/SystemField.ets'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: fieldContract })
 const permissionContract = {}
 vm.runInNewContext(compiledPermissions.outputText, { exports: permissionContract, JSON, Object, Array, String })
 
@@ -97,6 +101,7 @@ function createRepoHarness(getHandler) {
     AppStorage,
     Date,
     require: moduleName => {
+      if (moduleName.endsWith('/SystemField')) return fieldContract
       if (moduleName.endsWith('/RustCoreBridge')) return { RustCoreBridge: rust }
       if (moduleName.endsWith('/HarmonyPermissions')) return permissionContract
       if (moduleName.endsWith('/NativeRcpTransport')) return { NativeRcpTransport: StubTransport }
@@ -563,4 +568,165 @@ test('速率轮询前后台与多窗口切换、失败恢复、迟到回写及�
   await reply({ download_speed: 100 })
   assert.equal(current.down, undefined)
   assert.equal(timers.size, 0)
+})
+
+test('已有点击回调在实例禁用后不能获取站点、搜索资源、查询下载或触发任务', async () => {
+  const { repo, MoviePilotRepository, storage } = createRepoHarness(async () => assert.fail('不应发出请求'))
+  storage.set(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, false)
+  repo.postJson = async () => assert.fail('不应提交任务')
+  assert.equal((await repo.fetchSites()).length, 0)
+  assert.equal((await repo.fetchDownloads(true)).length, 0)
+  assert.equal((await repo.fetchCachedResources()).length, 0)
+  assert.equal((await repo.searchSiteResources('x')).length, 0)
+  assert.equal((await repo.streamSearchSiteResources('x')).length, 0)
+  assert.equal(await repo.pushDownload({}), false)
+  assert.equal((await repo.searchSubscription(3, 'example')).ok, false)
+  assert.equal((await repo.runSchedulerResult('subscribe_search')).ok, false)
+  repo.get = async () => ({ status: 200, body: JSON.stringify(['cookiecloud', 'transfer', 'sitedata_refresh',
+    'agent_heartbeat', 'subscribe_search', 'subscribe_calendar_cache', 'mediaserver_sync'].map(id => ({ id }))) })
+  assert.deepEqual(Array.from(await repo.fetchSchedulers(), row => row.id), ['subscribe_calendar_cache', 'mediaserver_sync'])
+})
+
+test('APP_AGENT_ENABLE 独立于模型开关，旧服务保留设置，失败或过期响应不重开入口', async () => {
+  let data = { AI_AGENT_ENABLE: false }
+  const { repo, MoviePilotRepository, storage } = createRepoHarness(async () => ({
+    status: 200, body: JSON.stringify({ success: true, data }),
+  }))
+  const key = MoviePilotRepository.KEY_APP_AGENT_ENABLE
+  assert.equal(storage.get(key), false)
+  assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
+  assert.equal(storage.get(key), true)
+  data = { APP_EDITION: 'lite', APP_AGENT_ENABLE: true, AI_AGENT_ENABLE: true }
+  assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
+  assert.equal(storage.get(key), false)
+  assert.equal(storage.get(MoviePilotRepository.KEY_LITE_EDITION), true)
+  data = { APP_AGENT_ENABLE: true, AI_AGENT_ENABLE: true, AI_AGENT_HIDE_ENTRY: true }
+  assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, true)
+  assert.equal(storage.get(MoviePilotRepository.KEY_LITE_EDITION), false)
+  assert.equal(storage.get(key), true)
+  const fresh = repo.get
+  let release
+  repo.get = () => new Promise(resolve => { release = resolve })
+  const stale = repo.fetchGlobalAgentPolicy()
+  repo.get = fresh
+  for (const off of [false, 'false', ' OFF ', 0]) {
+    data = { APP_AGENT_ENABLE: off, AI_AGENT_ENABLE: true }
+    assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
+    assert.equal(storage.get(key), false)
+  }
+  release({ status: 200, body: JSON.stringify({ success: true, data: { APP_AGENT_ENABLE: true } }) })
+  assert.equal((await stale).enabled, false)
+  assert.equal(storage.get(key), false)
+  for (const body of ['invalid', '{"success":false,"data":{}}', '{"success":true,"data":null}']) {
+    repo.get = async () => ({ status: 200, body })
+    assert.equal(await repo.fetchGlobalAgentPolicy(), null)
+    assert.equal(storage.get(key), false)
+  }
+  repo.get = fresh
+  data = { APP_AGENT_ENABLE: true, AI_AGENT_ENABLE: false }
+  assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
+  assert.equal(storage.get(key), true)
+  repo.clearSession()
+  assert.equal(storage.get(key), false)
+})
+
+test('关闭对应能力时仅过滤站点认证及相关消息，保留其他手动提醒、订阅和更新消息', () => {
+  const source = read('harmony/features/dashboard/src/main/ets/DashboardPages.ets')
+  const start = source.indexOf('  private messageTabs()')
+  const end = source.indexOf('  private async loadMessages(', start)
+  assert.ok(start > 0 && end > start)
+  const output = ts.transpileModule('export class Inbox { ' + source.slice(start, end) + ' }', {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  })
+  const exports = {}
+  vm.runInNewContext(output.outputText, { exports })
+  const messages = [
+    { category: '手动处理', title: 'MoviePilot用户认证', text: '用户认证失败，站点相关功能将无法使用！' },
+    { category: '系统', title: 'MoviePilot用户认证成功', text: '使用站点：示例' },
+    { category: '站点' }, { category: '资源下载' }, { category: '智能体' },
+    { category: '手动处理', title: '用户认证', text: '请重新登录' },
+    { category: '系统', title: '应用更新', text: '已下载更新' }, { category: '订阅' },
+  ]
+  const inbox = Object.assign(new exports.Inbox(), { messageTabIndex: 0, messages, resourceSearchEnable: false, appAgentEnabled: false })
+  assert.deepEqual(inbox.filteredMessages(), messages.slice(5))
+  inbox.appAgentEnabled = true
+  assert.deepEqual(inbox.filteredMessages(), messages.slice(4))
+  inbox.resourceSearchEnable = true
+  assert.deepEqual(inbox.filteredMessages(), messages)
+})
+
+/** 隔离执行系统检查的真实排队、进度、状态筛选与单项复测代码。 */
+function diagnosticsPage(MoviePilotRepository) {
+  const source = read('harmony/features/dashboard/src/main/ets/DashboardPages.ets')
+  const start = source.indexOf('  private onHealthPolicyChanged()')
+  const end = source.indexOf('  private async fetchStructuredLogs(', start)
+  assert.ok(start > 0 && end > start)
+  const code = ts.transpileModule('export class Diagnostics { ' + source.slice(start, end) + ' }', {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+  })
+  const exports = {}
+  vm.runInNewContext(code.outputText, { exports, MoviePilotRepository })
+  return Object.assign(new exports.Diagnostics(), {
+    initialSection: 'check', healthGeneration: 0, isCheckingHealth: false, healthModules: [], disposed: false,
+    resourceSearchEnable: MoviePilotRepository.isResourceSearchEnabled(),
+  })
+}
+
+const resourceModuleIds = ['IndexerModule', 'SubtitleModule', 'FilterModule', 'QbittorrentModule', 'RtorrentModule', 'TransmissionModule']
+
+test('关闭资源功能后不列举、不检测站点模块，保留媒体信息及自定义模块，开启后可重新检查', async () => {
+  const ids = [...resourceModuleIds, 'FileManagerModule', 'TheMovieDbModule', 'UnknownModule']
+  const calls = []
+  const { repo, MoviePilotRepository, storage } = createRepoHarness(async path => {
+    if (path[1] === 'modulelist') return { status: 200, body: JSON.stringify({ success: true, data: {
+      modules: ids.map(id => ({ id, name_i18n: 'Localized name' })),
+    } }) }
+    calls.push(path[2])
+    return { status: 200, body: '{"success":true}' }
+  })
+  storage.set(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, false)
+  const view = diagnosticsPage(MoviePilotRepository)
+  await view.runHealthCheck()
+  assert.deepEqual(calls, ids.slice(-3))
+  assert.equal(view.healthCountByState('ok'), 3)
+  assert.equal(view.healthProgress, 1)
+  for (const id of resourceModuleIds) {
+    await view.retestSingleModule(id)
+    assert.equal((await repo.testSystemModule(id)).state, 'disabled')
+  }
+  assert.equal(calls.length, 3)
+  storage.set(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, true)
+  await view.runHealthCheck()
+  assert.deepEqual(calls.slice(3), ids)
+  assert.equal(view.healthCountByState('ok'), ids.length)
+})
+
+test('检测途中关闭站点资源，剔除旧结果和在途模块后继续检查下一项且进度正确', async () => {
+  let release, started
+  const pending = new Promise(resolve => { started = resolve })
+  const calls = []
+  const { MoviePilotRepository, storage } = createRepoHarness(async path => {
+    if (path[1] === 'modulelist') return { status: 200, body: JSON.stringify({ modules:
+      ['FilterModule', 'RedisModule', 'IndexerModule', 'SubtitleModule', 'TheTvDbModule'].map(id => ({ id })) }) }
+    calls.push(path[2])
+    if (path[2] === 'IndexerModule') {
+      started()
+      return new Promise(resolve => { release = resolve })
+    }
+    return { status: 200, body: '{"success":true}' }
+  })
+  const view = diagnosticsPage(MoviePilotRepository)
+  const run = view.runHealthCheck()
+  await pending
+  storage.set(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE, false)
+  view.resourceSearchEnable = false
+  view.onHealthPolicyChanged()
+  assert.equal(view.healthProgress, 0.5)
+  release({ status: 200, body: '{"success":false,"message":"late"}' })
+  await run
+  assert.deepEqual(calls, ['FilterModule', 'RedisModule', 'IndexerModule', 'TheTvDbModule'])
+  assert.deepEqual(Array.from(view.filteredHealthModules(), row => row.id), ['RedisModule', 'TheTvDbModule'])
+  assert.equal(view.healthCountByState('failed'), 0)
+  assert.equal(view.healthProgress, 1)
+  assert.equal(view.isCheckingHealth, false)
 })

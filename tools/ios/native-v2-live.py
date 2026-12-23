@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""交互式验证本机 3001 后端；凭据仅存在内存，原始登录活动结果在取证后销毁。"""
+"""交互式验证本机后端或 HTTPS 演示服务；凭据仅存在内存，原始登录活动结果在取证后销毁。"""
 
 import argparse
 import getpass
@@ -16,7 +16,7 @@ import subprocess
 import threading
 import tempfile
 from urllib.error import HTTPError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -788,14 +788,22 @@ def main():
     parser.add_argument("--project", type=Path, default=Path("ios/MoviePilot.xcodeproj"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
-        "--target", choices=("media", "plugins", "agent", "agent-history", "agent-empty", "settings", "workflow", "dashboard", "file-recognition"),
+        "--target", choices=("media", "plugins", "agent", "agent-history", "agent-empty", "settings", "workflow", "dashboard", "file-recognition", "app-policy"),
         default="media",
     )
     parser.add_argument("--backend-port", type=int, default=3001)
     parser.add_argument("--username", default="admin")
+    parser.add_argument("--backend-url", help="仅 app-policy 只读核验允许指定 HTTPS 演示服务地址，不接受内嵌凭据")
+    parser.add_argument("--policy-admin", action="store_true", help="app-policy 追加管理员专属系统检查，只读不保存")
     parser.add_argument("--agent-access-log", type=Path, help="agent-empty 详情 GET 验收所需的本任务外置私有 access 日志（只读）")
     args = parser.parse_args()
     backend_url = backend_api_base(args.backend_port).removesuffix("api/v1/")
+    if args.backend_url:
+        parsed = urlsplit(args.backend_url)
+        if (args.target != "app-policy" or parsed.scheme != "https" or not parsed.hostname
+                or parsed.username or parsed.password or parsed.query or parsed.fragment):
+            parser.error("远程地址仅允许 app-policy 的纯 HTTPS 服务地址")
+        backend_url = args.backend_url.rstrip("/") + "/"
     output = args.output.resolve()
     permitted = (
         Path("/Volumes/DISK/TmpBuild").resolve(),
@@ -848,6 +856,9 @@ def main():
     environment = dict(os.environ)
     environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_LIVE_INPUT_PORT"] = str(server.server_port)
     environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_LIVE_NONCE"] = server.nonce
+    if args.target == "app-policy":
+        environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] = "app-policy-check"
+        environment["TEST_RUNNER_MOVIEPILOT_NATIVE_V2_POLICY_ADMIN"] = "1" if args.policy_admin else "0"
     environment["DEVELOPER_DIR"] = "/Applications/Xcode.app/Contents/Developer"
     temporary = live_temporary_root() / ("native-v2-live-" + secrets.token_hex(8))
     temporary.mkdir(parents=True)
@@ -886,6 +897,7 @@ def main():
         "-maximum-test-execution-time-allowance", "900",
         "-only-testing:MoviePilotUITests/NativeV2EntryTests/" + (
             {"media": "testLiveBackendReadOnlyMediaScreens",
+             "app-policy": "testLiveBackendReadOnlyMediaScreens",
              "plugins": "testLivePluginFormsAndVueSheetTakeover",
              "agent": "testLiveAgentPetRestoresAfterDialogs",
              "agent-history": "testLiveBackendAgentHistoryRestoresCanonicalMessages",
@@ -983,7 +995,7 @@ def main():
             if match is not None
         )
         evidence["failedSourceLines"] = sorted(source_lines)
-        if args.target in ("dashboard", "agent-history", "agent-empty", "file-recognition"):
+        if args.target in ("dashboard", "agent-history", "agent-empty", "file-recognition", "app-policy"):
             # XCTest 失败详情可能包含真实卡片的无障碍树；该目标只保留计数与测试源码行号。
             evidence.pop("failureDetails", None)
             evidence.pop("runnerErrors", None)

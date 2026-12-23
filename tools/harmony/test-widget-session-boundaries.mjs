@@ -204,7 +204,7 @@ function environment({ now = null, token = 'A-token', notificationEnabled = true
     async clearWidgetSnapshot() { this.clearSnapshotCalls++; await pref.delete('mp_widget_snapshot_v1'); await pref.flush() },
   }
   const background = { hasGrant: () => false, async disable() {} }
-  const core = { ...session, MoviePilotRepository: { shared: () => repo }, NativeHuksStore: { shared: () => huks },
+  const core = { ...session, MoviePilotRepository: { shared: () => repo, isResourceSearchEnabled: () => true }, NativeHuksStore: { shared: () => huks },
     NativeWidgetBackground: background,
     formatByteSize: String, formatSpeed: String }
   const loadForm = () => {
@@ -929,6 +929,29 @@ test('真实播放桥写入 scoped envelope，系统重新投影保持曲目信�
   assert.equal(h.updates.at(-1).value.title, 'Current track')
   const projected = h.add(h.loadForm(), 'MoviePilotNowPlayingWidget')
   assert.equal(projected.active, true); assert.equal(projected.title, 'Current track'); assert.equal(projected.statusText, '')
+})
+
+test('资源开关关闭后不获取下载任务，卡片跳过下载状态并停止展示速度', async () => {
+  const h = environment(); await h.activate()
+  const form = h.loadForm()
+  h.add(form, 'MoviePilotWidget', 'gated')
+  let downloads = 0
+  h.repo.fetchDownloads = async () => { downloads++; return [] }
+  await h.service.syncAll(h.ctx, true)
+  assert.equal(downloads, 1)
+  form.onFormEvent('gated', 'cycleContent')
+  assert.equal(h.updates.at(-1).value.content, 'downloads')
+  h.core.MoviePilotRepository.isResourceSearchEnabled = () => false
+  await h.service.syncAll(h.ctx, true)
+  const hidden = JSON.parse(h.values.get('mp_widget_snapshot_v1'))
+  assert.equal(downloads, 1)
+  assert.equal(hidden.downloads, undefined)
+  assert.equal(hidden.speed, undefined)
+  assert.equal(hidden.overview.metrics.some(m => ['dl', 'ul'].includes(m.id)), false)
+  form.onUpdateForm('gated')
+  assert.equal(h.updates.at(-1).value.content, 'overview')
+  form.onFormEvent('gated', 'cycleContent')
+  assert.equal(h.updates.at(-1).value.content, 'imports')
 })
 
 test('真实 widget.update 不接纳历史 raw，runtime 单项保留自身期限且 list 拒绝旧归属', async () => {

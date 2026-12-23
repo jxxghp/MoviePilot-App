@@ -33,7 +33,21 @@ public struct SystemField: Sendable {
 
   /// 资源搜索关闭时不展示该项，联动隐藏值保留在配置基线中。
   public func visible(in draft: [String: String], search: Bool) -> Bool {
-    if !search && key == "AUTO_UPDATE_RESOURCE" { return false }
+    if !search {
+      if [
+        "AUTO_UPDATE_RESOURCE", "DATA_CLEANUP_DOWNLOAD_HISTORY_DAYS",
+        "DATA_CLEANUP_SITE_USERDATA_DAYS", "DATA_CLEANUP_DOWNLOAD_FAILURE_DAYS",
+        "MUSIC_SITE_ACCESS_ENABLE",
+      ].contains(key) {
+        return false
+      }
+      if key.hasPrefix("module:"),
+        !GlobalUserPolicy(isResourceSearchEnabled: false).allowsHealthModule(
+          id: String(key.dropFirst("module:".count)))
+      {
+        return false
+      }
+    }
     return draft[key] != nil && zip(parents, expected).allSatisfy { draft[$0] == $1 }
   }
 

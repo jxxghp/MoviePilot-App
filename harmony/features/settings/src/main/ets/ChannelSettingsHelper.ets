@@ -36,7 +36,18 @@ export const CHANNEL_MESSAGE_TYPES: string[] = [
   '其它'
 ];
 
-/** 批量选择只影响当前可见的事件，保留扩展项及隐藏的站点。 */
+/** 按实例公开能力筛选通知选项；只处理已知分类，保留扩展类型。 */
+export function visibleChannelMessages(types: string[], resources: boolean, assistant: boolean): string[] {
+  return types.filter((type: string) => (resources || (type !== '站点' && type !== '资源下载')) &&
+    (assistant || type !== '智能体'));
+}
+
+/** 新建、批量审批和权限展示遵循相同范围；原有授权中的隐藏权限不做改写。 */
+export function visibleChannelScopes(scopes: string[], resources: boolean): string[] {
+  return scopes.filter((scope: string) => resources || (scope !== 'download' && scope !== 'search'));
+}
+
+/** 批量选择只影响当前可见的事件，保留扩展项和已隐藏的设置。 */
 export function toggleVisibleMessages(selected: string[], available: string[]): string[] {
   if (available.every((item: string) => selected.includes(item))) {
     return selected.filter((item: string) => !available.includes(item));

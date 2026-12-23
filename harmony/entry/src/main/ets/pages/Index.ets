@@ -124,6 +124,7 @@ struct Index {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) showAiMascot: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED) allowSelfSigned: boolean = false;
+  @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) @Watch('onAgentPolicyChanged') appAgentEnabled: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_ENABLED) @Watch('onAgentPolicyChanged') agentEnabled: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) @Watch('onAgentPolicyChanged') agentFloatingAvailable: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
@@ -255,11 +256,12 @@ struct Index {
     }
   }
 
+  /** 全局策略从任意页面刷新时立即撤下不可用的助手入口与当前会话页。 */
   private onAgentPolicyChanged(): void {
-    if (!this.agentFloatingAvailable) {
+    if (!this.appAgentEnabled || !this.agentFloatingAvailable) {
       this.showAgentPetPicker = false;
     }
-    if (!this.agentEnabled && this.currentRoute() === 'agent') {
+    if ((!this.appAgentEnabled || !this.agentEnabled) && this.currentRoute() === 'agent') {
       this.popRoute();
     }
   }
@@ -572,7 +574,7 @@ struct Index {
           });
         }
       } else if (kind === 'agent') {
-        if (this.agentEnabled || HarmonyAgentPetManager.shared().isAgentEnabled()) {
+        if (this.appAgentEnabled && (this.agentEnabled || HarmonyAgentPetManager.shared().isAgentEnabled())) {
           this.pushRoute('agent');
         }
       } else if (kind === 'music' && this.musicEnabled) {
@@ -873,7 +875,7 @@ struct Index {
   /** 返回被停用的 Tab 时重新验证其每个页面的权限和当前功能开关。 */
   private deniedSavedRoute(state: HarmonyTabRouteState): string {
     for (const route of state.routes) {
-      if (route === 'agent' && !this.agentEnabled) { return '智能助手已停用'; }
+      if (route === 'agent' && (!this.appAgentEnabled || !this.agentEnabled)) { return '智能助手已停用'; }
       const denied = harmonyRouteDeniedReason(this.permissionRouteName(route, state.exploreSource),
         this.permissionState, this.resourceSearchEnable, this.musicEnabled);
       if (denied.length > 0) { return denied; }
@@ -1615,7 +1617,7 @@ struct Index {
           onBack: () => this.popRoute(),
           onOpenMedia: (it: MpMediaItem) => this.openMediaSmart(it)
         })
-      } else if (this.currentRoute() === 'agent') {
+      } else if (this.currentRoute() === 'agent' && this.appAgentEnabled) {
         HarmonyAgentChatPage({
           canOpenPetPicker: this.agentFloatingAvailable,
           onBack: () => this.popRoute(),
@@ -1875,7 +1877,7 @@ struct Index {
       }
 
       if (!this.hydratingSession && this.authStage === 'main' && !this.activePlayer) {
-        if (this.agentFloatingAvailable && this.showAiMascot) {
+        if (this.appAgentEnabled && this.agentFloatingAvailable && this.showAiMascot) {
           HarmonyAgentPetOverlayHost({
             serverUrl: this.serverUrl,
             authToken: MoviePilotRepository.shared().token,
@@ -1890,7 +1892,7 @@ struct Index {
             isWideLayout: this.isWideLayout(),
             miniMusicVisible: this.miniMusic !== null,
             onOpenAgent: (_draft: string) => {
-              if (this.agentEnabled && this.currentRoute() !== 'agent') {
+              if (this.appAgentEnabled && this.agentEnabled && this.currentRoute() !== 'agent') {
                 this.pushRoute('agent');
               }
             },
@@ -1917,7 +1919,7 @@ struct Index {
           }
         })
       }
-      if (this.authStage === 'main' && this.agentFloatingAvailable) {
+      if (this.authStage === 'main' && this.appAgentEnabled && this.agentFloatingAvailable) {
         Row().width(0).height(0).bindSheet($$this.showAgentPetPicker, this.agentPetPickerSheetBuilder(), {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),

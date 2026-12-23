@@ -316,8 +316,15 @@ struct NativeDiagnosticsToolsPage: View {
 
   // MARK: - 1. 系统检查（进度条 + 总数/正常/未启用/异常统计 + 状态筛选）
 
+  /// 列表与统计共用功能策略过滤后的模块，刷新开关时同步隐藏已加载的站点结果。
+  private var visibleHealthModules: [NativeHealthModuleRow] {
+    modules.filter { policyStore.policy.allowsHealthModule(id: $0.id) }
+  }
+
+  /// 在功能范围内应用用户选择的检测状态筛选。
   private var filteredHealthModules: [NativeHealthModuleRow] {
-    switch healthFilter {
+    let modules = visibleHealthModules
+    return switch healthFilter {
     case .all: modules
     case .failed: modules.filter { $0.state == .failed }
     case .ok: modules.filter { $0.state == .ok }
@@ -326,10 +333,13 @@ struct NativeDiagnosticsToolsPage: View {
   }
 
   private var healthContent: some View {
+    let modules = visibleHealthModules
     let okCount = modules.filter { $0.state == .ok }.count
     let failedCount = modules.filter { $0.state == .failed }.count
     let disabledCount = modules.filter { $0.state == .disabled }.count
     let testedCount = okCount + failedCount + disabledCount
+    let healthProgress =
+      modules.isEmpty ? self.healthProgress : Double(testedCount) / Double(modules.count)
     return VStack(alignment: .leading, spacing: 12) {
       CinematicPanel(padding: 15) {
         VStack(alignment: .leading, spacing: 12) {
@@ -436,6 +446,7 @@ struct NativeDiagnosticsToolsPage: View {
               }
             }
           }
+          .accessibilityIdentifier("native-health-module-\(mod.id)")
         }
       }
     }
@@ -1616,12 +1627,14 @@ struct NativeDiagnosticsToolsPage: View {
     }
   }
 
+  /// 先同步实例策略，再仅对允许展示的模块发起检测，防止隐藏模块计入统计或触发请求。
   private func runHealthCheck() async {
     guard !isCheckingHealth else { return }
     isCheckingHealth = true
     healthProgress = 0
     healthFilter = .all
     defer { isCheckingHealth = false }
+    _ = await policyStore.ensureLoaded()
     do {
       let endpoint = try APIEndpoint(path: ["system", "modulelist"])
       let wrapper = try await session.request(
@@ -1641,6 +1654,7 @@ struct NativeDiagnosticsToolsPage: View {
       }
       for index in modules.indices {
         guard !Task.isCancelled else { return }
+        guard policyStore.policy.allowsHealthModule(id: modules[index].id) else { continue }
         modules[index].isTesting = true
         let id = modules[index].id
         do {
@@ -2396,10 +2410,12 @@ private enum NativeLogParser {
 
 // MARK: - 解码与展示模型
 
+/// 系统检查单项生命周期，统计只消费功能策略允许的条目。
 private enum NativeHealthState {
   case pending, ok, disabled, failed
 }
 
+/// 以稳定模块标识关联结果，供列表、进度和状态筛选复用。
 private struct NativeHealthModuleRow: Identifiable {
   let id: String
   let displayName: String
@@ -2408,7 +2424,9 @@ private struct NativeHealthModuleRow: Identifiable {
   var isTesting: Bool
 }
 
+/// 后端已启用模块列表，名称只用于展示，功能门禁使用模块 ID。
 private struct NativeModuleListPayload: Decodable, Sendable {
+  /// 单个已启用模块的最小展示声明。
   struct Item: Decodable, Sendable {
     let id: String
     let name: String?

@@ -834,7 +834,7 @@ export struct HarmonyMediaServerDetailPage {
 
     this.subscribeTarget = proxy;
     this.subscribeSeason = sn;
-    this.subscribeMode = this.libraryComplete === true ? (sn !== undefined ? 2 : 1) : 0;
+    this.subscribeMode = this.resourceSearchEnable && this.libraryComplete === true ? (sn !== undefined ? 2 : 1) : 0;
     this.subscribeQuality = '';
     this.subscribeResolution = '';
     this.subscribeEffect = '';
@@ -851,9 +851,9 @@ export struct HarmonyMediaServerDetailPage {
     this.mutatingSubscribe = true;
     this.userMutatedSubscribe = true;
     const options: MpSubscribeCreateOptions = {
-      bestVersion: this.subscribeMode > 0, bestVersionFull: this.subscribeMode === 2,
+      bestVersion: this.resourceSearchEnable && this.subscribeMode > 0, bestVersionFull: this.resourceSearchEnable && this.subscribeMode === 2,
       quality: this.subscribeQuality, resolution: this.subscribeResolution,
-      effect: this.subscribeEffect, keyword: this.subscribeKeyword
+      effect: this.subscribeEffect, keyword: this.resourceSearchEnable ? this.subscribeKeyword : ''
     };
     try {
       const res = await MoviePilotRepository.shared().addSubscribeWithMessage(proxy, sn, options);
@@ -1096,7 +1096,7 @@ export struct HarmonyMediaServerDetailPage {
   subscribeOptionsBuilder() {
     Column({ space: 12 }) {
       HarmonySheetHeader({
-        title: this.subscribeMode > 0 ? '洗版订阅' : '添加订阅',
+        title: this.resourceSearchEnable && this.subscribeMode > 0 ? '洗版订阅' : '添加订阅',
         cancelText: '取消',
         actionText: this.mutatingSubscribe ? '提交中…' : '确认添加',
         actionEnabled: !this.mutatingSubscribe,
@@ -1118,17 +1118,19 @@ export struct HarmonyMediaServerDetailPage {
                   .fontColor(mpSecondaryText(this.isDark))
                   .width('100%')
               }
-              Row({ space: 8 }) {
-                NativeAdaptivePill({ title: '普通订阅', selected: this.subscribeMode === 0, onTap: () => { this.subscribeMode = 0; } })
-                NativeAdaptivePill({ title: '自动洗版', selected: this.subscribeMode === 1, onTap: () => { this.subscribeMode = 1; } })
-                if (this.subscribeSeason !== undefined) {
-                  NativeAdaptivePill({ title: '全集洗版', selected: this.subscribeMode === 2, onTap: () => { this.subscribeMode = 2; } })
-                }
-              }.width('100%')
-              Text('洗版会重新寻找更高优先级资源；全集洗版只接受完整季合集。')
-                .fontSize(12)
-                .fontColor(mpSecondaryText(this.isDark))
-                .width('100%')
+              if (this.resourceSearchEnable) {
+                Row({ space: 8 }) {
+                  NativeAdaptivePill({ title: '普通订阅', selected: this.subscribeMode === 0, onTap: () => { this.subscribeMode = 0; } })
+                  NativeAdaptivePill({ title: '自动洗版', selected: this.subscribeMode === 1, onTap: () => { this.subscribeMode = 1; } })
+                  if (this.subscribeSeason !== undefined) {
+                    NativeAdaptivePill({ title: '全集洗版', selected: this.subscribeMode === 2, onTap: () => { this.subscribeMode = 2; } })
+                  }
+                }.width('100%')
+                Text('洗版会重新寻找更高优先级资源；全集洗版只接受完整季合集。')
+                  .fontSize(12)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .width('100%')
+              }
             }.width('100%').alignItems(HorizontalAlign.Start)
           }
 
@@ -1944,7 +1946,7 @@ export struct HarmonyMediaServerDetailPage {
                     SymbolGlyph($r('sys.symbol.bookmark_fill'))
                       .fontSize(16)
                       .fontColor([mpPrimaryText(this.isDark)])
-                    Text(this.mutatingSubscribe ? '处理中…' : (this.libraryComplete === true ? '洗版' : '添加订阅'))
+                    Text(this.mutatingSubscribe ? '处理中…' : (this.resourceSearchEnable && this.libraryComplete === true ? '洗版' : '添加订阅'))
                       .fontSize(14.5)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(mpPrimaryText(this.isDark))

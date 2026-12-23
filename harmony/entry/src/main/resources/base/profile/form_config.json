@@ -3,7 +3,7 @@
     {
       "name": "MoviePilotWidget",
       "displayName": "MoviePilot",
-      "description": "查看系统概览、下载状态、近期入库与订阅进度",
+      "description": "查看系统概览、近期入库与订阅进度",
       "src": "./ets/widget/WidgetCard.ets",
       "uiSyntax": "arkts",
       "window": { "designWidth": 720, "autoDesignWidth": true },

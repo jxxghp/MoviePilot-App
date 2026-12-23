@@ -639,7 +639,7 @@ export struct HarmonySubscriptionsPage {
   private async openFilesSheet(sub: MpSubscribeItem): Promise<void> {
     this.filesTargetSub = sub;
     this.filesInfo = null;
-    this.filesModeIdx = 0;
+    this.filesModeIdx = this.resourceSearchEnable ? 0 : 1;
     this.filesStatusFilter = '全部';
     this.loadingFiles = true;
     this.showFilesSheet = true;
@@ -697,25 +697,29 @@ export struct HarmonySubscriptionsPage {
     }
   }
 
+  /** 只从当前可用的文件来源推导状态。 */
   private episodeFileStatus(ep: MpSubscribeEpisodeFiles): string {
     if (ep.libraries.length > 0) { return '已入库'; }
-    if (ep.downloads.length > 0) { return '已下载'; }
+    if (this.resourceSearchEnable && ep.downloads.length > 0) { return '已下载'; }
     return '待入库';
   }
 
+  /** 按当前文件状态选择标签颜色。 */
   private episodeFileStatusTint(statusLabel: string): string {
     if (statusLabel === '已入库') { return '#34C759'; }
     if (statusLabel === '已下载') { return '#317AF7'; }
     return '#F29B38';
   }
 
+  /** 关停资源功能后不再按历史任务筛选媒体库。 */
   private episodeMatchesFileFilter(ep: MpSubscribeEpisodeFiles, filterLabel: string): boolean {
     if (filterLabel === '全部') { return true; }
     if (filterLabel === '已入库') { return ep.libraries.length > 0; }
-    if (filterLabel === '已下载') { return ep.downloads.length > 0; }
+    if (filterLabel === '已下载') { return !this.resourceSearchEnable || ep.downloads.length > 0; }
     return ep.libraries.length === 0;
   }
 
+  /** 按可用文件来源计算筛选数量。 */
   private countEpisodesByFileStatus(filterLabel: string): number {
     if (!this.filesInfo) { return 0; }
     const all = this.filesInfo.episodes;
@@ -723,6 +727,7 @@ export struct HarmonySubscriptionsPage {
     return all.filter((e: MpSubscribeEpisodeFiles) => this.episodeMatchesFileFilter(e, filterLabel)).length;
   }
 
+  /** 根据当前文件筛选项返回匹配的剧集。 */
   private filteredFileEpisodes(): MpSubscribeEpisodeFiles[] {
     if (!this.filesInfo) { return []; }
     if (this.filesStatusFilter === '全部') {
@@ -733,6 +738,7 @@ export struct HarmonySubscriptionsPage {
     );
   }
 
+  /** 计算订阅关联的任务文件总数。 */
   private totalDownloadFileCount(): number {
     if (!this.filesInfo) { return 0; }
     let sum = 0;
@@ -742,6 +748,7 @@ export struct HarmonySubscriptionsPage {
     return sum;
   }
 
+  /** 统计媒体库中已关联的文件。 */
   private totalLibraryFileCount(): number {
     if (!this.filesInfo) { return 0; }
     let sum = 0;
@@ -1313,7 +1320,7 @@ export struct HarmonySubscriptionsPage {
                         text: this.subscribeStateLabel((this.filesInfo?.subscribe ?? this.filesTargetSub)!.state),
                         tintHex: this.subscribeStateTint((this.filesInfo?.subscribe ?? this.filesTargetSub)!.state)
                       })
-                      if ((this.filesInfo?.subscribe ?? this.filesTargetSub)!.bestVersion) {
+                      if (this.resourceSearchEnable && (this.filesInfo?.subscribe ?? this.filesTargetSub)!.bestVersion) {
                         NativeAdaptiveBadge({ text: '洗版', tintHex: '#9333EA' })
                       }
                     }
@@ -1332,12 +1339,14 @@ export struct HarmonySubscriptionsPage {
 
                 if (this.filesInfo) {
                   Row({ space: 8 }) {
-                    this.filesStatCardBuilder(
-                      '已下载',
-                      `${this.filesInfo.downloadedCount}/${this.filesInfo.totalCount}`,
-                      this.accentHex,
-                      this.filesInfo.totalCount > 0 ? (this.filesInfo.downloadedCount * 100) / this.filesInfo.totalCount : 0
-                    )
+                    if (this.resourceSearchEnable) {
+                      this.filesStatCardBuilder(
+                        '已下载',
+                        `${this.filesInfo.downloadedCount}/${this.filesInfo.totalCount}`,
+                        this.accentHex,
+                        this.filesInfo.totalCount > 0 ? (this.filesInfo.downloadedCount * 100) / this.filesInfo.totalCount : 0
+                      )
+                    }
                     this.filesStatCardBuilder(
                       '已入库',
                       `${this.filesInfo.libraryCount}/${this.filesInfo.totalCount}`,
@@ -1376,20 +1385,21 @@ export struct HarmonySubscriptionsPage {
           }
 
           // 2. 模式切换（下载文件 / 媒体库文件）与状态筛选胶囊
-          HarmonySegmentedSwitch({
-            options: this.filesInfo
-              ? [`下载文件 (${this.totalDownloadFileCount()})`, `媒体库文件 (${this.totalLibraryFileCount()})`]
-              : ['下载文件', '媒体库文件'],
-            selectedIndex: this.filesModeIdx,
-            onSelect: (idx: number) => { this.filesModeIdx = idx; }
-          })
-
+          if (this.resourceSearchEnable) {
+            HarmonySegmentedSwitch({
+              options: this.filesInfo
+                ? [`下载文件 (${this.totalDownloadFileCount()})`, `媒体库文件 (${this.totalLibraryFileCount()})`]
+                : ['下载文件', '媒体库文件'],
+              selectedIndex: this.filesModeIdx,
+              onSelect: (idx: number) => { this.filesModeIdx = idx; }
+            })
+          }
           Scroll() {
             Row({ space: 8 }) {
-              ForEach(['全部', '已入库', '已下载', '待入库'], (st: string) => {
+              ForEach(this.resourceSearchEnable ? ['全部', '已入库', '已下载', '待入库'] : ['全部', '已入库', '待入库'], (st: string) => {
                 NativeAdaptivePill({
                   title: (this.loadingFiles && !this.filesInfo) ? st : `${st} ${this.countEpisodesByFileStatus(st)}`,
-                  selected: this.filesStatusFilter === st,
+                  selected: (!this.resourceSearchEnable && this.filesStatusFilter === '已下载' ? '全部' : this.filesStatusFilter) === st,
                   onTap: () => { this.filesStatusFilter = st; }
                 })
               }, (st: string) => `file_st_${st}_${(this.loadingFiles && !this.filesInfo) ? 'ld' : this.countEpisodesByFileStatus(st)}`)
@@ -1494,7 +1504,7 @@ export struct HarmonySubscriptionsPage {
                   .width('100%')
                   .alignItems(VerticalAlign.Top)
 
-                  if (this.filesModeIdx === 0) {
+                  if (this.resourceSearchEnable && this.filesModeIdx === 0) {
                     if (ep.downloads.length > 0) {
                       ForEach(ep.downloads, (dl: MpSubscribeDownloadFile, dIdx: number) => {
                         this.downloadFileItemCardBuilder(dl)
@@ -1511,7 +1521,7 @@ export struct HarmonySubscriptionsPage {
                         this.libraryFileItemCardBuilder(lib, this.filesInfo?.subscribe ?? this.filesTargetSub)
                       }, (lib: MpSubscribeLibraryFile, lIdx: number) => `${ep.episodeKey}_lib_${lIdx}_${lib.itemId}_${lib.filePath}`)
                     } else {
-                      Text(ep.downloads.length > 0 ? '已有下载文件记录，等待整理入库' : '尚未入库媒体库')
+                      Text(this.resourceSearchEnable && ep.downloads.length > 0 ? '已有下载文件记录，等待整理入库' : '尚未入库媒体库')
                         .fontSize(12)
                         .fontColor(mpSecondaryText(this.isDark))
                         .width('100%')
@@ -2569,6 +2579,7 @@ class HarmonySubscribePosterToneCache {
  */
 @Component
 struct HarmonySubscribeRowCard {
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   private petEdge: PetCardEdge = new PetCardEdge();
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -2625,15 +2636,17 @@ struct HarmonySubscribeRowCard {
     return SubscribeCardBackdropSpec.toneToHex(this.posterTone, this.isPaused());
   }
 
+  /** 按运行状态和可用功能生成订阅徽标。 */
   private badgeText(): string {
     if (this.isPaused()) { return '已暂停'; }
-    if (this.sub.bestVersion) { return '洗版'; }
+    if (this.resourceSearchEnable && this.sub.bestVersion) { return '洗版'; }
     return '订阅中';
   }
 
+  /** 根据订阅徽标的状态选取颜色。 */
   private badgeTintHex(): string {
     if (this.isPaused()) { return '#CBD5E1'; }
-    if (this.sub.bestVersion) { return '#FFD070'; }
+    if (this.resourceSearchEnable && this.sub.bestVersion) { return '#FFD070'; }
     return '#6EE7A8';
   }
 
@@ -2821,7 +2834,7 @@ struct HarmonySubscribeRowCard {
                 .fontWeight(FontWeight.Medium)
                 .fontColor('#FFD166')
             }
-            if (this.sub.downloader && this.sub.downloader.length > 0) {
+            if (this.resourceSearchEnable && this.sub.downloader && this.sub.downloader.length > 0) {
               HarmonyEntityLogo({
                 kind: 'downloader',
                 value: this.sub.downloader,

@@ -210,7 +210,7 @@ object AndroidAgentPetManager {
         try {
             val policy = repository.fetchGlobalAgentPolicy()
             if (policy != null) {
-                isAgentEnabled = policy.enabled
+            isAgentEnabled = policy.appAgentEnabled && policy.enabled
                 isAgentEntryHidden = policy.hideEntry
                 adminDefaultPetId = policy.defaultPetId
                 hasLoadedPolicy = true

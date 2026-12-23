@@ -298,8 +298,8 @@ export struct HarmonySubscribeEditorSheet {
       minBitrate: this.item.type === '音乐' ? this.edMinBitrate : this.item.minBitrate,
       minBitDepth: this.item.type === '音乐' ? this.edMinBitDepth : this.item.minBitDepth,
       minSampleRate: this.item.type === '音乐' ? this.edMinSampleRate : this.item.minSampleRate,
-      bestVersion: this.edBestVersion,
-      bestVersionFull: this.edBestVersion && this.edBestVersionFull,
+      bestVersion: this.resourceSearchEnable ? this.edBestVersion : this.item.bestVersion,
+      bestVersionFull: this.resourceSearchEnable ? this.edBestVersion && this.edBestVersionFull : this.item.bestVersionFull,
       keyword: this.resourceSearchEnable ? this.edKeyword.trim() : (this.item.keyword ?? ''),
       mediaCategory: this.edMediaCategory.trim(),
       startEpisode: Number.isFinite(parsedStart) && parsedStart >= 0 ? Math.trunc(parsedStart) : 0,
@@ -452,9 +452,11 @@ export struct HarmonySubscribeEditorSheet {
                       .fontSize(14.5)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(mpPrimaryText(this.isDark))
-                    Text('查看各集已下载种子文件、媒体库入库路径与一键播放')
-                      .fontSize(11.5)
-                      .fontColor(mpSecondaryText(this.isDark))
+                    if (this.resourceSearchEnable) {
+                      Text('查看各集已下载种子文件、媒体库入库路径与一键播放')
+                        .fontSize(11.5)
+                        .fontColor(mpSecondaryText(this.isDark))
+                    }
                   }
                   .alignItems(HorizontalAlign.Start)
                   .layoutWeight(1)
@@ -554,27 +556,28 @@ export struct HarmonySubscribeEditorSheet {
                   (value: string) => { this.edEffect = value; })
               }
 
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-              Row() {
-                Text('自动洗版').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                Toggle({ type: ToggleType.Switch, isOn: this.edBestVersion })
-                  .selectedColor(this.accentHex)
-                  .onChange((v: boolean) => {
-                    this.edBestVersion = v;
-                    if (!v) { this.edBestVersionFull = false; }
-                  })
-              }.width('100%')
-
-              if (this.edBestVersion && this.item.type === '电视剧') {
+              if (this.resourceSearchEnable) {
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 Row() {
-                  Text('全集洗版（仅整季合集）').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.edBestVersionFull })
+                  Text('自动洗版').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.edBestVersion })
                     .selectedColor(this.accentHex)
-                    .onChange((v: boolean) => { this.edBestVersionFull = v; })
+                    .onChange((v: boolean) => {
+                      this.edBestVersion = v;
+                      if (!v) { this.edBestVersionFull = false; }
+                    })
                 }.width('100%')
-              }
 
+                if (this.edBestVersion && this.item.type === '电视剧') {
+                  Divider().color(HarmonyThemeColors.divider(this.isDark))
+                  Row() {
+                    Text('全集洗版（仅整季合集）').fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.edBestVersionFull })
+                      .selectedColor(this.accentHex)
+                      .onChange((v: boolean) => { this.edBestVersionFull = v; })
+                  }.width('100%')
+                }
+              }
               if (this.isDefaultRule) {
                 Divider().color(HarmonyThemeColors.divider(this.isDark))
                 Row() {

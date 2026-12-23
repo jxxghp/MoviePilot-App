@@ -51,7 +51,7 @@ function parseMainMetrics(rawJson: string, movies: number, tvs: number, speed: s
   if (out.length === 0) {
     out.push({ id: 'movies', title: '电影', value: `${movies}`, tone: 'default' });
     out.push({ id: 'tvs', title: '剧集', value: `${tvs}`, tone: 'default' });
-    out.push({ id: 'speed', title: '实时下载', value: speed, tone: 'success' });
+    if (speed) { out.push({ id: 'speed', title: '实时下载', value: speed, tone: 'success' }); }
   }
   return out;
 }
