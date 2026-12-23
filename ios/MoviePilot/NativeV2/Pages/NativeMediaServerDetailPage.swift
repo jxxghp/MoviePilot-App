@@ -1263,9 +1263,8 @@ struct NativeMediaServerDetailPage: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(alignment: .topTrailing) {
                   if child.played == true {
-                    Image(systemName: "checkmark.circle.fill")
-                      .font(.system(size: 16, weight: .semibold))
-                      .foregroundStyle(.white, NativeTheme.success)
+                    NativeMediaExistsBadge(size: 20)
+                      .accessibilityHidden(true)
                       .padding(6)
                   } else if let rating = child.rating, rating > 0 {
                     Text(String(format: "%.1f", rating))
@@ -1360,20 +1359,8 @@ struct NativeMediaServerDetailPage: View {
       .frame(width: 112, height: 168)
       .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
       .overlay(alignment: .topTrailing) {
-        if let count = season.watchState.unplayedEpisodeCount, count > 0 {
-          Text(String(count))
-            .font(.caption2.weight(.bold).monospacedDigit())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .background(appearance.accentColor, in: Capsule())
-            .padding(6)
-        } else if season.watchState.showsWatchedBadge {
-          Image(systemName: "checkmark.circle.fill")
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(.white, NativeTheme.success)
-            .padding(6)
-        }
+        NativeMediaWatchStateBadge(state: season.watchState)
+          .padding(6)
       }
       .overlay {
         RoundedRectangle(cornerRadius: 12, style: .continuous)

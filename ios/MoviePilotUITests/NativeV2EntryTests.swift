@@ -5174,6 +5174,32 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(unknown.exists)
     XCTAssertEqual(unknown.value as? String ?? "", "")
     capture("native-latest-watch-badges")
+    let latestMore = app.buttons["native-discover-more-最新入库"].firstMatch
+    reveal(latestMore, app: app)
+    XCTAssertTrue(latestMore.waitForExistence(timeout: 8))
+    tap(latestMore, app: app)
+    let grid = app.scrollViews["native-discover-grid"].firstMatch
+    XCTAssertTrue(grid.waitForExistence(timeout: 8))
+    let gridPending = app.descendants(matching: .any)[
+      "native-discover-grid-poster-latest|Emby|series-100"
+    ].firstMatch
+    XCTAssertTrue(gridPending.waitForExistence(timeout: 8))
+    XCTAssertEqual(gridPending.value as? String, "还有 8 集未看")
+    let gridDone = app.descendants(matching: .any)[
+      "native-discover-grid-poster-latest|Emby|done"
+    ].firstMatch
+    XCTAssertTrue(gridDone.exists)
+    XCTAssertEqual(gridDone.value as? String, "已看完")
+    let gridUnknown = app.descendants(matching: .any)[
+      "native-discover-grid-poster-latest|Emby|unknown"
+    ].firstMatch
+    XCTAssertTrue(gridUnknown.exists)
+    XCTAssertEqual(gridUnknown.value as? String ?? "", "")
+    capture("native-latest-watch-badges-grid")
+    let back = app.navigationBars.buttons.element(boundBy: 0)
+    XCTAssertTrue(back.waitForExistence(timeout: 5))
+    tap(back, app: app)
+    XCTAssertTrue(pending.waitForExistence(timeout: 8))
     let before = try await stats()["a"]?["GET api/v1/mediaserver/latest"] ?? 0
     try await configure("a", mode: "watch-state-refreshed")
     // 通过现有模块保存流程强制刷新同一发现页，验证已有卡片的状态替换与实际网络请求。

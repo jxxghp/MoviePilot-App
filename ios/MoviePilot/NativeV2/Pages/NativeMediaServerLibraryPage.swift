@@ -704,18 +704,8 @@ struct NativeMediaServerLibraryPage: View {
           }
         }
         .overlay(alignment: .topTrailing) {
-          if let count = item.watchState.unplayedEpisodeCount, count > 0 {
-            Text(String(count))
-              .font(.caption2.weight(.bold).monospacedDigit())
-              .foregroundStyle(.white)
-              .padding(.horizontal, 6)
-              .padding(.vertical, 2.5)
-              .background(appearance.accentColor, in: Capsule())
-              .padding(6)
-          } else if item.watchState.showsWatchedBadge {
-            Image(systemName: "checkmark.circle.fill")
-              .font(.system(size: 16, weight: .semibold))
-              .foregroundStyle(.white, NativeTheme.success)
+          if item.watchState.accessibilityLabel != nil {
+            NativeMediaWatchStateBadge(state: item.watchState)
               .padding(6)
           } else if let rating = item.rating, rating > 0 {
             Text(String(format: "%.1f", rating))

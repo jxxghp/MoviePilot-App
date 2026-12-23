@@ -4559,22 +4559,58 @@ final class NativeMediaLibraryStatusStore {
 /// 媒体库已存在绿色对勾徽标（与 Web `ExistIcon.vue` 视觉语义一致）。
 @MainActor
 struct NativeMediaExistsBadge: View {
+  static let fillColor = Color(red: 0.13, green: 0.77, blue: 0.37).opacity(0.92)
+  static let borderColor = Color(red: 0.52, green: 0.94, blue: 0.67)
+  static let shadowColor = Color.black.opacity(0.32)
+
   var size: CGFloat = 20
 
   var body: some View {
     ZStack {
       Circle()
-        .fill(Color(red: 0.13, green: 0.77, blue: 0.37).opacity(0.92))
+        .fill(Self.fillColor)
         .overlay {
-          Circle().strokeBorder(Color(red: 0.52, green: 0.94, blue: 0.67), lineWidth: 1)
+          Circle().strokeBorder(Self.borderColor, lineWidth: 1)
         }
-        .shadow(color: .black.opacity(0.32), radius: 3, y: 1)
+        .shadow(color: Self.shadowColor, radius: 3, y: 1)
       Image(systemName: "checkmark")
         .font(.system(size: size * 0.52, weight: .bold))
         .foregroundStyle(.white)
     }
     .frame(width: size, height: size)
     .accessibilityLabel("媒体库已存在")
+  }
+}
+
+/// 媒体库观看状态徽标：与已入库徽标共用绿色圆底、亮绿描边、阴影和白前景，仅将对勾替换为未看集数。
+@MainActor
+struct NativeMediaWatchStateBadge: View {
+  let state: MediaServerWatchState
+  var size: CGFloat = 20
+
+  var body: some View {
+    if let count = state.unplayedEpisodeCount, count > 0 {
+      Text(String(count))
+        .font(.system(size: size * 0.55, weight: .bold))
+        .monospacedDigit()
+        .foregroundStyle(.white)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 4.5)
+        .frame(minWidth: size, minHeight: size)
+        .background {
+          Capsule()
+            .fill(NativeMediaExistsBadge.fillColor)
+            .overlay {
+              Capsule().strokeBorder(NativeMediaExistsBadge.borderColor, lineWidth: 1)
+            }
+            .shadow(color: NativeMediaExistsBadge.shadowColor, radius: 3, y: 1)
+        }
+        .accessibilityHidden(true)
+    } else if state.showsWatchedBadge {
+      NativeMediaExistsBadge(size: size)
+        .accessibilityHidden(true)
+    }
   }
 }
 
