@@ -13,6 +13,7 @@ import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
   HarmonyAppearanceStore,
   HarmonyThemeColors,
+  harmonyText,
   NativeAdaptivePill,
   mpPrimaryText,
   mpSecondaryText
@@ -24,6 +25,7 @@ import {
   buildPlaybackRequestFromStreamInfo
 } from '@moviepilot/media_player';
 
+/** 将有效的曲目秒数转为播放器统一时长格式。 */
 function formatTrackDurationSec(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) {
     return '';
@@ -35,12 +37,16 @@ function formatTrackDurationSec(sec: number): string {
  * 音乐专辑详情与歌手详情一体化半模态宿主（`bindSheet`）：
  * - 展示专辑封面、发行年份、曲目列表、「播放全部」与「订阅专辑 / 取消订阅」；
  * - 点击歌手胶囊可无缝深入「歌手详情」查看生平简介与代表专辑，点击任一专辑再次切回专辑曲目单；
- * - 点击「播放全部」或任一单曲时自动解析 `/stream-info/music` 并构建整张专辑连播队列。
+ * - 仅对已核实的库内曲目提供点播和连播，纯资料专辑不显示播放入口。
  */
 @Component
 export struct MusicAlbumArtistSheetHost {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
+  @State private libraryTracks: Map<number, MpMediaItem> = new Map<number, MpMediaItem>();
+  private albumGeneration: number = 0;
+  private albumOwner: number = -1;
   @Link visible: boolean;
   @Prop @Watch('onSeedChanged') seedAlbum: MpMusicAlbum | null = null;
   @Prop @Watch('onTriggerChanged') openTrigger: number = 0;
@@ -59,70 +65,75 @@ export struct MusicAlbumArtistSheetHost {
 
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
 
+  /** 首次挂载时处理父页面已打开的专辑。 */
   aboutToAppear(): void {
-    if (this.visible && this.seedAlbum) {
-      this.loadAlbumFromSeed(this.seedAlbum);
-    }
+    this.onSeedChanged();
   }
 
+  /** 页面销毁后终止所有在途专辑核验。 */
+  aboutToDisappear(): void {
+    this.albumGeneration++;
+  }
+
+  /** 专辑身份变化时清空上一张专辑的可播放状态。 */
   onSeedChanged(): void {
-    if (this.visible && this.seedAlbum) {
-      this.loadAlbumFromSeed(this.seedAlbum);
-    }
+    if (this.visible && this.seedAlbum) { this.loadAlbumFromSeed(this.seedAlbum); }
   }
 
+  /** 同一张专辑重新打开时重新核验入库状态。 */
   onTriggerChanged(): void {
-    if (this.visible && this.seedAlbum) {
-      this.loadAlbumFromSeed(this.seedAlbum);
-    }
+    this.onSeedChanged();
   }
 
+  /** 只接受当前弹窗、当前实例账号且音乐策略仍有效的响应。 */
+  private albumCurrent(generation: number): boolean {
+    return this.visible && generation === this.albumGeneration && MoviePilotRepository.isMusicEnabled() &&
+      this.albumOwner === MoviePilotRepository.shared().settingsSessionGeneration();
+  }
+
+  /** 资料优先展示；订阅状态与真实入库状态独立获取，任何一项失败均不推断能播放。 */
   private async loadAlbumFromSeed(seed: MpMusicAlbum): Promise<void> {
+    const repo = MoviePilotRepository.shared();
+    const generation = ++this.albumGeneration;
+    this.albumOwner = repo.settingsSessionGeneration();
     this.mode = 'album';
     this.statusTip = '';
     this.resolvingTrackIdx = -1;
+    this.albumDetail = null;
+    this.libraryTracks = new Map<number, MpMediaItem>();
+    this.isSubscribed = false;
     this.loadingAlbum = true;
-    const repo = MoviePilotRepository.shared();
     const albumId = (seed.albumId || seed.releaseId || seed.mediaId || seed.id).trim();
     const mediaSource = (seed.mediaSource || 'musicbrainz').trim();
+    const current = (): boolean => this.albumCurrent(generation);
     try {
-      const detail = await repo.fetchMusicAlbumDetail(albumId, mediaSource);
-      if (detail) {
-        if (!detail.coverUrl && seed.coverUrl) {
-          detail.coverUrl = seed.coverUrl;
-        }
-        if (!detail.artist && seed.artist) {
-          detail.artist = seed.artist;
-        }
-        this.albumDetail = detail;
-      } else {
-        this.albumDetail = {
-          id: albumId,
-          mediaId: seed.mediaId || albumId,
-          releaseId: seed.releaseId || '',
-          title: seed.title,
-          artist: seed.artist,
-          artistId: seed.artistId || '',
-          albumType: 'Album',
-          releaseDate: seed.year,
-          year: seed.year,
-          overview: '',
-          coverUrl: seed.coverUrl,
-          mediaSource: mediaSource,
-          totalTracks: 0,
-          tracks: []
-        };
-      }
-      this.isSubscribed = await repo.checkMusicAlbumSubscribed(
-        this.albumDetail.mediaId || this.albumDetail.id,
-        this.albumDetail.mediaSource || mediaSource
-      );
+      const fetched = await repo.fetchMusicAlbumDetail(albumId, mediaSource);
+      if (!current()) { return; }
+      const detail: MpMusicAlbumDetail = fetched ?? {
+        id: albumId, mediaId: seed.mediaId || albumId, releaseId: seed.releaseId || '',
+        title: seed.title, artist: seed.artist, artistId: seed.artistId || '', albumType: 'Album',
+        releaseDate: seed.year, year: seed.year, overview: '', coverUrl: seed.coverUrl,
+        mediaSource: mediaSource, totalTracks: 0, tracks: []
+      };
+      if (!detail.coverUrl && seed.coverUrl) { detail.coverUrl = seed.coverUrl; }
+      if (!detail.artist && seed.artist) { detail.artist = seed.artist; }
+      this.albumDetail = detail;
+      const matches = repo.fetchMusicAlbumMatches(detail, current).catch((): Map<number, MpMediaItem> => new Map<number, MpMediaItem>());
+      const subscribed = await repo.checkMusicAlbumSubscribed(detail.mediaId || detail.id, detail.mediaSource || mediaSource)
+        .catch((): boolean => false);
+      if (!current()) { return; }
+      this.isSubscribed = subscribed;
+      this.loadingAlbum = false;
+      const tracks = await matches;
+      if (current()) { this.libraryTracks = tracks; }
     } catch {
-      this.statusTip = '专辑详情加载失败，请稍后重试';
+      if (current()) { this.statusTip = '专辑详情加载失败，请稍后重试'; }
+    } finally {
+      if (current()) { this.loadingAlbum = false; }
     }
-    this.loadingAlbum = false;
   }
 
+  /** 打开关联歌手的资料和代表专辑。 */
   private async openArtistView(artistId: string, artistName: string, mediaSource: string): Promise<void> {
     const cleanId = artistId.trim();
     if (!cleanId) {
@@ -198,94 +209,67 @@ export struct MusicAlbumArtistSheetHost {
     this.mutatingSubscribe = false;
   }
 
+  /** 仅将已确认的库内条目按专辑曲序加入队列，保留实际服务器和条目 ID。 */
   private buildAlbumQueue(detail: MpMusicAlbumDetail): HarmonyQueueItem[] {
     const queue: HarmonyQueueItem[] = [];
     for (let i = 0; i < detail.tracks.length; i++) {
+      const hit = this.libraryTracks.get(i);
+      if (!hit || !hit.serverItemId) { continue; }
       const tr = detail.tracks[i];
-      const artist = tr.artist.length > 0 ? tr.artist : detail.artist;
+      const artist = tr.artist || detail.artist;
       queue.push({
-        itemId: '',
-        title: tr.title,
-        subtitle: artist.length > 0 ? `${artist} · ${detail.title}` : detail.title,
-        artworkUrl: tr.coverUrl.length > 0 ? tr.coverUrl : detail.coverUrl,
-        artist: artist,
-        album: detail.title,
-        mediaSource: tr.mediaSource || detail.mediaSource,
-        mediaId: tr.mediaId || tr.id,
-        trackNumber: tr.trackNumber > 0 ? tr.trackNumber : (i + 1),
+        itemId: hit.serverItemId, server: hit.serverName, title: tr.title,
+        subtitle: hit.subtitle, artworkUrl: tr.coverUrl || detail.coverUrl,
+        artist: artist, album: detail.title, mediaSource: tr.mediaSource || detail.mediaSource,
+        mediaId: tr.mediaId || tr.id, trackNumber: tr.trackNumber > 0 ? tr.trackNumber : i + 1,
         durationMs: tr.durationSec > 0 ? Math.round(tr.durationSec * 1000) : 0
       });
     }
     return queue;
   }
 
-  private async playAlbumTrackAt(index: number): Promise<void> {
-    const detail = this.albumDetail;
-    if (!detail || this.resolvingTrackIdx !== -1) {
-      return;
-    }
-    if (detail.tracks.length === 0) {
-      // 无曲目明细时按整张专辑名称尝试匹配本地曲库
-      this.resolvingTrackIdx = 0;
-      this.statusTip = '';
-      const stream = await MoviePilotRepository.shared().fetchMusicStreamInfo(
-        detail.title,
-        detail.artist,
-        detail.title,
-        detail.mediaSource,
-        detail.mediaId || detail.id,
-        1
-      );
-      this.resolvingTrackIdx = -1;
-      if (!stream || stream.contentUrl.length === 0) {
-        this.statusTip = '本地媒体库暂未找到该专辑音频文件，可先点击订阅';
-        return;
-      }
-      this.visible = false;
-      this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
-        stream,
-        detail.title,
-        detail.artist || '音乐播放',
-        { overrideArtworkUrl: detail.coverUrl }
-      ));
-      return;
-    }
-
-    if (index < 0 || index >= detail.tracks.length) {
-      return;
-    }
-    const track: MpMusicTrackItem = detail.tracks[index];
-    const artist = track.artist.length > 0 ? track.artist : detail.artist;
-    this.resolvingTrackIdx = index;
-    this.statusTip = '';
-    const stream = await MoviePilotRepository.shared().fetchMusicStreamInfo(
-      track.title,
-      artist,
-      detail.title,
-      track.mediaSource || detail.mediaSource,
-      track.mediaId || track.id,
-      track.trackNumber > 0 ? track.trackNumber : (index + 1)
-    );
-    this.resolvingTrackIdx = -1;
-    if (!stream || stream.contentUrl.length === 0) {
-      this.statusTip = `媒体库暂未收录《${track.title}》本地音源，可先订阅专辑`;
-      return;
-    }
-    const queue = this.buildAlbumQueue(detail);
-    const artwork = track.coverUrl.length > 0 ? track.coverUrl : detail.coverUrl;
-    this.visible = false;
-    this.onPlayMedia(buildPlaybackRequestFromStreamInfo(
-      stream,
-      track.title,
-      artist.length > 0 ? `${artist} · ${detail.title}` : detail.title,
-      {
-        queue: queue,
-        queueIndex: index,
-        overrideArtworkUrl: artwork
-      }
-    ));
+  /** 曲目清单完整且每首均在库中时才允许播放整张专辑。 */
+  private canPlayAlbum(): boolean {
+    const album = this.albumDetail;
+    return album !== null && album.tracks.length > 0 && album.tracks.length >= album.totalTracks &&
+      this.libraryTracks.size === album.tracks.length;
   }
 
+  /** 只在实际点击时按库内身份申请音频流；切换专辑、账号或关闭详情后丢弃旧回执。 */
+  private async playAlbumTrackAt(index: number): Promise<void> {
+    const detail = this.albumDetail;
+    const hit = this.libraryTracks.get(index);
+    const repo = MoviePilotRepository.shared();
+    const generation = this.albumGeneration;
+    if (!detail || !hit || !hit.serverItemId || this.resolvingTrackIdx !== -1 ||
+      this.mode !== 'album' || !this.albumCurrent(generation)) { return; }
+    const queue = this.buildAlbumQueue(detail);
+    const position = queue.findIndex((item: HarmonyQueueItem) =>
+      item.server === hit.serverName && item.itemId === hit.serverItemId);
+    if (position < 0) { return; }
+    this.resolvingTrackIdx = index;
+    this.statusTip = '';
+    try {
+      const stream = await repo.fetchVideoStreamInfo(hit.serverItemId, hit.serverName);
+      if (!this.albumCurrent(generation) || this.mode !== 'album') { return; }
+      if (!stream || !stream.contentUrl || stream.mediaType !== 'audio') {
+        this.statusTip = harmonyText(this.locale, this.getUIContext(), '播放暂不可用');
+        return;
+      }
+      const item = queue[position];
+      const request = buildPlaybackRequestFromStreamInfo(stream, item.title, item.subtitle ?? '', {
+        queue: queue, queueIndex: position, overrideArtworkUrl: item.artworkUrl
+      });
+      this.visible = false;
+      this.onPlayMedia(request);
+    } catch {
+      if (this.albumCurrent(generation)) { this.statusTip = harmonyText(this.locale, this.getUIContext(), '播放暂不可用'); }
+    } finally {
+      if (generation === this.albumGeneration) { this.resolvingTrackIdx = -1; }
+    }
+  }
+
+  /** 资料与订阅入口始终可见，按实际库内匹配决定播放控件。 */
   @Builder
   private albumViewBuilder() {
     if (this.loadingAlbum) {
@@ -363,7 +347,7 @@ export struct MusicAlbumArtistSheetHost {
 
             Text(
               `${this.albumDetail.releaseDate || this.albumDetail.year || '音乐专辑'}` +
-              `${this.albumDetail.tracks.length > 0 ? ' · 共 ' + this.albumDetail.tracks.length + ' 首' : ''}`
+              `${this.albumDetail.tracks.length > 0 ? ' · ' + harmonyText(this.locale, this.getUIContext(), '共 %d 首', this.albumDetail.tracks.length) : ''}`
             )
               .fontSize(11.5)
               .fontColor(mpSecondaryText(this.isDark))
@@ -377,36 +361,38 @@ export struct MusicAlbumArtistSheetHost {
 
         // 主操作行：播放全部 + 订阅切换
         Row({ space: 10 }) {
-          Row({ space: 6 }) {
-            if (this.resolvingTrackIdx === 0) {
-              LoadingProgress()
-                .width(16)
-                .height(16)
-                .color(Color.White)
-            } else {
-              SymbolGlyph($r('sys.symbol.play_fill'))
-                .fontSize(16)
-                .fontColor([Color.White])
+          if (this.canPlayAlbum()) {
+            Row({ space: 6 }) {
+              if (this.resolvingTrackIdx === 0) {
+                LoadingProgress()
+                  .width(16)
+                  .height(16)
+                  .color(Color.White)
+              } else {
+                SymbolGlyph($r('sys.symbol.play_fill'))
+                  .fontSize(16)
+                  .fontColor([Color.White])
+              }
+              Text(harmonyText(this.locale, this.getUIContext(), '播放全部'))
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Color.White)
             }
-            Text('播放全部')
-              .fontSize(14)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(Color.White)
+            .layoutWeight(1)
+            .height(42)
+            .justifyContent(FlexAlign.Center)
+            .borderRadius(21)
+            .backgroundColor(this.accentHex)
+            .onClick(() => {
+              this.playAlbumTrackAt(0).catch(() => {});
+            })
           }
-          .layoutWeight(1)
-          .height(42)
-          .justifyContent(FlexAlign.Center)
-          .borderRadius(21)
-          .backgroundColor(this.accentHex)
-          .onClick(() => {
-            this.playAlbumTrackAt(0).catch(() => {});
-          })
 
           Row({ space: 6 }) {
             SymbolGlyph($r(this.isSubscribed ? 'sys.symbol.checkmark_circle_fill' : 'sys.symbol.plus_circle_fill'))
               .fontSize(16)
               .fontColor([this.isSubscribed ? '#34C759' : mpPrimaryText(this.isDark)])
-            Text(this.isSubscribed ? '已订阅' : '订阅专辑')
+            Text(harmonyText(this.locale, this.getUIContext(), this.isSubscribed ? '已订阅' : '订阅专辑'))
               .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.isSubscribed ? '#34C759' : mpPrimaryText(this.isDark))
@@ -436,9 +422,6 @@ export struct MusicAlbumArtistSheetHost {
             SymbolGlyph($r('sys.symbol.music'))
               .fontSize(30)
               .fontColor([mpSecondaryText(this.isDark)])
-            Text('暂无分轨曲目明细，可直接点击上方播放或订阅')
-              .fontSize(12.5)
-              .fontColor(mpSecondaryText(this.isDark))
           }
           .width('100%')
           .layoutWeight(1)
@@ -483,7 +466,7 @@ export struct MusicAlbumArtistSheetHost {
                       .width(18)
                       .height(18)
                       .color(this.accentHex)
-                  } else {
+                  } else if (this.libraryTracks.has(idx)) {
                     SymbolGlyph($r('sys.symbol.play_circle'))
                       .fontSize(20)
                       .fontColor([this.accentHex])
@@ -493,6 +476,7 @@ export struct MusicAlbumArtistSheetHost {
                 .padding({ left: 14, right: 14, top: 10, bottom: 10 })
                 .borderRadius(14)
                 .backgroundColor(HarmonyThemeColors.card(this.isDark))
+                .enabled(this.libraryTracks.has(idx))
                 .onClick(() => {
                   this.playAlbumTrackAt(idx).catch(() => {});
                 })
@@ -510,6 +494,7 @@ export struct MusicAlbumArtistSheetHost {
     }
   }
 
+  /** 展示歌手简介及可切换的专辑。 */
   @Builder
   private artistViewBuilder() {
     if (this.loadingArtist) {
@@ -647,6 +632,7 @@ export struct MusicAlbumArtistSheetHost {
     }
   }
 
+  /** 组合专辑和歌手资料，保持系统半模态导航。 */
   @Builder
   private sheetContentBuilder() {
     Column({ space: 10 }) {
@@ -668,7 +654,7 @@ export struct MusicAlbumArtistSheetHost {
             this.mode = 'album';
           })
         } else {
-          Text('音乐专辑')
+          Text(harmonyText(this.locale, this.getUIContext(), '音乐专辑'))
             .fontSize(17)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
@@ -703,6 +689,7 @@ export struct MusicAlbumArtistSheetHost {
     .backgroundColor(HarmonyThemeColors.overlayFallback(this.isDark))
   }
 
+  /** 编辑当前专辑的订阅信息。 */
   @Builder
   private subscribeEditorSheetBuilder() {
     if (this.activeSubscribeEditor !== null) {
@@ -724,6 +711,7 @@ export struct MusicAlbumArtistSheetHost {
     }
   }
 
+  /** 挂载专辑资料和订阅编辑弹窗。 */
   build() {
     Column() {
       Blank()
@@ -733,6 +721,7 @@ export struct MusicAlbumArtistSheetHost {
           detents: [SheetSize.MEDIUM, SheetSize.LARGE],
           preferType: SheetType.BOTTOM,
           showClose: false,
+          onDisappear: () => { if (!this.visible) { this.albumGeneration++; } },
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
         })
       Blank()

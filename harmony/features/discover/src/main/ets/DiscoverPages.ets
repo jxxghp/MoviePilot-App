@@ -3028,8 +3028,15 @@ export struct HarmonyGlobalSearchPage {
     ));
   }
 
+  /** 只有真实媒体库条目才展示播放角标和快捷操作，音乐资料本身不是音源。 */
+  private hasLibraryPlayback(it: MpMediaItem): boolean {
+    return this.scopeIndex !== 2 && it.inLibrary && it.serverName.trim().length > 0 &&
+      (it.serverItemId ?? '').trim().length > 0;
+  }
+
+  /** 点按音乐资料时进入专辑详情；已入库的音轨才直接交给播放器。 */
   private handleMusicScopeTap(it: MpMediaItem): void {
-    if (it.inLibrary && it.serverName.length > 0 && this.isAudioMediaItem(it)) {
+    if (this.hasLibraryPlayback(it) && this.isAudioMediaItem(it)) {
       this.handleQuickPlayLibraryItem(it).catch(() => {});
       return;
     }
@@ -3199,7 +3206,7 @@ export struct HarmonyGlobalSearchPage {
                 PosterCard({
                   item: it,
                   fillWidth: true,
-                  showPlayBadge: this.scopeIndex === 3 || (it.inLibrary && it.serverName.length > 0),
+                  showPlayBadge: this.hasLibraryPlayback(it),
                   onTap: () => {
                     if (this.scopeIndex === 2 || it.type === '人物') {
                       this.onOpenPerson({
@@ -3220,7 +3227,7 @@ export struct HarmonyGlobalSearchPage {
                   }
                 })
 
-                if ((this.scopeIndex === 1 || it.inLibrary) && it.serverName.length > 0 && this.scopeIndex !== 2) {
+                if (this.hasLibraryPlayback(it)) {
                   Row({ space: 4 }) {
                     SymbolGlyph($r('sys.symbol.play_fill'))
                       .fontSize(12)

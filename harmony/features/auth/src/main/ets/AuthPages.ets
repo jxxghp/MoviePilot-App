@@ -493,11 +493,9 @@ export struct HarmonyServerConnectionPage {
       if (this.isShortLandscape()) {
         Row({ space: 24 }) {
           Column({ space: 8 }) {
-            Image($r('app.media.brandmark'))
+            Image($r('app.media.launchmark'))
               .width(66)
               .height(66)
-              .borderRadius(18)
-              .shadow({ radius: 18, color: HarmonyAppearanceStore.withAlpha(this.accentHex, '55') })
             Text('MoviePilot')
               .fontSize(22)
               .fontWeight(FontWeight.Bold)
@@ -533,10 +531,9 @@ export struct HarmonyServerConnectionPage {
           Column({ space: 0 }) {
             Column({ space: 10 }) {
               Row({ space: 13 }) {
-                Image($r('app.media.brandmark'))
+                Image($r('app.media.launchmark'))
                   .width(44)
                   .height(44)
-                  .borderRadius(12)
 
                 Column({ space: 2 }) {
                   Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接服务'))
@@ -1407,11 +1404,9 @@ export struct HarmonyLoginPage {
       if (this.isShortLandscape()) {
         Row({ space: 24 }) {
           Column({ space: 8 }) {
-            Image($r('app.media.brandmark'))
+            Image($r('app.media.launchmark'))
               .width(66)
               .height(66)
-              .borderRadius(18)
-              .shadow({ radius: 18, color: HarmonyAppearanceStore.withAlpha(this.accentHex, '55') })
 
             Text('MoviePilot')
               .fontSize(22)
@@ -1445,10 +1440,9 @@ export struct HarmonyLoginPage {
           Column({ space: 0 }) {
             Column({ space: 12 }) {
               Row({ space: 13 }) {
-                Image($r('app.media.brandmark'))
+                Image($r('app.media.launchmark'))
                   .width(44)
                   .height(44)
-                  .borderRadius(12)
 
                 Column({ space: 2 }) {
                   Text(harmonyText(this.locale, this.getUIContext(), '登录'))

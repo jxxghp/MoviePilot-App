@@ -670,13 +670,12 @@ export struct HarmonyDashboardPage {
     );
   }
 
-  private monthlyBadgeText(delta: number | undefined, fallback: string): string {
-    if (delta !== undefined && delta > 0) {
-      return `本月 +${this.formatCount(delta)}`;
-    }
-    return fallback;
+  /** 显示真实的入库月增量；零新增时不把订阅或整理状态当作统计值。 */
+  private monthlyBadgeText(delta: number | undefined): string {
+    return harmonyText(this.locale, this.getUIContext(), '本月 +%@', this.formatCount(delta));
   }
 
+  /** 给媒体库总数及月增数字分组，避免使用缩写造成读数差异。 */
   private formatCount(value: number | undefined): string {
     const num = Math.max(0, Math.round(value ?? 0));
     return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
@@ -1221,7 +1220,7 @@ export struct HarmonyDashboardPage {
   renderDashboardModule(modId: string) {
     if (modId === 'media_stats') {
       Column({ space: 12 }) {
-        Text('媒体库统计').fontSize(18).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
+        Text(harmonyText(this.locale, this.getUIContext(), '媒体库统计')).fontSize(18).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         Grid() {
           GridItem() {
             CinematicPanel({ panelPadding: 15, cornerRadius: 18 }) {
@@ -1234,8 +1233,8 @@ export struct HarmonyDashboardPage {
                   .width(30).height(30).borderRadius(10)
                   .backgroundColor(HarmonyAppearanceStore.withAlpha('#F29B38', this.isDark ? '26' : '18'))
                 }.width('100%')
-                Text('电影').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.movieMonthly, '电影库'), tintHex: '#F29B38' })
+                Text(harmonyText(this.locale, this.getUIContext(), '电影')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.movieMonthly), tintHex: '#F29B38' })
               }.alignItems(HorizontalAlign.Start)
             }
           }
@@ -1250,8 +1249,8 @@ export struct HarmonyDashboardPage {
                   .width(30).height(30).borderRadius(10)
                   .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '26' : '18'))
                 }.width('100%')
-                Text('剧集').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.tvMonthly, '自动追更'), tintHex: this.accentHex })
+                Text(harmonyText(this.locale, this.getUIContext(), '电视剧')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.tvMonthly), tintHex: this.accentHex })
               }.alignItems(HorizontalAlign.Start)
             }
           }
@@ -1266,8 +1265,8 @@ export struct HarmonyDashboardPage {
                   .width(30).height(30).borderRadius(10)
                   .backgroundColor(HarmonyAppearanceStore.withAlpha('#26B8A8', this.isDark ? '26' : '18'))
                 }.width('100%')
-                Text('剧集单集').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.episodeMonthly, '已刮削'), tintHex: '#26B8A8' })
+                Text(harmonyText(this.locale, this.getUIContext(), '剧集单集')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.episodeMonthly), tintHex: '#26B8A8' })
               }.alignItems(HorizontalAlign.Start)
             }
           }
@@ -1283,12 +1282,8 @@ export struct HarmonyDashboardPage {
                     .width(30).height(30).borderRadius(10)
                     .backgroundColor(HarmonyAppearanceStore.withAlpha('#EE6896', this.isDark ? '26' : '18'))
                   }.width('100%')
-                  Text('音乐').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-                  if ((this.stats.musicCount ?? 0) > 0 || (this.stats.musicMonthly ?? 0) > 0) {
-                    NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.musicMonthly, '音乐库'), tintHex: '#EE6896' })
-                  } else {
-                    Text('暂无曲目').fontSize(11).fontColor(mpSecondaryText(this.isDark)).padding({ top: 3, bottom: 3 })
-                  }
+                  Text(harmonyText(this.locale, this.getUIContext(), '音乐')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                  NativeAdaptiveBadge({ text: this.monthlyBadgeText(this.stats.musicMonthly), tintHex: '#EE6896' })
                 }.alignItems(HorizontalAlign.Start)
               }
             }

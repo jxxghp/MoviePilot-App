@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def file_digest(path: Path) -> str:
+    """按文件内容判断资源是否已同步。"""
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -24,6 +25,7 @@ def android_res_name(filename: str) -> str:
 
 
 def sync_file(src: Path, dst: Path, check: bool, drifted: list[str], root: Path) -> None:
+    """只读检查或复制单个资源，保留未变更文件的时间戳。"""
     if dst.exists() and file_digest(src) == file_digest(dst):
         return
     if check:
@@ -37,6 +39,10 @@ def sync_assets(root: Path = ROOT, check: bool = False) -> list[str]:
     """同步品牌图标、平台 Logo 与 73 个社区勋章资产。"""
     drifted: list[str] = []
     assets = root / "shared/assets"
+
+    # 启动窗和登录页使用透明矢量标志，桌面图标保留自己的底色。
+    sync_file(assets / "brand/LaunchMark.svg", root / "harmony/entry/src/main/resources/base/media/launchmark.svg",
+              check, drifted, root)
 
     # Brand PNGs & Logos PNGs
     for src_dir in [assets / "brand", assets / "logos"]:
@@ -66,6 +72,7 @@ def sync_assets(root: Path = ROOT, check: bool = False) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """根据命令行参数同步或检查原生静态资源。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="仅检查资产是否已同步")
     args = parser.parse_args(argv)

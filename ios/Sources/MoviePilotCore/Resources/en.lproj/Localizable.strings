@@ -203,6 +203,7 @@
 "全部任务" = "All tasks";
 "全部类型" = "All genres";
 "全部项目" = "All items";
+"共 %d 首" = "%d tracks";
 "共享" = "Shares";
 "共享名称" = "Share Name";
 "共享名称或目录不存在。" = "Share or folder not found.";
@@ -292,6 +293,7 @@
 "刷新账号状态" = "Refresh Account";
 "前进 10 秒" = "Forward 10 seconds";
 "剧情" = "Drama";
+"剧集单集" = "Episodes";
 "剧集组 ID" = "Episode group ID";
 "剧集订阅" = "TV subscriptions";
 "剧集识别参数（可选）" = "Episode recognition (optional)";
@@ -565,6 +567,7 @@
 "已自动匹配目录：%@" = "Matched directory: %@";
 "已获取同源网关凭据，不影响 MoviePilot 账号令牌" = "Gateway access granted. Your MoviePilot session token is unchanged.";
 "已解锁 %d/%d" = "%d/%d unlocked";
+"已订阅" = "Following";
 "已订阅，规则读取失败，请到我的订阅中编辑" = "Subscribed. The rules could not be loaded. Edit them in My subscriptions.";
 "已认证" = "Verified";
 "已连接" = "Connected";
@@ -760,6 +763,7 @@
 "搜索社区分享…" = "Search community shares…";
 "播放" = "Playback";
 "播放偏好" = "Playback Preferences";
+"播放全部" = "Play all";
 "播放内核" = "Playback Engine";
 "播放内核与解码" = "Playback Engine & Decoding";
 "播放列表 %@" = "Playlist %@";
@@ -1013,6 +1017,7 @@
 "本地播放" = "Play locally";
 "本地缓存清理" = "Clear Local Cache";
 "本地运行时加载插件失败" = "Local runtime failed to load plugin";
+"本月 +%@" = "+%@ this month";
 "本机媒体" = "Local media";
 "本机推送通知" = "Push Notifications";
 "本机资料" = "Local profile";
@@ -1369,6 +1374,7 @@
 "解除本机及配对网页绑定" = "Unpair this installation and paired web pages";
 "订阅" = "Subscriptions";
 "订阅与搜索" = "Subscribe & Search";
+"订阅专辑" = "Follow album";
 "订阅历史" = "Subscription History";
 "订阅广场" = "Community Hub";
 "订阅日历" = "Calendar";

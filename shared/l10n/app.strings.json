@@ -1021,6 +1021,11 @@
       "zh-Hant": "全部項目",
       "en": "All items"
     },
+    "共 %d 首": {
+      "zh-Hans": "共 %d 首",
+      "zh-Hant": "共 %d 首",
+      "en": "%d tracks"
+    },
     "共享": {
       "zh-Hans": "共享",
       "zh-Hant": "共享",
@@ -1465,6 +1470,11 @@
       "zh-Hans": "剧情",
       "zh-Hant": "劇情",
       "en": "Drama"
+    },
+    "剧集单集": {
+      "zh-Hans": "剧集单集",
+      "zh-Hant": "劇集單集",
+      "en": "Episodes"
     },
     "剧集组 ID": {
       "zh-Hans": "剧集组 ID",
@@ -2831,6 +2841,11 @@
       "zh-Hant": "已解鎖 %d/%d",
       "en": "%d/%d unlocked"
     },
+    "已订阅": {
+      "zh-Hans": "已订阅",
+      "zh-Hant": "已訂閱",
+      "en": "Following"
+    },
     "已订阅，规则读取失败，请到我的订阅中编辑": {
       "zh-Hans": "已订阅，规则读取失败，请到我的订阅中编辑",
       "zh-Hant": "已訂閱，無法讀取規則。請至「我的訂閱」編輯。",
@@ -3805,6 +3820,11 @@
       "zh-Hans": "播放偏好",
       "zh-Hant": "播放偏好",
       "en": "Playback Preferences"
+    },
+    "播放全部": {
+      "zh-Hans": "播放全部",
+      "zh-Hant": "播放全部",
+      "en": "Play all"
     },
     "播放内核": {
       "zh-Hans": "播放内核",
@@ -5070,6 +5090,11 @@
       "zh-Hans": "本地运行时加载插件失败",
       "zh-Hant": "本地執行期載入外掛失敗",
       "en": "Local runtime failed to load plugin"
+    },
+    "本月 +%@": {
+      "zh-Hans": "本月 +%@",
+      "zh-Hant": "本月 +%@",
+      "en": "+%@ this month"
     },
     "本机媒体": {
       "zh-Hans": "本机媒体",
@@ -6850,6 +6875,11 @@
       "zh-Hans": "订阅与搜索",
       "zh-Hant": "訂閱與搜尋",
       "en": "Subscribe & Search"
+    },
+    "订阅专辑": {
+      "zh-Hans": "订阅专辑",
+      "zh-Hant": "訂閱專輯",
+      "en": "Follow album"
     },
     "订阅历史": {
       "zh-Hans": "订阅历史",
