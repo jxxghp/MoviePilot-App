@@ -1412,7 +1412,7 @@ fun MessagesCenterScreen(
         if (resourceSearchEnabled) {
             listOf("全部", "订阅", "整理", "下载", "站点")
         } else {
-            listOf("全部", "订阅", "整理", "下载")
+            listOf("全部", "订阅", "整理")
         }
     }
     val pagerState = rememberPagerState(pageCount = { categories.size })
@@ -1496,8 +1496,10 @@ fun MessagesCenterScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { pageIdx ->
                 val cat = categories.getOrElse(pageIdx) { "全部" }
-                val filtered = remember(messages, cat) {
-                    if (cat == "全部") messages else messages.filter { it.category.contains(cat) }
+                val filtered = remember(messages, cat, resourceSearchEnabled) {
+                    val allowed = messages.filter { item -> resourceSearchEnabled ||
+                        listOf("站点", "资源", "下载").none { it in item.category } }
+                    if (cat == "全部") allowed else allowed.filter { it.category.contains(cat) }
                 }
                 PullToRefreshBox(
                     isRefreshing = isLoading && messages.isNotEmpty(),
@@ -1770,8 +1772,12 @@ fun ShortcutsDiagnosticsScreen(
     var logKeyword by remember { mutableStateOf("") }
     var isRefreshingLogs by remember { mutableStateOf(false) }
 
+    val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     // 健康检查真实状态
     var systemModules by remember { mutableStateOf<List<SystemModuleStatusDto>>(emptyList()) }
+    val visibleSystemModules = systemModules.filter {
+        resourceSearchEnabled || !com.moviepilot.rustbridge.isResourceHealthModule(it.id, it.moduleType)
+    }
     var isLoadingModules by remember { mutableStateOf(false) }
     var isTestingAllModules by remember { mutableStateOf(false) }
     val testingModuleIds = remember { mutableStateMapOf<String, Boolean>() }
@@ -1890,7 +1896,10 @@ fun ShortcutsDiagnosticsScreen(
         }
     }
 
+    /** 开关变化后跳过已隐藏的模块，不再对旧列表条目发起请求。 */
     suspend fun testSingleModule(moduleId: String) {
+        val module = systemModules.firstOrNull { it.id == moduleId } ?: return
+        if (!repository.resourceSearchEnabled.value && com.moviepilot.rustbridge.isResourceHealthModule(module.id, module.moduleType)) return
         testingModuleIds[moduleId] = true
         val (ok, msg) = repository.testSystemModule(moduleId)
         systemModules = systemModules.map { m ->
@@ -1924,7 +1933,7 @@ fun ShortcutsDiagnosticsScreen(
 
     LaunchedEffect(activeTool) {
         when (activeTool) {
-            "健康检查" -> if (systemModules.isEmpty()) {
+            "健康检查" -> if (visibleSystemModules.isEmpty()) {
                 isLoadingModules = true
                 reloadSystemModules()
                 isLoadingModules = false
@@ -2015,10 +2024,10 @@ fun ShortcutsDiagnosticsScreen(
                 {
                     Surface(
                         onClick = {
-                            if (!isTestingAllModules && systemModules.isNotEmpty()) {
+                            if (!isTestingAllModules && visibleSystemModules.isNotEmpty()) {
                                 scope.launch {
                                     isTestingAllModules = true
-                                    systemModules.forEach { mod -> testSingleModule(mod.id) }
+                                    visibleSystemModules.forEach { mod -> testSingleModule(mod.id) }
                                     isTestingAllModules = false
                                 }
                             }
@@ -2290,7 +2299,7 @@ fun ShortcutsDiagnosticsScreen(
                     }
 
                     "健康检查" -> {
-                        if (isLoadingModules && systemModules.isEmpty()) {
+                        if (isLoadingModules && visibleSystemModules.isEmpty()) {
                             item(key = "modules_skeleton") {
                                 NativeCardListSkeleton(
                                     style = SkeletonCardStyle.IconRow,
@@ -2299,7 +2308,7 @@ fun ShortcutsDiagnosticsScreen(
                                     scrollable = false,
                                 )
                             }
-                        } else if (systemModules.isEmpty()) {
+                        } else if (visibleSystemModules.isEmpty()) {
                             item {
                                 CinematicPanel(padding = 20.dp) {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2322,8 +2331,8 @@ fun ShortcutsDiagnosticsScreen(
                             }
                         } else {
                             item(key = "health_summary_header") {
-                                val passCount = systemModules.count { it.ok == true }
-                                val failCount = systemModules.count { it.ok == false }
+                                val passCount = visibleSystemModules.count { it.ok == true }
+                                val failCount = visibleSystemModules.count { it.ok == false }
                                 CinematicPanel(padding = 14.dp, showsShadow = false) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -2331,7 +2340,7 @@ fun ShortcutsDiagnosticsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text("共 ${systemModules.size} 个系统组件", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                            Text("共 ${visibleSystemModules.size} 个系统组件", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                                             Text("点击右上角「全部自检」或单项「检测」调用服务端 moduletest", color = colors.textMuted, fontSize = 12.sp)
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2341,7 +2350,7 @@ fun ShortcutsDiagnosticsScreen(
                                     }
                                 }
                             }
-                            items(systemModules, key = { it.id }) { mod ->
+                            items(visibleSystemModules, key = { it.id }) { mod ->
                                 val isTesting = testingModuleIds[mod.id] == true
                                 val logoSpec = remember(mod.id, mod.name, mod.moduleType, mod.subType) { resolveModuleLogoKind(mod) }
                                 val badgeTint = when (mod.ok) {

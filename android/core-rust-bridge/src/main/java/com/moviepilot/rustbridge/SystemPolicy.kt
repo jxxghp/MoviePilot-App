@@ -18,8 +18,12 @@ class SystemField internal constructor(
     internal val dependencies = parents.zip(expected).toMap()
 
     /** 控件显示与提交时应用相同的依赖条件。 */
-    fun visible(draft: Map<String, String>, search: Boolean): Boolean =
-        (search || key != "AUTO_UPDATE_RESOURCE") && key in draft && dependencies.all { draft[it.key] == it.value }
+    fun visible(draft: Map<String, String>, search: Boolean): Boolean {
+        if (!search && (key in setOf("AUTO_UPDATE_RESOURCE", "DATA_CLEANUP_DOWNLOAD_HISTORY_DAYS",
+                "DATA_CLEANUP_SITE_USERDATA_DAYS", "DATA_CLEANUP_DOWNLOAD_FAILURE_DAYS", "MUSIC_SITE_ACCESS_ENABLE") ||
+                (key.startsWith("module:") && isResourceHealthModule(key.removePrefix("module:"))))) return false
+        return key in draft && dependencies.all { draft[it.key] == it.value }
+    }
 
     /** 旧服务可能以字符串返回开关和整数，未知枚举值维持原样。 */
     internal fun decode(raw: JsonElement): String {

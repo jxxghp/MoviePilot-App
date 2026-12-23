@@ -788,7 +788,7 @@ struct NativeSubscriptionsPage: View {
                 .font(.caption)
                 .foregroundStyle(Color.white.opacity(0.80))
             }
-            if item.type == "电影" {
+            if item.type == "电影" && policyStore.isResourceSearchEnabled {
               Text(item.bestVersion == 1 ? "持续匹配更优洗版资源" : "等待高优先级资源命中")
                 .font(.caption)
                 .foregroundStyle(Color.white.opacity(0.74))

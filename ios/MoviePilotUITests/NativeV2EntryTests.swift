@@ -59,6 +59,11 @@ final class NativeV2EntryTests: XCTestCase {
     }
     let more = app.buttons["native-discover-more-热门电影"]
     XCTAssertTrue(more.waitForExistence(timeout: 40))
+    if environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "app-policy-check" {
+      verifyDisabledAppPolicyEntries(
+        app: app, administrator: environment["MOVIEPILOT_NATIVE_V2_POLICY_ADMIN"] == "1")
+      return
+    }
     if environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "medals" {
       tap(tabButton("我的", app: app), app: app)
       let medalsWidget = app.descendants(matching: .any)["native-dashboard-community-medals"]
@@ -3037,6 +3042,63 @@ final class NativeV2EntryTests: XCTestCase {
       content.swipeUp(velocity: .fast)
     }
     XCTAssertTrue(item.isHittable, content.debugDescription)
+  }
+
+  /// 后端 AI 保持开启但 APP 助手关闭，管理员仍不可进入助手或资源设置，检查页也不得发送站点检测请求。
+  func testNativeDisabledAppPoliciesHideAdministrativeEntries() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "app-policies-disabled")
+    defer { app.terminate() }
+    verifyDisabledAppPolicyEntries(app: app, administrator: true)
+    let counts = try await stats()
+    for path in ["IndexerModule", "SubtitleModule", "QbittorrentModule"] {
+      XCTAssertNil(counts["a"]?["GET api/v1/system/moduletest/" + path])
+    }
+    XCTAssertEqual(counts["a"]?["GET api/v1/system/moduletest/TheMovieDbModule"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 对合成及真实 demo 共用只读 UI 验收，普通用户与管理员均按服务端策略隐藏入口。
+  private func verifyDisabledAppPolicyEntries(app: XCUIApplication, administrator: Bool) {
+    let more = tabButton("更多", app: app)
+    tap(more, app: app)
+    let scroll = app.scrollViews["native-more-scroll"]
+    XCTAssertTrue(scroll.waitForExistence(timeout: 12))
+    for _ in 0..<5 { scroll.swipeUp(velocity: .fast) }
+    for identifier in [
+      "native-workspace-resources", "native-workspace-sites", "native-workspace-downloads",
+    ] {
+      XCTAssertFalse(app.buttons[identifier].exists)
+    }
+    capture("app-policy-disabled-more")
+    openSettingsHub(app: app)
+    let settings = app.scrollViews["native-settings-scroll"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 12))
+    for _ in 0..<5 { settings.swipeUp(velocity: .fast) }
+    for identifier in [
+      "native-settings-hub-assistant", "native-settings-hub-floating-assistant",
+      "native-settings-subscribe-search", "native-settings-downloaders",
+    ] {
+      XCTAssertFalse(app.buttons[identifier].exists)
+    }
+    capture("app-policy-disabled-settings")
+    if administrator {
+      openOverflowItem("native-shortcut-系统检查", app: app)
+      XCTAssertTrue(
+        app.descendants(matching: .any)["native-health-module-TheMovieDbModule"].firstMatch
+          .waitForExistence(timeout: 35))
+      let health = app.scrollViews["native-diag-scroll"]
+      for _ in 0..<10 { health.swipeUp(velocity: .fast) }
+      for title in ["站点索引", "站点字幕", "Qbittorrent 下载器"] {
+        XCTAssertFalse(app.staticTexts[title].exists)
+      }
+      for identifier in ["IndexerModule", "SubtitleModule", "QbittorrentModule"] {
+        XCTAssertFalse(
+          app.descendants(matching: .any)["native-health-module-" + identifier].firstMatch.exists)
+      }
+      capture("app-policy-disabled-health")
+    }
+    XCTAssertEqual(app.webViews.count, 0)
   }
 
   /// 冷启动读取音乐关闭策略后仍显示影视推荐，只隐藏音乐入口且不发起音乐请求。

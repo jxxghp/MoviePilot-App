@@ -39,6 +39,7 @@ struct NativeSettingsHubPage: View {
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @ObservedObject private var petStore: NativeAgentPetStore
 
+  /// 初始化设置中心，并在当前管理员会话内复用设置摘要。
   init(
     session: NativeSession,
     snapshot: NativeSessionSnapshot,
@@ -270,7 +271,7 @@ struct NativeSettingsHubPage: View {
         symbol: "paintpalette",
         id: "native-settings-hub-appearance"
       ) { onNavigate(.appearance) }
-      if snapshot.user.isSuperuser || petStore.canShowFloatingAssistant {
+      if policyStore.policy.canShowAssistantSettings(isAdministrator: snapshot.user.isSuperuser) {
         settingsRowDivider
         navRow(
           title: t("智能助手"),

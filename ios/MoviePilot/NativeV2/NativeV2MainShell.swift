@@ -245,6 +245,26 @@ struct NativeV2MainShell: View {
       _ in
       dashboardScheduleCoordinator.setActive(false)
     }
+    .onChange(of: policyStore.isAppAgentEnabled) { enabled in
+      if !enabled {
+        morePath.removeAll { $0 == .assistantSettings || $0 == .agent }
+        minePath.removeAll { $0 == .assistantSettings || $0 == .agent }
+        subscriptionsPath.removeAll { $0 == .assistantSettings || $0 == .agent }
+        discoverPath.removeAll {
+          if case .workspace(let destination) = $0 {
+            return destination == .assistantSettings || destination == .agent
+          }
+          return false
+        }
+        if case .sidebarWorkspace(let destination) = selectedTab,
+          destination == .assistantSettings || destination == .agent
+        {
+          selectedTab = .mine
+        }
+        showsAgentSheet = false
+        showsPetPickerSheet = false
+      }
+    }
     .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
       if !enabled {
         purgeResourceSearchGatedRoutes()
@@ -1537,7 +1557,9 @@ struct NativeV2MainShell: View {
     case .messages:
       NativeMessagesPage(session: session)
     case .agent:
-      NativeAgentChatPage(session: session)
+      if policyStore.isAppAgentEnabled {
+        NativeAgentChatPage(session: session)
+      }
     case .files:
       NativeFileManagerPage(session: session, currentLanguage: currentLanguage)
     case .filesTarget(let storage, let path):
@@ -1552,6 +1574,7 @@ struct NativeV2MainShell: View {
         snapshot: snapshot,
         currentLanguage: currentLanguage,
         onNavigate: { next in
+          guard policyStore.isAppAgentEnabled || next != .assistantSettings else { return }
           guard policyStore.isMusicEnabled || !Self.isMusicDestination(next) else { return }
           guard policyStore.isResourceSearchEnabled || !Self.isResourceSearchGated(next) else {
             return
@@ -1592,12 +1615,15 @@ struct NativeV2MainShell: View {
     case .playbackSettings:
       NativePlaybackPreferencesPage(session: session)
     case .assistantSettings:
-      NativeAssistantSettingsPage(session: session)
+      if policyStore.isAppAgentEnabled {
+        NativeAssistantSettingsPage(session: session)
+      }
     }
   }
 
   /// 在「更多 → 设置中心」导航栈下打开专项设置子页面。
   private func openSettingsDestination(_ destination: NativeWorkspaceDestination) {
+    guard policyStore.isAppAgentEnabled || destination != .assistantSettings else { return }
     selectedTab = .more
     morePath = [.settingsHub, destination]
   }

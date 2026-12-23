@@ -80,12 +80,12 @@ struct NativeMessagesPage: View {
       isLoadingMore = false
     }
     .onAppear {
-      if !policyStore.isResourceSearchEnabled && category == .site {
+      if !policyStore.policy.allowsMessageCategory(category.rawValue) {
         category = .all
       }
     }
     .onChange(of: policyStore.isResourceSearchEnabled) { enabled in
-      if !enabled && category == .site {
+      if !enabled && !policyStore.policy.allowsMessageCategory(category.rawValue) {
         category = .all
       }
     }
@@ -97,12 +97,12 @@ struct NativeMessagesPage: View {
 
   /// 按资源搜索开关过滤可见的消息分类列表。
   private var visibleCategories: [Category] {
-    policyStore.isResourceSearchEnabled
-      ? Category.allCases : Category.allCases.filter { $0 != .site }
+    Category.allCases.filter { policyStore.policy.allowsMessageCategory($0.rawValue) }
   }
 
-  /// 经分类过滤后的消息列表。
+  /// 先过滤已关闭的功能通知，再按用户选择分类；历史记录本身不删除。
   private var filteredMessages: [NativeMessageItem] {
+    let messages = messages.filter { policyStore.policy.allowsMessageCategory($0.mtype ?? "") }
     guard category != .all else { return messages }
     return messages.filter { ($0.mtype ?? "").contains(category.rawValue) }
   }

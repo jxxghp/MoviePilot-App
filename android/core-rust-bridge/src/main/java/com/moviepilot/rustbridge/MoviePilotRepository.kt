@@ -276,6 +276,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     /** 后端 `/api/v1/system/global/user` 下发的 `APP_RESOURCE_SEARCH_ENABLE` 状态（默认开启，登出或切服重置为 true）。 */
     val resourceSearchEnabled: StateFlow<Boolean> = _resourceSearchEnabled.asStateFlow()
 
+    private val _appAgentEnabled = MutableStateFlow(true)
+    /** APP 助手策略独立于服务端 AI 总开关，管理员入口也必须遵循。 */
+    val appAgentEnabled: StateFlow<Boolean> = _appAgentEnabled.asStateFlow()
+
     private val siteIconCache = ConcurrentHashMap<Int, String>()
     private val mediaLogoCache = ConcurrentHashMap<String, String>()
     private val multiRatingsCache = ConcurrentHashMap<String, List<MediaRatingBadgeDto>>()
@@ -324,6 +328,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         multiRatingsCache.clear()
         resourceRawCache.clear()
         _resourceSearchEnabled.value = true
+        _appAgentEnabled.value = true
         _musicEnabled.value = true
     }
 
@@ -675,6 +680,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         synchronized(sessionLock) {
             NativeWidgetSessionStore.clearPrivateData(appContext)
             _resourceSearchEnabled.value = true
+            _appAgentEnabled.value = true
             _musicEnabled.value = true
             setSession(SessionState.Unconnected)
         }
@@ -1179,6 +1185,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         clearSessionCaches()
         resourceCookiePrimed = false
         _resourceSearchEnabled.value = true
+        _appAgentEnabled.value = true
         _musicEnabled.value = true
         globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
         setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
@@ -4787,7 +4794,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }.getOrDefault(false)
     }
 
-    /** 拉取已启用模块并合并目录类型元数据；主列表失败时向调用方报告，避免误显示为空列表。 */
+    /** 拉取已启用模块并合并目录元数据，按资源策略过滤站点及下载器模块；主列表失败时报告错误。 */
     suspend fun fetchSystemModules(): List<SystemModuleStatusDto> = coroutineScope {
         val listDef = async { authedRequest(listOf("system", "modulelist")).getOrThrow() }
         val catalogDef = async {
@@ -4822,7 +4829,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 moduleType = obj.str("type") ?: obj.str("module_type") ?: catType,
                 subType = obj.str("subtype") ?: obj.str("module_subtype") ?: obj.str("sub_type") ?: catSub,
             )
-        }
+        }.filter { resourceSearchEnabled.value || !isResourceHealthModule(it.id, it.moduleType) }
     }
 
     /** 对单个系统模块执行真实连通/健康自检（`GET /api/v1/system/moduletest/{id}`）。 */
@@ -9925,6 +9932,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
                 resourceSearchEnabled = parseResourceSearchEnable(obj),
                 musicEnabled = parseDefaultEnabledFeature(obj, "MUSIC_ENABLE"),
+                appAgentEnabled = parseDefaultEnabledFeature(obj, "APP_AGENT_ENABLE"),
             )
         }
         synchronized(sessionLock) {
@@ -9937,6 +9945,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 currentAuth.token == startingAuth.token
             ) {
                 _resourceSearchEnabled.value = policy.resourceSearchEnabled
+                _appAgentEnabled.value = policy.appAgentEnabled
                 _musicEnabled.value = policy.musicEnabled
             }
         }

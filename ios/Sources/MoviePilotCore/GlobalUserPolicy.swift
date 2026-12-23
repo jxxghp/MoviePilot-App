@@ -11,6 +11,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
 
   /// 服务端是否启用了智能助手（`AI_AGENT_ENABLE`）。
   public let isAgentEnabled: Bool
+  /// APP 智能助手入口及设置项总开关；旧版后端缺省时保持开启。
+  public let isAppAgentEnabled: Bool
   /// 服务端是否隐藏了全局悬浮助手入口（`AI_AGENT_HIDE_ENTRY`）。
   public let isAgentEntryHidden: Bool
   /// 管理员配置的默认助手形象标识（`AI_AGENT_PET`）。
@@ -26,9 +28,11 @@ public struct GlobalUserPolicy: Equatable, Sendable {
     isAgentEntryHidden: Bool = false,
     defaultPetID: String = "",
     isResourceSearchEnabled: Bool = true,
-    isMusicEnabled: Bool = true
+    isMusicEnabled: Bool = true,
+    isAppAgentEnabled: Bool = true
   ) {
     self.isAgentEnabled = isAgentEnabled
+    self.isAppAgentEnabled = isAppAgentEnabled
     self.isAgentEntryHidden = isAgentEntryHidden
     self.defaultPetID = defaultPetID
     self.isResourceSearchEnabled = isResourceSearchEnabled
@@ -37,7 +41,27 @@ public struct GlobalUserPolicy: Equatable, Sendable {
 
   /// 仅当后端启用了智能助手且未隐藏全局悬浮入口时，才允许展示悬浮智能助手与形象开关。
   public var canShowFloatingAssistant: Bool {
-    isAgentEnabled && !isAgentEntryHidden
+    isAppAgentEnabled && isAgentEnabled && !isAgentEntryHidden
+  }
+
+  /// APP 关闭助手时管理员也不能进入设置；开启时保留管理员配置服务端助手的能力。
+  public func canShowAssistantSettings(isAdministrator: Bool) -> Bool {
+    isAppAgentEnabled && (isAdministrator || canShowFloatingAssistant)
+  }
+
+  /// 资源功能关闭时排除站点及下载器检查，使用稳定模块 ID 避免依赖界面语言。
+  public func allowsHealthModule(id: String) -> Bool {
+    isResourceSearchEnabled
+      || ![
+        "indexermodule", "subtitlemodule", "indexer", "subtitle",
+        "qbittorrentmodule", "transmissionmodule", "rtorrentmodule",
+      ].contains(
+        id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+  }
+
+  /// 历史消息分类也服从当前资源策略，避免关闭功能后继续显示其筛选入口与通知。
+  public func allowsMessageCategory(_ type: String) -> Bool {
+    isResourceSearchEnabled || !["站点", "资源", "下载"].contains(where: type.contains)
   }
 
   /// 关闭音乐时屏蔽音乐与音频类型，影视及未指定类型继续沿用原有行为。
@@ -79,7 +103,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
       isAgentEntryHidden: isAgentEntryHidden,
       defaultPetID: defaultPetID,
       isResourceSearchEnabled: isResourceSearchEnabled,
-      isMusicEnabled: parseBool(data["MUSIC_ENABLE"], defaultValue: true)
+      isMusicEnabled: parseBool(data["MUSIC_ENABLE"], defaultValue: true),
+      isAppAgentEnabled: parseBool(data["APP_AGENT_ENABLE"], defaultValue: true)
     )
   }
 

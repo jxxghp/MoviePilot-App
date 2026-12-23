@@ -31,6 +31,40 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** APP 策略与 AI 服务开关独立解析，管理员同样不可绕过，重新启用和切服可恢复。 */
+    @Test fun appAgentPolicyAndResourceHealthModulesFollowInstance() = runBlocking {
+        ApiFixture().use { api ->
+            var enabled = false
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/system/global/user") -> exchange.reply(200,
+                        """{"success":true,"data":{"AI_AGENT_ENABLE":true,"APP_AGENT_ENABLE":$enabled,"APP_RESOURCE_SEARCH_ENABLE":$enabled}}""")
+                    exchange.requestURI.path.endsWith("/system/modulelist") -> exchange.reply(200,
+                        """{"success":true,"data":{"modules":[{"id":"IndexerModule","name":"站点"},{"id":"SubtitleModule","name":"字幕"},{"id":"QbittorrentModule","name":"下载器"},{"id":"TheMovieDbModule","name":"资料"},{"id":"custom-downloader","name":"自定义下载器"}]}}""")
+                    exchange.requestURI.path.endsWith("/system/module-catalog") -> exchange.reply(200,
+                        """{"success":true,"data":{"modules":[{"id":"custom-downloader","type":"downloader"}]}}""")
+                    else -> exchange.reply(404, "{}")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val disabled = repo.fetchGlobalAgentPolicy()!!
+            assertTrue(disabled.enabled)
+            assertFalse(disabled.appAgentEnabled)
+            assertFalse(disabled.canShowFloatingAssistant)
+            assertFalse(disabled.canShowAssistantSettings(true))
+            assertFalse(repo.appAgentEnabled.value)
+            assertEquals(listOf("TheMovieDbModule"), repo.fetchSystemModules().map { it.id })
+            enabled = true
+            assertTrue(repo.fetchGlobalAgentPolicy()!!.appAgentEnabled)
+            assertEquals(5, repo.fetchSystemModules().size)
+            enabled = false
+            repo.fetchGlobalAgentPolicy()
+            api.login(repo, "b")
+            assertTrue(repo.appAgentEnabled.value)
+            assertTrue(repo.resourceSearchEnabled.value)
+        }
+    }
+
     /** 真实 HTTP 等待超过常规读取超时，资源未命中与服务器错误仍有不同语义。 */
     @Test fun resourceSearchWaitsForMultipleNameResults() = runBlocking {
         ApiFixture().use { api ->

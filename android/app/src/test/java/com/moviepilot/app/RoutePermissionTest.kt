@@ -8,6 +8,16 @@ import org.junit.Test
 
 /** 原生入口与后端 manage/admin 权限边界及 `APP_RESOURCE_SEARCH_ENABLE` 策略一致。 */
 class RoutePermissionTest {
+    /** APP 助手关闭时在管理员权限前拦截会话与设置，其他功能不受影响。 */
+    @Test fun appAgentPolicyGatesRoutesBeforeAdministratorBypass() {
+        val admin = PermissionsFfi(true, true, true, true, true)
+        for (route in listOf(AppRoute.Agent(), AppRoute.AssistantSettings)) {
+            assertNotNull(checkRoutePermission(route, admin, appAgentEnabled = false))
+            assertNull(checkRoutePermission(route, admin, appAgentEnabled = true))
+        }
+        assertNull(checkRoutePermission(AppRoute.SettingsHub, admin, appAgentEnabled = false))
+    }
+
     /** 有管理权限的普通账号可进入站点和工作流，不能进入超级管理员用户管理。 */
     @Test fun manageUserCanOpenManageRoutes() {
         val permissions = PermissionsFfi(false, false, false, true, false)

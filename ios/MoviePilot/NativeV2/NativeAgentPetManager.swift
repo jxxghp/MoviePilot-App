@@ -108,6 +108,9 @@ final class NativeGlobalUserPolicyStore: ObservableObject {
     policy.isResourceSearchEnabled
   }
 
+  /// APP 助手总开关同时约束管理员设置与业务入口。
+  var isAppAgentEnabled: Bool { policy.isAppAgentEnabled }
+
   /// 全局音乐策略即时控制业务入口，缺省开启以兼容旧后端。
   var isMusicEnabled: Bool { policy.isMusicEnabled }
 
@@ -282,7 +285,7 @@ final class NativeAgentPetStore: ObservableObject {
     let policy = await fetchGlobalPolicy()
     guard !Task.isCancelled else { return }
     if let policy {
-      isAgentEnabled = policy.isAgentEnabled
+      isAgentEnabled = policy.isAppAgentEnabled && policy.isAgentEnabled
       isAgentEntryHidden = policy.isAgentEntryHidden
       adminDefaultPetID = policy.defaultPetID
     }
