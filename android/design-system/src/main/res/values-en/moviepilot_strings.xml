@@ -99,6 +99,7 @@
     <string name="mp_122c3f28" formatted="false">Save Offset to Server</string>
     <string name="mp_12de74a2" formatted="false">Disconnected</string>
     <string name="mp_12e3972d" formatted="false">Play</string>
+    <string name="mp_12f6d34e" formatted="false">Episodes</string>
     <string name="mp_130448bc" formatted="false">Pause</string>
     <string name="mp_1350781c" formatted="false">Sunlit Amber</string>
     <string name="mp_135f634f" formatted="false">Animation</string>
@@ -765,6 +766,7 @@
     <string name="mp_89e77dae" formatted="false">Now playing</string>
     <string name="mp_8a0c8397" formatted="false">Move Up</string>
     <string name="mp_8a391350" formatted="false">Standard layering</string>
+    <string name="mp_8a3f8302" formatted="false">+%1$s this month</string>
     <string name="mp_8a895958" formatted="false">Try another search or pull to refresh.</string>
     <string name="mp_8ac75bab" formatted="false">Stretch</string>
     <string name="mp_8ade4163" formatted="false">Local cache cleared</string>
@@ -887,6 +889,7 @@
     <string name="mp_a5ffdc95" formatted="false">Canceled</string>
     <string name="mp_a61b00ed" formatted="false">Update pending</string>
     <string name="mp_a6317c2a" formatted="false">Test notification submitted. Check the notification center.</string>
+    <string name="mp_a661761b" formatted="false">Play all</string>
     <string name="mp_a690898d" formatted="false">This signature uses Home Screen notifications</string>
     <string name="mp_a6df3858" formatted="false">Check for updates</string>
     <string name="mp_a6e4cf57" formatted="false">Show, hide, and reorder built-in and plugin modules</string>
@@ -1080,6 +1083,7 @@
     <string name="mp_c303690c" formatted="false">Remove server %1$s</string>
     <string name="mp_c3206229" formatted="false">Enter destination directory</string>
     <string name="mp_c352e4df" formatted="false">All items</string>
+    <string name="mp_c35bc41a" formatted="false">Follow album</string>
     <string name="mp_c366be11" formatted="false">Check server version and updates</string>
     <string name="mp_c4575785" formatted="false">Retry failed changes</string>
     <string name="mp_c46b84fe" formatted="false">Progress Only</string>
@@ -1196,6 +1200,7 @@
     <string name="mp_d59f45e8" formatted="false">Module health &amp; status</string>
     <string name="mp_d5bb6069" formatted="false">Waiting for the connection and page resources to finish loading.</string>
     <string name="mp_d5d8edd1" formatted="false">Language</string>
+    <string name="mp_d60537c0" formatted="false">Following</string>
     <string name="mp_d62baf64" formatted="false">Update ready to install</string>
     <string name="mp_d635ce0d" formatted="false">A new folder will be created in %1$s.</string>
     <string name="mp_d67ab5bc" formatted="false">Delete the original download and keep the library file</string>
@@ -1255,6 +1260,7 @@
     <string name="mp_d_b9a40087" formatted="false">%1$d%% watched</string>
     <string name="mp_d_c7fdff6e" formatted="false">%1$d titles</string>
     <string name="mp_d_ca2bd1f4" formatted="false">● %1$d active</string>
+    <string name="mp_d_d5564e2f" formatted="false">%1$d tracks</string>
     <string name="mp_d_d6077599" formatted="false">Delete (%1$d)</string>
     <string name="mp_d_d_2de37994" formatted="false">Submitted (%1$d), failed (%2$d)</string>
     <string name="mp_d_d_2eb69fde" formatted="false">%1$d/%2$d unlocked</string>

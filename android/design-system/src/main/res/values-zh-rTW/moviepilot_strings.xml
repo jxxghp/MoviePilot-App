@@ -99,6 +99,7 @@
     <string name="mp_122c3f28" formatted="false">儲存偏移到伺服器</string>
     <string name="mp_12de74a2" formatted="false">尚未連線</string>
     <string name="mp_12e3972d" formatted="false">播放檔案</string>
+    <string name="mp_12f6d34e" formatted="false">劇集單集</string>
     <string name="mp_130448bc" formatted="false">暫停</string>
     <string name="mp_1350781c" formatted="false">暖陽琥珀</string>
     <string name="mp_135f634f" formatted="false">動畫</string>
@@ -765,6 +766,7 @@
     <string name="mp_89e77dae" formatted="false">當前播放</string>
     <string name="mp_8a0c8397" formatted="false">上移</string>
     <string name="mp_8a391350" formatted="false">標準分層</string>
+    <string name="mp_8a3f8302" formatted="false">本月 +%1$s</string>
     <string name="mp_8a895958" formatted="false">請更改搜尋關鍵字或下拉重新整理。</string>
     <string name="mp_8ac75bab" formatted="false">拉伸</string>
     <string name="mp_8ade4163" formatted="false">已清理本機快取</string>
@@ -887,6 +889,7 @@
     <string name="mp_a5ffdc95" formatted="false">已取消</string>
     <string name="mp_a61b00ed" formatted="false">資料待更新</string>
     <string name="mp_a6317c2a" formatted="false">已提交測試通知，請查看系統通知欄</string>
+    <string name="mp_a661761b" formatted="false">播放全部</string>
     <string name="mp_a690898d" formatted="false">當前簽名使用主屏幕通知</string>
     <string name="mp_a6df3858" formatted="false">檢查更新</string>
     <string name="mp_a6e4cf57" formatted="false">切換顯示並調整內建及外掛推薦模組順序</string>
@@ -1080,6 +1083,7 @@
     <string name="mp_c303690c" formatted="false">刪除服務 %1$s</string>
     <string name="mp_c3206229" formatted="false">手動輸入目標目錄</string>
     <string name="mp_c352e4df" formatted="false">全部項目</string>
+    <string name="mp_c35bc41a" formatted="false">訂閱專輯</string>
     <string name="mp_c366be11" formatted="false">檢查伺服器版本與更新</string>
     <string name="mp_c4575785" formatted="false">重試未成功的設定</string>
     <string name="mp_c46b84fe" formatted="false">僅進度同步</string>
@@ -1196,6 +1200,7 @@
     <string name="mp_d59f45e8" formatted="false">元件健康與執行狀態</string>
     <string name="mp_d5bb6069" formatted="false">頁面仍在加載，正在等待連接和頁面資源就緒。</string>
     <string name="mp_d5d8edd1" formatted="false">介面語言</string>
+    <string name="mp_d60537c0" formatted="false">已訂閱</string>
     <string name="mp_d62baf64" formatted="false">更新套件已就緒 · 待安裝</string>
     <string name="mp_d635ce0d" formatted="false">將在 %1$s 下建立新資料夾。</string>
     <string name="mp_d67ab5bc" formatted="false">同時刪除來源下載檔案，保留媒體庫檔案</string>
@@ -1255,6 +1260,7 @@
     <string name="mp_d_b9a40087" formatted="false">已看 %1$d%%</string>
     <string name="mp_d_c7fdff6e" formatted="false">%1$d 部</string>
     <string name="mp_d_ca2bd1f4" formatted="false">● %1$d 啟用</string>
+    <string name="mp_d_d5564e2f" formatted="false">共 %1$d 首</string>
     <string name="mp_d_d6077599" formatted="false">刪除 (%1$d)</string>
     <string name="mp_d_d_2de37994" formatted="false">已提交 %1$d 項，失敗 %2$d 項</string>
     <string name="mp_d_d_2eb69fde" formatted="false">已解鎖 %1$d/%2$d</string>

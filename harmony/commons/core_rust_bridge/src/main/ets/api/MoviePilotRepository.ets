@@ -4932,10 +4932,11 @@ export class MoviePilotRepository {
       stats.episodeCount = numVal(st, 'episode_count');
       stats.userCount = numVal(st, 'user_count');
       stats.musicCount = numVal(st, 'music_count', numVal(st, 'song_count', 0));
-      stats.movieMonthly = numVal(st, 'movie_monthly', numVal(st, 'movie_add', 0));
-      stats.tvMonthly = numVal(st, 'tv_monthly', numVal(st, 'tv_add', 0));
-      stats.episodeMonthly = numVal(st, 'episode_monthly', numVal(st, 'episode_add', 0));
-      stats.musicMonthly = numVal(st, 'music_monthly', numVal(st, 'music_add', 0));
+      // 月新增只取媒体库统计，旧版字段仅在新版值缺失时回退，零也是有效值。
+      stats.movieMonthly = numVal(st, 'movie_count_month', numVal(st, 'movie_monthly', numVal(st, 'movie_add', 0)));
+      stats.tvMonthly = numVal(st, 'tv_count_month', numVal(st, 'tv_monthly', numVal(st, 'tv_add', 0)));
+      stats.episodeMonthly = numVal(st, 'episode_count_month', numVal(st, 'episode_monthly', numVal(st, 'episode_add', 0)));
+      stats.musicMonthly = numVal(st, 'music_count_month', numVal(st, 'music_monthly', numVal(st, 'music_add', 0)));
     }
     const stor = unwrapObject(parseJsonSafe(results[1].body));
     if (stor) {
@@ -4967,16 +4968,10 @@ export class MoviePilotRepository {
     }
     const tr = unwrapArray(parseJsonSafe(results[4].body));
     const counts: number[] = [];
-    let recentSum = 0;
     for (let i = 0; i < tr.length; i++) {
-      const c = Number(tr[i]) || 0;
-      counts.push(c);
-      recentSum += c;
+      counts.push(Number(tr[i]) || 0);
     }
     stats.transferCounts = counts;
-    if ((stats.episodeMonthly ?? 0) === 0 && recentSum > 0) {
-      stats.episodeMonthly = recentSum;
-    }
     const sched = unwrapArray(parseJsonSafe(results[5].body));
     stats.scheduleCount = sched.length;
 
@@ -7803,6 +7798,82 @@ export class MoviePilotRepository {
       mediaSource: normSrc,
       albums: this.parseMusicAlbumCards(albumsArr, normSrc)
     };
+  }
+
+  /** 以“至少收录一首”查询专辑；不传总曲数，避免部分入库被当成整张缺失。 */
+  private async hasMusicAlbumTracks(album: MpMusicAlbumDetail): Promise<boolean> {
+    const source = normalizeMediaSourceCode(album.mediaSource);
+    const id = stripKnownMediaPrefix(album.mediaId || album.id);
+    if (!source || !id || !album.title.trim()) { return false; }
+    const item: Record<string, Object> = {
+      'music_type': 'album', 'media_source': source, 'media_id': id, 'title': album.title,
+      'album': album.title, 'artist': album.artist, 'artists': album.artist ? [album.artist] : []
+    };
+    const body: Record<string, Object> = { 'items': [item] };
+    const response = await this.postJson(['music', 'library', 'status'], JSON.stringify(body));
+    // 旧服务器没有批量接口时仍需逐曲查到实际条目，不能按专辑名直接播放。
+    if (response.status === 404 || response.status === 405) { return true; }
+    if (response.status !== 200) { return false; }
+    const status = asRec(unwrapArray(parseJsonSafe(response.body))[0]);
+    return status !== null && status['exists'] === true && strVal(status, 'media_id') === id &&
+      normalizeMediaSourceCode(strVal(status, 'media_source')) === source;
+  }
+
+  /** 匹配库内单曲的标题、艺术家和专辑；只有条目 ID 与所属服务都明确时才允许播放。 */
+  private async matchLibraryTrack(
+    album: MpMusicAlbumDetail, track: MpMusicTrackItem, candidates: MpMediaItem[], current: () => boolean
+  ): Promise<MpMediaItem | null> {
+    const title = track.title.trim().toLowerCase();
+    const artist = (track.artist || album.artist).trim().toLowerCase();
+    const name = album.title.trim().toLowerCase();
+    if (!title || !artist || !name) { return null; }
+    const subtitle = artist + ' · ' + name;
+    for (const item of candidates) {
+      const id = (item.serverItemId ?? '').trim();
+      if (!item.inLibrary || !id || !item.serverName.trim() || item.type !== '音乐' ||
+        item.title.trim().toLowerCase() !== title) { continue; }
+      const found = item.subtitle.trim().toLowerCase();
+      if (found === subtitle) { return item; }
+      // 部分音乐服务的搜索摘要只含歌手，须再从条目详情确认专辑，避免同名录音串库。
+      if (found === artist && current()) {
+        const detail = await this.fetchMediaServerDetail(id, item.serverName);
+        if (detail && detail.itemType.toLowerCase() === 'audio' && detail.itemId === id &&
+          detail.subtitle.trim().toLowerCase() === subtitle) { return item; }
+      }
+    }
+    return null;
+  }
+
+  /** 只查库内条目，不提前创建播放会话；按原曲序返回已核实项，切换账号或专辑后停止查询。 */
+  async fetchMusicAlbumMatches(album: MpMusicAlbumDetail, active: () => boolean): Promise<Map<number, MpMediaItem>> {
+    const owner = this.settingsSessionGeneration();
+    const current = (): boolean => active() && owner === this.settingsSessionGeneration() && MoviePilotRepository.isMusicEnabled();
+    const matches = new Map<number, MpMediaItem>();
+    if (!current() || album.tracks.length === 0 || (await this.fetchMediaServerClients()).length === 0 ||
+      !current() || !(await this.hasMusicAlbumTracks(album)) || !current()) { return matches; }
+    // 一次按专辑取回能匹配的歌曲；只对未命中的曲目补查，限制同时请求的数量。
+    const grouped = await this.searchMedia(album.title, 'library', '', [], ['音乐']);
+    const used = new Set<string>();
+    for (let i = 0; i < album.tracks.length && current(); i += 3) {
+      const tracks = album.tracks.slice(i, i + 3);
+      const results = await Promise.all(tracks.map(async (track: MpMusicTrackItem): Promise<MpMediaItem | null> => {
+        try {
+          const hit = await this.matchLibraryTrack(album, track, grouped, current);
+          if (hit || !current() || !track.title.trim()) { return hit; }
+          const items = await this.searchMedia(track.title, 'library', '', [], ['音乐']);
+          return await this.matchLibraryTrack(album, track, items, current);
+        } catch { return null; }
+      }));
+      for (let j = 0; j < results.length; j++) {
+        const item = results[j];
+        if (!item) { continue; }
+        const key = JSON.stringify([item.serverName, item.serverItemId]);
+        if (used.has(key)) { continue; }
+        used.add(key);
+        matches.set(i + j, item);
+      }
+    }
+    return current() ? matches : new Map<number, MpMediaItem>();
   }
 
   /** 查询指定音乐专辑是否已订阅（`POST /api/v1/media/status`）。 */

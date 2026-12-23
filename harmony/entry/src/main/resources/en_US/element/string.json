@@ -393,6 +393,10 @@
       "value": "Play"
     },
     {
+      "name": "mp_12f6d34e",
+      "value": "Episodes"
+    },
+    {
       "name": "mp_130448bc",
       "value": "Pause"
     },
@@ -3057,6 +3061,10 @@
       "value": "Standard layering"
     },
     {
+      "name": "mp_8a3f8302",
+      "value": "+%s this month"
+    },
+    {
       "name": "mp_8a895958",
       "value": "Try another search or pull to refresh."
     },
@@ -3543,6 +3551,10 @@
     {
       "name": "mp_a6317c2a",
       "value": "Test notification submitted. Check the notification center."
+    },
+    {
+      "name": "mp_a661761b",
+      "value": "Play all"
     },
     {
       "name": "mp_a690898d",
@@ -4317,6 +4329,10 @@
       "value": "All items"
     },
     {
+      "name": "mp_c35bc41a",
+      "value": "Follow album"
+    },
+    {
       "name": "mp_c366be11",
       "value": "Check server version and updates"
     },
@@ -4781,6 +4797,10 @@
       "value": "Language"
     },
     {
+      "name": "mp_d60537c0",
+      "value": "Following"
+    },
+    {
       "name": "mp_d62baf64",
       "value": "Update ready to install"
     },
@@ -5015,6 +5035,10 @@
     {
       "name": "mp_d_ca2bd1f4",
       "value": "● %d active"
+    },
+    {
+      "name": "mp_d_d5564e2f",
+      "value": "%d tracks"
     },
     {
       "name": "mp_d_d6077599",
