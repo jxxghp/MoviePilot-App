@@ -2826,7 +2826,8 @@ struct NativeManualTransferSheet: View {
   private var availableTransferTypes: [(label: String, value: String)] {
     let source = NativeStorageOption.resolve(fileItem?.storage ?? sourceStorageHint, in: storages)
     return transferTypes.filter {
-      source == targetStorage || !["link", "softlink", "reflink"].contains($0.value)
+      if policyStore.policy.isLite && $0.value.hasPrefix("rclone_") { return false }
+      return source == targetStorage || !["link", "softlink", "reflink"].contains($0.value)
     }
   }
 

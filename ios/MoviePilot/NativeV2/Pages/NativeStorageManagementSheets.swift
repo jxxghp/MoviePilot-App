@@ -215,6 +215,7 @@ struct NativeQRCodeDisplayView: View {
 /// 新增存储实例弹窗：支持从后端目录快速添加内置/扩展存储，或自定义存储类型与名称。
 @MainActor
 struct NativeStorageAddSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let catalog: [StorageCatalogItem]
   let existingStorages: [StorageInstanceRecord]
   let onCreate: (StorageInstanceRecord, Bool) async -> String?
@@ -228,8 +229,10 @@ struct NativeStorageAddSheet: View {
   @State private var isSubmitting = false
   @State private var errorMessage: String?
 
+  /// 过滤已添加的本地存储和 Lite 不提供的内置类型。
   private var availableItems: [StorageCatalogItem] {
     StorageManagementHelper.availableCatalogItems(catalog: catalog, existing: existingStorages)
+      .filter { !policyStore.policy.isLite || $0.type != "rclone" }
   }
 
   var body: some View {

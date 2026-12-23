@@ -329,6 +329,7 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, owner: Any,
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
+    val isLite by repository.liteEdition.collectAsState()
 
     var settings by remember { mutableStateOf<ChannelSettingsDto?>(null) }
     var isLoading by remember { mutableStateOf(true) }
@@ -629,6 +630,7 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, owner: Any,
             repository = repository,
             owner = owner,
             resourceSearchEnabled = resourceSearchEnabled,
+            isLite = isLite,
             onDismiss = { showGlobalSettings = false },
             onSaved = { msg -> scope.launch { snackbar?.showSnackbar(msg) } },
         )
@@ -659,6 +661,7 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, owner: Any,
             connection = conn,
             initialTab = initialTab,
             resourceSearchEnabled = resourceSearchEnabled,
+            isLite = isLite,
             onDismiss = { editorTarget = null },
             onRequestDelete = { requestDeleteConnection(conn) },
             onMutated = { msg ->
@@ -738,6 +741,7 @@ private fun GlobalNotificationSettingsSheet(
     repository: MoviePilotRepository,
     owner: Any,
     resourceSearchEnabled: Boolean,
+    isLite: Boolean,
     onDismiss: () -> Unit,
     onSaved: (String) -> Unit,
 ) {
@@ -800,8 +804,9 @@ private fun GlobalNotificationSettingsSheet(
                 Text("读取全局通知设置失败", color = colors.danger)
                 TextButton(onClick = { attempt++ }) { Text("重试") }
             } else {
-                Text("全局消息通知范围（共 ${switches.count { resourceSearchEnabled || it.type != "站点" }} 类）", color = colors.textSecondary, fontSize = 13.sp)
+                Text("全局消息通知范围（共 ${switches.count { (!isLite || it.type != "智能体") && (resourceSearchEnabled || it.type != "站点") }} 类）", color = colors.textSecondary, fontSize = 13.sp)
                 switches.forEachIndexed { idx, item ->
+                    if (isLite && item.type == "智能体") return@forEachIndexed
                     if (!resourceSearchEnabled && item.type == "站点") return@forEachIndexed
                     val selected = if (item.action == "admin,user") "user,admin" else item.action
                     val hasUserScope = selected.split(",").any { it.trim() == "user" }
@@ -1103,6 +1108,7 @@ private fun ChannelEditorSheet(
     connection: ChannelConnectionInfoDto,
     initialTab: Int,
     resourceSearchEnabled: Boolean,
+    isLite: Boolean,
     onDismiss: () -> Unit,
     onRequestDelete: () -> Unit,
     onMutated: (String) -> Unit,
@@ -1565,7 +1571,7 @@ private fun ChannelEditorSheet(
                                                     Icon(Icons.Rounded.Delete, contentDescription = "删除规则", tint = colors.danger, modifier = Modifier.size(18.dp))
                                                 }
                                             }
-                                            val visibleTypes = rule.messageTypes.filter { resourceSearchEnabled || it != "站点" }
+                                            val visibleTypes = rule.messageTypes.filter { (!isLite || it != "智能体") && (resourceSearchEnabled || it != "站点") }
                                             if (visibleTypes.isNotEmpty()) {
                                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                                     visibleTypes.forEach { NativeAdaptiveBadge(it) }
@@ -1579,7 +1585,7 @@ private fun ChannelEditorSheet(
                     } else {
                         Text("推送消息类型（多选）", color = colors.textSecondary, fontSize = 12.5.sp)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ALL_NOTIFICATION_MESSAGE_TYPES.filter { resourceSearchEnabled || it != "站点" }.forEach { mt ->
+                            ALL_NOTIFICATION_MESSAGE_TYPES.filter { (!isLite || it != "智能体") && (resourceSearchEnabled || it != "站点") }.forEach { mt ->
                                 val selected = mt in routeMessageTypes
                                 NativeAdaptivePill(
                                     title = mt,
@@ -1930,6 +1936,7 @@ private fun ChannelEditorSheet(
             supportsThreadId = capabilities.threadId,
             accounts = ruleAccounts,
             resourceSearchEnabled = resourceSearchEnabled,
+            isLite = isLite,
             onDismiss = { editingNotifRule = null },
             onSave = { savedRule ->
                 routeRules = routeRules.toMutableList().also { list ->
@@ -2175,6 +2182,7 @@ private fun NotificationRuleEditorSheet(
     supportsThreadId: Boolean,
     accounts: List<NotificationRuleAccountDto>,
     resourceSearchEnabled: Boolean,
+    isLite: Boolean,
     onDismiss: () -> Unit,
     onSave: (NotificationRuleDto) -> Unit,
 ) {
@@ -2308,7 +2316,7 @@ private fun NotificationRuleEditorSheet(
 
             Text("匹配消息类型（至少选 1 项）", color = colors.textSecondary, fontSize = 12.5.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ALL_NOTIFICATION_MESSAGE_TYPES.filter { resourceSearchEnabled || it != "站点" }.forEach { mt ->
+                ALL_NOTIFICATION_MESSAGE_TYPES.filter { (!isLite || it != "智能体") && (resourceSearchEnabled || it != "站点") }.forEach { mt ->
                     val sel = mt in messageTypes
                     NativeAdaptivePill(
                         title = mt,

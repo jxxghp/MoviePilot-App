@@ -128,7 +128,7 @@ public struct SiteEditor: Sendable {
   }
 
   /// 须先读取同一站点确认未发生变化。切换限流开关时三个字段同时生效。
-  public func payload(_ draft: SiteDraft, latest: SiteEditor?) throws -> Data {
+  public func payload(_ draft: SiteDraft, latest: SiteEditor?, isLite: Bool = false) throws -> Data {
     guard draft.validationError(creating: id == nil) == nil else { throw Failure.invalid }
     guard source == latest?.source, id == latest?.id else { throw Failure.conflict }
     var row: [String: Any] = [:]
@@ -150,7 +150,11 @@ public struct SiteEditor: Sendable {
     }
     if source == nil || draft.active != initial.active { row["is_active"] = draft.active }
     if source == nil || draft.proxy != initial.proxy { row["proxy"] = draft.proxy ? 1 : 0 }
-    if source == nil || draft.render != initial.render { row["render"] = draft.render ? 1 : 0 }
+    if isLite {
+      row.removeValue(forKey: "render")
+    } else if source == nil || draft.render != initial.render {
+      row["render"] = draft.render ? 1 : 0
+    }
     let numbers: [String: KeyPath<SiteDraft, String>] = [
       "pri": \.priority, "timeout": \.timeout, "limit_interval": \.interval, "limit_count": \.count,
       "limit_seconds": \.seconds,

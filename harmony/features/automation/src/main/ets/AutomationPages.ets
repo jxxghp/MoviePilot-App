@@ -1783,6 +1783,7 @@ export struct HarmonyWorkflowCanvasPage {
  */
 @Component
 export struct HarmonySitesPage {
+  @StorageProp(MoviePilotRepository.KEY_LITE_EDITION) isLite: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -1965,6 +1966,7 @@ export struct HarmonySitesPage {
   /** 依照统一清单过滤当前组的可见字段。 */
   private policyRows(cloud: boolean): string[][] {
     return siteFields.filter((item: string[]) => item[0].startsWith('COOKIECLOUD_') === cloud &&
+      (!this.isLite || !['BROWSER_EMULATION', 'FLARESOLVERR_URL'].includes(item[0])) &&
       SitePolicy.visible(item[0], this.policyValues));
   }
 
@@ -2407,7 +2409,7 @@ export struct HarmonySitesPage {
                   HarmonyFormDivider()
                   HarmonyFormValueRow({
                     label: '代理 / 仿真',
-                    value: `${this.selectedSite.proxy ? '开启代理' : '直连'} · ${this.selectedSite.render ? '仿真渲染' : '标准请求'}`,
+                    value: `${this.selectedSite.proxy ? '开启代理' : '直连'} · ${!this.isLite && this.selectedSite.render ? '仿真渲染' : '标准请求'}`,
                     showChevron: false
                   })
                 }.width('100%')
@@ -2675,7 +2677,9 @@ export struct HarmonySitesPage {
                 HarmonyFormDivider()
                 this.siteToggle('使用代理访问', 'proxy')
                 HarmonyFormDivider()
-                this.siteToggle('浏览器仿真渲染', 'render')
+                if (!this.isLite) {
+                  this.siteToggle('浏览器仿真渲染', 'render')
+                }
               }.width('100%')
             }
             if (this.edId > 0) {

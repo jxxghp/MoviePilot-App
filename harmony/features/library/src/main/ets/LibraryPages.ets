@@ -145,6 +145,7 @@ function recognizeMediaTypeKey(raw: string): string {
  */
 @Component
 export struct HarmonyLibraryPage {
+  @StorageProp(MoviePilotRepository.KEY_LITE_EDITION) isLite: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
@@ -1946,7 +1947,8 @@ export struct HarmonyLibraryPage {
 
   /** 仅展示当前两端实例可用的整理方式。 */
   private availableTransferModes(): string[][] {
-    return TRANSFER_MODES.filter((mode: string[]) => ['link', 'softlink', 'reflink'].indexOf(mode[0]) < 0
+    return TRANSFER_MODES.filter((mode: string[]) => !this.isLite || !mode[0].startsWith('rclone_'))
+      .filter((mode: string[]) => ['link', 'softlink', 'reflink'].indexOf(mode[0]) < 0
       || storageAllowsLinks(this.storages, this.mtSrcStorage, this.mtTargetStorage));
   }
 

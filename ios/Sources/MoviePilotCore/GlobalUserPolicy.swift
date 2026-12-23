@@ -9,6 +9,8 @@ public struct GlobalUserPolicy: Equatable, Sendable {
   /// 默认策略：智能助手关闭，资源搜索与音乐默认开启，兼容未下发开关的旧版后端。
   public static let `default` = GlobalUserPolicy()
 
+  /// 仅明确声明 Lite 的实例关闭裁剪功能，兼容旧版服务。
+  public let isLite: Bool
   /// 服务端是否启用了智能助手（`AI_AGENT_ENABLE`）。
   public let isAgentEnabled: Bool
   /// APP 智能助手入口及设置项总开关；旧版后端缺省时保持开启。
@@ -24,6 +26,7 @@ public struct GlobalUserPolicy: Equatable, Sendable {
 
   /// 创建全局用户功能策略快照。
   public init(
+    isLite: Bool = false,
     isAgentEnabled: Bool = false,
     isAgentEntryHidden: Bool = false,
     defaultPetID: String = "",
@@ -31,8 +34,9 @@ public struct GlobalUserPolicy: Equatable, Sendable {
     isMusicEnabled: Bool = true,
     isAppAgentEnabled: Bool = true
   ) {
-    self.isAgentEnabled = isAgentEnabled
-    self.isAppAgentEnabled = isAppAgentEnabled
+    self.isLite = isLite
+    self.isAgentEnabled = !isLite && isAgentEnabled
+    self.isAppAgentEnabled = !isLite && isAppAgentEnabled
     self.isAgentEntryHidden = isAgentEntryHidden
     self.defaultPetID = defaultPetID
     self.isResourceSearchEnabled = isResourceSearchEnabled
@@ -99,6 +103,7 @@ public struct GlobalUserPolicy: Equatable, Sendable {
       defaultValue: true
     )
     return GlobalUserPolicy(
+      isLite: (data["APP_EDITION"] as? String) == "lite",
       isAgentEnabled: isAgentEnabled,
       isAgentEntryHidden: isAgentEntryHidden,
       defaultPetID: defaultPetID,

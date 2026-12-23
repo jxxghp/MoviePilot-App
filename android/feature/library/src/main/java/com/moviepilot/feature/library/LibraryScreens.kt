@@ -3655,6 +3655,7 @@ fun ManualTransferSheet(
     onCompleted: (String) -> Unit,
 ) {
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val isLite by repository.liteEdition.collectAsState()
     val strings = rememberMoviePilotStrings()
     val colors = LocalMoviePilotColors.current
     val scope = rememberCoroutineScope()
@@ -3880,7 +3881,8 @@ fun ManualTransferSheet(
                     "move" to "移动",
                     "rclone_copy" to "Rclone 复制",
                     "rclone_move" to "Rclone 移动",
-                ).filter { (mode, _) -> mode !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage) }.forEach { (k, lbl) ->
+                ).filterNot { isLite && it.first.startsWith("rclone_") }
+                    .filter { (mode, _) -> mode !in setOf("link", "softlink", "reflink") || StorageIdentity.allowsLinks(storages, sourceStorage, targetStorage) }.forEach { (k, lbl) ->
                     NativeAdaptivePill(strings.text(lbl), selected = transferType == k, onClick = { transferType = k })
                 }
             }

@@ -596,8 +596,13 @@ test('APP_AGENT_ENABLE 独立于模型开关，旧服务保留设置，失败或
   assert.equal(storage.get(key), false)
   assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
   assert.equal(storage.get(key), true)
+  data = { APP_EDITION: 'lite', APP_AGENT_ENABLE: true, AI_AGENT_ENABLE: true }
+  assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, false)
+  assert.equal(storage.get(key), false)
+  assert.equal(storage.get(MoviePilotRepository.KEY_LITE_EDITION), true)
   data = { APP_AGENT_ENABLE: true, AI_AGENT_ENABLE: true, AI_AGENT_HIDE_ENTRY: true }
   assert.equal((await repo.fetchGlobalAgentPolicy()).enabled, true)
+  assert.equal(storage.get(MoviePilotRepository.KEY_LITE_EDITION), false)
   assert.equal(storage.get(key), true)
   const fresh = repo.get
   let release

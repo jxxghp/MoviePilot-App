@@ -2462,6 +2462,8 @@ export class MoviePilotRepository {
   static readonly KEY_DASHBOARD_FOREGROUND: string = 'mp_dashboard_foreground';
   /** 仅共享登录代次，切换身份时清空速率。 */
   static readonly KEY_DASHBOARD_SESSION: string = 'mp_dashboard_session';
+  /** 仅服务端明确返回 Lite 时收起完整版专属功能。 */
+  static readonly KEY_LITE_EDITION: string = 'mp_lite_edition';
   /** 当前实例音乐策略的响应式存储键，默认开启。 */
   static readonly KEY_MUSIC_ENABLE: string = 'mp_music_enable';
   private static instance: MoviePilotRepository | null = null;
@@ -2524,6 +2526,7 @@ export class MoviePilotRepository {
     this.cachedAgentConversation = null;
     this.nativePasskeySessionGeneration++;
     this.appliedGlobalPolicy = null;
+    MoviePilotRepository.setLiteEdition(false);
     MoviePilotRepository.setAppAgentEnabled(false);
     this.cachedMediaServers = new Map<string, string>();
     try { AppStorage.setOrCreate<number>(MoviePilotRepository.KEY_DASHBOARD_SESSION, this.nativePasskeySessionGeneration); } catch { }
@@ -2568,6 +2571,16 @@ export class MoviePilotRepository {
     } catch {
       // ignore in non-ArkUI unit test harness
     }
+  }
+
+  /** 切换实例或读取全局策略时同步版本标记。 */
+  private static setLiteEdition(lite: boolean): void {
+    try { AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_LITE_EDITION, lite); } catch { }
+  }
+
+  /** 旧服务和没有 ArkUI 存储的环境按完整版处理。 */
+  static isLiteEdition(): boolean {
+    try { return AppStorage.get<boolean>(MoviePilotRepository.KEY_LITE_EDITION) === true; } catch { return false; }
   }
 
   /** 登录或切换身份后暂不展示助手，收到有效策略再兼容未提供开关的旧服务。 */
@@ -10049,7 +10062,7 @@ export class MoviePilotRepository {
     const failure: MpOperationOutcome = { ok: false, message: '站点保存失败，请检查配置后重试' };
     if (!this.canManageSites(editor.owner) || draft.error(editor.id === 0)) { return failure; }
     try {
-      const body = editor.payload(draft);
+      const body = editor.payload(draft, MoviePilotRepository.isLiteEdition());
       if (editor.id > 0 && !editor.matches(await this.openSiteEditor(editor.owner, editor.id))) {
         return { ok: false, message: '站点配置已变化，请重新打开' };
       }
@@ -11219,10 +11232,12 @@ export class MoviePilotRepository {
     const root = envelope['success'] === true ? asRec(envelope['data']) : envelope;
     if (!root) { return null; }
     this.appliedGlobalPolicyRequest = request;
-    const appAgentEnabled = parseDefaultEnabledFeature(root, 'APP_AGENT_ENABLE');
+    const lite = strVal(root, 'APP_EDITION') === 'lite';
+    const appAgentEnabled = !lite && parseDefaultEnabledFeature(root, 'APP_AGENT_ENABLE');
     MoviePilotRepository.setAppAgentEnabled(appAgentEnabled);
     const resourceSearchEnable = parseResourceSearchEnable(root);
     MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);
+    MoviePilotRepository.setLiteEdition(lite);
     MoviePilotRepository.setMusicEnabled(parseMusicEnable(root));
     this.appliedGlobalPolicy = {
       enabled: appAgentEnabled && boolVal(root, 'AI_AGENT_ENABLE', false),

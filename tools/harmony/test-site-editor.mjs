@@ -23,7 +23,7 @@ function load(name, require = () => ({}), bindings = {}) {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } })
   assert.equal(compiled.diagnostics?.length, 0)
   const exports = {}
-  vm.runInNewContext(compiled.outputText, { exports, require, AppStorage: { get: () => true }, ...bindings })
+  vm.runInNewContext(compiled.outputText, { exports, require, AppStorage: { get: key => key !== 'mp_lite_edition' }, ...bindings })
   return exports
 }
 const storage = { JSON: { parse: JSON.parse, stringify: JSON.stringify, BigIntMode: { PARSE_AS_BIGINT: 1 } } }
@@ -109,6 +109,18 @@ test('详情不完整或身份变化时阻止提交，离线下载器、未知�
   assert.equal(view.showEditor, false)
   assert.equal(view.editor, null)
   assert.equal(view.sites.length, 1)
+})
+
+test('Lite 沿用站点信息并去掉浏览器专用字段', async t => {
+  t.mock.method(MoviePilotRepository, 'isLiteEdition', () => true)
+  const { view, row, writes } = harness()
+  view.isLite = true
+  assert.ok(!view.policyRows(false).some(([key]) => ['BROWSER_EMULATION', 'FLARESOLVERR_URL'].includes(key)))
+  await view.startEditor(8, row.name)
+  view.setField('pri', '0')
+  await view.saveSiteForm()
+  const { render, ...expected } = row
+  assert.deepEqual(writes()[0][2], { ...expected, pri: 0 })
 })
 
 test('只填写地址创建成功，切换实例和关闭后晚到的详情均不能提交', async () => {

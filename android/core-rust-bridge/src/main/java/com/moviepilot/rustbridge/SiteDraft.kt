@@ -34,7 +34,7 @@ data class SiteDraft(
 /** 保存原始详情及其登录代次，对照原草稿只覆盖有意修改的字段。 */
 class SiteEditor internal constructor(internal val owner: Any, val id: Int, internal val source: JsonObject?, val initial: SiteDraft) {
     /** 使用全量 PUT 保留 null、公开状态、备注、未知扩展和未改动的认证方式。 */
-    internal fun payload(draft: SiteDraft): JsonObject {
+    internal fun payload(draft: SiteDraft, isLite: Boolean = false): JsonObject {
         require(draft.validationError(source == null) == null)
         val fields = source.orEmpty().toMutableMap()
         /** 文本由非空改为空时仍显式传递空串。 */
@@ -58,7 +58,8 @@ class SiteEditor internal constructor(internal val owner: Any, val id: Int, inte
         number("timeout", draft.timeout, initial.timeout)
         if (source == null || draft.active != initial.active) fields["is_active"] = JsonPrimitive(draft.active)
         if (source == null || draft.proxy != initial.proxy) fields["proxy"] = JsonPrimitive(if (draft.proxy) 1 else 0)
-        if (source == null || draft.render != initial.render) fields["render"] = JsonPrimitive(if (draft.render) 1 else 0)
+        if (isLite) fields.remove("render")
+        else if (source == null || draft.render != initial.render) fields["render"] = JsonPrimitive(if (draft.render) 1 else 0)
         if (draft.limited) {
             number("limit_interval", draft.interval, initial.interval)
             number("limit_count", draft.count, initial.count)

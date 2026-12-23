@@ -2489,6 +2489,7 @@ fun DirectoriesStorageSettingsScreen(
     var directoryFailed by remember(owner) { mutableStateOf(false) }
     var dirs by remember(owner) { mutableStateOf<List<DirectoryConfigDto>>(emptyList()) }
     var adminStorages by remember(owner) { mutableStateOf<List<AdminStorageConfigDto>>(emptyList()) }
+    val isLite by repository.liteEdition.collectAsState()
     var storageCatalog by remember(owner) { mutableStateOf<List<StorageCatalogOptionDto>>(MoviePilotRepository.DEFAULT_STORAGE_CATALOG) }
     var storageUsages by remember(owner) { mutableStateOf<Map<String, StorageUsageDto>>(emptyMap()) }
     var isLoading by remember(owner) { mutableStateOf(true) }
@@ -2756,7 +2757,8 @@ fun DirectoriesStorageSettingsScreen(
                     } else if (adminStorages.isEmpty()) {
                         CinematicPanel(padding = 18.dp, showsShadow = false) {
                             Text(
-                                "暂未添加存储实例，点击「新增存储」可挂载本地、阿里云盘、115网盘、RClone、OpenList、AList 或 SMB 共享。",
+                                if (isLite) "暂未添加存储实例，点击「新增存储」添加。"
+                                else "暂未添加存储实例，点击「新增存储」可挂载本地、阿里云盘、115网盘、RClone、OpenList、AList 或 SMB 共享。",
                                 color = colors.textSecondary,
                                 fontSize = 13.sp,
                             )
@@ -2914,7 +2916,7 @@ fun DirectoriesStorageSettingsScreen(
 
     if (showAddStorageSheet) {
         StorageAddSheet(
-            catalog = storageCatalog,
+            catalog = storageCatalog.filterNot { isLite && it.type == "rclone" },
             existingStorages = adminStorages,
             onDismiss = { showAddStorageSheet = false },
             onCreate = { payload, openConfigAfter ->

@@ -815,6 +815,11 @@ struct NativeChannelEditorSheet: View {
     return "app"
   }
 
+  /// 隐藏精简版不提供的通知场景，保留旧规则中未编辑的选项。
+  private var visibleMessageTypes: [String] {
+    ChannelSettingsHelper.allMessageTypes.filter { !policyStore.policy.isLite || $0 != "智能体" }
+  }
+
   var body: some View {
     NavigationStack {
       ZStack {
@@ -1471,13 +1476,13 @@ struct NativeChannelEditorSheet: View {
             sectionCaption("消息类型")
             Spacer()
             Button(
-              draftNotifyMessageTypes.isSuperset(of: ChannelSettingsHelper.allMessageTypes)
+              draftNotifyMessageTypes.isSuperset(of: visibleMessageTypes)
                 ? "清空" : "全选"
             ) {
-              if draftNotifyMessageTypes.isSuperset(of: ChannelSettingsHelper.allMessageTypes) {
-                draftNotifyMessageTypes.subtract(ChannelSettingsHelper.allMessageTypes)
+              if draftNotifyMessageTypes.isSuperset(of: visibleMessageTypes) {
+                draftNotifyMessageTypes.subtract(visibleMessageTypes)
               } else {
-                draftNotifyMessageTypes.formUnion(ChannelSettingsHelper.allMessageTypes)
+                draftNotifyMessageTypes.formUnion(visibleMessageTypes)
               }
             }
             .font(.footnote.weight(.medium))
@@ -1487,7 +1492,7 @@ struct NativeChannelEditorSheet: View {
           CinematicPanel(padding: 14) {
             let cols = [GridItem(.adaptive(minimum: 92), spacing: 8)]
             LazyVGrid(columns: cols, spacing: 8) {
-              ForEach(ChannelSettingsHelper.allMessageTypes, id: \.self) { scene in
+              ForEach(visibleMessageTypes, id: \.self) { scene in
                 let active = draftNotifyMessageTypes.contains(scene)
                 Button {
                   if active {
@@ -2417,6 +2422,7 @@ struct NativeChannelEditorSheet: View {
 /// 单条通知投递规则编辑弹窗（支持目标类型、账号/ID、多选消息类型、多选受众、时间窗口、回退与旧用户名兼容）。
 @MainActor
 private struct NativeNotificationRuleEditorSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let initial: ChannelNotificationRule?
   let targetKinds: [String]
   let capabilities: ChannelPlatformCapabilitiesRecord
@@ -2509,6 +2515,11 @@ private struct NativeNotificationRuleEditorSheet: View {
 
   private var validationError: String? {
     builtDraft.validationError(allowedKinds: targetKinds, capabilities: capabilities)
+  }
+
+  /// 隐藏精简版不提供的通知场景，保留旧规则中未编辑的选项。
+  private var visibleMessageTypes: [String] {
+    ChannelSettingsHelper.allMessageTypes.filter { !policyStore.policy.isLite || $0 != "智能体" }
   }
 
   var body: some View {
@@ -2653,13 +2664,13 @@ private struct NativeNotificationRuleEditorSheet: View {
                   .foregroundStyle(.secondary)
                 Spacer()
                 Button(
-                  selectedMessageTypes.count == ChannelSettingsHelper.allMessageTypes.count
+                  selectedMessageTypes.isSuperset(of: visibleMessageTypes)
                     ? "清空" : "全选"
                 ) {
-                  if selectedMessageTypes.count == ChannelSettingsHelper.allMessageTypes.count {
-                    selectedMessageTypes.removeAll()
+                  if selectedMessageTypes.isSuperset(of: visibleMessageTypes) {
+                    selectedMessageTypes.subtract(visibleMessageTypes)
                   } else {
-                    selectedMessageTypes = Set(ChannelSettingsHelper.allMessageTypes)
+                    selectedMessageTypes.formUnion(visibleMessageTypes)
                   }
                 }
                 .font(.footnote.weight(.medium))
@@ -2670,7 +2681,7 @@ private struct NativeNotificationRuleEditorSheet: View {
               CinematicPanel(padding: 12) {
                 let cols = [GridItem(.adaptive(minimum: 88), spacing: 8)]
                 LazyVGrid(columns: cols, spacing: 8) {
-                  ForEach(ChannelSettingsHelper.allMessageTypes, id: \.self) { type in
+                  ForEach(visibleMessageTypes, id: \.self) { type in
                     let active = selectedMessageTypes.contains(type)
                     Button {
                       if active {
@@ -3322,7 +3333,8 @@ struct NativeGlobalNotificationSettingsSheet: View {
                   VStack(spacing: 0) {
                     ForEach(
                       switches.indices.filter {
-                        policyStore.isResourceSearchEnabled || switches[$0].type != "站点"
+                        (!policyStore.policy.isLite || switches[$0].type != "智能体")
+                          && (policyStore.isResourceSearchEnabled || switches[$0].type != "站点")
                       }, id: \.self
                     ) { idx in
                       if idx > 0 { CinematicFormDivider() }

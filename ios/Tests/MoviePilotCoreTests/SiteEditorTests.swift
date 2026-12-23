@@ -5,6 +5,20 @@ import Testing
 
 /// 站点编辑应完整保留隐藏字段，准确区分清空、零、未改动和并发冲突。
 struct SiteEditorTests {
+  /// Lite 忽略完整版的渲染开关，保留手动 Cookie、代理和扩展字段。
+  @Test func liteSiteCompatibility() throws {
+    let policy = GlobalUserPolicy.parse(from: ["data": ["APP_EDITION": "lite", "AI_AGENT_ENABLE": true]])
+    #expect(policy.isLite && !policy.isAgentEnabled && policy.isMusicEnabled)
+    let legacy = GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": true])
+    #expect(!policy.canShowAssistantSettings(isAdministrator: true))
+    #expect(!legacy.isLite && legacy.isAgentEnabled)
+    let editor = try SiteEditor(response: Data(detail.utf8), expectedID: 8)
+    let data = try editor.payload(editor.initial, latest: editor, isLite: policy.isLite)
+    let row = try JSONDecoder().decode([String: JSONValue].self, from: data)
+    #expect(row["render"] == nil)
+    #expect(row["proxy"] != nil && row["cookie"] != nil && row["extension"] != nil)
+  }
+
   private let detail =
     #"{"id":8,"name":"合成站","url":"https://site.example.test","pri":0,"domain":"example.test","timeout":0,"rss":null,"cookie":"synthetic","ua":"fixture","apikey":"demo","token":"sample","downloader":"Offline","filter":"custom","proxy":1,"render":0,"is_active":true,"public":1,"note":{"id":9007199254740993},"limit_interval":30,"limit_count":2,"limit_seconds":null,"extension":42}"#
 
