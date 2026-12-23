@@ -91,11 +91,13 @@ export class SiteEditor {
   }
 
   /** 保留未知扩展、大整数和空值，仅写入明确变更的凭据及选项。 */
-  payload(draft: SiteDraft): string {
+  payload(draft: SiteDraft, isLite: boolean = false): string {
     const creating = this.id === 0;
     if (draft.error(creating)) { throw new Error('站点输入无效'); }
     const result: Record<string, Object | null> = {};
-    for (const key of Object.keys(this.source)) { result[key] = this.source[key]; }
+    for (const key of Object.keys(this.source)) {
+      if (!isLite || key !== 'render') { result[key] = this.source[key]; }
+    }
     for (const key of texts) {
       if (creating && key === 'name') { continue; }
       if (creating || draft.values[key] !== this.initial.values[key]) { result[key] = draft.values[key].trim(); }
@@ -109,6 +111,7 @@ export class SiteEditor {
       }
     }
     for (const key of flags) {
+      if (isLite && key === 'render') { continue; }
       if (creating || draft.switches[key] !== this.initial.switches[key]) {
         result[key] = key === 'is_active' ? draft.switches[key] : (draft.switches[key] ? 1 : 0);
       }

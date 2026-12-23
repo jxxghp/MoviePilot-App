@@ -1262,6 +1262,7 @@ private struct NativeSiteDataSheet: View {
 /// 新建和编辑共用分组、校验与保存流程，详情读取失败时仅显示重试入口。
 @MainActor
 private struct NativeSiteEditorSheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let existing: NativeSiteItem?
   var onDelete: (() -> Void)? = nil
@@ -1393,7 +1394,9 @@ private struct NativeSiteEditorSheet: View {
     section("请求与下载选项") {
       toggle("使用代理访问", $draft.proxy, key: "proxy")
       CinematicFormDivider()
-      toggle("浏览器仿真渲染", $draft.render, key: "render")
+      if !policyStore.policy.isLite {
+        toggle("浏览器仿真渲染", $draft.render, key: "render")
+      }
       CinematicFormDivider()
       rowField("请求超时（秒）", text: $draft.timeout, key: "timeout", number: true)
       CinematicFormDivider()
@@ -1530,7 +1533,7 @@ private struct NativeSiteEditorSheet: View {
     do {
       var latest: SiteEditor?
       if let existing { latest = try await readDetail(existing.id) }
-      let body = try editor.payload(draft, latest: latest)
+      let body = try editor.payload(draft, latest: latest, isLite: policyStore.policy.isLite)
       let ep = try APIEndpoint(
         path: ["site"], method: isCreate ? .post : .put, body: body, trailingSlash: true)
       try await session.perform(ep, requiring: siteManagement)
@@ -1545,6 +1548,7 @@ private struct NativeSiteEditorSheet: View {
 /// 管理员站点设置只持有本次弹窗所需的字段。同步和重置使用已保存的配置。
 @MainActor
 private struct NativeSitePolicySheet: View {
+  @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
   let session: NativeSession
   let onReset: () -> Void
   @Environment(\.dismiss) private var dismiss
@@ -1632,7 +1636,8 @@ private struct NativeSitePolicySheet: View {
   /// 根据仿真方式与本地服务开关筛选可编辑行。
   private func group(cloud: Bool) -> some View {
     let rows = SiteFormOptions.fields.filter {
-      $0.key.hasPrefix("COOKIECLOUD_") == cloud && SitePolicy.visible($0.key, in: draft)
+      (!policyStore.policy.isLite || !["BROWSER_EMULATION", "FLARESOLVERR_URL"].contains($0.key))
+        && $0.key.hasPrefix("COOKIECLOUD_") == cloud && SitePolicy.visible($0.key, in: draft)
     }
     return VStack(alignment: .leading, spacing: 8) {
       Text(cloud ? "CookieCloud" : "站点选项").font(.subheadline.weight(.medium)).foregroundStyle(

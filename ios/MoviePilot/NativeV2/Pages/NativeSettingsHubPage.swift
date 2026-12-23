@@ -270,7 +270,7 @@ struct NativeSettingsHubPage: View {
         symbol: "paintpalette",
         id: "native-settings-hub-appearance"
       ) { onNavigate(.appearance) }
-      if snapshot.user.isSuperuser || petStore.canShowFloatingAssistant {
+      if !policyStore.policy.isLite && (snapshot.user.isSuperuser || petStore.canShowFloatingAssistant) {
         settingsRowDivider
         navRow(
           title: t("智能助手"),

@@ -2459,6 +2459,8 @@ export class MoviePilotRepository {
   static readonly KEY_DASHBOARD_FOREGROUND: string = 'mp_dashboard_foreground';
   /** 仅共享登录代次，切换身份时清空速率。 */
   static readonly KEY_DASHBOARD_SESSION: string = 'mp_dashboard_session';
+  /** 仅服务端明确返回 Lite 时收起完整版专属功能。 */
+  static readonly KEY_LITE_EDITION: string = 'mp_lite_edition';
   /** 当前实例音乐策略的响应式存储键，默认开启。 */
   static readonly KEY_MUSIC_ENABLE: string = 'mp_music_enable';
   private static instance: MoviePilotRepository | null = null;
@@ -2560,6 +2562,16 @@ export class MoviePilotRepository {
     } catch {
       // ignore in non-ArkUI unit test harness
     }
+  }
+
+  /** 切换实例或读取全局策略时同步版本标记。 */
+  private static setLiteEdition(lite: boolean): void {
+    try { AppStorage.setOrCreate<boolean>(MoviePilotRepository.KEY_LITE_EDITION, lite); } catch { }
+  }
+
+  /** 旧服务和没有 ArkUI 存储的环境按完整版处理。 */
+  static isLiteEdition(): boolean {
+    try { return AppStorage.get<boolean>(MoviePilotRepository.KEY_LITE_EDITION) === true; } catch { return false; }
   }
 
   /** 更新实例音乐策略，兼容无 ArkUI 的测试环境。 */
@@ -2788,6 +2800,7 @@ export class MoviePilotRepository {
       this.transport.setSessionToken('');
       this.resetImageConfigState(this.baseUrl);
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      MoviePilotRepository.setLiteEdition(false);
       MoviePilotRepository.setMusicEnabled(true);
     }
     CloudflareAccessOAuthManager.shared().hydrateOrigin(this.baseUrl).catch(() => {});
@@ -2814,6 +2827,7 @@ export class MoviePilotRepository {
       this.transport.setSessionToken('');
       this.resetImageConfigState(this.baseUrl);
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      MoviePilotRepository.setLiteEdition(false);
       MoviePilotRepository.setMusicEnabled(true);
     }
     CloudflareAccessOAuthManager.shared().hydrateOrigin(this.baseUrl).catch(() => {});
@@ -2850,6 +2864,7 @@ export class MoviePilotRepository {
     this.imageContextInflight = null;
     this.transport.clearCookies();
     MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+    MoviePilotRepository.setLiteEdition(false);
     MoviePilotRepository.setMusicEnabled(true);
   }
 
@@ -10006,7 +10021,7 @@ export class MoviePilotRepository {
     const failure: MpOperationOutcome = { ok: false, message: '站点保存失败，请检查配置后重试' };
     if (!this.canManageSites(editor.owner) || draft.error(editor.id === 0)) { return failure; }
     try {
-      const body = editor.payload(draft);
+      const body = editor.payload(draft, MoviePilotRepository.isLiteEdition());
       if (editor.id > 0 && !editor.matches(await this.openSiteEditor(editor.owner, editor.id))) {
         return { ok: false, message: '站点配置已变化，请重新打开' };
       }
@@ -11170,14 +11185,17 @@ export class MoviePilotRepository {
     const root = unwrapObject(parseJsonSafe(resp.body));
     if (!root) {
       MoviePilotRepository.setAppStorageResourceSearchEnable(true);
+      MoviePilotRepository.setLiteEdition(false);
       MoviePilotRepository.setMusicEnabled(true);
       return { enabled: false, hideEntry: false, defaultPetId: '', resourceSearchEnable: true };
     }
     const resourceSearchEnable = parseResourceSearchEnable(root);
     MoviePilotRepository.setAppStorageResourceSearchEnable(resourceSearchEnable);
+    const lite = strVal(root, 'APP_EDITION') === 'lite';
+    MoviePilotRepository.setLiteEdition(lite);
     MoviePilotRepository.setMusicEnabled(parseMusicEnable(root));
     return {
-      enabled: boolVal(root, 'AI_AGENT_ENABLE', false),
+      enabled: !lite && boolVal(root, 'AI_AGENT_ENABLE', false),
       hideEntry: boolVal(root, 'AI_AGENT_HIDE_ENTRY', false),
       defaultPetId: strVal(root, 'AI_AGENT_PET').trim(),
       resourceSearchEnable: resourceSearchEnable

@@ -2130,7 +2130,7 @@ private fun SiteEditorSheet(repository: MoviePilotRepository, owner: Any, site: 
                 NativeFormDivider()
                 NativeFormToggleRow("使用代理访问", draft.proxy, { draft = draft.copy(proxy = it) }, enabled = enabled)
                 NativeFormDivider()
-                NativeFormToggleRow("浏览器仿真渲染", draft.render, { draft = draft.copy(render = it) }, enabled = enabled)
+                if (!repository.liteEdition.collectAsState().value) NativeFormToggleRow("浏览器仿真渲染", draft.render, { draft = draft.copy(render = it) }, enabled = enabled)
             }
             val invalid = draft.validationError(creating)
             (invalid ?: failure).takeIf { it.isNotBlank() }?.let { Text(it, color = colors.danger) }
@@ -2205,7 +2205,9 @@ private fun SitePolicySheet(repository: MoviePilotRepository, owner: Any, onDism
             val dirty = draft != baseline.initial
             for (cloud in listOf(false, true)) {
                 NativeFormSection(title = if (cloud) "CookieCloud" else "站点选项") {
+                    val isLite by repository.liteEdition.collectAsState()
                     SiteFormOptions.fields.filter { (key, _, _) ->
+                        (!isLite || key !in setOf("BROWSER_EMULATION", "FLARESOLVERR_URL")) &&
                         key.startsWith("COOKIECLOUD_") == cloud && SitePolicy.visible(key, draft)
                     }.forEachIndexed { index, (key, title, kind) ->
                         if (index > 0) NativeFormDivider()

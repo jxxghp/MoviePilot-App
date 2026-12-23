@@ -2673,6 +2673,7 @@ struct HarmonySettingsRow {
  */
 @Component
 export struct HarmonySettingsHubPage {
+  @StorageProp(MoviePilotRepository.KEY_LITE_EDITION) isLite: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_MODE) appearanceMode: string = 'dark';
@@ -3953,6 +3954,18 @@ export struct HarmonySettingsHubPage {
     this.notifConfigMap = next;
   }
 
+  /** 按实例能力选择通知场景。 */
+  private visibleNotifScenarios(): string[] {
+    return NOTIF_SCENARIOS.filter((sc: string) => (!this.isLite || sc !== '智能体') && (this.resourceSearchEnable || sc !== '站点'));
+  }
+
+  /** 仅统计可见项，保留原先已保存的隐藏场景。 */
+  private visibleNotifCount(): number {
+    const visible = this.visibleNotifScenarios();
+    return this.notifSwitchs.filter((sc: string) => visible.includes(sc)).length;
+  }
+
+  /** 在当前通知草稿中切换单个消息场景。 */
   private toggleNotifScenario(sc: string): void {
     if (this.notifSwitchs.includes(sc)) {
       this.notifSwitchs = this.notifSwitchs.filter((x: string) => x !== sc);
@@ -6705,17 +6718,18 @@ export struct HarmonySettingsHubPage {
           }
 
           Row() {
-            HarmonyFormSectionHeader({ title: `推送消息场景（已选 ${this.notifSwitchs.length} 项）` })
-            Text(this.notifSwitchs.length >= NOTIF_SCENARIOS.length ? '清空' : '全选')
+            HarmonyFormSectionHeader({ title: `推送消息场景（已选 ${this.visibleNotifCount()} 项）` })
+            Text(this.visibleNotifCount() >= this.visibleNotifScenarios().length ? '清空' : '全选')
               .fontSize(12.5).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
               .onClick(() => {
-                const avail = NOTIF_SCENARIOS.filter((sc: string) => this.resourceSearchEnable || sc !== '站点');
-                this.notifSwitchs = this.notifSwitchs.length >= avail.length ? [] : avail;
+                const avail = this.visibleNotifScenarios();
+                const hidden = this.notifSwitchs.filter((sc: string) => !avail.includes(sc));
+                this.notifSwitchs = this.visibleNotifCount() >= avail.length ? hidden : hidden.concat(avail);
               })
           }.width('100%').padding({ right: 6 })
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-              ForEach(NOTIF_SCENARIOS.filter((sc: string) => this.resourceSearchEnable || sc !== '站点'), (sc: string) => {
+              ForEach(this.visibleNotifScenarios(), (sc: string) => {
                 NativeAdaptivePill({
                   title: sc,
                   selected: this.notifSwitchs.includes(sc),
@@ -9599,7 +9613,7 @@ export struct HarmonySettingsHubPage {
                   symbolName: 'sys.symbol.paintbrush',
                   onTap: () => { this.showAppearanceSheet = true; }
                 })
-                if (this.isSuperuser || this.agentFloatingAvailable) {
+                if (!this.isLite && (this.isSuperuser || this.agentFloatingAvailable)) {
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                   HarmonySettingsRow({
                     title: this.settingsText('智能助手'),

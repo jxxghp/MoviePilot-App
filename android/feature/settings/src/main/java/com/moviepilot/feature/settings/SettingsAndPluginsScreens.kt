@@ -271,6 +271,7 @@ fun SettingsHubScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val listState = rememberLazyListState()
     val isAdmin = permissions?.admin != false
+    val isLite by repository.liteEdition.collectAsState()
     val resourceSearchEnabled by repository.resourceSearchEnabled.collectAsState()
     val siteOwner by repository.globalSearchSession.collectAsState()
     val siteSession by repository.session.collectAsState()
@@ -560,7 +561,7 @@ fun SettingsHubScreen(
                                 SettingsRow(Icons.Outlined.PlayCircle, strings.text("播放偏好"), playbackPrefs.summaryText(strings), onOpenPlayback)
                                 NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Palette, strings.text("外观与主题"), appearance.summaryText(strings), onOpenAppearance)
-                                if (isAdmin || canShowFloatingAssistant) {
+                                if (!isLite && (isAdmin || canShowFloatingAssistant)) {
                                     NativeSettingsDivider()
                                     SettingsRow(
                                         icon = Icons.Outlined.SmartToy,

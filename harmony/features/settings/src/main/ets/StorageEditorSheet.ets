@@ -52,6 +52,7 @@ export struct StorageEditorSheet {
   @Prop initialMode: string = 'add';
   @Prop initialStorage: MpAdminStorageConfig | null = null;
   @Prop existingStorages: MpAdminStorageConfig[] = [];
+  @StorageProp(MoviePilotRepository.KEY_LITE_EDITION) isLite: boolean = false;
   @Prop catalog: MpStorageCatalogOption[] = [];
   onClose: () => void = () => {};
   onChanged: (message: string) => void = () => {};
@@ -655,7 +656,7 @@ export struct StorageEditorSheet {
     if (!this.showCustomCreate) {
       HarmonyFormSectionHeader({ title: '选择存储类型' })
       Column({ space: 10 }) {
-        ForEach(availableStorageCatalogForAdd(this.catalog, this.storagesCopy), (opt: MpStorageCatalogOption) => {
+        ForEach(availableStorageCatalogForAdd(this.catalog, this.storagesCopy).filter((item: MpStorageCatalogOption) => !this.isLite || item.type !== 'rclone'), (opt: MpStorageCatalogOption) => {
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Row({ space: 12 }) {
               HarmonyEntityLogo({ kind: 'storage', value: opt.type, logoSize: 32, cornerRadius: 8 })

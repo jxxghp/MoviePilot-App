@@ -268,6 +268,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     private val _savedServers = MutableStateFlow(secretStore.loadServers())
     val savedServers: StateFlow<List<SavedServerEntry>> = _savedServers.asStateFlow()
 
+    private val _liteEdition = MutableStateFlow(false)
+    /** 当前实例是否明确声明 Lite，旧服务沿用完整入口。 */
+    val liteEdition: StateFlow<Boolean> = _liteEdition.asStateFlow()
+
     private val _musicEnabled = MutableStateFlow(true)
     /** 实例音乐全局开关；切服及登出时重置为兼容默认开启。 */
     val musicEnabled: StateFlow<Boolean> = _musicEnabled.asStateFlow()
@@ -324,6 +328,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         multiRatingsCache.clear()
         resourceRawCache.clear()
         _resourceSearchEnabled.value = true
+        _liteEdition.value = false
         _musicEnabled.value = true
     }
 
@@ -675,6 +680,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         synchronized(sessionLock) {
             NativeWidgetSessionStore.clearPrivateData(appContext)
             _resourceSearchEnabled.value = true
+            _liteEdition.value = false
             _musicEnabled.value = true
             setSession(SessionState.Unconnected)
         }
@@ -1179,6 +1185,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         clearSessionCaches()
         resourceCookiePrimed = false
         _resourceSearchEnabled.value = true
+        _liteEdition.value = false
         _musicEnabled.value = true
         globalImageConfig = secretStore.loadGlobalImageConfig(serverUrl) ?: GlobalImageConfigSnapshot()
         setSession(SessionState.Authenticated(serverUrl, token, identity, permissions), invalidatesLoginAttempt = false)
@@ -5541,7 +5548,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         }
         if (!canManageSites(owner)) return false to "当前会话不可编辑站点"
         val response = authedRequest(listOf("site"), method = if (create) "POST" else "PUT",
-            body = editor.payload(draft).toString(), trailingSlash = true, expectedSettingsOwner = owner).getOrNull()
+            body = editor.payload(draft, liteEdition.value).toString(), trailingSlash = true, expectedSettingsOwner = owner).getOrNull()
         if (!canManageSites(owner) || !siteOperationSucceeded(response)) return false to "站点保存失败，请检查配置后重试"
         return true to if (create) "已新增站点" else "已保存站点配置"
     }
@@ -9916,11 +9923,12 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val resp = authedRequest(listOf("system", "global", "user"), expectedSession = startingAuth, cancellable = true).getOrNull() ?: return null
         if (resp.status !in 200..299) return null
         val obj = extractObject(resp.body)
+        val lite = obj?.str("APP_EDITION") == "lite"
         val policy = if (obj == null) {
             AgentGlobalPolicyDto()
         } else {
             AgentGlobalPolicyDto(
-                enabled = obj.bool("AI_AGENT_ENABLE") == true,
+                enabled = !lite && obj.bool("AI_AGENT_ENABLE") == true,
                 hideEntry = obj.bool("AI_AGENT_HIDE_ENTRY") == true,
                 defaultPetId = obj.str("AI_AGENT_PET")?.trim().orEmpty(),
                 resourceSearchEnabled = parseResourceSearchEnable(obj),
@@ -9937,6 +9945,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 currentAuth.token == startingAuth.token
             ) {
                 _resourceSearchEnabled.value = policy.resourceSearchEnabled
+                _liteEdition.value = lite
                 _musicEnabled.value = policy.musicEnabled
             }
         }
