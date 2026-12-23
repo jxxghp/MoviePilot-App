@@ -34,6 +34,8 @@ import {
 } from '@moviepilot/design_system';
 import {
   CHANNEL_ADMISSION_OPTIONS,
+  visibleChannelMessages,
+  visibleChannelScopes,
   CHANNEL_AUTO_DOWNLOAD_OPTIONS,
   CHANNEL_MESSAGE_TYPES,
   CHANNEL_SCOPE_OPTIONS,
@@ -79,6 +81,7 @@ export struct ChannelSettingsSheet {
   @Link noticeBusy: boolean;
   @Link noticeChanged: boolean;
   @Prop resourceSearchEnable: boolean = true;
+  @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) appAgentEnabled: boolean = false;
   onClose: () => void = () => {};
   onChanged: (settings: MpChannelSettings) => void = () => {};
 
@@ -210,7 +213,8 @@ export struct ChannelSettingsSheet {
 
   /** 全选和清空沿用相同的可见范围。 */
   private allMessagesSelected(): boolean {
-    return CHANNEL_MESSAGE_TYPES.every((item: string) => (!this.resourceSearchEnable && item === '站点') || this.notifMessageTypes.includes(item));
+    return visibleChannelMessages(CHANNEL_MESSAGE_TYPES, this.resourceSearchEnable, this.appAgentEnabled)
+      .every((item: string) => this.notifMessageTypes.includes(item));
   }
 
   /** 读取当前连接的投递路由。 */
@@ -777,7 +781,7 @@ export struct ChannelSettingsSheet {
       this.draftRuleTarget = '';
       this.draftRuleThreadId = '';
       this.draftRuleAudiences = defaultKind === 'all' ? ['all'] : [];
-      this.draftRuleMsgTypes = ['资源下载', '整理入库', '订阅'];
+      this.draftRuleMsgTypes = visibleChannelMessages(['资源下载', '整理入库', '订阅'], this.resourceSearchEnable, this.appAgentEnabled);
       this.draftRuleFallbackOnly = false;
       this.draftRuleUseSendTime = false;
       this.draftRuleStartTime = '00:00';
@@ -904,7 +908,7 @@ export struct ChannelSettingsSheet {
       this.draftInterKind = kinds.length > 0 ? kinds[0] : 'user';
       this.draftInterTarget = '';
       this.draftInterEnabled = true;
-      this.draftInterScopes = ['search', 'subscribe', 'download'];
+      this.draftInterScopes = visibleChannelScopes(['search', 'subscribe', 'download'], this.resourceSearchEnable);
     }
   }
 
@@ -917,7 +921,9 @@ export struct ChannelSettingsSheet {
       return;
     }
     if (this.interRuleEditorMode === 'admission') {
-      if (this.draftInterScopes.length === 0) {
+      const scopes = this.interRuleEditIdx >= 0 ? this.draftInterScopes.slice() :
+        visibleChannelScopes(this.draftInterScopes, this.resourceSearchEnable);
+      if (scopes.length === 0) {
         this.feedbackErr = true;
         this.feedback = '请至少选择一项授权能力范围';
         return;
@@ -927,7 +933,7 @@ export struct ChannelSettingsSheet {
         kind: this.draftInterKind,
         target: isPrivate ? null : this.draftInterTarget.trim(),
         enabled: this.draftInterEnabled,
-        scopes: this.draftInterScopes.slice()
+        scopes: scopes
       };
       const next = this.interAdmissionRules.slice();
       if (this.interRuleEditIdx >= 0 && this.interRuleEditIdx < next.length) {
@@ -962,12 +968,12 @@ export struct ChannelSettingsSheet {
       this.interAdmission,
       this.interAdmissionRules,
       this.interAutoDownload,
-      this.interAutoDownloadRules
+      this.resourceSearchEnable ? this.interAutoDownloadRules : []
     );
     if (discarded > 0) {
       this.getUIContext().showAlertDialog({
         title: '确认清空未使用规则',
-        message: `当前接入或自动下载模式将清空 ${discarded} 条已配置规则，确定继续保存吗？`,
+        message: `当前模式将清空 ${discarded} 条已配置规则，确定继续保存吗？`,
         autoCancel: true,
         primaryButton: { value: '取消', action: () => {} },
         secondaryButton: {
@@ -991,7 +997,7 @@ export struct ChannelSettingsSheet {
     this.feedbackErr = false;
     try {
       const keepsAdm = this.interAdmission === 'manual_rules' || this.interAdmission === 'rules';
-      const keepsDl = this.interAutoDownload === 'specified';
+      const keepsDl = !this.resourceSearchEnable || this.interAutoDownload === 'specified';
       const caps = this.currentCapabilities();
       let platOpts: Record<string, Object> | undefined = undefined;
       if (caps && caps.interactionForm === 'discord-command') {
@@ -1360,7 +1366,7 @@ export struct ChannelSettingsSheet {
                   text: this.routeForId(conn.id)!.enabled
                     ? (this.routeForId(conn.id)!.rules !== null
                       ? `通知开 · ${this.routeForId(conn.id)!.rules!.length} 条规则`
-                      : `通知开 · ${this.routeForId(conn.id)!.messageTypes.length} 类`)
+                      : `通知开 · ${visibleChannelMessages(this.routeForId(conn.id)!.messageTypes, this.resourceSearchEnable, this.appAgentEnabled).length} 类`)
                     : '通知关闭',
                   tintHex: this.routeForId(conn.id)!.enabled ? '#34C759' : '#8E8E93'
                 })
@@ -1676,7 +1682,7 @@ export struct ChannelSettingsSheet {
                     tintHex: rule.enabled ? '#34C759' : '#8E8E93'
                   })
                 }
-                Text(`${rule.target ? rule.target + ' · ' : ''}${rule.messageTypes.join('、') || '未选类型'}`)
+                Text(`${rule.target ? rule.target + ' · ' : ''}${visibleChannelMessages(rule.messageTypes, this.resourceSearchEnable, this.appAgentEnabled).join('、') || '未选类型'}`)
                   .fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(2)
               }
               .alignItems(HorizontalAlign.Start)
@@ -1696,18 +1702,18 @@ export struct ChannelSettingsSheet {
       }
     } else {
       Row() {
-        HarmonyFormSectionHeader({ title: `启用消息类型（已选 ${this.notifMessageTypes.length} 项）` })
+        HarmonyFormSectionHeader({ title: `启用消息类型（已选 ${visibleChannelMessages(this.notifMessageTypes, this.resourceSearchEnable, this.appAgentEnabled).length} 项）` })
         Blank()
         Text(this.allMessagesSelected() ? '清空' : '全选')
           .fontSize(12.5).fontColor(this.accentHex)
           .onClick(() => {
-            const avail = CHANNEL_MESSAGE_TYPES.filter((t: string) => this.resourceSearchEnable || t !== '站点');
+            const avail = visibleChannelMessages(CHANNEL_MESSAGE_TYPES, this.resourceSearchEnable, this.appAgentEnabled);
             this.notifMessageTypes = toggleVisibleMessages(this.notifMessageTypes, avail);
           })
       }.width('100%')
       CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
         Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-          ForEach(CHANNEL_MESSAGE_TYPES.filter((t: string) => this.resourceSearchEnable || t !== '站点'), (mt: string) => {
+          ForEach(visibleChannelMessages(CHANNEL_MESSAGE_TYPES, this.resourceSearchEnable, this.appAgentEnabled), (mt: string) => {
             NativeAdaptivePill({
               title: mt,
               selected: this.notifMessageTypes.includes(mt),
@@ -1800,7 +1806,7 @@ export struct ChannelSettingsSheet {
 
         Text('消息类型（至少选 1 项）').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
         Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-          ForEach(CHANNEL_MESSAGE_TYPES.filter((t: string) => this.resourceSearchEnable || t !== '站点'), (mt: string) => {
+          ForEach(visibleChannelMessages(CHANNEL_MESSAGE_TYPES, this.resourceSearchEnable, this.appAgentEnabled), (mt: string) => {
             NativeAdaptivePill({
               title: mt,
               selected: this.draftRuleMsgTypes.includes(mt),
@@ -1901,7 +1907,7 @@ export struct ChannelSettingsSheet {
               Column({ space: 2 }) {
                 Text(`${r.name || interactionRuleKindLabel(r.kind)}${r.target ? ' · ' + r.target : ''}`)
                   .fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                Text(`权限：${r.scopes.map((s: string) => scopeDisplayLabel(s)).join('、')}`)
+                Text(`权限：${visibleChannelScopes(r.scopes, this.resourceSearchEnable).map((s: string) => scopeDisplayLabel(s)).join('、')}`)
                   .fontSize(12).fontColor(mpSecondaryText(this.isDark))
               }.alignItems(HorizontalAlign.Start).layoutWeight(1).onClick(() => { this.openInterRuleEditor('admission', idx); })
               Button({ type: ButtonType.Circle }) {
@@ -1917,48 +1923,50 @@ export struct ChannelSettingsSheet {
       }
     }
 
-    HarmonyFormSectionHeader({ title: '搜索自动择优下载' })
-    Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-      ForEach(CHANNEL_AUTO_DOWNLOAD_OPTIONS.filter((opt: ChannelLabeledOption) => opt.value !== 'specified' || this.allowedInteractionRuleKinds().length > 0), (opt: ChannelLabeledOption) => {
-        NativeAdaptivePill({
-          title: opt.label,
-          selected: this.interAutoDownload === opt.value,
-          onTap: () => { this.interAutoDownload = opt.value; }
-        })
-      }, (opt: ChannelLabeledOption) => `iadl_${opt.value}`)
-    }.width('100%')
-
-    if (this.interAutoDownload === 'specified') {
-      Row() {
-        HarmonyFormSectionHeader({ title: `自动下载匹配规则 (${this.interAutoDownloadRules.length})` })
-        Blank()
-        if (this.interRuleEditorMode.length === 0) {
-          Button('+ 新增规则')
-            .height(28).padding({ left: 10, right: 10 }).borderRadius(14).fontSize(12)
-            .backgroundColor(this.accentHex).fontColor(Color.White)
-            .onClick(() => { this.openInterRuleEditor('download', -2); })
-        }
+    if (this.resourceSearchEnable) {
+      HarmonyFormSectionHeader({ title: '搜索自动择优下载' })
+      Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
+        ForEach(CHANNEL_AUTO_DOWNLOAD_OPTIONS.filter((opt: ChannelLabeledOption) => opt.value !== 'specified' || this.allowedInteractionRuleKinds().length > 0), (opt: ChannelLabeledOption) => {
+          NativeAdaptivePill({
+            title: opt.label,
+            selected: this.interAutoDownload === opt.value,
+            onTap: () => { this.interAutoDownload = opt.value; }
+          })
+        }, (opt: ChannelLabeledOption) => `iadl_${opt.value}`)
       }.width('100%')
 
-      if (this.interRuleEditorMode === 'download') {
-        this.buildInterRuleForm()
-      } else {
-        ForEach(this.interAutoDownloadRules, (r: MpInteractionMatch, idx: number) => {
-          CinematicPanel({ panelPadding: 12, cornerRadius: 14 }) {
-            Row({ space: 8 }) {
-              Text(`${r.name || interactionRuleKindLabel(r.kind)}${r.target ? ' · ' + r.target : ''}`)
-                .fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
-                .onClick(() => { this.openInterRuleEditor('download', idx); })
-              Button({ type: ButtonType.Circle }) {
-                SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
-              }
-              .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
-              .onClick(() => {
-                this.interAutoDownloadRules = this.interAutoDownloadRules.filter((_item: MpInteractionMatch, i: number) => i !== idx);
-              })
-            }.width('100%')
+      if (this.interAutoDownload === 'specified') {
+        Row() {
+          HarmonyFormSectionHeader({ title: `自动下载匹配规则 (${this.interAutoDownloadRules.length})` })
+          Blank()
+          if (this.interRuleEditorMode.length === 0) {
+            Button('+ 新增规则')
+              .height(28).padding({ left: 10, right: 10 }).borderRadius(14).fontSize(12)
+              .backgroundColor(this.accentHex).fontColor(Color.White)
+              .onClick(() => { this.openInterRuleEditor('download', -2); })
           }
-        }, (r: MpInteractionMatch, idx: number) => `dl_r_${idx}_${r.kind}_${r.target ?? ''}`)
+        }.width('100%')
+
+        if (this.interRuleEditorMode === 'download') {
+          this.buildInterRuleForm()
+        } else {
+          ForEach(this.interAutoDownloadRules, (r: MpInteractionMatch, idx: number) => {
+            CinematicPanel({ panelPadding: 12, cornerRadius: 14 }) {
+              Row({ space: 8 }) {
+                Text(`${r.name || interactionRuleKindLabel(r.kind)}${r.target ? ' · ' + r.target : ''}`)
+                  .fontSize(14).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  .onClick(() => { this.openInterRuleEditor('download', idx); })
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
+                }
+                .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .onClick(() => {
+                  this.interAutoDownloadRules = this.interAutoDownloadRules.filter((_item: MpInteractionMatch, i: number) => i !== idx);
+                })
+              }.width('100%')
+            }
+          }, (r: MpInteractionMatch, idx: number) => `dl_r_${idx}_${r.kind}_${r.target ?? ''}`)
+        }
       }
     }
   }
@@ -1998,7 +2006,7 @@ export struct ChannelSettingsSheet {
         if (this.interRuleEditorMode === 'admission') {
           Text('授予能力范围').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-            ForEach(CHANNEL_SCOPE_OPTIONS, (sc: ChannelLabeledOption) => {
+            ForEach(CHANNEL_SCOPE_OPTIONS.filter((opt: ChannelLabeledOption) => visibleChannelScopes([opt.value], this.resourceSearchEnable).length > 0), (sc: ChannelLabeledOption) => {
               NativeAdaptivePill({
                 title: sc.label,
                 selected: this.draftInterScopes.includes(sc.value),
@@ -2065,7 +2073,7 @@ export struct ChannelSettingsSheet {
       HarmonyFormSectionHeader({ title: '消息类型通知范围与无用户回退策略' })
       Column({ space: 10 }) {
         ForEach(this.globalSwitches, (sw: MpNotificationSwitchItem, sIdx: number) => {
-          if (this.resourceSearchEnable || sw.type !== '站点') {
+          if (visibleChannelMessages([sw.type], this.resourceSearchEnable, this.appAgentEnabled).length > 0) {
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 8 }) {
               Text(sw.type).fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')

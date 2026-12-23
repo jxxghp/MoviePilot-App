@@ -7,6 +7,7 @@ import {
   NativeWidgetReadGuard,
   NativeWidgetReadStatus,
   MpTransferHistoryItem,
+  MpDownloadTask,
   formatByteSize,
   formatSpeed,
   nativeWidgetSampleTime,
@@ -417,10 +418,11 @@ export class HarmonyWidgetSyncService {
     server: string,
     user: string
   ): Promise<Record<string, Object>> {
+    const resources = MoviePilotRepository.isResourceSearchEnabled();
     const pair = await Promise.all([
-      repo.fetchDashboardStats(undefined, true),
+      repo.fetchDashboardStats(resources, true),
       repo.get(['dashboard', 'cpu']),
-      repo.fetchDownloads(true),
+      resources ? repo.fetchDownloads(true) : Promise.resolve<MpDownloadTask[]>([]),
       repo.fetchTransferHistory(1, 20, undefined, true),
       repo.fetchSubscriptions(true)
     ]);
@@ -454,7 +456,9 @@ export class HarmonyWidgetSyncService {
       makeMainMetric('free', '剩余空间', stats.storageTotalBytes > 0 ? formatByteSize(freeBytes) : '—', 'default')
     ];
     const emptyItems: Record<string, Object>[] = [];
-    overview['metrics'] = overviewMetrics;
+    const showDownloads = resources && MoviePilotRepository.isResourceSearchEnabled();
+    overview['metrics'] = showDownloads ? overviewMetrics : overviewMetrics.filter((metric: Record<string, Object>) =>
+      metric['id'] !== 'dl' && metric['id'] !== 'ul');
     overview['items'] = emptyItems;
 
     const dlItems: Record<string, Object>[] = [];
@@ -552,7 +556,7 @@ export class HarmonyWidgetSyncService {
     fullSnap['movies'] = stats.movieCount;
     fullSnap['tvs'] = stats.tvCount;
     fullSnap['music'] = stats.musicCount ?? 0;
-    fullSnap['speed'] = formatSpeed(stats.downloadSpeed);
+    if (showDownloads) { fullSnap['speed'] = formatSpeed(stats.downloadSpeed); }
     fullSnap['updatedAt'] = nowTime;
     fullSnap['scope'] = scope;
     fullSnap['state'] = 'ready';
@@ -561,7 +565,7 @@ export class HarmonyWidgetSyncService {
     fullSnap['generatedAt'] = sessionEnvelope.generatedAt;
     fullSnap['expiresAt'] = sessionEnvelope.expiresAt;
     fullSnap['overview'] = overview;
-    fullSnap['downloads'] = downloadsSec;
+    if (showDownloads) { fullSnap['downloads'] = downloadsSec; }
     fullSnap['imports'] = importsSec;
     fullSnap['subscriptions'] = subscriptionsSec;
 
@@ -854,7 +858,9 @@ export class HarmonyWidgetSyncService {
     }
 
     // 主体卡片
-    const content = ['overview', 'downloads', 'imports', 'subscriptions'].includes(binding.content)
+    const read = this.readWidgetSnapshot(mainRaw, activeScope, activeGeneration, readStatus);
+    const content = ['overview', 'downloads', 'imports', 'subscriptions'].includes(binding.content) &&
+      (binding.content !== 'downloads' || (MoviePilotRepository.isResourceSearchEnabled() && read.snapshot?.['downloads'] !== undefined))
       ? binding.content
       : 'overview';
     const deepLink = content === 'downloads'
@@ -879,7 +885,6 @@ export class HarmonyWidgetSyncService {
       'metricsJson': '[]',
       'itemsJson': '[]'
     };
-    const read = this.readWidgetSnapshot(mainRaw, activeScope, activeGeneration, readStatus);
     out['snapshotState'] = read.state;
     out['statusText'] = this.widgetStatusText(read.state);
     const snap = read.snapshot;
@@ -887,7 +892,7 @@ export class HarmonyWidgetSyncService {
       out['server'] = strVal(snap, 'server', 'MoviePilot');
       out['movies'] = Math.trunc(numVal(snap, 'movies', 0));
       out['tvs'] = Math.trunc(numVal(snap, 'tvs', 0));
-      out['speed'] = strVal(snap, 'speed', '0 B/s');
+      out['speed'] = strVal(snap, 'speed', '');
       const sampledAt = nativeWidgetSampleTime(numVal(snap, 'generatedAt', 0));
       out['updatedAt'] = sampledAt || strVal(snap, 'updatedAt', '');
       const sec = asRec(snap[content]);

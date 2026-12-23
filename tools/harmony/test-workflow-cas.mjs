@@ -72,7 +72,7 @@ function extractPageMethod(name) {
 const helperStart = pageSource.indexOf('const NODE_CARD_W: number')
 const componentStart = pageSource.indexOf('/**\n * 鸿蒙工作流中心与全屏可编辑节点画布')
 const pageHelpers = pageSource.slice(helperStart, componentStart)
-const pageMethods = ['enterCanvas', 'retryCanvasDetail', 'appendNodeFromCatalog', 'saveCanvas', 'loadSharePage']
+const pageMethods = ['enterCanvas', 'retryCanvasDetail', 'filteredCatalog', 'appendNodeFromCatalog', 'saveCanvas', 'loadSharePage']
 const compiledPage = compile(`${pageHelpers}\nexports.Page = class { ${pageMethods.map(extractPageMethod).join('\n')} }`)
 
 /** 创建带编辑状态的页面实例，实际调用页面读取门禁和保存实现。 */
@@ -80,7 +80,7 @@ function page(repo) {
   const exports = {}
   vm.runInNewContext(compiledPage, {
     exports,
-    MoviePilotRepository: { shared: () => repo },
+    MoviePilotRepository: { shared: () => repo, allowsWorkflowAction: repo.constructor.allowsWorkflowAction },
     HarmonyWorkflowCanvasPage: { SHARE_PAGE_SIZE: 30 },
   })
   return Object.assign(new exports.Page(), {
@@ -94,6 +94,23 @@ function page(repo) {
     sharesReady: false, loadingShares: false, loadingMoreShares: false,
   })
 }
+
+test('资源开关约束工作流动作目录、关键字查询和旧选项点击，不删除既有节点', () => {
+  const { instance } = repository()
+  const view = page(instance)
+  const types = ['AddDownloadAction', 'FetchDownloadsAction', 'FetchRssAction', 'FetchTorrentsAction', 'FilterTorrentsAction', 'ScanFileAction']
+  const actionCatalog = types.map(type => ({ type, name: type, description: '' }))
+  Object.assign(view, { resourceSearchEnable: false, actionCatalog, nodeSearchQuery: '', canvasDetailLoaded: true,
+    canvasNodes: [{ id: 'before', type: 'FetchTorrentsAction' }] })
+  assert.deepEqual(view.filteredCatalog().map(x => x.type), ['ScanFileAction'])
+  view.nodeSearchQuery = 'torrent'
+  assert.equal(view.filteredCatalog().length, 0)
+  view.appendNodeFromCatalog(actionCatalog[0])
+  assert.equal(view.canvasNodes.length, 1)
+  assert.equal(view.canvasNodes[0].id, 'before')
+  view.resourceSearchEnable = true
+  assert.equal(view.filteredCatalog().length, 2)
+})
 
 test('工作流目录用原关键词续页，503 后继续原页，重复批次后读到第三页', async () => {
   const { instance } = repository()

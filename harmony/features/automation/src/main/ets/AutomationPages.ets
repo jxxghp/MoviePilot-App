@@ -108,6 +108,7 @@ function normalizeNonOverlappingNodes(input: MpWorkflowActionNode[]): MpWorkflow
  */
 @Component
 export struct HarmonyWorkflowCanvasPage {
+  @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -572,10 +573,12 @@ export struct HarmonyWorkflowCanvasPage {
     return null;
   }
 
+  /** 按当前开关过滤缓存的动作，再匹配用户输入。 */
   private filteredCatalog(): MpWorkflowActionDef[] {
     const q = this.nodeSearchQuery.trim().toLowerCase();
-    if (q.length === 0) { return this.actionCatalog; }
     return this.actionCatalog.filter((item: MpWorkflowActionDef) => {
+      if (!MoviePilotRepository.allowsWorkflowAction(item.type, this.resourceSearchEnable)) { return false; }
+      if (!q.length) { return true; }
       return item.name.toLowerCase().includes(q)
         || item.type.toLowerCase().includes(q)
         || item.description.toLowerCase().includes(q);
@@ -620,6 +623,7 @@ export struct HarmonyWorkflowCanvasPage {
 
   /** 仅在完整详情加载后追加动作节点。 */
   private appendNodeFromCatalog(def: MpWorkflowActionDef): void {
+    if (!MoviePilotRepository.allowsWorkflowAction(def.type, this.resourceSearchEnable)) { return; }
     if (!this.canvasDetailLoaded || this.canvasSaving) { return; }
     const anchor = this.selectedNodeObj() ?? (this.canvasNodes.length > 0 ? this.canvasNodes[this.canvasNodes.length - 1] : null);
     const newId = `node_${Date.now().toString(16).slice(-6)}_${this.canvasNodes.length + 1}`;

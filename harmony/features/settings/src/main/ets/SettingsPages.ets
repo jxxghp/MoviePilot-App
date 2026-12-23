@@ -14,7 +14,7 @@ import {
   reorderStorageItems,
   storageTypeDisplayName
 } from './StorageManagementHelper';
-import { orderedChannelConnections } from './ChannelSettingsHelper';
+import { orderedChannelConnections, toggleVisibleMessages, visibleChannelMessages } from './ChannelSettingsHelper';
 import {
   PLUGIN_MARKET_REFRESH_JOB_ID,
   PLUGIN_MARKET_REFRESH_TIMEOUT_MESSAGE,
@@ -2683,6 +2683,7 @@ export struct HarmonySettingsHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_ANIMATE_BG) animateBg: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) showAiMascot: boolean = true;
+  @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) @Watch('onAppAgentPolicyChanged') appAgentEnabled: boolean = false;
   @StorageProp(HarmonyAgentPetManager.KEY_FLOATING_AVAILABLE) agentFloatingAvailable: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) @Watch('onResourceSearchPolicyChanged') resourceSearchEnable: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -3043,6 +3044,18 @@ export struct HarmonySettingsHubPage {
   /** 消费设置深链分发的弹层请求。 */
   onPendingSettingsSheetChanged(): void {
     this.consumePendingSettingsSheet();
+  }
+
+  /** 服务端关闭 App 助手时同步撤销模型、授权和 MCP 子弹层以及在途读取。 */
+  private onAppAgentPolicyChanged(): void {
+    if (!this.appAgentEnabled && this.sysEnvScope === 'assistant') {
+      this.closeSystemEnvSheet();
+    }
+  }
+
+  /** 管理员只可在 App 允许助手时配置模型，普通用户还需要悬浮入口可用。 */
+  private canOpenAssistantSettings(): boolean {
+    return this.appAgentEnabled && (this.isSuperuser || this.agentFloatingAvailable);
   }
 
   /** 关闭音乐时退出默认音乐规则编辑，隐藏配置保留在原始草稿中。 */
@@ -3627,7 +3640,7 @@ export struct HarmonySettingsHubPage {
     this.dirLibStorage = resolveStorage(this.storages, item ? item.libraryStorage : defaultSt);
     this.dirLibPath = item ? item.libraryPath : '';
     this.dirTransferType = item ? item.transferType : 'link';
-    this.dirMonitorType = item ? item.monitorType : 'downloader';
+    this.dirMonitorType = item ? item.monitorType : (this.resourceSearchEnable ? 'downloader' : '');
     this.dirMediaType = item?.mediaType ?? '';
     this.dirCategoryId = item?.mediaCategoryId ?? '';
     this.dirCategoryPath = item?.mediaCategory ?? '';
@@ -3795,7 +3808,8 @@ export struct HarmonySettingsHubPage {
   private visibleUserFeatures(category: string): string[][] {
     return userFeatures.filter((feature: string[]) => feature[0].startsWith(category + '.') &&
       (feature[0] !== 'subscribe.music' || this.musicEnabled) &&
-      (feature[0] !== 'search.resource' || this.resourceSearchEnable));
+      (feature[0] !== 'search.resource' || this.resourceSearchEnable) &&
+      (this.resourceSearchEnable || !['manage.site', 'manage.downloading'].includes(feature[0])));
   }
 
   /** 用户资料字段顺序与 Web 表单一致，渠道标识清单由共享文件生成。 */
@@ -3939,7 +3953,8 @@ export struct HarmonySettingsHubPage {
       }
     }
     this.notifConfigMap = cfgCopy;
-    this.notifSwitchs = item && item.switchs ? item.switchs.slice() : ['资源下载', '整理入库', '订阅'];
+    this.notifSwitchs = item && item.switchs ? item.switchs.slice() :
+      visibleChannelMessages(['资源下载', '整理入库', '订阅'], this.resourceSearchEnable, this.appAgentEnabled);
     this.showNotifEditorSheet = true;
   }
 
@@ -4214,6 +4229,7 @@ export struct HarmonySettingsHubPage {
     const repo = MoviePilotRepository.shared();
     const owner = repo.settingsSessionGeneration();
     const canConfigure = repo.canConfigureSystem(owner);
+    if (scope === 'assistant' && !this.canOpenAssistantSettings()) { return; }
     if (this.sysEnvSaving || (!canConfigure && (scope === 'advanced' || !this.agentFloatingAvailable))) { return; }
     const sequence = ++this.sysEnvLoadSeq;
     this.sysEnvScope = scope;
@@ -4602,6 +4618,7 @@ export struct HarmonySettingsHubPage {
 
   /** 保留失败草稿，只有当前会话的保存回执可以关闭弹层。 */
   private async saveSystemEnvSettings(): Promise<void> {
+    if (this.sysEnvScope === 'assistant' && !this.appAgentEnabled) { return; }
     const policy = this.sysPolicy;
     if (!policy || this.sysEnvSaving || this.sysEnvLoading || !this.sysEnvLoaded || !this.systemChanged()) { return; }
     const sequence = this.sysEnvLoadSeq;
@@ -5021,7 +5038,7 @@ export struct HarmonySettingsHubPage {
           HarmonyFormSectionHeader({ title: '媒体识别数据源' })
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 10 }) {
-              Text('下载与整理时优先用于解析片名与季集信息的数据源：')
+              Text(this.resourceSearchEnable ? '下载与整理时优先用于解析片名与季集信息的数据源：' : '整理时优先用于解析片名与季集信息的数据源：')
                 .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
               Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
                 HarmonyEntityLogoPill({
@@ -5762,7 +5779,7 @@ export struct HarmonySettingsHubPage {
             HarmonyFormValueRow({ label: '刮削策略', value: this.musicEnabled ? '元数据、图片和歌词' : '元数据与图片',
               onTap: () => { this.loadScrapingSettings(); } })
           }
-          Text('下载与媒体库整理目录').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          Text(this.resourceSearchEnable ? '下载与媒体库整理目录' : '媒体库整理目录').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           if (this.directoryReadFailed) {
             NativeAdaptivePill({ title: '目录读取失败，重试', onTap: () => { this.loadSettingsSummary(); } })
           } else if (this.loadingSummary && this.directories.length === 0) {
@@ -5818,7 +5835,7 @@ export struct HarmonySettingsHubPage {
                       NativeAdaptiveBadge({ text: d.mediaType, tintHex: this.accentHex })
                     }
                     if (d.mediaCategory) { NativeAdaptiveBadge({ text: d.mediaCategory, tintHex: this.accentHex }) }
-                    if (d.monitorType.length > 0) {
+                    if (d.monitorType.length > 0 && (this.resourceSearchEnable || d.monitorType !== 'downloader')) {
                       NativeAdaptiveBadge({
                         text: d.monitorType === 'downloader' ? '下载器监控' : (d.monitorType === 'monitor' ? '目录监控' : d.monitorType),
                         tintHex: '#5AC8FA'
@@ -6182,7 +6199,7 @@ export struct HarmonySettingsHubPage {
               }
             }
 
-            HarmonyFormSectionHeader({ title: '下载源存储' })
+            HarmonyFormSectionHeader({ title: this.resourceSearchEnable ? '下载源存储' : '源存储' })
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
               ForEach(this.storages, (st: MpStorageConfig) => {
                 HarmonyEntityLogoPill({
@@ -6210,7 +6227,7 @@ export struct HarmonySettingsHubPage {
 
             CinematicPanel({ panelPadding: 0, cornerRadius: 18 }) {
               Column() {
-                HarmonyFormInputRow({ label: '下载目录路径', value: this.dirDlPath, placeholder: '/downloads', onChange: (v: string) => { this.dirDlPath = v; } })
+                HarmonyFormInputRow({ label: this.resourceSearchEnable ? '下载目录路径' : '源目录路径', value: this.dirDlPath, placeholder: this.resourceSearchEnable ? '/downloads' : '/source', onChange: (v: string) => { this.dirDlPath = v; } })
                 HarmonyFormDivider()
                 HarmonyFormInputRow({ label: '媒体库路径', value: this.dirLibPath, placeholder: '/media', onChange: (v: string) => { this.dirLibPath = v; } })
               }.width('100%')
@@ -6230,7 +6247,7 @@ export struct HarmonySettingsHubPage {
 
             HarmonyFormSectionHeader({ title: '监控方式' })
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
-              ForEach([['downloader', '下载器监控'], ['monitor', '目录监控'], ['', '不监控']], (m: string[]) => {
+              ForEach([['downloader', '下载器监控'], ['monitor', '目录监控'], ['', '不监控']].filter((item: string[]) => this.resourceSearchEnable || item[0] !== 'downloader'), (m: string[]) => {
                 NativeAdaptivePill({ title: m[1], selected: this.dirMonitorType === m[0], onTap: () => { this.dirMonitorType = m[0]; } })
               }, (m: string[]) => `mon_${m[0]}`)
             }.width('100%')
@@ -6259,13 +6276,13 @@ export struct HarmonySettingsHubPage {
                 HarmonyFormToggleRow({ label: '整理完成发送通知', checked: this.dirNotify, onChange: (v: boolean) => { this.dirNotify = v; } })
                 HarmonyFormDivider()
                 if (!this.dirMediaType) {
-                  HarmonyFormToggleRow({ label: '下载按类型建子目录', checked: this.dirDlTypeFolder, onChange: (v: boolean) => { this.dirDlTypeFolder = v; } })
+                  HarmonyFormToggleRow({ label: this.resourceSearchEnable ? '下载按类型建子目录' : '源目录按类型建子目录', checked: this.dirDlTypeFolder, onChange: (v: boolean) => { this.dirDlTypeFolder = v; } })
                   HarmonyFormDivider()
                   HarmonyFormToggleRow({ label: '媒体库按类型建子目录', checked: this.dirLibTypeFolder, onChange: (v: boolean) => { this.dirLibTypeFolder = v; } })
                 }
                 if (!this.dirCategoryId && !this.dirCategoryPath) {
                   HarmonyFormDivider()
-                  HarmonyFormToggleRow({ label: '下载按分类建子目录', checked: this.dirDlCatFolder, onChange: (v: boolean) => { this.dirDlCatFolder = v; } })
+                  HarmonyFormToggleRow({ label: this.resourceSearchEnable ? '下载按分类建子目录' : '源目录按分类建子目录', checked: this.dirDlCatFolder, onChange: (v: boolean) => { this.dirDlCatFolder = v; } })
                   HarmonyFormDivider()
                   HarmonyFormToggleRow({ label: '媒体库按分类建子目录', checked: this.dirLibCatFolder, onChange: (v: boolean) => { this.dirLibCatFolder = v; } })
                 }
@@ -6705,17 +6722,18 @@ export struct HarmonySettingsHubPage {
           }
 
           Row() {
-            HarmonyFormSectionHeader({ title: `推送消息场景（已选 ${this.notifSwitchs.length} 项）` })
-            Text(this.notifSwitchs.length >= NOTIF_SCENARIOS.length ? '清空' : '全选')
+            HarmonyFormSectionHeader({ title: `推送消息场景（已选 ${visibleChannelMessages(this.notifSwitchs, this.resourceSearchEnable, this.appAgentEnabled).length} 项）` })
+            Text(visibleChannelMessages(NOTIF_SCENARIOS, this.resourceSearchEnable, this.appAgentEnabled)
+              .every((item: string) => this.notifSwitchs.includes(item)) ? '清空' : '全选')
               .fontSize(12.5).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
               .onClick(() => {
-                const avail = NOTIF_SCENARIOS.filter((sc: string) => this.resourceSearchEnable || sc !== '站点');
-                this.notifSwitchs = this.notifSwitchs.length >= avail.length ? [] : avail;
+                const avail = visibleChannelMessages(NOTIF_SCENARIOS, this.resourceSearchEnable, this.appAgentEnabled);
+                this.notifSwitchs = toggleVisibleMessages(this.notifSwitchs, avail);
               })
           }.width('100%').padding({ right: 6 })
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
-              ForEach(NOTIF_SCENARIOS.filter((sc: string) => this.resourceSearchEnable || sc !== '站点'), (sc: string) => {
+              ForEach(visibleChannelMessages(NOTIF_SCENARIOS, this.resourceSearchEnable, this.appAgentEnabled), (sc: string) => {
                 NativeAdaptivePill({
                   title: sc,
                   selected: this.notifSwitchs.includes(sc),
@@ -9599,7 +9617,7 @@ export struct HarmonySettingsHubPage {
                   symbolName: 'sys.symbol.paintbrush',
                   onTap: () => { this.showAppearanceSheet = true; }
                 })
-                if (this.isSuperuser || this.agentFloatingAvailable) {
+                if (this.canOpenAssistantSettings()) {
                   Divider().color(HarmonyThemeColors.divider(this.isDark))
                   HarmonySettingsRow({
                     title: this.settingsText('智能助手'),

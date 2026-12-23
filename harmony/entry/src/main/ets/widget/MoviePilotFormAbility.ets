@@ -198,6 +198,12 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
     }
   }
 
+  /** 只对当前有效快照中明确存在的下载分区开放桌面入口和深链。 */
+  private mainContentOrder(pref: preferences.Preferences | null): string[] {
+    const snapshot = readWidgetSnapshot(this.context, pref, KEY_MAIN_SNAPSHOT).snapshot;
+    return snapshot && snapshot['downloads'] !== undefined ? MAIN_CONTENT_ORDER : ['overview', 'imports', 'subscriptions'];
+  }
+
   /** 主体卡片仅投影当前账号未过期的数据，失败时返回无私有内容的状态。 */
   private buildMainCardPayload(
     pref: preferences.Preferences | null,
@@ -205,7 +211,7 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
     background: WidgetBackgroundResult | null = null,
     backgroundExpected: boolean = false
   ): Record<string, Object> {
-    const content = MAIN_CONTENT_ORDER.includes(binding.content) ? binding.content : 'overview';
+    const content = this.mainContentOrder(pref).includes(binding.content) ? binding.content : 'overview';
     const out: Record<string, Object> = {};
     out['formId'] = binding.formId;
     out['dimension'] = binding.dimension;
@@ -225,7 +231,7 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
       out['snapshotState'] = state;
       out['statusText'] = widgetStatusText(state === 'expired' ? 'authorization_expired' :
         (state === 'stale_expired' ? 'expired' : state));
-      if (background && background.section) {
+      if (background && background.section && content === binding.content) {
         out['updatedAt'] = nativeWidgetSampleTime(background.generatedAt);
         this.projectMainSection(out, binding, background.section);
       }
@@ -241,7 +247,7 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
       if (snap) {
           const movies = Math.trunc(numField(snap, 'movies', 0));
           const tvs = Math.trunc(numField(snap, 'tvs', 0));
-          const speed = strField(snap, 'speed', '0 B/s');
+          const speed = strField(snap, 'speed', '');
           out['server'] = strField(snap, 'server', 'MoviePilot');
           out['movies'] = movies;
           out['tvs'] = tvs;
@@ -257,8 +263,8 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
             const fallbackMetrics: Record<string, Object>[] = [
               { 'id': 'movies', 'title': '电影', 'value': `${movies}`, 'tone': 'default' },
               { 'id': 'tvs', 'title': '电视剧', 'value': `${tvs}`, 'tone': 'default' },
-              { 'id': 'speed', 'title': '下载速度', 'value': speed, 'tone': 'success' }
             ];
+            if (speed) { fallbackMetrics.push({ 'id': 'speed', 'title': '下载速度', 'value': speed, 'tone': 'success' }); }
             out['metricsJson'] = JSON.stringify(fallbackMetrics);
           }
         }
@@ -478,6 +484,10 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
       pluginIndex: 0,
       pluginKey: ''
     };
+    if (map[formId] && record.formName === MAIN_FORM && !this.mainContentOrder(pref).includes(record.content)) {
+      record.content = 'overview';
+      this.saveBindingsMap(pref, map);
+    }
     if (map[formId] && record.formName === MAIN_FORM && NativeWidgetBackground.hasGrant(this.context)) {
       const revision = ++this.refreshSequence;
       this.pendingRefresh.set(formId, revision);
@@ -556,8 +566,9 @@ export default class MoviePilotFormAbility extends FormExtensionAbility {
     }
 
     if (current && actionType === 'cycleContent') {
-      const curIdx = MAIN_CONTENT_ORDER.indexOf(current.content);
-      const nextContent = MAIN_CONTENT_ORDER[(curIdx + 1) % MAIN_CONTENT_ORDER.length];
+      const order = this.mainContentOrder(pref);
+      const curIdx = order.indexOf(current.content);
+      const nextContent = order[(curIdx + 1) % order.length];
       current.content = nextContent;
       map[formId] = current;
       this.saveBindingsMap(pref, map);

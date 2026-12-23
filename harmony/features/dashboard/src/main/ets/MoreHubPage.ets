@@ -60,6 +60,7 @@ export struct HarmonyMoreHubPage {
   @State private userCount: number = 0;
   private overviewSeq: number = 0;
 
+  /** 进入更多页时读取本实例的可用概览。 */
   aboutToAppear(): void {
     this.loadOverview();
   }
@@ -91,10 +92,12 @@ export struct HarmonyMoreHubPage {
     } catch { /* ignore */ }
   }
 
+  /** 依据当前语言展示菜单标题与副标题。 */
   private t(key: string, ...args: (string | number)[]): string {
     return harmonyText(this.locale, this.getUIContext(), key, ...args);
   }
 
+  /** 按当前账号的管理和发现权限生成快捷工具。 */
   private quickTools(): HarmonyQuickToolItem[] {
     if (this.canAdmin) {
       return HARMONY_ADMIN_QUICK_TOOLS;
@@ -105,10 +108,12 @@ export struct HarmonyMoreHubPage {
     return [];
   }
 
+  /** 按窗口宽度设置每行工具数。 */
   private toolColumnsTemplate(): string {
     return this.breakpoint === 'lg' ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr';
   }
 
+  /** 仅展示当前实例和账号开放的媒体管理入口。 */
   private mediaEntries(): HarmonyMenuRowItem[] {
     const items: HarmonyMenuRowItem[] = [];
     if (this.resourceSearchEnable && this.canSearch) {
@@ -124,6 +129,7 @@ export struct HarmonyMoreHubPage {
     return items;
   }
 
+  /** 依据管理权限组合系统和扩展入口。 */
   private systemExtensionEntries(): HarmonyMenuRowItem[] {
     const items: HarmonyMenuRowItem[] = [];
     if (this.canAdmin) {
@@ -145,6 +151,7 @@ export struct HarmonyMoreHubPage {
     return items;
   }
 
+  /** 绘制带有标题和图标的菜单分组。 */
   @Builder
   private menuGroup(title: string, items: HarmonyMenuRowItem[]) {
     Column({ space: 8 }) {
@@ -253,7 +260,7 @@ export struct HarmonyMoreHubPage {
           }
 
           if (this.mediaEntries().length > 0) {
-            this.menuGroup(this.t('资源与整理'), this.mediaEntries())
+            this.menuGroup(this.t(this.resourceSearchEnable ? '资源与整理' : '整理与目录'), this.mediaEntries())
           }
           if (this.systemExtensionEntries().length > 0) {
             this.menuGroup(this.t('系统与扩展'), this.systemExtensionEntries())

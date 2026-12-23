@@ -81,7 +81,7 @@ const pageMethods = ['userEditorOriginal', 'userEditorOriginalSettings', 'userEd
   'userCategoryEnabled', 'setUserCategory', 'openSubscribeSearchSettings', 'selectedRuleGroups', 'toggleRuleGroup', 'subscriptionEnvironment', 'subscriptionValues', 'pendingSubscriptionKeys', 'saveSubscribeSearchSettings',
   'openMediaSourcesSettings', 'saveMediaSourcesSettings', 'loadScrapingSettings', 'closeScrapingSheet', 'scrapingRows', 'scrapingGroups',
   'setScrapingValue', 'scrapingChanged', 'saveScrapingSettings',
-  'openSystemEnvSheet', 'openAssistantSettingsSheet', 'openScopedSystemEnvSheet', 'isSystemGroupInScope',
+  'canOpenAssistantSettings', 'onAppAgentPolicyChanged', 'openSystemEnvSheet', 'openAssistantSettingsSheet', 'openScopedSystemEnvSheet', 'isSystemGroupInScope',
   'setSystemValue', 'systemRows', 'systemGroups', 'systemChanged', 'closeSystemEnvSheet', 'saveSystemEnvSettings', 'openDefaultSubscribeRuleEditor',
   'openDanmakuAdminSheet', 'applyDanmakuConfigToForm', 'buildDanmakuConfigPayload', 'clearDanmakuCacheNow', 'saveNotifChannel', 'executeDeleteItem']
 const compiledPage = compile(`exports.Page = class { ${pageMethods.map(method).join('\n')} }`)
@@ -98,7 +98,7 @@ function page(repo) {
     userEditorRevision: 0, userName: "admin", musicEnabled: true, resourceSearchEnable: true, subRulesLoadSeq: 0, savingSubSearch: false, loadingSubRules: false, subRulesLoaded: false,
     mediaSourcesLoadSeq: 0, savingMediaSources: false, loadingMediaSources: false, mediaSourcesLoaded: false,
     scrapingLoadSeq: 0, scrapingLoading: false, scrapingPolicy: null, scrapingSaving: false, showDirectoriesSheet: true,
-    sysEnvLoadSeq: 0, sysEnvLoading: false, sysEnvLoaded: false, sysEnvSaving: false,
+    appAgentEnabled: true, isSuperuser: repo.isSuperuser, sysEnvLoadSeq: 0, sysEnvLoading: false, sysEnvLoaded: false, sysEnvSaving: false,
     dmLoadSeq: 0, dmLoaded: false, dmLoading: false, dmBusy: false, defaultRuleLoadSeq: 0,
     notice: '', searchSource: 'old-draft', subscribeMode: 'old-mode', searchSourcesList: ['old-draft'],
     loadSettingsSummary: async () => {},
@@ -500,6 +500,7 @@ test('智能助手设置独立读写模型组，非管理员仅在允许悬浮�
   assert.deepEqual(writes, [{ key: 'env', value: { LLM_MODEL: 'updated-model' } }])
 
   repo.isSuperuser = false
+  view.isSuperuser = false
   let reads = 0
   const get = repo.get
   repo.get = async segments => {
@@ -514,6 +515,47 @@ test('智能助手设置独立读写模型组，非管理员仅在允许悬浮�
   assert.equal(view.sysEnvLoaded, false)
   assert.equal(view.sysPolicy, null)
   assert.equal(reads, 0)
+})
+
+test('APP_AGENT_ENABLE 关闭后管理与普通账号均不可打开助手，关闭在途配置不影响高级设置', async () => {
+  const { repo, writes } = repository()
+  const view = page(repo)
+  const original = repo.readSystemPolicy.bind(repo)
+  let reads = 0
+  repo.readSystemPolicy = async owner => { reads++; return original(owner) }
+  view.appAgentEnabled = false
+  view.agentFloatingAvailable = true
+  for (const admin of [false, true]) {
+    view.isSuperuser = repo.isSuperuser = admin
+    assert.equal(view.canOpenAssistantSettings(), false)
+    await view.openAssistantSettingsSheet()
+    await view.openScopedSystemEnvSheet('assistant')
+    assert.ok(!view.showSystemEnvSheet)
+  }
+  assert.equal(reads, 0)
+  await view.openSystemEnvSheet()
+  view.onAppAgentPolicyChanged()
+  assert.equal(view.showSystemEnvSheet, true)
+  assert.equal(view.sysEnvLoaded, true)
+  view.closeSystemEnvSheet()
+  view.appAgentEnabled = true
+  view.agentFloatingAvailable = false
+  assert.equal(view.canOpenAssistantSettings(), true)
+  const result = await original(repo.settingsSessionGeneration())
+  let resolvePolicy
+  repo.readSystemPolicy = () => new Promise(resolve => { resolvePolicy = resolve })
+  const pending = view.openAssistantSettingsSheet()
+  view.showLlmAuthSheet = view.showAgentMcpSheet = view.showLlmModelPicker = true
+  view.appAgentEnabled = false
+  view.onAppAgentPolicyChanged()
+  resolvePolicy(result)
+  await pending
+  await view.saveSystemEnvSettings()
+  assert.equal(view.showSystemEnvSheet || view.showLlmAuthSheet || view.showAgentMcpSheet || view.showLlmModelPicker, false)
+  assert.equal(view.sysPolicy, null)
+  assert.equal(view.sysEnvLoaded, false)
+  assert.deepEqual(Object.keys(view.sysDraft), [])
+  assert.equal(writes.length, 0)
 })
 
 test('默认规则读取失败不创建编辑器；成功规则的未知字段保存时保留', async () => {
@@ -963,6 +1005,25 @@ function userFixture() {
   }
   return { repo, user, writes, editor: page(repo) }
 }
+
+test('资源功能关闭时管理权限批量选择不更改站点与下载，内置模块编辑保留隐藏值', async () => {
+  const { repo, editor } = userFixture()
+  const [member] = await repo.fetchUsers()
+  editor.openUserEditor(member)
+  editor.resourceSearchEnable = false
+  editor.selectUserCategory('manage', false)
+  assert.equal(editor.userEditorFeatures['manage.downloading'], true)
+  assert.equal(editor.userEditorFeatures['manage.site'], true)
+  assert.equal(editor.userEditorFeatures['manage.workflow'], false)
+  assert.deepEqual(Array.from(editor.visibleUserFeatures('search')), [])
+  const env = { VERSION: '3', DEBUG: false, MUSIC_ENABLE: true, MUSIC_SITE_ACCESS_ENABLE: true,
+    MODULE_ENABLE: { IndexerModule: true, RedisModule: true, SubtitleModule: true } }
+  const modules = Object.keys(env.MODULE_ENABLE).map(id => ({ id, name: id, enabled: true }))
+  const policy = new systemTypes.SystemPolicy(1, env, modules)
+  const draft = { ...policy.initial, 'module:IndexerModule': 'false', 'module:RedisModule': 'false', MUSIC_SITE_ACCESS_ENABLE: 'false' }
+  const changed = JSON.parse(JSON.stringify(policy.patch(draft, policy, false)))
+  assert.deepEqual(changed, { MODULE_ENABLE: { IndexerModule: true, RedisModule: false, SubtitleModule: true } })
+})
 
 test('用户编辑只改邮箱不物化缺省权限，明确清空渠道和批量选择保留隐藏项及插件权限', async () => {
   const { repo, user, writes, editor } = userFixture()
