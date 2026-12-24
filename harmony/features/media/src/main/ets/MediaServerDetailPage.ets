@@ -16,6 +16,7 @@ import {
   MpMediaTrackOption,
   MpRemoteImage,
   PLAYBACK_SYNC_REVISION_KEY,
+  FAVORITES_SYNC_REVISION_KEY,
   formatByteSize
 } from '@moviepilot/core_rust_bridge';
 import {
@@ -109,6 +110,8 @@ export struct HarmonyMediaServerDetailPage {
   @State private episodes: MpMediaServerEpisode[] = [];
   @State private loadingEpisodes: boolean = false;
   @State private updatingPlayedItemId: string = '';
+  @State private isFavorited: boolean = false;
+  @State private mutatingFavorite: boolean = false;
   @State private selectedEpisodeId: string = '';
   @State private fallbackEpisodeSources: MpMediaServerSource[] = [];
   @State private selectedSourceIdx: number = 0;
@@ -184,6 +187,8 @@ export struct HarmonyMediaServerDetailPage {
     this.selectedSubKey = 'auto';
     this.similarItems = [];
     this.overviewExpanded = false;
+    this.isFavorited = false;
+    this.mutatingFavorite = false;
     this.subscribed = false;
     this.subscribedSeasons = [];
     this.mutatingSubscribe = false;
@@ -304,6 +309,36 @@ export struct HarmonyMediaServerDetailPage {
     }
   }
 
+  /** 切换当前条目的用户收藏状态（写入后端独立收藏表），失败时回滚心形图标。 */
+  private async toggleFavorite(): Promise<void> {
+    if (this.mutatingFavorite || !this.detail) { return; }
+    const srv = this.targetServer();
+    if (!srv) { return; }
+    const previous = this.isFavorited;
+    const target = !previous;
+    this.isFavorited = target;
+    this.mutatingFavorite = true;
+    const result = await MoviePilotRepository.shared().setMediaServerFavorite(
+      srv,
+      this.detail.itemId,
+      target,
+      this.detail
+    );
+    this.mutatingFavorite = false;
+    if (result.success) {
+      this.isFavorited = target;
+      this.statusMsg = result.message;
+      this.statusIsError = false;
+      const rev = AppStorage.get<number>(FAVORITES_SYNC_REVISION_KEY) ?? 0;
+      AppStorage.setOrCreate<number>(FAVORITES_SYNC_REVISION_KEY, rev + 1);
+    } else {
+      this.isFavorited = previous;
+      this.statusMsg = result.message;
+      this.statusIsError = true;
+    }
+    this.showToastSafe(this.statusMsg);
+  }
+
   /** 写入确认后广播刷新分集、详情与父级计数，失败时保留原状态。 */
   private async setEpisodePlayed(ep: MpMediaServerEpisode): Promise<void> {
     if (this.updatingPlayedItemId.length > 0) { return; }
@@ -335,6 +370,9 @@ export struct HarmonyMediaServerDetailPage {
         return;
       }
       this.detail = fetched;
+      if (typeof fetched.favorite === 'boolean') {
+        this.isFavorited = fetched.favorite;
+      }
       this.prePlayState.applyDetail(fetched.itemId, fetched.mediaSources, PlaybackPreferencesStore.getPreferZhSub());
       this.syncPrePlayUiState();
       this.loading = false;
@@ -420,7 +458,8 @@ export struct HarmonyMediaServerDetailPage {
         resumePositionMs: fetched.resumePositionMs,
         mediaSources: fetched.mediaSources,
         playUrl: fetched.playUrl,
-        canPlay: fetched.canPlay
+        canPlay: fetched.canPlay,
+        favorite: fetched.favorite
       };
 
       this.refreshLibraryCoverage();
@@ -1685,6 +1724,47 @@ export struct HarmonyMediaServerDetailPage {
     }
   }
 
+  /** 将低频操作收拢至圆形更多按钮菜单，避免操作栏过度拥挤。 */
+  @Builder
+  private detailActionMenu() {
+    Menu() {
+      if (this.detail && (this.detail.itemType.toLowerCase() === 'episode' || this.detail.itemType.toLowerCase() === 'movie')) {
+        MenuItem({ content: this.detail.played ? '取消已播放' : '标记为已播放' })
+          .onClick(() => {
+            if (!this.detail) { return; }
+            const d = this.detail;
+            const targetPlayed = !d.played;
+            MoviePilotRepository.shared().setMediaServerPlayed(this.targetServer(), d.itemId, targetPlayed)
+              .then((res) => {
+                this.statusMsg = res.message;
+                this.statusIsError = !res.success;
+                if (res.success) {
+                  const revision = AppStorage.get<number>(PLAYBACK_SYNC_REVISION_KEY) ?? 0;
+                  AppStorage.setOrCreate<number>(PLAYBACK_SYNC_REVISION_KEY, revision + 1);
+                }
+                this.showToastSafe(res.message);
+              }).catch(() => {});
+          })
+      }
+      if (this.detail && !this.isMusicAlbum(this.detail)) {
+        MenuItem({ content: '查看刮削元数据详情' })
+          .onClick(() => {
+            if (this.detail) {
+              this.onOpenMedia(this.buildSubscribeProxyItem(this.detail));
+            }
+          })
+      }
+      if (this.detail && this.detail.playUrl.length > 0) {
+        MenuItem({ content: '在外部媒体服务器打开' })
+          .onClick(() => {
+            if (this.detail) {
+              this.openExternalUrl(this.detail.playUrl);
+            }
+          })
+      }
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Refresh({ refreshing: $$this.refreshing }) {
@@ -1811,22 +1891,53 @@ export struct HarmonyMediaServerDetailPage {
           }
           .clip(true)
 
-          // 2. 主播放与订阅/搜索动作条
+          // 2. 主播放与心形收藏、更多动作栏（对齐 Emby 视觉层级）
           Column({ space: 10 }) {
-            Button() {
-              Row({ space: 6 }) {
-                SymbolGlyph($r('sys.symbol.play_fill')).fontSize(16).fontColor([Color.White])
-                Text(this.primaryPlayButtonLabel())
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(Color.White)
+            Row({ space: 10 }) {
+              Button() {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.play_fill')).fontSize(16).fontColor([Color.White])
+                  Text(this.primaryPlayButtonLabel())
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Color.White)
+                }
               }
+              .layoutWeight(1)
+              .height(48)
+              .borderRadius(24)
+              .backgroundColor(this.accentHex)
+              .onClick(() => { this.playTargetItem(); })
+
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph(this.isFavorited ? $r('sys.symbol.heart_fill') : $r('sys.symbol.heart'))
+                  .fontSize(20)
+                  .fontColor([this.isFavorited ? '#FF3B30' : mpPrimaryText(this.isDark)])
+              }
+              .width(48)
+              .height(48)
+              .backgroundColor(this.isFavorited ? 'rgba(255, 59, 48, 0.16)' : HarmonyThemeColors.chipFill(this.isDark))
+              .border({
+                width: 0.8,
+                color: this.isFavorited ? 'rgba(255, 59, 48, 0.42)' : 'rgba(255, 255, 255, 0.16)'
+              })
+              .enabled(!this.mutatingFavorite && this.detail !== null)
+              .accessibilityText(this.isFavorited ? '取消收藏' : '收藏')
+              .onClick(() => { this.toggleFavorite(); })
+
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.dot_grid_1x2'))
+                  .fontSize(20)
+                  .fontColor([mpPrimaryText(this.isDark)])
+              }
+              .width(48)
+              .height(48)
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+              .border({ width: 0.8, color: 'rgba(255, 255, 255, 0.16)' })
+              .accessibilityText('更多选项')
+              .bindMenu(this.detailActionMenu())
             }
             .width('100%')
-            .height(48)
-            .borderRadius(24)
-            .backgroundColor(this.accentHex)
-            .onClick(() => { this.playTargetItem(); })
 
             if (this.selectedParts().length > 1) {
               Column({ space: 8 }) {

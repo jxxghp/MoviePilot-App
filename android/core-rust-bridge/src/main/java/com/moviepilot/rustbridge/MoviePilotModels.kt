@@ -2124,6 +2124,7 @@ data class MediaServerItemDetailDto(
     val parts: List<MediaServerPartDto> = emptyList(),
     val playUrl: String? = null,
     val canPlay: Boolean = false,
+    val favorite: Boolean? = null,
 )
 
 /** 插件动态注册的推荐榜单数据源（对应 `GET /api/v1/recommend/source`）。 */
@@ -2144,6 +2145,7 @@ data class DiscoverSessionSnapshot(
     val top250: List<MediaCardItem> = emptyList(),
     val continueWatching: List<ContinueWatchingItem> = emptyList(),
     val latestItems: List<MediaCardItem> = emptyList(),
+    val favoriteItems: List<MediaCardItem> = emptyList(),
     val libraries: List<MediaServerLibraryDto> = emptyList(),
     val heroLogos: Map<String, String> = emptyMap(),
     val heroRatings: Map<String, List<MediaRatingBadgeDto>> = emptyList<Pair<String, List<MediaRatingBadgeDto>>>().toMap(),

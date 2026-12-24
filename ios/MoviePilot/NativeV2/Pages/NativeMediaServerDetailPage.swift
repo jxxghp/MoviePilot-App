@@ -32,6 +32,8 @@ struct NativeMediaServerDetailPage: View {
   @State private var loadFailed = false
   @State private var isLaunchingPlayback = false
   @State private var updatingPlayedItemID: String?
+  @State private var isFavorited = false
+  @State private var isUpdatingFavorite = false
   @State private var isSubscribing = false
   @State private var isSubscribed = false
   @State private var libraryComplete: Bool?
@@ -813,6 +815,10 @@ struct NativeMediaServerDetailPage: View {
         .disabled(isLaunchingPlayback)
         .accessibilityIdentifier("native-mediaserver-detail-play")
 
+        if !useSingleRow {
+          favoriteCircleButton(detail, size: 48)
+        }
+
         if hasOverflowActions && !useSingleRow {
           overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
         }
@@ -820,7 +826,7 @@ struct NativeMediaServerDetailPage: View {
     }
 
     if (canSubscribe && subscribeTarget != nil) || canSearchResources
-      || ((!hasPlayAction || useSingleRow) && hasOverflowActions)
+      || !hasPlayAction || useSingleRow
     {
       HStack(spacing: 10) {
         if canSubscribe, let ext = subscribeTarget {
@@ -918,11 +924,57 @@ struct NativeMediaServerDetailPage: View {
           .accessibilityIdentifier("native-mediaserver-detail-search")
         }
 
+        if !hasPlayAction || useSingleRow {
+          favoriteCircleButton(detail, size: 48)
+        }
+
         if (!hasPlayAction || useSingleRow) && hasOverflowActions {
           overflowActionMenu(detail: detail, external: subscribeTarget, externalURL: externalURL)
         }
       }
     }
+  }
+
+  /// 心形收藏圆形按钮：已收藏展示红色实心心形，未收藏展示空心心形，与 Emby 交互习惯一致。
+  private func favoriteCircleButton(_ detail: MediaServerItemDetailDTO, size: CGFloat = 48)
+    -> some View
+  {
+    let redAccent = Color(red: 1.0, green: 0.23, blue: 0.19)
+    return Button {
+      Task { await toggleFavorite(detail) }
+    } label: {
+      Group {
+        if isUpdatingFavorite {
+          ProgressView().controlSize(.small).tint(isFavorited ? redAccent : .primary)
+        } else {
+          Image(systemName: isFavorited ? "heart.fill" : "heart")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isFavorited ? redAccent : .primary)
+            .scaleEffect(isFavorited ? 1.06 : 1.0)
+        }
+      }
+      .frame(width: size, height: size)
+      .background {
+        Circle()
+          .fill(
+            isFavorited
+              ? redAccent.opacity(colorScheme == .light ? 0.13 : 0.20)
+              : .primary.opacity(colorScheme == .light ? 0.08 : 0.13)
+          )
+          .overlay {
+            Circle().strokeBorder(
+              isFavorited ? redAccent.opacity(0.42) : .primary.opacity(0.20),
+              lineWidth: 0.7
+            )
+          }
+      }
+      .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .disabled(isUpdatingFavorite || (resolvedServer ?? "").isEmpty)
+    .animation(.spring(response: 0.28, dampingFraction: 0.62), value: isFavorited)
+    .accessibilityLabel(isFavorited ? "取消收藏" : "收藏")
+    .accessibilityIdentifier("native-mediaserver-detail-favorite")
   }
 
   /// 将原先右上角的更多选项收拢至操作栏圆形「…」玻璃菜单，保持顶部海报区域纯净无多余按钮。
@@ -2786,6 +2838,51 @@ struct NativeMediaServerDetailPage: View {
     return (subscribedFlag, seasonSet)
   }
 
+  /// 切换当前条目的用户收藏状态（写入后端独立收藏表），失败时自动回滚图标状态。
+  private func toggleFavorite(_ detail: MediaServerItemDetailDTO) async {
+    guard !isUpdatingFavorite, let server = resolvedServer, !server.isEmpty else { return }
+    let previous = isFavorited
+    let target = !previous
+    isFavorited = target
+    isUpdatingFavorite = true
+    defer { isUpdatingFavorite = false }
+    do {
+      var payload: [String: Any] = [
+        "server": server,
+        "item_id": detail.itemId,
+        "favorite": target,
+        "title": detail.title,
+        "item_type": detail.itemType,
+      ]
+      if let serverType = detail.serverType, !serverType.isEmpty {
+        payload["server_type"] = serverType
+      }
+      if let mediaType = detail.mediaType, !mediaType.isEmpty {
+        payload["media_type"] = mediaType
+      }
+      if let year = detail.yearText, !year.isEmpty {
+        payload["year"] = year
+      }
+      if let link = detail.playUrl, !link.isEmpty {
+        payload["link"] = link
+      }
+      if let useCookies = detail.useCookies {
+        payload["use_cookies"] = useCookies
+      }
+      let body = try JSONSerialization.data(withJSONObject: payload)
+      let endpoint = try APIEndpoint(path: ["mediaserver", "favorite"], method: .post, body: body)
+      let confirmed = try await session.request(
+        endpoint, as: Bool.self, requiring: .init(category: .discovery)
+      ).value
+      isFavorited = confirmed
+      feedbackMessage = (confirmed ? "已收藏" : "已取消收藏", false)
+      NotificationCenter.default.post(name: .moviePilotFavoritesDidChange, object: nil)
+    } catch {
+      isFavorited = previous
+      feedbackMessage = ("收藏操作失败", true)
+    }
+  }
+
   /// 服务器确认标记后重新读取当前分集和父级计数，失败时保留原展示。
   private func setPlayed(itemID targetID: String, played: Bool) async {
     guard updatingPlayedItemID == nil, let server = resolvedServer, !server.isEmpty else { return }
@@ -2827,6 +2924,9 @@ struct NativeMediaServerDetailPage: View {
         endpoint, as: MediaServerItemDetailDTO.self, requiring: .init(category: .discovery)
       ).value
       detail = loaded
+      if let fav = loaded.favorite {
+        isFavorited = fav
+      }
       enrichedIDs = MediaServerEnrichedIDs(
         doubanID: Self.cleanExternalID(loaded.doubanId),
         imdbID: Self.cleanExternalID(loaded.imdbId),

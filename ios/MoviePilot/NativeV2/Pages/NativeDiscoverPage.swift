@@ -634,6 +634,7 @@ struct NativeDiscoverPage: View {
       case .doubanShowing: railsByID["doubanShowing"] != nil
       case .doubanTop250: railsByID["doubanTop250"] != nil
       case .latest: railsByID["latest"] != nil
+      case .favorites: railsByID["favorites"] != nil
       case .mediaLibrary: hasLibrary && !content.providers.isEmpty
       case .categories: !content.categories.isEmpty
       default: railsByID[module.rawValue] != nil
@@ -657,6 +658,8 @@ struct NativeDiscoverPage: View {
         if let rail = railsByID["doubanTop250"] { posterRail(rail) }
       case .latest:
         if let rail = railsByID["latest"] { posterRail(rail) }
+      case .favorites:
+        if let rail = railsByID["favorites"] { posterRail(rail) }
       case .mediaLibrary:
         mediaLibrarySection
       case .categories:
@@ -668,7 +671,7 @@ struct NativeDiscoverPage: View {
     let knownRailIDs: Set<String> = Set(
       [
         "movies", "television", "trending", "doubanMusic", "doubanShowing", "doubanTop250",
-        "latest",
+        "latest", "favorites",
       ] + activeModules.map(\.rawValue)
     )
     let extraRails = populatedRails.filter { !knownRailIDs.contains($0.id) }
@@ -1100,7 +1103,8 @@ struct NativeDiscoverPage: View {
                   onOpenMedia(item.id, zoomSourceID)
                 } label: {
                   railCard(
-                    item, style: rail.style, showExistsBadge: rail.id != "latest",
+                    item, style: rail.style,
+                    showExistsBadge: rail.id != "latest" && rail.id != "favorites",
                     zoomSourceID: zoomSourceID)
                 }
                 .buttonStyle(.plain)
@@ -1127,7 +1131,9 @@ struct NativeDiscoverPage: View {
                   }
                 }
               } else {
-                railCard(item, style: rail.style, showExistsBadge: rail.id != "latest")
+                railCard(
+                  item, style: rail.style,
+                  showExistsBadge: rail.id != "latest" && rail.id != "favorites")
               }
             }
             .accessibilityElement(children: .combine)
@@ -1679,7 +1685,7 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
           title: item.title,
           year: item.year,
           type: item.identity?.type,
-          enabled: rail.id != "latest" && rail.style != .square
+          enabled: rail.id != "latest" && rail.id != "favorites" && rail.style != .square
             && item.watchState?.accessibilityLabel == nil
         )
         .overlay(alignment: .topTrailing) {

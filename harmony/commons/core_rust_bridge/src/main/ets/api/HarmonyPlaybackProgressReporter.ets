@@ -12,6 +12,8 @@ import { MoviePilotRepository, MpProgressReportOptions } from './MoviePilotRepos
 
 /** 每次成功上报终态 `stopped` 后递增，供详情页与发现页通过 `@StorageProp` 监听并静默刷新进度。 */
 export const PLAYBACK_SYNC_REVISION_KEY: string = 'mp_playback_progress_revision';
+/** 媒体库收藏状态变更后递增，通知发现页同步刷新「我的收藏」。 */
+export const FAVORITES_SYNC_REVISION_KEY: string = 'mp_favorites_sync_revision';
 
 /** 单次播放会话的状态机持有器（封装 `RustCoreBridge.planPlaybackSyncStep`）。 */
 export class HarmonyPlaybackSyncTracker {

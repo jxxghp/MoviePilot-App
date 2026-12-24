@@ -464,6 +464,10 @@ struct NativeV2MainShell: View {
       guard canDiscover else { return }
       Task { await loadDiscovery(forceRefresh: true) }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotFavoritesDidChange)) { _ in
+      guard canDiscover else { return }
+      Task { await loadDiscovery(forceRefresh: true) }
+    }
     .onChange(of: snapshot.user.permissions) { _ in
       if !canDiscover {
         discovery = NativeDiscoverContent(
@@ -2355,8 +2359,12 @@ struct NativeV2MainShell: View {
 
     var continueWatching: [NativeDiscoverProgress] = []
     var latestItems: [NativeDiscoverMedia] = []
+    var favoriteItems: [NativeDiscoverMedia] = []
     var providers: [NativeDiscoverProvider] = []
     var nextMediaServerItems: [String: MediaServerNavigationTarget] = [:]
+    async let favoritesTask: [NativeMediaServerPlayItem]? =
+      enabledSet.contains(.favorites)
+      ? (try? requestMediaServerFavorites(count: 20, page: 1)) : nil
     if let server = clients?.first?.name, !server.isEmpty {
       latestServerName = server
       async let playingTask = try? requestMediaServerPlaying(server: server)
@@ -2398,10 +2406,25 @@ struct NativeV2MainShell: View {
       latestServerName = nil
     }
 
-    let (doubanMusic, doubanShowing, doubanTop, loadedPluginRails) = await (
-      doubanMusicTask, doubanShowingTask, doubanTopTask, pluginRailsTask
+    let (doubanMusic, doubanShowing, doubanTop, loadedPluginRails, favoriteRows) = await (
+      doubanMusicTask, doubanShowingTask, doubanTopTask, pluginRailsTask, favoritesTask
     )
     guard !Task.isCancelled, discoveryGeneration == generation else { return }
+
+    favoriteItems = (favoriteRows ?? []).compactMap {
+      projectLatestItem($0, server: $0.server ?? latestServerName ?? "", idPrefix: "favorite")
+    }
+    for media in favoriteItems {
+      if let itemID = media.mediaServerItemID, !itemID.isEmpty {
+        nextMediaServerItems[media.id] = .detail(
+          server: media.mediaServerName ?? latestServerName ?? "",
+          itemID: itemID,
+          fallbackTitle: media.title,
+          fallbackItemType: media.mediaServerItemType,
+          fallbackPoster: media.posterReference
+        )
+      }
+    }
 
     var rails: [NativeDiscoverRail] = []
     var identities: [String: NativeMediaIdentity] = [:]
@@ -2462,6 +2485,12 @@ struct NativeV2MainShell: View {
       rails.append(
         NativeDiscoverRail(
           id: "latest", title: "最新入库", items: latestItems, hasMore: latestItems.count >= 20))
+    }
+    if !favoriteItems.isEmpty {
+      rails.append(
+        NativeDiscoverRail(
+          id: "favorites", title: "我的收藏", items: favoriteItems,
+          hasMore: favoriteItems.count >= 20))
     }
     for entry in loadedPluginRails where !entry.rail.items.isEmpty {
       rails.append(entry.rail)
@@ -2880,6 +2909,20 @@ struct NativeV2MainShell: View {
     ).value
   }
 
+  /// 读取当前用户收藏的媒体库条目列表（`GET /api/v1/mediaserver/favorites`）。
+  private func requestMediaServerFavorites(
+    count: Int = 20, page: Int = 1
+  ) async throws -> [NativeMediaServerPlayItem] {
+    let query = [
+      URLQueryItem(name: "count", value: String(count)),
+      URLQueryItem(name: "page", value: String(page)),
+    ]
+    let endpoint = try APIEndpoint(path: ["mediaserver", "favorites"], query: query)
+    return try await session.request(
+      endpoint, as: [NativeMediaServerPlayItem].self, requiring: .init(category: .discovery)
+    ).value
+  }
+
   /// 读取服务端同步范围内的媒体库，供发现页展示库名、数量与封面。
   private func requestMediaServerLibraries(server: String) async throws
     -> [NativeMediaServerLibrary]
@@ -3041,6 +3084,24 @@ struct NativeV2MainShell: View {
       let projected = rows.compactMap { projectLatestItem($0, server: server) }
       return (projected, rows.count >= 20)
     }
+    if railID == "favorites" {
+      let rows = try await requestMediaServerFavorites(count: 20, page: page)
+      let projected = rows.compactMap {
+        projectLatestItem($0, server: $0.server ?? latestServerName ?? "", idPrefix: "favorite")
+      }
+      for media in projected {
+        if let itemID = media.mediaServerItemID, !itemID.isEmpty {
+          mediaServerItems[media.id] = .detail(
+            server: media.mediaServerName ?? latestServerName ?? "",
+            itemID: itemID,
+            fallbackTitle: media.title,
+            fallbackItemType: media.mediaServerItemType,
+            fallbackPoster: media.posterReference
+          )
+        }
+      }
+      return (projected, rows.count >= 20)
+    }
     if railID == "doubanMusic" {
       let rows = try await requestRecommendMusic("music_douban", page: page)
       var identities: [String: NativeMediaIdentity] = [:]
@@ -3111,7 +3172,9 @@ struct NativeV2MainShell: View {
   }
 
   /// 媒体服务器最新入库条目保留真实海报、年份/副标与媒体服务器条目标识，点击进入原生媒体服务器详情页。
-  private func projectLatestItem(_ item: NativeMediaServerPlayItem, server: String)
+  private func projectLatestItem(
+    _ item: NativeMediaServerPlayItem, server: String, idPrefix: String = "latest"
+  )
     -> NativeDiscoverMedia?
   {
     guard policyStore.policy.allowsMediaType(item.type), let title = item.title, !title.isEmpty
@@ -3120,7 +3183,7 @@ struct NativeV2MainShell: View {
     let identifier = rawItemID ?? title
     let resolvedServer = !server.isEmpty ? server : (item.server ?? server)
     return NativeDiscoverMedia(
-      id: "latest|\(resolvedServer)|\(identifier)",
+      id: "\(idPrefix)|\(resolvedServer)|\(identifier)",
       title: title,
       year: item.year?.value ?? item.subtitle,
       posterReference: item.image,

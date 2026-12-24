@@ -226,6 +226,7 @@ private fun defaultDiscoverModules(): List<DiscoverModuleToggle> = listOf(
     DiscoverModuleToggle("douban_showing", "豆瓣热映", false),
     DiscoverModuleToggle("douban_top250", "豆瓣 Top250", false),
     DiscoverModuleToggle("latest", "最新入库", true),
+    DiscoverModuleToggle("favorites", "我的收藏", true),
     DiscoverModuleToggle("libraries", "我的媒体库", true),
     DiscoverModuleToggle("categories", "分类浏览", true),
 )
@@ -459,6 +460,7 @@ fun DiscoverScreen(
     var doubanTop250 by remember { mutableStateOf(initialSnapshot?.top250.orEmpty()) }
     var continueItems by remember { mutableStateOf(initialSnapshot?.continueWatching.orEmpty()) }
     var latestItems by remember { mutableStateOf(initialSnapshot?.latestItems.orEmpty()) }
+    var favoriteItems by remember { mutableStateOf(initialSnapshot?.favoriteItems.orEmpty()) }
     var mediaLibraries by remember { mutableStateOf(initialSnapshot?.libraries.orEmpty()) }
     var extraRecommendSources by remember { mutableStateOf(initialSnapshot?.extraSources.orEmpty()) }
     val pluginRailItems = remember {
@@ -505,6 +507,7 @@ fun DiscoverScreen(
             top250 = doubanTop250,
             continueWatching = continueItems,
             latestItems = latestItems,
+            favoriteItems = favoriteItems,
             libraries = mediaLibraries,
             heroLogos = heroLogos.toMap(),
             heroRatings = heroRatings.toMap(),
@@ -544,6 +547,7 @@ fun DiscoverScreen(
             val tvsDef = async { repository.fetchExplore("tmdb_tvs", 1) }
             val continueDef = async { repository.fetchContinueWatching() }
             val latestDef = async { repository.fetchMediaServerLatest() }
+            val favoritesDef = async { repository.fetchMediaServerFavorites() }
             val libsDef = async { repository.fetchMediaServerLibraries() }
 
             val loadedExtraSources = extraSourcesDef.await()
@@ -566,6 +570,7 @@ fun DiscoverScreen(
             tvs = tvsDef.await()
             continueItems = continueDef.await()
             latestItems = latestDef.await()
+            favoriteItems = favoritesDef.await()
             mediaLibraries = libsDef.await()
             musicDef?.await()?.let { musicAlbums = it }
             showingDef?.await()?.let { doubanShowing = it }
@@ -626,6 +631,7 @@ fun DiscoverScreen(
         try {
             coroutineScope {
                 val latestDef = async { repository.fetchMediaServerLatest() }
+                val favoritesDef = async { repository.fetchMediaServerFavorites() }
                 val libsDef = async { repository.fetchMediaServerLibraries() }
                 val continueDef = if (includeContinueWatching) {
                     async { repository.fetchContinueWatching() }
@@ -633,8 +639,10 @@ fun DiscoverScreen(
                     null
                 }
                 val loadedLatest = latestDef.await()
+                val loadedFavorites = favoritesDef.await()
                 val loadedLibraries = libsDef.await()
                 if (loadedLatest.isNotEmpty()) latestItems = loadedLatest
+                favoriteItems = loadedFavorites
                 if (loadedLibraries.isNotEmpty()) mediaLibraries = loadedLibraries
                 if (continueDef != null) continueItems = continueDef.await()
                 mediaSyncedAtMs = System.currentTimeMillis()
@@ -658,12 +666,21 @@ fun DiscoverScreen(
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
             coroutineScope {
                 val latestDef = async { repository.fetchMediaServerLatest() }
+                val favoritesDef = async { repository.fetchMediaServerFavorites() }
                 val refreshed = repository.fetchContinueWatching()
                 continueItems = refreshed
                 latestItems = latestDef.await()
+                favoriteItems = favoritesDef.await()
                 // 不推进全量媒体同步时间，媒体库仍按自身过期策略刷新。
                 syncDiscoverCache()
             }
+        }
+    }
+
+    LaunchedEffect(repository) {
+        repository.favoriteChanges.collect {
+            favoriteItems = repository.fetchMediaServerFavorites()
+            syncDiscoverCache()
         }
     }
 
@@ -722,6 +739,7 @@ fun DiscoverScreen(
     }
     val visibleContinueItems = continueItems.filter { repository.allowsMediaType(it.type) }
     val visibleLatestItems = latestItems.filter { repository.allowsMediaType(it.type) }
+    val visibleFavoriteItems = favoriteItems.filter { repository.allowsMediaType(it.type) }
     val visibleMediaLibraries = mediaLibraries.filter { repository.allowsMediaType(it.type) && (musicFeatureEnabled || it.serverType.lowercase() != "navidrome") }
     val heroItems = trending.take(6)
     val pagerState = rememberPagerState(pageCount = { heroItems.size.coerceAtLeast(1) })
@@ -1493,6 +1511,34 @@ fun DiscoverScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             items(visibleLatestItems, key = { "lat_${it.serverName}_${it.serverItemId}_${it.resolvedId}_${it.title}" }, contentType = { "poster" }) { item ->
+                                                NativePosterCard(
+                                                    title = item.title,
+                                                    year = item.year,
+                                                    posterUrl = item.posterPath,
+                                                    voteAverage = 0.0,
+                                                    unplayedCount = item.unplayedEpisodeCount,
+                                                    watched = item.showsWatchedBadge,
+                                                    onClick = { onOpenMedia(item) },
+                                                    modifier = Modifier.width(posterWidth),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            "favorites" -> if (visibleFavoriteItems.isNotEmpty()) {
+                                item(key = "mod_favorites") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        NativeSectionHeader(
+                                            title = moviePilotText("我的收藏"),
+                                            modifier = Modifier.padding(horizontal = margin),
+                                        )
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = margin),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            items(visibleFavoriteItems, key = { "fav_${it.serverName}_${it.serverItemId}_${it.resolvedId}_${it.title}" }, contentType = { "poster" }) { item ->
                                                 NativePosterCard(
                                                     title = item.title,
                                                     year = item.year,

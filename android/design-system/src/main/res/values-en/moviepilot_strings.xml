@@ -21,6 +21,7 @@
     <string name="mp_02dacf40" formatted="false">Couldn’t complete the operation. Refresh and try again.</string>
     <string name="mp_02e6ffb1" formatted="false">Hardware Preferred</string>
     <string name="mp_02f782c5" formatted="false">Enhanced lighting</string>
+    <string name="mp_036a3ac3" formatted="false">External player</string>
     <string name="mp_03c62efa" formatted="false">Embedded · %1$s</string>
     <string name="mp_0437116b" formatted="false">Delete download task and files?</string>
     <string name="mp_04758171" formatted="false">Business Notifications</string>
@@ -77,6 +78,7 @@
     <string name="mp_0f2745a5" formatted="false">Deleted “%1$s”.</string>
     <string name="mp_0f27fb22" formatted="false">Filter by download client</string>
     <string name="mp_0fa15e0a" formatted="false">Couldn’t load the task’s current settings. Try again.</string>
+    <string name="mp_0fc87e83" formatted="false">Removed from favorites</string>
     <string name="mp_0fecb1ba" formatted="false">Resume listening</string>
     <string name="mp_0fee3e35" formatted="false">Tracking &amp; Community</string>
     <string name="mp_0ffae83f" formatted="false">%1$s · Blu-ray disc</string>
@@ -219,6 +221,7 @@
     <string name="mp_25ffee00" formatted="false">Settings overview</string>
     <string name="mp_2607c920" formatted="false">Plugin recommendation · %1$s</string>
     <string name="mp_264e364b" formatted="false">Scrape metadata</string>
+    <string name="mp_26acae04" formatted="false">Remove favorite</string>
     <string name="mp_26d6bbe5" formatted="false">Retry loading settings</string>
     <string name="mp_26ffe55b" formatted="false">Delete the organized file and keep the source file</string>
     <string name="mp_2705087a" formatted="false">No synopsis found.</string>
@@ -265,6 +268,7 @@
     <string name="mp_2c788eb0" formatted="false">Enter a finite number.</string>
     <string name="mp_2c7abf02" formatted="false">Submitted to server</string>
     <string name="mp_2ca6432c" formatted="false">Poster available</string>
+    <string name="mp_2d2cdabf" formatted="false">Added to favorites</string>
     <string name="mp_2d526151" formatted="false">Download incomplete</string>
     <string name="mp_2d935ae8" formatted="false">The font file or library exceeds its size limit.</string>
     <string name="mp_2e151582" formatted="false">Loading poster</string>
@@ -804,6 +808,7 @@
     <string name="mp_935cd54e" formatted="false">Delete file</string>
     <string name="mp_936694b4" formatted="false">More playback options</string>
     <string name="mp_93a127ce" formatted="false">Background notifications are off. Tap to open system settings.</string>
+    <string name="mp_93a41f50" formatted="false">My favorites</string>
     <string name="mp_93bbc0cb" formatted="false">This account requires a verification method that is not yet available here.</string>
     <string name="mp_93e4284e" formatted="false">Open in External Player</string>
     <string name="mp_940c8865" formatted="false">Interval</string>
@@ -1096,6 +1101,7 @@
     <string name="mp_c55d54fe" formatted="false">Scrolling</string>
     <string name="mp_c5ca3950" formatted="false">Torrents</string>
     <string name="mp_c6215495" formatted="false">Unbind &amp; Restore Auto-Match</string>
+    <string name="mp_c6460d4e" formatted="false">Failed to update favorite</string>
     <string name="mp_c65efbc1" formatted="false">Comma or newline separated</string>
     <string name="mp_c668c7a2" formatted="false">Year</string>
     <string name="mp_c6750b4c" formatted="false">Changes apply when you tap Save.</string>
@@ -1165,6 +1171,7 @@
     <string name="mp_cloudflare_access_oauth_e04d0fbf" formatted="false">Complete OAuth first if this server uses Cloudflare Access.</string>
     <string name="mp_d013d4bd" formatted="false">Registration is unavailable. Check the OS version, app signing and domain association.</string>
     <string name="mp_d04f51a0" formatted="false">No matches. You can add the entered value.</string>
+    <string name="mp_d07cee78" formatted="false">Favorite</string>
     <string name="mp_d0a726da" formatted="false">Notifications and Personalization</string>
     <string name="mp_d0d89915" formatted="false">Force Software</string>
     <string name="mp_d0ff6b41" formatted="false">Loading icon</string>

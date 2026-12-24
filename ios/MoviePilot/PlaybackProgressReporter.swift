@@ -9,6 +9,8 @@ extension Notification.Name {
   static let moviePilotPlaybackDidStop = Notification.Name("MoviePilot.PlaybackDidStop")
   /// 手动已播放状态获服务端确认后通知所有媒体页面刷新。
   static let moviePilotWatchStateDidChange = Notification.Name("MoviePilot.WatchStateDidChange")
+  /// 媒体库收藏状态变更后通知发现页及详情页同步刷新。
+  static let moviePilotFavoritesDidChange = Notification.Name("MoviePilot.FavoritesDidChange")
 }
 
 /// 主线程托管的短时后台任务租约，确保播放器关闭后终态 `stopped` 请求能发出且满足 Swift 6 严格并发校验。

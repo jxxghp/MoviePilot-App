@@ -831,6 +831,7 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
   public let parts: [MediaServerPartDTO]
   public let playUrl: String?
   public let canPlay: Bool
+  public let favorite: Bool?
 
   public var id: String { "\(server ?? "srv"):\(itemId)" }
   public var kind: MediaServerItemKind { MediaServerItemKind(rawItemType: itemType) }
@@ -913,6 +914,7 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     case parts
     case playUrl = "play_url"
     case canPlay = "can_play"
+    case favorite
   }
 
   /// 兼容旧后端缺少分卷字段的详情响应。
@@ -983,6 +985,7 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
     parts = (try? container.decodeIfPresent([MediaServerPartDTO].self, forKey: .parts)) ?? []
     playUrl = try container.decodeIfPresent(String.self, forKey: .playUrl)
     canPlay = (try? container.decodeIfPresent(Bool.self, forKey: .canPlay)) ?? true
+    favorite = try? container.decodeIfPresent(Bool.self, forKey: .favorite)
   }
 }
 

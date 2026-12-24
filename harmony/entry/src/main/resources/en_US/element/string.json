@@ -81,6 +81,10 @@
       "value": "Enhanced lighting"
     },
     {
+      "name": "mp_036a3ac3",
+      "value": "External player"
+    },
+    {
       "name": "mp_03c62efa",
       "value": "Embedded · %s"
     },
@@ -303,6 +307,10 @@
     {
       "name": "mp_0fa15e0a",
       "value": "Couldn’t load the task’s current settings. Try again."
+    },
+    {
+      "name": "mp_0fc87e83",
+      "value": "Removed from favorites"
     },
     {
       "name": "mp_0fecb1ba",
@@ -873,6 +881,10 @@
       "value": "Scrape metadata"
     },
     {
+      "name": "mp_26acae04",
+      "value": "Remove favorite"
+    },
+    {
       "name": "mp_26d6bbe5",
       "value": "Retry loading settings"
     },
@@ -1055,6 +1067,10 @@
     {
       "name": "mp_2ca6432c",
       "value": "Poster available"
+    },
+    {
+      "name": "mp_2d2cdabf",
+      "value": "Added to favorites"
     },
     {
       "name": "mp_2d526151",
@@ -3213,6 +3229,10 @@
       "value": "Background notifications are off. Tap to open system settings."
     },
     {
+      "name": "mp_93a41f50",
+      "value": "My favorites"
+    },
+    {
       "name": "mp_93bbc0cb",
       "value": "This account requires a verification method that is not yet available here."
     },
@@ -4381,6 +4401,10 @@
       "value": "Unbind & Restore Auto-Match"
     },
     {
+      "name": "mp_c6460d4e",
+      "value": "Failed to update favorite"
+    },
+    {
       "name": "mp_c65efbc1",
       "value": "Comma or newline separated"
     },
@@ -4655,6 +4679,10 @@
     {
       "name": "mp_d04f51a0",
       "value": "No matches. You can add the entered value."
+    },
+    {
+      "name": "mp_d07cee78",
+      "value": "Favorite"
     },
     {
       "name": "mp_d0a726da",

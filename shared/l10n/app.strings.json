@@ -1616,6 +1616,11 @@
       "zh-Hant": "取消授權",
       "en": "Cancel authorization"
     },
+    "取消收藏": {
+      "zh-Hans": "取消收藏",
+      "zh-Hant": "取消收藏",
+      "en": "Remove favorite"
+    },
     "只在点击“保存”后提交": {
       "zh-Hans": "只在点击“保存”后提交",
       "zh-Hant": "點選「儲存」後才會送出",
@@ -1995,6 +2000,11 @@
       "zh-Hans": "外观与本机",
       "zh-Hant": "外觀與本機",
       "en": "Appearance & Device"
+    },
+    "外部播放器": {
+      "zh-Hans": "外部播放器",
+      "zh-Hant": "外部播放器",
+      "en": "External player"
     },
     "外部播放器 URL 模板": {
       "zh-Hans": "外部播放器 URL 模板",
@@ -2581,6 +2591,11 @@
       "zh-Hant": "已取消",
       "en": "Canceled"
     },
+    "已取消收藏": {
+      "zh-Hans": "已取消收藏",
+      "zh-Hant": "已取消收藏",
+      "en": "Removed from favorites"
+    },
     "已向系统申请推送令牌，稍后刷新查看绑定状态。": {
       "zh-Hans": "已向系统申请推送令牌，稍后刷新查看绑定状态。",
       "zh-Hant": "已向系統申請推送令牌，稍後刷新查看綁定狀態。",
@@ -2725,6 +2740,11 @@
       "zh-Hans": "已提交测试通知，请查看系统通知栏",
       "zh-Hant": "已提交測試通知，請查看系統通知欄",
       "en": "Test notification submitted. Check the notification center."
+    },
+    "已收藏": {
+      "zh-Hans": "已收藏",
+      "zh-Hant": "已收藏",
+      "en": "Added to favorites"
     },
     "已断开": {
       "zh-Hans": "已断开",
@@ -3441,6 +3461,11 @@
       "zh-Hant": "我的媒體庫",
       "en": "My libraries"
     },
+    "我的收藏": {
+      "zh-Hans": "我的收藏",
+      "zh-Hant": "我的收藏",
+      "en": "My favorites"
+    },
     "我的订阅": {
       "zh-Hans": "我的订阅",
       "zh-Hant": "我的訂閱",
@@ -3930,6 +3955,16 @@
       "zh-Hans": "支持 HTTPS、局域网地址和部署子路径。",
       "zh-Hant": "支援 HTTPS、區域網路位址及部署子路徑。",
       "en": "Supports HTTPS, local networks, and deployment subpaths."
+    },
+    "收藏": {
+      "zh-Hans": "收藏",
+      "zh-Hant": "收藏",
+      "en": "Favorite"
+    },
+    "收藏操作失败": {
+      "zh-Hans": "收藏操作失败",
+      "zh-Hant": "收藏操作失敗",
+      "en": "Failed to update favorite"
     },
     "收起": {
       "zh-Hans": "收起",

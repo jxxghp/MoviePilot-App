@@ -19,7 +19,8 @@ import {
   MpRecommendSource,
   MpSubscribeItem,
   MpRemoteImage,
-  PLAYBACK_SYNC_REVISION_KEY
+  PLAYBACK_SYNC_REVISION_KEY,
+  FAVORITES_SYNC_REVISION_KEY
 } from '@moviepilot/core_rust_bridge';
 import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
@@ -474,6 +475,7 @@ export struct HarmonyDiscoverPage {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
   @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackSyncRevisionChanged') playbackSyncRevision: number = 0;
+  @StorageProp(FAVORITES_SYNC_REVISION_KEY) @Watch('onFavoritesSyncRevisionChanged') favoritesSyncRevision: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DISCOVER_MODULES) @Watch('onModulesRawChanged') modulesRaw: string = '';
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
@@ -488,6 +490,7 @@ export struct HarmonyDiscoverPage {
   @State private continueItems: MpMediaItem[] = [];
   @State private libraries: MpMediaServerLibrary[] = [];
   @State private recentItems: MpMediaItem[] = [];
+  @State private favoriteItems: MpMediaItem[] = [];
   @State private popularMovies: MpMediaItem[] = [];
   @State private popularTvs: MpMediaItem[] = [];
   @State private doubanShowing: MpMediaItem[] = [];
@@ -518,6 +521,7 @@ export struct HarmonyDiscoverPage {
       this.selectedMusicAlbum = null;
       this.continueItems = this.continueItems.filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
       this.recentItems = this.recentItems.filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
+      this.favoriteItems = this.favoriteItems.filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
       this.libraries = this.libraries.filter((lib: MpMediaServerLibrary) => MoviePilotRepository.allowsMediaType(lib.type) && lib.serverType !== 'navidrome');
     }
     this.loadData();
@@ -544,6 +548,19 @@ export struct HarmonyDiscoverPage {
     }
     MoviePilotRepository.shared().fetchContinueWatching().then((items: MpMediaItem[]) => {
       this.continueItems = items;
+    }).catch(() => {});
+    MoviePilotRepository.shared().fetchMediaServerFavorites().then((items: MpMediaItem[]) => {
+      this.favoriteItems = items.filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
+    }).catch(() => {});
+  }
+
+  /** 详情页切换收藏后静默刷新「我的收藏」。 */
+  private onFavoritesSyncRevisionChanged(): void {
+    if (this.favoritesSyncRevision <= 0) {
+      return;
+    }
+    MoviePilotRepository.shared().fetchMediaServerFavorites().then((items: MpMediaItem[]) => {
+      this.favoriteItems = items.filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
     }).catch(() => {});
   }
 
@@ -587,7 +604,8 @@ export struct HarmonyDiscoverPage {
         repo.fetchRecommend('tmdb_movies'),
         repo.fetchRecommend('tmdb_tvs'),
         this.musicEnabled ? repo.fetchMusicFeed('douban', 1) : Promise.resolve<MpMusicAlbum[]>([]),
-        repo.fetchRecommendSources()
+        repo.fetchRecommendSources(),
+        repo.fetchMediaServerFavorites()
       ]);
       this.trendingItems = res[0].slice(0, 14);
       this.heroItems = res[0].slice(0, 6);
@@ -598,6 +616,7 @@ export struct HarmonyDiscoverPage {
       this.popularTvs = res[5].slice(0, 14);
       this.musicAlbums = res[6].slice(0, 14);
       this.extraRecommendSources = res[7];
+      this.favoriteItems = res[8].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
       this.hasLoadedRecommendSources = true;
       this.modules = HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, res[7], false, this.musicEnabled);
     } catch {
@@ -1432,6 +1451,16 @@ export struct HarmonyDiscoverPage {
         title: this.label('最新入库'),
         seeAll: this.label('全部'),
         items: this.recentItems,
+        showWatchState: true,
+        exploreKey: '',
+        onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
+        onOpenExplore: (src: string) => this.onOpenExplore(src)
+      })
+    } else if (modId === 'favorites') {
+      DiscoverMediaShelf({
+        title: this.label('我的收藏'),
+        seeAll: this.label('全部'),
+        items: this.favoriteItems,
         showWatchState: true,
         exploreKey: '',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),

@@ -21,6 +21,7 @@
     <string name="mp_02dacf40" formatted="false">操作失败，请刷新后重试</string>
     <string name="mp_02e6ffb1" formatted="false">硬件解码优先</string>
     <string name="mp_02f782c5" formatted="false">旗舰光感</string>
+    <string name="mp_036a3ac3" formatted="false">外部播放器</string>
     <string name="mp_03c62efa" formatted="false">内嵌 · %1$s</string>
     <string name="mp_0437116b" formatted="false">删除下载任务和源文件？</string>
     <string name="mp_04758171" formatted="false">业务通知</string>
@@ -77,6 +78,7 @@
     <string name="mp_0f2745a5" formatted="false">已删除「%1$s」。</string>
     <string name="mp_0f27fb22" formatted="false">按下载器筛选</string>
     <string name="mp_0fa15e0a" formatted="false">无法读取真实任务设置，请重试</string>
+    <string name="mp_0fc87e83" formatted="false">已取消收藏</string>
     <string name="mp_0fecb1ba" formatted="false">继续收听</string>
     <string name="mp_0fee3e35" formatted="false">追剧与社区</string>
     <string name="mp_0ffae83f" formatted="false">%1$s · 蓝光原盘</string>
@@ -219,6 +221,7 @@
     <string name="mp_25ffee00" formatted="false">设置概览状态</string>
     <string name="mp_2607c920" formatted="false">插件推荐 · %1$s</string>
     <string name="mp_264e364b" formatted="false">刮削</string>
+    <string name="mp_26acae04" formatted="false">取消收藏</string>
     <string name="mp_26d6bbe5" formatted="false">重试读取设置</string>
     <string name="mp_26ffe55b" formatted="false">同时删除整理后的目标文件，保留源文件</string>
     <string name="mp_2705087a" formatted="false">未识别到简介。</string>
@@ -265,6 +268,7 @@
     <string name="mp_2c788eb0" formatted="false">请输入有限数字</string>
     <string name="mp_2c7abf02" formatted="false">已提交服务器</string>
     <string name="mp_2ca6432c" formatted="false">含海报</string>
+    <string name="mp_2d2cdabf" formatted="false">已收藏</string>
     <string name="mp_2d526151" formatted="false">下载未完成</string>
     <string name="mp_2d935ae8" formatted="false">字体文件或字库超过容量上限。</string>
     <string name="mp_2e151582" formatted="false">海报加载中</string>
@@ -804,6 +808,7 @@
     <string name="mp_935cd54e" formatted="false">删除文件</string>
     <string name="mp_936694b4" formatted="false">更多播放选项</string>
     <string name="mp_93a127ce" formatted="false">后台通知未开启（不影响前台弹窗），点此前往系统开启</string>
+    <string name="mp_93a41f50" formatted="false">我的收藏</string>
     <string name="mp_93bbc0cb" formatted="false">此账号需要尚未接入的验证方式。</string>
     <string name="mp_93e4284e" formatted="false">使用外部播放器打开</string>
     <string name="mp_940c8865" formatted="false">间隔</string>
@@ -1096,6 +1101,7 @@
     <string name="mp_c55d54fe" formatted="false">滚动弹幕</string>
     <string name="mp_c5ca3950" formatted="false">资源</string>
     <string name="mp_c6215495" formatted="false">解绑恢复自动匹配</string>
+    <string name="mp_c6460d4e" formatted="false">收藏操作失败</string>
     <string name="mp_c65efbc1" formatted="false">逗号或换行分隔</string>
     <string name="mp_c668c7a2" formatted="false">年份</string>
     <string name="mp_c6750b4c" formatted="false">只在点击“保存”后提交</string>
@@ -1165,6 +1171,7 @@
     <string name="mp_cloudflare_access_oauth_e04d0fbf" formatted="false">若服务部署在 Cloudflare Access 后可先完成 OAuth 授权</string>
     <string name="mp_d013d4bd" formatted="false">当前系统无法完成注册，请检查系统版本、签名和域名关联。</string>
     <string name="mp_d04f51a0" formatted="false">没有匹配项，可直接添加输入值。</string>
+    <string name="mp_d07cee78" formatted="false">收藏</string>
     <string name="mp_d0a726da" formatted="false">通知与个性化</string>
     <string name="mp_d0d89915" formatted="false">强制软件解码</string>
     <string name="mp_d0ff6b41" formatted="false">图标加载中</string>

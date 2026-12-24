@@ -21,10 +21,11 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
   static let doubanShowing = NativeDiscoverModuleID(rawValue: "doubanShowing")
   static let doubanTop250 = NativeDiscoverModuleID(rawValue: "doubanTop250")
   static let latest = NativeDiscoverModuleID(rawValue: "latest")
+  static let favorites = NativeDiscoverModuleID(rawValue: "favorites")
   static let mediaLibrary = NativeDiscoverModuleID(rawValue: "mediaLibrary")
   static let categories = NativeDiscoverModuleID(rawValue: "categories")
 
-  /// 内置 10 大默认模块顺序。
+  /// 内置 11 大默认模块顺序。
   static let allCases: [NativeDiscoverModuleID] = [
     .continueWatching,
     .movies,
@@ -34,6 +35,7 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
     .doubanShowing,
     .doubanTop250,
     .latest,
+    .favorites,
     .mediaLibrary,
     .categories,
   ]
@@ -67,6 +69,7 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
     case Self.doubanShowing.rawValue: "豆瓣热映"
     case Self.doubanTop250.rawValue: "豆瓣 Top250"
     case Self.latest.rawValue: "最新入库"
+    case Self.favorites.rawValue: "我的收藏"
     case Self.mediaLibrary.rawValue: "媒体库"
     case Self.categories.rawValue: "分类浏览"
     default:
@@ -85,6 +88,7 @@ struct NativeDiscoverModuleID: RawRepresentable, Hashable, Codable, Identifiable
     case Self.doubanShowing.rawValue: "ticket"
     case Self.doubanTop250.rawValue: "star.circle"
     case Self.latest.rawValue: "clock.arrow.circlepath"
+    case Self.favorites.rawValue: "heart.fill"
     case Self.mediaLibrary.rawValue: "rectangle.stack"
     case Self.categories.rawValue: "square.grid.2x2"
     default: "sparkles.rectangle.stack"

@@ -322,6 +322,7 @@
 "取消" = "Cancel";
 "取消全选" = "Deselect all";
 "取消授权" = "Cancel authorization";
+"取消收藏" = "Remove favorite";
 "只在点击“保存”后提交" = "Changes apply when you tap Save.";
 "可下拉刷新或切换其他存储目录浏览。" = "Pull to refresh or switch to another storage location.";
 "可修改或清空搜索内容。" = "Change or clear your search.";
@@ -398,6 +399,7 @@
 "外网直连" = "WAN Direct";
 "外观与主题" = "Appearance & Theme";
 "外观与本机" = "Appearance & Device";
+"外部播放器" = "External player";
 "外部播放器 URL 模板" = "External Player URL Template";
 "多存储浏览与整理播放" = "Browse storage & transfer";
 "多站搜索与精细筛选" = "Multi-site torrent search";
@@ -515,6 +517,7 @@
 "已发送暂停下载指令。" = "Pause command sent.";
 "已发送继续下载指令。" = "Resume command sent.";
 "已取消" = "Canceled";
+"已取消收藏" = "Removed from favorites";
 "已向系统申请推送令牌，稍后刷新查看绑定状态。" = "Push registration requested. Refresh shortly to check pairing status.";
 "已启用，只读显示当前账号允许的内容。" = "Enabled. Only content allowed for the current account is displayed.";
 "已填充推荐名称：%@" = "Suggested name applied: %@";
@@ -544,6 +547,7 @@
 "已提交 %d/%d 个设备，请检查系统通知。" = "Submitted to %d/%d devices. Check system notifications.";
 "已提交服务器" = "Submitted to server";
 "已提交测试通知，请查看系统通知栏" = "Test notification submitted. Check the notification center.";
+"已收藏" = "Added to favorites";
 "已断开" = "Disconnected";
 "已断开「%@」" = "Disconnected from “%@”";
 "已是最新" = "Up to date";
@@ -687,6 +691,7 @@
 "成功项不会重复识别；失败项可单独点左侧叉重试。" = "Successful matches are kept. Tap the cross beside a failed item to retry it.";
 "我的" = "Mine";
 "我的媒体库" = "My libraries";
+"我的收藏" = "My favorites";
 "我的订阅" = "Subscriptions";
 "战争" = "War";
 "战争政治" = "War & Politics";
@@ -785,6 +790,8 @@
 "操作菜单" = "Actions menu";
 "支持 HTTP 和 HTTPS。登录信息按服务分别保存。" = "HTTP and HTTPS are supported. Sign-in information is saved separately for each server.";
 "支持 HTTPS、局域网地址和部署子路径。" = "Supports HTTPS, local networks, and deployment subpaths.";
+"收藏" = "Favorite";
+"收藏操作失败" = "Failed to update favorite";
 "收起" = "Show less";
 "收起完整路径" = "Hide full paths";
 "收起搜索" = "Hide search";

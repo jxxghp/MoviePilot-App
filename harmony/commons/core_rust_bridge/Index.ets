@@ -326,7 +326,8 @@ export {
 export {
   HarmonyPlaybackSyncTracker,
   HarmonyPlaybackProgressReporter,
-  PLAYBACK_SYNC_REVISION_KEY
+  PLAYBACK_SYNC_REVISION_KEY,
+  FAVORITES_SYNC_REVISION_KEY
 } from './src/main/ets/api/HarmonyPlaybackProgressReporter';
 
 export { NativePasskeyAuthenticator } from './src/main/ets/api/NativePasskeyAuthenticator';

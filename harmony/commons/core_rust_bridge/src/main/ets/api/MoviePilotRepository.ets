@@ -2179,6 +2179,7 @@ export interface MpMediaServerDetail {
   parts?: MpMediaServerPart[];
   playUrl: string;
   canPlay: boolean;
+  favorite?: boolean;
 }
 
 function gcdPositive(a: number, b: number): number {
@@ -4027,6 +4028,67 @@ export class MoviePilotRepository {
 
   async fetchRecentlyAdded(): Promise<MpMediaItem[]> {
     return this.fetchMediaServerLatest();
+  }
+
+  /**
+   * 拉取当前用户收藏的媒体库条目列表（`GET /api/v1/mediaserver/favorites`），含剧集未看集数。
+   */
+  async fetchMediaServerFavorites(count: number = 20, page: number = 1): Promise<MpMediaItem[]> {
+    const q: Record<string, string> = {};
+    q['count'] = String(count);
+    q['page'] = String(page);
+    const resp = await this.get(['mediaserver', 'favorites'], q);
+    if (resp.status !== 200) { return []; }
+    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const out: MpMediaItem[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const it = this.parseMediaItem(arr[i], 'mediaserver');
+      if (it) {
+        it.inLibrary = true;
+        if (!it.serverItemId && it.id.length > 0) { it.serverItemId = it.id; }
+        out.push(it);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * 设置当前用户对指定媒体服务器条目的收藏状态（`POST /api/v1/mediaserver/favorite`）。
+   */
+  async setMediaServerFavorite(
+    server: string,
+    itemId: string,
+    favorite: boolean,
+    meta?: MpMediaServerDetail
+  ): Promise<MpMediaServerPlayedResult> {
+    const origin = this.baseUrl;
+    const token = this.token;
+    try {
+      const payload: Record<string, Object> = {
+        'server': server,
+        'item_id': itemId,
+        'favorite': favorite
+      };
+      if (meta) {
+        if (meta.title.length > 0) { payload['title'] = meta.title; }
+        if (meta.serverType.length > 0) { payload['server_type'] = meta.serverType; }
+        if (meta.itemType.length > 0) { payload['item_type'] = meta.itemType; }
+        if (meta.mediaType.length > 0) { payload['media_type'] = meta.mediaType; }
+        if (meta.year.length > 0) { payload['year'] = meta.year; }
+        if (meta.playUrl.length > 0) { payload['link'] = meta.playUrl; }
+      }
+      const resp = await this.postJson(['mediaserver', 'favorite'], JSON.stringify(payload));
+      if (origin !== this.baseUrl || token !== this.token) {
+        return { success: false, message: '请求所属会话已切换' };
+      }
+      const receipt = asRec(parseJsonSafe(resp.body));
+      if (resp.status < 200 || resp.status >= 300 || !receipt || receipt['success'] !== true || receipt['data'] !== favorite) {
+        return { success: false, message: this.extractErrorDetail(resp.body, '收藏操作失败') };
+      }
+      return { success: true, message: favorite ? '已收藏' : '已取消收藏' };
+    } catch {
+      return { success: false, message: '收藏操作失败，请检查网络后重试' };
+    }
   }
 
   async fetchExplore(
@@ -9135,7 +9197,8 @@ export class MoviePilotRepository {
       partCount: numVal(r, 'part_count', 0),
       parts: parts,
       playUrl: strVal(r, 'play_url') || strVal(r, 'link'),
-      canPlay: boolVal(r, 'can_play', false)
+      canPlay: boolVal(r, 'can_play', false),
+      favorite: typeof r['favorite'] === 'boolean' ? Boolean(r['favorite']) : undefined
     };
   }
 
