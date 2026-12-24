@@ -351,6 +351,7 @@ public struct AgentConversationHistory: Codable, Equatable, Sendable {
   public let clientSessionID: String?
   public let messages: [AgentConversationMessage]
   public let isProcessing: Bool
+  public let access: AgentConversationSessionAccess
 
   /// 只接受精确会话或服务端显式证明的客户端别名，不凭正文和 UI 身份猜测会话归属。
   public func resolves(requestedSessionID: String) -> Bool {
@@ -375,6 +376,17 @@ public struct AgentConversationHistory: Codable, Equatable, Sendable {
     clientSessionID = try c.decodeIfPresent(String.self, forKey: .clientSessionID)
     messages = try c.decode([AgentConversationMessage].self, forKey: .messages)
     isProcessing = try c.decode(Bool.self, forKey: .isProcessing)
+    access = try AgentConversationSessionAccess(from: decoder)
+  }
+
+  /// 消息正文与公开归属一起往返，保留旧服务缺少归属的兼容语义。
+  public func encode(to encoder: Encoder) throws {
+    var fields = encoder.container(keyedBy: CodingKeys.self)
+    try fields.encode(sessionID, forKey: .sessionID)
+    try fields.encodeIfPresent(clientSessionID, forKey: .clientSessionID)
+    try fields.encode(messages, forKey: .messages)
+    try fields.encode(isProcessing, forKey: .isProcessing)
+    try access.encode(to: encoder)
   }
 
   /// 只用于识别版本边界，不参与旧协议编码。
@@ -408,6 +420,7 @@ public struct AgentConversationRunContext: Equatable, Sendable {
 public enum AgentConversationApplyResult: Equatable, Sendable {
   case applied, ignored, recoveryRequired, unhandled
   case feedback(String, isError: Bool)
+  case rejected(String, draft: String?)
 }
 
 /// 保护通道的临时展示结果；不实现 Codable，不能进入普通历史或导出。
@@ -683,6 +696,12 @@ public struct AgentConversationAdapter: Sendable {
       }
       state.clientID = nil
     }
+    if type == "error",
+      let rejected = rejectRequest(
+        message: Self.errorText(object), context: context, messages: &messages)
+    {
+      return rejected
+    }
     if type == "start" { state.started = true }
     commitRequestState = true
     if type == "interaction-protected" {
@@ -794,6 +813,36 @@ public struct AgentConversationAdapter: Sendable {
     close(&state, messages: &messages, failed: true)
     requests[context.runID] = state
     return .feedback(message, isError: true)
+  }
+
+  /// 仅在服务端明确拒绝且从未准入时撤销本轮回执等待；文本退回草稿，附件保留在本地失败行中。
+  public mutating func rejectRequest(
+    message: String, context: AgentConversationRunContext,
+    messages: inout [AgentConversationMessage]
+  ) -> AgentConversationApplyResult? {
+    guard isRequestOpen(context), var state = requests[context.runID], !state.started,
+      state.ownedAssistantIDs.isEmpty, state.choice == nil, !state.controlCandidate,
+      let clientID = state.clientID, let history = histories[sessionID],
+      history.pending.contains(clientID), history.servers[clientID] == nil,
+      let userID = state.userUIID,
+      let index = messages.firstIndex(where: {
+        $0.id == userID && $0.isUser && $0.localTurnID == clientID
+      })
+    else { return nil }
+    let draft: String?
+    if messages[index].attachments.isEmpty && messages[index].choiceSelection == nil {
+      draft = messages[index].content
+      messages.remove(at: index)
+      unconfirmed.remove(userID)
+    } else {
+      draft = nil
+      messages[index].localTurnID = nil
+      messages[index].status = "error"
+    }
+    finishHistoryTurn(clientID)
+    close(&state, messages: &messages, failed: true)
+    requests[context.runID] = state
+    return .rejected(message, draft: draft)
   }
 
   /// 准备阶段失败且尚未分配 client_turn_id 或发出流请求时，撤回纯文本本地占位并返回草稿，避免误标为服务端未确认。

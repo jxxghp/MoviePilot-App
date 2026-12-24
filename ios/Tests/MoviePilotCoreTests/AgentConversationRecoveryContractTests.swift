@@ -6,6 +6,32 @@ import Testing
 /// 只验证权威历史与真实通道的纯合同；页面恢复调度必须另由实际 Store 验收。
 @Suite("Agent 后台恢复身份合同")
 struct AgentConversationRecoveryContractTests {
+  /// 管理员读到的其他渠道、其他账号和无主历史仅可查看；精确所有者与缺省字段的旧服务保持兼容。
+  @Test(arguments: [
+    (#"{"user_id":"10","channel":"WebAgent"}"#, true),
+    (#"{"user_id":"telegram-user","channel":"Telegram"}"#, false),
+    (#"{"user_id":"20","channel":"WebAgent"}"#, false),
+    (#"{"user_id":null,"channel":"Telegram"}"#, false),
+    (#"{"user_id":""}"#, false),
+    (#"{}"#, true),
+  ])
+  func sessionOwnershipSurvivesHistoryRoundTrip(_ json: String, _ expected: Bool) throws {
+    var fields = try #require(
+      try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+    fields.merge(["session_id": "history", "messages": [], "is_processing": false]) { value, _ in
+      value
+    }
+    let data = try JSONSerialization.data(withJSONObject: fields)
+    let access = try JSONDecoder().decode(AgentConversationSessionAccess.self, from: data)
+    #expect(access.canContinue(as: "10") == expected)
+    let history = try JSONDecoder().decode(AgentConversationHistory.self, from: data)
+    #expect(history.access == access)
+    let restored = try JSONDecoder().decode(
+      AgentConversationHistory.self, from: JSONEncoder().encode(history))
+    #expect(restored.access == access)
+    #expect(restored.access.canContinue(as: "10") == expected)
+  }
+
   /// 精确身份或精确客户端别名可被采用，缺失和错误证明不能将外来会话变成当前会话。
   @Test(arguments: ["exact", "alias", "absent", "wrong", "null", "blank"])
   func historyRequiresExactOrProvenAlias(_ variant: String) throws {

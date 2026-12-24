@@ -463,6 +463,7 @@ class NativeHandler(BaseHTTPRequestHandler):
                     "agent-message-replacement", "agent-bootstrap-delayed", "agent-v2-existing", "agent-v2-new",
                     "agent-directory-pages",
                     "agent-v2-reopen", "agent-v2-manual", "agent-v2-audio", "agent-v2-documents",
+                    "agent-v2-foreign-first", "agent-v2-rejected", "agent-v2-http-rejected",
                     "agent-callback-success", "agent-callback-rejected", "agent-callback-malformed",
                     "agent-callback-resume", "agent-callback-claimed",
                     "agent-callback-delayed", "agent-callback-traditional", "agent-callback-traditional-null", "agent-steering-ack",
@@ -636,6 +637,14 @@ class NativeHandler(BaseHTTPRequestHandler):
                         nullable_choice=mode == "agent-callback-traditional-null")
                     if mode == "agent-v2-new":
                         profile["agent_sessions"] = []
+                    if mode == "agent-v2-foreign-first":
+                        own = profile["agent_sessions"][0]
+                        own.update(user_id="10", channel="WebAgent", title="App 可继续的会话")
+                        foreign = agent_history_fixture()[0]
+                        foreign.update(session_id="telegram-history", user_id="telegram-user",
+                                       channel="Telegram", title="Telegram 只读记录")
+                        foreign["messages"][0]["content"] = "Telegram 中已完成的任务"
+                        profile["agent_sessions"] = [foreign, own]
                     if mode == "agent-directory-pages":
                         for index in range(2, 62):
                             row = agent_processing_history(f"sess-{index}", False, f"助手旧会话正文 {index}")
@@ -3972,6 +3981,7 @@ export async function get(moduleName) {
         with self.server.lock:
             profile["agent_seed"] = payload["session_id"]
             row = agent_processing_history("canonical", False)
+            row.update(user_id="10", channel="WebAgent")
             row["client_session_id"] = profile["agent_seed"]
             profile["agent_sessions"] = [row]
         self.agent_history_detail(profile, dict(row), {})
@@ -4027,12 +4037,27 @@ export async function get(moduleName) {
         """核对协商头、规范身份及实例，按场景在首帧前、正文中或切换会话后断开。"""
         profile = self.server.profiles[name]
         turn = payload.get("client_turn_id", "")
-        sid = profile["agent_sessions"][0]["session_id"] if profile["agent_sessions"] else None
+        sid = next((row["session_id"] for row in profile["agent_sessions"]
+                    if row.get("user_id") in {None, "10"}), None)
         if (self.headers.get(self.history_header) != "2" or self.headers.get("X-MoviePilot-Agent-Interaction") != "1"
                 or payload.get("session_id") != sid or payload.get("text") != "history-test"
                 or payload.get("expected_display_epoch") != self.history_epoch
                 or not re.fullmatch(r"[0-9a-f-]{36}", turn) or str(uuid.UUID(turn)) != turn):
             self.reply(400, {"success": False})
+            return
+        if profile["mode"] in {"agent-v2-rejected", "agent-v2-http-rejected"}:
+            # 对照生产 API：准入前的 SSE 业务拒绝或 HTTP 拒绝都没有轮次回执。
+            if profile["mode"] == "agent-v2-http-rejected":
+                self.reply(404, {"success": False, "message": "会话不存在或无权访问"},
+                           {self.history_header: "2"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header(self.history_header, "2")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.write_agent_frame({"type": "error", "message": "合成服务明确拒绝本次输入"})
+            self.close_connection = True
             return
         with self.server.lock:
             profile["agent_turn"] = turn

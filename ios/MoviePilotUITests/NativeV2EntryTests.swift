@@ -3628,6 +3628,63 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.navigationBars["更换助手形象"].waitForExistence(timeout: 8))
   }
 
+  /// Telegram 记录排在首位时自动恢复当前账号会话，手动查看其他身份历史禁止发送，并可直接新建。
+  func testNativeAgentForeignChannelHistoryIsReadOnly() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-v2-foreign-first")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["推荐一部科幻片"].waitForExistence(timeout: 12))
+    XCTAssertFalse(app.staticTexts["Telegram 中已完成的任务"].exists)
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let foreign = app.buttons["native-agent-session-telegram-history"]
+    XCTAssertTrue(foreign.waitForExistence(timeout: 10))
+    tap(foreign, app: app)
+    let readOnly = app.buttons["native-agent-new-writable-session"]
+    XCTAssertTrue(readOnly.waitForExistence(timeout: 12))
+    XCTAssertTrue(app.staticTexts["Telegram 中已完成的任务"].exists)
+    XCTAssertFalse(app.textFields["native-agent-input"].isEnabled)
+    tap(readOnly, app: app)
+    XCTAssertTrue(app.textFields["native-agent-input"].isEnabled)
+    XCTAssertFalse(app.staticTexts["Telegram 中已完成的任务"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/sessions/prepare"] ?? 0, 0)
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/sessions/telegram-history"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
+  /// 明确业务拒绝退回草稿并展示原始原因，不以未知回执覆盖它或自动重发。
+  func testNativeAgentRejectedInputReturnsDraft() async throws {
+    try await verifyRejectedAgentInput(mode: "agent-v2-rejected", reason: "合成服务明确拒绝本次输入")
+  }
+
+  /// HTTP 校验拒绝也不留下永久未确认的输入。
+  func testNativeAgentHTTPRejectedInputReturnsDraft() async throws {
+    try await verifyRejectedAgentInput(
+      mode: "agent-v2-http-rejected", reason: "当前会话不存在或不属于当前账号，请新建对话后重试。")
+  }
+
+  /// 通过真实输入按钮触发一次发送，等待读取与状态收敛后检查无轮询、无重发、无内容丢失。
+  private func verifyRejectedAgentInput(mode: String, reason: String) async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: mode)
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["已检索 TMDB 评分"].waitForExistence(timeout: 10))
+    try await sendAgentFixtureText("history-test", app: app)
+    let feedback = app.staticTexts["native-agent-feedback"]
+    XCTAssertTrue(feedback.waitForExistence(timeout: 12))
+    XCTAssertEqual(feedback.label, reason)
+    XCTAssertEqual(app.textFields["native-agent-input"].value as? String, "history-test")
+    XCTAssertFalse(app.buttons["native-agent-reload-history"].exists)
+    XCTAssertFalse(app.descendants(matching: .any)["native-agent-unconfirmed-divider"].exists)
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/sessions/sess-1"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 新会话首帧前中断，未确认消息保持可见，显式重读后仅按提交回执收口。
   func testNativeAgentNewHistoryReceipt() async throws {
     try await verifyHistoryRecovery(newSession: true)
