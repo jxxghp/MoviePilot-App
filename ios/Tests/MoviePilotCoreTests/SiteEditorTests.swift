@@ -7,7 +7,9 @@ import Testing
 struct SiteEditorTests {
   /// Lite 忽略完整版的渲染开关，保留手动 Cookie、代理和扩展字段。
   @Test func liteSiteCompatibility() throws {
-    let policy = GlobalUserPolicy.parse(from: ["data": ["APP_EDITION": "lite", "AI_AGENT_ENABLE": true]])
+    let policy = GlobalUserPolicy.parse(from: [
+      "data": ["APP_EDITION": "lite", "AI_AGENT_ENABLE": true]
+    ])
     #expect(policy.isLite && !policy.isAgentEnabled && policy.isMusicEnabled)
     let legacy = GlobalUserPolicy.parse(from: ["AI_AGENT_ENABLE": true])
     #expect(!policy.canShowAssistantSettings(isAdministrator: true))
@@ -51,6 +53,25 @@ struct SiteEditorTests {
     }
   }
 
+  /// v3 省略空字段，受托管理员和 Lite 还可能缺少凭据或渲染开关。只提交确实编辑的值。
+  @Test func omittedSiteFields() throws {
+    let json =
+      #"{"id":8,"name":"合成站","url":"https://site.example.test","domain":"example.test","pri":2,"is_active":false,"limit_count":4,"extension":42}"#
+    let editor = try SiteEditor(response: Data(json.utf8), expectedID: 8)
+    var draft = editor.initial
+    #expect(!draft.active && !draft.render && !draft.proxy && draft.limited)
+    #expect(draft.cookie.isEmpty && draft.timeout.isEmpty && draft.interval.isEmpty)
+    draft.priority = "3"
+    draft.downloader = "Home"
+    let saved = try editor.payload(draft, latest: editor)
+    var expected = try JSONDecoder().decode([String: JSONValue].self, from: Data(json.utf8))
+    expected["pri"] = .number(3)
+    expected["downloader"] = .string("Home")
+    #expect(try JSONDecoder().decode([String: JSONValue].self, from: saved) == expected)
+    let newer = try SiteEditor(response: Data(saved), expectedID: 8)
+    #expect(throws: SiteEditor.Failure.conflict) { try editor.payload(draft, latest: newer) }
+  }
+
   /// 非完整详情、身份不符、数字错误及过期详情都不得写入。
   @Test func invalidAndStale() throws {
     let editor = try SiteEditor(response: Data(detail.utf8), expectedID: 8)
@@ -65,7 +86,8 @@ struct SiteEditorTests {
       try SiteEditor(response: Data(detail.utf8), expectedID: 7)
     }
     for row in [
-      "{}", detail.replacingOccurrences(of: "cookie", with: "missing"),
+      "{}", #"{"id":8,"name":"合成站","is_active":true}"#,
+      detail.replacingOccurrences(of: #""synthetic""#, with: "123"),
       #"{"success":false,"data":"# + detail + "}",
     ] {
       #expect(throws: SiteEditor.Failure.invalid) {

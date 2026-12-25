@@ -48,21 +48,20 @@ export class SiteEditor {
   readonly initial: SiteDraft = new SiteDraft();
   private readonly source: Record<string, Object>;
 
-  /** 校验必备字段、站点身份和开关类型，区分显式空值和缺字段。 */
+  /** 校验站点编号、名称和地址。v3 省略空值或不可见的凭据，只在草稿中提供默认值。 */
   constructor(owner: number, id: number, row: Record<string, Object>) {
     this.owner = owner;
     this.id = id;
     this.source = row;
     if (id === 0 && Object.keys(row).length === 0) { return; }
-    if (!Number.isSafeInteger(id) || id <= 0 || row['id'] !== id || row['domain'] === undefined ||
-      row['note'] === undefined || row['public'] === undefined) { throw new Error('站点详情不完整'); }
+    if (!Number.isSafeInteger(id) || id <= 0 || row['id'] !== id) { throw new Error('站点详情不完整'); }
     for (const key of texts) {
-      const value = row[key];
+      const value = row[key] ?? null;
       if (value !== null && typeof value !== 'string') { throw new Error('站点字段异常'); }
       this.initial.values[key] = value === null ? '' : value as string;
     }
     for (const key of ['pri', 'timeout'].concat(limits)) {
-      const value = row[key];
+      const value = row[key] ?? null;
       if (value === null) { this.initial.values[key] = key === 'pri' ? '0' : ''; continue; }
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 2147483647) {
         throw new Error('站点数字异常');
@@ -72,7 +71,7 @@ export class SiteEditor {
     }
     for (const key of flags) {
       const flag = row[key];
-      if (flag === null) { continue; }
+      if (flag === undefined || flag === null) { continue; }
       if (typeof flag !== 'boolean' && flag !== 1 && flag !== 0) { throw new Error('站点开关异常'); }
       this.initial.switches[key] = flag === true || flag === 1;
     }

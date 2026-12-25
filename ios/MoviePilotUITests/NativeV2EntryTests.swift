@@ -6314,7 +6314,8 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(row["apikey"] as? String, "")
     XCTAssertEqual(row["downloader"] as? String, "Offline")
     XCTAssertEqual((row["note"] as? [String: Any])?["id"] as? Int, 9_007_199_254_740_993)
-    XCTAssertTrue(row["rss"] is NSNull)
+    XCTAssertNil(row["rss"])
+    XCTAssertNil(row["token"])
     for key in ["timeout", "limit_interval", "limit_count", "limit_seconds"] {
       XCTAssertEqual(row[key] as? Int, 0)
     }

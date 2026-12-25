@@ -74,26 +74,26 @@ class SiteEditor internal constructor(internal val owner: Any, val id: Int, inte
     companion object {
         private val limits = listOf("limit_interval", "limit_count", "limit_seconds")
 
-        /** 拒绝错误身份、被裁剪的详情以及无法可靠回显的值。 */
+        /** 校验站点编号、名称和地址。v3 省略空值或不可见的凭据，只在草稿中提供默认值。 */
         internal fun read(owner: Any, id: Int, row: JsonObject): SiteEditor {
-            require(id > 0 && row["id"] == JsonPrimitive(id) && row.keys.containsAll(listOf("note", "public", "domain")))
-            /** 缺字段与显式 null 分开处理。 */
-            fun text(key: String): String = when (val value = row.getValue(key)) {
-                JsonNull -> ""
+            require(id > 0 && row["id"] == JsonPrimitive(id))
+            /** 缺省文本和显式空值都展示为空，必填项由草稿统一检查。 */
+            fun text(key: String): String = when (val value = row[key]) {
+                null, JsonNull -> ""
                 else -> (value as JsonPrimitive).also { require(it.isString) }.content
             }
             /** 非整数与负数均不能回落到默认流控。 */
             fun number(key: String, fallback: String = ""): String {
-                val value = row.getValue(key) as JsonPrimitive
+                val value = (row[key] ?: return fallback) as JsonPrimitive
                 if (value == JsonNull) return fallback
                 require(!value.isString && (value.intOrNull ?: -1) >= 0)
                 return value.content
             }
             /** 后端的代理和渲染标记为整数，兼容早期布尔表示。 */
-            fun flag(key: String, fallback: Boolean = false): Boolean = when (row.getValue(key)) {
+            fun flag(key: String, fallback: Boolean = false): Boolean = when (row[key]) {
                 JsonPrimitive(true), JsonPrimitive(1) -> true
                 JsonPrimitive(false), JsonPrimitive(0) -> false
-                JsonNull -> fallback
+                null, JsonNull -> fallback
                 else -> error("站点标记格式错误")
             }
             val draft = SiteDraft(name = text("name"), url = text("url"), priority = number("pri", "0"), timeout = number("timeout"),

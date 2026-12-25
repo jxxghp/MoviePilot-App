@@ -81,7 +81,7 @@ function harness() {
 
 test('详情不完整或身份变化时阻止提交，离线下载器、未知字段和空值保持原样', async () => {
   const { view, state, row, writes } = harness()
-  for (const bad of [{ ...row, id: 1 }, { ...row, note: undefined }, { ...row, pri: -1 }, null]) {
+  for (const bad of [{ ...row, id: 1 }, { id: 8, name: row.name, is_active: true }, { ...row, cookie: 1 }, { ...row, pri: -1 }, null]) {
     state.detail = bad
     await view.startEditor(8, row.name)
     assert.equal(view.editor, null)
@@ -109,6 +109,22 @@ test('详情不完整或身份变化时阻止提交，离线下载器、未知�
   assert.equal(view.showEditor, false)
   assert.equal(view.editor, null)
   assert.equal(view.sites.length, 1)
+})
+
+test('编辑省略空字段和凭据的站点，仅回写原字段和明确的修改', async () => {
+  const { view, row, state, writes } = harness()
+  state.detail = { id: 8, name: row.name, url: row.url, domain: row.domain, pri: 2, is_active: false, limit_count: 4, extension: 42 }
+  await view.startEditor(8, row.name)
+  assert.ok(view.editor)
+  const draft = view.editor.initial
+  assert.ok(!draft.switches.is_active && !draft.switches.proxy && !draft.switches.render && draft.limited)
+  assert.equal(draft.values.cookie, '')
+  assert.equal(draft.values.timeout, '')
+  assert.equal(draft.values.limit_interval, '')
+  view.setField('pri', '3')
+  view.setField('downloader', 'Home')
+  await view.saveSiteForm()
+  assert.deepEqual(writes()[0], ['PUT', 'site', { ...state.detail, pri: 3, downloader: 'Home' }, true])
 })
 
 test('Lite 沿用站点信息并去掉浏览器专用字段', async t => {

@@ -58,7 +58,7 @@ public struct SiteEditor: Sendable {
     initial = SiteDraft()
   }
 
-  /// 校验后端包装与站点身份。缺少详情字段时不允许以空值覆盖。
+  /// 校验站点编号、名称和地址。v3 省略空值或不可见的凭据，只在草稿中提供默认值。
   public init(response: Data, expectedID: Int) throws {
     guard expectedID > 0,
       let root = try JSONSerialization.jsonObject(with: response) as? [String: Any]
@@ -75,20 +75,18 @@ public struct SiteEditor: Sendable {
     }
     let data = try JSONSerialization.data(withJSONObject: row, options: [.sortedKeys])
     let fields = try JSONDecoder().decode([String: JSONValue].self, from: data)
-    guard fields["id"] == .number(Double(expectedID)), fields["domain"] != nil,
-      fields["note"] != nil, fields["public"] != nil
-    else { throw Failure.invalid }
-    /// 文本字段只有显式 null 才能展示为空。
+    guard fields["id"] == .number(Double(expectedID)) else { throw Failure.invalid }
+    /// 缺省文本和显式空值都展示为空，必填项由草稿统一检查。
     func text(_ key: String) throws -> String {
       switch fields[key] {
       case .string(let value): return value
-      case .null: return ""
+      case nil, .null: return ""
       default: throw Failure.invalid
       }
     }
     /// 旧站点的空优先级显示为零，未编辑时仍保留原值。
     func number(_ key: String, fallback: String = "") throws -> String {
-      if fields[key] == .null { return fallback }
+      if fields[key] == nil || fields[key] == .null { return fallback }
       guard case .number(let value) = fields[key], let integer = Int32(exactly: value), integer >= 0
       else { throw Failure.invalid }
       return String(integer)
@@ -98,7 +96,7 @@ public struct SiteEditor: Sendable {
       switch fields[key] {
       case .bool(true), .number(1): return true
       case .bool(false), .number(0): return false
-      case .null: return fallback
+      case nil, .null: return fallback
       default: throw Failure.invalid
       }
     }
@@ -128,7 +126,8 @@ public struct SiteEditor: Sendable {
   }
 
   /// 须先读取同一站点确认未发生变化。切换限流开关时三个字段同时生效。
-  public func payload(_ draft: SiteDraft, latest: SiteEditor?, isLite: Bool = false) throws -> Data {
+  public func payload(_ draft: SiteDraft, latest: SiteEditor?, isLite: Bool = false) throws -> Data
+  {
     guard draft.validationError(creating: id == nil) == nil else { throw Failure.invalid }
     guard source == latest?.source, id == latest?.id else { throw Failure.conflict }
     var row: [String: Any] = [:]

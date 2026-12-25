@@ -567,7 +567,7 @@ class NativeApiRegressionTest {
             assertEquals(original["cookie"], payload["cookie"])
             val count = writes.size
             for (bad in listOf("-1", "1.2", "99999999999999")) assertFalse(repo.saveSite(editor, draft.copy(interval = bad)).first)
-            for (row in listOf("{}", """{"id":8,"name":"合成站"}""", detail.replace(":8,", ":7,"), detail.replace("proxy", "invalid-flag"))) {
+            for (row in listOf("{}", """{"id":8,"name":"合成站"}""", detail.replace(":8,", ":7,"), detail.replace("\"proxy\":1", "\"proxy\":2"))) {
                 current = row
                 assertTrue(repo.openSiteEditor(owner, 8).isFailure)
                 assertFalse(repo.saveSite(editor, draft).first)
@@ -578,6 +578,32 @@ class NativeApiRegressionTest {
             api.login(repo, "b")
             assertFalse(repo.saveSite(editor, draft).first)
             assertFalse(repo.deleteSite(8, owner))
+        }
+    }
+
+    /** 空值、受托管理员不可见的凭据和 Lite 渲染字段允许省略。未编辑字段不写入请求。 */
+    @Test fun siteEditorPreservesOmittedFields() = runBlocking {
+        ApiFixture().use { api ->
+            val detail = """{"id":8,"name":"合成站","url":"https://site.example.test","domain":"example.test","pri":2,"is_active":false,"limit_count":4,"extension":42}"""
+            val writes = CopyOnWriteArrayList<String>()
+            api.route = { exchange ->
+                when (exchange.requestMethod) {
+                    "GET" -> exchange.reply(200, detail)
+                    "PUT" -> {
+                        writes.add(exchange.requestBody.readBytes().toString(Charsets.UTF_8))
+                        exchange.reply(200, """{"success":true}""")
+                    }
+                    else -> error("不应新增站点")
+                }
+            }
+            val repo = repository(); api.login(repo, "a")
+            val editor = repo.openSiteEditor(repo.captureGlobalSearchSession(), 8).getOrThrow()
+            val draft = editor.initial
+            assertTrue(!draft.active && !draft.proxy && !draft.render && draft.limited)
+            assertTrue(draft.cookie.isEmpty() && draft.timeout.isEmpty() && draft.interval.isEmpty())
+            assertTrue(repo.saveSite(editor, draft.copy(priority = "3", downloader = "Home")).first)
+            val changes = Json.parseToJsonElement("""{"pri":3,"downloader":"Home"}""").jsonObject
+            assertEquals(Json.parseToJsonElement(detail).jsonObject + changes, Json.parseToJsonElement(writes.single()).jsonObject)
         }
     }
 

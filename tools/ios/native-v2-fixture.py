@@ -2885,7 +2885,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             row = profile.setdefault("setting_values", {}).get("SiteDetail", {
                 "id": 3, "name": "合成站", "url": "https://syn.example.test", "domain": "syn.example.test",
                 "pri": 1, "is_active": True, "timeout": 0, "cookie": "fixture", "ua": "demo", "apikey": "demo",
-                "token": "fixture", "filter": "custom", "rss": None, "proxy": 1, "render": 0, "public": 1,
+                "filter": "custom", "proxy": 1, "render": 0, "public": 1,
                 "note": {"id": 9007199254740993}, "limit_interval": 60, "limit_count": 3, "limit_seconds": 0,
                 "downloader": "Offline", "extension": 42,
             })
@@ -2896,7 +2896,8 @@ class NativeHandler(BaseHTTPRequestHandler):
             if mode == "settings-read-failed":
                 self.reply(503, {"success": False})
                 return
-            self.reply(200, {"success": True, "message": "", "data": row})
+            # 对齐 v3 的直接详情响应，服务端省略空值。
+            self.reply(200, row)
             return
         if mode == "settings-save-failed":
             self.reply(200, {"success": False, "message": "合成保存失败", "data": None})
