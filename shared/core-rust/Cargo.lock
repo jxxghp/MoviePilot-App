@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "mp-core-api"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "mp-core-model",
  "serde",
@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "mp-core-model"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "base64",
  "serde",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "mp-core-plugin"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "mp-core-session"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "base64",
  "mp-core-api",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "mp-device-smb"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "base64",
  "bytes",
@@ -994,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "mp-ffi-ohos"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "base64",
  "mp-core-api",
@@ -1010,7 +1010,7 @@ dependencies = [
 
 [[package]]
 name = "mp-ffi-uniffi"
-version = "2.1.5"
+version = "2.1.6"
 dependencies = [
  "mp-core-api",
  "mp-core-model",
