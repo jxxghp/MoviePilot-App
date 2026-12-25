@@ -30,6 +30,8 @@ function harness() {
     supportsAgentHistory: async () => false,
     /** 只向控制器提供非秘密的合成认证代次。 */
     agentConversationScopeID() { return currentScope },
+    /** 模拟登录账号，不能用所浏览渠道的身份替代。 */
+    agentAccountID() { return '42' },
     /** 历史 seam 保留每个请求独立的返回顺序和完整模型。 */
     fetchAgentSessionDetail(sessionID) {
       const pending = { sessionID, ...deferred() }
@@ -1300,3 +1302,20 @@ for (const action of ['switch', 'delete', 'logout', 'stop', 'done']) {
     assert.deepEqual(plain(c.pendingSessions), [])
   })
 }
+
+/** 显式无主和其他账号的历史只读，切回自己会话可以正常发送。 */
+test('只读历史不会发起请求、清空草稿或停止他人的任务', async () => {
+  const h = harness()
+  for (const owner of [null, 'other']) {
+    await open(h, 'session', [], true, { user_id: owner })
+    assert.equal(h.controller.readOnly, true)
+    assert.equal(h.controller.busy, false)
+    assert.equal(await h.controller.send('保留草稿', []), false)
+    await h.controller.stop()
+    assert.equal(h.streams.length + h.stops.length + h.controller.messages.length, 0)
+  }
+  await open(h, 'mine', [], false, { user_id: '42' })
+  assert.equal(h.controller.readOnly, false)
+  assert.equal(await h.controller.send('本人', []), true)
+  h.controller.dispose()
+})

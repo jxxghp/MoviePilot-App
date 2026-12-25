@@ -771,6 +771,7 @@
     <string name="mp_8a391350" formatted="false">标准分层</string>
     <string name="mp_8a3f8302" formatted="false">本月 +%1$s</string>
     <string name="mp_8a895958" formatted="false">尝试修改搜索关键词或下拉刷新。</string>
+    <string name="mp_8a99d5db" formatted="false">暂无收藏</string>
     <string name="mp_8ac75bab" formatted="false">拉伸</string>
     <string name="mp_8ade4163" formatted="false">已清理本地缓存</string>
     <string name="mp_8b8045a0" formatted="false">释放图片与插件缓存</string>
@@ -1030,6 +1031,7 @@
     <string name="mp_b9004e6f" formatted="false">未开启</string>
     <string name="mp_b9352fb1" formatted="false">系统没有提供可读取的文件表示</string>
     <string name="mp_b942231c" formatted="false">选择蓝光文件夹</string>
+    <string name="mp_b94a70a1" formatted="false">此会话仅供查看，请新建对话后发送消息。</string>
     <string name="mp_b974f6bc" formatted="false">照片图库</string>
     <string name="mp_b9d1a421" formatted="false">复用订阅</string>
     <string name="mp_b9ebbc86" formatted="false">正在读取当前任务设置…</string>

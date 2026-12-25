@@ -924,6 +924,7 @@
 "暂无已启用的媒体服务器" = "No enabled media servers";
 "暂无已安装插件" = "No installed plugins";
 "暂无推荐内容" = "No recommendations yet";
+"暂无收藏" = "No favorites yet";
 "暂无热门推荐" = "No popular recommendations";
 "暂无热门订阅数据" = "No popular subscriptions";
 "暂时无法开启画中画，请等待视频开始播放后重试。" = "Picture in Picture is not ready. Wait for the video to start, then try again.";
@@ -1087,6 +1088,7 @@
 "正常速度" = "Normal speed";
 "此 IPv6 地址包含网卡标识，网页无法使用。请改用 .local 主机名或其他可访问的地址。" = "This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address.";
 "此下载器暂不支持高级设置" = "This download client doesn’t support advanced settings.";
+"此会话仅供查看，请新建对话后发送消息。" = "This conversation is read-only. Start a new one to send messages.";
 "此光盘受保护，无法播放。" = "This protected disc cannot be played.";
 "此光盘没有可播放的列表。" = "This disc has no playable playlists.";
 "此处只编辑一个字段；完整自定义值可在上一页输入。" = "Edit one field here. Enter a full custom value on the previous page.";

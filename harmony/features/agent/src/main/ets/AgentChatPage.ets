@@ -29,6 +29,7 @@ import {
   HarmonySheetHeader,
   HarmonyAdaptiveLayout,
   HarmonyAppearanceStore,
+  harmonyText,
   HarmonySurfaceModifier,
   HarmonyThemeColors,
   HarmonySkeletonHost,
@@ -489,6 +490,7 @@ export struct HarmonyAgentChatPage {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
   @StorageProp('mp_agent_pet_name') activePetName: string = '';
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   @StorageProp(MoviePilotRepository.KEY_DASHBOARD_FOREGROUND) @Watch('replyForegroundChanged') appForeground: boolean = false;
@@ -507,6 +509,7 @@ export struct HarmonyAgentChatPage {
   @State private pendingSessionIDs: string[] = [];
   @State private pendingAttachments: MpAgentAttachment[] = [];
   @State private prompt: string = '';
+  @State private readOnly: boolean = false;
   @State private loadingMessages: boolean = true;
   @State private loadingSessions: boolean = true;
   @State private hasOlderSessions: boolean = false;
@@ -658,6 +661,7 @@ export struct HarmonyAgentChatPage {
       this.stopReplyAction();
     }
     this.activeSessionId = controller.sessionID;
+    this.readOnly = controller.readOnly;
     this.sending = controller.busy;
     this.loadingMessages = controller.loading;
     this.controllerNotice = controller.notice;
@@ -1456,7 +1460,7 @@ export struct HarmonyAgentChatPage {
           Column({ space: 14 }) {
             if (this.loadingMessages) {
               HarmonyAgentChatSkeleton()
-            } else if (this.messages.length === 0) {
+            } else if (this.messages.length === 0 && !this.readOnly) {
               Column({ space: 12 }) {
                 Stack({ alignContent: Alignment.Center }) {
                   Column()
@@ -1500,9 +1504,9 @@ export struct HarmonyAgentChatPage {
                   revision: this.controllerRevision,
                   unconfirmedStart: this.unconfirmedStart,
                   activeReplyKey: this.activeReplyKey,
-                  isChoicePending: (choiceID: string) => this.controller?.isCallbackPending(choiceID) ?? false,
+                  isChoicePending: (choiceID: string) => this.readOnly || (this.controller?.isCallbackPending(choiceID) ?? false),
                   choiceRecovery: (messageUIID: string, choiceID: string) =>
-                    this.controller?.choiceRecovery(messageUIID, choiceID) ?? '',
+                    this.readOnly ? '' : (this.controller?.choiceRecovery(messageUIID, choiceID) ?? ''),
                   onRecoverChoice: (messageUIID: string, choiceID: string) => { this.recoverChoice(messageUIID, choiceID); },
                   onChoice: (messageUIID: string, choiceID: string, callbackData: string) => {
                     this.choose(messageUIID, choiceID, callbackData);
@@ -1532,92 +1536,98 @@ export struct HarmonyAgentChatPage {
         .alignItems(HorizontalAlign.Center)
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
 
-      if (this.pendingAttachments.length > 0 || this.uploading || this.recording) {
-        Row({ space: 8 }) {
-          if (this.recording) {
-            NativeAdaptiveBadge({ text: `🎙 正在录音 ${this.recordSeconds}s（点击麦克风停止上传）`, tintHex: '#E84855', filled: true })
-          }
-          if (this.uploading) {
-            NativeAdaptiveBadge({ text: '正在上传附件…', tintHex: this.accentHex })
-          }
-          ForEach(this.pendingAttachments, (att: MpAgentAttachment) => {
-            Row({ space: 4 }) {
-              Text(`${att.kind === 'image' ? '🖼' : (att.kind === 'audio' ? '🎙' : '📎')} ${att.name} (${formatByteSize(att.sizeBytes)})`)
-                .fontSize(11.5).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
-              Text('×').fontSize(13).fontColor('#E84855').fontWeight(FontWeight.Bold)
-                .onClick(() => {
-                  this.pendingAttachments = this.pendingAttachments.filter((a: MpAgentAttachment) => a.id !== att.id);
-                })
+      if (this.readOnly) {
+        Text(harmonyText(this.locale, this.getUIContext(), '此会话仅供查看，请新建对话后发送消息。'))
+          .fontSize(14).fontColor(mpPrimaryText(this.isDark)).padding(12)
+          .margin({ bottom: this.safeBottomVp })
+      } else {
+        if (this.pendingAttachments.length > 0 || this.uploading || this.recording) {
+          Row({ space: 8 }) {
+            if (this.recording) {
+              NativeAdaptiveBadge({ text: `🎙 正在录音 ${this.recordSeconds}s（点击麦克风停止上传）`, tintHex: '#E84855', filled: true })
             }
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .borderRadius(12)
-            .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-          }, (att: MpAgentAttachment) => att.id)
+            if (this.uploading) {
+              NativeAdaptiveBadge({ text: '正在上传附件…', tintHex: this.accentHex })
+            }
+            ForEach(this.pendingAttachments, (att: MpAgentAttachment) => {
+              Row({ space: 4 }) {
+                Text(`${att.kind === 'image' ? '🖼' : (att.kind === 'audio' ? '🎙' : '📎')} ${att.name} (${formatByteSize(att.sizeBytes)})`)
+                  .fontSize(11.5).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
+                Text('×').fontSize(13).fontColor('#E84855').fontWeight(FontWeight.Bold)
+                  .onClick(() => {
+                    this.pendingAttachments = this.pendingAttachments.filter((a: MpAgentAttachment) => a.id !== att.id);
+                  })
+              }
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(12)
+              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+            }, (att: MpAgentAttachment) => att.id)
+          }
+          .width('92%')
+          .constraintSize({ maxWidth: 748 })
+          .margin({ bottom: 6 })
+        }
+
+        Row({ space: 6 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.plus')).fontSize(18).fontColor([mpPrimaryText(this.isDark)])
+          }
+          .width(36).height(36)
+          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          .accessibilityText('添加附件或命令')
+          .onClick(() => {
+            this.refreshCommands();
+            this.showAttachSheet = true;
+          })
+
+          TextInput({ placeholder: '输入消息、/ 命令或添加附件…', text: this.prompt })
+            .layoutWeight(1)
+            .fontSize(14)
+            .fontColor(mpPrimaryText(this.isDark))
+            .placeholderColor(mpSecondaryText(this.isDark))
+            .backgroundColor(Color.Transparent)
+            .onChange((v: string) => { this.prompt = v; })
+            .onSubmit(() => this.send())
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r(this.recording ? 'sys.symbol.square_fill' : 'sys.symbol.mic'))
+              .fontSize(17)
+              .fontColor([this.recording ? Color.White : mpPrimaryText(this.isDark)])
+          }
+          .width(36).height(36)
+          .backgroundColor(this.recording ? '#E84855' : HarmonyThemeColors.chipFill(this.isDark))
+          .accessibilityText(this.recording ? '停止录音' : '语音输入')
+          .onClick(() => this.toggleVoiceRecord())
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r(this.sending && !this.hasDraft() ? 'sys.symbol.square_fill' : 'sys.symbol.arrow_up'))
+              .fontSize(18)
+              .fontColor([
+                (this.sending && !this.hasDraft()) || this.canSubmit()
+                  ? Color.White
+                  : (this.isDark ? '#6E7789' : '#9AA1AE')
+              ])
+          }
+          .width(36).height(36)
+          .backgroundColor(
+            this.sending && !this.hasDraft()
+              ? '#E84855'
+              : (this.canSubmit() ? this.accentHex : (this.isDark ? '#1FFFFFFF' : '#14000000'))
+          )
+          .enabled(this.canSubmit() || (this.sending && !this.hasDraft() && !this.loadingMessages))
+          .accessibilityText(this.sending && !this.hasDraft() ? '停止生成' : '发送消息')
+          .id('native-agent-send-or-stop')
+          .onClick(() => {
+            if (this.sending && !this.hasDraft()) { this.stopCurrentRun(); } else { this.send(); }
+          })
         }
         .width('92%')
         .constraintSize({ maxWidth: 748 })
-        .margin({ bottom: 6 })
+        .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+        .margin({ bottom: Math.max(12, this.safeBottomVp + 4) })
+        .borderRadius(26)
+        .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'bar', 26, this.accentHex, true, this.dynamicLight))
       }
-
-      Row({ space: 6 }) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r('sys.symbol.plus')).fontSize(18).fontColor([mpPrimaryText(this.isDark)])
-        }
-        .width(36).height(36)
-        .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-        .accessibilityText('添加附件或命令')
-        .onClick(() => {
-          this.refreshCommands();
-          this.showAttachSheet = true;
-        })
-
-        TextInput({ placeholder: '输入消息、/ 命令或添加附件…', text: this.prompt })
-          .layoutWeight(1)
-          .fontSize(14)
-          .fontColor(mpPrimaryText(this.isDark))
-          .placeholderColor(mpSecondaryText(this.isDark))
-          .backgroundColor(Color.Transparent)
-          .onChange((v: string) => { this.prompt = v; })
-          .onSubmit(() => this.send())
-
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r(this.recording ? 'sys.symbol.square_fill' : 'sys.symbol.mic'))
-            .fontSize(17)
-            .fontColor([this.recording ? Color.White : mpPrimaryText(this.isDark)])
-        }
-        .width(36).height(36)
-        .backgroundColor(this.recording ? '#E84855' : HarmonyThemeColors.chipFill(this.isDark))
-        .accessibilityText(this.recording ? '停止录音' : '语音输入')
-        .onClick(() => this.toggleVoiceRecord())
-
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph($r(this.sending && !this.hasDraft() ? 'sys.symbol.square_fill' : 'sys.symbol.arrow_up'))
-            .fontSize(18)
-            .fontColor([
-              (this.sending && !this.hasDraft()) || this.canSubmit()
-                ? Color.White
-                : (this.isDark ? '#6E7789' : '#9AA1AE')
-            ])
-        }
-        .width(36).height(36)
-        .backgroundColor(
-          this.sending && !this.hasDraft()
-            ? '#E84855'
-            : (this.canSubmit() ? this.accentHex : (this.isDark ? '#1FFFFFFF' : '#14000000'))
-        )
-        .enabled(this.canSubmit() || (this.sending && !this.hasDraft() && !this.loadingMessages))
-        .accessibilityText(this.sending && !this.hasDraft() ? '停止生成' : '发送消息')
-        .id('native-agent-send-or-stop')
-        .onClick(() => {
-          if (this.sending && !this.hasDraft()) { this.stopCurrentRun(); } else { this.send(); }
-        })
-      }
-      .width('92%')
-      .constraintSize({ maxWidth: 748 })
-      .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-      .margin({ bottom: Math.max(12, this.safeBottomVp + 4) })
-      .borderRadius(26)
-      .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'bar', 26, this.accentHex, true, this.dynamicLight))
 
       Blank().width(0).height(0).bindSheet($$this.showHistorySheet, this.historySheetBuilder(), {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),

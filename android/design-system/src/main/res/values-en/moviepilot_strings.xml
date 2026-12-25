@@ -771,6 +771,7 @@
     <string name="mp_8a391350" formatted="false">Standard layering</string>
     <string name="mp_8a3f8302" formatted="false">+%1$s this month</string>
     <string name="mp_8a895958" formatted="false">Try another search or pull to refresh.</string>
+    <string name="mp_8a99d5db" formatted="false">No favorites yet</string>
     <string name="mp_8ac75bab" formatted="false">Stretch</string>
     <string name="mp_8ade4163" formatted="false">Local cache cleared</string>
     <string name="mp_8b8045a0" formatted="false">Clear cached images and plugin files</string>
@@ -1030,6 +1031,7 @@
     <string name="mp_b9004e6f" formatted="false">Off</string>
     <string name="mp_b9352fb1" formatted="false">The system did not provide a readable file</string>
     <string name="mp_b942231c" formatted="false">Choose Blu-ray Folder</string>
+    <string name="mp_b94a70a1" formatted="false">This conversation is read-only. Start a new one to send messages.</string>
     <string name="mp_b974f6bc" formatted="false">Photo Library</string>
     <string name="mp_b9d1a421" formatted="false">Use subscription</string>
     <string name="mp_b9ebbc86" formatted="false">Loading task settings…</string>

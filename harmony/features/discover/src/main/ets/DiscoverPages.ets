@@ -167,6 +167,18 @@ interface CategoryEntryDef {
   posterUrl: string;
 }
 
+/** 跨服务器合并媒体时，以服务器和原始条目编号标识卡片，避免同号内容串台。 */
+function discoverMediaKey(item: MpMediaItem): string {
+  const server = item.serverName ?? '';
+  if (server.length === 0) { return item.id; }
+  return String(server.length) + ':' + server + ':' + (item.serverItemId || item.id);
+}
+
+/** ArkUI 对稳定键复用旧子树，观看角标改变时也应更新对应海报。 */
+function discoverPosterKey(item: MpMediaItem): string {
+  return discoverMediaKey(item) + ':' + String(item.played) + ':' + String(item.unplayedCount);
+}
+
 /**
  * 发现页独立海报横滑模块（使用独立 `@Component` + `@Prop`，确保异步数据加载后 100% 响应式刷新）。
  */
@@ -238,7 +250,7 @@ struct DiscoverMediaShelf {
                   this.onMediaServerDeleted(itemId, server);
                 }
               })
-            }, (it: MpMediaItem) => it.id)
+            }, (it: MpMediaItem) => discoverPosterKey(it))
           }
           .padding({ left: 16, right: 16 })
         }
@@ -630,6 +642,9 @@ export struct HarmonyDiscoverPage {
   @State private libraries: MpMediaServerLibrary[] = [];
   @State private recentItems: MpMediaItem[] = [];
   @State private favoriteItems: MpMediaItem[] = [];
+  private mediaRevision: number = 0;
+  private favoriteRevision: number = 0;
+  private discoveryRevision: number = 0;
   @State private popularMovies: MpMediaItem[] = [];
   @State private popularTvs: MpMediaItem[] = [];
   @State private doubanShowing: MpMediaItem[] = [];
@@ -682,26 +697,52 @@ export struct HarmonyDiscoverPage {
     return HarmonyAdaptiveLayout.discoverLandscapeCardHeightVp(this.windowWidthVp);
   }
 
+  /** 播放结束和手动标记已看都需要同步最近入库、继续观看和收藏徽标。 */
   private onPlaybackSyncRevisionChanged(): void {
-    if (this.playbackSyncRevision <= 0) {
-      return;
-    }
-    MoviePilotRepository.shared().fetchContinueWatching().then((items: MpMediaItem[]) => {
-      this.continueItems = items;
-    }).catch(() => {});
-    MoviePilotRepository.shared().fetchMediaServerFavorites().then((items: MpMediaItem[]) => {
-      this.favoriteItems = items.filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
-    }).catch(() => {});
+    if (this.playbackSyncRevision <= 0) { return; }
+    this.refreshMediaRows();
+    this.refreshFavorites();
   }
 
-  /** 详情页切换收藏后静默刷新「我的收藏」。 */
+  /** 收藏事件单独推进序号，不使媒体库刷新作废。 */
   private onFavoritesSyncRevisionChanged(): void {
-    if (this.favoritesSyncRevision <= 0) {
-      return;
-    }
-    MoviePilotRepository.shared().fetchMediaServerFavorites().then((items: MpMediaItem[]) => {
+    if (this.favoritesSyncRevision > 0) { this.refreshFavorites(); }
+  }
+
+  /** 老请求迟到时保留最新的增删结果，失败时继续显示上一次成功的内容。 */
+  private async refreshFavorites(): Promise<void> {
+    const revision = ++this.favoriteRevision;
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    try {
+      const items = await repo.fetchMediaServerFavorites();
+      if (revision !== this.favoriteRevision || owner !== repo.settingsSessionGeneration()) { return; }
       this.favoriteItems = items.filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
-    }).catch(() => {});
+    } catch { /* 收藏列表暂不可用时不影响其他模块。 */ }
+  }
+
+  /** 一次加载只取一份服务器顺序。播放事件只替换观看数据，不打断尚在加载的媒体库。 */
+  private async refreshMediaRows(discovery?: number): Promise<void> {
+    const revision = ++this.mediaRevision;
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    try {
+      const servers = await repo.orderedMediaServers();
+      if (owner !== repo.settingsSessionGeneration()) { return; }
+      const rows = await Promise.all([
+        repo.fetchContinueWatching(servers), repo.fetchRecentlyAdded(servers),
+        discovery !== undefined ? repo.fetchMediaServerLibraries(servers) : Promise.resolve<MpMediaServerLibrary[]>([])
+      ]);
+      if (owner !== repo.settingsSessionGeneration()) { return; }
+      if (revision === this.mediaRevision) {
+        this.continueItems = rows[0].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
+        this.recentItems = rows[1].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type)).slice(0, 14);
+      }
+      if (discovery === this.discoveryRevision) {
+        this.libraries = rows[2].filter((lib: MpMediaServerLibrary) =>
+          MoviePilotRepository.allowsMediaType(lib.type) && (this.musicEnabled || lib.serverType !== 'navidrome'));
+      }
+    } catch { /* 保留最近一次成功载入的媒体。 */ }
   }
 
   /** 当启动水合或外部同步更新发现页模块配置时，及时刷新本地模块列表。 */
@@ -732,36 +773,33 @@ export struct HarmonyDiscoverPage {
 
   /** 同步实例策略后并行读取发现内容，回执按最新策略过滤音乐。 */
   private async loadData(): Promise<void> {
+    const discovery = ++this.discoveryRevision;
     this.loading = true;
     const repo = MoviePilotRepository.shared();
-    await repo.fetchGlobalAgentPolicy();
     try {
+      await repo.fetchGlobalAgentPolicy();
+      if (discovery !== this.discoveryRevision) { return; }
       const res = await Promise.all([
         repo.fetchRecommend('tmdb_trending'),
-        repo.fetchContinueWatching(),
-        repo.fetchMediaServerLibraries(),
-        repo.fetchRecentlyAdded(),
         repo.fetchRecommend('tmdb_movies'),
         repo.fetchRecommend('tmdb_tvs'),
         this.musicEnabled ? repo.fetchMusicFeed('douban', 1) : Promise.resolve<MpMusicAlbum[]>([]),
         repo.fetchRecommendSources(),
-        repo.fetchMediaServerFavorites()
+        this.refreshMediaRows(discovery), this.refreshFavorites()
       ]);
+      if (discovery !== this.discoveryRevision) { return; }
       this.trendingItems = res[0].slice(0, 14);
       this.heroItems = res[0].slice(0, 6);
-      this.continueItems = res[1].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
-      this.libraries = res[2].filter((lib: MpMediaServerLibrary) => MoviePilotRepository.allowsMediaType(lib.type) && (this.musicEnabled || lib.serverType !== 'navidrome'));
-      this.recentItems = res[3].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type)).slice(0, 14);
-      this.popularMovies = res[4].slice(0, 14);
-      this.popularTvs = res[5].slice(0, 14);
-      this.musicAlbums = res[6].slice(0, 14);
-      this.extraRecommendSources = res[7];
-      this.favoriteItems = res[8].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
+      this.popularMovies = res[1].slice(0, 14);
+      this.popularTvs = res[2].slice(0, 14);
+      this.musicAlbums = res[3].slice(0, 14);
+      this.extraRecommendSources = res[4];
       this.hasLoadedRecommendSources = true;
-      this.modules = HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, res[7], false, this.musicEnabled);
+      this.modules = HarmonyAppearanceStore.mergeDiscoverModules(this.modulesRaw, res[4], false, this.musicEnabled);
     } catch {
       // keep existing state
     }
+    if (discovery !== this.discoveryRevision) { return; }
     this.loading = false;
     this.enrichHeroRatings();
     await this.loadOptionalModulesIfNeeded();
@@ -1636,7 +1674,7 @@ export struct HarmonyDiscoverPage {
                 .borderRadius(16)
                 .clip(true)
                 .border({ width: 0.6, color: '#22FFFFFF' })
-                .id(`mp_zoom_cw_${entry.id}`)
+                .id(`mp_zoom_cw_${discoverMediaKey(entry)}`)
                 .attributeModifier(new PetCardEdge())
                 .shadow({ radius: 10, color: '#30000000', offsetY: 4 })
 
@@ -1659,11 +1697,11 @@ export struct HarmonyDiscoverPage {
               .width(this.landscapeCardWidth())
               .alignItems(HorizontalAlign.Start)
               .onClick(() => {
-                HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_cw_${entry.id}`, 16);
+                HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_cw_${discoverMediaKey(entry)}`, 16);
                 this.playContinueItem(entry);
               })
               .bindContextMenu(this.continueCardMenuBuilder(entry), ResponseType.LongPress)
-            }, (entry: MpMediaItem) => entry.id)
+            }, (entry: MpMediaItem) => discoverMediaKey(entry) + ":" + String(entry.percent))
           }
           .alignItems(VerticalAlign.Top)
           .padding({ left: 16, right: 16 })
@@ -1734,7 +1772,7 @@ export struct HarmonyDiscoverPage {
         items: this.favoriteItems,
         showWatchState: true,
         favoriteKeys: this.discoverFavoriteKeys(),
-        exploreKey: '',
+        exploreKey: 'favorites',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
         onOpenExplore: (src: string) => this.onOpenExplore(src),
         onMediaServerDeleted: (itemId: string, server: string) => this.removeDeletedFromDiscover(itemId, server)
@@ -2672,6 +2710,11 @@ export struct HarmonyMediaServerLibraryPage {
 /** 鸿蒙「分类探索」二级片库页（统一大胶囊自动滚动页签 + 多维筛选 + 音乐专辑视图）。 */
 @Component
 export struct HarmonyExplorePage {
+  @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
+  @StorageProp(FAVORITES_SYNC_REVISION_KEY) @Watch('onFavoriteUpdate') favoriteRevision: number = 0;
+  @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onFavoriteUpdate') watchRevision: number = 0;
+  @State private retryFavoritePage: number = 0;
+  private favoriteGeneration: number = 0;
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
@@ -2724,6 +2767,7 @@ export struct HarmonyExplorePage {
 
   onInitialSourceChanged(): void {
     if (this.initialSource.length > 0 && this.initialSource !== this.activeSource) {
+      this.items = [];
       this.activeSource = this.initialSource;
       this.resetFiltersForSource(this.activeSource);
       this.fetchCurrent();
@@ -2793,7 +2837,63 @@ export struct HarmonyExplorePage {
     return '推荐榜单';
   }
 
+  /** 详情页取消收藏或标记观看后重新读取首页，撤销在途旧分页。 */
+  private onFavoriteUpdate(): void {
+    if (this.activeSource === 'favorites') { this.fetchCurrent(); }
+  }
+
+  /** 每次只发一个下一页请求。失败保留原页，已过滤的整页继续向后读，重复整页终止。 */
+  private async loadFavorites(page: number): Promise<void> {
+    const generation = ++this.favoriteGeneration;
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    const count = 20;
+    const merged: MpMediaItem[] = page === 1 ? [] : this.items.slice();
+    const seen = new Set<string>(merged.map((item: MpMediaItem) => discoverMediaKey(item)));
+    this.retryFavoritePage = 0;
+    this.loading = page === 1 && this.items.length === 0;
+    this.loadingMore = true;
+    let next = page;
+    try {
+      while (true) {
+        const rows = await repo.fetchMediaServerFavorites(count, next);
+        if (generation !== this.favoriteGeneration || owner !== repo.settingsSessionGeneration()) { return; }
+        const before = merged.length;
+        const known = seen.size;
+        for (let i = 0; i < rows.length; i++) {
+          const key = discoverMediaKey(rows[i]);
+          if (seen.has(key)) { continue; }
+          seen.add(key);
+          if (MoviePilotRepository.allowsMediaType(rows[i].type)) { merged.push(rows[i]); }
+        }
+        const more = rows.length === count && seen.size > known;
+        if (!more || merged.length > before) {
+          this.items = merged;
+          this.currentPage = next;
+          this.hasMore = more;
+          break;
+        }
+        next++;
+      }
+    } catch {
+      if (generation === this.favoriteGeneration) { this.retryFavoritePage = page; }
+    } finally {
+      if (generation === this.favoriteGeneration) {
+        this.loading = false;
+        this.loadingMore = false;
+      }
+    }
+  }
+
+  /** 切换来源或下拉刷新时从第一页开始，收藏不请求榜单或筛选数据。 */
   private async fetchCurrent(): Promise<void> {
+    if (this.activeSource === 'favorites') {
+      await this.loadFavorites(1);
+      return;
+    }
+    this.favoriteGeneration++;
+    this.retryFavoritePage = 0;
+    this.loadingMore = false;
     this.loading = true;
     this.currentPage = 1;
     this.hasMore = true;
@@ -2816,8 +2916,13 @@ export struct HarmonyExplorePage {
     this.loading = false;
   }
 
+  /** 触底时仅在当前页成功且还有后续内容时请求下一页。 */
   private async loadNextPage(): Promise<void> {
-    if (this.loading || this.loadingMore || !this.hasMore) { return; }
+    if (this.loading || this.loadingMore || !this.hasMore || this.retryFavoritePage > 0) { return; }
+    if (this.activeSource === 'favorites') {
+      await this.loadFavorites(this.currentPage + 1);
+      return;
+    }
     this.loadingMore = true;
     const nextPage = this.currentPage + 1;
     const repo = MoviePilotRepository.shared();
@@ -2903,11 +3008,12 @@ export struct HarmonyExplorePage {
   build() {
     Column({ space: 8 }) {
       NativeBackHeader({
-        title: this.isPluginRecommendMode() ? this.pluginRecommendTitle() : '分类探索',
+        title: this.activeSource === 'favorites' ? harmonyText(this.locale, this.getUIContext(), '我的收藏') :
+          (this.isPluginRecommendMode() ? this.pluginRecommendTitle() : '分类探索'),
         onBack: () => this.onBack()
       })
 
-      if (!this.isPluginRecommendMode()) {
+      if (this.activeSource !== 'favorites' && !this.isPluginRecommendMode()) {
         Scroll() {
           Row({ space: 8 }) {
             ForEach(EXPLORE_SOURCES.filter((s: ExploreSourceDef) => this.musicEnabled || s.key !== 'music'), (s: ExploreSourceDef) => {
@@ -3068,7 +3174,10 @@ export struct HarmonyExplorePage {
           Scroll() {
             Column({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.compass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
-              Text('暂无探索条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+              if (this.retryFavoritePage === 0) {
+                Text(this.activeSource === 'favorites' ? harmonyText(this.locale, this.getUIContext(), '暂无收藏') : '暂无探索条目')
+                  .fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+              }
             }
             .width('100%')
             .constraintSize({ minHeight: '100%' })
@@ -3089,6 +3198,7 @@ export struct HarmonyExplorePage {
             GridItem() {
               PosterCard({
                 item: it,
+                showWatchState: this.activeSource === 'favorites',
                 fillWidth: true,
                 onTap: () => this.onOpenMedia(it),
                 onQuickEditSub: (sub: MpSubscribeItem) => {
@@ -3097,7 +3207,7 @@ export struct HarmonyExplorePage {
                 }
               })
             }
-          }, (it: MpMediaItem) => it.id)
+          }, (it: MpMediaItem) => discoverPosterKey(it))
         }
         .columnsTemplate(this.gridColumnsTemplate())
         .columnsGap(10)
@@ -3114,6 +3224,11 @@ export struct HarmonyExplorePage {
           this.fetchCurrent().finally(() => { this.refreshing = false; });
         })
         .layoutWeight(1)
+      }
+
+      if (this.activeSource === 'favorites' && this.retryFavoritePage > 0) {
+        Button(harmonyText(this.locale, this.getUIContext(), '重试'))
+          .onClick(() => { this.loadFavorites(this.retryFavoritePage); })
       }
 
       MusicAlbumArtistSheetHost({

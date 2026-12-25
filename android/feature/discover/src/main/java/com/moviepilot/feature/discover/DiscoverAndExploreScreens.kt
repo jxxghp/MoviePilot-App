@@ -643,6 +643,16 @@ fun DiscoverScreen(
         )
     }
 
+    var favoriteRevision by remember(repository) { mutableIntStateOf(0) }
+
+    /** 全量加载、播放结束与收藏变更可能交错，只提交最后一次请求的有效结果。 */
+    suspend fun refreshFavorites() {
+        val revision = ++favoriteRevision
+        val fresh = repository.fetchFavoritePage() ?: return
+        if (revision == favoriteRevision) favoriteItems = fresh.items
+    }
+
+    /** 并行加载用户启用的栏目及媒体库内容。 */
     suspend fun loadAll() {
         repository.fetchGlobalAgentPolicy()
         coroutineScope {
@@ -652,7 +662,7 @@ fun DiscoverScreen(
             val tvsDef = async { repository.fetchExplore("tmdb_tvs", 1) }
             val continueDef = async { repository.fetchContinueWatching() }
             val latestDef = async { repository.fetchMediaServerLatest() }
-            val favoritesDef = async { repository.fetchMediaServerFavorites() }
+            val favoritesDef = async { refreshFavorites() }
             val libsDef = async { repository.fetchMediaServerLibraries() }
 
             val loadedExtraSources = extraSourcesDef.await()
@@ -675,7 +685,7 @@ fun DiscoverScreen(
             tvs = tvsDef.await()
             continueItems = continueDef.await()
             latestItems = latestDef.await()
-            favoriteItems = favoritesDef.await()
+            favoritesDef.await()
             mediaLibraries = libsDef.await()
             musicDef?.await()?.let { musicAlbums = it }
             showingDef?.await()?.let { doubanShowing = it }
@@ -736,7 +746,7 @@ fun DiscoverScreen(
         try {
             coroutineScope {
                 val latestDef = async { repository.fetchMediaServerLatest() }
-                val favoritesDef = async { repository.fetchMediaServerFavorites() }
+                val favoritesDef = async { refreshFavorites() }
                 val libsDef = async { repository.fetchMediaServerLibraries() }
                 val continueDef = if (includeContinueWatching) {
                     async { repository.fetchContinueWatching() }
@@ -744,10 +754,9 @@ fun DiscoverScreen(
                     null
                 }
                 val loadedLatest = latestDef.await()
-                val loadedFavorites = favoritesDef.await()
+                favoritesDef.await()
                 val loadedLibraries = libsDef.await()
                 if (loadedLatest.isNotEmpty()) latestItems = loadedLatest
-                favoriteItems = loadedFavorites
                 if (loadedLibraries.isNotEmpty()) mediaLibraries = loadedLibraries
                 if (continueDef != null) continueItems = continueDef.await()
                 mediaSyncedAtMs = System.currentTimeMillis()
@@ -771,11 +780,11 @@ fun DiscoverScreen(
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
             coroutineScope {
                 val latestDef = async { repository.fetchMediaServerLatest() }
-                val favoritesDef = async { repository.fetchMediaServerFavorites() }
+                val favoritesDef = async { refreshFavorites() }
                 val refreshed = repository.fetchContinueWatching()
                 continueItems = refreshed
                 latestItems = latestDef.await()
-                favoriteItems = favoritesDef.await()
+                favoritesDef.await()
                 // 不推进全量媒体同步时间，媒体库仍按自身过期策略刷新。
                 syncDiscoverCache()
             }
@@ -784,7 +793,7 @@ fun DiscoverScreen(
 
     LaunchedEffect(repository) {
         repository.favoriteChanges.collect {
-            favoriteItems = repository.fetchMediaServerFavorites()
+            refreshFavorites()
             syncDiscoverCache()
         }
     }
@@ -1693,6 +1702,7 @@ fun DiscoverScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
                                             title = moviePilotText("我的收藏"),
+                                            onClickMore = { onOpenExplore("favorites") },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
                                         LazyRow(
@@ -2503,6 +2513,57 @@ private fun TelevisionRefreshButton(
     }
 }
 
+/** 完整收藏按收藏时间展示，复用发现页角标和媒体服务器详情入口。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FavoriteGrid(
+    repository: MoviePilotRepository, onBack: (() -> Unit)?, onOpenMedia: (MediaCardItem) -> Unit,
+) {
+    val pager = remember(repository) { FavoritePager() }
+    val musicEnabled by repository.musicEnabled.collectAsState()
+    val cards = remember(pager.cards, musicEnabled) { pager.cards.filter { repository.allowsMediaType(it.type) } }
+    val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val columns = AdaptiveDeviceLayout.posterGridColumns()
+    val bottomInset = LocalBottomOverlayInset.current
+    val scope = rememberCoroutineScope()
+    val colors = LocalMoviePilotColors.current
+    val fetch: suspend (Int) -> ExploreSessionSnapshot? = { repository.fetchFavoritePage(page = it) }
+    val refresh: () -> Unit = { scope.launch { pager.load(true, fetch) } }
+    LaunchedEffect(repository) {
+        kotlinx.coroutines.flow.merge(repository.favoriteChanges, repository.watchStateChanges,
+            repository.playbackProgressReporter.playbackStoppedEvents).collect { refresh() }
+    }
+    ExpressiveTintedScaffold(title = moviePilotText("我的收藏"), onBack = onBack) {
+        PullToRefreshBox(isRefreshing = pager.loading && pager.cards.isNotEmpty() && pager.nextPage == 1,
+            onRefresh = refresh, modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = margin, end = margin, top = 12.dp, bottom = bottomInset + 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                itemsIndexed(cards, key = { _, item ->
+                    val server = item.serverName ?: item.source
+                    "${server.length}:$server:${item.serverItemId ?: item.resolvedId}"
+                }) { _, item ->
+                    NativePosterCard(title = item.title, year = item.year, posterUrl = item.posterPath,
+                        unplayedCount = item.unplayedEpisodeCount, watched = item.showsWatchedBadge,
+                        onClick = { onOpenMedia(item) })
+                }
+                item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    when {
+                        pager.failed -> Button(onClick = { scope.launch { pager.load(pager.nextPage == 1, fetch) } }) {
+                            Text(moviePilotText("重试"))
+                        }
+                        pager.hasMore -> {
+                            LaunchedEffect(pager.nextPage) { pager.load(false, fetch) }
+                            androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        cards.isEmpty() -> Text(moviePilotText("暂无收藏"), color = colors.textSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** 探索数据源卡定义。 */
 private data class ExploreSourceTab(val id: String, val brand: String, val sub: String, val logo: String)
 
@@ -2521,6 +2582,10 @@ fun ExploreScreen(
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
     onPlayAudio: (MediaPlaybackRequest) -> Unit = {},
 ) {
+    if (initialSource == "favorites") {
+        FavoriteGrid(repository, onBack, onOpenMedia)
+        return
+    }
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current

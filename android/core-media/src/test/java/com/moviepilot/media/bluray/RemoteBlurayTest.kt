@@ -67,6 +67,25 @@ class RemoteBlurayTest {
         }
     }
 
+    /** 连续刷新增长的清单，历史分片沿用同一路由，签名变更时仍分配新路由。 */
+    @Test
+    fun growingHlsPlaylistReusesRoutes() {
+        MockWebServer().use { site ->
+            LoopbackAuthProxy(OkHttpClient(), site.url("/master.m3u8").toString()).use { proxy ->
+                val manifest = StringBuilder("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n")
+                var first: String? = null
+                repeat(260) { index ->
+                    manifest.append("segment.ts?part=$index\n")
+                    site.enqueue(MockResponse().setBody(manifest.toString()))
+                    val parts = URL(proxy.streamUrl).readText().lines().filter { it.startsWith("http") }
+                    if (first == null) first = parts.first()
+                    assertEquals(first, parts.first())
+                    assertEquals(index + 1, parts.toSet().size)
+                }
+            }
+        }
+    }
+
     /** 转码清单、嵌套清单和相对分片均走本机路由，并向同源服务器传递流凭据。 */
     @Test
     fun hlsRoutesPreserveSegmentRequests() {

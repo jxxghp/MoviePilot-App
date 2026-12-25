@@ -19,7 +19,7 @@ assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
 const ts = require(compiler)
 const source = fs.readFileSync(path.join(root,
   'harmony/commons/media_player/src/main/ets/NativeMediaPlayerView.ets'), 'utf8')
-const start = source.indexOf('  private async initVideoPlayer(')
+const start = source.indexOf('  private tryFallbackVideoRoute(')
 const end = source.indexOf('  private attachPipIfSupported()', start)
 assert.ok(start > 0 && end > start)
 const compiled = ts.transpileModule(`class PlayerHarness { ${source.slice(start, end)} } exports.PlayerHarness = PlayerHarness`, {
@@ -48,6 +48,7 @@ async function harness({ resumeMs = 120000, seekFails = false } = {}) {
   const exports = {}
   vm.runInNewContext(compiled.outputText, {
     exports,
+    isIsoTarget: () => false,
     expandMultipartPlayback: async request => request,
     /** 起播测试的网络边界。 */
     RemotePlaybackSource: class {
@@ -119,4 +120,19 @@ test('等待定位时撤回播放意图，完成后不能自行恢复播放', as
   host.isPlaying = false
   emit('seekDone', 120000)
   assert.deepEqual(calls, [['seek', 120000]])
+})
+
+test('直连失败退到代理时保留弹幕开关、剧集身份、分段位置及文件匹配信息', async () => {
+  const { host } = await harness()
+  const identity = { danmakuEnabled: true, seriesName: '本地合成剧集', seasonNumber: 3, episodeNumber: 9,
+    year: 2026, tmdbId: '7788', fileName: 'synthetic.mkv', fileSize: 98654,
+    initialPositionMsOverride: 37000, requestedPartItemId: 'partB' }
+  const request = { ...identity, activeRouteKind: 'strm_direct', url: 'https://direct.test/item',
+    proxyFallbackUrl: 'https://proxy.test/item', proxyFallbackHeaders: { Range: 'bytes=0-' } }
+  let result
+  host.initVideoPlayer = async next => { result = next }
+  assert.equal(host.tryFallbackVideoRoute(request), true)
+  assert.equal(result.url, request.proxyFallbackUrl)
+  assert.equal(result.headers, request.proxyFallbackHeaders)
+  for (const [key, value] of Object.entries(identity)) assert.equal(result[key], value, key)
 })

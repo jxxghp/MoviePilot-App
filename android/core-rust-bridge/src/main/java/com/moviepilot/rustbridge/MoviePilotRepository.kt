@@ -2607,13 +2607,17 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 拉取当前用户收藏的媒体库条目列表（`GET /api/v1/mediaserver/favorites`），含实时剧集未看集数。 */
-    suspend fun fetchMediaServerFavorites(count: Int = 20, page: Int = 1): List<MediaCardItem> {
+    suspend fun fetchMediaServerFavorites(count: Int = 20, page: Int = 1): List<MediaCardItem> =
+        fetchFavoritePage(count, page)?.items.orEmpty()
+
+    /** 按服务端原始条数判断是否还有下一页，读取失败返回 null，便于保留旧列表并重试。 */
+    suspend fun fetchFavoritePage(count: Int = 20, page: Int = 1): ExploreSessionSnapshot? {
         val resp = authedRequest(
             listOf("mediaserver", "favorites"),
             query = listOf("count" to count.toString(), "page" to page.toString()),
-        ).getOrNull() ?: return emptyList()
-        if (resp.status !in 200..299) return emptyList()
-        val arr = extractArray(resp.body)
+        ).getOrNull() ?: return null
+        if (resp.status !in 200..299) return null
+        val arr = extractArrayOrNull(resp.body) ?: return null
         val result = mutableListOf<MediaCardItem>()
         arr.forEach { el ->
             val obj = el.asObj() ?: return@forEach
@@ -2642,7 +2646,10 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 rawJson = obj.toString(),
             )
         }
-        return result.distinctBy { "${it.serverName ?: it.source}:${it.serverItemId ?: it.resolvedId}" }
+        return ExploreSessionSnapshot(
+            items = result.distinctBy { (it.serverName ?: it.source) to (it.serverItemId ?: it.resolvedId) },
+            page = page, hasMore = arr.size >= count,
+        )
     }
 
     /** 设置当前用户对指定媒体服务器条目的收藏状态（`POST /api/v1/mediaserver/favorite`）。 */
@@ -9645,12 +9652,17 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
 
     // ==================== AI 智能助手（全量对齐 iOS `/api/v1/message/agent/*`） ====================
 
+    /** 会话归属与恢复缓存使用同一登录账号，未取得资料时回退当前令牌主体。 */
+    private fun agentAccountId(snapshot: AgentConversationSessionSnapshot): String? {
+        val auth = agentConversationAuth(snapshot) ?: return null
+        return auth.identity.id.takeIf { it > 0 }?.toString()
+            ?: RustCoreBridge.decodeJwt(auth.token).subject?.toLongOrNull()?.takeIf { it > 0 }?.toString()
+    }
+
     /** 冷启动补读用户资料前，使用同一实例签发的账号 ID，保留部署子路径大小写。 */
     private fun agentSessionKey(snapshot: AgentConversationSessionSnapshot): String? {
         val auth = agentConversationAuth(snapshot) ?: return null
-        val account = auth.identity.id.takeIf { it > 0 }?.toString()
-            ?: RustCoreBridge.decodeJwt(auth.token).subject?.toLongOrNull()?.takeIf { it > 0 }?.toString()
-            ?: return null
+        val account = agentAccountId(snapshot) ?: return null
         return "last_session_id|${auth.serverUrl}|$account"
     }
 
@@ -9678,6 +9690,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         object : AgentConversationService {
             /** 原认证资格在同身份重登时也会失效。 */
             override fun isCurrentScope(): Boolean = isAgentConversationSessionCurrent(snapshot)
+
+            /** 收到详情后按仍有效的登录代次读取账号。 */
+            override fun accountId(): String? = agentAccountId(snapshot)
 
             /** 在认证锁内再次确认归属，离页后返回的正式会话编号也能覆盖临时编号。 */
             override fun rememberSession(sessionId: String?) {

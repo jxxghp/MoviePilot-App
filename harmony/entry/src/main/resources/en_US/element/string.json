@@ -3081,6 +3081,10 @@
       "value": "Try another search or pull to refresh."
     },
     {
+      "name": "mp_8a99d5db",
+      "value": "No favorites yet"
+    },
+    {
       "name": "mp_8ac75bab",
       "value": "Stretch"
     },
@@ -4115,6 +4119,10 @@
     {
       "name": "mp_b942231c",
       "value": "Choose Blu-ray Folder"
+    },
+    {
+      "name": "mp_b94a70a1",
+      "value": "This conversation is read-only. Start a new one to send messages."
     },
     {
       "name": "mp_b974f6bc",

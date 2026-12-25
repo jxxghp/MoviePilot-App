@@ -1,14 +1,51 @@
 //! 鸿蒙播放器的同源媒体代理。HTTP 和鉴权只在平台会话内执行。
 
 use super::*;
+use std::collections::BTreeMap;
 use url::Url;
+
+/// 主清单独立持有，子资源按最近登记或读取时间淘汰，双向索引共用会话锁。
+#[derive(Default)]
+struct HlsRoutes {
+    by_path: HashMap<String, (Url, u64)>,
+    by_url: HashMap<Url, String>,
+    order: BTreeMap<u64, String>,
+    sequence: u64,
+}
+
+impl HlsRoutes {
+    /// 播放器会反复请求同一子清单，读取时也要延长其本机路径的寿命。
+    fn touch(&mut self, path: &str) -> Option<&Url> {
+        let (target, stamp) = self.by_path.get_mut(path)?;
+        self.order.remove(stamp);
+        self.sequence += 1;
+        *stamp = self.sequence;
+        self.order.insert(*stamp, path.to_owned());
+        Some(target)
+    }
+
+    /// 只为新的完整地址分配路径，签名变化时仍能正确切换到新地址。
+    fn insert(&mut self, path: String, target: Url) {
+        if self.by_path.len() >= 32_768
+            && let Some((_, expired)) = self.order.pop_first()
+            && let Some((old, _)) = self.by_path.remove(&expired)
+        {
+            self.by_url.remove(&old);
+        }
+        self.sequence += 1;
+        self.order.insert(self.sequence, path.clone());
+        self.by_url.insert(target.clone(), path.clone());
+        self.by_path.insert(path, (target, self.sequence));
+    }
+}
 
 /// 原始文件按区间读取，HLS 只允许访问清单登记的同源资源。
 pub(super) struct RemoteSource {
     pub(super) fetch: Box<dyn Fn(String) -> Vec<u8> + Send + Sync>,
     pub(super) size: u64,
     local: Url,
-    routes: Mutex<HashMap<String, Url>>,
+    primary: Url,
+    routes: Mutex<HlsRoutes>,
 }
 
 impl RemoteSource {
@@ -21,6 +58,11 @@ impl RemoteSource {
         {
             return None;
         }
+        let mut routes = self.routes.lock().ok()?;
+        if let Some(path) = routes.by_url.get(&target).cloned() {
+            routes.touch(&path)?;
+            return self.local.join(&path).ok().map(Into::into);
+        }
         let ext = target
             .path()
             .rsplit_once('.')
@@ -31,10 +73,6 @@ impl RemoteSource {
             .local
             .join(&format!("{}.{}", Uuid::new_v4(), ext))
             .ok()?;
-        let mut routes = self.routes.lock().ok()?;
-        if routes.len() >= 32_768 {
-            return None;
-        }
         routes.insert(url.path().to_owned(), target);
         Some(url.into())
     }
@@ -65,7 +103,11 @@ impl RemoteSource {
 
     /// 网络读取不占用 Tokio 调度线程。已撤销或未经登记的路径不会触发请求。
     pub(super) async fn load_segment(self: &Arc<Self>, path: &str) -> Option<Resource> {
-        let target = self.routes.lock().ok()?.get(path)?.clone();
+        let target = if path == self.local.path() {
+            self.primary.clone()
+        } else {
+            self.routes.lock().ok()?.touch(path)?.clone()
+        };
         let source = Arc::clone(self);
         let local = self.local.join(path).ok()?;
         tokio::task::spawn_blocking(move || {
@@ -108,12 +150,12 @@ pub fn remote_media_json(
         let reservation = reserve(Uuid::new_v4()).ok()?;
         let name = if size == 0 { "master.m3u8" } else { "media" };
         let (listener, local) = endpoint(&reservation, name).await.ok()?;
-        let routes = HashMap::from([(local.path().to_owned(), target)]);
         let source = RemoteSource {
             fetch: Box::new(fetch),
             size,
             local: local.clone(),
-            routes: Mutex::new(routes),
+            primary: target,
+            routes: Mutex::default(),
         };
         let resource = Arc::new(Resource::new(
             &local,
@@ -138,10 +180,36 @@ pub fn remote_media_json(
 mod tests {
     use super::*;
 
+    /// 动态清单刷新超过旧上限时，仍能读取全部分片且不会重复注册同一地址。
+    #[test]
+    fn growing_event_playlist_reuses_routes() {
+        let source = RemoteSource {
+            primary: Url::parse("https://media.test/video/master.m3u8").unwrap(),
+            fetch: Box::new(|_| vec![]),
+            size: 0,
+            local: Url::parse("http://127.0.0.1:1234/stream/session/master.m3u8").unwrap(),
+            routes: Mutex::default(),
+        };
+        let mut event = String::from("#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n");
+        let mut first = None;
+        for n in 1..=260 {
+            event.push_str(&format!("chunk.ts?part={n}\n"));
+            let updated =
+                String::from_utf8(source.rewrite(&source.primary, event.as_bytes()).unwrap())
+                    .unwrap();
+            let path = updated.lines().nth(2).unwrap();
+            assert_eq!(first.get_or_insert_with(|| path.to_owned()), path);
+        }
+        let routes = source.routes.lock().unwrap();
+        assert_eq!(routes.by_path.len(), 260);
+        assert_eq!(routes.order.len(), 260);
+    }
+
     /// 只重写受信任的子资源，拒绝跨源分片及凭据 URL。
     #[test]
     fn hls_uses_only_registered_same_origin_urls() {
         let source = RemoteSource {
+            primary: Url::parse("https://media.test/video/master.m3u8").unwrap(),
             fetch: Box::new(|_| vec![]),
             size: 0,
             local: Url::parse("http://127.0.0.1:1234/stream/session/master.m3u8").unwrap(),

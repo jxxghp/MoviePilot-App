@@ -1015,6 +1015,7 @@ class NativeHandler(BaseHTTPRequestHandler):
             "api/v1/music/explore",
             "api/v1/mediaserver/clients",
             "api/v1/mediaserver/playing",
+            "api/v1/mediaserver/favorites",
             "api/v1/mediaserver/latest",
             "api/v1/mediaserver/library",
             "api/v1/mediaserver/browse",
@@ -4508,6 +4509,8 @@ export async function get(moduleName) {
     @staticmethod
     def mediaserver_fixture(endpoint, query, mode):
         """在 mediaserver 验收模式下返回多维 Emby 风格媒体库浏览、三层详情与播前选轨夹具。"""
+        if endpoint == "api/v1/mediaserver/favorites":
+            return []
         if mode == "mediaserver-index":
             return NativeHandler.media_library_index_fixture(endpoint, query)
         if endpoint == "api/v1/mediaserver/library" and query.get("server") == ["Emby 主库"]:

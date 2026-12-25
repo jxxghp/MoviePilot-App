@@ -12,6 +12,24 @@ import org.junit.Test
 
 /** 控制真实规范归约器的异步效果顺序，网络字节与 Rust 分帧另由传输组合回归证明。 */
 class AgentConversationControllerTest {
+    /** 无主和他人的会话不能进入发送、停止或轮询，切回本人会话可继续。 */
+    @Test fun historyOwnerGatesWritesAndProcessing() = scenario {
+        listOf(JsonNull, JsonPrimitive("other"), JsonPrimitive("42")).forEachIndexed { index, owner ->
+            val id = "session-$index"
+            controller.openSession(id)
+            history(index).reply.complete(AgentConversationHistory(id, mutableListOf(), index != 2,
+                buildJsonObject { put("user_id", owner) }))
+            until { !controller.state.value.loading }
+            assertEquals(index != 2, controller.state.value.readOnly)
+            if (index != 2) {
+                assertFalse(controller.send(payload("保留草稿")))
+                controller.stop()
+                assertTrue(service.streams.isEmpty() && service.stops.isEmpty() && controller.messages.isEmpty())
+                assertFalse(controller.state.value.busy)
+            } else assertTrue(controller.send(payload("可以发送")))
+        }
+    }
+
     /** 离页时断流，服务端暂时只返回上一轮或空记录，回来后仍能看到本轮并接收最终答复。 */
     @Test fun returningAfterDisconnectKeepsTurnUntilHistoryCatchesUp() = scenario {
         loadCard()
@@ -1753,6 +1771,8 @@ class AgentConversationControllerTest {
 
     /** 固定作用域网络效果；实际 HTTP 组合由 Repository / Transport 专项回归覆盖。 */
     private class Service : AgentConversationService {
+        /** 固定当前账号，便于区分历史浏览和发送资格。 */
+        override fun accountId(): String = "42"
         @Volatile var current = true
         var ignoreHistoryCancellation = false
         var modern = false

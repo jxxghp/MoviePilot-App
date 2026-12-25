@@ -989,7 +989,15 @@ export struct NativeMediaPlayerView {
         headers: nextHeaders,
         isoHint: req.isoHint || isIsoTarget(req.url),
         probeDisc: req.probeDisc || req.activeRouteKind === 'strm_direct',
+        // 自动切换线路只改变传输信息，保留当前剧集和文件指纹用于重新匹配弹幕。
+        danmakuEnabled: req.danmakuEnabled,
+        seriesName: req.seriesName,
+        seasonNumber: req.seasonNumber,
+        episodeNumber: req.episodeNumber,
+        year: req.year,
+        tmdbId: req.tmdbId,
         fileName: req.fileName,
+        fileSize: req.fileSize,
         chapters: req.chapters,
         proxyFallbackUrl: req.proxyFallbackUrl,
         proxyFallbackHeaders: req.proxyFallbackHeaders,
@@ -1020,6 +1028,7 @@ export struct NativeMediaPlayerView {
         queue: req.queue,
         queueIndex: req.queueIndex,
         partGroupId: req.partGroupId,
+        requestedPartItemId: req.requestedPartItemId,
         initialPositionMsOverride: req.initialPositionMsOverride
       };
       this.initVideoPlayer(fallbackReq).catch(() => {});

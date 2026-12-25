@@ -109,6 +109,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
+import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.ExpressiveHeaderActionButton
 import com.moviepilot.designsystem.ExpressiveTintedScaffold
@@ -718,7 +719,7 @@ fun AgentChatScreen(
             } else {
                 LazyColumn(state = listState, modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = margin, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (messages.isEmpty()) item(key = "welcome") {
+                    if (messages.isEmpty() && !presentation.readOnly) item(key = "welcome") {
                         AgentWelcomeContent(resourceSearchEnabled, onSend = ::sendPrompt)
                     }
                     items(messages, key = { it.uiId }) { message ->
@@ -726,14 +727,15 @@ fun AgentChatScreen(
                             Text("以下消息尚未确认保存", color = colors.textSecondary, fontSize = 12.sp)
                         }
                         AgentConversationMessageRow(message, revision,
-                            presentation.pendingChoiceIds, media.active,
+                            if (presentation.readOnly) message.choices.mapTo(mutableSetOf()) { it.id } else presentation.pendingChoiceIds,
+                            media.active,
                             loadThumbnail = { attachment ->
                                 val operation = captureOperation()
                                 if (!operation.isCurrent(repository)) null else repository.fetchAgentAttachmentBytes(
                                     downloadAgentAttachment(attachment), operation.snapshot, attachment.size
                                 )?.takeIf { operation.isCurrent(repository) }
                             },
-                            recovery = { controller.choiceRecovery(it.id, message.uiId) },
+                            recovery = { if (presentation.readOnly) null else controller.choiceRecovery(it.id, message.uiId) },
                             onRecover = { controller.recoverChoice(it.id, message.uiId) },
                             onImageClick = { source, data ->
                                 if (captureOperation().isCurrent(repository) && source.matches(controller.messages)) preview = source to data
@@ -751,186 +753,191 @@ fun AgentChatScreen(
                 }
             }
 
-            // 待发送附件预览条（图片/文件/语音芯片 + 删除按钮）
-            if (pendingUploads.isNotEmpty() || isUploading) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = margin, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (isUploading) {
-                        item {
+            if (presentation.readOnly) {
+                Text(moviePilotText("此会话仅供查看，请新建对话后发送消息。"), color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = margin, vertical = 14.dp))
+            } else {
+                // 待发送附件预览条（图片/文件/语音芯片 + 删除按钮）
+                if (pendingUploads.isNotEmpty() || isUploading) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = margin, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (isUploading) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.surfaceContainerHigh)
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                                    Text("上传中...", color = colors.textSecondary, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        items(pendingUploads, key = { it.ref.ifBlank { it.name } }) { att ->
                             Row(
                                 modifier = Modifier
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(14.dp))
                                     .background(colors.surfaceContainerHigh)
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                                Text("上传中...", color = colors.textSecondary, fontSize = 12.sp)
+                                if (att.kind == "image" && att.url.isNotBlank()) {
+                                    AsyncImage(
+                                        model = att.url,
+                                        contentDescription = att.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)),
+                                    )
+                                } else {
+                                    Icon(
+                                        if (att.kind == "audio") Icons.Rounded.GraphicEq else Icons.AutoMirrored.Rounded.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(att.name.ifBlank { att.kind }, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "移除附件",
+                                    tint = colors.textMuted,
+                                    modifier = Modifier.size(16.dp).clickable { pendingUploads.remove(att) },
+                                )
                             }
                         }
                     }
-                    items(pendingUploads, key = { it.ref.ifBlank { it.name } }) { att ->
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.surfaceContainerHigh)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            if (att.kind == "image" && att.url.isNotBlank()) {
-                                AsyncImage(
-                                    model = att.url,
-                                    contentDescription = att.name,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)),
-                                )
-                            } else {
-                                Icon(
-                                    if (att.kind == "audio") Icons.Rounded.GraphicEq else Icons.AutoMirrored.Rounded.InsertDriveFile,
-                                    contentDescription = null,
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Text(att.name.ifBlank { att.kind }, color = colors.textPrimary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = "移除附件",
-                                tint = colors.textMuted,
-                                modifier = Modifier.size(16.dp).clickable { pendingUploads.remove(att) },
+                }
+
+                // 语音录制状态条
+                AnimatedVisibility(visible = isRecording) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = margin, vertical = 6.dp)
+                            .clip(CircleShape)
+                            .background(colors.danger.copy(alpha = 0.18f))
+                            .border(0.8.dp, colors.danger.copy(alpha = 0.5f), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = colors.danger, modifier = Modifier.size(18.dp))
+                            Text(
+                                "正在录音 %02d:%02d".format(recordingSeconds / 60, recordingSeconds % 60),
+                                color = colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NativeAdaptivePill("取消", selected = false, onClick = { finishRecording(sendImmediately = false) })
+                            NativeAdaptivePill("完成上传", selected = true, onClick = { finishRecording(sendImmediately = true) })
+                        }
                     }
                 }
-            }
 
-            // 语音录制状态条
-            AnimatedVisibility(visible = isRecording) {
-                Row(
+                // 底部悬浮输入胶囊（+ 附件与命令 / 文本输入 / 麦克风录音 / 发送或停止）
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    tonalElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = margin, vertical = 6.dp)
-                        .clip(CircleShape)
-                        .background(colors.danger.copy(alpha = 0.18f))
-                        .border(0.8.dp, colors.danger.copy(alpha = 0.5f), CircleShape)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .navigationBarsPadding()
+                        .padding(horizontal = margin, vertical = 10.dp)
+                        .border(0.7.dp, colors.divider, CircleShape),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = colors.danger, modifier = Modifier.size(18.dp))
-                        Text(
-                            "正在录音 %02d:%02d".format(recordingSeconds / 60, recordingSeconds % 60),
-                            color = colors.textPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NativeAdaptivePill("取消", selected = false, onClick = { finishRecording(sendImmediately = false) })
-                        NativeAdaptivePill("完成上传", selected = true, onClick = { finishRecording(sendImmediately = true) })
-                    }
-                }
-            }
-
-            // 底部悬浮输入胶囊（+ 附件与命令 / 文本输入 / 麦克风录音 / 发送或停止）
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 0.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = margin, vertical = 10.dp)
-                    .border(0.7.dp, colors.divider, CircleShape),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(colors.accent.copy(alpha = 0.22f))
-                            .clickable { showAttachSheet = true },
-                        contentAlignment = Alignment.Center,
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "附件与命令", tint = colors.accent, modifier = Modifier.size(20.dp))
-                    }
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (input.isEmpty()) Text("输入消息或 / 命令…", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        BasicTextField(
-                            value = input,
-                            onValueChange = {
-                                input = it
-                                controller.updateDraft(it, presentation.presentationEpoch)
-                            },
-                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
-                            cursorBrush = SolidColor(colors.accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(if (isRecording) colors.danger else colors.surfaceContainerHigh)
-                            .clickable {
-                                if (isRecording) {
-                                    finishRecording(sendImmediately = true)
-                                } else {
-                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) beginRecording(captureOperation()) else {
-                                        permissionOperation = captureOperation()
-                                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.22f))
+                                .clickable { showAttachSheet = true },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "附件与命令", tint = colors.accent, modifier = Modifier.size(20.dp))
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (input.isEmpty()) Text("输入消息或 / 命令…", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            BasicTextField(
+                                value = input,
+                                onValueChange = {
+                                    input = it
+                                    controller.updateDraft(it, presentation.presentationEpoch)
+                                },
+                                textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
+                                cursorBrush = SolidColor(colors.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(if (isRecording) colors.danger else colors.surfaceContainerHigh)
+                                .clickable {
+                                    if (isRecording) {
+                                        finishRecording(sendImmediately = true)
+                                    } else {
+                                        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) beginRecording(captureOperation()) else {
+                                            permissionOperation = captureOperation()
+                                            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = if (isRecording) "停止录音" else "语音录音",
+                                tint = if (isRecording) Color.White else colors.textPrimary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        val canSend = input.isNotBlank() || pendingUploads.isNotEmpty()
+                        IconButton(
+                            onClick = {
+                                if (presentation.busy && !canSend) {
+                                    controller.stop()
+                                } else if (canSend) {
+                                    sendPrompt(input)
                                 }
                             },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                            contentDescription = if (isRecording) "停止录音" else "语音录音",
-                            tint = if (isRecording) Color.White else colors.textPrimary,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                    val canSend = input.isNotBlank() || pendingUploads.isNotEmpty()
-                    IconButton(
-                        onClick = {
-                            if (presentation.busy && !canSend) {
-                                controller.stop()
-                            } else if (canSend) {
-                                sendPrompt(input)
-                            }
-                        },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(
-                                when {
-                                    presentation.busy && !canSend -> colors.danger
-                                    canSend -> colors.accent
-                                    else -> colors.surfaceContainerHigh
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        presentation.busy && !canSend -> colors.danger
+                                        canSend -> colors.accent
+                                        else -> colors.surfaceContainerHigh
+                                    },
+                                ),
+                        ) {
+                            Icon(
+                                imageVector = if (presentation.busy && !canSend) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
+                                contentDescription = if (presentation.busy && !canSend) "停止生成" else "发送",
+                                tint = when {
+                                    presentation.busy && !canSend -> Color.White
+                                    canSend -> colors.primaryButtonFg
+                                    else -> colors.textMuted
                                 },
-                            ),
-                    ) {
-                        Icon(
-                            imageVector = if (presentation.busy && !canSend) Icons.Rounded.Stop else Icons.Rounded.ArrowUpward,
-                            contentDescription = if (presentation.busy && !canSend) "停止生成" else "发送",
-                            tint = when {
-                                presentation.busy && !canSend -> Color.White
-                                canSend -> colors.primaryButtonFg
-                                else -> colors.textMuted
-                            },
-                            modifier = Modifier.size(19.dp),
-                        )
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
                     }
                 }
             }

@@ -2535,11 +2535,17 @@ export class MoviePilotRepository {
     if (previous) { previous.dispose(); }
   }
 
-  /** 从不可变 sub 派生存储归属；无法确认账号时不使用共享桶。 */
-  accountStorageScope(): string {
+  /** 只使用当前登录的账号编号判断会话归属，无法确定时不接续已标明所有者的记录。 */
+  agentAccountID(): string {
     const claims = MoviePilotRepository.jwtClaims(this.token);
     const subject = claims ? strVal(claims, 'sub') : '';
-    if (!/^[1-9][0-9]*$/.test(subject)) { return ''; }
+    return /^[1-9][0-9]*$/.test(subject) ? subject : '';
+  }
+
+  /** 从不可变 sub 派生存储归属；无法确认账号时不使用共享桶。 */
+  accountStorageScope(): string {
+    const subject = this.agentAccountID();
+    if (!subject) { return ''; }
     return encodeURIComponent(JSON.stringify([RustCoreBridge.normalizeServerAddress(this.baseUrl), subject]));
   }
 
@@ -3982,28 +3988,26 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 拉取继续观看条目，优先展示当前用户已绑定账号所在的媒体服务器并保留图片鉴权需求。 */
-  async fetchContinueWatching(): Promise<MpMediaItem[]> {
+  /** 同一次发现页刷新共用一次服务器和绑定查询，独立调用也保持绑定账号优先。 */
+  async orderedMediaServers(): Promise<string[]> {
+    const owner = this.settingsSessionGeneration();
     const rawServers = await this.fetchMediaServerClients();
-    const boundNames: Set<string> = new Set();
+    if (rawServers.length === 0 || owner !== this.settingsSessionGeneration()) { return []; }
+    const bound = new Set<string>();
     try {
       const bindings = await this.fetchMediaServerAccountBindings();
       for (let i = 0; i < bindings.length; i++) {
-        if (bindings[i].bound) {
-          boundNames.add(bindings[i].server);
-        }
+        if (bindings[i].bound) { bound.add(bindings[i].server); }
       }
-    } catch { /* ignore binding lookup failures */ }
-    const boundServers: string[] = [];
-    const otherServers: string[] = [];
-    for (let i = 0; i < rawServers.length; i++) {
-      if (boundNames.has(rawServers[i])) {
-        boundServers.push(rawServers[i]);
-      } else {
-        otherServers.push(rawServers[i]);
-      }
-    }
-    const servers = boundServers.concat(otherServers);
+    } catch { /* 旧版没有绑定接口时沿用配置顺序。 */ }
+    if (owner !== this.settingsSessionGeneration()) { return []; }
+    return rawServers.filter((name: string) => bound.has(name))
+      .concat(rawServers.filter((name: string) => !bound.has(name)));
+  }
+
+  /** 继续观看复用本次刷新已经排好顺序的服务器，保留媒体条目归属和图片鉴权。 */
+  async fetchContinueWatching(ordered?: string[]): Promise<MpMediaItem[]> {
+    const servers = ordered ?? await this.orderedMediaServers();
     const out: MpMediaItem[] = [];
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};
@@ -4025,27 +4029,8 @@ export class MoviePilotRepository {
   }
 
   /** 拉取媒体服务器最新入库条目，优先展示当前用户已绑定账号所在服务器并保留 `serverItemId` 与 `serverName`。 */
-  async fetchMediaServerLatest(): Promise<MpMediaItem[]> {
-    const rawServers = await this.fetchMediaServerClients();
-    const boundNames: Set<string> = new Set();
-    try {
-      const bindings = await this.fetchMediaServerAccountBindings();
-      for (let i = 0; i < bindings.length; i++) {
-        if (bindings[i].bound) {
-          boundNames.add(bindings[i].server);
-        }
-      }
-    } catch { /* ignore binding lookup failures */ }
-    const boundServers: string[] = [];
-    const otherServers: string[] = [];
-    for (let i = 0; i < rawServers.length; i++) {
-      if (boundNames.has(rawServers[i])) {
-        boundServers.push(rawServers[i]);
-      } else {
-        otherServers.push(rawServers[i]);
-      }
-    }
-    const servers = boundServers.concat(otherServers);
+  async fetchMediaServerLatest(ordered?: string[]): Promise<MpMediaItem[]> {
+    const servers = ordered ?? await this.orderedMediaServers();
     const out: MpMediaItem[] = [];
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};
@@ -4066,8 +4051,9 @@ export class MoviePilotRepository {
     return out;
   }
 
-  async fetchRecentlyAdded(): Promise<MpMediaItem[]> {
-    return this.fetchMediaServerLatest();
+  /** 与继续观看和媒体库共用本轮读取的服务器顺序。 */
+  async fetchRecentlyAdded(ordered?: string[]): Promise<MpMediaItem[]> {
+    return this.fetchMediaServerLatest(ordered);
   }
 
   /**
@@ -4078,8 +4064,9 @@ export class MoviePilotRepository {
     q['count'] = String(count);
     q['page'] = String(page);
     const resp = await this.get(['mediaserver', 'favorites'], q);
-    if (resp.status !== 200) { return []; }
-    const arr = unwrapArray(parseJsonSafe(resp.body));
+    const data = parseJsonSafe(resp.body);
+    if (resp.status !== 200 || !hasArrayPayload(data)) { throw new Error('收藏列表读取失败'); }
+    const arr = unwrapArray(data);
     const out: MpMediaItem[] = [];
     for (let i = 0; i < arr.length; i++) {
       const it = this.parseMediaItem(arr[i], 'mediaserver');
@@ -7280,29 +7267,10 @@ export class MoviePilotRepository {
   }
 
   /** 聚合同步范围内的媒体库封面，兼容 image_list 并保留 Cookie 代理标记。 */
-  async fetchMediaServerLibraries(): Promise<MpMediaServerLibrary[]> {
+  async fetchMediaServerLibraries(ordered?: string[]): Promise<MpMediaServerLibrary[]> {
     const owner = this.settingsSessionGeneration();
-    const typeByName = await this.mediaServerClientTypes();
-    const rawServers = Array.from(typeByName.keys());
-    const boundNames: Set<string> = new Set();
-    try {
-      const bindings = await this.fetchMediaServerAccountBindings();
-      for (let i = 0; i < bindings.length; i++) {
-        if (bindings[i].bound) {
-          boundNames.add(bindings[i].server);
-        }
-      }
-    } catch { /* ignore binding lookup failures */ }
-    const boundServers: string[] = [];
-    const otherServers: string[] = [];
-    for (let i = 0; i < rawServers.length; i++) {
-      if (boundNames.has(rawServers[i])) {
-        boundServers.push(rawServers[i]);
-      } else {
-        otherServers.push(rawServers[i]);
-      }
-    }
-    const servers = boundServers.concat(otherServers);
+    const servers = ordered ?? await this.orderedMediaServers();
+    const typeByName = this.cachedMediaServers;
     const out: MpMediaServerLibrary[] = [];
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};

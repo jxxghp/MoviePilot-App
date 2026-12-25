@@ -638,3 +638,101 @@ test('设置页重开后旧规则响应不覆盖新草稿', async () => {
   assert.deepEqual(Array.from(page.subscribeRuleGroups), ['HDR'])
   assert.deepEqual(Array.from(page.bestVersionRuleGroups), ['HDR'])
 })
+
+/** 把真实发现页和全部收藏页的非 UI 逻辑放到同一个模拟仓库中运行。 */
+function discoveryPages(repo) {
+  const start = pageSource.indexOf('function discoverMediaKey(')
+  const keys = pageSource.slice(start, pageSource.indexOf('\n@Component', start))
+  const components = ['HarmonyDiscoverPage', 'HarmonyExplorePage'].map(name => {
+    const index = pageSource.indexOf('export struct ' + name + ' {')
+    return pageSource.slice(index, pageSource.indexOf('  @Builder', index))
+      .replace('export struct', 'export class')
+      .replace(/@(StorageLink|StorageProp|Watch)\([^)]*\)\s*/g, '')
+      .replace(/@(Prop|State)\s*/g, '') + '}\n'
+  })
+  const compiled = ts.transpileModule(keys + '\nexport {discoverMediaKey, discoverPosterKey};\n' + components.join('\n'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
+  })
+  assert.equal(compiled.diagnostics?.length ?? 0, 0)
+  const exports = {}
+  vm.runInNewContext(compiled.outputText, {
+    exports, DEFAULT_DISCOVER_MODULES: [], buildBangumiYears: () => [],
+    /** 模拟无界面的滚动容器。 */
+    Scroller: class {},
+    MoviePilotRepository: { shared: () => repo, allowsMediaType: type => type !== 'music' },
+  })
+  const grid = new exports.HarmonyExplorePage()
+  grid.activeSource = 'favorites'
+  return { home: new exports.HarmonyDiscoverPage(), grid, key: exports.discoverMediaKey, poster: exports.discoverPosterKey }
+}
+
+test('发现页并行刷新只读取一次媒体服务器和绑定，跨服务器同号条目保留正确的身份', async () => {
+  const { repo } = harness()
+  let clients = 0
+  let bindings = 0
+  repo.fetchMediaServerAccountBindings = async () => { bindings++; return [{ bound: true, server: 'B' }] }
+  repo.get = async (segments, query) => {
+    const route = segments.join('/')
+    if (route === 'mediaserver/clients') {
+      clients++
+      return { status: 200, body: JSON.stringify([{ name: 'A' }, { name: 'B' }]) }
+    }
+    return { status: 200, body: JSON.stringify([{ item_id: '7', title: query.server, type: '电影' }]) }
+  }
+  const { home, key, poster } = discoveryPages(repo)
+  await home.refreshMediaRows(0)
+  assert.equal(clients, 1)
+  assert.equal(bindings, 1)
+  assert.equal(home.libraries.length, 2)
+  for (const items of [home.continueItems, home.recentItems]) {
+    assert.deepEqual(Array.from(items, it => it.serverName), ['B', 'A'])
+    assert.equal(new Set(items.map(key)).size, 2)
+    assert.equal(new Set(items.map(poster)).size, 2)
+  }
+})
+
+test('收藏变更先于旧读取返回时不得复活条目，网络错误保留上一次成功列表', async () => {
+  const { repo } = harness()
+  const { home } = discoveryPages(repo)
+  let complete
+  repo.fetchMediaServerFavorites = () => new Promise(resolve => { complete = resolve })
+  const stale = home.refreshFavorites()
+  repo.fetchMediaServerFavorites = async () => [{ id: 'new' }]
+  await home.refreshFavorites()
+  complete([{ id: 'removed' }])
+  await stale
+  repo.fetchMediaServerFavorites = async () => { throw Error('offline') }
+  await home.refreshFavorites()
+  assert.deepEqual(Array.from(home.favoriteItems, it => it.id), ['new'])
+})
+
+test('收藏全部按页加载、跨服务器去重、失败重试，刷新后旧分页无效', async () => {
+  const { repo } = harness()
+  const { grid } = discoveryPages(repo)
+  const pages = []
+  const first = Array.from({ length: 20 }, (_, i) => ({ item_id: String(i), server: 'A', title: 'movie ' + i }))
+  let fail = true
+  repo.get = async (path, query) => {
+    pages.push(query.page)
+    assert.equal(path.join('/'), 'mediaserver/favorites')
+    if (query.page === '2' && fail) { fail = false; return { status: 500, body: '' } }
+    return { status: 200, body: JSON.stringify(query.page === '1' ? first : [first[0], { ...first[0], server: 'B' }]) }
+  }
+  await grid.fetchCurrent()
+  await grid.loadNextPage()
+  assert.equal(grid.retryFavoritePage, 2)
+  await grid.loadFavorites(grid.retryFavoritePage)
+  assert.deepEqual(pages, ['1', '2', '2'])
+  assert.equal(grid.items.length, 21)
+  assert.equal(grid.hasMore, false)
+  await grid.fetchCurrent()
+  let finish
+  repo.fetchMediaServerFavorites = () => new Promise(resolve => { finish = resolve })
+  const stale = grid.loadNextPage()
+  repo.fetchMediaServerFavorites = async () => []
+  await grid.fetchCurrent()
+  finish([{ id: 'stale' }])
+  await stale
+  assert.equal(grid.items.length, 0)
+  assert.equal(grid.loadingMore, false)
+})

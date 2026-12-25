@@ -89,17 +89,28 @@ struct NativeDiscoverRail: Identifiable, Hashable {
   let items: [NativeDiscoverMedia]
   let hasMore: Bool
   let style: Style
+  let nextPage: Int
 
-  /// 首屏海报由发现页载入；后续页只在打开完整分区后请求。
+  /// 横栏和「全部」共用已加载的内容与下一页，过滤或去重后不能再按条数推算页码。
   init(
     id: String, title: String, items: [NativeDiscoverMedia], hasMore: Bool = false,
-    style: Style = .poster
+    style: Style = .poster, nextPage: Int = 2
   ) {
     self.id = id
     self.title = title
     self.items = items
     self.hasMore = hasMore
+    self.nextPage = nextPage
     self.style = style
+  }
+
+  /// 横栏与网格复用同一个分页快照，重叠时只追加新条目，整页重复时停止。
+  func appendingPage(_ page: (items: [NativeDiscoverMedia], hasMore: Bool)) -> Self {
+    var ids = Set(items.map(\.id))
+    let additions = page.items.filter { ids.insert($0.id).inserted }
+    return Self(
+      id: id, title: title, items: items + additions, hasMore: page.hasMore && !additions.isEmpty,
+      style: style, nextPage: nextPage + 1)
   }
 }
 
@@ -348,7 +359,8 @@ private struct NativeDiscoverHeroBackdropStrip: View {
             .scaleEffect(scale, anchor: UnitPoint(x: 0.5, y: 0.38))
             .clipped()
             .nativeMediaZoomSource(
-              id: "discover-hero|\(index)|\(item.id)", in: zoomNamespace, cornerRadius: 0)
+              id: "discover-hero|\(index)|\(item.id)", in: zoomNamespace, cornerRadius: 0
+            )
             .offset(x: (CGFloat(index) - position) * width)
         }
       }
@@ -1616,35 +1628,32 @@ struct NativeDiscoverPage: View {
 @MainActor
 struct NativeDiscoverRailGrid<Destination: View>: View {
   private let session: NativeSession
-  private let rail: NativeDiscoverRail
+  @State private var rail: NativeDiscoverRail
   private let currentLanguage: AppLanguage
   private let loadPage: (Int) async throws -> (items: [NativeDiscoverMedia], hasMore: Bool)
   private let destination: (NativeMediaIdentity) -> Destination
 
-  @State private var items: [NativeDiscoverMedia]
-  @State private var hasMore: Bool
-  @State private var seenPageIDs: Set<Set<String>>
-  @State private var nextPage = 2
   @State private var loadRequest: UUID?
   @State private var loadFailed = false
   @ScaledMetric(relativeTo: .body) private var tileWidth = 104.0
   @Namespace private var detailZoomNamespace
 
-  /// 沿用当前栏目第一页，下一页才向相同实例请求，浏览详情期间保留网格状态。
+  /// 从横栏当前的完整快照接续，浏览详情期间保留网格状态。
   init(
     session: NativeSession, rail: NativeDiscoverRail, currentLanguage: AppLanguage,
     loadPage: @escaping (Int) async throws -> (items: [NativeDiscoverMedia], hasMore: Bool),
     @ViewBuilder destination: @escaping (NativeMediaIdentity) -> Destination
   ) {
     self.session = session
-    self.rail = rail
     self.currentLanguage = currentLanguage
     self.loadPage = loadPage
     self.destination = destination
     var initialIDs: Set<String> = []
-    _items = State(initialValue: rail.items.filter { initialIDs.insert($0.id).inserted })
-    _hasMore = State(initialValue: rail.hasMore)
-    _seenPageIDs = State(initialValue: [initialIDs])
+    _rail = State(
+      initialValue: NativeDiscoverRail(
+        id: rail.id, title: rail.title,
+        items: rail.items.filter { initialIDs.insert($0.id).inserted },
+        hasMore: rail.hasMore, style: rail.style, nextPage: rail.nextPage))
   }
 
   /// 系统网格保留 Cinematic 三列海报密度，大字号和宽屏按可用空间自动决定列数。
@@ -1658,7 +1667,7 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
             columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 11, alignment: .top)],
             spacing: 18
           ) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(rail.items.enumerated()), id: \.element.id) { index, item in
               let zoomSourceID = "discover-grid|\(rail.id)|\(item.id)"
               Group {
                 if let identity = item.identity {
@@ -1782,7 +1791,8 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
 
   /// 最后几张海报进入原生滚动缓冲区时启动下一页，无需翻页按钮。
   private func requestNextPageIfNeeded(afterShowing index: Int) {
-    guard hasMore, !loadFailed, loadRequest == nil, index >= max(items.count - 3, 0) else {
+    guard rail.hasMore, !loadFailed, loadRequest == nil, index >= max(rail.items.count - 3, 0)
+    else {
       return
     }
     loadRequest = UUID()
@@ -1790,27 +1800,14 @@ struct NativeDiscoverRailGrid<Destination: View>: View {
 
   /// 关闭栏目时任务取消；乱序、失败或重复响应不会覆盖页面和分页位置。
   private func appendPage(for request: UUID) async {
-    guard loadRequest == request, hasMore, !Task.isCancelled else { return }
+    guard loadRequest == request, rail.hasMore, !Task.isCancelled else { return }
     defer {
       if loadRequest == request { loadRequest = nil }
     }
     do {
-      let page = try await loadPage(nextPage)
+      let page = try await loadPage(rail.nextPage)
       guard loadRequest == request, !Task.isCancelled else { return }
-      let incomingIDs = Set(page.items.map(\.id))
-      guard !incomingIDs.isEmpty, seenPageIDs.insert(incomingIDs).inserted else {
-        hasMore = false
-        return
-      }
-      var seenIDs = Set(items.map(\.id))
-      let additions = page.items.filter { seenIDs.insert($0.id).inserted }
-      guard !additions.isEmpty else {
-        hasMore = false
-        return
-      }
-      items.append(contentsOf: additions)
-      hasMore = page.hasMore
-      nextPage += 1
+      rail = rail.appendingPage(page)
     } catch {
       guard loadRequest == request, !Task.isCancelled, !(error is CancellationError) else { return }
       loadFailed = true

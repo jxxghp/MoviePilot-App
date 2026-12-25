@@ -4626,6 +4626,11 @@
       "zh-Hant": "暫無推薦內容",
       "en": "No recommendations yet"
     },
+    "暂无收藏": {
+      "zh-Hans": "暂无收藏",
+      "zh-Hant": "暫無收藏",
+      "en": "No favorites yet"
+    },
     "暂无热门推荐": {
       "zh-Hans": "暂无热门推荐",
       "zh-Hant": "暫無熱門推薦",
@@ -5440,6 +5445,11 @@
       "zh-Hans": "此下载器暂不支持高级设置",
       "zh-Hant": "此下載器暫不支援進階設定",
       "en": "This download client doesn’t support advanced settings."
+    },
+    "此会话仅供查看，请新建对话后发送消息。": {
+      "zh-Hans": "此会话仅供查看，请新建对话后发送消息。",
+      "zh-Hant": "此對話僅供檢視，請建立新對話後傳送訊息。",
+      "en": "This conversation is read-only. Start a new one to send messages."
     },
     "此光盘受保护，无法播放。": {
       "zh-Hans": "此光盘受保护，无法播放。",

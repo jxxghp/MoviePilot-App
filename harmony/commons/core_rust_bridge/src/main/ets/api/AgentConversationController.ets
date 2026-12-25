@@ -11,6 +11,8 @@ import { NativeSsePostRequest, SseEventChunk } from '../network/NativeRcpTranspo
 export interface AgentConversationService {
   /** 返回仅包含认证代次的归属标识。 */
   agentConversationScopeID(): string;
+  /** 返回当前认证账号的稳定编号，未知返回空字符串。 */
+  agentAccountID(): string;
   /** 只在当前登录实例协商生产支持的协议。 */
   supportsAgentHistory(): Promise<boolean>;
   /** 已有会话只读，新会话在首发前准备一次。 */
@@ -76,6 +78,17 @@ export class AgentConversationController {
   private recoveryStart: string = '';
   private pendingStops: Map<string, number> = new Map<string, number>();
   private feedback: string = '';
+  private viewingOnly: boolean = false;
+
+  /** 页面与所有写入动作共用会话归属判断。 */
+  get readOnly(): boolean { return this.viewingOnly; }
+
+  /** 旧服务省略归属时由服务器校验，明确无主或其他用户的记录仅供查看。 */
+  private updateAccess(history: AgentConversationHistory): void {
+    this.viewingOnly = history.user_id !== undefined &&
+      (!history.user_id || history.user_id !== this.service.agentAccountID());
+  }
+
   private originalChatID: string | null | undefined = undefined;
   private live: Map<string, AgentConversationLiveRequest> = new Map<string, AgentConversationLiveRequest>();
   private pendingChoices: Map<string, AgentConversationCallbackTransaction> =
@@ -100,6 +113,7 @@ export class AgentConversationController {
   get scopeID(): string { return this.authScope; }
   /** ACK 结束不影响另一主流；后台 processing 也保持忙碌提示。 */
   get busy(): boolean {
+    if (this.readOnly) { return false; }
     return this.isStopping() || this.adapter.hasOpenRequests || this.adapter.isProcessing || this.processingRecoveryNeeded;
   }
   /** 未知后台状态独立于服务端上次 processing 快照，不把断流误报为任务仍在执行。 */
@@ -315,8 +329,9 @@ export class AgentConversationController {
       }
       this.rememberAlias(history);
       this.newConversation = false;
+      this.updateAccess(history);
       this.originalChatID = history.original_chat_id;
-      return true;
+      return !this.readOnly;
     } catch {
       if (this.accepts(conversation)) this.feedback = '会话准备失败，消息尚未发送。';
       return false;
@@ -342,7 +357,7 @@ export class AgentConversationController {
 
   /** 输入可在忙碌时作为独立请求发送，由服务端真实控制头决定是否为 ACK。 */
   async send(text: string, attachments: AgentConversationAttachment[]): Promise<boolean> {
-    if (!this.checkScope() || this.reading) { return false; }
+    if (!this.checkScope() || this.readOnly || this.reading) { return false; }
     if (this.rejectDuringStop()) { return false; }
     const clean = text.trim();
     if (clean.length === 0 && attachments.length === 0) { return false; }
@@ -407,7 +422,7 @@ export class AgentConversationController {
 
   /** 用户主动复查，现代按钮使用新反馈轮次读取首次选择的执行领取状态。 */
   async recoverChoice(messageUIID: string, choiceID: string): Promise<void> {
-    if (!this.checkScope() || !this.attached || this.reading || this.busy || this.live.size || this.pendingChoices.size) return;
+    if (!this.checkScope() || this.readOnly || !this.attached || this.reading || this.busy || this.live.size || this.pendingChoices.size) return;
     const kind = this.choiceRecovery(messageUIID, choiceID);
     const delivery = this.deliveries.get(this.sessionID)?.get(choiceID);
     if (!kind || !delivery) return;
@@ -482,7 +497,7 @@ export class AgentConversationController {
 
   /** HTTP 与业务回执分别验证，只有原始事务第一次领取的效果可以续发。 */
   async choose(messageUIID: string, choiceID: string, callbackData: string): Promise<void> {
-    if (!this.checkScope() || !this.attached || this.reading) { return; }
+    if (!this.checkScope() || this.readOnly || !this.attached || this.reading) { return; }
     if (this.rejectDuringStop() || this.deliveries.get(this.sessionID)?.has(choiceID)) { return; }
     const transaction = this.callbacks.begin(choiceID, messageUIID, callbackData, undefined, this.originalChatID);
     if (transaction) await this.submitChoice(transaction);
@@ -490,6 +505,7 @@ export class AgentConversationController {
 
   /** 首次选择与显式复查共用归属和回执校验，迟到的回调绝不发起新流。 */
   private async submitChoice(transaction: AgentConversationCallbackTransaction): Promise<void> {
+    if (this.readOnly) { return; }
     const choiceID = transaction.choiceID;
     const payload = this.callbacks.requestPayload(transaction);
     if (!payload) { return; }
@@ -541,7 +557,7 @@ export class AgentConversationController {
 
   /** 先撤销本地接收，再请求后台停止；失败时不声称后台任务已结束。 */
   async stop(): Promise<void> {
-    if (!this.checkScope()) { return; }
+    if (!this.checkScope() || this.readOnly) { return; }
     if (this.isStopping()) { return; }
     const session = this.sessionID;
     this.revokeProcessingCheck();
@@ -746,6 +762,7 @@ export class AgentConversationController {
     this.adapter.resumePending(this.parked.get(sessionID) ?? []);
     this.parked.delete(sessionID);
     this.updateRecoveryStart();
+    this.viewingOnly = false;
     this.originalChatID = undefined;
     this.reading = false;
     this.feedback = '';
@@ -807,7 +824,8 @@ export class AgentConversationController {
       }
       if (history.historyMeta) this.rememberAlias(history);
       this.originalChatID = history.original_chat_id;
-      this.processingRecoveryNeeded = history.is_processing;
+      this.updateAccess(history);
+      this.processingRecoveryNeeded = !this.readOnly && history.is_processing;
       this.needsHistoryRetry = false;
       // 有效的运行中快照会打断连续失败，但空闲且仍缺回执时必须保留重试上限。
       if (history.is_processing || !this.pendingReceipts) this.receiptAttempts = 0;
@@ -830,7 +848,7 @@ export class AgentConversationController {
 
   /** 活跃流、回调、手动读取及停止优先，静默恢复不能覆盖这些效果产生的新消息。 */
   private canCheckProcessing(): boolean {
-    return this.attached && this.isCurrentScope() && this.processingRecoveryNeeded &&
+    return this.attached && this.isCurrentScope() && !this.readOnly && this.processingRecoveryNeeded &&
       !this.isStopping() && !this.reading && this.pendingChoices.size === 0 &&
       !this.adapter.hasOpenRequests && this.live.size === 0;
   }

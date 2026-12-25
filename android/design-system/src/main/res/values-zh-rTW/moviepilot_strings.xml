@@ -771,6 +771,7 @@
     <string name="mp_8a391350" formatted="false">標準分層</string>
     <string name="mp_8a3f8302" formatted="false">本月 +%1$s</string>
     <string name="mp_8a895958" formatted="false">請更改搜尋關鍵字或下拉重新整理。</string>
+    <string name="mp_8a99d5db" formatted="false">暫無收藏</string>
     <string name="mp_8ac75bab" formatted="false">拉伸</string>
     <string name="mp_8ade4163" formatted="false">已清理本機快取</string>
     <string name="mp_8b8045a0" formatted="false">釋放圖片與外掛快取</string>
@@ -1030,6 +1031,7 @@
     <string name="mp_b9004e6f" formatted="false">未開啟</string>
     <string name="mp_b9352fb1" formatted="false">系統未提供可讀取的檔案表示</string>
     <string name="mp_b942231c" formatted="false">選擇藍光資料夾</string>
+    <string name="mp_b94a70a1" formatted="false">此對話僅供檢視，請建立新對話後傳送訊息。</string>
     <string name="mp_b974f6bc" formatted="false">照片圖庫</string>
     <string name="mp_b9d1a421" formatted="false">沿用訂閱</string>
     <string name="mp_b9ebbc86" formatted="false">正在讀取目前的工作設定…</string>

@@ -38,7 +38,9 @@ class LoopbackAuthProxy(
 
     private val sessionToken: String = generateRandomHexToken()
     private val targetUrlRef = AtomicReference(initialTargetUrl)
-    private val hlsRoutes = ConcurrentHashMap<String, String>()
+    // 完整 URL 和本机路径双向索引在同一把锁下更新，保留最近使用的分片和子清单。
+    private val hlsRoutes = LinkedHashMap<String, String>(64, 0.75f, true)
+    private val hlsPaths = HashMap<String, String>()
     private val extraRoutes = ConcurrentHashMap<String, String>()
     private val closed = AtomicBoolean(false)
     private val activeCalls = CopyOnWriteArraySet<Call>()
@@ -75,7 +77,10 @@ class LoopbackAuthProxy(
 
     /** 热更新主媒体目标地址（例如直连失败降级回代理流时，无需重建环回端口）。 */
     fun updatePrimaryTarget(url: String, headers: Map<String, String> = emptyMap()) {
-        hlsRoutes.clear()
+        synchronized(hlsRoutes) {
+            hlsRoutes.clear()
+            hlsPaths.clear()
+        }
         targetUrlRef.set(url)
         streamHeadersRef?.set(url to headers)
     }
@@ -230,7 +235,7 @@ class LoopbackAuthProxy(
         if (path == streamPrefix || path == "$streamPrefix.m3u8") {
             return targetUrlRef.get().takeIf { it.isNotBlank() }
         }
-        if (path.startsWith("/$sessionToken/hls/")) return hlsRoutes[path]
+        if (path.startsWith("/$sessionToken/hls/")) return synchronized(hlsRoutes) { hlsRoutes[path] }
         val auxPrefix = "/$sessionToken/aux/"
         if (path.startsWith(auxPrefix)) {
             val key = path.removePrefix(auxPrefix)
@@ -275,12 +280,24 @@ class LoopbackAuthProxy(
     private fun registerSegment(base: HttpUrl, path: String): String {
         val target = requireNotNull(base.resolve(path))
         require(base.scheme == target.scheme && base.host == target.host && base.port == target.port)
-        require(target.username.isEmpty() && target.password.isEmpty() && hlsRoutes.size < 32768)
+        require(target.username.isEmpty() && target.password.isEmpty())
         val suffix = target.pathSegments.last().substringAfterLast('.', "").takeIf {
             it.length in 1..8 && it.all(Char::isLetterOrDigit)
         } ?: "ts"
-        val route = "/$sessionToken/hls/${generateRandomHexToken()}.$suffix"
-        hlsRoutes[route] = target.toString()
+        val remote = target.toString()
+        val route = synchronized(hlsRoutes) {
+            val existing = hlsPaths[remote]
+            if (existing != null && hlsRoutes[existing] == remote) return@synchronized existing
+            if (hlsRoutes.size >= MAX_HLS_ROUTES) {
+                val oldest = hlsRoutes.entries.first()
+                hlsPaths.remove(oldest.value)
+                hlsRoutes.remove(oldest.key)
+            }
+            val local = "/$sessionToken/hls/${generateRandomHexToken()}.$suffix"
+            hlsRoutes[local] = remote
+            hlsPaths[remote] = local
+            local
+        }
         return "http://127.0.0.1:$port$route"
     }
 
@@ -321,6 +338,7 @@ class LoopbackAuthProxy(
 
     /** 每个代理独立生成不可预测的会话访问令牌。 */
     companion object {
+        private const val MAX_HLS_ROUTES = 32_768
         private const val MAX_PLAYLIST_BYTES = 4L * 1024 * 1024
         private val HLS_SIGNATURE = "#EXTM3U".encodeUtf8()
         private val HLS_URI = Regex("""\bURI="([^"]+)"""")
