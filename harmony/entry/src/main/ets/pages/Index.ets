@@ -812,12 +812,15 @@ struct Index {
 
   /** 普通页面入口恢复默认文件位置，不复用上一次深链的账号路径。 */
   private pushRoute(route: string): void {
-    this.resetBottomNavCollapse();
     const policyRoute = this.permissionRouteName(route);
     const denied = harmonyRouteDeniedReason(policyRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
     if (denied.length > 0) {
       this.showPermissionToast(denied);
       return;
+    }
+    this.bottomNavCollapsed = false;
+    if (this.bottomNavScrollTracker) {
+      this.bottomNavScrollTracker.reset();
     }
     if (route === 'files') {
       this.fileOpenRequest = JSON.stringify({ storage: 'local', path: '/', revision: ++this.fileOpenSequence });
@@ -835,7 +838,10 @@ struct Index {
   }
 
   private popRoute(): void {
-    this.resetBottomNavCollapse();
+    this.bottomNavCollapsed = false;
+    if (this.bottomNavScrollTracker) {
+      this.bottomNavScrollTracker.reset();
+    }
     if (this.routeStack.length > 0) {
       if (this.routeZoomKeys.length === this.routeStack.length) {
         const poppedKey = this.routeZoomKeys[this.routeZoomKeys.length - 1];
@@ -937,7 +943,6 @@ struct Index {
 
   /** 切换时恢复目标 Tab 自己的二级栈，再点当前 Tab 保留返回一级页的入口。 */
   private switchTab(tab: HarmonyMainTab, reset: boolean = false): void {
-    this.resetBottomNavCollapse();
     const tabRoute = tab === 'discover' ? 'explore' : (tab === 'subscribe' ? 'subscriptions' : '');
     if (tabRoute.length > 0) {
       const denied = harmonyRouteDeniedReason(tabRoute, this.permissionState, this.resourceSearchEnable, this.musicEnabled);
@@ -945,6 +950,10 @@ struct Index {
         this.showPermissionToast(denied);
         return;
       }
+    }
+    this.bottomNavCollapsed = false;
+    if (this.bottomNavScrollTracker) {
+      this.bottomNavScrollTracker.reset();
     }
     if (tab === this.selectedTab) {
       this.discardCurrentTabRoutes();

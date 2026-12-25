@@ -989,9 +989,9 @@ export struct HarmonyBottomNavBar {
           this.dynamicLight
         ))
 
-        if (this.canSearch) {
-          Blank().layoutWeight(1)
+        Blank().layoutWeight(1)
 
+        if (this.canSearch) {
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass'))
               .fontSize(this.isCompact() ? 19 : 22)
