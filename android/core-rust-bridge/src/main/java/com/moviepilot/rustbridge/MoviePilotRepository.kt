@@ -123,6 +123,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     private val _favoriteChanges = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 16)
     /** 收藏状态变更获服务器确认后通知发现页与详情页同步刷新。 */
     val favoriteChanges = _favoriteChanges.asSharedFlow()
+    private val _deletedMediaServerItems = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 16)
+    /** 媒体服务器条目确认删除后发射 `(server, itemId)`，供媒体库与发现页即时移除卡片。 */
+    val deletedMediaServerItems = _deletedMediaServerItems.asSharedFlow()
     val playbackRouteResolver = PlaybackRouteResolver(appContext)
     val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
@@ -2536,6 +2539,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     serverType = obj.str("server_type")?.takeIf { it.isNotBlank() } ?: srvType,
                     type = obj.str("type") ?: "电视剧",
                     link = obj.str("link"),
+                    played = obj.strictBoolean("played"),
+                    favorite = obj.strictBoolean("favorite"),
                 )
             }
         }
@@ -2593,6 +2598,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     serverItemType = obj.str("item_type") ?: obj.str("type"),
                     played = obj.bool("played"),
                     unplayedCount = obj.int("unplayed_count")?.takeIf { it >= 0 },
+                    favorite = obj.strictBoolean("favorite"),
                     rawJson = obj.toString(),
                 )
             }
@@ -2632,6 +2638,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 serverItemType = obj.str("item_type") ?: obj.str("type"),
                 played = obj.bool("played"),
                 unplayedCount = obj.int("unplayed_count")?.takeIf { it >= 0 },
+                favorite = obj.strictBoolean("favorite") ?: true,
                 rawJson = obj.toString(),
             )
         }
@@ -8499,6 +8506,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             unplayedCount = obj["unplayed_count"].asPrim()?.takeUnless { it.isString }?.intOrNull?.takeIf { it >= 0 },
             tmdbId = obj.int("tmdbid") ?: obj.int("tmdb_id") ?: obj.str("tmdb_id")?.toIntOrNull(),
             mediaId = obj.str("media_id"),
+            favorite = obj.strictBoolean("favorite"),
         )
     }
 
@@ -8522,6 +8530,30 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             return Result.failure(IllegalStateException(parseApiErrorDetail(response.body) ?: "服务器未确认修改已播放状态"))
         }
         _watchStateChanges.tryEmit(server to itemId)
+        return Result.success(Unit)
+    }
+
+    /** 同步删除媒体服务器中的指定条目（`POST /api/v1/mediaserver/delete`），服务端确认后广播移除事件。 */
+    suspend fun deleteMediaServerItem(server: String, itemId: String): Result<Unit> {
+        val auth = _session.value as? SessionState.Authenticated
+            ?: return Result.failure(IllegalStateException("未登录"))
+        val payload = buildJsonObject {
+            put("server", server)
+            put("item_id", itemId)
+        }
+        val response = authedRequest(
+            listOf("mediaserver", "delete"),
+            method = "POST",
+            body = payload.toString(),
+            expectedSession = auth,
+        ).getOrElse { return Result.failure(it) }
+        if (_session.value != auth) return Result.failure(IllegalStateException("请求所属会话已切换"))
+        val receipt = runCatching { json.parseToJsonElement(response.body).asObj() }.getOrNull()
+        if (response.status !in 200..299 || receipt?.strictBoolean("success") != true || receipt.strictBoolean("data") != true) {
+            return Result.failure(IllegalStateException(parseApiErrorDetail(response.body) ?: "删除失败"))
+        }
+        _deletedMediaServerItems.tryEmit(server to itemId)
+        _favoriteChanges.tryEmit(server to itemId)
         return Result.success(Unit)
     }
 

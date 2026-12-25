@@ -115,6 +115,11 @@ struct NativeMediaServerLibraryPage: View {
   @State private var selectedLetter: String?
   @State private var indexStatus: String?
   @State private var containerWidth: CGFloat = 0
+  @State private var favoriteKeys: Set<String> = []
+  @State private var pendingDeleteItem: MediaServerBrowseItemDTO?
+  @State private var busyActionItemID: String?
+  @State private var feedbackMessage: (text: String, isError: Bool)?
+  @State private var feedbackDismissTask: Task<Void, Never>?
 
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -290,8 +295,68 @@ struct NativeMediaServerLibraryPage: View {
       async let metaTask: Void = loadServersAndLibraries()
       async let filtersTask: Void = loadFilters()
       async let itemsTask: Void = reloadItems()
-      _ = await (metaTask, filtersTask, itemsTask)
+      async let favTask: Void = loadFavoriteKeys()
+      _ = await (metaTask, filtersTask, itemsTask, favTask)
     }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotFavoritesDidChange)) { _ in
+      Task { await loadFavoriteKeys() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotWatchStateDidChange)) { _ in
+      Task { await reloadItems() }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotMediaServerItemDidDelete)) {
+      note in
+      guard let deletedID = note.userInfo?["item_id"] as? String else { return }
+      let deletedServer = (note.userInfo?["server"] as? String) ?? activeServer
+      removeItemLocally(server: deletedServer, itemID: deletedID)
+    }
+    .alert(
+      L10n.text("删除媒体"),
+      isPresented: Binding(
+        get: { pendingDeleteItem != nil },
+        set: { if !$0 { pendingDeleteItem = nil } }
+      ),
+      presenting: pendingDeleteItem
+    ) { target in
+      Button(L10n.text("取消"), role: .cancel) {
+        pendingDeleteItem = nil
+      }
+      Button(L10n.text("确认删除"), role: .destructive) {
+        pendingDeleteItem = nil
+        Task { await performDelete(target) }
+      }
+    } message: { target in
+      Text(
+        String(
+          format: L10n.text(
+            "确定要从媒体服务器删除「%@」吗？此操作会同步删除媒体服务器中的对应条目及媒体文件，且无法恢复。"
+          ), target.title)
+      )
+    }
+    .overlay(alignment: .bottom) {
+      if let feedback = feedbackMessage {
+        HStack(spacing: 8) {
+          Image(
+            systemName: feedback.isError
+              ? "exclamationmark.triangle.fill" : "checkmark.circle.fill"
+          )
+          .foregroundStyle(feedback.isError ? .red : .green)
+          Text(feedback.text)
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.primary)
+            .lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(.primary.opacity(0.14), lineWidth: 0.6) }
+        .shadow(color: .black.opacity(0.24), radius: 12, y: 6)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 18)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+    }
+    .animation(.spring(response: 0.28, dampingFraction: 0.82), value: feedbackMessage?.text)
   }
 
   /// 索引覆盖在滚动区右缘，保持海报网格原有尺寸。
@@ -316,6 +381,7 @@ struct NativeMediaServerLibraryPage: View {
       refreshTask?.cancel()
       searchDebounceTask?.cancel()
       jumpTask?.cancel()
+      feedbackDismissTask?.cancel()
       queryGeneration = UUID()
     }
     .modifier(NativeSoftTopScrollEdge())
@@ -639,6 +705,9 @@ struct NativeMediaServerLibraryPage: View {
             browseCard(item, zoomSourceID: zoomSourceID)
           }
           .buttonStyle(.plain)
+          .contextMenu {
+            cardContextMenu(for: item)
+          }
           .id(item.itemId)
           .accessibilityIdentifier("native-mediaserver-item-\(item.itemId)")
           .onAppear {
@@ -1010,6 +1079,14 @@ struct NativeMediaServerLibraryPage: View {
       if ids.insert(item.itemId).inserted { merged.append(item) }
     }
     items = merged
+    for item in page.items {
+      let key = favoriteKey(server: item.server ?? activeServer, itemID: item.itemId)
+      if item.favorite == true {
+        favoriteKeys.insert(key)
+      } else if item.favorite == false {
+        favoriteKeys.remove(key)
+      }
+    }
     if !append { firstStartIndex = startIndex }
     totalCount = page.totalCount
     nextStartIndex = page.nextStartIndex
@@ -1124,6 +1201,215 @@ struct NativeMediaServerLibraryPage: View {
       indexStatus = L10n.text("无法定位到此字母")
       try? await Task.sleep(for: .seconds(2))
       if !Task.isCancelled { indexStatus = nil }
+    }
+  }
+
+  /// 生成稳定的媒体服务器条目收藏键。
+  private func favoriteKey(server: String, itemID: String) -> String {
+    "\(server)::\(itemID)"
+  }
+
+  /// 判断媒体库卡片当前是否处于收藏状态。
+  private func isItemFavorited(_ item: MediaServerBrowseItemDTO) -> Bool {
+    let key = favoriteKey(server: item.server ?? activeServer, itemID: item.itemId)
+    if favoriteKeys.contains(key) { return true }
+    return item.favorite == true
+  }
+
+  /// 构造媒体库资源卡片长按上下文菜单：收藏、观看状态与媒体服务器同步删除。
+  @ViewBuilder
+  private func cardContextMenu(for item: MediaServerBrowseItemDTO) -> some View {
+    let favorited = isItemFavorited(item)
+    let isWatched = item.watchState.showsWatchedBadge || item.played == true
+    let isBusy = busyActionItemID == item.itemId
+
+    Button {
+      Task { await toggleFavorite(item) }
+    } label: {
+      Label(
+        L10n.text(favorited ? "取消收藏" : "添加收藏"),
+        systemImage: favorited ? "heart.slash" : "heart"
+      )
+    }
+    .disabled(isBusy)
+
+    Button {
+      Task { await togglePlayed(item, targetPlayed: !isWatched) }
+    } label: {
+      Label(
+        L10n.text(isWatched ? "标记为未观看" : "标记为已观看"),
+        systemImage: isWatched ? "circle" : "checkmark.circle"
+      )
+    }
+    .disabled(isBusy)
+
+    Divider()
+
+    Button(role: .destructive) {
+      pendingDeleteItem = item
+    } label: {
+      Label(L10n.text("删除"), systemImage: "trash")
+    }
+    .disabled(isBusy)
+  }
+
+  /// 从后端读取当前用户的收藏条目集合，用于旧后端或切库时的收藏状态兜底。
+  private func loadFavoriteKeys() async {
+    struct FavoriteStub: Decodable {
+      let itemId: MediaServerFlexibleScalar?
+      let id: MediaServerFlexibleScalar?
+      let server: String?
+      private enum CodingKeys: String, CodingKey {
+        case id, server
+        case itemId = "item_id"
+      }
+    }
+    guard
+      let endpoint = try? APIEndpoint(
+        path: ["mediaserver", "favorites"],
+        query: [URLQueryItem(name: "count", value: "100")]
+      ),
+      let rows = try? await session.request(
+        endpoint, as: [FavoriteStub].self, requiring: .init(category: .discovery)
+      ).value
+    else { return }
+    var nextKeys: Set<String> = []
+    for row in rows {
+      let srv = row.server ?? activeServer
+      if let itemID = row.itemId?.value ?? row.id?.value, !srv.isEmpty, !itemID.isEmpty {
+        nextKeys.insert(favoriteKey(server: srv, itemID: itemID))
+      }
+    }
+    favoriteKeys = nextKeys
+  }
+
+  /// 切换卡片收藏状态，先局部反馈并在失败时回滚。
+  private func toggleFavorite(_ item: MediaServerBrowseItemDTO) async {
+    let srv = item.server ?? activeServer
+    guard !srv.isEmpty, busyActionItemID == nil else { return }
+    let key = favoriteKey(server: srv, itemID: item.itemId)
+    let previous = isItemFavorited(item)
+    let target = !previous
+    busyActionItemID = item.itemId
+    defer { busyActionItemID = nil }
+    if target {
+      favoriteKeys.insert(key)
+    } else {
+      favoriteKeys.remove(key)
+    }
+    do {
+      let confirmed = try await NativeMediaServerCardActions.setFavorite(
+        session: session,
+        server: srv,
+        itemID: item.itemId,
+        favorite: target,
+        title: item.title,
+        serverType: item.serverType ?? activeServerType,
+        itemType: item.itemType,
+        mediaType: item.mediaType,
+        year: item.yearText,
+        useCookies: item.useCookies
+      )
+      if confirmed {
+        favoriteKeys.insert(key)
+      } else {
+        favoriteKeys.remove(key)
+      }
+      updateLocalItem(itemID: item.itemId) {
+        $0.updatingCardState(favorite: confirmed, updateFavorite: true)
+      }
+      showFeedback(L10n.text(confirmed ? "已收藏" : "已取消收藏"), isError: false)
+    } catch {
+      if previous {
+        favoriteKeys.insert(key)
+      } else {
+        favoriteKeys.remove(key)
+      }
+      showFeedback(
+        NativeMediaServerCardActions.errorMessage(from: error, fallback: L10n.text("收藏操作失败")),
+        isError: true
+      )
+    }
+  }
+
+  /// 同步更新媒体服务器的已观看/未观看状态，确认后刷新卡片与列表状态。
+  private func togglePlayed(_ item: MediaServerBrowseItemDTO, targetPlayed: Bool) async {
+    let srv = item.server ?? activeServer
+    guard !srv.isEmpty, busyActionItemID == nil else { return }
+    busyActionItemID = item.itemId
+    defer { busyActionItemID = nil }
+    do {
+      let confirmed = try await NativeMediaServerCardActions.setPlayed(
+        session: session,
+        server: srv,
+        itemID: item.itemId,
+        played: targetPlayed
+      )
+      updateLocalItem(itemID: item.itemId) {
+        $0.updatingCardState(
+          played: confirmed,
+          updatePlayed: true,
+          unplayedCount: confirmed ? 0 : nil,
+          updateUnplayedCount: confirmed
+        )
+      }
+      showFeedback(L10n.text(confirmed ? "已标记为已观看" : "已标记为未观看"), isError: false)
+    } catch {
+      showFeedback(
+        NativeMediaServerCardActions.errorMessage(from: error, fallback: L10n.text("修改观看状态失败")),
+        isError: true
+      )
+    }
+  }
+
+  /// 同步删除媒体服务器条目并在服务端确认后立即移除本地卡片。
+  private func performDelete(_ item: MediaServerBrowseItemDTO) async {
+    let srv = item.server ?? activeServer
+    guard !srv.isEmpty, busyActionItemID == nil else { return }
+    busyActionItemID = item.itemId
+    defer { busyActionItemID = nil }
+    do {
+      try await NativeMediaServerCardActions.deleteItem(
+        session: session,
+        server: srv,
+        itemID: item.itemId
+      )
+      removeItemLocally(server: srv, itemID: item.itemId)
+      showFeedback(L10n.text("已从媒体服务器删除"), isError: false)
+    } catch {
+      showFeedback(
+        NativeMediaServerCardActions.errorMessage(from: error, fallback: L10n.text("删除失败")),
+        isError: true
+      )
+    }
+  }
+
+  /// 在当前列表中原地更新单个卡片的本地投影。
+  private func updateLocalItem(
+    itemID: String, transform: (MediaServerBrowseItemDTO) -> MediaServerBrowseItemDTO
+  ) {
+    guard let idx = items.firstIndex(where: { $0.itemId == itemID }) else { return }
+    items[idx] = transform(items[idx])
+  }
+
+  /// 从当前媒体库网格与本地收藏集合中移除已删除的条目。
+  private func removeItemLocally(server: String, itemID: String) {
+    favoriteKeys.remove(favoriteKey(server: server, itemID: itemID))
+    let before = items.count
+    items.removeAll { ($0.server ?? activeServer) == server && $0.itemId == itemID }
+    if items.count < before, totalCount > 0 {
+      totalCount = max(0, totalCount - (before - items.count))
+    }
+  }
+
+  /// 展示底部轻提示并在短暂停留后自动收起。
+  private func showFeedback(_ text: String, isError: Bool) {
+    feedbackDismissTask?.cancel()
+    feedbackMessage = (text, isError)
+    feedbackDismissTask = Task {
+      try? await Task.sleep(for: .seconds(2.6))
+      guard !Task.isCancelled else { return }
+      feedbackMessage = nil
     }
   }
 }

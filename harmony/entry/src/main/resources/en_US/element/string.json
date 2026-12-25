@@ -1469,6 +1469,10 @@
       "value": "Ignore duration"
     },
     {
+      "name": "mp_3f66909a",
+      "value": "Marked as Watched"
+    },
+    {
       "name": "mp_3f8d8bf6",
       "value": "Member"
     },
@@ -1599,6 +1603,10 @@
     {
       "name": "mp_45b9874b",
       "value": "Total imports"
+    },
+    {
+      "name": "mp_45bb636e",
+      "value": "Failed to update watched state"
     },
     {
       "name": "mp_45ced2ef",
@@ -2021,6 +2029,10 @@
       "value": "Picture in Picture is not ready. Wait for the video to start, then try again."
     },
     {
+      "name": "mp_588f46a8",
+      "value": "Mark as Watched"
+    },
+    {
       "name": "mp_58ce18ea",
       "value": "Transfer & Directories"
     },
@@ -2395,6 +2407,10 @@
     {
       "name": "mp_69aaa78b",
       "value": "Clear Address"
+    },
+    {
+      "name": "mp_69e24679",
+      "value": "Deleted from Media Server"
     },
     {
       "name": "mp_6_50_api_key_f3631cf2",
@@ -2993,6 +3009,10 @@
       "value": "Western"
     },
     {
+      "name": "mp_88d4d7ba",
+      "value": "Delete Media"
+    },
+    {
       "name": "mp_88f1fef7",
       "value": "Seeding time limit"
     },
@@ -3039,6 +3059,10 @@
     {
       "name": "mp_89e77dae",
       "value": "Now playing"
+    },
+    {
+      "name": "mp_8a06ba37",
+      "value": "Marked as Unwatched"
     },
     {
       "name": "mp_8a0c8397",
@@ -3111,6 +3135,10 @@
     {
       "name": "mp_8dd153b4",
       "value": "Delete item"
+    },
+    {
+      "name": "mp_8de61d92",
+      "value": "Add to Favorites"
     },
     {
       "name": "mp_8de89067",
@@ -3315,6 +3343,10 @@
     {
       "name": "mp_9c15ac62",
       "value": "Use the sort menu next to the path to change filters."
+    },
+    {
+      "name": "mp_9c51c398",
+      "value": "Delete \"%s\" from the media server? This will permanently remove the item and its media files from the server and cannot be undone."
     },
     {
       "name": "mp_9c619be3",
@@ -4599,6 +4631,10 @@
     {
       "name": "mp_cf4f090b",
       "value": "Rename"
+    },
+    {
+      "name": "mp_cf58f04a",
+      "value": "Mark as Unwatched"
     },
     {
       "name": "mp_cf79845d",

@@ -55,6 +55,7 @@ data class MediaCardItem(
     val serverItemType: String? = null,
     val played: Boolean? = null,
     val unplayedCount: Int? = null,
+    val favorite: Boolean? = null,
     val progressPercent: Int? = null,
     val subtitle: String? = null,
     val popularityCount: Int = 0,
@@ -110,6 +111,8 @@ data class ContinueWatchingItem(
     val serverType: String = "",
     val type: String = "电视剧",
     val link: String? = null,
+    val played: Boolean? = null,
+    val favorite: Boolean? = null,
 )
 
 /** 完整订阅条目（覆盖 iOS 订阅列表 + 订阅编辑 Sheet 全部字段）。 */
@@ -1255,6 +1258,7 @@ data class MediaServerBrowseItemDto(
     val unplayedCount: Int? = null,
     val tmdbId: Int? = null,
     val mediaId: String? = null,
+    val favorite: Boolean? = null,
 ) {
     /** 仅整剧和单季使用自身的非负未看集数，不从 childCount 或进度推算。 */
     val unplayedEpisodeCount: Int?

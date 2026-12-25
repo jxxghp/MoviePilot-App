@@ -179,6 +179,7 @@
 "修改时间（最新优先）" = "Date modified (newest first)";
 "修改时间（最早优先）" = "Date modified (oldest first)";
 "修改显示名称" = "Rename";
+"修改观看状态失败" = "Failed to update watched state";
 "做种时长" = "Seeding time";
 "做种时长 (分钟)" = "Seeding time (min)";
 "做种时间上限" = "Seeding time limit";
@@ -252,6 +253,7 @@
 "删除失败" = "Couldn’t delete";
 "删除失败，请检查登录密码后重试。" = "Could not delete the passkey. Check your sign-in password.";
 "删除失败，请稍后重试。" = "Couldn’t delete. Try again later.";
+"删除媒体" = "Delete Media";
 "删除字幕字体？" = "Delete Subtitle Font?";
 "删除已保存服务" = "Remove saved server";
 "删除已保存的服务？" = "Delete saved server?";
@@ -489,6 +491,7 @@
 "工作日 09:00" = "Weekdays at 09:00";
 "工作流" = "Workflows";
 "已仅删除整理记录。" = "Deleted the organization record only.";
+"已从媒体服务器删除" = "Deleted from Media Server";
 "已从整理队列移除「%@」。" = "Removed “%@” from the organization queue.";
 "已保存的服务" = "Saved servers";
 "已保留不在选项中的当前值。" = "Unlisted current values are kept.";
@@ -548,6 +551,8 @@
 "已暂停" = "Paused";
 "已暂停任务" = "Task paused";
 "已更新下载任务。" = "Download task updated.";
+"已标记为已观看" = "Marked as Watched";
+"已标记为未观看" = "Marked as Unwatched";
 "已添加 NAS「%@」" = "Added NAS “%@”";
 "已清理" = "Cleared";
 "已清理 Vue 插件本地缓存" = "Cleared local Vue plugin cache";
@@ -1030,6 +1035,8 @@
 "标准缓冲" = "Standard";
 "标签" = "Tags";
 "标签与 Tracker" = "Tags and trackers";
+"标记为已观看" = "Mark as Watched";
+"标记为未观看" = "Mark as Unwatched";
 "核心配置" = "Core Settings";
 "根目录" = "Root folder";
 "根目录：%@" = "Root folder: %@";
@@ -1124,6 +1131,7 @@
 "添加到整理队列" = "Add to queue";
 "添加失败，请检查实例配置和 App 的域名关联后重试。" = "Could not add the passkey. Check instance settings and the app domain association.";
 "添加小组件" = "Add widgets";
+"添加收藏" = "Add to Favorites";
 "添加文件夹" = "Add folder";
 "添加服务" = "Add server";
 "添加通行密钥" = "Add passkey";
@@ -1216,6 +1224,7 @@
 "硬链接" = "Hard link";
 "确定" = "Confirm";
 "确定要从下载器「%@」中删除任务「%@」及其源文件吗？此操作不可撤销。" = "In “%@”, delete the task “%@” and its files? This cannot be undone.";
+"确定要从媒体服务器删除「%@」吗？此操作会同步删除媒体服务器中的对应条目及媒体文件，且无法恢复。" = "Delete \"%@\" from the media server? This will permanently remove the item and its media files from the server and cannot be undone.";
 "确定要退出当前账号「%@」吗？" = "Sign out of “%@”?";
 "确认" = "Confirm";
 "确认删除" = "Delete";

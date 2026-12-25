@@ -3765,6 +3765,31 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 删除媒体服务器条目必须校验 `POST /mediaserver/delete` 确认回执，并透传服务端拒绝原因。 */
+    @Test fun deleteMediaServerItemRequiresConfirmedReceipt() = runBlocking {
+        ApiFixture().use { api ->
+            val repo = repository()
+            api.login(repo, "deleter")
+            var body = ""
+            api.route = { exchange ->
+                assertTrue(exchange.requestURI.path.endsWith("/mediaserver/delete"))
+                body = exchange.requestBody.reader().readText()
+                exchange.reply(200, """{"success":true,"data":true}""")
+            }
+            assertTrue(repo.deleteMediaServerItem("Home", "item-42").isSuccess)
+            assertTrue(body.contains("\"server\":\"Home\""))
+            assertTrue(body.contains("\"item_id\":\"item-42\""))
+
+            api.route = { it.reply(200, """{"success":true,"data":false}""") }
+            assertTrue(repo.deleteMediaServerItem("Home", "item-42").isFailure)
+
+            api.route = { it.reply(403, """{"detail":"媒体服务器拒绝删除，请检查账号删除权限或服务器设置"}""") }
+            val denied = repo.deleteMediaServerItem("Home", "item-42")
+            assertTrue(denied.isFailure)
+            assertEquals("媒体服务器拒绝删除，请检查账号删除权限或服务器设置", denied.exceptionOrNull()?.message)
+        }
+    }
+
     /** 真实详情 HTTP 响应解析各段独立 ID、媒体源、时长；字段缺失时兼容旧后端。 */
     @Test fun mediaServerDetailDecodesMultipartAndLegacyResponses() = runBlocking {
         ApiFixture().use { api ->

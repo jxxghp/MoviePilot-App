@@ -368,6 +368,7 @@
     <string name="mp_3f03d07f" formatted="false">分享者：%1$s</string>
     <string name="mp_3f2244c9" formatted="false">檔案管理</string>
     <string name="mp_3f33bc49" formatted="false">忽略時長</string>
+    <string name="mp_3f66909a" formatted="false">已標記為已觀看</string>
     <string name="mp_3f8d8bf6" formatted="false">一般成員</string>
     <string name="mp_3fa69858" formatted="false">媒體辨識</string>
     <string name="mp_3fc467df" formatted="false">留空時由外掛決定執行規則。</string>
@@ -401,6 +402,7 @@
     <string name="mp_45718afa" formatted="false">熱門劇集</string>
     <string name="mp_4584cd2c" formatted="false">新檔名</string>
     <string name="mp_45b9874b" formatted="false">總入庫</string>
+    <string name="mp_45bb636e" formatted="false">修改觀看狀態失敗</string>
     <string name="mp_45ced2ef" formatted="false">自適應原始畫質</string>
     <string name="mp_45f0de6e" formatted="false">重新命名檔案</string>
     <string name="mp_461189f1" formatted="false">音訊</string>
@@ -506,6 +508,7 @@
     <string name="mp_57fce0c4" formatted="false">待審批</string>
     <string name="mp_5815c2ca" formatted="false">豆瓣電影</string>
     <string name="mp_58421bd3" formatted="false">暫時無法開啟子母畫面，請等待影片開始播放後重試。</string>
+    <string name="mp_588f46a8" formatted="false">標記為已觀看</string>
     <string name="mp_58ce18ea" formatted="false">整理與目錄</string>
     <string name="mp_591f3aa5" formatted="false">移動</string>
     <string name="mp_5939b702" formatted="false">自訂我的模組</string>
@@ -600,6 +603,7 @@
     <string name="mp_69521d02" formatted="false">音樂探索</string>
     <string name="mp_69aa66cc" formatted="false">社群分享</string>
     <string name="mp_69aaa78b" formatted="false">清除位址</string>
+    <string name="mp_69e24679" formatted="false">已從媒體伺服器刪除</string>
     <string name="mp_6_50_api_key_f3631cf2" formatted="false">密碼為 6–50 位，至少包含字母、數字、符號中的兩類。API Key 僅提交至此服務。</string>
     <string name="mp_6_acc819f9" formatted="false">請輸入驗證器目前顯示的 6 位數驗證碼，即將到期時請等待刷新。</string>
     <string name="mp_6_e478600e" formatted="false">請輸入身份驗證器中的 6 位驗證碼。</string>
@@ -749,6 +753,7 @@
     <string name="mp_875b23e9" formatted="false">媒體辨識與定位（選填）</string>
     <string name="mp_878af01d" formatted="false">底部彈幕</string>
     <string name="mp_886237e7" formatted="false">西部</string>
+    <string name="mp_88d4d7ba" formatted="false">刪除媒體</string>
     <string name="mp_88f1fef7" formatted="false">做種時間上限</string>
     <string name="mp_88f4626a" formatted="false">已清除「%1$s」儲存的密碼</string>
     <string name="mp_89121f40" formatted="false">刪除已儲存服務</string>
@@ -761,6 +766,7 @@
     <string name="mp_89a13d65" formatted="false">已將「%1$s」加入我的訂閱。</string>
     <string name="mp_89c02519" formatted="false">已複製來源路徑。</string>
     <string name="mp_89e77dae" formatted="false">當前播放</string>
+    <string name="mp_8a06ba37" formatted="false">已標記為未觀看</string>
     <string name="mp_8a0c8397" formatted="false">上移</string>
     <string name="mp_8a391350" formatted="false">標準分層</string>
     <string name="mp_8a3f8302" formatted="false">本月 +%1$s</string>
@@ -779,6 +785,7 @@
     <string name="mp_8ca4a7b3" formatted="false">動漫</string>
     <string name="mp_8d8943ae" formatted="false">科幻</string>
     <string name="mp_8dd153b4" formatted="false">刪除項目</string>
+    <string name="mp_8de61d92" formatted="false">加入收藏</string>
     <string name="mp_8de89067" formatted="false">通知與智慧</string>
     <string name="mp_8f085bab" formatted="false">已保存的服務</string>
     <string name="mp_8f468b9f" formatted="false">複製工作名稱</string>
@@ -830,6 +837,7 @@
     <string name="mp_9b64b185" formatted="false">彈幕已開啟</string>
     <string name="mp_9bc7d84c" formatted="false">至：%1$s</string>
     <string name="mp_9c15ac62" formatted="false">可在路徑列右側的排序選單調整篩選條件。</string>
+    <string name="mp_9c51c398" formatted="false">確定要從媒體伺服器刪除「%1$s」嗎？此操作會同步刪除媒體伺服器中的對應項目及媒體檔案，且無法復原。</string>
     <string name="mp_9c619be3" formatted="false">實例與重新整理</string>
     <string name="mp_9c679efb" formatted="false">排程服務</string>
     <string name="mp_9c8c3048" formatted="false">無法儲存模組順序，請稍後重試。</string>
@@ -1151,6 +1159,7 @@
     <string name="mp_ce7e950b" formatted="false">鴻蒙智藍</string>
     <string name="mp_ce9fd54c" formatted="false">處理中…</string>
     <string name="mp_cf4f090b" formatted="false">修改顯示名稱</string>
+    <string name="mp_cf58f04a" formatted="false">標記為未觀看</string>
     <string name="mp_cf79845d" formatted="false">刪除失敗，請檢查登入密碼後重試。</string>
     <string name="mp_cloudflare_a5b966cd" formatted="false">Cloudflare</string>
     <string name="mp_cloudflare_access_03110be9" formatted="false">透過 Cloudflare Access 驗證</string>

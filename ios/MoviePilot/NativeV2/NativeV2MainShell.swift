@@ -85,6 +85,7 @@ struct NativeV2MainShell: View {
   @State private var restoredCapsuleSheetTarget: MinimizedPluginSession?
   @State private var deepLinkPluginTarget: DeepLinkPluginTarget?
   @State private var quickSubscribeEditorTarget: NativeQuickSubscribeEditorTarget?
+  @State private var pendingDeleteDiscoverMedia: NativeDiscoverMedia?
   @State private var userTabAvatar: UIImage?
   @State private var userTabAvatarInactive: UIImage?
   @AppStorage("nativeV2.showFloatingAssistant") private var showFloatingAssistant = true
@@ -473,6 +474,35 @@ struct NativeV2MainShell: View {
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotFavoritesDidChange)) { _ in
       guard canDiscover else { return }
       Task { await loadDiscovery(forceRefresh: true) }
+    }
+    .onReceive(
+      NotificationCenter.default.publisher(for: .moviePilotMediaServerItemDidDelete)
+    ) { _ in
+      guard canDiscover else { return }
+      Task { await loadDiscovery(forceRefresh: true) }
+    }
+    .alert(
+      t("删除媒体"),
+      isPresented: Binding(
+        get: { pendingDeleteDiscoverMedia != nil },
+        set: { if !$0 { pendingDeleteDiscoverMedia = nil } }
+      ),
+      presenting: pendingDeleteDiscoverMedia
+    ) { target in
+      Button(t("取消"), role: .cancel) {
+        pendingDeleteDiscoverMedia = nil
+      }
+      Button(t("确认删除"), role: .destructive) {
+        pendingDeleteDiscoverMedia = nil
+        Task { await deleteMediaServerFromDiscover(target) }
+      }
+    } message: { target in
+      Text(
+        String(
+          format: t(
+            "确定要从媒体服务器删除「%@」吗？此操作会同步删除媒体服务器中的对应条目及媒体文件，且无法恢复。"
+          ), target.title)
+      )
     }
     .onChange(of: snapshot.user.permissions) { _ in
       if !canDiscover {
@@ -1465,6 +1495,15 @@ struct NativeV2MainShell: View {
           } else if let identity = mediaIdentities[item.media.id] {
             discoverPath.append(.media(identity, zoomSourceID: zoomSourceID))
           }
+        },
+        onToggleMediaServerFavorite: { media in
+          Task { await toggleMediaServerFavoriteFromDiscover(media) }
+        },
+        onToggleMediaServerPlayed: { media, targetPlayed in
+          Task { await toggleMediaServerPlayedFromDiscover(media, played: targetPlayed) }
+        },
+        onDeleteMediaServerItem: { media in
+          pendingDeleteDiscoverMedia = media
         },
         onManageModules: { showsModuleSheet = true },
         onLoadMoreRail: { railID in
@@ -3090,6 +3129,71 @@ struct NativeV2MainShell: View {
     }
   }
 
+  /// 从发现页媒体服务器卡片快捷切换收藏状态。
+  private func toggleMediaServerFavoriteFromDiscover(_ media: NativeDiscoverMedia) async {
+    guard let itemID = media.mediaServerItemID, !itemID.isEmpty else { return }
+    let srv = media.mediaServerName ?? latestServerName ?? ""
+    guard !srv.isEmpty else { return }
+    do {
+      let confirmed = try await NativeMediaServerCardActions.setFavorite(
+        session: session,
+        server: srv,
+        itemID: itemID,
+        favorite: !media.isFavorited,
+        title: media.title,
+        itemType: media.mediaServerItemType,
+        year: media.year,
+        useCookies: media.useCookies
+      )
+      routeHub.postBanner(t(confirmed ? "已收藏" : "已取消收藏"))
+    } catch {
+      routeHub.postBanner(
+        NativeMediaServerCardActions.errorMessage(from: error, fallback: t("收藏操作失败"))
+      )
+    }
+  }
+
+  /// 从发现页媒体服务器卡片快捷修改观看状态并同步到媒体服务器。
+  private func toggleMediaServerPlayedFromDiscover(
+    _ media: NativeDiscoverMedia, played: Bool
+  ) async {
+    guard let itemID = media.mediaServerItemID, !itemID.isEmpty else { return }
+    let srv = media.mediaServerName ?? latestServerName ?? ""
+    guard !srv.isEmpty else { return }
+    do {
+      let confirmed = try await NativeMediaServerCardActions.setPlayed(
+        session: session,
+        server: srv,
+        itemID: itemID,
+        played: played
+      )
+      routeHub.postBanner(t(confirmed ? "已标记为已观看" : "已标记为未观看"))
+    } catch {
+      routeHub.postBanner(
+        NativeMediaServerCardActions.errorMessage(from: error, fallback: t("修改观看状态失败"))
+      )
+    }
+  }
+
+  /// 从发现页媒体服务器卡片确认删除条目并同步到媒体服务器。
+  private func deleteMediaServerFromDiscover(_ media: NativeDiscoverMedia) async {
+    guard let itemID = media.mediaServerItemID, !itemID.isEmpty else { return }
+    let srv = media.mediaServerName ?? latestServerName ?? ""
+    guard !srv.isEmpty else { return }
+    do {
+      try await NativeMediaServerCardActions.deleteItem(
+        session: session,
+        server: srv,
+        itemID: itemID
+      )
+      routeHub.postBanner(t("已从媒体服务器删除"))
+    } catch {
+      routeHub.postBanner(
+        NativeMediaServerCardActions.errorMessage(from: error, fallback: t("删除失败"))
+      )
+    }
+  }
+
   /// 从发现卡片右键快捷订阅媒体（自动兼容影视与音乐类型）。
   private func quickSubscribeFromDiscover(_ media: NativeDiscoverMedia) async {
     guard canSubscribe else {
@@ -3265,7 +3369,8 @@ struct NativeV2MainShell: View {
       useCookies: item.useCookies ?? false,
       mediaServerItemID: rawItemID,
       mediaServerName: resolvedServer,
-      mediaServerItemType: item.type
+      mediaServerItemType: item.type,
+      isFavorited: item.favorite == true
     )
     return NativeDiscoverProgress(
       media: media, progress: normalized,
@@ -3294,7 +3399,8 @@ struct NativeV2MainShell: View {
       mediaServerItemType: item.itemType ?? item.type,
       watchState: MediaServerWatchState(
         itemType: item.itemType ?? item.type, played: item.played, unplayedCount: item.unplayedCount
-      )
+      ),
+      isFavorited: item.favorite ?? (idPrefix == "favorite")
     )
   }
 
@@ -4304,10 +4410,11 @@ private struct NativeMediaServerPlayItem: Decodable, Sendable {
   let itemType: String?
   let played: Bool?
   let unplayedCount: Int?
+  let favorite: Bool?
 
   /// 映射 MediaServerPlayItem 的稳定字段。
   private enum CodingKeys: String, CodingKey {
-    case id, server, type, title, subtitle, year, image, percent, played
+    case id, server, type, title, subtitle, year, image, percent, played, favorite
     case itemID = "item_id"
     case useCookies = "use_cookies"
     case itemType = "item_type"

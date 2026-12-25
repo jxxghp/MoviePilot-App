@@ -109,6 +109,7 @@ export interface MpMediaItem {
   serverItemType?: string;
   played?: boolean;
   unplayedCount?: number;
+  favorite?: boolean;
   subtitle: string;
   percent: number;
   serverName: string;
@@ -3878,6 +3879,7 @@ export class MoviePilotRepository {
       unplayedCount: typeof r['unplayed_count'] === 'number' &&
         Number.isInteger(r['unplayed_count'] as number) && (r['unplayed_count'] as number) >= 0 ?
         r['unplayed_count'] as number : undefined,
+      favorite: typeof r['favorite'] === 'boolean' ? r['favorite'] as boolean : undefined,
       subtitle: subText,
       percent: Math.round(rawPercent),
       serverName: strVal(r, 'server'),
@@ -4083,6 +4085,7 @@ export class MoviePilotRepository {
       const it = this.parseMediaItem(arr[i], 'mediaserver');
       if (it) {
         it.inLibrary = true;
+        it.favorite = true;
         if (!it.serverItemId && it.id.length > 0) { it.serverItemId = it.id; }
         out.push(it);
       }
@@ -4126,6 +4129,64 @@ export class MoviePilotRepository {
       return { success: true, message: favorite ? '已收藏' : '已取消收藏' };
     } catch {
       return { success: false, message: '收藏操作失败，请检查网络后重试' };
+    }
+  }
+
+  /**
+   * 基于媒体卡片模型快捷设置当前用户收藏状态（`POST /api/v1/mediaserver/favorite`）。
+   */
+  async setMediaServerFavoriteForItem(
+    item: MpMediaItem,
+    server: string,
+    favorite: boolean
+  ): Promise<MpMediaServerPlayedResult> {
+    const itemId = (item.serverItemId && item.serverItemId.length > 0) ? item.serverItemId : item.id;
+    const origin = this.baseUrl;
+    const token = this.token;
+    try {
+      const payload: Record<string, Object> = {
+        'server': server,
+        'item_id': itemId,
+        'favorite': favorite
+      };
+      if (item.title.length > 0) { payload['title'] = item.title; }
+      if (item.serverItemType && item.serverItemType.length > 0) { payload['item_type'] = item.serverItemType; }
+      if (item.type.length > 0) { payload['media_type'] = item.type; }
+      if (item.year.length > 0) { payload['year'] = item.year; }
+      if (item.playUrl.length > 0) { payload['link'] = item.playUrl; }
+      const resp = await this.postJson(['mediaserver', 'favorite'], JSON.stringify(payload));
+      if (origin !== this.baseUrl || token !== this.token) {
+        return { success: false, message: '请求所属会话已切换' };
+      }
+      const receipt = asRec(parseJsonSafe(resp.body));
+      if (resp.status < 200 || resp.status >= 300 || !receipt || receipt['success'] !== true || receipt['data'] !== favorite) {
+        return { success: false, message: this.extractErrorDetail(resp.body, '收藏操作失败') };
+      }
+      return { success: true, message: favorite ? '已收藏' : '已取消收藏' };
+    } catch {
+      return { success: false, message: '收藏操作失败，请检查网络后重试' };
+    }
+  }
+
+  /**
+   * 同步删除媒体服务器中的指定条目（`POST /api/v1/mediaserver/delete`），仅在服务端明确确认时返回成功。
+   */
+  async deleteMediaServerItem(server: string, itemId: string): Promise<MpMediaServerPlayedResult> {
+    const origin = this.baseUrl;
+    const token = this.token;
+    try {
+      const payload: Record<string, Object> = { 'server': server, 'item_id': itemId };
+      const resp = await this.postJson(['mediaserver', 'delete'], JSON.stringify(payload));
+      if (origin !== this.baseUrl || token !== this.token) {
+        return { success: false, message: '请求所属会话已切换' };
+      }
+      const receipt = asRec(parseJsonSafe(resp.body));
+      if (resp.status < 200 || resp.status >= 300 || !receipt || receipt['success'] !== true || receipt['data'] !== true) {
+        return { success: false, message: this.extractErrorDetail(resp.body, '删除失败') };
+      }
+      return { success: true, message: '已从媒体服务器删除' };
+    } catch {
+      return { success: false, message: '删除失败，请检查网络与媒体服务器权限' };
     }
   }
 

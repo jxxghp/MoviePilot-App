@@ -520,6 +520,7 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
   public let playedPercentage: Double?
   public let resumePositionMs: Int?
   public let useCookies: Bool?
+  public let favorite: Bool?
 
   public var id: String { "\(server ?? "srv"):\(itemId)" }
   public var kind: MediaServerItemKind { MediaServerItemKind(rawItemType: itemType) }
@@ -576,7 +577,7 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
   }
 
   private enum CodingKeys: String, CodingKey {
-    case server, title, subtitle, overview, rating, poster, backdrop, thumb, played
+    case server, title, subtitle, overview, rating, poster, backdrop, thumb, played, favorite
     case criticRating = "critic_rating"
     case itemId = "item_id"
     case serverType = "server_type"
@@ -627,7 +628,8 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     unplayedCount: Int? = nil,
     playedPercentage: Double? = nil,
     resumePositionMs: Int? = nil,
-    useCookies: Bool? = nil
+    useCookies: Bool? = nil,
+    favorite: Bool? = nil
   ) {
     self.itemId = itemId
     self.server = server
@@ -657,6 +659,7 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     self.playedPercentage = playedPercentage
     self.resumePositionMs = resumePositionMs
     self.useCookies = useCookies
+    self.favorite = favorite
   }
 
   /// 解码当前条目的观看数据；旧后端未返回计数或给出非法值时保持未知。
@@ -693,6 +696,49 @@ public struct MediaServerBrowseItemDTO: Decodable, Identifiable, Hashable, Senda
     playedPercentage = try container.decodeIfPresent(Double.self, forKey: .playedPercentage)
     resumePositionMs = try container.decodeIfPresent(Int.self, forKey: .resumePositionMs)
     useCookies = try container.decodeIfPresent(Bool.self, forKey: .useCookies)
+    favorite = try? container.decodeIfPresent(Bool.self, forKey: .favorite)
+  }
+
+  /// 生成仅更新观看或收藏状态的副本，保留其余元数据供卡片立即刷新。
+  public func updatingCardState(
+    played: Bool? = nil,
+    updatePlayed: Bool = false,
+    unplayedCount: Int? = nil,
+    updateUnplayedCount: Bool = false,
+    favorite: Bool? = nil,
+    updateFavorite: Bool = false
+  ) -> MediaServerBrowseItemDTO {
+    MediaServerBrowseItemDTO(
+      itemId: itemId,
+      server: server,
+      serverType: serverType,
+      itemType: itemType,
+      mediaType: mediaType,
+      title: title,
+      originalTitle: originalTitle,
+      subtitle: subtitle,
+      overview: overview,
+      year: yearScalar?.value,
+      premiereDate: premiereDate,
+      rating: rating,
+      criticRating: criticRating,
+      durationMs: durationMs,
+      poster: poster,
+      backdrop: backdrop,
+      thumb: thumb,
+      seriesId: seriesId,
+      seriesName: seriesName,
+      seasonId: seasonId,
+      seasonNumber: seasonNumber,
+      episodeNumber: episodeNumber,
+      childCount: childCount,
+      played: updatePlayed ? played : self.played,
+      unplayedCount: updateUnplayedCount ? unplayedCount : self.unplayedCount,
+      playedPercentage: updatePlayed ? (played == true ? 100 : 0) : playedPercentage,
+      resumePositionMs: updatePlayed ? 0 : resumePositionMs,
+      useCookies: useCookies,
+      favorite: updateFavorite ? favorite : self.favorite
+    )
   }
 }
 

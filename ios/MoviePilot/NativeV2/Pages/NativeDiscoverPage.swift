@@ -118,6 +118,7 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
   let mediaServerName: String?
   let mediaServerItemType: String?
   let watchState: MediaServerWatchState?
+  let isFavorited: Bool
 
   /// 后端尚无海报时 posterReference 可为空，卡片显示克制的原生缺图态。
   init(
@@ -128,7 +129,8 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
     mediaServerItemID: String? = nil,
     mediaServerName: String? = nil,
     mediaServerItemType: String? = nil,
-    watchState: MediaServerWatchState? = nil
+    watchState: MediaServerWatchState? = nil,
+    isFavorited: Bool = false
   ) {
     self.id = id
     self.title = title
@@ -142,6 +144,7 @@ struct NativeDiscoverMedia: Identifiable, Hashable {
     self.mediaServerName = mediaServerName
     self.mediaServerItemType = mediaServerItemType
     self.watchState = watchState
+    self.isFavorited = isFavorited
   }
 }
 
@@ -404,6 +407,9 @@ struct NativeDiscoverPage: View {
   let onOpenCategory: ((String) -> Void)?
   let onPlayContinueWatching: ((NativeDiscoverProgress) -> Void)?
   let onOpenContinueWatchingDetail: ((NativeDiscoverProgress, String?) -> Void)?
+  let onToggleMediaServerFavorite: ((NativeDiscoverMedia) -> Void)?
+  let onToggleMediaServerPlayed: ((NativeDiscoverMedia, Bool) -> Void)?
+  let onDeleteMediaServerItem: ((NativeDiscoverMedia) -> Void)?
   let onManageModules: (() -> Void)?
   let onLoadMoreRail: ((String) -> Void)?
   let loadingRailIDs: Set<String>
@@ -439,6 +445,9 @@ struct NativeDiscoverPage: View {
     onOpenCategory: ((String) -> Void)? = nil,
     onPlayContinueWatching: ((NativeDiscoverProgress) -> Void)? = nil,
     onOpenContinueWatchingDetail: ((NativeDiscoverProgress, String?) -> Void)? = nil,
+    onToggleMediaServerFavorite: ((NativeDiscoverMedia) -> Void)? = nil,
+    onToggleMediaServerPlayed: ((NativeDiscoverMedia, Bool) -> Void)? = nil,
+    onDeleteMediaServerItem: ((NativeDiscoverMedia) -> Void)? = nil,
     onManageModules: (() -> Void)? = nil,
     onLoadMoreRail: ((String) -> Void)? = nil,
     loadingRailIDs: Set<String> = [],
@@ -460,6 +469,9 @@ struct NativeDiscoverPage: View {
     self.onOpenCategory = onOpenCategory
     self.onPlayContinueWatching = onPlayContinueWatching
     self.onOpenContinueWatchingDetail = onOpenContinueWatchingDetail
+    self.onToggleMediaServerFavorite = onToggleMediaServerFavorite
+    self.onToggleMediaServerPlayed = onToggleMediaServerPlayed
+    self.onDeleteMediaServerItem = onDeleteMediaServerItem
     self.onManageModules = onManageModules
     self.onLoadMoreRail = onLoadMoreRail
     self.loadingRailIDs = loadingRailIDs
@@ -1071,6 +1083,7 @@ struct NativeDiscoverPage: View {
               } label: {
                 Label(t("查看详情"), systemImage: "info.circle")
               }
+              mediaServerCardContextMenuItems(for: item.media)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(
@@ -1084,6 +1097,42 @@ struct NativeDiscoverPage: View {
       }
       .modifier(NativeHorizontalEdgeMargins(horizontal: horizontalMargin))
       .scrollIndicators(.hidden)
+    }
+  }
+
+  /// 将任意发现页媒体服务器卡片的收藏、观看状态与删除操作统一装配到上下文菜单。
+  @ViewBuilder
+  private func mediaServerCardContextMenuItems(for item: NativeDiscoverMedia) -> some View {
+    if item.mediaServerItemID != nil {
+      if let onToggleMediaServerFavorite {
+        Button {
+          onToggleMediaServerFavorite(item)
+        } label: {
+          Label(
+            t(item.isFavorited ? "取消收藏" : "添加收藏"),
+            systemImage: item.isFavorited ? "heart.slash" : "heart"
+          )
+        }
+      }
+      if let onToggleMediaServerPlayed {
+        let isWatched = item.watchState?.showsWatchedBadge == true
+        Button {
+          onToggleMediaServerPlayed(item, !isWatched)
+        } label: {
+          Label(
+            t(isWatched ? "标记为未观看" : "标记为已观看"),
+            systemImage: isWatched ? "circle" : "checkmark.circle"
+          )
+        }
+      }
+      if let onDeleteMediaServerItem {
+        Divider()
+        Button(role: .destructive) {
+          onDeleteMediaServerItem(item)
+        } label: {
+          Label(t("删除"), systemImage: "trash")
+        }
+      }
     }
   }
 
@@ -1109,6 +1158,9 @@ struct NativeDiscoverPage: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
+                  if item.mediaServerItemID != nil {
+                    mediaServerCardContextMenuItems(for: item)
+                  }
                   if let onSubscribeMedia, item.identity != nil {
                     Button {
                       onSubscribeMedia(item)

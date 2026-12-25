@@ -3,9 +3,11 @@ package com.moviepilot.feature.discover
 import android.content.Context
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,8 +56,12 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderSpecial
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
@@ -66,6 +72,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -77,6 +84,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
@@ -142,6 +150,7 @@ import com.moviepilot.designsystem.NativeSectionHeader
 import com.moviepilot.designsystem.NativeTopStatusBarProgressiveBlur
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.moviePilotText
+import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
 import com.moviepilot.designsystem.petCardEdge
 import com.moviepilot.designsystem.rememberIsTelevision
@@ -322,7 +331,7 @@ private fun savePersistedDiscoverModules(context: Context, list: List<DiscoverMo
  *   豆瓣热映 / 豆瓣 Top250 / 最新入库 / 我的媒体库（纯封面+右上角数据角标）/ 分类浏览
  * - 支持自定义模块显隐与顺序编排并本地持久化。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DiscoverScreen(
     repository: MoviePilotRepository,
@@ -367,6 +376,9 @@ fun DiscoverScreen(
     val blurayPresence = remember { mutableStateMapOf<String, BlurayProbeResult>() }
     val blurayProbedKeys = remember { mutableSetOf<String>() }
     var pendingBlurayContinue by remember { mutableStateOf<PendingBlurayContinue?>(null) }
+    var pendingDeleteServerCard by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+    val discoverStrings = rememberMoviePilotStrings()
+    val discoverHaptic = androidx.compose.ui.platform.LocalHapticFeedback.current
 
     /** 继续播放（含分集队列）；蓝光弹窗与普通点击共用同一套请求构造。 */
     fun playContinue(
@@ -463,6 +475,13 @@ fun DiscoverScreen(
     var continueItems by remember { mutableStateOf(initialSnapshot?.continueWatching.orEmpty()) }
     var latestItems by remember { mutableStateOf(initialSnapshot?.latestItems.orEmpty()) }
     var favoriteItems by remember { mutableStateOf(initialSnapshot?.favoriteItems.orEmpty()) }
+    val favoriteKeySet = remember(favoriteItems) {
+        favoriteItems.mapNotNull { card ->
+            val id = card.serverItemId ?: card.mediaId
+            val srv = card.serverName.orEmpty()
+            if (id.isNullOrBlank() || srv.isBlank()) null else "$srv::$id"
+        }.toSet()
+    }
     var mediaLibraries by remember { mutableStateOf(initialSnapshot?.libraries.orEmpty()) }
     var extraRecommendSources by remember { mutableStateOf(initialSnapshot?.extraSources.orEmpty()) }
     val pluginRailItems = remember {
@@ -516,6 +535,90 @@ fun DiscoverScreen(
             extraSources = extraRecommendSources,
             extraRails = pluginRailItems.toMap(),
             mediaSyncedAtMs = mediaSyncedAtMs,
+        )
+    }
+
+    /** 媒体库资源卡片长按菜单：添加/取消收藏、标记已观看/未观看、删除并同步到媒体服务器。 */
+    @Composable
+    fun MediaServerCardQuickMenu(
+        server: String,
+        itemId: String,
+        title: String,
+        isFavorited: Boolean,
+        isWatched: Boolean,
+        serverType: String? = null,
+        itemType: String? = null,
+        mediaType: String? = null,
+        year: String? = null,
+        link: String? = null,
+        dismiss: () -> Unit,
+    ) {
+        DropdownMenuItem(
+            text = { Text(discoverStrings.text(if (isFavorited) "取消收藏" else "添加收藏")) },
+            leadingIcon = {
+                Icon(
+                    if (isFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = null,
+                    tint = if (isFavorited) Color(0xFFFF3B30) else colors.textPrimary,
+                )
+            },
+            onClick = {
+                dismiss()
+                if (server.isBlank() || itemId.isBlank()) return@DropdownMenuItem
+                scope.launch {
+                    val res = repository.setMediaServerFavorite(
+                        server = server,
+                        itemId = itemId,
+                        favorite = !isFavorited,
+                        title = title,
+                        serverType = serverType?.takeIf { it.isNotBlank() },
+                        itemType = itemType?.takeIf { it.isNotBlank() },
+                        mediaType = mediaType?.takeIf { it.isNotBlank() },
+                        year = year?.takeIf { it.isNotBlank() },
+                        link = link?.takeIf { it.isNotBlank() },
+                    )
+                    res.onSuccess { confirmed ->
+                        snackbar?.showSnackbar(discoverStrings.text(if (confirmed) "已收藏" else "已取消收藏"))
+                    }.onFailure { err ->
+                        snackbar?.showSnackbar(err.message ?: discoverStrings.text("收藏操作失败"))
+                    }
+                }
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(discoverStrings.text(if (isWatched) "标记为未观看" else "标记为已观看")) },
+            leadingIcon = {
+                Icon(
+                    if (isWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                dismiss()
+                if (server.isBlank() || itemId.isBlank()) return@DropdownMenuItem
+                val targetPlayed = !isWatched
+                scope.launch {
+                    val res = repository.setMediaServerPlayed(server, itemId, targetPlayed)
+                    res.onSuccess {
+                        snackbar?.showSnackbar(discoverStrings.text(if (targetPlayed) "已标记为已观看" else "已标记为未观看"))
+                    }.onFailure { err ->
+                        snackbar?.showSnackbar(err.message ?: discoverStrings.text("修改观看状态失败"))
+                    }
+                }
+            },
+        )
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = { Text(discoverStrings.text("删除"), color = colors.danger) },
+            leadingIcon = {
+                Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger)
+            },
+            onClick = {
+                dismiss()
+                if (server.isNotBlank() && itemId.isNotBlank()) {
+                    pendingDeleteServerCard = Triple(server, itemId, title)
+                }
+            },
         )
     }
 
@@ -682,6 +785,15 @@ fun DiscoverScreen(
     LaunchedEffect(repository) {
         repository.favoriteChanges.collect {
             favoriteItems = repository.fetchMediaServerFavorites()
+            syncDiscoverCache()
+        }
+    }
+
+    LaunchedEffect(repository) {
+        repository.deletedMediaServerItems.collect { (srv, deletedId) ->
+            continueItems = continueItems.filterNot { it.id == deletedId && (srv.isBlank() || it.server == srv) }
+            latestItems = latestItems.filterNot { (it.serverItemId ?: it.mediaId) == deletedId && (srv.isBlank() || it.serverName == srv) }
+            favoriteItems = favoriteItems.filterNot { (it.serverItemId ?: it.mediaId) == deletedId && (srv.isBlank() || it.serverName == srv) }
             syncDiscoverCache()
         }
     }
@@ -1084,10 +1196,14 @@ fun DiscoverScreen(
                                                     val probed = BlurayProbe.probe(cw.id, manifest) ?: return@LaunchedEffect
                                                     if (probed.isBluray && BlurayNative.supportsMenu(probed.isIso)) blurayPresence[cwKey] = probed
                                                 }
+                                                var cwMenuExpanded by remember(cw.id, cw.server) { mutableStateOf(false) }
+                                                val cwFavorited = cw.favorite == true || "${cw.server}::${cw.id}" in favoriteKeySet
+                                                Box(modifier = Modifier.width(landscapeCardWidth)) {
                                                 Column(
                                                     modifier = Modifier
-                                                        .width(landscapeCardWidth)
-                                                        .clickable {
+                                                        .fillMaxWidth()
+                                                        .combinedClickable(
+                                                            onClick = {
                                                             captureCwZoomSource()
                                                             scope.launch {
                                                                 val targetId = cw.id.takeIf { it.isNotBlank() }
@@ -1162,7 +1278,14 @@ fun DiscoverScreen(
                                                                     )
                                                                 }
                                                             }
-                                                        },
+                                                            },
+                                                            onLongClick = {
+                                                                if (cw.id.isNotBlank() && cw.server.isNotBlank()) {
+                                                                    discoverHaptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                                                    cwMenuExpanded = true
+                                                                }
+                                                            },
+                                                        ),
                                                 ) {
                                                     Box(
                                                         modifier = Modifier
@@ -1254,6 +1377,23 @@ fun DiscoverScreen(
                                                     if (cw.subtitle.isNotBlank()) {
                                                         Text(cw.subtitle, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     }
+                                                }
+                                                DropdownMenu(
+                                                    expanded = cwMenuExpanded,
+                                                    onDismissRequest = { cwMenuExpanded = false },
+                                                ) {
+                                                    MediaServerCardQuickMenu(
+                                                        server = cw.server,
+                                                        itemId = cw.id,
+                                                        title = cw.title,
+                                                        isFavorited = cwFavorited,
+                                                        isWatched = cw.played == true,
+                                                        serverType = cw.serverType,
+                                                        mediaType = cw.type,
+                                                        link = cw.link,
+                                                        dismiss = { cwMenuExpanded = false },
+                                                    )
+                                                }
                                                 }
                                             }
                                         }
@@ -1513,6 +1653,9 @@ fun DiscoverScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             items(visibleLatestItems, key = { "lat_${it.serverName}_${it.serverItemId}_${it.resolvedId}_${it.title}" }, contentType = { "poster" }) { item ->
+                                                val itemSrv = item.serverName.orEmpty()
+                                                val itemId = item.serverItemId ?: item.mediaId.orEmpty()
+                                                val itemFav = item.favorite == true || "$itemSrv::$itemId" in favoriteKeySet
                                                 NativePosterCard(
                                                     title = item.title,
                                                     year = item.year,
@@ -1521,6 +1664,22 @@ fun DiscoverScreen(
                                                     unplayedCount = item.unplayedEpisodeCount,
                                                     watched = item.showsWatchedBadge,
                                                     onClick = { onOpenMedia(item) },
+                                                    contextMenuContent = if (itemSrv.isNotBlank() && itemId.isNotBlank()) {
+                                                        { dismiss ->
+                                                            MediaServerCardQuickMenu(
+                                                                server = itemSrv,
+                                                                itemId = itemId,
+                                                                title = item.title,
+                                                                isFavorited = itemFav,
+                                                                isWatched = item.showsWatchedBadge || item.played == true,
+                                                                serverType = item.serverType,
+                                                                itemType = item.serverItemType,
+                                                                mediaType = item.type,
+                                                                year = item.year,
+                                                                dismiss = dismiss,
+                                                            )
+                                                        }
+                                                    } else null,
                                                     modifier = Modifier.width(posterWidth),
                                                 )
                                             }
@@ -1541,6 +1700,8 @@ fun DiscoverScreen(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                         ) {
                                             items(visibleFavoriteItems, key = { "fav_${it.serverName}_${it.serverItemId}_${it.resolvedId}_${it.title}" }, contentType = { "poster" }) { item ->
+                                                val itemSrv = item.serverName.orEmpty()
+                                                val itemId = item.serverItemId ?: item.mediaId.orEmpty()
                                                 NativePosterCard(
                                                     title = item.title,
                                                     year = item.year,
@@ -1549,6 +1710,22 @@ fun DiscoverScreen(
                                                     unplayedCount = item.unplayedEpisodeCount,
                                                     watched = item.showsWatchedBadge,
                                                     onClick = { onOpenMedia(item) },
+                                                    contextMenuContent = if (itemSrv.isNotBlank() && itemId.isNotBlank()) {
+                                                        { dismiss ->
+                                                            MediaServerCardQuickMenu(
+                                                                server = itemSrv,
+                                                                itemId = itemId,
+                                                                title = item.title,
+                                                                isFavorited = true,
+                                                                isWatched = item.showsWatchedBadge || item.played == true,
+                                                                serverType = item.serverType,
+                                                                itemType = item.serverItemType,
+                                                                mediaType = item.type,
+                                                                year = item.year,
+                                                                dismiss = dismiss,
+                                                            )
+                                                        }
+                                                    } else null,
                                                     modifier = Modifier.width(posterWidth),
                                                 )
                                             }
@@ -2062,6 +2239,44 @@ fun DiscoverScreen(
                     } else {
                         snackbar?.showSnackbar(msg)
                     }
+                }
+            },
+        )
+    }
+
+    pendingDeleteServerCard?.let { (srv, itemId, title) ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteServerCard = null },
+            title = { Text(discoverStrings.text("删除媒体")) },
+            text = {
+                Text(
+                    discoverStrings.text(
+                        "确定要从媒体服务器删除「%@」吗？此操作会同步删除媒体服务器中的对应条目及媒体文件，且无法恢复。",
+                        title,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.danger),
+                    onClick = {
+                        pendingDeleteServerCard = null
+                        scope.launch {
+                            val res = repository.deleteMediaServerItem(srv, itemId)
+                            res.onSuccess {
+                                snackbar?.showSnackbar(discoverStrings.text("已从媒体服务器删除"))
+                            }.onFailure { err ->
+                                snackbar?.showSnackbar(err.message ?: discoverStrings.text("删除失败"))
+                            }
+                        }
+                    },
+                ) {
+                    Text(discoverStrings.text("确认删除"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteServerCard = null }) {
+                    Text(discoverStrings.text("取消"))
                 }
             },
         )

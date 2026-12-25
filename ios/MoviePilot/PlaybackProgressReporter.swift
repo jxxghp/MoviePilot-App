@@ -11,6 +11,103 @@ extension Notification.Name {
   static let moviePilotWatchStateDidChange = Notification.Name("MoviePilot.WatchStateDidChange")
   /// 媒体库收藏状态变更后通知发现页及详情页同步刷新。
   static let moviePilotFavoritesDidChange = Notification.Name("MoviePilot.FavoritesDidChange")
+  /// 媒体服务器条目确认删除后通知媒体库与发现页立即移除卡片。
+  static let moviePilotMediaServerItemDidDelete = Notification.Name(
+    "MoviePilot.MediaServerItemDidDelete")
+}
+
+/// 媒体库卡片通用快捷操作客户端：封装收藏、观看状态与媒体服务器同步删除请求。
+@MainActor
+enum NativeMediaServerCardActions {
+  /// 设置或取消当前用户的媒体库条目收藏，成功后广播收藏刷新通知。
+  static func setFavorite(
+    session: NativeSession,
+    server: String,
+    itemID: String,
+    favorite: Bool,
+    title: String? = nil,
+    serverType: String? = nil,
+    itemType: String? = nil,
+    mediaType: String? = nil,
+    year: String? = nil,
+    link: String? = nil,
+    useCookies: Bool? = nil
+  ) async throws -> Bool {
+    var payload: [String: Any] = [
+      "server": server,
+      "item_id": itemID,
+      "favorite": favorite,
+    ]
+    if let title, !title.isEmpty { payload["title"] = title }
+    if let serverType, !serverType.isEmpty { payload["server_type"] = serverType }
+    if let itemType, !itemType.isEmpty { payload["item_type"] = itemType }
+    if let mediaType, !mediaType.isEmpty { payload["media_type"] = mediaType }
+    if let year, !year.isEmpty { payload["year"] = year }
+    if let link, !link.isEmpty { payload["link"] = link }
+    if let useCookies { payload["use_cookies"] = useCookies }
+    let body = try JSONSerialization.data(withJSONObject: payload)
+    let endpoint = try APIEndpoint(path: ["mediaserver", "favorite"], method: .post, body: body)
+    let confirmed = try await session.request(
+      endpoint, as: Bool.self, requiring: .init(category: .discovery)
+    ).value
+    NotificationCenter.default.post(name: .moviePilotFavoritesDidChange, object: nil)
+    return confirmed
+  }
+
+  /// 同步修改媒体服务器中的已观看/未观看状态，确认写入后广播观看状态刷新通知。
+  static func setPlayed(
+    session: NativeSession,
+    server: String,
+    itemID: String,
+    played: Bool
+  ) async throws -> Bool {
+    let body = try JSONSerialization.data(withJSONObject: [
+      "server": server,
+      "item_id": itemID,
+      "played": played,
+    ])
+    let endpoint = try APIEndpoint(path: ["mediaserver", "played"], method: .post, body: body)
+    let confirmed = try await session.request(
+      endpoint, as: Bool.self, requiring: .init(category: .discovery)
+    ).value
+    guard confirmed == played else { throw URLError(.badServerResponse) }
+    NotificationCenter.default.post(name: .moviePilotWatchStateDidChange, object: nil)
+    return confirmed
+  }
+
+  /// 同步删除媒体服务器中的指定条目，确认删除后广播删除与收藏刷新通知。
+  static func deleteItem(
+    session: NativeSession,
+    server: String,
+    itemID: String
+  ) async throws {
+    let body = try JSONSerialization.data(withJSONObject: [
+      "server": server,
+      "item_id": itemID,
+    ])
+    let endpoint = try APIEndpoint(path: ["mediaserver", "delete"], method: .post, body: body)
+    let confirmed = try await session.request(
+      endpoint, as: Bool.self, requiring: .init(category: .discovery)
+    ).value
+    guard confirmed else { throw URLError(.badServerResponse) }
+    NotificationCenter.default.post(
+      name: .moviePilotMediaServerItemDidDelete,
+      object: nil,
+      userInfo: ["server": server, "item_id": itemID]
+    )
+    NotificationCenter.default.post(name: .moviePilotFavoritesDidChange, object: nil)
+  }
+
+  /// 从错误中提取服务端可读中文提示，缺失时回退默认文案。
+  static func errorMessage(from error: Error, fallback: String) -> String {
+    let raw = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !raw.isEmpty, !raw.hasPrefix("The operation couldn’t be completed"),
+      !raw.hasPrefix("The operation couldn't be completed")
+    {
+      return raw
+    }
+    return fallback
+  }
 }
 
 /// 主线程托管的短时后台任务租约，确保播放器关闭后终态 `stopped` 请求能发出且满足 Swift 6 严格并发校验。

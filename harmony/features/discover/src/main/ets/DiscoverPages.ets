@@ -179,9 +179,23 @@ struct DiscoverMediaShelf {
   @Prop items: MpMediaItem[] = [];
   @Prop exploreKey: string = '';
   @Prop showWatchState: boolean = false;
+  @Prop favoriteKeys: string[] = [];
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onOpenExplore: (src: string) => void = () => {};
   onQuickEditSub: (sub: MpSubscribeItem) => void = () => {};
+  onMediaServerFavoriteChanged: (itemId: string, server: string, favorited: boolean) => void = () => {};
+  onMediaServerPlayedChanged: (itemId: string, server: string, played: boolean) => void = () => {};
+  onMediaServerDeleted: (itemId: string, server: string) => void = () => {};
+
+  /** 结合外部收藏键集合解析单张卡片的收藏覆盖值。 */
+  private favoriteOverrideFor(it: MpMediaItem): number {
+    const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
+    const key = `${it.serverName}::${sid}`;
+    if (this.favoriteKeys.includes(key)) {
+      return 1;
+    }
+    return 0;
+  }
 
   /** 海报架按模块传递角标语义，最新入库不复用已入库勾选。 */
   build() {
@@ -211,8 +225,18 @@ struct DiscoverMediaShelf {
                 item: it,
                 cardWidth: 116,
                 showWatchState: this.showWatchState,
+                isFavoritedOverride: this.favoriteOverrideFor(it),
                 onTap: () => this.onOpenMedia(it),
-                onQuickEditSub: (sub: MpSubscribeItem) => this.onQuickEditSub(sub)
+                onQuickEditSub: (sub: MpSubscribeItem) => this.onQuickEditSub(sub),
+                onMediaServerFavoriteChanged: (itemId: string, server: string, favorited: boolean) => {
+                  this.onMediaServerFavoriteChanged(itemId, server, favorited);
+                },
+                onMediaServerPlayedChanged: (itemId: string, server: string, played: boolean) => {
+                  this.onMediaServerPlayedChanged(itemId, server, played);
+                },
+                onMediaServerDeleted: (itemId: string, server: string) => {
+                  this.onMediaServerDeleted(itemId, server);
+                }
               })
             }, (it: MpMediaItem) => it.id)
           }
@@ -271,9 +295,84 @@ struct PosterCard {
   @Prop fillWidth: boolean = false;
   @Prop showPlayBadge: boolean = false;
   @Prop showWatchState: boolean = false;
+  @Prop defaultServerName: string = '';
+  @Prop isFavoritedOverride: number = 0;
   onTap: () => void = () => {};
   onQuickEditSub: (sub: MpSubscribeItem) => void = () => {};
+  onMediaServerFavoriteChanged: (itemId: string, server: string, favorited: boolean) => void = () => {};
+  onMediaServerPlayedChanged: (itemId: string, server: string, played: boolean) => void = () => {};
+  onMediaServerDeleted: (itemId: string, server: string) => void = () => {};
   private readonly zoomAnchorId: string = HarmonyMediaZoomStore.nextAnchorId('poster');
+
+  /** 解析当前媒体服务器条目标识。 */
+  private resolvedServerItemId(): string {
+    return (this.item.serverItemId && this.item.serverItemId.length > 0) ? this.item.serverItemId : this.item.id;
+  }
+
+  /** 解析当前媒体服务器配置名。 */
+  private resolvedServerName(): string {
+    return this.item.serverName.length > 0 ? this.item.serverName : this.defaultServerName;
+  }
+
+  /** 判断当前卡片是否属于媒体服务器资源卡片。 */
+  private isMediaServerCard(): boolean {
+    return (this.item.source === 'mediaserver' || this.item.source === 'library') &&
+      this.resolvedServerItemId().length > 0 && this.resolvedServerName().length > 0;
+  }
+
+  /** 判断当前卡片是否已被用户收藏。 */
+  private isFavorited(): boolean {
+    if (this.isFavoritedOverride > 0) { return true; }
+    if (this.isFavoritedOverride < 0) { return false; }
+    return this.item.favorite === true;
+  }
+
+  /** 递增全局收藏或观看状态同步版本，通知其他页面静默刷新。 */
+  private bumpSyncRevision(key: string): void {
+    const current = AppStorage.get<number>(key) ?? 0;
+    AppStorage.setOrCreate<number>(key, current + 1);
+  }
+
+  /** 弹出系统原生删除确认弹窗，确认后同步删除媒体服务器条目。 */
+  private confirmDeleteMediaServerItem(): void {
+    const srv = this.resolvedServerName();
+    const sid = this.resolvedServerItemId();
+    if (srv.length === 0 || sid.length === 0) { return; }
+    const msg = this.label(
+      '确定要从媒体服务器删除「%@」吗？此操作会同步删除媒体服务器中的对应条目及媒体文件，且无法恢复。',
+      this.item.title
+    );
+    try {
+      this.getUIContext().showAlertDialog({
+        title: this.label('删除媒体'),
+        message: msg,
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        primaryButton: {
+          value: this.label('取消'),
+          action: () => {}
+        },
+        secondaryButton: {
+          value: this.label('确认删除'),
+          fontColor: '#FF3B30',
+          action: () => {
+            this.executeDeleteMediaServerItem(srv, sid);
+          }
+        }
+      });
+    } catch { /* 页面已离开 */ }
+  }
+
+  /** 执行媒体服务器删除请求并通知宿主页面即时移除卡片。 */
+  private async executeDeleteMediaServerItem(srv: string, sid: string): Promise<void> {
+    const res = await MoviePilotRepository.shared().deleteMediaServerItem(srv, sid);
+    try { promptAction.showToast({ message: res.message, duration: 2200 }); } catch { /* ignore */ }
+    if (res.success) {
+      this.onMediaServerDeleted(sid, srv);
+      this.bumpSyncRevision(PLAYBACK_SYNC_REVISION_KEY);
+      this.bumpSyncRevision(FAVORITES_SYNC_REVISION_KEY);
+    }
+  }
 
   /** 只在整部剧或季上显示已有未看集数；未支持的数据保持未知。 */
   private unplayedEpisodeCount(): number | undefined {
@@ -290,11 +389,51 @@ struct PosterCard {
     return harmonyText(this.locale, this.getUIContext(), key, ...args);
   }
 
-  /** 海报快捷订阅成功后仅允许编辑已读回的规则。 */
+  /** 海报长按上下文菜单：媒体服务器卡片提供收藏/观看状态/删除，推荐卡片提供快捷添加订阅。 */
   @Builder
   private posterContextMenuBuilder() {
     Menu() {
-      if (!this.item.inLibrary && this.item.source !== 'mediaserver' && this.item.source !== 'library') {
+      if (this.isMediaServerCard()) {
+        MenuItem({ content: this.label(this.isFavorited() ? '取消收藏' : '添加收藏') })
+          .onClick(async () => {
+            const srv = this.resolvedServerName();
+            const sid = this.resolvedServerItemId();
+            const targetFav = !this.isFavorited();
+            const res = await MoviePilotRepository.shared().setMediaServerFavoriteForItem(this.item, srv, targetFav);
+            try {
+              promptAction.showToast({
+                message: res.success ? this.label(targetFav ? '已收藏' : '已取消收藏') : res.message,
+                duration: 2000
+              });
+            } catch { /* ignore */ }
+            if (res.success) {
+              this.onMediaServerFavoriteChanged(sid, srv, targetFav);
+              this.bumpSyncRevision(FAVORITES_SYNC_REVISION_KEY);
+            }
+          })
+        MenuItem({ content: this.label((this.showsWatchedBadge() || this.item.played === true) ? '标记为未观看' : '标记为已观看') })
+          .onClick(async () => {
+            const srv = this.resolvedServerName();
+            const sid = this.resolvedServerItemId();
+            const targetPlayed = !(this.showsWatchedBadge() || this.item.played === true);
+            const res = await MoviePilotRepository.shared().setMediaServerPlayed(srv, sid, targetPlayed);
+            try {
+              promptAction.showToast({
+                message: res.success ? this.label(targetPlayed ? '已标记为已观看' : '已标记为未观看') : res.message,
+                duration: 2200
+              });
+            } catch { /* ignore */ }
+            if (res.success) {
+              this.onMediaServerPlayedChanged(sid, srv, targetPlayed);
+              this.bumpSyncRevision(PLAYBACK_SYNC_REVISION_KEY);
+            }
+          })
+        MenuItem({ content: this.label('删除') })
+          .contentFontColor('#FF3B30')
+          .onClick(() => {
+            this.confirmDeleteMediaServerItem();
+          })
+      } else if (!this.item.inLibrary && this.item.source !== 'mediaserver' && this.item.source !== 'library') {
         MenuItem({ content: this.label('快捷添加订阅') })
           .onClick(async () => {
             const repo = MoviePilotRepository.shared();
@@ -1293,6 +1432,134 @@ export struct HarmonyDiscoverPage {
     .padding({ left: 16, right: 16 })
   }
 
+  /** 汇总发现页已知收藏键，供最新入库与继续观看卡片判断收藏状态。 */
+  private discoverFavoriteKeys(): string[] {
+    const keys: string[] = [];
+    for (let i = 0; i < this.favoriteItems.length; i++) {
+      const it = this.favoriteItems[i];
+      const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
+      if (it.serverName.length > 0 && sid.length > 0) {
+        keys.push(`${it.serverName}::${sid}`);
+      }
+    }
+    return keys;
+  }
+
+  /** 判断继续观看条目是否已被收藏。 */
+  private isContinueFavorited(entry: MpMediaItem): boolean {
+    const sid = (entry.serverItemId && entry.serverItemId.length > 0) ? entry.serverItemId : entry.id;
+    if (this.discoverFavoriteKeys().includes(`${entry.serverName}::${sid}`)) {
+      return true;
+    }
+    return entry.favorite === true;
+  }
+
+  /** 从发现页的继续观看、最新入库和我的收藏栏目中即时移除已删除条目。 */
+  private removeDeletedFromDiscover(itemId: string, server: string): void {
+    const keep = (it: MpMediaItem): boolean => {
+      const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
+      return !(sid === itemId && (server.length === 0 || it.serverName === server));
+    };
+    this.continueItems = this.continueItems.filter(keep);
+    this.recentItems = this.recentItems.filter(keep);
+    this.favoriteItems = this.favoriteItems.filter(keep);
+  }
+
+  /** 递增发现页关联的全局同步版本号。 */
+  private bumpDiscoverSyncRevision(key: string): void {
+    const current = AppStorage.get<number>(key) ?? 0;
+    AppStorage.setOrCreate<number>(key, current + 1);
+  }
+
+  /** 弹出原生确认框，确认后同步删除继续观看卡片对应的媒体服务器条目。 */
+  private confirmDeleteContinueItem(entry: MpMediaItem): void {
+    const srv = entry.serverName;
+    const sid = (entry.serverItemId && entry.serverItemId.length > 0) ? entry.serverItemId : entry.id;
+    if (srv.length === 0 || sid.length === 0) { return; }
+    try {
+      this.getUIContext().showAlertDialog({
+        title: this.label('删除媒体'),
+        message: this.label(
+          '确定要从媒体服务器删除「%@」吗？此操作会同步删除媒体服务器中的对应条目及媒体文件，且无法恢复。',
+          entry.title
+        ),
+        autoCancel: true,
+        alignment: DialogAlignment.Center,
+        primaryButton: {
+          value: this.label('取消'),
+          action: () => {}
+        },
+        secondaryButton: {
+          value: this.label('确认删除'),
+          fontColor: '#FF3B30',
+          action: () => {
+            this.executeDeleteContinueItem(srv, sid);
+          }
+        }
+      });
+    } catch { /* 页面已离开 */ }
+  }
+
+  /** 执行继续观看条目的媒体服务器删除操作。 */
+  private async executeDeleteContinueItem(srv: string, sid: string): Promise<void> {
+    const res = await MoviePilotRepository.shared().deleteMediaServerItem(srv, sid);
+    try { promptAction.showToast({ message: res.message, duration: 2200 }); } catch { /* ignore */ }
+    if (res.success) {
+      this.removeDeletedFromDiscover(sid, srv);
+      this.bumpDiscoverSyncRevision(PLAYBACK_SYNC_REVISION_KEY);
+      this.bumpDiscoverSyncRevision(FAVORITES_SYNC_REVISION_KEY);
+    }
+  }
+
+  /** 继续观看卡片长按上下文菜单：查看详情、添加/取消收藏、标记已观看/未观看与同步删除。 */
+  @Builder
+  private continueCardMenuBuilder(entry: MpMediaItem) {
+    Menu() {
+      MenuItem({ content: this.label('查看详情') })
+        .onClick(() => {
+          this.onOpenMedia(entry);
+        })
+      MenuItem({ content: this.label(this.isContinueFavorited(entry) ? '取消收藏' : '添加收藏') })
+        .onClick(async () => {
+          const srv = entry.serverName;
+          if (srv.length === 0) { return; }
+          const targetFav = !this.isContinueFavorited(entry);
+          const res = await MoviePilotRepository.shared().setMediaServerFavoriteForItem(entry, srv, targetFav);
+          try {
+            promptAction.showToast({
+              message: res.success ? this.label(targetFav ? '已收藏' : '已取消收藏') : res.message,
+              duration: 2000
+            });
+          } catch { /* ignore */ }
+          if (res.success) {
+            this.bumpDiscoverSyncRevision(FAVORITES_SYNC_REVISION_KEY);
+          }
+        })
+      MenuItem({ content: this.label(entry.played === true ? '标记为未观看' : '标记为已观看') })
+        .onClick(async () => {
+          const srv = entry.serverName;
+          const sid = (entry.serverItemId && entry.serverItemId.length > 0) ? entry.serverItemId : entry.id;
+          if (srv.length === 0 || sid.length === 0) { return; }
+          const targetPlayed = entry.played !== true;
+          const res = await MoviePilotRepository.shared().setMediaServerPlayed(srv, sid, targetPlayed);
+          try {
+            promptAction.showToast({
+              message: res.success ? this.label(targetPlayed ? '已标记为已观看' : '已标记为未观看') : res.message,
+              duration: 2200
+            });
+          } catch { /* ignore */ }
+          if (res.success) {
+            this.bumpDiscoverSyncRevision(PLAYBACK_SYNC_REVISION_KEY);
+          }
+        })
+      MenuItem({ content: this.label('删除') })
+        .contentFontColor('#FF3B30')
+        .onClick(() => {
+          this.confirmDeleteContinueItem(entry);
+        })
+    }
+  }
+
   /** 按稳定模块标识渲染当前语言对应的栏目。 */
   @Builder
   renderModuleById(modId: string) {
@@ -1395,6 +1662,7 @@ export struct HarmonyDiscoverPage {
                 HarmonyMediaZoomStore.captureById(this.getUIContext(), `mp_zoom_cw_${entry.id}`, 16);
                 this.playContinueItem(entry);
               })
+              .bindContextMenu(this.continueCardMenuBuilder(entry), ResponseType.LongPress)
             }, (entry: MpMediaItem) => entry.id)
           }
           .alignItems(VerticalAlign.Top)
@@ -1453,9 +1721,11 @@ export struct HarmonyDiscoverPage {
         seeAll: this.label('全部'),
         items: this.recentItems,
         showWatchState: true,
+        favoriteKeys: this.discoverFavoriteKeys(),
         exploreKey: '',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
-        onOpenExplore: (src: string) => this.onOpenExplore(src)
+        onOpenExplore: (src: string) => this.onOpenExplore(src),
+        onMediaServerDeleted: (itemId: string, server: string) => this.removeDeletedFromDiscover(itemId, server)
       })
     } else if (modId === 'favorites') {
       DiscoverMediaShelf({
@@ -1463,9 +1733,11 @@ export struct HarmonyDiscoverPage {
         seeAll: this.label('全部'),
         items: this.favoriteItems,
         showWatchState: true,
+        favoriteKeys: this.discoverFavoriteKeys(),
         exploreKey: '',
         onOpenMedia: (it: MpMediaItem) => this.onOpenMedia(it),
-        onOpenExplore: (src: string) => this.onOpenExplore(src)
+        onOpenExplore: (src: string) => this.onOpenExplore(src),
+        onMediaServerDeleted: (itemId: string, server: string) => this.removeDeletedFromDiscover(itemId, server)
       })
     } else if (modId === 'libraries') {
       this.librariesShelf()
@@ -1751,6 +2023,8 @@ export struct HarmonyMediaServerLibraryPage {
   private hasLoadedLibraries: boolean = false;
   private committedKeyword: string = '';
   @StorageProp(PLAYBACK_SYNC_REVISION_KEY) @Watch('onPlaybackRevisionChanged') playbackSyncRevision: number = 0;
+  @StorageProp(FAVORITES_SYNC_REVISION_KEY) @Watch('onFavoritesRevisionChanged') favoritesSyncRevision: number = 0;
+  @State private favoriteKeys: string[] = [];
   onBack: () => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onOpenPerson: (person: MpCastMember) => void = () => {};
@@ -1772,6 +2046,103 @@ export struct HarmonyMediaServerLibraryPage {
   /** 进入媒体库时读取当前账号的分库与保存的偏好。 */
   aboutToAppear(): void {
     this.initLibraries();
+    this.loadFavoriteKeys();
+  }
+
+  /** 收藏变更后刷新本页收藏键集合，确保长按菜单文案实时同步。 */
+  private onFavoritesRevisionChanged(): void {
+    this.loadFavoriteKeys();
+  }
+
+  /** 读取当前用户的收藏条目键集合，作为旧后端接口的收藏状态兜底。 */
+  private async loadFavoriteKeys(): Promise<void> {
+    try {
+      const favs = await MoviePilotRepository.shared().fetchMediaServerFavorites(100, 1);
+      const keys: string[] = [];
+      for (let i = 0; i < favs.length; i++) {
+        const sid = (favs[i].serverItemId && favs[i].serverItemId!.length > 0) ? favs[i].serverItemId! : favs[i].id;
+        if (favs[i].serverName.length > 0 && sid.length > 0) {
+          keys.push(`${favs[i].serverName}::${sid}`);
+        }
+      }
+      this.favoriteKeys = keys;
+    } catch { /* ignore */ }
+  }
+
+  /** 返回指定媒体库条目的收藏状态覆盖值。 */
+  private favoriteOverrideFor(it: MpMediaItem): number {
+    const srv = it.serverName || this.activeLib()?.serverName || this.initialServerName;
+    const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;
+    if (this.favoriteKeys.includes(`${srv}::${sid}`)) { return 1; }
+    if (it.favorite === true) { return 1; }
+    if (it.favorite === false) { return -1; }
+    return 0;
+  }
+
+  /** 原地更新单个卡片的收藏键集合。 */
+  private applyLocalFavoriteChange(itemId: string, server: string, favorited: boolean): void {
+    const key = `${server}::${itemId}`;
+    const next = this.favoriteKeys.filter((k: string) => k !== key);
+    if (favorited) { next.push(key); }
+    this.favoriteKeys = next;
+  }
+
+  /** 原地更新单个卡片的观看状态投影。 */
+  private applyLocalPlayedChange(itemId: string, played: boolean): void {
+    const next: MpMediaItem[] = [];
+    for (let i = 0; i < this.items.length; i++) {
+      const cur = this.items[i];
+      const sid = (cur.serverItemId && cur.serverItemId.length > 0) ? cur.serverItemId : cur.id;
+      if (sid === itemId) {
+        const updated: MpMediaItem = {
+          id: cur.id,
+          mediaId: cur.mediaId,
+          tmdbId: cur.tmdbId,
+          doubanId: cur.doubanId,
+          title: cur.title,
+          enTitle: cur.enTitle,
+          year: cur.year,
+          type: cur.type,
+          overview: cur.overview,
+          vote: cur.vote,
+          posterUrl: cur.posterUrl,
+          backdropUrl: cur.backdropUrl,
+          logoUrl: cur.logoUrl,
+          source: cur.source,
+          inLibrary: cur.inLibrary,
+          serverItemType: cur.serverItemType,
+          played: played,
+          unplayedCount: played ? 0 : cur.unplayedCount,
+          favorite: cur.favorite,
+          subtitle: cur.subtitle,
+          percent: played ? 100 : 0,
+          serverName: cur.serverName,
+          playUrl: cur.playUrl,
+          serverItemId: cur.serverItemId,
+          imdbId: cur.imdbId,
+          tvdbId: cur.tvdbId
+        };
+        next.push(updated);
+      } else {
+        next.push(cur);
+      }
+    }
+    this.items = next;
+  }
+
+  /** 从当前媒体库网格即时移除已删除条目并扣减总数。 */
+  private applyLocalDeleted(itemId: string, server: string): void {
+    const before = this.items.length;
+    this.items = this.items.filter((cur: MpMediaItem) => {
+      const sid = (cur.serverItemId && cur.serverItemId.length > 0) ? cur.serverItemId : cur.id;
+      const srv = cur.serverName || this.activeLib()?.serverName || this.initialServerName;
+      return !(sid === itemId && (server.length === 0 || srv === server));
+    });
+    const removed = before - this.items.length;
+    if (removed > 0 && this.totalCount > 0) {
+      this.totalCount = Math.max(0, this.totalCount - removed);
+    }
+    this.applyLocalFavoriteChange(itemId, server, false);
   }
 
   /** 页面离开后忽略仍在返回的旧请求，不恢复其他页面或分库的数据。 */
@@ -2195,6 +2566,17 @@ export struct HarmonyMediaServerLibraryPage {
                   fillWidth: true,
                   showPlayBadge: true,
                   showWatchState: true,
+                  defaultServerName: this.activeLib()?.serverName || this.initialServerName,
+                  isFavoritedOverride: this.favoriteOverrideFor(it),
+                  onMediaServerFavoriteChanged: (itemId: string, server: string, favorited: boolean) => {
+                    this.applyLocalFavoriteChange(itemId, server, favorited);
+                  },
+                  onMediaServerPlayedChanged: (itemId: string, _server: string, played: boolean) => {
+                    this.applyLocalPlayedChange(itemId, played);
+                  },
+                  onMediaServerDeleted: (itemId: string, server: string) => {
+                    this.applyLocalDeleted(itemId, server);
+                  },
                   onTap: () => {
                     const srv = it.serverName || this.activeLib()?.serverName || this.initialServerName;
                     const sid = (it.serverItemId && it.serverItemId.length > 0) ? it.serverItemId : it.id;

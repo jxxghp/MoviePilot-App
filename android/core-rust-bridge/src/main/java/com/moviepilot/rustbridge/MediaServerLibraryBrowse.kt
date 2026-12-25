@@ -141,6 +141,30 @@ class MediaServerBrowsePager(private val fetchPage: suspend (Int) -> MediaServer
         }
     }
 
+    /** 原地更新已加载列表中的单个卡片状态（如观看或收藏变更），避免整页闪烁。 */
+    fun updateItem(itemId: String, transform: (MediaServerBrowseItemDto) -> MediaServerBrowseItemDto) {
+        val current = state.value
+        val idx = current.items.indexOfFirst { it.itemId == itemId }
+        if (idx < 0) return
+        val updated = current.items.toMutableList()
+        updated[idx] = transform(updated[idx])
+        mutableState.value = current.copy(items = updated)
+    }
+
+    /** 媒体服务器确认删除后立即从当前列表移除条目并同步扣减总数。 */
+    fun removeItem(server: String, itemId: String) {
+        val current = state.value
+        val filtered = current.items.filterNot {
+            it.itemId == itemId && (server.isBlank() || it.server.isBlank() || it.server == server)
+        }
+        val removed = current.items.size - filtered.size
+        if (removed <= 0) return
+        mutableState.value = current.copy(
+            items = filtered,
+            totalCount = (current.totalCount - removed).coerceAtLeast(0),
+        )
+    }
+
     /** 合并可见条目但按原始响应推进偏移，重复条目不提前截断后续页面。 */
     private fun applyPage(page: MediaServerBrowsePageDto, startIndex: Int, append: Boolean) {
         val previous = if (append) state.value.items else emptyList()

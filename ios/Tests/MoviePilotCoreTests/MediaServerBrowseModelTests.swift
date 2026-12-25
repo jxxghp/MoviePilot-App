@@ -135,6 +135,32 @@ struct MediaServerBrowseModelTests {
     #expect(item.formattedDuration == "1 小时")
   }
 
+  /// 浏览卡片正确解码 favorite 字段，且原地状态更新不丢失原有元数据。
+  @Test func browseItemDecodesFavoriteAndUpdatesCardState() throws {
+    let json = """
+      {
+        "item_id": "mv-1",
+        "server": "HomeEmby",
+        "item_type": "Movie",
+        "title": "星际穿越",
+        "year": 2014,
+        "played": false,
+        "favorite": true
+      }
+      """
+    let item = try JSONDecoder().decode(MediaServerBrowseItemDTO.self, from: Data(json.utf8))
+    #expect(item.favorite == true)
+    #expect(item.played == false)
+
+    let updated = item.updatingCardState(
+      played: true, updatePlayed: true, favorite: false, updateFavorite: true)
+    #expect(updated.itemId == "mv-1")
+    #expect(updated.title == "星际穿越")
+    #expect(updated.played == true)
+    #expect(updated.favorite == false)
+    #expect(updated.watchState.showsWatchedBadge)
+  }
+
   /// 合集保留自身编号与子条目数量，不将数量解释为未看集数。
   @Test func decodesBoxSetCollectionItem() throws {
     let json = """

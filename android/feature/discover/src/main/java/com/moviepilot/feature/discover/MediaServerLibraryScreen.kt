@@ -1,8 +1,10 @@
 package com.moviepilot.feature.discover
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,16 +32,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -60,9 +73,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -99,6 +114,7 @@ import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaServerBrowseIndexEntry
+import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MediaServerBrowsePager
 import com.moviepilot.rustbridge.MediaServerClientDto
 import com.moviepilot.rustbridge.MediaServerFilterOptionsDto
@@ -127,7 +143,7 @@ private const val MEDIA_LIBRARY_STALE_MS = 5 * 60_000L
  * - 响应式多列海报网格 + 触底分页 + 下拉刷新 + 顶部状态栏渐进模糊
  * - 点击已入库影片或音乐直连 `/api/v1/mediaserver/stream-info` 启动原生认证播放，剧集/详情条目推入原生详情页
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MediaServerLibraryScreen(
     repository: MoviePilotRepository,
@@ -203,6 +219,27 @@ fun MediaServerLibraryScreen(
     var isLoadingLibraries by remember { mutableStateOf(true) }
     var isRefreshing by remember(pager) { mutableStateOf(false) }
     var statusTip by remember { mutableStateOf<String?>(null) }
+    val haptic = LocalHapticFeedback.current
+    var favoriteKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var busyActionItemId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteEntry by remember { mutableStateOf<MediaServerBrowseItemDto?>(null) }
+
+    fun favKey(server: String, itemId: String): String = "$server::$itemId"
+
+    fun isEntryFavorited(entry: MediaServerBrowseItemDto): Boolean {
+        val srv = entry.server.ifBlank { activeServer }
+        val key = favKey(srv, entry.itemId)
+        return key in favoriteKeys || entry.favorite == true
+    }
+
+    suspend fun refreshFavoriteKeys() {
+        val favs = runCatching { repository.fetchMediaServerFavorites(count = 100) }.getOrDefault(emptyList())
+        favoriteKeys = favs.mapNotNull { card ->
+            val id = card.serverItemId ?: card.mediaId
+            val srv = card.serverName.orEmpty().ifBlank { activeServer }
+            if (id.isNullOrBlank() || srv.isBlank()) null else favKey(srv, id)
+        }.toSet()
+    }
     var alphabet by remember(pager, musicFeatureEnabled) {
         mutableStateOf<List<MediaServerBrowseIndexEntry>>(emptyList())
     }
@@ -230,6 +267,33 @@ fun MediaServerLibraryScreen(
         kotlinx.coroutines.flow.merge(repository.playbackProgressReporter.playbackStoppedEvents, repository.watchStateChanges).collect {
             reload(showSpinner = false)
         }
+    }
+
+    LaunchedEffect(repository) {
+        refreshFavoriteKeys()
+        repository.favoriteChanges.collect { refreshFavoriteKeys() }
+    }
+
+    LaunchedEffect(repository, pager) {
+        repository.deletedMediaServerItems.collect { (srv, itemId) ->
+            pager.removeItem(srv, itemId)
+            favoriteKeys = favoriteKeys - favKey(srv.ifBlank { activeServer }, itemId)
+        }
+    }
+
+    LaunchedEffect(items) {
+        if (items.isEmpty()) return@LaunchedEffect
+        val next = favoriteKeys.toMutableSet()
+        var changed = false
+        items.forEach { entry ->
+            val key = favKey(entry.server.ifBlank { activeServer }, entry.itemId)
+            when (entry.favorite) {
+                true -> if (next.add(key)) changed = true
+                false -> if (next.remove(key)) changed = true
+                null -> Unit
+            }
+        }
+        if (changed) favoriteKeys = next
     }
 
     /** 通知事件或回前台后的一次性媒体库补拉；游标按页面独立推进，不影响其他页面接收同一信号。 */
@@ -646,11 +710,16 @@ fun MediaServerLibraryScreen(
                 } else {
                     itemsIndexed(items, key = { idx, it -> "${it.itemId}_$idx" }) { _, entry ->
                         val ratio = if (isMusicLib) 1f else (2f / 3f)
+                        var menuExpanded by remember(entry.itemId) { mutableStateOf(false) }
+                        val resolvedSrv = entry.server.ifBlank { activeServer }
+                        val entryFavorited = isEntryFavorited(entry)
+                        val entryWatched = entry.showsWatchedBadge || entry.played
+                        Box(modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
-                                    val resolvedSrv = entry.server.ifBlank { activeServer }
+                                .combinedClickable(
+                                    onClick = {
                                     val isDirectAudioTrack = entry.type.equals("Audio", ignoreCase = true)
                                     val isMusicAlbumEntry = entry.type.equals("MusicAlbum", ignoreCase = true) ||
                                         (isMusicLib && !isDirectAudioTrack)
@@ -745,7 +814,12 @@ fun MediaServerLibraryScreen(
                                             }
                                         }
                                     }
-                                },
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        menuExpanded = true
+                                    },
+                                ),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Box(
@@ -797,6 +871,96 @@ fun MediaServerLibraryScreen(
                                 Text(sub, color = colors.textMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(strings.text(if (entryFavorited) "取消收藏" else "添加收藏")) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (entryFavorited) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                        contentDescription = null,
+                                        tint = if (entryFavorited) Color(0xFFFF3B30) else colors.textPrimary,
+                                    )
+                                },
+                                enabled = busyActionItemId == null,
+                                onClick = {
+                                    menuExpanded = false
+                                    if (resolvedSrv.isBlank()) return@DropdownMenuItem
+                                    val targetFav = !entryFavorited
+                                    val key = favKey(resolvedSrv, entry.itemId)
+                                    busyActionItemId = entry.itemId
+                                    favoriteKeys = if (targetFav) favoriteKeys + key else favoriteKeys - key
+                                    scope.launch {
+                                        val res = repository.setMediaServerFavorite(
+                                            server = resolvedSrv,
+                                            itemId = entry.itemId,
+                                            favorite = targetFav,
+                                            title = entry.title,
+                                            serverType = entry.serverType.ifBlank { activeServerType }.ifBlank { null },
+                                            itemType = entry.type.ifBlank { null },
+                                            mediaType = entry.mediaType.ifBlank { null },
+                                            year = entry.year.ifBlank { null },
+                                        )
+                                        res.onSuccess { confirmed ->
+                                            favoriteKeys = if (confirmed) favoriteKeys + key else favoriteKeys - key
+                                            pager.updateItem(entry.itemId) { it.copy(favorite = confirmed) }
+                                            statusTip = strings.text(if (confirmed) "已收藏" else "已取消收藏")
+                                        }.onFailure { err ->
+                                            favoriteKeys = if (entryFavorited) favoriteKeys + key else favoriteKeys - key
+                                            statusTip = err.message ?: strings.text("收藏操作失败")
+                                        }
+                                        busyActionItemId = null
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.text(if (entryWatched) "标记为未观看" else "标记为已观看")) },
+                                leadingIcon = {
+                                    Icon(
+                                        if (entryWatched) Icons.Rounded.VisibilityOff else Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                    )
+                                },
+                                enabled = busyActionItemId == null,
+                                onClick = {
+                                    menuExpanded = false
+                                    if (resolvedSrv.isBlank()) return@DropdownMenuItem
+                                    val targetPlayed = !entryWatched
+                                    busyActionItemId = entry.itemId
+                                    scope.launch {
+                                        val res = repository.setMediaServerPlayed(resolvedSrv, entry.itemId, targetPlayed)
+                                        res.onSuccess {
+                                            pager.updateItem(entry.itemId) {
+                                                it.copy(
+                                                    played = targetPlayed,
+                                                    playedKnown = true,
+                                                    unplayedCount = if (targetPlayed) 0 else it.unplayedCount,
+                                                )
+                                            }
+                                            statusTip = strings.text(if (targetPlayed) "已标记为已观看" else "已标记为未观看")
+                                        }.onFailure { err ->
+                                            statusTip = err.message ?: strings.text("修改观看状态失败")
+                                        }
+                                        busyActionItemId = null
+                                    }
+                                },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text(strings.text("删除"), color = colors.danger) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger)
+                                },
+                                enabled = busyActionItemId == null,
+                                onClick = {
+                                    menuExpanded = false
+                                    pendingDeleteEntry = entry
+                                },
+                            )
+                        }
+                        }
                     }
                     if (isLoadingMore) {
                         nativePosterGridSkeletonItems(
@@ -815,6 +979,48 @@ fun MediaServerLibraryScreen(
                     selected = selectedLetter,
                     onSelect = ::jumpToLetter,
                     modifier = Modifier.align(Alignment.CenterEnd).padding(end = 1.dp),
+                )
+            }
+            pendingDeleteEntry?.let { target ->
+                val targetSrv = target.server.ifBlank { activeServer }
+                AlertDialog(
+                    onDismissRequest = { pendingDeleteEntry = null },
+                    title = { Text(strings.text("删除媒体")) },
+                    text = {
+                        Text(
+                            strings.text(
+                                "确定要从媒体服务器删除「%@」吗？此操作会同步删除媒体服务器中的对应条目及媒体文件，且无法恢复。",
+                                target.title,
+                            ),
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            colors = ButtonDefaults.textButtonColors(contentColor = colors.danger),
+                            onClick = {
+                                pendingDeleteEntry = null
+                                if (targetSrv.isBlank() || busyActionItemId != null) return@TextButton
+                                busyActionItemId = target.itemId
+                                scope.launch {
+                                    val res = repository.deleteMediaServerItem(targetSrv, target.itemId)
+                                    res.onSuccess {
+                                        pager.removeItem(targetSrv, target.itemId)
+                                        statusTip = strings.text("已从媒体服务器删除")
+                                    }.onFailure { err ->
+                                        statusTip = err.message ?: strings.text("删除失败")
+                                    }
+                                    busyActionItemId = null
+                                }
+                            },
+                        ) {
+                            Text(strings.text("确认删除"))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeleteEntry = null }) {
+                            Text(strings.text("取消"))
+                        }
+                    },
                 )
             }
         }

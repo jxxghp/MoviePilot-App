@@ -368,6 +368,7 @@
     <string name="mp_3f03d07f" formatted="false">Shared by %1$s</string>
     <string name="mp_3f2244c9" formatted="false">File Manager</string>
     <string name="mp_3f33bc49" formatted="false">Ignore duration</string>
+    <string name="mp_3f66909a" formatted="false">Marked as Watched</string>
     <string name="mp_3f8d8bf6" formatted="false">Member</string>
     <string name="mp_3fa69858" formatted="false">Media recognition</string>
     <string name="mp_3fc467df" formatted="false">Leave blank to use the plugin’s rules.</string>
@@ -401,6 +402,7 @@
     <string name="mp_45718afa" formatted="false">Popular series</string>
     <string name="mp_4584cd2c" formatted="false">New file name</string>
     <string name="mp_45b9874b" formatted="false">Total imports</string>
+    <string name="mp_45bb636e" formatted="false">Failed to update watched state</string>
     <string name="mp_45ced2ef" formatted="false">Adaptive original quality</string>
     <string name="mp_45f0de6e" formatted="false">Rename file</string>
     <string name="mp_461189f1" formatted="false">Audio</string>
@@ -506,6 +508,7 @@
     <string name="mp_57fce0c4" formatted="false">Pending</string>
     <string name="mp_5815c2ca" formatted="false">Douban movies</string>
     <string name="mp_58421bd3" formatted="false">Picture in Picture is not ready. Wait for the video to start, then try again.</string>
+    <string name="mp_588f46a8" formatted="false">Mark as Watched</string>
     <string name="mp_58ce18ea" formatted="false">Transfer &amp; Directories</string>
     <string name="mp_591f3aa5" formatted="false">Move</string>
     <string name="mp_5939b702" formatted="false">Customize dashboard</string>
@@ -600,6 +603,7 @@
     <string name="mp_69521d02" formatted="false">Explore music</string>
     <string name="mp_69aa66cc" formatted="false">Community shares</string>
     <string name="mp_69aaa78b" formatted="false">Clear Address</string>
+    <string name="mp_69e24679" formatted="false">Deleted from Media Server</string>
     <string name="mp_6_50_api_key_f3631cf2" formatted="false">Use 6–50 characters with at least two of letters, numbers, or symbols. The API key is sent only to this service.</string>
     <string name="mp_6_acc819f9" formatted="false">Enter the six-digit code from your authenticator. If it is about to expire, wait for the next code.</string>
     <string name="mp_6_e478600e" formatted="false">Enter the 6-digit code from your authenticator.</string>
@@ -749,6 +753,7 @@
     <string name="mp_875b23e9" formatted="false">Media recognition (optional)</string>
     <string name="mp_878af01d" formatted="false">Bottom Fixed</string>
     <string name="mp_886237e7" formatted="false">Western</string>
+    <string name="mp_88d4d7ba" formatted="false">Delete Media</string>
     <string name="mp_88f1fef7" formatted="false">Seeding time limit</string>
     <string name="mp_88f4626a" formatted="false">Cleared the saved password for “%1$s”</string>
     <string name="mp_89121f40" formatted="false">Remove saved server</string>
@@ -761,6 +766,7 @@
     <string name="mp_89a13d65" formatted="false">Added “%1$s” to your subscriptions.</string>
     <string name="mp_89c02519" formatted="false">Source path copied.</string>
     <string name="mp_89e77dae" formatted="false">Now playing</string>
+    <string name="mp_8a06ba37" formatted="false">Marked as Unwatched</string>
     <string name="mp_8a0c8397" formatted="false">Move Up</string>
     <string name="mp_8a391350" formatted="false">Standard layering</string>
     <string name="mp_8a3f8302" formatted="false">+%1$s this month</string>
@@ -779,6 +785,7 @@
     <string name="mp_8ca4a7b3" formatted="false">Animation</string>
     <string name="mp_8d8943ae" formatted="false">Science Fiction</string>
     <string name="mp_8dd153b4" formatted="false">Delete item</string>
+    <string name="mp_8de61d92" formatted="false">Add to Favorites</string>
     <string name="mp_8de89067" formatted="false">Notifications &amp; AI</string>
     <string name="mp_8f085bab" formatted="false">Saved servers</string>
     <string name="mp_8f468b9f" formatted="false">Copy task name</string>
@@ -830,6 +837,7 @@
     <string name="mp_9b64b185" formatted="false">Danmaku enabled</string>
     <string name="mp_9bc7d84c" formatted="false">To: %1$s</string>
     <string name="mp_9c15ac62" formatted="false">Use the sort menu next to the path to change filters.</string>
+    <string name="mp_9c51c398" formatted="false">Delete \"%1$s\" from the media server? This will permanently remove the item and its media files from the server and cannot be undone.</string>
     <string name="mp_9c619be3" formatted="false">Instance &amp; Refresh</string>
     <string name="mp_9c679efb" formatted="false">Scheduler</string>
     <string name="mp_9c8c3048" formatted="false">Could not save the module order. Try again later.</string>
@@ -1151,6 +1159,7 @@
     <string name="mp_ce7e950b" formatted="false">Harmony Blue</string>
     <string name="mp_ce9fd54c" formatted="false">Processing…</string>
     <string name="mp_cf4f090b" formatted="false">Rename</string>
+    <string name="mp_cf58f04a" formatted="false">Mark as Unwatched</string>
     <string name="mp_cf79845d" formatted="false">Could not delete the passkey. Check your sign-in password.</string>
     <string name="mp_cloudflare_a5b966cd" formatted="false">Cloudflare</string>
     <string name="mp_cloudflare_access_03110be9" formatted="false">Authenticate with Cloudflare Access</string>
