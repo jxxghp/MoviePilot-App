@@ -45,6 +45,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
   private static let crossOriginHeaderAllowlist: Set<String> = ["user-agent"]
 
   private let target: URL
+  private let isoImage: Bool
   private let credentialHeaders: [String: String]
   private let sessionToken: String
   private let queue: DispatchQueue
@@ -66,10 +67,12 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
   /// - Parameters:
   ///   - target: 主媒体流的真实远端地址（`http` / `https`）。
   ///   - headers: 仅附加给与 `target` 同源请求的请求头（实例 Cookie、Bearer、STRM 附加头等）。
+  ///   - isoImage: 为隐藏真实路径的媒体服务器地址保留原盘提示，仅影响本机 URL。
   ///   - configuration: 上游 `URLSession` 配置；缺省使用不落盘、不带 Cookie 存储的临时配置，测试可注入自定义协议。
   public init(
     target: URL,
     headers: [String: String] = [:],
+    isoImage: Bool = false,
     configuration: URLSessionConfiguration? = nil
   ) throws {
     guard let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https",
@@ -78,6 +81,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
       throw LoopbackAuthProxyError.unsupportedTarget
     }
     self.target = target
+    self.isoImage = isoImage
     self.credentialHeaders = headers.filter { !$0.key.isEmpty && !$0.value.isEmpty }
     self.sessionToken = Self.makeSessionToken()
     self.queue = DispatchQueue(label: "com.moviepilot.playback.loopback-proxy")
@@ -110,7 +114,9 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
       throw LoopbackAuthProxyError.listenerUnavailable
     }
     guard
-      let url = URL(string: Self.localURLString(port: port, token: sessionToken, target: target))
+      let url = URL(
+        string: Self.localURLString(
+          port: port, token: sessionToken, target: target, isoImage: isoImage))
     else {
       close()
       throw LoopbackAuthProxyError.listenerUnavailable
@@ -297,6 +303,36 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
     }
   }
 
+  /// 只通过本机代理读取 UDF 卷标区，服务器忽略 Range 时立即撤销请求。
+  public static func hasUDFVolume(at local: URL) async -> Bool {
+    guard local.host == "127.0.0.1" else { return false }
+    let client = URLSession(configuration: .ephemeral)
+    defer { client.invalidateAndCancel() }
+    var request = URLRequest(url: local, timeoutInterval: 8)
+    request.setValue("bytes=32768-65535", forHTTPHeaderField: "Range")
+    do {
+      let (bytes, response) = try await client.bytes(for: request)
+      guard let http = response as? HTTPURLResponse, http.statusCode == 206,
+        http.value(forHTTPHeaderField: "Content-Range")?.lowercased().hasPrefix(
+          "bytes 32768-65535/") == true
+      else { return false }
+      var sector = [UInt8]()
+      var index = 0
+      for try await byte in bytes.prefix(32768) {
+        if (1...5).contains(index % 2048) {
+          sector.append(byte)
+          if sector.count == 5 {
+            if sector == Array("NSR02".utf8) || sector == Array("NSR03".utf8) { return true }
+            sector.removeAll(keepingCapacity: true)
+          }
+        }
+        index += 1
+      }
+    } catch { return false }
+    return false
+  }
+
+  /// 将带有本机会话标识的播放地址映射回原始上游。
   private func resolveRemoteURL(path: String) -> URL? {
     let prefix = "/\(sessionToken)/"
     guard path.hasPrefix(prefix) else { return nil }
@@ -535,9 +571,9 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
 
   /// 生成本机环回地址；保留远端路径的扩展名，满足 FFmpeg HLS 解复用器对分片扩展名的校验。
   private static func localURLString(
-    port: UInt16, token: String, target: URL, name: String = "stream"
+    port: UInt16, token: String, target: URL, name: String = "stream", isoImage: Bool = false
   ) -> String {
-    let ext = target.pathExtension.lowercased()
+    let ext = isoImage ? "iso" : target.pathExtension.lowercased()
     let isPlainExtension =
       !ext.isEmpty && ext.count <= 8
       && ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }

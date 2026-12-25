@@ -34,14 +34,12 @@ dependencies {
     api(project(":design-system"))
     api(project(":core-rust-bridge"))
     api(libs.coil.compose)
-    api(libs.media3.exoplayer)
-    api(libs.media3.exoplayer.hls)
-    api(libs.media3.exoplayer.dash)
-    api(libs.media3.datasource.okhttp)
-    api(libs.media3.ui)
+    api(libs.media3.common)
     api(libs.media3.session)
-    implementation(libs.media3.ffmpeg.decoder)
-    implementation(libs.mpv.libmpv)
+    implementation(libs.mpv.libmpv) {
+        // 统一使用工程 Kotlin 插件提供的标准库。
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+    }
     testImplementation(libs.junit)
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }

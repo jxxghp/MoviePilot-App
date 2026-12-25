@@ -178,6 +178,7 @@ function environment() {
     } } } },
     '@kit.BasicServicesKit': { deviceInfo: { osFullName: 'test', sdkApiVersion: 12 } },
     '@moviepilot/core_rust_bridge': { MoviePilotRepository: { shared: () => repo } },
+    '@moviepilot/media_player': {},
     '@moviepilot/design_system': { HarmonyAppearanceStore: { KEY_IS_DARK: 'dark' } },
     './HarmonyPluginCapsule': {}, './HarmonyPluginNotificationService': { HarmonyPluginNotificationService: { isReminderSupported: () => true } },
   }

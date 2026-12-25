@@ -8231,7 +8231,7 @@ export class MoviePilotRepository {
   }
 
   /**
-   * 构造供 `AVPlayer.setMediaSource` 使用的同源鉴权请求头（`Cookie` + `Authorization`）：
+   * 构造供 `本机媒体代理` 使用的同源鉴权请求头（`Cookie` + `Authorization`）：
    * 仅当目标地址通过 `RustCoreBridge.serverAddressContains` 同源校验时附加凭据，绝不拼接 `?token=`。
    */
   buildPlaybackHeaders(targetUrl: string): Record<string, string> {
@@ -8299,6 +8299,12 @@ export class MoviePilotRepository {
         resolvedRouteUrl = trusted;
       }
       const routeHeaders: Record<string, string> = {};
+      if (kind === 'strm_direct' && parsedStrm && resolvedRouteUrl === parsedStrm.url) {
+        const names = Object.keys(parsedStrm.headers);
+        for (let j = 0; j < names.length; j++) {
+          routeHeaders[names[j]] = parsedStrm.headers[names[j]];
+        }
+      }
       const hdrRec = asRec(rr['headers']);
       if (hdrRec) {
         const hKeys = Object.keys(hdrRec);
@@ -8370,7 +8376,7 @@ export class MoviePilotRepository {
       const useStrmDirect = strmDirectEnabled && strmUrl.length > 0;
       activeUrl = useStrmDirect ? strmUrl : fullUrl;
       activeRouteKind = useStrmDirect ? 'strm_direct' : 'mp_proxy';
-      activeHeaders = useStrmDirect ? this.buildPlaybackHeaders(strmUrl) : sameOriginHeaders;
+      activeHeaders = useStrmDirect && parsedStrm ? parsedStrm.headers : sameOriginHeaders;
       if (useStrmDirect && activeUrl !== fullUrl) {
         proxyFallbackUrl = fullUrl;
         proxyFallbackHeaders = sameOriginHeaders;
@@ -8427,7 +8433,7 @@ export class MoviePilotRepository {
       serverType: rawServerType.length > 0 ? rawServerType : undefined,
       title: strVal(r, 'title'),
       contentUrl: activeUrl,
-      strmUrl: strmUrl.length > 0 ? strmUrl : undefined,
+      strmUrl: strmUrl || candidates.find((route: PlaybackRouteCandidate) => route.kind === 'strm_direct')?.url,
       proxyFallbackUrl: proxyFallbackUrl,
       proxyFallbackHeaders: proxyFallbackHeaders,
       activeRouteKind: activeRouteKind,
@@ -8833,7 +8839,7 @@ export class MoviePilotRepository {
 
   /**
    * 通过 `POST /api/v1/storage/download` 下载本地或远端云盘（WebDAV/SMB/115/阿里云盘/Rclone）音视频至沙盒临时缓存。
-   * 返回落盘绝对路径，供 `AVPlayer.fdSrc` 本地打开并在关闭播放器时自动清理。
+   * 返回落盘绝对路径，供 `本地只读描述符` 本地打开并在关闭播放器时自动清理。
    */
   async downloadStorageFileToCache(
     storage: string,

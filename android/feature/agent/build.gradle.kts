@@ -18,6 +18,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-media"))
     implementation(project(":design-system"))
     implementation(project(":core-rust-bridge"))
     implementation(libs.androidx.activity.compose)

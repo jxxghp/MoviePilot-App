@@ -1093,6 +1093,7 @@ struct Index {
           this.playMedia({
             url: strmSpec.url,
             headers: strmSpec.headers,
+            activeRouteKind: 'strm_direct',
             title: displayTitle.replace(/\.strm$/i, '') || displayTitle,
             subtitle: storageTitle,
             isAudio: strmSpec.mediaKind === 'audio',

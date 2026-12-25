@@ -10,6 +10,24 @@ import zlib
 /// 使用两段无保护的合成原盘验收标题、章节和实际解码。
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 直连指向带签名的镜像时，即使选了无后缀的代理线路也保留镜像类型。
+  func testStrmDiscHintIsIndependentOfRoute() throws {
+    let manifest = try JSONDecoder().decode(
+      MediaPlaybackManifest.self,
+      from: Data(
+        """
+        {"itemId":"1","title":"Test","contentUrl":"https://example.test/stream",
+         "fileName":"film.strm","strmUrl":"https://media.test/film.ISO?sig=x|User-Agent=demo"}
+        """.utf8))
+    XCTAssertTrue(manifest.isISOImage)
+    XCTAssertTrue(manifest.isStreamPointer)
+    let direct = try XCTUnwrap(manifest.strmUrl)
+    XCTAssertEqual(direct.absoluteString, "https://media.test/film.ISO?sig=x")
+    XCTAssertEqual(manifest.streamHeaders(for: direct)["User-Agent"], "demo")
+    XCTAssertTrue(manifest.streamHeaders(for: manifest.contentUrl).isEmpty)
+    XCTAssertEqual(manifest.preferredPlaybackURL(strmDirectEnabled: false), manifest.contentUrl)
+  }
+
   /// 只聚合已授权文件夹内的可用字幕，单个镜像不能隐式读取同目录的文件。
   func testSidecarDiscoveryUsesAuthorizedFolderOnly() throws {
     let files = FileManager.default

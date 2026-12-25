@@ -1549,6 +1549,8 @@ data class ResolvedStoragePlaybackDto(
     val title: String = "",
     val tempFilePath: String? = null,
     val isStrmDirect: Boolean = false,
+    val fileName: String? = null,
+    val strmUrl: String? = null,
 )
 
 /** 订阅播映日历单日条目（对应 `GET /api/v1/subscribe/calendar`）。 */
@@ -2185,32 +2187,6 @@ data class WorkspaceSessionSnapshot(
     val recentTransfers: List<TransferHistoryDto> = emptyList(),
 )
 
-/** 多内核选核路由输入快照（与 Rust `EngineResolutionInput` 严格字段对齐）。 */
-@Serializable
-data class EngineResolutionInputDto(
-    val platform: String = "android",
-    val preferred: String = "auto",
-    @SerialName("is_audio") val isAudio: Boolean = false,
-    @SerialName("decode_force_software") val decodeForceSoftware: Boolean = false,
-    @SerialName("has_enhanced_engine") val hasEnhancedEngine: Boolean = true,
-    @SerialName("has_legacy_engine") val hasLegacyEngine: Boolean = false,
-    @SerialName("url_or_filename") val urlOrFilename: String = "",
-    val container: String? = null,
-    @SerialName("video_codec") val videoCodec: String? = null,
-    @SerialName("audio_codec") val audioCodec: String? = null,
-    @SerialName("has_ass_or_pgs_subtitle") val hasAssOrPgsSubtitle: Boolean = false,
-    @SerialName("ignore_ass_style") val ignoreAssStyle: Boolean = false,
-    @SerialName("allow_self_signed_tls") val allowSelfSignedTls: Boolean = false,
-    @SerialName("is_hdr") val isHdr: Boolean = false,
-)
-
-/** 多内核选核决策输出（与 Rust `EngineResolutionPlan` 严格字段对齐）。 */
-@Serializable
-data class EngineResolutionPlanDto(
-    val primary: String = "native",
-    val fallback: String? = null,
-    val reason: String = "auto_native_default",
-)
 
 /** 单类服务器更新状态（主程序或站点资源），由服务端后台检查维护。 */
 @Serializable

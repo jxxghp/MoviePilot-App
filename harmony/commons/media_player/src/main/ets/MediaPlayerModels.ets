@@ -1,4 +1,3 @@
-import { media } from '@kit.MediaKit';
 import { MpMediaServerDetail, MoviePilotRepository, multipartDetailItemId, playableMediaParts, MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate, RustCoreBridge } from '@moviepilot/core_rust_bridge';
 
 /** 字幕轨道选项，包含内封、服务端外挂和用户授权的本地文本字幕。 */
@@ -13,7 +12,7 @@ export interface HarmonySubtitleOption {
   trackIndex?: number;
 }
 
-/** 音轨选项模型（对应 `AVPlayer.getTrackDescription()` 中的音频流）。 */
+/** 音轨选项模型（对应 IJK 流索引）。 */
 export interface HarmonyAudioTrackOption {
   trackIndex: number;
   label: string;
@@ -52,6 +51,10 @@ export interface HarmonyPlaybackRequest {
   url: string;
   /** 可释放的设备 SMB 或光盘本机 Range 流租约。 */
   localStreamToken?: string;
+  /** STRM 明确指向原盘时，即使当前为无扩展名的中转也保留提示。 */
+  isoHint?: boolean;
+  /** 即使清单没有给出文件名，中转播放仍需识别无扩展名的 STRM 目标。 */
+  probeDisc?: boolean;
   /** 原盘列表时长，增强内核按此使用连续时间轴。 */
   bluRayDurationMs?: number;
   fdPath?: string;
@@ -112,6 +115,12 @@ export interface StreamPlaybackBuildExtras {
   overrideArtworkUrl?: string;
 }
 
+/** 只匹配目标路径，避免签名参数中的文件名误触发。 */
+export function isIsoTarget(raw?: string): boolean {
+  const path = (raw ?? '').split(/[?#]/)[0];
+  try { return /\.iso$/i.test(decodeURIComponent(path)); } catch { return false; }
+}
+
 /** 原生播放器释放带租约的本机播放流。 */
 export function closeLocalPlaybackStream(request: HarmonyPlaybackRequest | null): void {
   const token = request?.localStreamToken;
@@ -119,16 +128,6 @@ export function closeLocalPlaybackStream(request: HarmonyPlaybackRequest | null)
     RustCoreBridge.deviceSmbJson(JSON.stringify({ operation: 'close', token })).catch(() => {});
   }
 }
-
-/** 6 档标准倍速对应的 `media.PlaybackSpeed` 枚举数组。 */
-export const HARMONY_SPEED_ENUMS: media.PlaybackSpeed[] = [
-  media.PlaybackSpeed.SPEED_FORWARD_0_50_X,
-  media.PlaybackSpeed.SPEED_FORWARD_0_75_X,
-  media.PlaybackSpeed.SPEED_FORWARD_1_00_X,
-  media.PlaybackSpeed.SPEED_FORWARD_1_25_X,
-  media.PlaybackSpeed.SPEED_FORWARD_1_50_X,
-  media.PlaybackSpeed.SPEED_FORWARD_2_00_X
-];
 
 /** 6 档标准倍速数值数组。 */
 export const HARMONY_SPEED_VALUES: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
@@ -309,6 +308,8 @@ export function buildPlaybackRequestFromStreamInfo(
     episodeNumber: stream.episodeNumber,
     year: stream.year,
     tmdbId: stream.tmdbId,
+    isoHint: isIsoTarget(stream.strmUrl),
+    probeDisc: !!stream.strmUrl,
     fileName: stream.fileName,
     fileSize: stream.fileSize
   };

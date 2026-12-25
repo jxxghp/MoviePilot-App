@@ -1,0 +1,95 @@
+package com.moviepilot.media.bluray
+
+import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.PlaybackHttpDataSource
+import com.moviepilot.media.engine.LoopbackAuthProxy
+import java.net.URL
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 验证嵌套 STRM 保留真实文件类型，探测只取必要的区间。 */
+class RemoteBlurayTest {
+    /** 文件名大小写、转义路径和签名参数分别处理。 */
+    @Test
+    fun discPathExcludesQuery() {
+        assertTrue(isIsoTarget("https://media.test/a%2EISO?sign=abc"))
+        assertFalse(isIsoTarget("https://media.test/film.strm?hint=a.iso"))
+        assertFalse(isIsoTarget("https://media.test/a.iso/film.mkv"))
+    }
+
+    /** 按扇区识别 UDF，跨越缓存边界后读取原盘尾部，尺寸不截断至 32 位。 */
+    @Test
+    fun rangeReadsUseLongOffsets() {
+        MockWebServer().use { site ->
+            val size = 90_470_000_000L
+            val header = ByteArray(65536)
+            "NSR03".toByteArray().copyInto(header, 18 * 2048 + 1)
+            site.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-65535/$size")
+                .setBody(Buffer().write(header)))
+            site.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes ${size - 2}-${size - 1}/$size")
+                .setBody("OK"))
+            val reader = HttpIsoReader(OkHttpClient(), site.url("/stream?sig=xyz").toString())
+            assertTrue(reader.probe())
+            assertEquals(size, reader.sizeBytes)
+            val out = ByteArray(2)
+            assertEquals(2, reader.readAt(size - 2, out, out.size))
+            assertEquals("OK", out.decodeToString())
+            // 光盘目录和正片交替读取时，应直接复用相同区间。
+            assertEquals(2, reader.readAt(18 * 2048L + 1, out, out.size))
+            assertEquals("NS", out.decodeToString())
+            assertEquals(2, reader.readAt(size - 2, out, out.size))
+            assertEquals("OK", out.decodeToString())
+            assertEquals(2, site.requestCount)
+            assertEquals("bytes=0-65535", site.takeRequest().getHeader("Range"))
+            assertEquals("bytes=${size - 2}-${size - 1}", site.takeRequest().getHeader("Range"))
+            reader.close()
+        }
+    }
+
+    /** 已标明镜像的源不允许退回裸流误播片头，普通指针仍能直接播放。 */
+    @Test
+    fun anInvalidDiscCannotPlayAsRawVideo() = runBlocking {
+        MockWebServer().use { site ->
+            val source = MediaPlaybackRequest(url = site.url("/stream").toString(), title = "Film", fileName = "Film.strm")
+            site.enqueue(MockResponse().setResponseCode(200).setBody("ordinary video"))
+            assertSame(source, source.resolveRemoteDisc())
+            site.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 1-5/6").setBody("short"))
+            assertNull(source.copy(isoHint = true).resolveRemoteDisc())
+        }
+    }
+
+    /** 转码清单、嵌套清单和相对分片均走本机路由，并向同源服务器传递流凭据。 */
+    @Test
+    fun hlsRoutesPreserveSegmentRequests() {
+        MockWebServer().use { site ->
+            val url = site.url("/video/master.m3u8?session=test").toString()
+            site.enqueue(MockResponse().setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nchild/index.m3u8?token=abc\n"))
+            site.enqueue(MockResponse().setBody("#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6.0,\npart.ts?ticket=x\n"))
+            site.enqueue(MockResponse().setBody("segment"))
+            val client = PlaybackHttpDataSource.createOkHttpClient("", emptyMap(), false, url, mapOf("X-Test" to "disc"))
+            LoopbackAuthProxy(client, url).use { proxy ->
+                assertTrue(proxy.streamUrl.endsWith(".m3u8"))
+                val child = URL(proxy.streamUrl).readText().trim().substringAfterLast('\n')
+                assertTrue(child.endsWith(".m3u8"))
+                val playlist = URL(child).readText()
+                assertTrue(playlist.contains("URI=\"http://127.0.0.1:"))
+                assertFalse(playlist.contains("ticket"))
+                assertEquals("segment", URL(playlist.trim().substringAfterLast('\n')).readText())
+                assertEquals("/video/master.m3u8?session=test", site.takeRequest().path)
+                assertEquals("/video/child/index.m3u8?token=abc", site.takeRequest().path)
+                val request = site.takeRequest()
+                assertEquals("/video/child/part.ts?ticket=x", request.path)
+                assertEquals("disc", request.getHeader("X-Test"))
+            }
+        }
+    }
+}

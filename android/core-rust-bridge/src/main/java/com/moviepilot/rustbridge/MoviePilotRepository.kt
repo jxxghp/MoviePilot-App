@@ -8908,10 +8908,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         obj: JsonObject,
         auth: SessionState.Authenticated,
         sameOriginUrl: String,
-        parsedStrmUrl: String?,
+        parsedStrm: ParsedStrmStream?,
         sameOriginHeaders: Map<String, String>,
         serverName: String,
     ): ResolvedPlaybackRoutes {
+        val parsedStrmUrl = parsedStrm?.url
         val candidates = mutableListOf<PlaybackRouteDto>()
         obj["playback_routes"].asArr().orEmpty().forEach { el ->
             val ro = el.asObj() ?: return@forEach
@@ -8925,6 +8926,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             }
             if (kind == "mp_proxy" && !RustCoreBridge.containsUrl(auth.serverUrl, resolvedUrl)) return@forEach
             val hdrs = buildMap<String, String> {
+                if (kind == "strm_direct" && resolvedUrl == parsedStrm?.url) putAll(parsedStrm.headers)
                 ro["headers"].asObj()?.let { ho ->
                     ho.keys.forEach { hk ->
                         val s = ho.str(hk)?.trim().orEmpty()
@@ -8945,6 +8947,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             candidates += PlaybackRouteDto(
                 kind = "strm_direct",
                 url = parsedStrmUrl,
+                headers = parsedStrm.headers,
                 priority = 10,
             )
         }
@@ -8988,8 +8991,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return ResolvedPlaybackRoutes(
             activeUrl = activeUrl,
             activeRouteKind = if (useStrmDirect) "strm_direct" else "mp_proxy",
-            activeHeaders = if (isSame) sameOriginHeaders else emptyMap(),
-            streamHeaders = emptyMap(),
+            activeHeaders = if (isSame) sameOriginHeaders else parsedStrm?.headers.orEmpty(),
+            streamHeaders = if (useStrmDirect) parsedStrm?.headers.orEmpty() else emptyMap(),
             proxyFallbackUrl = if (useStrmDirect && activeUrl != sameOriginUrl) sameOriginUrl else null,
             fallbackRoutes = if (useStrmDirect && activeUrl != sameOriginUrl) {
                 listOf(PlaybackRouteDto(kind = "mp_proxy", url = sameOriginUrl, priority = 100, requiresSameOriginAuth = true))
@@ -9028,16 +9031,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val obj = extractObject(resp.body) ?: return null
         val rawUrl = obj.str("content_url")?.takeIf { it.isNotBlank() } ?: return null
         val sameOriginUrl = resolveSameOriginUrl(auth.serverUrl, rawUrl)
-        val parsedStrmUrl = obj.str("strm_url")
+        val parsedStrm = obj.str("strm_url")
             ?.takeIf { it.isNotBlank() }
-            ?.let { RustCoreBridge.parseStrm(it)?.url }
+            ?.let { RustCoreBridge.parseStrm(it) }
         val sameOriginHeaders = buildPlaybackHeaders(sameOriginUrl)
         val resolvedServer = obj.str("server") ?: server.orEmpty()
         val resolvedRoutes = resolveManifestRoutes(
             obj = obj,
             auth = auth,
             sameOriginUrl = sameOriginUrl,
-            parsedStrmUrl = parsedStrmUrl,
+            parsedStrm = parsedStrm,
             sameOriginHeaders = sameOriginHeaders,
             serverName = resolvedServer,
         )
@@ -9062,7 +9065,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             mediaType = obj.str("media_type") ?: "video",
             title = obj.str("title").orEmpty(),
             contentUrl = resolvedRoutes.activeUrl,
-            strmUrl = parsedStrmUrl,
+            strmUrl = parsedStrm?.url ?: resolvedRoutes.candidates.firstOrNull { it.kind == "strm_direct" }?.url,
             proxyFallbackUrl = resolvedRoutes.proxyFallbackUrl,
             originUrl = auth.serverUrl,
             subtitles = subs,
@@ -9116,16 +9119,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val obj = extractObject(resp.body) ?: return null
         val rawUrl = obj.str("content_url")?.takeIf { it.isNotBlank() } ?: return null
         val sameOriginUrl = resolveSameOriginUrl(auth.serverUrl, rawUrl)
-        val parsedStrmUrl = obj.str("strm_url")
+        val parsedStrm = obj.str("strm_url")
             ?.takeIf { it.isNotBlank() }
-            ?.let { RustCoreBridge.parseStrm(it)?.url }
+            ?.let { RustCoreBridge.parseStrm(it) }
         val sameOriginHeaders = buildPlaybackHeaders(sameOriginUrl)
         val resolvedServer = obj.str("server").orEmpty()
         val resolvedRoutes = resolveManifestRoutes(
             obj = obj,
             auth = auth,
             sameOriginUrl = sameOriginUrl,
-            parsedStrmUrl = parsedStrmUrl,
+            parsedStrm = parsedStrm,
             sameOriginHeaders = sameOriginHeaders,
             serverName = resolvedServer,
         )
@@ -9140,7 +9143,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             mediaType = "audio",
             title = obj.str("title") ?: title,
             contentUrl = resolvedRoutes.activeUrl,
-            strmUrl = parsedStrmUrl,
+            strmUrl = parsedStrm?.url ?: resolvedRoutes.candidates.firstOrNull { it.kind == "strm_direct" }?.url,
             proxyFallbackUrl = resolvedRoutes.proxyFallbackUrl,
             originUrl = auth.serverUrl,
             lyricsUrl = lyricsUrl,
@@ -9201,7 +9204,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         mediaType: String,
     ): String? = createStorageStreamTicket("local", path, fileName, mediaType)
 
-    /** 下载本地或云盘存储文件至应用受管缓存目录供 ExoPlayer 无缝直放（云盘或旧版后端兼容回退）。 */
+    /** 下载本地或云盘存储文件至应用受管缓存目录供 MPV 本地播放（云盘或旧版后端兼容回退）。 */
     suspend fun downloadStorageFileToCache(
         storage: String,
         path: String,
@@ -9273,6 +9276,8 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                         title = manifest.title,
                         tempFilePath = null,
                         isStrmDirect = isStrmDirect,
+                        fileName = manifest.fileName ?: fileName,
+                        strmUrl = manifest.strmUrl,
                     )
                 }
             }
@@ -9298,6 +9303,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             streamHeaders = spec.headers,
             tempFilePath = null,
             isStrmDirect = true,
+            activeRouteKind = "strm_direct",
+            fileName = fileName,
+            strmUrl = spec.url,
         )
     }
 

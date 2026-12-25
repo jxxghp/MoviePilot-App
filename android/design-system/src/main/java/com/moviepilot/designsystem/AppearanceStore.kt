@@ -705,15 +705,11 @@ val LocalMoviePilotColors = compositionLocalOf {
 
 /**
  * 原生播放器持久化偏好存储（`SharedPreferences` 单一事实源）：
- * 由「播放偏好」页面写入，`NativeMediaPlayerOverlay` 与 `buildConfiguredExoPlayer` 实时读取生效。
+ * 由「播放偏好」页面写入，`NativeMediaPlayerOverlay` 与 `MpvPlaybackEngine` 实时读取生效。
  */
 @Stable
 class PlaybackPreferencesStore(context: Context?) {
     private val prefs = context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-    /** 播放内核选择：`auto`（自动选择推荐） / `native`（系统 Media3） / `enhanced`（全能 MPV）。 */
-    var videoEngine by mutableStateOf(prefs?.getString(KEY_VIDEO_ENGINE, "auto") ?: "auto")
-        private set
 
     /** 解码模式：`hw_auto`（硬解优先） / `sw_force`（强制软解）；兼容迁移旧版 `hw_decode` 布尔开关。 */
     var decodeMode by mutableStateOf(
@@ -736,10 +732,6 @@ class PlaybackPreferencesStore(context: Context?) {
 
     /** 字幕字号缩放倍率（`0.85f` / `1.0f` / `1.15f` / `1.3f`）。 */
     var subtitleScale by mutableStateOf(prefs?.getFloat(KEY_SUBTITLE_SCALE, 1.0f)?.takeIf { it > 0.5f } ?: 1.0f)
-        private set
-
-    /** Media3 视频渲染载体：`surface`（SurfaceView 推荐） / `texture`（TextureView 兼容折叠屏与动画）。 */
-    var surfaceType by mutableStateOf(prefs?.getString(KEY_SURFACE_TYPE, "surface") ?: "surface")
         private set
 
     /** 所有影片播放入口优先选择外部播放器；鉴权流通过本机临时转发地址交接。 */
@@ -798,13 +790,6 @@ class PlaybackPreferencesStore(context: Context?) {
     )
         private set
 
-    /** 更新播放内核偏好（`auto` / `native` / `enhanced`）。 */
-    fun updateVideoEngine(engine: String) {
-        val normalized = if (engine in setOf("auto", "native", "enhanced")) engine else "auto"
-        videoEngine = normalized
-        prefs?.edit()?.putString(KEY_VIDEO_ENGINE, normalized)?.apply()
-    }
-
     /** 更新解码模式偏好（`hw_auto` / `sw_force`）并同步兼容旧版 `hwDecode` 布尔键。 */
     fun updateDecodeMode(mode: String) {
         val normalized = if (mode == "sw_force") "sw_force" else "hw_auto"
@@ -840,13 +825,6 @@ class PlaybackPreferencesStore(context: Context?) {
         val clamped = scale.coerceIn(0.80f, 1.60f)
         subtitleScale = clamped
         prefs?.edit()?.putFloat(KEY_SUBTITLE_SCALE, clamped)?.apply()
-    }
-
-    /** 更新视频渲染视图类型（`surface` / `texture`）。 */
-    fun updateSurfaceType(type: String) {
-        val normalized = if (type == "texture") "texture" else "surface"
-        surfaceType = normalized
-        prefs?.edit()?.putString(KEY_SURFACE_TYPE, normalized)?.apply()
     }
 
     /** 更新默认调用外部播放器开关。 */
@@ -1119,26 +1097,19 @@ class PlaybackPreferencesStore(context: Context?) {
             return "$sizeLabel · $badgeLabel · $count 项显示"
         }
 
-    /** 以当前实例语言显示播放内核和画质，倍速沿用原格式。 */
+    /** 以当前实例语言显示默认画质，倍速沿用原格式。 */
     fun summaryText(strings: MoviePilotStrings): String {
-        val engineLabel = when (videoEngine) {
-            "native" -> "系统原生"
-            "enhanced" -> "全能增强"
-            else -> "自动内核"
-        }
         val spdText = if (defaultSpeed % 1f == 0f) String.format("%.1fx", defaultSpeed) else "${defaultSpeed}x"
-        return "${strings.text(engineLabel)} · ${strings.text(defaultQuality)} · $spdText"
+        return "${strings.text(defaultQuality)} · $spdText"
     }
 
     companion object {
         const val PREFS_NAME = "mp_playback_prefs_v1"
-        const val KEY_VIDEO_ENGINE = "video_engine"
         const val KEY_DECODE_MODE = "decode_mode"
         const val KEY_BUFFER_PROFILE = "buffer_profile"
         const val KEY_AUDIO_NIGHT_MODE = "audio_night_mode"
         const val KEY_IGNORE_ASS_STYLE = "ignore_ass_style"
         const val KEY_SUBTITLE_SCALE = "subtitle_scale"
-        const val KEY_SURFACE_TYPE = "surface_type"
         const val KEY_DEFAULT_EXTERNAL_PLAYER = "default_external_player"
         const val KEY_EXTERNAL_PLAYER_COMPONENT = "external_player_component"
         const val KEY_EXTERNAL_PLAYER_LABEL = "external_player_label"

@@ -134,8 +134,6 @@ import {
   PLAYBACK_SCALE_MODES,
   PLAYBACK_SPEED_LABELS,
   PLAYBACK_SPEED_VALUES,
-  PLAYBACK_ENGINE_IDS,
-  PLAYBACK_ENGINE_LABELS,
   PLAYBACK_DECODE_IDS,
   PLAYBACK_DECODE_LABELS,
   PLAYBACK_BUFFER_IDS,
@@ -2696,7 +2694,6 @@ export struct HarmonySettingsHubPage {
   @StorageLink(PlaybackPreferencesStore.KEY_KEEP_MINI_BAR) playbackKeepMiniBar: boolean = true;
   @StorageLink(PlaybackPreferencesStore.KEY_STRM_DIRECT) playbackStrmDirect: boolean = true;
   @StorageLink(PlaybackPreferencesStore.KEY_DIRECT_PLAY) playbackDirectPlay: boolean = true;
-  @StorageLink(PlaybackPreferencesStore.KEY_VIDEO_ENGINE) playbackVideoEngine: string = 'auto';
   @StorageLink(PlaybackPreferencesStore.KEY_DECODE_MODE) playbackDecodeMode: string = 'hw_auto';
   @StorageLink(PlaybackPreferencesStore.KEY_BUFFER_PROFILE) playbackBufferProfile: string = 'standard';
   @StorageLink(PlaybackPreferencesStore.KEY_AUDIO_NIGHT_MODE) playbackAudioNightMode: boolean = false;
@@ -7784,31 +7781,9 @@ export struct HarmonySettingsHubPage {
               })
             }.width('100%')
           }
-          Text('播放内核与解码').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          Text('播放与解码').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 12 }) {
-              Text('播放内核').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).width('100%')
-              HarmonySegmentedSwitch({
-                options: PLAYBACK_ENGINE_LABELS,
-                selectedIndex: PlaybackPreferencesStore.videoEngineToIndex(this.playbackVideoEngine),
-                onSelect: (idx: number) => {
-                  const target = PLAYBACK_ENGINE_IDS[Math.min(Math.max(0, idx), PLAYBACK_ENGINE_IDS.length - 1)];
-                  PlaybackPreferencesStore.setVideoEngine(target);
-                }
-              })
-              Text(
-                this.playbackVideoEngine === 'native'
-                  ? '系统原生 AVPlayer，起播最快、省电且支持画中画小窗。'
-                  : (this.playbackVideoEngine === 'enhanced'
-                    ? '全能增强内核（IJK FFmpeg），原生补齐 MKV / TS / FLV 与 DTS / TrueHD / AC3 / EAC3 音轨及软解。'
-                    : '常规 MP4/HLS 走系统 AVPlayer 省电秒开；MKV、多声道原盘或强制软解自动切至 IJK 增强内核。')
-              )
-                .fontSize(11.5)
-                .fontColor(mpSecondaryText(this.isDark))
-                .width('100%')
-
-              Divider().color(HarmonyThemeColors.divider(this.isDark))
-
               Text('解码模式').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).width('100%')
               HarmonySegmentedSwitch({
                 options: PLAYBACK_DECODE_LABELS,
@@ -7818,13 +7793,6 @@ export struct HarmonySettingsHubPage {
                   PlaybackPreferencesStore.setDecodeMode(target);
                 }
               })
-              if (this.playbackVideoEngine === 'native' && this.playbackDecodeMode === 'sw_force') {
-                Text('仅 IJK 增强内核支持视频软解；当前已固定 AVPlayer，建议切换为自动选择或 IJK 增强内核。')
-                  .fontSize(11.5)
-                  .fontColor('#F59E0B')
-                  .width('100%')
-              }
-
               Divider().color(HarmonyThemeColors.divider(this.isDark))
 
               Text('网络缓冲').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).width('100%')

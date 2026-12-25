@@ -28,43 +28,49 @@ const compiled = ts.transpileModule(`class PlayerHarness { ${source.slice(start,
 })
 assert.equal(compiled.diagnostics?.length ?? 0, 0)
 
-/** 仅替换系统 AVPlayer、持久化和界面边界，实际执行起播方法与回调。 */
+/** 仅替换IJK、持久化和界面边界，实际执行起播方法与回调。 */
 async function harness({ resumeMs = 120000, seekFails = false } = {}) {
   const events = new Map()
   const calls = []
   const player = {
-    duration: 600000, width: 1920, height: 1080,
-    on(type, callback) { events.set(type, callback) },
-    setSpeed() {},
-    seek(position) {
-      calls.push(['seek', position])
-      if (seekFails) throw new Error('synthetic failed seek')
+    /** IJK 准备时禁止自动出声，等续播位置确认后再播放。 */
+    load(config, callbacks) {
+      assert.equal(config.autoPlay, false)
+      events.set('stateChange', () => callbacks.onPrepared(600000))
+      events.set('seekDone', callbacks.onSeekComplete)
+      events.set('timeUpdate', pos => callbacks.onProgress(pos, 600000, false))
     },
-    play() { calls.push(['play']); return Promise.resolve() },
+    /** 模拟 IJK 接收或拒绝定位。 */
+    seekTo(position) { calls.push(['seek', position]); return !seekFails },
+    /** 记录真实起播顺序。 */
+    play() { calls.push(['play']) },
   }
   const exports = {}
   vm.runInNewContext(compiled.outputText, {
     exports,
     expandMultipartPlayback: async request => request,
-    media: { createAVPlayer: async () => player },
-    PlaybackPreferencesStore: { getLocalResumeMs: () => 0, getBufferProfile: () => 'standard' },
-    HARMONY_SPEED_ENUMS: [1],
+    /** 起播测试的网络边界。 */
+    RemotePlaybackSource: class {
+      /** 不访问真实媒体。 */
+      async open(req) { return req.url }
+    },
+    PlaybackPreferencesStore: { getLocalResumeMs: () => 0, getBufferProfile: () => 'standard', getDecodeMode: () => 'hw_auto' },
+    HARMONY_SPEED_VALUES: [1],
     buildPlaybackResumeKey: () => 'synthetic-episode',
-    attachSourceToAvPlayer: async () => null,
     closeLocalPlaybackFd() {},
   })
   const host = Object.assign(new exports.PlayerHarness(), {
-    videoLoadGeneration: 0, suppressStopForEngineSwitch: false,
+    videoLoadGeneration: 0, preservePlaybackSession: false, enhancedPlayer: player, transcodeSession: null,
     videoSyncTracker: { reset() {} }, externalSubCueCache: new Map(), subtitleLoadSeq: 0,
     /** 本组只测试起播顺序，面板回归单独执行实际采样。 */
     clearPlaybackInfo() {},
     /** 普通起播没有待取消的转码请求。 */
     invalidateQuality() {}, stopEncoding() {}, recoverQuality() { return false },
-    releaseVideoPlayerResources() {}, resolveVideoEngineForRequest: () => 'native',
+    releaseVideoPlayerResources() {}, dispatchVideoSync() {}, stopVideoProgressTimer() {},
     /** 测试中不操作真实窗口系统栏。 */
     syncImmersiveSystemBars() {},
     clearUpNextTimer() {}, clearResumeBannerTimer() {}, loadDanmakuForRequest: async () => {},
-    applyPlayerScaleType() {}, inspectTracksAndApplyDefaults: async () => {}, attachPipIfSupported() {},
+    inspectTracksAndApplyDefaults: async () => {}, attachPipIfSupported() {},
     showResumeBanner() {}, pipController: { updatePlayState() {} },
     startVideoProgressTimer() {}, resetControlsAutoHideTimer() {}, showTransientHud() {},
     speedIndex: 0,

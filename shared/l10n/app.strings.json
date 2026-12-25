@@ -191,11 +191,6 @@
       "zh-Hant": "APNs 提醒",
       "en": "APNs Alerts"
     },
-    "AVPlayer 原生": {
-      "zh-Hans": "AVPlayer 原生",
-      "zh-Hant": "AVPlayer 原生",
-      "en": "AVPlayer Native"
-    },
     "App 导航连接已中断。请确认实例前端已更新，再重新打开。": {
       "zh-Hans": "App 导航连接已中断。请确认实例前端已更新，再重新打开。",
       "zh-Hant": "App 導航連接已中斷。請確認實例前端已更新，再重新打開。",
@@ -261,11 +256,6 @@
       "zh-Hant": "HTTP / SOCKS5 代理位址",
       "en": "HTTP / SOCKS5 proxy address"
     },
-    "IJK 增强": {
-      "zh-Hans": "IJK 增强",
-      "zh-Hant": "IJK 增強",
-      "en": "IJK Enhanced"
-    },
     "KB/s（0 表示不限速）": {
       "zh-Hans": "KB/s（0 表示不限速）",
       "zh-Hant": "KB/s（0 表示不限速）",
@@ -276,20 +266,10 @@
       "zh-Hant": "MP 系統通知",
       "en": "MP system notifications"
     },
-    "MPV 全能": {
-      "zh-Hans": "MPV 全能",
-      "zh-Hant": "MPV 全能",
-      "en": "MPV Enhanced"
-    },
     "Material You 壁纸取色": {
       "zh-Hans": "Material You 壁纸取色",
       "zh-Hant": "Material You 桌布取色",
       "en": "Material You wallpaper colors"
-    },
-    "Media3 原生": {
-      "zh-Hans": "Media3 原生",
-      "zh-Hant": "Media3 原生",
-      "en": "Media3 Native"
     },
     "MoviePilot 实例配置": {
       "zh-Hans": "MoviePilot 实例配置",
@@ -691,11 +671,6 @@
       "zh-Hant": "僅 qBittorrent 支援",
       "en": "qBittorrent only"
     },
-    "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解": {
-      "zh-Hans": "仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解",
-      "zh-Hant": "僅全能增強核心支援視訊強制軟解，系統原生核心僅支援硬解或音訊軟解",
-      "en": "Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode"
-    },
     "仅删除历史记录": {
       "zh-Hans": "仅删除历史记录",
       "zh-Hant": "僅刪除歷史記錄",
@@ -986,11 +961,6 @@
       "zh-Hant": "全能增強",
       "en": "Enhanced engine"
     },
-    "全能增强内核": {
-      "zh-Hans": "全能增强内核",
-      "zh-Hant": "全能增強核心",
-      "en": "Enhanced Engine"
-    },
     "全选": {
       "zh-Hans": "全选",
       "zh-Hant": "全選",
@@ -1180,11 +1150,6 @@
       "zh-Hans": "切换实例",
       "zh-Hant": "切換伺服器",
       "en": "Switch server"
-    },
-    "切换播放内核": {
-      "zh-Hans": "切换播放内核",
-      "zh-Hant": "切換播放核心",
-      "en": "Switch Playback Engine"
     },
     "切换服务": {
       "zh-Hans": "切换服务",
@@ -2931,11 +2896,6 @@
       "zh-Hant": "常用排程",
       "en": "Presets"
     },
-    "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核": {
-      "zh-Hans": "常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核",
-      "zh-Hant": "一般影片與音樂走系統原生核心省電秒開；MKV、多聲道原盤或特效字幕自動切至全能核心",
-      "en": "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles"
-    },
     "年份": {
       "zh-Hans": "年份",
       "zh-Hant": "年份",
@@ -3160,16 +3120,6 @@
       "zh-Hans": "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。",
       "zh-Hant": "目前伺服器版本暫不支援原生通行密鑰，請先將 MoviePilot 升級至最新版本。",
       "en": "This server version does not support native passkeys. Upgrade MoviePilot to the latest version."
-    },
-    "当前格式不兼容，已自动切换全能内核": {
-      "zh-Hans": "当前格式不兼容，已自动切换全能内核",
-      "zh-Hant": "目前格式不相容，已自動切換全能核心",
-      "en": "Format unsupported by native engine; switched to enhanced engine"
-    },
-    "当前格式不兼容，已自动切换至 %@": {
-      "zh-Hans": "当前格式不兼容，已自动切换至 %@",
-      "zh-Hant": "目前格式不相容，已自動切換至 %@",
-      "en": "Incompatible format, automatically switched to %@"
     },
     "当前没有正在下载的任务": {
       "zh-Hans": "当前没有正在下载的任务",
@@ -3851,16 +3801,6 @@
       "zh-Hant": "播放全部",
       "en": "Play all"
     },
-    "播放内核": {
-      "zh-Hans": "播放内核",
-      "zh-Hant": "播放核心",
-      "en": "Playback Engine"
-    },
-    "播放内核与解码": {
-      "zh-Hans": "播放内核与解码",
-      "zh-Hant": "播放核心與解碼",
-      "en": "Playback Engine & Decoding"
-    },
     "播放列表 %@": {
       "zh-Hans": "播放列表 %@",
       "zh-Hant": "播放清單 %@",
@@ -4260,11 +4200,6 @@
       "zh-Hans": "无法加载存储选项，请稍后重试",
       "zh-Hant": "無法載入儲存空間選項，請稍後重試",
       "en": "Couldn’t load storage locations. Try again later."
-    },
-    "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。": {
-      "zh-Hans": "无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。",
-      "zh-Hant": "無法載入目前媒體串流，請檢查網路連線或在右上角選單中切換播放核心重試。",
-      "en": "Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu."
     },
     "无法加载插件，请重试。": {
       "zh-Hans": "无法加载插件，请重试。",
@@ -6421,11 +6356,6 @@
       "zh-Hant": "系統原生",
       "en": "System player"
     },
-    "系统原生内核": {
-      "zh-Hans": "系统原生内核",
-      "zh-Hant": "系統原生核心",
-      "en": "System Native"
-    },
     "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。": {
       "zh-Hans": "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。",
       "zh-Hant": "系統未能註冊 APNs。請檢查簽名能力，或使用主屏幕通知。",
@@ -6660,11 +6590,6 @@
       "zh-Hans": "自动 · %@",
       "zh-Hant": "自動 · %@",
       "en": "Auto · %@"
-    },
-    "自动内核": {
-      "zh-Hans": "自动内核",
-      "zh-Hant": "自動選擇播放引擎",
-      "en": "Automatic engine"
     },
     "自动刮削元数据": {
       "zh-Hans": "自动刮削元数据",

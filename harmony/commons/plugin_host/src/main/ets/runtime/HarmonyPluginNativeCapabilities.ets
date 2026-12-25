@@ -1,3 +1,4 @@
+import { HarmonyEnhancedPlayerController } from '@moviepilot/media_player';
 import { abilityAccessCtrl, bundleManager, common, Permissions, wantAgent } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
@@ -111,7 +112,7 @@ class HarmonyPluginLyrics {
 /**
  * 鸿蒙端 Vue 联邦插件全量原生本地能力服务：
  * - 录音（`media.createAVRecorder()` AAC `.m4a` + 麦克风运行时授权 + 暂停/恢复 + 音量振幅事件 + 15 MiB Base64 导出）
- * - 内联音频播放（`media.createAVPlayer()`：支持 Base64、鉴权 `apiPath`、本地存储流票据边加载边播放及 HTTP(S) 直链）
+ * - 内联音频播放（`IJK`：支持 Base64、鉴权 `apiPath`、本地存储流票据边加载边播放及 HTTP(S) 直链）
  * - 全屏原生播放器（经 `moviepilot://play?...` 深度链接唤醒鸿蒙原生全屏多引擎播放器）
  * - 系统能力（设备信息、运行时权限、触感振动、剪贴板读写、屏幕常亮、本地通知、相册/文件选取、保存媒体、扫码、生物认证）
  */
@@ -157,7 +158,7 @@ export class HarmonyPluginNativeCapabilities {
   private recordTimer: number = -1;
 
   // Inline audio playback state
-  private avPlayer: media.AVPlayer | null = null;
+  private inlinePlayer: HarmonyEnhancedPlayerController | null = null;
   private playbackId: string = '';
   private playbackTempPath: string = '';
   private playbackFd: number = -1;
@@ -1379,13 +1380,9 @@ export class HarmonyPluginNativeCapabilities {
 
   /** 从当前授权的地址或文件描述符建连，保留播放身份和系统播控。 */
   private async openInlineAudio(playId: string, requestId: string = ''): Promise<void> {
-    const player = await media.createAVPlayer();
-    if (this.playbackId !== playId) {
-      await player.release();
-      throw new Error('播放请求已替换');
-    }
-    this.avPlayer = player;
-    const isCurrent = (): boolean => this.avPlayer === player && this.playbackId === playId && !this.audioInterrupted;
+    const player = new HarmonyEnhancedPlayerController();
+    this.inlinePlayer = player;
+    const isCurrent = (): boolean => this.inlinePlayer === player && this.playbackId === playId && !this.audioInterrupted;
     let responded = requestId.length === 0;
     let seekingToStart = false;
     const failed = (message: string): void => {
@@ -1397,63 +1394,32 @@ export class HarmonyPluginNativeCapabilities {
       this.handleInlineAudioTerminal(playId, player, true);
     };
     const start = (): void => {
-      if (this.audioWantsPlayback) { player.play().catch(() => failed('无法继续播放')); }
-    };
-
-    player.on('bufferingUpdate', (infoType: media.BufferingInfoType) => {
       if (!isCurrent() || !this.audioWantsPlayback) { return; }
-      if (infoType === media.BufferingInfoType.BUFFERING_START && this.playbackState === 'playing') {
-        this.playbackState = 'buffering';
+      player.play();
+    };
+    const source = this.audioStream;
+    const url = this.playbackFd >= 0 ? '/proc/self/fd/' + this.playbackFd.toString() : (source?.url ?? '');
+    if (!url) { throw new Error('缺少音频来源'); }
+    const headers: Record<string, string> = {};
+    if (source && source.authHeader.length > 0) {
+      headers['Authorization'] = source.authHeader;
+      if (source.locale) { headers['X-MoviePilot-Locale'] = source.locale; }
+    }
+    await player.loadAudio(url, headers, {
+      onBufferingChanged: (buffering: boolean) => {
+        if (!isCurrent() || !this.audioWantsPlayback || this.audioPreparing) { return; }
+        this.playbackState = buffering ? 'buffering' : 'playing';
         this.emitPlaybackState();
-      } else if (infoType === media.BufferingInfoType.BUFFERING_END &&
-        this.playbackState === 'buffering' && player.state === 'playing') {
-        this.playbackState = 'playing';
-        this.emitPlaybackState();
-      }
-    });
-    player.on('timeUpdate', (ms: number) => {
-      if (!isCurrent() || this.audioPreparing || !Number.isFinite(ms) || ms < 0) { return; }
-      this.playbackPositionMs = Math.floor(ms);
-      if (this.nowPlayingPlaybackId === playId) {
-        this.nowPlayingAnchorMs = this.playbackPositionMs;
-        this.refreshNowPlayingLyric(this.playbackPositionMs, this.playbackState === 'playing');
-      }
-    });
-    player.on('durationUpdate', (ms: number) => {
-      if (isCurrent() && Number.isFinite(ms) && ms > 0) {
-        this.playbackDurationMs = Math.max(this.playbackDurationMs, Math.floor(ms));
-      }
-    });
-    player.on('seekDone', () => {
-      if (!isCurrent() || !seekingToStart) { return; }
-      seekingToStart = false;
-      this.audioPreparing = false;
-      start();
-    });
-    player.on('error', () => failed('原生音频播放异常'));
-    player.on('stateChange', (state: string) => {
-      if (!isCurrent()) { return; }
-      if (state === 'initialized') {
-        player.prepare().catch(() => failed('无法准备音频流'));
-      } else if (state === 'prepared') {
-        try {
-          player.loop = this.playbackLoop && this.audioStream === null;
-          player.setVolume(this.playbackVolume);
-          if (this.playbackPositionMs > 0) {
-            seekingToStart = true;
-            player.seek(this.playbackPositionMs);
-          } else {
-            this.audioPreparing = false;
-            start();
-          }
-        } catch {
-          failed('无法设置音频播放位置');
+      },
+      onProgress: (ms: number, duration: number, playing: boolean) => {
+        if (!isCurrent() || this.audioPreparing || !Number.isFinite(ms) || ms < 0) { return; }
+        this.playbackPositionMs = Math.floor(ms);
+        if (this.nowPlayingPlaybackId === playId) {
+          this.nowPlayingAnchorMs = this.playbackPositionMs;
+          this.refreshNowPlayingLyric(this.playbackPositionMs, this.playbackState === 'playing');
         }
-      } else if (state === 'playing') {
-        if (!this.audioWantsPlayback) {
-          player.pause().catch(() => {});
-          return;
-        }
+        if (duration > this.playbackDurationMs) { this.playbackDurationMs = duration; }
+        if (!playing || !this.audioWantsPlayback || (responded && this.playbackState === 'playing')) { return; }
         this.playbackState = 'playing';
         this.applyPlaybackRate(player, this.playbackRate);
         this.startPlaybackProgressTimer();
@@ -1463,38 +1429,36 @@ export class HarmonyPluginNativeCapabilities {
           this.sendOk(requestId,
             `{"playbackId":${JSON.stringify(playId)},"state":"playing","durationMs":${this.playbackDurationMs},"spectrumActive":false}`);
         }
-      } else if (state === 'paused' && !this.audioWantsPlayback) {
-        this.playbackState = 'paused';
-        this.emitPlaybackState();
-      } else if (state === 'completed') {
-        this.handleInlineAudioTerminal(playId, player, false);
-      }
-    });
-
-    const source = this.audioStream;
-    if (this.playbackFd >= 0) {
-      player.fdSrc = { fd: this.playbackFd };
-    } else if (source && source.authHeader.length > 0) {
-      const headers: Record<string, string> = { 'Authorization': source.authHeader };
-      if (source.locale) { headers['X-MoviePilot-Locale'] = source.locale; }
-      const src = media.createMediaSourceWithUrl(source.url, headers);
-      await player.setMediaSource(src, { preferredBufferDuration: 8 });
-    } else if (source) {
-      player.url = source.url;
-    } else {
-      throw new Error('缺少音频来源');
-    }
+      },
+      onPrepared: (duration: number) => {
+        if (!isCurrent()) { return; }
+        if (duration > this.playbackDurationMs) { this.playbackDurationMs = duration; }
+        player.setVolume(this.playbackVolume);
+        player.setSpeed(this.playbackRate);
+        if (this.playbackPositionMs > 0) {
+          seekingToStart = true;
+          player.seekTo(this.playbackPositionMs);
+        } else {
+          this.audioPreparing = false;
+          start();
+        }
+      },
+      onSeekComplete: () => {
+        if (!isCurrent() || !seekingToStart) { return; }
+        seekingToStart = false;
+        this.audioPreparing = false;
+        start();
+      },
+      onCompletion: () => { if (isCurrent()) { this.handleInlineAudioTerminal(playId, player, false); } },
+      onError: () => { failed('原生音频播放异常'); }
+    }, this.playbackLoop && !source);
   }
 
   /** 区分真实曲尾和提前断流，重读一次后仍失败则保留断点。 */
-  private handleInlineAudioTerminal(playId: string, player: media.AVPlayer, failed: boolean): void {
+  private handleInlineAudioTerminal(playId: string, player: HarmonyEnhancedPlayerController, failed: boolean): void {
     if (this.playbackState === 'ended' || this.playbackState === 'error') { return; }
-    if (Number.isFinite(player.currentTime) && player.currentTime > this.playbackPositionMs) {
-      this.playbackPositionMs = Math.floor(player.currentTime);
-    }
-    if (Number.isFinite(player.duration) && player.duration > this.playbackDurationMs) {
-      this.playbackDurationMs = Math.floor(player.duration);
-    }
+    this.playbackPositionMs = Math.max(player.currentTime, this.playbackPositionMs);
+    this.playbackDurationMs = Math.max(player.duration, this.playbackDurationMs);
     const duration = this.playbackDurationMs;
     const tolerance = Math.min(1500, Math.max(100, Math.floor(duration / 20)));
     const early = this.audioStream !== null && duration > 0 && duration - this.playbackPositionMs > tolerance;
@@ -1526,15 +1490,15 @@ export class HarmonyPluginNativeCapabilities {
   /** 解除旧解码器的归属后，从同一曲目的断点重新加载。 */
   private async restartInlineAudio(playId: string): Promise<void> {
     if (this.audioPreparing) { return; }
-    const old = this.avPlayer;
-    this.avPlayer = null;
+    const old = this.inlinePlayer;
+    this.inlinePlayer = null;
     this.audioPreparing = true;
     this.audioInterrupted = false;
     this.playbackState = 'buffering';
     this.stopPlaybackProgressTimer();
     this.emitPlaybackState();
     try {
-      if (old) { await old.release().catch(() => {}); }
+      if (old) { old.release(); }
       if (this.playbackId !== playId) { return; }
       await this.openInlineAudio(playId);
     } catch {
@@ -1562,8 +1526,8 @@ export class HarmonyPluginNativeCapabilities {
   private async handleAudioPause(requestId: string): Promise<void> {
     const playId = this.playbackId;
     this.audioWantsPlayback = false;
-    if (!this.audioPreparing && !this.audioInterrupted && this.avPlayer?.state === 'playing') {
-      try { await this.avPlayer.pause(); } catch { /* ignore */ }
+    if (!this.audioPreparing && !this.audioInterrupted && this.inlinePlayer?.isPlaying()) {
+      try { this.inlinePlayer.pause(); } catch { /* ignore */ }
     }
     if (playId.length > 0 && playId === this.playbackId && !this.audioWantsPlayback) {
       this.playbackState = 'paused';
@@ -1579,8 +1543,8 @@ export class HarmonyPluginNativeCapabilities {
     if (this.audioInterrupted && this.audioStream && playId.length > 0) {
       this.audioRetried = false;
       await this.restartInlineAudio(playId);
-    } else if (this.avPlayer && !this.audioPreparing) {
-      try { await this.avPlayer.play(); } catch { /* ignore */ }
+    } else if (this.inlinePlayer && !this.audioPreparing) {
+      try { this.inlinePlayer.play(); } catch { /* ignore */ }
     }
     this.emitPlaybackState();
     this.sendOk(requestId, JSON.stringify(this.currentPlaybackStatusObj()));
@@ -1589,8 +1553,8 @@ export class HarmonyPluginNativeCapabilities {
   /** 拖动原生播放器后立即刷新播控位置和当前歌词。 */
   private performInlineSeek(posMs: number): void {
     if (this.playbackId.length > 0) {
-      if (this.avPlayer && !this.audioPreparing && !this.audioInterrupted) {
-        try { this.avPlayer.seek(posMs); } catch { /* ignore */ }
+      if (this.inlinePlayer && !this.audioPreparing && !this.audioInterrupted) {
+        try { this.inlinePlayer.seekTo(posMs); } catch { /* ignore */ }
       }
       this.playbackPositionMs = posMs;
       this.syncPluginAvSessionState();
@@ -1601,8 +1565,8 @@ export class HarmonyPluginNativeCapabilities {
   private handleAudioSetRate(requestId: string, payload: Record<string, Object>): void {
     const rate = typeof payload['rate'] === 'number' ? Math.max(0.5, Math.min(2.0, payload['rate'] as number)) : 1.0;
     this.playbackRate = rate;
-    if (this.avPlayer) {
-      this.applyPlaybackRate(this.avPlayer, rate);
+    if (this.inlinePlayer) {
+      this.applyPlaybackRate(this.inlinePlayer, rate);
       this.syncPluginAvSessionState();
     }
     this.sendOk(requestId, `{"playbackId":${JSON.stringify(this.playbackId)},"rate":${rate}}`);
@@ -1611,39 +1575,26 @@ export class HarmonyPluginNativeCapabilities {
   private handleAudioSetVolume(requestId: string, payload: Record<string, Object>): void {
     const vol = typeof payload['volume'] === 'number' ? Math.max(0, Math.min(1, payload['volume'] as number)) : 1.0;
     this.playbackVolume = vol;
-    if (this.avPlayer) {
-      try { this.avPlayer.setVolume(vol); } catch { /* ignore */ }
+    if (this.inlinePlayer) {
+      try { this.inlinePlayer.setVolume(vol); } catch { /* ignore */ }
     }
     this.sendOk(requestId, `{"playbackId":${JSON.stringify(this.playbackId)},"volume":${vol}}`);
   }
 
-  private applyPlaybackRate(player: media.AVPlayer, rate: number): void {
-    try {
-      let speed = media.PlaybackSpeed.SPEED_FORWARD_1_00_X;
-      if (rate <= 0.8) {
-        speed = media.PlaybackSpeed.SPEED_FORWARD_0_75_X;
-      } else if (rate >= 1.85) {
-        speed = media.PlaybackSpeed.SPEED_FORWARD_2_00_X;
-      } else if (rate >= 1.6) {
-        speed = media.PlaybackSpeed.SPEED_FORWARD_1_75_X;
-      } else if (rate >= 1.35) {
-        speed = media.PlaybackSpeed.SPEED_FORWARD_1_25_X;
-      }
-      player.setSpeed(speed);
-    } catch {
-      // ignore speed errors
-    }
+  /** 将插件倍速直接交给 IJK。 */
+  private applyPlaybackRate(player: HarmonyEnhancedPlayerController, rate: number): void {
+    player.setSpeed(rate);
   }
 
   /** 停止原生播放器并冻结对应系统会话的播放位置。 */
   private async stopInlinePlayback(emitEvent: boolean): Promise<void> {
     const oldId = this.playbackId;
-    const oldPlayer = this.avPlayer;
+    const oldPlayer = this.inlinePlayer;
     const oldFd = this.playbackFd;
     const oldPath = this.playbackTempPath;
     this.playbackSequence++;
     this.stopPlaybackProgressTimer();
-    this.avPlayer = null;
+    this.inlinePlayer = null;
     this.playbackFd = -1;
     this.playbackTempPath = '';
     this.audioStream = null;
@@ -1666,7 +1617,7 @@ export class HarmonyPluginNativeCapabilities {
       );
     }
     if (oldPlayer) {
-      try { await oldPlayer.release(); } catch { /* ignore */ }
+      try { oldPlayer.release(); } catch { /* ignore */ }
     }
     if (oldFd >= 0) {
       try { fileIo.closeSync(oldFd); } catch { /* ignore */ }
@@ -1735,9 +1686,9 @@ export class HarmonyPluginNativeCapabilities {
       ? Math.max(0.0, Math.min(1.0, payload['volume'] as number))
       : this.playbackVolume;
     this.playbackVolume = target;
-    if (this.avPlayer) {
+    if (this.inlinePlayer) {
       try {
-        this.avPlayer.setVolume(target);
+        this.inlinePlayer.setVolume(target);
       } catch {
         // ignore volume error
       }

@@ -1,6 +1,7 @@
+import { RemotePlaybackSource } from '../RemotePlaybackSource';
 import { PlaybackInformation } from '@moviepilot/design_system';
 import {
-  IjkMediaPlayer,
+  IjkMediaPlayer, DeviceChangeReason, InterruptForceType, InterruptHintType, InterruptEvent,
   OnPreparedListener,
   OnVideoSizeChangedListener,
   OnCompletionListener,
@@ -9,8 +10,19 @@ import {
   OnTimedTextListener
 } from '@ohos/ijkplayer';
 
+/** 仅音频会话使用独立 IJK 句柄，生命周期由各自的调用方管理。 */
+export interface AudioCallbacks {
+  onPrepared: (durationMs: number) => void;
+  onBufferingChanged?: (buffering: boolean) => void;
+  onProgress?: (positionMs: number, durationMs: number, playing: boolean) => void;
+  onSeekComplete?: () => void;
+  onInterrupt?: (resume: boolean) => void;
+  onCompletion: () => void;
+  onError: (what: number, extra: number) => void;
+}
+
 /** 鸿蒙增强内核（`@ohos/ijkplayer` FFmpeg 内核）回调接口。 */
-export interface EnhancedPlayerCallbacks {
+export interface EnhancedPlayerCallbacks extends AudioCallbacks {
   onPrepared: (durationMs: number) => void;
   onVideoSizeChanged: (width: number, height: number) => void;
   onBufferingChanged: (buffering: boolean) => void;
@@ -24,21 +36,24 @@ export interface EnhancedPlayerCallbacks {
 export interface EnhancedLoadConfig {
   url: string;
   headers: Record<string, string>;
-  startPositionMs: number;
   autoPlay: boolean;
   speed: number;
   forceSoftwareDecode: boolean;
+  audioOnly?: boolean;
+  loop?: boolean;
   largeBuffer: boolean;
 }
 
 /**
  * 鸿蒙端全能增强内核控制器（基于 `@ohos/ijkplayer`）：
- * - 补齐系统 `AVPlayer` 对 MKV / FLV / TS / M2TS 封装与 DTS / TrueHD / AC3 / EAC3 / FLAC 音轨支持；
+ * - 支持 MKV / FLV / TS / M2TS 封装与 DTS / TrueHD / AC3 / EAC3 / FLAC 音轨支持；
  * - 支持硬解（`mediacodec=1`）与强制软解（`mediacodec=0`）、大缓冲档位（15MiB / 50MiB）、
  *   `soundtouch=1` 0.5x~3.0x 变速不变调与自定义 HTTP Headers；
  * - 严格遵守 ArkTS 静态类型约束与单实例安全生命周期释放。
  */
 export class HarmonyEnhancedPlayerController {
+  private static audioSequence: number = 0;
+  private audioSource?: RemotePlaybackSource;
   private ijk: IjkMediaPlayer | null = null;
   private surfaceContext: object | null = null;
   private xComponentId: string = 'mp_harmony_ijk_surface';
@@ -49,7 +64,8 @@ export class HarmonyEnhancedPlayerController {
   private prepared: boolean = false;
   private videoRendered: boolean = false;
   private currentSpeed: number = 1.0;
-  private pendingStartSeekMs: number = 0;
+  private pendingSeekMs: number = -1;
+  private seekDeadline: number = 0;
 
   /** 绑定 `XComponent(libraryname: 'ijkplayer_napi')` 的 `onLoad` 上下文；若已有待加载配置则立即启动。 */
   bindSurfaceContext(xComponentId: string, ctx: object): void {
@@ -63,11 +79,34 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
+  /** 音乐、语音和插件音频可独立释放，无需创建视频表面。 */
+  async loadAudio(url: string, headers: Record<string, string>, callbacks: AudioCallbacks,
+    loop: boolean = false): Promise<void> {
+    this.release();
+    this.released = false;
+    const source = new RemotePlaybackSource(url, headers);
+    this.audioSource = source;
+    try {
+      const target = await source.open({ url: url, title: '', subtitle: '', isAudio: true });
+      if (this.released || this.audioSource !== source) { return; }
+      this.load({ url: target, headers: {}, autoPlay: false, speed: 1,
+        forceSoftwareDecode: true, largeBuffer: false, audioOnly: true, loop: loop }, {
+        onPrepared: callbacks.onPrepared, onCompletion: callbacks.onCompletion, onError: callbacks.onError,
+        onInterrupt: callbacks.onInterrupt, onSeekComplete: callbacks.onSeekComplete,
+        onVideoSizeChanged: () => {}, onTimedText: () => {},
+        onBufferingChanged: (value: boolean) => { callbacks.onBufferingChanged?.(value); },
+        onProgress: (pos: number, dur: number, playing: boolean) => { callbacks.onProgress?.(pos, dur, playing); }
+      });
+    } catch {
+      if (this.audioSource === source && !this.released) { callbacks.onError(-1, -1); }
+    }
+  }
+
   /** 请求加载媒体源；若 XComponent 尚未 `onLoad` 则缓存配置待就绪后自动起播。 */
   load(config: EnhancedLoadConfig, callbacks: EnhancedPlayerCallbacks): void {
     this.released = false;
     this.callbacks = callbacks;
-    if (!this.surfaceContext) {
+    if (!config.audioOnly && !this.surfaceContext) {
       this.pendingConfig = config;
       return;
     }
@@ -81,15 +120,43 @@ export class HarmonyEnhancedPlayerController {
     this.teardownIjkInstance();
     this.prepared = false;
     this.currentSpeed = config.speed > 0 ? config.speed : 1.0;
-    this.pendingStartSeekMs = Math.max(0, Math.round(config.startPositionMs));
+    this.videoRendered = false;
+    this.pendingSeekMs = -1;
 
     try {
-      const player = new IjkMediaPlayer(this.xComponentId);
-      if (this.surfaceContext) {
+      const id = config.audioOnly ? 'mp_audio_' + (++HarmonyEnhancedPlayerController.audioSequence).toString() : this.xComponentId;
+      const player = new IjkMediaPlayer(id);
+      this.ijk = player;
+      if (config.audioOnly) {
+        player.setAudioId(id);
+      } else if (this.surfaceContext) {
         player.setContext(this.surfaceContext, this.xComponentId);
       }
       player.setDebug(false);
       player.native_setup();
+      if (config.audioOnly) {
+        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'vn', '1');
+        player.setLoopCount(config.loop === true);
+      }
+      player.on('audioInterrupt', (event: InterruptEvent) => {
+        if (this.ijk !== player || this.released) { return; }
+        if (event.hintType === InterruptHintType.INTERRUPT_HINT_RESUME) { callbacks.onInterrupt?.(true); }
+        else if (event.forceType === InterruptForceType.INTERRUPT_FORCE &&
+          (event.hintType === InterruptHintType.INTERRUPT_HINT_PAUSE || event.hintType === InterruptHintType.INTERRUPT_HINT_STOP)) {
+          callbacks.onInterrupt?.(false);
+        }
+      });
+      player.on('deviceChange', (event: InterruptEvent) => {
+        if (this.ijk === player && event.reason === DeviceChangeReason.REASON_OLD_DEVICE_UNAVAILABLE) {
+          callbacks.onInterrupt?.(false);
+        }
+      });
+      player.setOnSeekCompleteListener({ onSeekComplete: () => {
+        if (this.ijk === player && !this.released && this.pendingSeekMs >= 0) {
+          this.pendingSeekMs = -1;
+          callbacks.onSeekComplete?.();
+        }
+      }});
 
       // FFmpeg 解码与缓冲调优（选项类别：1=FORMAT, 2=CODEC, 3=SWS, 4=PLAYER）
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'mediacodec', config.forceSoftwareDecode ? '0' : '1');
@@ -108,10 +175,6 @@ export class HarmonyEnhancedPlayerController {
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'dns_cache_clear', '1');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'analyzeduration', '2000000');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'probesize', '1048576');
-
-      if (this.pendingStartSeekMs > 0) {
-        player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'seek-at-start', String(this.pendingStartSeekMs));
-      }
 
       const headerKeys = Object.keys(config.headers);
       if (headerKeys.length > 0) {
@@ -143,7 +206,7 @@ export class HarmonyEnhancedPlayerController {
           }
           callbacks.onBufferingChanged(false);
           callbacks.onPrepared(dur);
-          this.startPollTimer(player, callbacks);
+          if (this.ijk === player && !this.released) { this.startPollTimer(player, callbacks); }
         }
       };
       player.setOnPreparedListener(preparedListener);
@@ -198,7 +261,6 @@ export class HarmonyEnhancedPlayerController {
       player.setOnErrorListener(errorListener);
 
       player.setMessageListener();
-      this.ijk = player;
       player.prepareAsync();
     } catch {
       callbacks.onError(-1, -1);
@@ -215,6 +277,7 @@ export class HarmonyEnhancedPlayerController {
     return this.videoRendered;
   }
 
+  /** 在会话有效期间采样进度。 */
   private startPollTimer(player: IjkMediaPlayer, callbacks: EnhancedPlayerCallbacks): void {
     this.stopPollTimer();
     this.pollTimer = setInterval(() => {
@@ -226,6 +289,15 @@ export class HarmonyEnhancedPlayerController {
         const pos = Math.max(0, player.getCurrentPosition());
         const dur = Math.max(0, player.getDuration());
         const playing = player.isPlaying();
+        // 有的 IJK 构建在暂停状态定位时只更新时钟，不派发 seekComplete。
+        if (this.pendingSeekMs >= 0 && Math.abs(pos - this.pendingSeekMs) <= 500) {
+          this.pendingSeekMs = -1;
+          callbacks.onSeekComplete?.();
+          return;
+        } else if (this.pendingSeekMs >= 0 && Date.now() >= this.seekDeadline) {
+          this.pendingSeekMs = -1;
+          if (!playing) { callbacks.onError(-1, -1); return; }
+        }
         callbacks.onProgress(pos, dur, playing);
       } catch {
         // ignore transient poll errors
@@ -233,6 +305,7 @@ export class HarmonyEnhancedPlayerController {
     }, 400);
   }
 
+  /** 停止回调已结束的媒体。 */
   private stopPollTimer(): void {
     if (this.pollTimer !== -1) {
       clearInterval(this.pollTimer);
@@ -240,6 +313,7 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
+  /** 继续播放。 */
   play(): void {
     if (this.released || !this.ijk || !this.prepared) { return; }
     try {
@@ -249,6 +323,7 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
+  /** 暂停当前媒体。 */
   pause(): void {
     if (this.released || !this.ijk || !this.prepared) { return; }
     try {
@@ -258,15 +333,18 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
-  seekTo(targetMs: number): void {
-    if (this.released || !this.ijk || !this.prepared) { return; }
+  /** 按毫秒跳转。 */
+  seekTo(targetMs: number): boolean {
+    if (this.released || !this.ijk || !this.prepared) { return false; }
     try {
-      this.ijk.seekTo(String(Math.max(0, Math.round(targetMs))));
-    } catch {
-      // ignore
-    }
+      this.pendingSeekMs = Math.max(0, Math.round(targetMs));
+      this.seekDeadline = Date.now() + 12000;
+      this.ijk.seekTo(String(this.pendingSeekMs));
+      return true;
+    } catch { return false; }
   }
 
+  /** 设置播放倍速。 */
   setSpeed(speed: number): void {
     this.currentSpeed = Math.min(3.0, Math.max(0.25, speed));
     if (this.released || !this.ijk || !this.prepared) { return; }
@@ -277,6 +355,7 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
+  /** 同时调整左右声道。 */
   setVolume(vol: number): void {
     if (this.released || !this.ijk || !this.prepared) { return; }
     const clamped = Math.min(1.0, Math.max(0.0, vol));
@@ -334,8 +413,23 @@ export class HarmonyEnhancedPlayerController {
     }
   }
 
+  /** 同步采样插件结束时的最后位置。 */
+  get currentTime(): number { return this.ijk?.getCurrentPosition() ?? 0; }
+
+  /** 同步采样当前媒体长度。 */
+  get duration(): number { return this.ijk?.getDuration() ?? 0; }
+
+  /** 按流索引切换内封字幕或音轨。 */
+  selectTrack(index: number): void { this.ijk?.selectTrack(index.toString()); }
+
+  /** 禁用当前内封字幕。 */
+  deselectTrack(index: number): void { this.ijk?.deselectTrack(index.toString()); }
+
+  /** 停止音视频读取并撤销本机流。 */
   release(): void {
     this.released = true;
+    this.audioSource?.close();
+    this.audioSource = undefined;
     this.pendingConfig = null;
     this.callbacks = null;
     this.stopPollTimer();

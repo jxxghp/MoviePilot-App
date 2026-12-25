@@ -99,6 +99,47 @@ struct LoopbackAuthProxyTests {
     return (data, try #require(response as? HTTPURLResponse))
   }
 
+  /// 无后缀的 STRM 通过对齐的 UDF 描述符确认格式，普通数据不触发镜像播放。
+  @Test func identifiesDiscOnlyAtAlignedVolumeDescriptors() async throws {
+    let target = "https://example.test/opaque?ticket=range"
+    let (proxy, local) = try makeProxy(target: target)
+    defer { proxy.close() }
+    for offset in [2049, 2060] {
+      var body = Data(repeating: 0, count: 32768)
+      body.replaceSubrange(offset..<(offset + 5), with: "NSR03".utf8)
+      LoopbackUpstreamProtocol.state.reset([
+        target: LoopbackUpstreamReply(
+          status: 206, headers: ["Content-Range": "bytes 32768-65535/90470000000"], body: body)
+      ])
+      let isDisc = await LoopbackAuthProxy.hasUDFVolume(at: local)
+      #expect(isDisc == (offset == 2049))
+      let request = try #require(LoopbackUpstreamProtocol.state.requests(to: target).first)
+      #expect(request.value(forHTTPHeaderField: "Range") == "bytes=32768-65535")
+    }
+  }
+
+  /// 代理只向解码器提供扩展名，不改变上游签名或区间。
+  @Test func isoHintPreservesOpaqueRangeRequest() async throws {
+    let target = "https://example.test/stream?ticket=signed"
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [LoopbackUpstreamProtocol.self]
+    LoopbackUpstreamProtocol.state.reset([
+      target: LoopbackUpstreamReply(
+        status: 206, headers: ["Content-Range": "bytes 2-3/4"], body: Data([2, 3]))
+    ])
+    let proxy = try LoopbackAuthProxy(
+      target: #require(URL(string: target)), isoImage: true, configuration: configuration)
+    defer { proxy.close() }
+    let local = try proxy.start()
+    #expect(local.pathExtension == "iso")
+    #expect(local.query == nil)
+    let (data, response) = try await fetch(local, headers: ["Range": "bytes=2-3"])
+    #expect(response.statusCode == 206)
+    #expect(data == Data([2, 3]))
+    let request = try #require(LoopbackUpstreamProtocol.state.requests(to: target).first)
+    #expect(request.value(forHTTPHeaderField: "Range") == "bytes=2-3")
+  }
+
   @Test func rejectsUnsupportedTargetScheme() {
     #expect(throws: LoopbackAuthProxyError.unsupportedTarget) {
       _ = try LoopbackAuthProxy(target: URL(fileURLWithPath: "/tmp/synthetic.mkv"))

@@ -5,9 +5,9 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use mp_core_api::{ApiEndpoint, ResourceFilterCriteria, ResourceFilterEngine, ResourceItem};
 use mp_core_model::{
     AgentMarkdownParser, AppDeepLink, AudioEmbeddedMetadataJson, CommunityMedalsModel,
-    EngineResolutionInput, PendingPlaybackStop, PlayableMediaFormat, PlaybackEngineRouter,
-    PlaybackProgressPlanner, PlaybackRouteCandidate, PlaybackRoutePlanner, PlaybackRoutePreference,
-    PlaybackSyncInput, PlaybackSyncState, RouteProbeOutcome, ServerAddress, SubscribeProgressModel,
+    ExternalPlayerUrl, PendingPlaybackStop, PlayableMediaFormat, PlaybackProgressPlanner,
+    PlaybackRouteCandidate, PlaybackRoutePlanner, PlaybackRoutePreference, PlaybackSyncInput,
+    PlaybackSyncState, RouteProbeOutcome, ServerAddress, SubscribeProgressModel,
     build_oauth_authorize_url as model_build_oauth_authorize_url,
     build_oauth_discovery_urls as model_build_oauth_discovery_urls,
     compute_pkce_s256_challenge as model_compute_pkce_s256_challenge,
@@ -240,18 +240,12 @@ pub mod bridge {
         PlaybackRoutePlanner::is_same_http_origin(url_a, url_b)
     }
 
-    pub fn resolve_playback_engine_json(input_json: &str) -> Result<String, String> {
-        let input: EngineResolutionInput =
-            serde_json::from_str(input_json).map_err(|e| e.to_string())?;
-        serde_json::to_string(&PlaybackEngineRouter::resolve(&input)).map_err(|e| e.to_string())
-    }
-
     pub fn build_external_player_url(
         template: &str,
         media_url: &str,
         title: &str,
     ) -> Result<String, String> {
-        PlaybackEngineRouter::build_external_player_url(template, media_url, title)
+        ExternalPlayerUrl::build_external_player_url(template, media_url, title)
     }
 
     pub fn validate_plugin_bridge_api_path(raw_path: &str) -> Result<String, String> {
@@ -451,6 +445,9 @@ pub mod bridge {
 }
 
 #[cfg(target_env = "ohos")]
+mod tracks;
+
+#[cfg(target_env = "ohos")]
 mod napi_exports {
     use super::bridge;
     use napi_derive_ohos::napi;
@@ -480,6 +477,109 @@ mod napi_exports {
     #[napi]
     pub fn device_smb_json(input_json: String) -> AsyncTask<DeviceSmbTask> {
         AsyncTask::new(DeviceSmbTask(input_json))
+    }
+
+    use napi_ohos::Status;
+    use napi_ohos::bindgen_prelude::{ArrayBuffer, PromiseRaw};
+    use napi_ohos::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+
+    /// ArkTS 只接收字节区间或已验证的子资源路径，媒体服务器认证与网络 I/O 都留在原播放会话。
+    type ReadRange = ThreadsafeFunction<
+        String,
+        PromiseRaw<'static, ArrayBuffer<'static>>,
+        String,
+        Status,
+        false,
+    >;
+
+    /// 在后台读取媒体轨道，独立持有描述符，避免切源后误读其他文件。
+    pub struct TrackTask(String, Option<std::fs::File>);
+
+    impl Task for TrackTask {
+        type Output = String;
+        type JsValue = String;
+
+        /// 元数据不可用时仍允许播放和选择外挂字幕。
+        fn compute(&mut self) -> Result<String> {
+            Ok(super::tracks::inspect(&self.0, self.1.take()).unwrap_or_else(|| "[]".into()))
+        }
+
+        /// 仅向当前播放页传递格式列表。
+        fn resolve(&mut self, _env: Env, value: String) -> Result<String> {
+            Ok(value)
+        }
+    }
+
+    /// IJK 的 ArkTS 接口只返回合并后的流信息，使用系统元数据接口补全各轨道下标。
+    #[napi]
+    pub fn playback_tracks_json(url: String) -> AsyncTask<TrackTask> {
+        let file = url
+            .strip_prefix("/proc/self/fd/")
+            .and_then(|v| v.parse::<u32>().ok())
+            .and_then(|fd| std::fs::File::open(format!("/proc/self/fd/{fd}")).ok());
+        AsyncTask::new(TrackTask(url, file))
+    }
+
+    /// 后台任务持有读取方法直到本机流接管。
+    pub struct RemoteMediaTask(u64, Option<ReadRange>, Option<String>);
+
+    impl Task for RemoteMediaTask {
+        type Output = String;
+        type JsValue = String;
+
+        /// libbluray 是同步接口，仅在原生工作线程等待，避免阻塞 ArkUI 事件循环。
+        fn compute(&mut self) -> Result<String> {
+            let fetch = self
+                .1
+                .take()
+                .ok_or_else(|| napi_ohos::Error::from_reason("missing reader"))?;
+            let read = move |key: String| {
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                let status = fetch.call_with_return_value(
+                    key,
+                    ThreadsafeFunctionCallMode::NonBlocking,
+                    move |result, _| {
+                        result?.then(move |data| {
+                            let _ = tx.send(data.value.to_vec());
+                            Ok(())
+                        })?;
+                        Ok(())
+                    },
+                );
+                if status != Status::Ok {
+                    return vec![];
+                }
+                rx.recv_timeout(std::time::Duration::from_secs(25))
+                    .unwrap_or_default()
+            };
+            Ok(match self.2.take() {
+                None => mp_device_smb::remote_bluray_json(self.0, move |pos, length| {
+                    read(format!("{}-{}", pos, pos + length as u64 - 1))
+                }),
+                Some(url) => mp_device_smb::remote_media_json(url, self.0, read),
+            })
+        }
+
+        /// 只回传本机流令牌及正片信息。
+        fn resolve(&mut self, _env: Env, value: String) -> Result<String> {
+            Ok(value)
+        }
+    }
+
+    /// 只接受可无损转换的镜像长度，读取函数由当前客户端会话提供。
+    #[napi]
+    pub fn remote_blu_ray_json(size: f64, reader: ReadRange) -> AsyncTask<RemoteMediaTask> {
+        AsyncTask::new(RemoteMediaTask(size as u64, Some(reader), None))
+    }
+
+    /// 原画按区间读取，转码只允许访问同源分片。
+    #[napi]
+    pub fn remote_media_json(
+        url: String,
+        size: f64,
+        reader: ReadRange,
+    ) -> AsyncTask<RemoteMediaTask> {
+        AsyncTask::new(RemoteMediaTask(size as u64, Some(reader), Some(url)))
     }
 
     /// 在系统选择器授权的描述符上执行扫描或启动光盘播放。
@@ -655,11 +755,6 @@ mod napi_exports {
     #[napi]
     pub fn is_same_http_origin(url_a: String, url_b: String) -> bool {
         bridge::is_same_http_origin(&url_a, &url_b)
-    }
-
-    #[napi]
-    pub fn resolve_playback_engine_json(input_json: String) -> Result<String> {
-        bridge::resolve_playback_engine_json(&input_json).map_err(napi_ohos::Error::from_reason)
     }
 
     #[napi]

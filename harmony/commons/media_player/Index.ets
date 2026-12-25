@@ -7,7 +7,6 @@ export {
   HarmonyRepeatMode,
   HarmonyPlaybackRequest,
   StreamPlaybackBuildExtras,
-  HARMONY_SPEED_ENUMS,
   HARMONY_SPEED_VALUES,
   HARMONY_SPEED_LABELS,
   formatMediaDurationMs,
@@ -44,8 +43,7 @@ export {
   openLocalPlaybackFd,
   closeLocalPlaybackFd,
   extractLocalAudioMetadata,
-  resolveLocalStrmFile,
-  attachSourceToAvPlayer
+  resolveLocalStrmFile
 } from './src/main/ets/HarmonyAudioSession';
 
 export {
@@ -65,3 +63,5 @@ export {
   NativeMediaPlayerView,
   FloatingMiniMusicBar
 } from './src/main/ets/NativeMediaPlayerView';
+
+export { HarmonyEnhancedPlayerController } from './src/main/ets/engine/HarmonyEnhancedPlayerController';

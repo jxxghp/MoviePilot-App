@@ -1,7 +1,7 @@
 import { textToSpeech } from '@kit.CoreSpeechKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { image } from '@kit.ImageKit';
-import { media } from '@kit.MediaKit';
+import { HarmonyEnhancedPlayerController } from '@moviepilot/media_player';
 import { AgentConversationAttachment, AgentConversationMessage } from '@moviepilot/core_rust_bridge';
 
 /** 点击时的消息行和公开内容。更新同一行时核对附件或正文后才能交付。 */
@@ -67,7 +67,7 @@ interface AgentAudioFile {
 
 /** 同一页面的语音附件和离线朗读互斥，异步初始化仍需通过原操作校验。 */
 export class AgentReplyAudio {
-  private player?: media.AVPlayer;
+  private player?: HarmonyEnhancedPlayerController;
   private file?: AgentAudioFile;
   private speech?: textToSpeech.TextToSpeechEngine;
 
@@ -75,7 +75,7 @@ export class AgentReplyAudio {
   async play(bytes: ArrayBuffer, filePath: string, current: () => boolean,
     completed: () => void, failed: () => void): Promise<void> {
     let file: AgentAudioFile | undefined;
-    let player: media.AVPlayer | undefined;
+    let player: HarmonyEnhancedPlayerController | undefined;
     let installed = false;
     try {
       const descriptor = fileIo.openSync(filePath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE |
@@ -84,22 +84,16 @@ export class AgentReplyAudio {
       const written = await fileIo.write(file.fd, bytes);
       if (written !== bytes.byteLength) { throw new Error('音频文件写入不完整'); }
       if (!current()) { return; }
-      const next = await media.createAVPlayer();
+      const next = new HarmonyEnhancedPlayerController();
       player = next;
-      if (!current()) { return; }
       this.file = file;
       this.player = next;
       installed = true;
-      next.on('error', () => { if (current()) { failed(); } });
-      next.on('stateChange', (state: media.AVPlayerState) => {
-        if (!current() || this.player !== next) { return; }
-        try {
-          if (state === 'initialized') { next.prepare().catch(() => { if (current()) { failed(); } }); }
-          else if (state === 'prepared') { next.play().catch(() => { if (current()) { failed(); } }); }
-          else if (state === 'completed') { completed(); }
-        } catch { if (current()) { failed(); } }
+      await next.loadAudio(filePath, {}, {
+        onPrepared: () => { if (current() && this.player === next) { next.play(); } },
+        onCompletion: () => { if (current() && this.player === next) { completed(); } },
+        onError: () => { if (current() && this.player === next) { failed(); } }
       });
-      next.fdSrc = { fd: file.fd, offset: 0, length: bytes.byteLength };
     } catch {
       if (current()) { failed(); }
     } finally {
@@ -158,8 +152,8 @@ export class AgentReplyAudio {
   }
 
   /** 等播放器释放后关闭描述符并删除本次音频缓存。 */
-  private async releasePlayer(file: AgentAudioFile, player?: media.AVPlayer): Promise<void> {
-    if (player) { try { await player.release(); } catch { } }
+  private async releasePlayer(file: AgentAudioFile, player?: HarmonyEnhancedPlayerController): Promise<void> {
+    if (player) { try { player.release(); } catch { } }
     try { fileIo.closeSync(file.fd); } catch { }
     try { fileIo.unlinkSync(file.path); } catch { }
   }

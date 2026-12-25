@@ -816,8 +816,6 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
-
-
 // For large crates we prevent `MethodTooLargeException` (see #2340)
 // N.B. the name of the extension is very misleading, since it is 
 // rather `InterfaceTooLargeException`, caused by too many methods 
@@ -916,8 +914,6 @@ fun uniffi_moviepilot_core_checksum_func_prepare_danmaku_timeline_json(
 fun uniffi_moviepilot_core_checksum_func_prepare_passkey_request_json(
 ): Short
 fun uniffi_moviepilot_core_checksum_func_rebase_instance_api_url(
-): Short
-fun uniffi_moviepilot_core_checksum_func_resolve_playback_engine_json(
 ): Short
 fun uniffi_moviepilot_core_checksum_func_resolve_plugin_remote_upstream_json(
 ): Short
@@ -1079,8 +1075,6 @@ fun uniffi_moviepilot_core_fn_func_prepare_danmaku_timeline_json(`rawPayloadJson
 fun uniffi_moviepilot_core_fn_func_prepare_passkey_request_json(`startBody`: RustBuffer.ByValue,`serverUrl`: RustBuffer.ByValue,`stateHex`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_moviepilot_core_fn_func_rebase_instance_api_url(`baseUrl`: RustBuffer.ByValue,`rawUrl`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-): RustBuffer.ByValue
-fun uniffi_moviepilot_core_fn_func_resolve_playback_engine_json(`inputJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_moviepilot_core_fn_func_resolve_plugin_remote_upstream_json(`virtualPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1344,9 +1338,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_moviepilot_core_checksum_func_rebase_instance_api_url() != 28301.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_moviepilot_core_checksum_func_resolve_playback_engine_json() != 50581.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_moviepilot_core_checksum_func_resolve_plugin_remote_upstream_json() != 55803.toShort()) {
@@ -3320,19 +3311,6 @@ public object FfiConverterSequenceTypeSseEventFfi: FfiConverterRustBuffer<List<S
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_moviepilot_core_fn_func_rebase_instance_api_url(
         FfiConverterString.lower(`baseUrl`),FfiConverterString.lower(`rawUrl`),_status)
-}
-    )
-    }
-    
-
-        /**
-         * 根据平台能力、用户内核偏好与媒体特征计算主播放内核及降级备选内核 JSON。
-         */
-    @Throws(CoreFfiException::class) fun `resolvePlaybackEngineJson`(`inputJson`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCallWithError(CoreFfiException) { _status ->
-    UniffiLib.INSTANCE.uniffi_moviepilot_core_fn_func_resolve_playback_engine_json(
-        FfiConverterString.lower(`inputJson`),_status)
 }
     )
     }

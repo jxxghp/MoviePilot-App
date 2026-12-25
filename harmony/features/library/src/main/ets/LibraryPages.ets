@@ -362,6 +362,7 @@ export struct HarmonyLibraryPage {
         this.onPlayMedia({
           url: strmSpec.url,
           headers: strmSpec.headers,
+          activeRouteKind: 'strm_direct',
           title: stem,
           subtitle: subLabel,
           isAudio: strmSpec.mediaKind === 'audio',

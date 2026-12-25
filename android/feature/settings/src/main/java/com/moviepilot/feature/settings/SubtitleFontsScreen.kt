@@ -66,7 +66,7 @@ internal fun formatFontBytes(bytes: Long): String = when {
  * 字幕字体管理（独立二级页）：
  * - 顶部展示已用空间与字体数量，下方列表可滚动，方便字体较多时管理；
  * - 底部固定「导入字体」，空列表时额外显示说明；
- * - 字体只影响 MPV 与原生内核的字幕渲染，下次播放生效。
+ * - 字体只影响 MPV 的字幕渲染，下次播放生效。
  */
 @Composable
 fun SubtitleFontsScreen(onBack: () -> Unit) {
@@ -108,7 +108,7 @@ fun SubtitleFontsScreen(onBack: () -> Unit) {
         }
     }
 
-    /** 上移/下移字体，顺序决定原生内核默认字体（第 1 项）。 */
+    /** 上移/下移字体，保存列表顺序。 */
     fun moveFont(font: File, delta: Int) {
         scope.launch {
             withContext(Dispatchers.IO) { SubtitleFontStore.move(context, font, delta) }
@@ -129,7 +129,7 @@ fun SubtitleFontsScreen(onBack: () -> Unit) {
 
     ExpressiveTintedScaffold(
         title = "字幕字体",
-        subtitle = "MPV 与原生内核共用的字幕字体",
+        subtitle = "管理字幕字体，下次播放生效",
         onBack = onBack,
     ) {
         Column(
@@ -169,7 +169,7 @@ fun SubtitleFontsScreen(onBack: () -> Unit) {
                                 Text(
                                     text = when {
                                         systemMode -> "当前使用系统字体 · ${fonts.size} 个已导入字体未启用"
-                                        else -> "${fonts.size} 个自定义字体 · 第 1 项为原生内核默认字体"
+                                        else -> "${fonts.size} 个自定义字体"
                                     },
                                     color = if (systemMode) colors.textMuted else colors.accent,
                                     fontSize = 12.sp,

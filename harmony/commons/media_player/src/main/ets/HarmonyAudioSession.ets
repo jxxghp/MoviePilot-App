@@ -1,6 +1,6 @@
 import { media } from '@kit.MediaKit';
 import { avSession } from '@kit.AVSessionKit';
-import { audio } from '@kit.AudioKit';
+import { HarmonyEnhancedPlayerController } from './engine/HarmonyEnhancedPlayerController';
 import { common, wantAgent } from '@kit.AbilityKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { fileIo } from '@kit.CoreFileKit';
@@ -21,12 +21,10 @@ import {
   HarmonyPlaybackRequest,
   HarmonyQueueItem,
   HarmonyRepeatMode,
-  HARMONY_SPEED_ENUMS,
   HARMONY_SPEED_VALUES,
   DEFAULT_AUDIO_SPEED_INDEX,
   buildPlaybackResumeKey,
-  closeLocalPlaybackStream,
-  hasNonEmptyHeaders
+  closeLocalPlaybackStream
 } from './MediaPlayerModels';
 import {
   LyricLineCue,
@@ -54,7 +52,7 @@ export interface LocalAudioMetadataResult {
 }
 
 /**
- * 以只读模式打开本地沙盒路径或授权 `file://` URI，供 `AVPlayer.fdSrc` 使用。
+ * 以只读模式打开本地沙盒路径或授权 `file://` URI，供 `IJK` 使用。
  */
 export function openLocalPlaybackFd(rawTarget: string, cleanupOnClose: boolean): OpenedLocalMediaFd | null {
   const clean = rawTarget.trim();
@@ -110,7 +108,7 @@ export function closeLocalPlaybackFd(handle: OpenedLocalMediaFd | null): void {
 }
 
 /**
- * 使用独立文件描述符通过 `AVMetadataExtractor` 提取本地音频文件的标题、艺术家、专辑与内嵌封面（严禁与 `AVPlayer` 共用同一 `fd`）。
+ * 使用独立文件描述符通过 `AVMetadataExtractor` 提取本地音频文件的标题、艺术家、专辑与内嵌封面（严禁与 `IJK` 共用同一 `fd`）。
  */
 export async function extractLocalAudioMetadata(rawTarget: string): Promise<LocalAudioMetadataResult | null> {
   const tempFd = openLocalPlaybackFd(rawTarget, false);
@@ -155,12 +153,6 @@ export async function extractLocalAudioMetadata(rawTarget: string): Promise<Loca
 }
 
 /**
- * 为 `AVPlayer` 绑定播放源：
- * - 本地文件（`fdPath` 或 `file://`）走只读 `fdSrc`；
- * - 携带鉴权请求头的远程流走 API 12 `media.createMediaSourceWithUrl` + `setMediaSource`；
- * - 无额外请求头的公开直链回退 `player.url`。
- */
-/**
  * 从本地 `.strm` 文件句柄读取文本（上限 64KB）并解析出客户端 HTTP(S) 直链与可选请求头，随后立即关闭句柄并清理临时文件。
  */
 export function resolveLocalStrmFile(rawTarget: string, cleanupOnClose: boolean): ParsedStrmStream | null {
@@ -194,62 +186,8 @@ export function resolveLocalStrmFile(rawTarget: string, cleanupOnClose: boolean)
   }
 }
 
-export async function attachSourceToAvPlayer(
-  player: media.AVPlayer,
-  req: HarmonyPlaybackRequest,
-  strategy?: media.PlaybackStrategy
-): Promise<OpenedLocalMediaFd | null> {
-  const fdCandidate = (req.fdPath ?? '').trim();
-  const urlCandidate = req.url.trim();
-  const isLocal = fdCandidate.length > 0 || urlCandidate.startsWith('file://') || urlCandidate.startsWith('/');
-
-  if (isLocal) {
-    const target = fdCandidate.length > 0 ? fdCandidate : urlCandidate;
-    if (RustCoreBridge.isStrmPath(target)) {
-      const strmSpec = resolveLocalStrmFile(target, req.cleanupTempOnClose === true);
-      if (!strmSpec) {
-        throw new Error('STRM 文件内容无效');
-      }
-      if (hasNonEmptyHeaders(strmSpec.headers)) {
-        try {
-          const src = media.createMediaSourceWithUrl(strmSpec.url, strmSpec.headers);
-          const playStrategy: media.PlaybackStrategy = strategy ?? { preferredBufferDuration: 20 };
-          await player.setMediaSource(src, playStrategy);
-          return null;
-        } catch {
-          // fallback to direct url
-        }
-      }
-      player.url = strmSpec.url;
-      return null;
-    }
-    const opened = openLocalPlaybackFd(target, req.cleanupTempOnClose === true);
-    if (opened) {
-      player.fdSrc = { fd: opened.fd };
-      return opened;
-    }
-  }
-
-  if (urlCandidate.length > 0) {
-    if (hasNonEmptyHeaders(req.headers)) {
-      try {
-        const src = media.createMediaSourceWithUrl(urlCandidate, req.headers);
-        const playStrategy: media.PlaybackStrategy = strategy ?? {
-          preferredBufferDuration: req.isAudio ? 8 : 20
-        };
-        await player.setMediaSource(src, playStrategy);
-        return null;
-      } catch {
-        // 降级回退至直链赋值，保障极端系统环境下不抛未捕获异常
-      }
-    }
-    player.url = urlCandidate;
-  }
-  return null;
-}
-
 /**
- * 鸿蒙全局持久化音频播控会话控制器（`AVPlayer` + `AVSession` + `backgroundTaskManager`）：
+ * 鸿蒙全局持久化音频播控会话控制器（`IJK` + `AVSession` + `backgroundTaskManager`）：
  * - 支持音乐专辑/歌单完整队列、4 种循环模式、3 秒重播/上一曲、完播自动连播；
  * - 支持 LRC 同步歌词拉取与逐行高亮定位、15 秒媒体服务器进度同步；
  * - 支持锁屏播控中心 `AVSession`（封面 `PixelMap`、歌词、进度、上/下一首）与后台长时任务 `AUDIO_PLAYBACK`；
@@ -258,7 +196,7 @@ export async function attachSourceToAvPlayer(
 export class HarmonyAudioSession {
   private static instance: HarmonyAudioSession | null = null;
 
-  private player: media.AVPlayer | null = null;
+  private player: HarmonyEnhancedPlayerController | null = null;
   private session: avSession.AVSession | null = null;
   private hostContext: common.BaseContext | null = null;
   private openedFd: OpenedLocalMediaFd | null = null;
@@ -298,24 +236,29 @@ export class HarmonyAudioSession {
     return HarmonyAudioSession.instance;
   }
 
+  /** 登记迷你播放器或全屏页的状态监听。 */
   subscribe(fn: AudioStateListener): void {
     if (!this.listeners.includes(fn)) {
       this.listeners.push(fn);
     }
   }
 
+  /** 页面离开时移除对应监听。 */
   unsubscribe(fn: AudioStateListener): void {
     this.listeners = this.listeners.filter((x: AudioStateListener) => x !== fn);
   }
 
+  /** 以当前曲目判断后台会话是否存在。 */
   hasActiveSession(): boolean {
     return this.activeReq !== null;
   }
 
+  /** 返回已解析的当前曲目。 */
   currentRequest(): HarmonyPlaybackRequest | null {
     return this.activeReq;
   }
 
+  /** 标识登录态变化时需要退出的播放来源。 */
   isSessionBound(): boolean {
     if (!this.activeReq) {
       return true;
@@ -323,22 +266,27 @@ export class HarmonyAudioSession {
     return this.activeReq.isSessionBound !== false;
   }
 
+  /** 返回当前播放状态供系统控制键使用。 */
   isPlaying(): boolean {
     return this.playing;
   }
 
+  /** 报告准备和网络缓冲状态。 */
   isBuffering(): boolean {
     return this.buffering;
   }
 
+  /** 返回最近一次播放回调的毫秒位置。 */
   positionMs(): number {
     return this.posMs;
   }
 
+  /** 返回当前曲目的总时长，单位为毫秒。 */
   durationMs(): number {
     return this.durMs;
   }
 
+  /** 计算进度条的百分比，未知时长时保持为零。 */
   progressPercent(): number {
     if (this.durMs <= 0) {
       return 0;
@@ -346,38 +294,47 @@ export class HarmonyAudioSession {
     return Math.min(100, Math.max(0, (this.posMs / this.durMs) * 100));
   }
 
+  /** 读取当前倍速对应的选项下标。 */
   speedIndex(): number {
     return this.speedIdx;
   }
 
+  /** 读取队列循环方式。 */
   getRepeatMode(): HarmonyRepeatMode {
     return this.repeatMode;
   }
 
+  /** 返回播放队列供列表展示。 */
   queueItems(): HarmonyQueueItem[] {
     return this.queue;
   }
 
+  /** 返回当前条目在队列中的位置。 */
   currentQueueIndex(): number {
     return this.queueIdx;
   }
 
+  /** 多曲队列才开放跨曲切换。 */
   canSkipQueue(): boolean {
     return this.queue.length > 1;
   }
 
+  /** 返回按时间戳排列的歌词。 */
   lyricsCues(): LyricLineCue[] {
     return this.lyricCues;
   }
 
+  /** 返回没有时间戳的纯文本歌词。 */
   plainLyrics(): string[] {
     return this.plainLyricsLines;
   }
 
+  /** 返回当前高亮歌词的下标。 */
   activeLyricIndex(): number {
     return this.currentLyricIdx;
   }
 
+  /** 为迷你播放器提供当前歌词。 */
   activeLyricLine(): string {
     if (this.currentLyricIdx >= 0 && this.currentLyricIdx < this.lyricCues.length) {
       return this.lyricCues[this.currentLyricIdx].text;
@@ -385,10 +342,12 @@ export class HarmonyAudioSession {
     return '';
   }
 
+  /** 只借用会话持有的封面位图。 */
   coverPixelMap(): image.PixelMap | null {
     return this.artworkPixelMap;
   }
 
+  /** 区分同一条目重复打开与需要重新载入的来源。 */
   private computeSourceKey(req: HarmonyPlaybackRequest): string {
     const fd = (req.fdPath ?? '').trim();
     if (fd.length > 0) {
@@ -397,6 +356,7 @@ export class HarmonyAudioSession {
     return `url:${req.url.trim()}`;
   }
 
+  /** 向各个播放界面广播同一份状态。 */
   private notify(): void {
     AppStorage.setOrCreate('mp_audio_is_playing', this.playing);
     AppStorage.setOrCreate('mp_audio_title', this.activeReq?.title ?? '');
@@ -506,7 +466,7 @@ export class HarmonyAudioSession {
     this.currentLyricIdx = -1;
     this.notify();
 
-    // 本机音频文件在后台并行解析内嵌 ID3/Vorbis 元数据与封面，绝不阻塞 AVPlayer 首帧起播
+    // 本机音频文件在后台并行解析内嵌 ID3/Vorbis 元数据与封面，绝不阻塞 IJK 首帧起播
     const localTarget = (enrichedReq.fdPath ?? '').trim() ||
       (enrichedReq.url.startsWith('file://') || enrichedReq.url.startsWith('/') ? enrichedReq.url.trim() : '');
     if (localTarget.length > 0) {
@@ -553,163 +513,129 @@ export class HarmonyAudioSession {
     }
 
     try {
-      const av = await media.createAVPlayer();
-      if (gen !== this.loadGeneration) {
-        try { await av.release(); } catch { /* ignore */ }
-        return;
-      }
+      const av = new HarmonyEnhancedPlayerController();
       this.player = av;
 
-      av.on('durationUpdate', (dur: number) => {
-        if (gen !== this.loadGeneration) { return; }
-        this.durMs = Math.max(0, dur);
-        this.syncAvSessionMetadata();
-        this.notify();
-      });
-
-      av.on('timeUpdate', (time: number) => {
-        if (gen !== this.loadGeneration) { return; }
-        this.posMs = Math.max(0, time);
-        const nextLyricIdx = findActiveLyricIndex(this.lyricCues, this.posMs);
-        const lyricChanged = nextLyricIdx !== this.currentLyricIdx;
-        this.currentLyricIdx = nextLyricIdx;
-        if (lyricChanged) {
-          this.syncAvSessionSingleLyric();
+      const target = (enrichedReq.fdPath ?? '').trim() || enrichedReq.url;
+      let url = target;
+      let headers = enrichedReq.headers ?? {};
+      if (target.startsWith('/') || target.startsWith('file://')) {
+        if (RustCoreBridge.isStrmPath(target)) {
+          const parsed = resolveLocalStrmFile(target, enrichedReq.cleanupTempOnClose === true);
+          if (!parsed) { throw new Error('STRM 无效'); }
+          url = parsed.url;
+          headers = parsed.headers;
+        } else {
+          this.openedFd = openLocalPlaybackFd(target, enrichedReq.cleanupTempOnClose === true);
+          if (!this.openedFd) { throw new Error('无法读取音频文件'); }
+          url = '/proc/self/fd/' + this.openedFd.fd.toString();
         }
-        this.notify();
-      });
-
-      av.on('bufferingUpdate', (infoType: media.BufferingInfoType, _val: number) => {
-        if (gen !== this.loadGeneration) { return; }
-        if (infoType === media.BufferingInfoType.BUFFERING_START) {
-          this.buffering = true;
+      }
+      await av.loadAudio(url, headers, {
+        onProgress: (time: number, dur: number) => {
+          if (gen !== this.loadGeneration) { return; }
+          if (dur > 0 && dur !== this.durMs) { this.durMs = dur; this.syncAvSessionMetadata(); }
+          this.posMs = Math.max(0, time);
+          const nextLyricIdx = findActiveLyricIndex(this.lyricCues, this.posMs);
+          const lyricChanged = nextLyricIdx !== this.currentLyricIdx;
+          this.currentLyricIdx = nextLyricIdx;
+          if (lyricChanged) {
+            this.syncAvSessionSingleLyric();
+          }
           this.notify();
-        } else if (infoType === media.BufferingInfoType.BUFFERING_END) {
-          this.buffering = false;
+        },
+        onBufferingChanged: (value: boolean) => {
+          if (gen !== this.loadGeneration) { return; }
+          this.buffering = value;
           this.notify();
-        }
-      });
-
-      av.on('audioInterrupt', (ev: audio.InterruptEvent) => {
-        if (gen !== this.loadGeneration) { return; }
-        if (ev.forceType === audio.InterruptForceType.INTERRUPT_FORCE) {
-          if (
-            ev.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE ||
-            ev.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP
-          ) {
-            this.interruptedWhilePlaying = this.playing;
-            this.setPlaying(false);
+        },
+        onInterrupt: (resume: boolean) => {
+          if (gen !== this.loadGeneration) { return; }
+          if (!resume && this.playing) { this.interruptedWhilePlaying = true; this.setPlaying(false); }
+          if (resume && this.interruptedWhilePlaying) { this.interruptedWhilePlaying = false; this.setPlaying(true); }
+        },
+        onError: () => {
+          if (gen !== this.loadGeneration) { return; }
+          if (this.posMs <= 1000) {
+            const serverName = (enrichedReq.server ?? '').trim();
+            const curKind = (enrichedReq.activeRouteKind ?? '').trim();
+            if ((curKind === 'server_lan' || curKind === 'server_wan') && enrichedReq.url.length > 0) {
+              HarmonyPlaybackRouteResolver.shared().markRouteFailed(serverName, enrichedReq.url);
+            }
+            const fallbacks: PlaybackRouteCandidate[] = enrichedReq.fallbackRoutes ? enrichedReq.fallbackRoutes.slice() : [];
+            const legacyUrl = (enrichedReq.proxyFallbackUrl ?? '').trim();
+            if (legacyUrl.length > 0 && legacyUrl !== enrichedReq.url && !fallbacks.some((f: PlaybackRouteCandidate) => f.url === legacyUrl)) {
+              fallbacks.push({
+                kind: 'mp_proxy',
+                url: legacyUrl,
+                probe_url: null,
+                headers: enrichedReq.proxyFallbackHeaders ?? {},
+                priority: 100,
+                requires_same_origin_auth: true
+              });
+            }
+            while (fallbacks.length > 0) {
+              const nextRoute = fallbacks.shift();
+              if (!nextRoute || !nextRoute.url || nextRoute.url === enrichedReq.url) { continue; }
+              const nextHeaders = nextRoute.kind === 'mp_proxy'
+                ? (enrichedReq.proxyFallbackHeaders ?? nextRoute.headers)
+                : nextRoute.headers;
+              const fallbackReq: HarmonyPlaybackRequest = {
+                url: nextRoute.url,
+                headers: nextHeaders,
+                proxyFallbackUrl: enrichedReq.proxyFallbackUrl,
+                proxyFallbackHeaders: enrichedReq.proxyFallbackHeaders,
+                activeRouteKind: nextRoute.kind,
+                fallbackRoutes: fallbacks,
+                title: enrichedReq.title,
+                subtitle: enrichedReq.subtitle,
+                artist: enrichedReq.artist,
+                album: enrichedReq.album,
+                artworkUrl: enrichedReq.artworkUrl,
+                isAudio: true,
+                lyricsLrc: enrichedReq.lyricsLrc,
+                lyricsUrl: enrichedReq.lyricsUrl,
+                itemId: enrichedReq.itemId,
+                server: enrichedReq.server,
+                serverType: enrichedReq.serverType,
+                mediaSourceId: enrichedReq.mediaSourceId,
+                playSessionId: enrichedReq.playSessionId,
+                progressSyncMode: enrichedReq.progressSyncMode,
+                resumePositionMs: enrichedReq.resumePositionMs,
+                isSessionBound: enrichedReq.isSessionBound,
+                queue: this.queue,
+                queueIndex: this.queueIdx
+              };
+              this.loadTrackInternal(fallbackReq, false).catch(() => {});
+              return;
+            }
           }
-        } else if (ev.hintType === audio.InterruptHint.INTERRUPT_HINT_RESUME && this.interruptedWhilePlaying) {
-          this.interruptedWhilePlaying = false;
-          this.setPlaying(true);
-        }
-      });
-
-      av.on('audioOutputDeviceChangeWithInfo', (info: audio.AudioStreamDeviceChangeInfo) => {
-        if (gen !== this.loadGeneration) { return; }
-        if (info.changeReason === audio.AudioStreamDeviceChangeReason.REASON_OLD_DEVICE_UNAVAILABLE && this.playing) {
-          this.setPlaying(false);
-        }
-      });
-
-      av.on('error', () => {
-        if (gen !== this.loadGeneration) { return; }
-        if (this.posMs <= 1000) {
-          const serverName = (enrichedReq.server ?? '').trim();
-          const curKind = (enrichedReq.activeRouteKind ?? '').trim();
-          if ((curKind === 'server_lan' || curKind === 'server_wan') && enrichedReq.url.length > 0) {
-            HarmonyPlaybackRouteResolver.shared().markRouteFailed(serverName, enrichedReq.url);
-          }
-          const fallbacks: PlaybackRouteCandidate[] = enrichedReq.fallbackRoutes ? enrichedReq.fallbackRoutes.slice() : [];
-          const legacyUrl = (enrichedReq.proxyFallbackUrl ?? '').trim();
-          if (legacyUrl.length > 0 && legacyUrl !== enrichedReq.url && !fallbacks.some((f: PlaybackRouteCandidate) => f.url === legacyUrl)) {
-            fallbacks.push({
-              kind: 'mp_proxy',
-              url: legacyUrl,
-              probe_url: null,
-              headers: enrichedReq.proxyFallbackHeaders ?? {},
-              priority: 100,
-              requires_same_origin_auth: true
-            });
-          }
-          while (fallbacks.length > 0) {
-            const nextRoute = fallbacks.shift();
-            if (!nextRoute || !nextRoute.url || nextRoute.url === enrichedReq.url) { continue; }
-            const nextHeaders = nextRoute.kind === 'mp_proxy'
-              ? (enrichedReq.proxyFallbackHeaders ?? nextRoute.headers)
-              : nextRoute.headers;
-            const fallbackReq: HarmonyPlaybackRequest = {
-              url: nextRoute.url,
-              headers: nextHeaders,
-              proxyFallbackUrl: enrichedReq.proxyFallbackUrl,
-              proxyFallbackHeaders: enrichedReq.proxyFallbackHeaders,
-              activeRouteKind: nextRoute.kind,
-              fallbackRoutes: fallbacks,
-              title: enrichedReq.title,
-              subtitle: enrichedReq.subtitle,
-              artist: enrichedReq.artist,
-              album: enrichedReq.album,
-              artworkUrl: enrichedReq.artworkUrl,
-              isAudio: true,
-              lyricsLrc: enrichedReq.lyricsLrc,
-              lyricsUrl: enrichedReq.lyricsUrl,
-              itemId: enrichedReq.itemId,
-              server: enrichedReq.server,
-              serverType: enrichedReq.serverType,
-              mediaSourceId: enrichedReq.mediaSourceId,
-              playSessionId: enrichedReq.playSessionId,
-              progressSyncMode: enrichedReq.progressSyncMode,
-              resumePositionMs: enrichedReq.resumePositionMs,
-              isSessionBound: enrichedReq.isSessionBound,
-              queue: this.queue,
-              queueIndex: this.queueIdx
-            };
-            this.loadTrackInternal(fallbackReq, false).catch(() => {});
-            return;
-          }
-        }
-        this.buffering = false;
-        this.playing = false;
-        this.stopProgressTimer();
-        this.syncAvSessionPlaybackState();
-        this.notify();
-      });
-
-      av.on('stateChange', (state: string) => {
-        if (gen !== this.loadGeneration) { return; }
-        if (state === 'initialized') {
-          av.prepare().catch(() => {});
-        } else if (state === 'prepared') {
           this.buffering = false;
-          if (this.durMs <= 0 && av.duration > 0) {
-            this.durMs = av.duration;
+          this.playing = false;
+          this.stopProgressTimer();
+          this.syncAvSessionPlaybackState();
+          this.notify();
+        },
+        onPrepared: (duration: number) => {
+          if (gen !== this.loadGeneration) { return; }
+          this.buffering = false;
+          if (this.durMs <= 0 && duration > 0) {
+            this.durMs = duration;
           }
-          try {
-            av.setSpeed(HARMONY_SPEED_ENUMS[this.speedIdx]);
-          } catch {
-            // ignore
-          }
+          av.setSpeed(HARMONY_SPEED_VALUES[this.speedIdx]);
           const resumeCandidate = Math.max(
             enrichedReq.resumePositionMs ?? 0,
             PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(enrichedReq))
           );
           if (resumeCandidate > 30000 && (this.durMs <= 0 || resumeCandidate < this.durMs * 0.95)) {
             try {
-              av.seek(resumeCandidate);
+              av.seekTo(resumeCandidate);
               this.posMs = resumeCandidate;
             } catch {
               // ignore
             }
           }
-          av.play().catch(() => {});
-          this.playing = true;
-          this.startBackgroundPlaybackIfNeeded();
-          this.startProgressTimer();
-          this.syncAvSessionMetadata();
-          this.syncAvSessionPlaybackState();
-          this.notify();
-        } else if (state === 'playing') {
+          av.play();
           this.buffering = false;
           this.playing = true;
           this.startBackgroundPlaybackIfNeeded();
@@ -717,14 +643,9 @@ export class HarmonyAudioSession {
           this.dispatchAudioSync(this.audioStartedSent ? 'resume' : 'start', false);
           this.syncAvSessionPlaybackState();
           this.notify();
-        } else if (state === 'paused') {
-          this.playing = false;
-          // 保持 1 秒状态机心跳计时器运行以发送 12 秒暂停保活和 15 分钟自动释放
-          this.startProgressTimer();
-          this.dispatchAudioSync('pause', true);
-          this.syncAvSessionPlaybackState();
-          this.notify();
-        } else if (state === 'completed') {
+        },
+        onCompletion: () => {
+          if (gen !== this.loadGeneration) { return; }
           this.playing = false;
           this.stopProgressTimer();
           if (this.activeReq) {
@@ -734,20 +655,8 @@ export class HarmonyAudioSession {
           this.syncAvSessionPlaybackState();
           this.notify();
           this.handleTrackCompleted().catch(() => {});
-        } else if (state === 'stopped') {
-          this.playing = false;
-          this.stopProgressTimer();
-          this.syncAvSessionPlaybackState();
-          this.notify();
         }
       });
-
-      const opened = await attachSourceToAvPlayer(av, enrichedReq);
-      if (gen !== this.loadGeneration) {
-        closeLocalPlaybackFd(opened);
-        return;
-      }
-      this.openedFd = opened;
     } catch {
       this.buffering = false;
       this.playing = false;
@@ -755,6 +664,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 仅允许当前曲目的歌词请求更新界面。 */
   private async loadLyricsForTrack(req: HarmonyPlaybackRequest, gen: number): Promise<void> {
     let raw = (req.lyricsLrc ?? '').trim();
     if (raw.length === 0 && (req.lyricsUrl ?? '').trim().length > 0) {
@@ -771,6 +681,7 @@ export class HarmonyAudioSession {
     this.notify();
   }
 
+  /** 异步解码内嵌封面，失败时保留原有占位图。 */
   private async decodeCoverBase64ToPixelMap(base64Str: string): Promise<image.PixelMap | null> {
     if (!base64Str || base64Str.length === 0) {
       return null;
@@ -818,6 +729,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 识别可由标签标题替换的原始音频文件名。 */
   private isRawAudioFilename(title: string): boolean {
     return /\.(flac|mp3|m4a|aac|ogg|oga|opus|wav|aiff|aif|alac|ape|wv|wma|dsf|dff|mka)$/i.test(title.trim());
   }
@@ -998,6 +910,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 按当前曲目加载远程封面。 */
   private async loadRemoteArtwork(artworkUrl: string, gen: number): Promise<void> {
     const pm = await MoviePilotRepository.shared().fetchArtworkPixelMap(artworkUrl);
     if (gen !== this.loadGeneration) {
@@ -1014,6 +927,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 释放上一首曲目持有的封面位图。 */
   private releaseArtworkPixelMap(): void {
     const prev = this.artworkPixelMap;
     this.artworkPixelMap = null;
@@ -1026,6 +940,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 自然结束时按队列模式决定重播、前进或停止。 */
   private async handleTrackCompleted(): Promise<void> {
     if (this.repeatMode === 'one') {
       this.seekMs(0);
@@ -1092,6 +1007,7 @@ export class HarmonyAudioSession {
     await this.loadTrackInternal(resolved, false);
   }
 
+  /** 在切歌时解析队列项的实际媒体地址。 */
   private async resolveQueueItem(item: HarmonyQueueItem, index: number): Promise<HarmonyPlaybackRequest | null> {
     const artist = (item.artist ?? '').trim();
     const album = (item.album ?? '').trim();
@@ -1188,12 +1104,14 @@ export class HarmonyAudioSession {
     return this.repeatMode;
   }
 
+  /** 更新循环偏好并同步系统播控。 */
   setRepeatMode(mode: HarmonyRepeatMode): void {
     this.repeatMode = mode;
     this.syncAvSessionPlaybackState();
     this.notify();
   }
 
+  /** 按需建立用于后台播控的系统媒体会话。 */
   private async ensureAvSession(ctx: common.BaseContext, req: HarmonyPlaybackRequest): Promise<void> {
     try {
       if (!this.session) {
@@ -1225,6 +1143,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 向系统同步当前歌曲标题、专辑及封面。 */
   private syncAvSessionMetadata(overrideReq?: HarmonyPlaybackRequest): void {
     const req = overrideReq ?? this.activeReq;
     if (!this.session || !req) {
@@ -1254,6 +1173,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 向系统播控同步当前行歌词。 */
   private syncAvSessionSingleLyric(): void {
     if (!this.session || !this.activeReq) {
       return;
@@ -1265,6 +1185,7 @@ export class HarmonyAudioSession {
     this.syncAvSessionMetadata();
   }
 
+  /** 把应用的循环方式映射到系统枚举。 */
   private mapLoopMode(): avSession.LoopMode {
     if (this.repeatMode === 'one') {
       return avSession.LoopMode.LOOP_MODE_SINGLE;
@@ -1278,6 +1199,7 @@ export class HarmonyAudioSession {
     return avSession.LoopMode.LOOP_MODE_SEQUENCE;
   }
 
+  /** 同步系统媒体卡片的播放进度和可用操作。 */
   private syncAvSessionPlaybackState(): void {
     if (!this.session) {
       return;
@@ -1297,6 +1219,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 播放期间按需申请后台音频任务。 */
   private startBackgroundPlaybackIfNeeded(): void {
     if (this.bgTaskRunning || !this.hostContext) {
       return;
@@ -1331,6 +1254,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 停止本会话创建的后台播放任务。 */
   private stopBackgroundPlaybackIfNeeded(): void {
     if (!this.bgTaskRunning || !this.hostContext) {
       this.bgTaskRunning = false;
@@ -1344,6 +1268,7 @@ export class HarmonyAudioSession {
     }
   }
 
+  /** 定时报告进度并刷新系统播控。 */
   private startProgressTimer(): void {
     if (this.progressTimerId !== -1) {
       return;
@@ -1364,6 +1289,7 @@ export class HarmonyAudioSession {
     }, 1000);
   }
 
+  /** 防止切歌后旧定时器继续上报。 */
   private stopProgressTimer(): void {
     if (this.progressTimerId !== -1) {
       clearInterval(this.progressTimerId);
@@ -1412,16 +1338,17 @@ export class HarmonyAudioSession {
     this.setPlaying(!this.playing);
   }
 
+  /** 统一处理界面与系统的播放暂停意图。 */
   setPlaying(nextPlaying: boolean): void {
     this.playing = nextPlaying;
     if (this.player) {
       try {
         if (nextPlaying) {
-          this.player.play().catch(() => {});
+          this.player.play();
           this.startBackgroundPlaybackIfNeeded();
           this.startProgressTimer();
         } else {
-          this.player.pause().catch(() => {});
+          this.player.pause();
           this.startProgressTimer();
           this.dispatchAudioSync('pause', true);
         }
@@ -1442,7 +1369,7 @@ export class HarmonyAudioSession {
     this.currentLyricIdx = findActiveLyricIndex(this.lyricCues, this.posMs);
     if (this.player) {
       try {
-        this.player.seek(clamped);
+        this.player.seekTo(clamped);
       } catch {
         // ignore
       }
@@ -1463,16 +1390,16 @@ export class HarmonyAudioSession {
 
   /** 循环切换音频倍速（0.5x ~ 2.0x）。 */
   cycleSpeed(): number {
-    return this.setSpeedIndex((this.speedIdx + 1) % HARMONY_SPEED_ENUMS.length);
+    return this.setSpeedIndex((this.speedIdx + 1) % HARMONY_SPEED_VALUES.length);
   }
 
   /** 指定音频倍速档位下标（0 ~ 5）。 */
   setSpeedIndex(index: number): number {
-    const clamped = Math.max(0, Math.min(HARMONY_SPEED_ENUMS.length - 1, index));
+    const clamped = Math.max(0, Math.min(HARMONY_SPEED_VALUES.length - 1, index));
     this.speedIdx = clamped;
     if (this.player) {
       try {
-        this.player.setSpeed(HARMONY_SPEED_ENUMS[this.speedIdx]);
+        this.player.setSpeed(HARMONY_SPEED_VALUES[this.speedIdx]);
       } catch {
         // ignore
       }
@@ -1482,13 +1409,14 @@ export class HarmonyAudioSession {
     return this.speedIdx;
   }
 
+  /** 切歌时释放当前解码器和文件，保留系统媒体会话。 */
   private async releasePlayerOnly(): Promise<void> {
     this.stopProgressTimer();
     const prev = this.player;
     this.player = null;
     if (prev) {
       try {
-        await prev.release();
+        prev.release();
       } catch {
         // ignore
       }

@@ -37,7 +37,6 @@
     <string name="mp_06caf5dc" formatted="false">Web</string>
     <string name="mp_0705816c" formatted="false">Delete task</string>
     <string name="mp_07c1bdfb" formatted="false">Refresh Account</string>
-    <string name="mp_08128200" formatted="false">Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode</string>
     <string name="mp_082dd865" formatted="false">Custom Header Token</string>
     <string name="mp_083cf2f6" formatted="false">Normal speed</string>
     <string name="mp_085231bd" formatted="false">Save wasn’t confirmed. Your changes are kept.</string>
@@ -88,7 +87,6 @@
     <string name="mp_10b7d8ec" formatted="false">Test Connection</string>
     <string name="mp_10e20c82" formatted="false">This service is already set up. Please sign in.</string>
     <string name="mp_111e93bc" formatted="false">System &amp; Extensions</string>
-    <string name="mp_112c8584" formatted="false">Enhanced Engine</string>
     <string name="mp_1135a57a" formatted="false">Now showing on Douban</string>
     <string name="mp_115_bd886121" formatted="false">115 Cloud Drive</string>
     <string name="mp_11895a88" formatted="false">• %1$s used</string>
@@ -116,7 +114,6 @@
     <string name="mp_152d07be" formatted="false">The device code expired</string>
     <string name="mp_15_3e0c2a0a" formatted="false">Every 15 minutes</string>
     <string name="mp_15af8908" formatted="false">Couldn’t scrape metadata</string>
-    <string name="mp_15cdd697" formatted="false">System Native</string>
     <string name="mp_162ffa3f" formatted="false">Documentary</string>
     <string name="mp_163aec91" formatted="false">Content</string>
     <string name="mp_1646a8aa" formatted="false">Sign out of “%1$s”?</string>
@@ -510,7 +507,6 @@
     <string name="mp_5815c2ca" formatted="false">Douban movies</string>
     <string name="mp_58421bd3" formatted="false">Picture in Picture is not ready. Wait for the video to start, then try again.</string>
     <string name="mp_58ce18ea" formatted="false">Transfer &amp; Directories</string>
-    <string name="mp_58d5873b" formatted="false">Playback Engine</string>
     <string name="mp_591f3aa5" formatted="false">Move</string>
     <string name="mp_5939b702" formatted="false">Customize dashboard</string>
     <string name="mp_5965384f" formatted="false">Subtitle Fonts</string>
@@ -617,7 +613,6 @@
     <string name="mp_6af274b8" formatted="false">Folder name</string>
     <string name="mp_6b0f70c0" formatted="false">Pause command sent.</string>
     <string name="mp_6b576e0f" formatted="false">Enter your username and password.</string>
-    <string name="mp_6b7f2134" formatted="false">Incompatible format, automatically switched to %1$s</string>
     <string name="mp_6ba4b7be" formatted="false">Resume watching?</string>
     <string name="mp_6bba0929" formatted="false">Could not check for app updates</string>
     <string name="mp_6c14bd7f" formatted="false">Close</string>
@@ -719,9 +714,7 @@
     <string name="mp_80ccbe80" formatted="false">See more %1$s</string>
     <string name="mp_80ec9e2b" formatted="false">Light</string>
     <string name="mp_814bafdb" formatted="false">Type (by extension)</string>
-    <string name="mp_8150b51b" formatted="false">Format unsupported by native engine; switched to enhanced engine</string>
     <string name="mp_81a0b3a0" formatted="false">Directories &amp; Files</string>
-    <string name="mp_81c80048" formatted="false">Playback Engine &amp; Decoding</string>
     <string name="mp_81d56e3e" formatted="false">Network Buffer</string>
     <string name="mp_81e25794" formatted="false">Run in background</string>
     <string name="mp_823f4d1e" formatted="false">Airing Calendar</string>
@@ -978,7 +971,6 @@
     <string name="mp_apppush_c2f6b265" formatted="false">The notification server differs from the instance\'s AppPush settings. Match the addresses, then generate a new pairing code.</string>
     <string name="mp_apppush_e1861f52" formatted="false">The instance AppPush channel uses %1$s. Use the same address or select Use instance settings before pairing.</string>
     <string name="mp_ass_43d9c16b" formatted="false">Ignore ASS Subtitle Styles</string>
-    <string name="mp_avplayer_acd36c1d" formatted="false">AVPlayer Native</string>
     <string name="mp_b03887f2" formatted="false">Organization queue</string>
     <string name="mp_b068f026" formatted="false">Suggest a name</string>
     <string name="mp_b0e24833" formatted="false">Show more</string>
@@ -997,7 +989,6 @@
     <string name="mp_b3bd0804" formatted="false">No matching items</string>
     <string name="mp_b4573f61" formatted="false">Last day</string>
     <string name="mp_b4672d23" formatted="false">Page status</string>
-    <string name="mp_b4a74a0e" formatted="false">Switch Playback Engine</string>
     <string name="mp_b4d9b610" formatted="false">Unable to connect</string>
     <string name="mp_b4dd8deb" formatted="false">Default source</string>
     <string name="mp_b4efb6cd" formatted="false">Opacity</string>
@@ -1180,7 +1171,6 @@
     <string name="mp_d18c9155" formatted="false">Choose what to delete for “%1$s”:</string>
     <string name="mp_d19e8611" formatted="false">Audio tracks</string>
     <string name="mp_d1edda3e" formatted="false">Enable current account</string>
-    <string name="mp_d1ef28a0" formatted="false">Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu.</string>
     <string name="mp_d2052a57" formatted="false">This account does not have permission for this action.</string>
     <string name="mp_d285886c" formatted="false">Preview failed</string>
     <string name="mp_d2ee63ce" formatted="false">The passwords do not match.</string>
@@ -1372,7 +1362,6 @@
     <string name="mp_ea8443d8" formatted="false">Unpair this installation and paired web pages</string>
     <string name="mp_eb1924df" formatted="false">App update</string>
     <string name="mp_eb4289d8" formatted="false">Prefer Direct Media Server Streaming</string>
-    <string name="mp_eb562977" formatted="false">Automatic engine</string>
     <string name="mp_eb88ff57" formatted="false">Installed</string>
     <string name="mp_ebef74a0" formatted="false">Media Pipeline</string>
     <string name="mp_ebf0f69d" formatted="false">Video Surface</string>
@@ -1552,7 +1541,6 @@
     <string name="mp_id_8a62d97b" formatted="false">Enter ID</string>
     <string name="mp_id_8f5517e1" formatted="false">Enter media ID manually</string>
     <string name="mp_ignore_duration_ebb4c43b" formatted="false">Ignore duration</string>
-    <string name="mp_ijk_dda147c6" formatted="false">IJK Enhanced</string>
     <string name="mp_ipv6_local_ec409aad" formatted="false">This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address.</string>
     <string name="mp_iso_015079fb" formatted="false">Choose ISO Image</string>
     <string name="mp_iso_0a6d8e91" formatted="false">Blu-ray ISO</string>
@@ -1564,9 +1552,7 @@
     <string name="mp_lrc_d90270cd" formatted="false">No matching LRC lyrics</string>
     <string name="mp_m2ts_2ae798b4" formatted="false">Main feature clip %1$s.m2ts was not found</string>
     <string name="mp_material_you_002d93fa" formatted="false">Material You wallpaper colors</string>
-    <string name="mp_media3_f7911ba3" formatted="false">Media3 Native</string>
     <string name="mp_mib_82530aba" formatted="false">Minimum file size (MiB)</string>
-    <string name="mp_mkv_d2679df8" formatted="false">Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles</string>
     <string name="mp_moviepilot_00c24418" formatted="false">MoviePilot widgets</string>
     <string name="mp_moviepilot_03c4e90a" formatted="false">MoviePilot will notify you when the task is complete.</string>
     <string name="mp_moviepilot_0d734971" formatted="false">The notification server returned no account identity. Update the MoviePilot backend and retry.</string>
@@ -1595,7 +1581,6 @@
     <string name="mp_moviepilot_f316a1fc" formatted="false">This action runs on the MoviePilot server. Choose whether to also delete local or cloud files.</string>
     <string name="mp_moviepilot_f5a7ce49" formatted="false">Touch and hold the Home Screen, choose Edit → Add Widget and search for MoviePilot. You can also add widgets from Lock Screen customization or Today View. Edit a widget to select its server and content.</string>
     <string name="mp_mp_559ec70d" formatted="false">MP system notifications</string>
-    <string name="mp_mpv_0f7c51b4" formatted="false">MPV Enhanced</string>
     <string name="mp_nas_23c593cb" formatted="false">The NAS is read-only</string>
     <string name="mp_nas_35cbf42d" formatted="false">NAS offline</string>
     <string name="mp_nas_42e46313" formatted="false">Still unable to connect to the NAS. Check your network and try again.</string>

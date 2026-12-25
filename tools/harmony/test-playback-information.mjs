@@ -22,7 +22,7 @@ const player = fs.readFileSync(path.join(root, 'harmony/commons/media_player/src
 const engine = fs.readFileSync(path.join(root, 'harmony/commons/media_player/src/main/ets/engine/HarmonyEnhancedPlayerController.ets'), 'utf8')
 const controls = player.slice(player.indexOf('  private clearPlaybackInfo('), player.indexOf('  private openSheet('))
 const enhanced = engine.slice(engine.indexOf('  samplePlaybackInfo('), engine.indexOf('  private teardownIjkInstance('))
-const retryDisc = player.slice(player.indexOf('  private retryBluRayUsingSoftwareDecode('), player.indexOf('  /** 标记失败直连'))
+const retryDisc = player.slice(player.indexOf('  private retryUsingSoftwareDecode('), player.indexOf('  /** 标记失败直连'))
 const rendered = engine.slice(engine.indexOf('  hasRenderedVideo('), engine.indexOf('  private startPollTimer('))
 const compiled = ts.transpileModule([model, 'export class Player {', controls, retryDisc, '}', 'export class Enhanced {',
   enhanced, rendered, '}'].join('\n'), {
@@ -44,7 +44,7 @@ function harness() {
     infoSettings: '{"autoHide":"5","system":"off"}', infoMode: '', infoGeneration: 0, infoTimeout: -1, infoPoll: -1,
     videoW: 0, videoH: 0, activeVideoReq: {}, request: {}, videoChapters: () => [], subtitleOptions: [],
     clearControlsAutoHideTimer() {}, resetControlsAutoHideTimer() {}, speedIndex: 0, audioTrackOptions: [],
-    activeEngineKind: 'native', videoPlayer: null,
+    enhancedPlayer: new exports.Enhanced(),
   })
   /** 运行指定时长的一次性回调，防止永久定时器被漏掉。 */
   function fire(delay) {
@@ -93,13 +93,12 @@ test('视频关闭同时隐藏 HDR，关闭样式后彻底撤掉徽章，空轨�
 
 test('系统只显示选中轨道，低码率不会显示零，空画幅不猜测', async () => {
   const { host } = harness()
-  host.videoPlayer = {
-    getSelectedTracks: async () => [2, 3],
-    getTrackDescription: async () => [
-      { track_index: 1, track_type: 0, codec_mime: 'audio/ac3' },
-      { track_index: 2, track_type: 0, codec_mime: 'audio/aac', sample_rate: 48000 },
-      { track_index: 3, track_type: 1, codec_mime: 'video/hevc', bitrate: 3880, hdr_type: 1 },
-    ],
+  host.enhancedPlayer = {
+    /** 只交付已选中的视频和音频。 */
+    samplePlaybackInfo(info) {
+      info.track({ track_index: 2, track_type: 0, codec_mime: 'audio/aac', sample_rate: 48000 })
+      info.track({ track_index: 3, track_type: 1, codec_mime: 'video/hevc', bitrate: 3880, hdr_type: 1 })
+    },
   }
   host.infoMode = 'panel'
   await host.samplePlaybackInfo(0)
@@ -109,16 +108,13 @@ test('系统只显示选中轨道，低码率不会显示零，空画幅不猜�
   assert.ok(values.includes('3.88 kbps'))
 })
 
-test('等待系统轨道时切源，旧回执不能复活旧面板和采样定时器', async () => {
+test('切源后旧的采样定时器不会复活旧面板', async () => {
   const { host, timers } = harness()
-  let finish
   host.infoMode = 'panel'
-  host.videoPlayer = { getSelectedTracks: async () => [0], getTrackDescription: () => new Promise(resolve => { finish = resolve }) }
-  const pending = host.samplePlaybackInfo(0)
-  await new Promise(resolve => setImmediate(resolve))
+  await host.samplePlaybackInfo(0)
+  const old = [...timers.values()][0].callback
   host.clearPlaybackInfo()
-  finish([{ track_index: 0, track_type: 0, codec_mime: 'audio/ac3' }])
-  await pending
+  old()
   assert.equal(host.infoSample.rows.length, 0)
   assert.equal(timers.size, 0)
 })
@@ -167,15 +163,19 @@ test('光盘有音频时钟但未输出首帧时从同一断点改用软解', ()
   const calls = []
   host.initVideoPlayer = async (...args) => { calls.push(args) }
   const disc = { bluRayDurationMs: 12000, url: 'http://127.0.0.1/disc.m2ts' }
-  assert.equal(host.retryBluRayUsingSoftwareDecode({}, 0, 2000), false)
-  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 1000, 2000), false)
-  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 0, 11600), false)
-  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 200, 2000), true)
-  assert.equal(host.suppressStopForEngineSwitch, true)
-  assert.deepEqual(calls, [[disc, 2000, 'enhanced', true, true, true]])
+  assert.equal(host.retryUsingSoftwareDecode({}, 0, 2000), false)
+  assert.equal(host.retryUsingSoftwareDecode(disc, 1000, 2000), false)
+  assert.equal(host.retryUsingSoftwareDecode(disc, 0, 11600), false)
+  assert.equal(host.retryUsingSoftwareDecode(disc, 200, 2000), true)
+  assert.equal(host.preservePlaybackSession, true)
+  assert.deepEqual(calls, [[disc, 2000, true, true, true]])
+  host.durationMs = 12000
+  const hls = { url: 'http://127.0.0.1/master.m3u8' }
+  assert.equal(host.retryUsingSoftwareDecode(hls, 0, 1800), true)
+  assert.deepEqual(calls.pop(), [hls, 1800, true, true, true])
   fps = 24
-  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 0, 2000), false)
+  assert.equal(host.retryUsingSoftwareDecode(disc, 0, 2000), false)
   fps = 0
-  assert.equal(host.retryBluRayUsingSoftwareDecode(disc, 0, 4000), false)
+  assert.equal(host.retryUsingSoftwareDecode(disc, 0, 4000), false)
   assert.equal(calls.length, 1)
 })

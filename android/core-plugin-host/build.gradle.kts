@@ -22,6 +22,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-media"))
     api(project(":design-system"))
     api(project(":core-rust-bridge"))
     implementation(libs.androidx.webkit)

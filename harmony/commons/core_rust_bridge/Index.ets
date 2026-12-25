@@ -13,8 +13,6 @@ export {
   PlaybackRoutePreference,
   RouteProbeOutcome,
   PlaybackRoutePlan,
-  EngineResolutionInput,
-  EngineResolutionPlan,
   MpDanmakuItem,
   MpDanmakuFilterOptions,
   MpPreparedDanmakuTimeline,

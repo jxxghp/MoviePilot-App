@@ -4,6 +4,7 @@ use super::{DeviceSmbError, Reply as StreamReply, playback_runtime, stream};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustix::fs::{Dir, Mode, OFlags, openat};
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::ffi::{c_int, c_uint, c_void};
 use std::fs::File;
 use std::io::{self, Read};
@@ -23,6 +24,12 @@ const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt"];
 unsafe extern "C" {
     fn mp_bluray_dup_fd(fd: c_int, is_directory: c_int) -> c_int;
     fn mp_bluray_open(fd: *mut c_int, is_directory: c_int, error: *mut c_int) -> *mut c_void;
+    /// 由调用方提供远程扇区读取回调。
+    fn mp_bluray_open_remote(
+        context: *mut c_void,
+        reader: unsafe extern "C" fn(*mut c_void, *mut c_void, c_int, c_int) -> c_int,
+        error: *mut c_int,
+    ) -> *mut c_void;
     fn mp_bluray_list_titles(disc: *mut c_void) -> c_uint;
     fn mp_bluray_title(
         disc: *mut c_void,
@@ -74,11 +81,81 @@ enum DiscReply {
     },
 }
 
+/// 在 UDF 目录和正片之间跳读时，复用最近八个区间，最多保留 8 MiB。
+struct RemoteReader {
+    read: Box<dyn Fn(u64, usize) -> Vec<u8> + Send>,
+    size: u64,
+    windows: VecDeque<(u64, Vec<u8>)>,
+}
+
+impl RemoteReader {
+    /// 仅接受完整的预期区间，避免上游忽略 Range 后重复读取镜像开头。
+    fn copy_at(&mut self, offset: u64, output: &mut [u8]) -> bool {
+        if offset >= self.size || output.len() as u64 > self.size - offset {
+            return false;
+        }
+        let mut done = 0;
+        while done < output.len() {
+            let pos = offset + done as u64;
+            let cached = self
+                .windows
+                .iter()
+                .position(|(start, bytes)| (*start..*start + bytes.len() as u64).contains(&pos));
+            if let Some(index) = cached {
+                self.windows.make_contiguous()[..=index].rotate_right(1);
+            } else {
+                let chunk = if output.len() <= 4096 {
+                    65536
+                } else {
+                    1024 * 1024
+                };
+                let count = (self.size - pos).min(chunk) as usize;
+                let bytes = (self.read)(pos, count);
+                if bytes.len() != count {
+                    return false;
+                }
+                if self.windows.len() == 8 {
+                    self.windows.pop_back();
+                }
+                self.windows.push_front((pos, bytes));
+            }
+            let (start, data) = &self.windows[0];
+            let index = (pos - start) as usize;
+            let n = (output.len() - done).min(data.len() - index);
+            output[done..done + n].copy_from_slice(&data[index..index + n]);
+            done += n;
+        }
+        true
+    }
+}
+
+/// libbluray 始终通过当前独占的 DiscStream 进入，返回值以完整的 2048 字节扇区计。
+unsafe extern "C" fn remote_blocks(
+    context: *mut c_void,
+    buffer: *mut c_void,
+    block: c_int,
+    count: c_int,
+) -> c_int {
+    if context.is_null() || buffer.is_null() || block < 0 || !(1..=i32::MAX / 2048).contains(&count)
+    {
+        return -1;
+    }
+    // SAFETY: 调用者为 count 个扇区提供可写缓冲区，回调对象在 bd_close 返回前一直有效。
+    let reader = unsafe { &mut *context.cast::<RemoteReader>() };
+    let out = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), count as usize * 2048) };
+    if reader.copy_at(block as u64 * 2048, out) {
+        count
+    } else {
+        -1
+    }
+}
+
 /// 保留独占的光盘句柄与回调的稳定描述符，关闭顺序保证库先释放。
 pub(super) struct DiscStream {
     handle: NonNull<c_void>,
-    _callback_fd: Box<RawFd>,
-    _file: OwnedFd,
+    _callback_fd: Option<Box<RawFd>>,
+    file: Option<OwnedFd>,
+    _remote: Option<Box<RemoteReader>>,
 }
 
 // 光盘对象由一个 Rust 值独占，HTTP 读取通过同一个 Mutex 串行。
@@ -105,8 +182,9 @@ impl DiscStream {
         })?;
         Ok(Self {
             handle,
-            _callback_fd: callback_fd,
-            _file: file,
+            _callback_fd: Some(callback_fd),
+            file: Some(file),
+            _remote: None,
         })
     }
 
@@ -153,7 +231,7 @@ impl DiscStream {
             main_playlist_id: main_playlist_id.unwrap_or(longest.id),
             playlists,
             subtitles: if is_directory {
-                sidecar_subtitles(&self._file)
+                sidecar_subtitles(self.file.as_ref().ok_or("unreadable")?)
             } else {
                 Vec::new()
             },
@@ -322,11 +400,83 @@ pub fn handle_bluray_json(
     })
 }
 
+/// 在后台为网络镜像选择正片，只将授权本机地址、章节和时长交给播放器。
+pub fn remote_bluray_json(
+    size: u64,
+    read: impl Fn(u64, usize) -> Vec<u8> + Send + 'static,
+) -> String {
+    let open = || -> Result<String, &'static str> {
+        let mut source = Box::new(RemoteReader {
+            size,
+            read: Box::new(read),
+            windows: VecDeque::new(),
+        });
+        let mut error = 0;
+        let ptr = (&mut *source as *mut RemoteReader).cast();
+        // SAFETY: 堆上回调对象的所有权随成功打开的光盘转移；失败时 C 层已完成关闭。
+        let handle = unsafe { mp_bluray_open_remote(ptr, remote_blocks, &mut error) };
+        let mut disc = DiscStream {
+            handle: NonNull::new(handle).ok_or(if error == 2 {
+                "protected"
+            } else {
+                "unreadable"
+            })?,
+            _callback_fd: None,
+            file: None,
+            _remote: Some(source),
+        };
+        let DiscReply::Listed {
+            playlists,
+            main_playlist_id,
+            ..
+        } = disc.list(false)?
+        else {
+            return Err("no_titles");
+        };
+        let main = playlists
+            .iter()
+            .find(|p| p.id == main_playlist_id)
+            .ok_or("no_titles")?;
+        let length = disc.select(main.id)?;
+        let runtime = playback_runtime().as_ref().map_err(|_| "unavailable")?;
+        let stream = runtime
+            .block_on(stream::open_bluray(disc, length))
+            .map_err(|_| "unavailable")?;
+        Ok(serde_json::json!({"stream":stream,"playlist":main}).to_string())
+    };
+    open().unwrap_or_else(|code| serde_json::json!({"status":"failed","code":code}).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::symlink;
+
+    /// 元数据跳读不应清掉视频缓存，跨 32 位边界的偏移仍须准确。
+    #[test]
+    fn remote_reader_reuses_disjoint_ranges() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = calls.clone();
+        let mut reader = RemoteReader {
+            size: 90_470_000_000,
+            read: Box::new(move |offset, length| {
+                count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                vec![(offset >> 32) as u8; length]
+            }),
+            windows: VecDeque::new(),
+        };
+        let mut bytes = [0; 2048];
+        for offset in [0, 1_u64 << 33, 2048, (1_u64 << 33) + 2048] {
+            assert!(reader.copy_at(offset, &mut bytes));
+            assert_eq!(bytes[0], (offset >> 32) as u8);
+        }
+        assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
+        for i in 1..=10 {
+            assert!(reader.copy_at(i * 65536, &mut bytes));
+        }
+        assert_eq!(reader.windows.len(), 8);
+    }
 
     /// 测试盘根和字幕目录，拒绝越界链接、深层目录、空文件和超限文件。
     #[test]

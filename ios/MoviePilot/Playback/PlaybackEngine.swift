@@ -22,6 +22,8 @@ struct EngineTrack: Equatable, Sendable, Identifiable {
 struct EngineMediaSource: Sendable {
   let url: URL
   var headers: [String: String] = [:]
+  var isoImage = false
+  var probeDisc = false
   var bluRayPlaylistID: UInt32?
   var bluRayDurationMs: Int?
 }

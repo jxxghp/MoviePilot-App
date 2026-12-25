@@ -9,6 +9,11 @@ export interface NativeCoreModule {
   coreVersion(): string;
   /** 在原生后台执行设备共享操作。 */
   deviceSmbJson?(inputJson: string): Promise<string>;
+  /** 从已授权的 HTTP 区间读取镜像。 */
+  remoteBluRayJson?(size: number, reader: (range: string) => Promise<ArrayBuffer>): Promise<string>;
+  /** 在环回地址提供媒体文件或 HLS。 */
+  playbackTracksJson?(url: string): Promise<string>;
+  remoteMediaJson?(url: string, size: number, reader: (key: string) => Promise<ArrayBuffer>): Promise<string>;
   /** 扫描或播放系统选择器打开的蓝光资源。 */
   localBluRayJson?(fd: number, isDirectory: boolean, playlist?: number): Promise<string>;
   normalizeServerAddress(raw: string): string;
@@ -32,7 +37,6 @@ export interface NativeCoreModule {
   normalizePendingPlaybackStopsJson?(entriesJson: string, nowEpochMs: number): string;
   planPlaybackRoutesJson?(routesJson: string, prefsJson: string, probesJson: string): string;
   isSameHttpOrigin?(urlA: string, urlB: string): boolean;
-  resolvePlaybackEngineJson?(inputJson: string): string;
   buildExternalPlayerUrl?(template: string, mediaUrl: string, title: string): string;
   validatePluginBridgeApiPath?(rawPath: string): string;
   validatePluginShellAsset?(virtualPath: string): string;
@@ -183,29 +187,6 @@ export interface PluginRemoteUpstreamTarget {
   upstream_api_path: string;
 }
 
-export interface EngineResolutionInput {
-  platform: string;
-  preferred: string;
-  is_audio: boolean;
-  decode_force_software: boolean;
-  has_enhanced_engine: boolean;
-  has_legacy_engine: boolean;
-  url_or_filename: string;
-  container?: string | null;
-  video_codec?: string | null;
-  audio_codec?: string | null;
-  has_ass_or_pgs_subtitle?: boolean;
-  ignore_ass_style?: boolean;
-  allow_self_signed_tls?: boolean;
-  is_hdr?: boolean;
-}
-
-export interface EngineResolutionPlan {
-  primary: string;
-  fallback?: string | null;
-  reason: string;
-}
-
 export interface PlaybackRouteCandidate {
   kind: string;
   url: string;
@@ -323,6 +304,23 @@ export class RustCoreBridge {
     if (!lib || !lib.deviceSmbJson) { return '{"status":"failed","code":"unavailable"}'; }
     try { return await lib.deviceSmbJson(inputJson); }
     catch { return '{"status":"failed","code":"unavailable"}'; }
+  }
+
+  /** 只读取当前媒体的轨道目录。格式探测失败不会中断 IJK 播放。 */
+  static async playbackTracks(url: string): Promise<Record<string, Object>[]> {
+    const lib = RustCoreBridge.nativeLib;
+    if (!lib?.playbackTracksJson) { return []; }
+    try { return JSON.parse(await lib.playbackTracksJson(url)) as Record<string, Object>[]; }
+    catch { return []; }
+  }
+
+  /** 原生线程不接触认证头，通过本次播放授权的回调按需请求媒体。 */
+  static async openRemoteMedia(url: string, size: number, disc: boolean,
+    reader: (key: string) => Promise<ArrayBuffer>): Promise<string> {
+    const lib = RustCoreBridge.nativeLib;
+    if (disc && lib?.remoteBluRayJson) { return lib.remoteBluRayJson(size, reader); }
+    if (!disc && lib?.remoteMediaJson) { return lib.remoteMediaJson(url, size, reader); }
+    throw new Error('无法打开本机媒体流');
   }
 
   /** 解析光盘结构，或为已选择的播放列表打开独立的本机媒体流。 */
@@ -1175,24 +1173,6 @@ export class RustCoreBridge {
     };
   }
 
-  /** 调用 Rust 共享选核路由决定鸿蒙端主播放内核及起播失败回退内核。 */
-  static resolvePlaybackEngine(input: EngineResolutionInput): EngineResolutionPlan {
-    try {
-      if (RustCoreBridge.nativeLib && RustCoreBridge.nativeLib.resolvePlaybackEngineJson) {
-        const raw = RustCoreBridge.nativeLib.resolvePlaybackEngineJson(JSON.stringify(input));
-        if (raw && raw.length > 0) {
-          const parsed = JSON.parse(raw) as EngineResolutionPlan;
-          if (parsed && typeof parsed.primary === 'string' && parsed.primary.length > 0) {
-            return parsed;
-          }
-        }
-      }
-    } catch {
-      // fallback
-    }
-    return RustCoreBridge.fallbackResolvePlaybackEngine(input);
-  }
-
   /** 安全渲染外部播放器 URL 模板，拒绝危险协议与控制字符。 */
   static buildExternalPlayerUrl(template: string, mediaUrl: string, title: string = ''): string {
     try {
@@ -1549,43 +1529,6 @@ export class RustCoreBridge {
     } catch {
       return { total_raw: 0, kept_count: 0, dropped_count: 0, items: [] };
     }
-  }
-
-  private static fallbackResolvePlaybackEngine(input: EngineResolutionInput): EngineResolutionPlan {
-    const pref = (input.preferred ?? 'auto').toLowerCase();
-    const hasEnh = Boolean(input.has_enhanced_engine);
-    if (pref === 'native') {
-      return { primary: 'native', fallback: null, reason: 'user_pinned_native' };
-    }
-    if (pref === 'enhanced') {
-      return hasEnh
-        ? { primary: 'enhanced', fallback: 'native', reason: 'user_pinned_enhanced' }
-        : { primary: 'native', fallback: null, reason: 'enhanced_unavailable_fallback_native' };
-    }
-    const rawPath = (input.url_or_filename ?? '').trim().split('#')[0].split('?')[0].toLowerCase();
-    const slashIdx = rawPath.lastIndexOf('/');
-    const fileName = slashIdx >= 0 ? rawPath.substring(slashIdx + 1) : rawPath;
-    const dotIdx = fileName.lastIndexOf('.');
-    const ext = dotIdx > 0 ? fileName.substring(dotIdx + 1) : '';
-    const container = (input.container ?? '').trim().toLowerCase().replace(/^\.+/, '') || ext;
-    const audioCodec = (input.audio_codec ?? '').trim().toLowerCase();
-
-    if (input.is_audio) {
-      const exoticAudio = container === 'ape' || container === 'wv' || container === 'dsf' ||
-        container === 'dff' || container === 'wma' || container === 'opus' || container === 'ogg' ||
-        audioCodec === 'ape' || audioCodec === 'wavpack' || audioCodec === 'dsd' || audioCodec === 'wma';
-      if (exoticAudio && hasEnh) {
-        return { primary: 'enhanced', fallback: 'native', reason: 'auto_audio_exotic_enhanced' };
-      }
-      return { primary: 'native', fallback: hasEnh ? 'enhanced' : null, reason: 'auto_audio_native' };
-    }
-    if (input.decode_force_software && hasEnh) {
-      return { primary: 'enhanced', fallback: 'native', reason: 'auto_force_software_enhanced' };
-    }
-    if (input.allow_self_signed_tls && hasEnh) {
-      return { primary: 'enhanced', fallback: 'native', reason: 'harmony_self_signed_tls' };
-    }
-    return { primary: 'native', fallback: hasEnh ? 'enhanced' : null, reason: 'auto_native_default' };
   }
 
   /** 检测 HTTP 响应是否被 Cloudflare Access 网关拦截。 */

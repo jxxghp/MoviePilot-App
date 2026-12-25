@@ -1,6 +1,8 @@
 //! 设备端 SMB2/3 共享访问与本机播放器传输。
 
 mod stream;
+#[cfg(feature = "bluray")]
+pub use stream::remote_media_json;
 
 #[cfg(target_os = "ios")]
 mod apple;
@@ -9,7 +11,7 @@ mod apple;
 mod bluray;
 
 #[cfg(feature = "bluray")]
-pub use bluray::{duplicate_bluray_source, handle_bluray_json};
+pub use bluray::{duplicate_bluray_source, handle_bluray_json, remote_bluray_json};
 
 use serde::{Deserialize, Serialize};
 use smb2::{ClientConfig, ErrorKind, SmbClient, Tree};

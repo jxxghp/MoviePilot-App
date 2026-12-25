@@ -2375,16 +2375,6 @@ public func rebaseInstanceApiUrl(baseUrl: String, rawUrl: String) -> String?  {
 })
 }
 /**
- * 根据平台能力、用户内核偏好与媒体特征计算主播放内核及降级备选内核 JSON。
- */
-public func resolvePlaybackEngineJson(inputJson: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCoreFfiError_lift) {
-    uniffi_moviepilot_core_fn_func_resolve_playback_engine_json(
-        FfiConverterString.lower(inputJson),$0
-    )
-})
-}
-/**
  * 将虚拟源 `/plugin-remote/...` 请求安全还原为上游 API 路径与缓存相对路径 JSON。
  */
 public func resolvePluginRemoteUpstreamJson(virtualPath: String)throws  -> String  {
@@ -2589,9 +2579,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moviepilot_core_checksum_func_rebase_instance_api_url() != 28301) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_moviepilot_core_checksum_func_resolve_playback_engine_json() != 50581) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_moviepilot_core_checksum_func_resolve_plugin_remote_upstream_json() != 55803) {

@@ -19,9 +19,12 @@ assert.ok(compiler, '需要 HarmonyOS SDK 附带的 TypeScript 编译器')
 const ts = require(compiler)
 const base = path.join(root, 'harmony/commons/media_player/src/main/ets')
 const model = fs.readFileSync(path.join(base, 'EmbyQuality.ets'), 'utf8').replace(/^import .*$/gm, '')
+const remote = fs.readFileSync(path.join(base, 'RemotePlaybackSource.ets'), 'utf8').replace(/^import .*$/gm, '')
+const mediaModels = fs.readFileSync(path.join(base, 'MediaPlayerModels.ets'), 'utf8')
+const iso = mediaModels.slice(mediaModels.indexOf('export function isIsoTarget'), mediaModels.indexOf('/** 原生播放器释放带租约'))
 const view = fs.readFileSync(path.join(base, 'NativeMediaPlayerView.ets'), 'utf8')
 const controls = view.slice(view.indexOf('  private invalidateQuality('), view.indexOf('  private tryFallbackVideoRoute('))
-const compiled = ts.transpileModule([model, 'export class Player {', controls, '}'].join('\n'), {
+const compiled = ts.transpileModule([model, remote, iso, 'export class Player {', controls, '}'].join('\n'), {
   compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS }, reportDiagnostics: true,
 })
 assert.equal(compiled.diagnostics?.length ?? 0, 0)
@@ -41,11 +44,11 @@ function setup() {
   const exports = {}
   const requests = [], switches = [], stops = []
   const service = {
-    sdkApiVersion: 18, fetchVideoStreamInfo: async () => direct('two'),
+    fetchVideoStreamInfo: async () => direct('two'),
     fetch: async () => ({ statusCode: 200, body: Uint8Array.of(1, 2, 3, 4).buffer, headers: { 'Set-Cookie': 'synthetic', 'Content-Type': 'video/mp2t' } }),
   }
   vm.runInNewContext(compiled.outputText, {
-    exports, ArrayBuffer, deviceInfo: service, RustCoreBridge: { isSameHttpOrigin: (a, b) => new URL(a).origin === new URL(b).origin },
+    exports, ArrayBuffer, url: { URL }, RustCoreBridge: { openRemoteMedia: (...args) => service.open(...args), deviceSmbJson: async () => {}, isSameHttpOrigin: (a, b) => new URL(a).origin === new URL(b).origin },
     rcp: {
       /** 记录实际提交给系统的请求。 */
       Request: class {
@@ -54,16 +57,12 @@ function setup() {
       },
       createSession: () => ({ fetch(request) { requests.push(request); return service.fetch(request) }, close() {} }),
     },
-    media: {
-      createMediaSourceWithUrl: url => ({ url, setMediaResourceLoaderDelegate(value) { this.loader = value } }),
-      LoadingRequestError: { LOADING_ERROR_SUCCESS: 0, LOADING_ERROR_NO_RESOURCE: 2 },
-    },
     MoviePilotRepository: { shared: () => service }, buildPlaybackRequestFromStreamInfo: stream => stream,
     HarmonyPlaybackProgressReporter: { shared: () => ({ ensureClientId: async () => 'device+1' }) },
   })
   const host = Object.assign(new exports.Player(), {
     quality: exports.EMBY_LEVELS[0], qualityEpoch: 0, videoLoadGeneration: 1, encodingDevice: '', activeVideoReq: direct(),
-    positionMs: 32001, isPlaying: false, activeEngineKind: 'native', request: { isAudio: false },
+    positionMs: 32001, isPlaying: false, request: { isAudio: false },
     resolveLiveVideoPositionMs() { return this.positionMs }, showTransientHud() {},
     dispatchVideoSync(...args) { stops.push(args) },
     async initVideoPlayer(req, ...args) { this.activeVideoReq = req; switches.push(args); this.videoLoadGeneration++ },
@@ -97,41 +96,68 @@ test('只对已绑定的同服直连开放画质，重建参数和结束范围�
   assert.deepEqual(Object.keys(requests[0].headers), ['x-emby-token'])
 })
 
-test('媒体资源回调检查分片来源、拒绝自动跳转、处理范围及关闭后迟到结果', async () => {
-  const { EmbyDirectSession, EmbyStreamLoader, EMBY_LEVELS, service, requests } = setup()
-  const session = EmbyDirectSession.from(direct()), stream = new EmbyStreamLoader(session)
-  const { loader } = stream.source(session.playlist(EMBY_LEVELS[2], 'device'))
-  const calls = []
-  const segment = {
-    url: 'https://example.test/sub/segment.ts',
-    respondHeader(_, headers) { calls.push(Object.keys(headers)) },
-    respondData(_, offset, buffer) { calls.push([offset, ...new Uint8Array(buffer)]); return buffer.byteLength },
-    finishLoading(_, response) { calls.push(response) },
+test('同源转码分片才携带直连认证，关闭后不接收迟到数据', async () => {
+  const { RemotePlaybackSource, EmbyDirectSession, EMBY_LEVELS, service, requests } = setup()
+  const session = EmbyDirectSession.from(direct())
+  const stream = new RemotePlaybackSource(session.playlist(EMBY_LEVELS[2], 'device'), session.headers)
+  const segment = 'https://example.test/sub/segment.ts'
+  assert.equal((await stream.read('https://other.test/segment.ts', '')).byteLength, 0)
+  assert.equal(requests.length, 0)
+  service.fetch = async request => {
+    request.destination(Uint8Array.of(2, 3).buffer)
+    return { statusCode: 200, headers: {} }
   }
-  assert.equal(loader.open({ url: 'https://other.test/segment.ts' }), 0)
-  const id = loader.open(segment)
-  await stream.read(id, 1, 2)
-  assert.deepEqual(calls, [['content-type'], [1, 2, 3], 0])
-  assert.equal(requests[0].headers.Range, 'bytes=1-2')
+  assert.deepEqual([...new Uint8Array(await stream.read(segment, ''))], [2, 3])
   assert.equal(requests[0].configuration.transfer.autoRedirect, false)
-  service.fetch = async () => ({ statusCode: 302 })
-  await stream.read(id, 0, -1)
-  assert.equal(calls.pop(), 2)
+  assert.deepEqual(Object.keys(requests[0].headers), ['x-emby-token'])
+  service.fetch = async () => ({ statusCode: 302, headers: { Location: 'https://other.test' } })
+  assert.equal((await stream.read(segment, '')).byteLength, 0)
   let resolve
   service.fetch = () => new Promise(done => { resolve = done })
-  const pending = stream.read(id, 0, -1)
+  const pending = stream.read(segment, '')
   stream.close()
-  resolve({ statusCode: 200, body: new ArrayBuffer(1), headers: {} })
-  await pending
-  assert.equal(calls.length, 3)
-  assert.equal(loader.open(segment), 0)
+  resolve({ statusCode: 200, headers: {} })
+  assert.equal((await pending).byteLength, 0)
+  assert.equal((await stream.read(segment, '')).byteLength, 0)
+  assert.equal(requests.length, 3)
+})
+
+test('STRM 原盘识别保留大文件长度和章节，普通视频不误判', async () => {
+  const { RemotePlaybackSource, service, isIsoTarget } = setup()
+  assert.equal(isIsoTarget('https://example.test/movie%2EISO?x=1'), true)
+  assert.equal(isIsoTarget('https://example.test/movie.mkv?x=.iso'), false)
+  const target = 'https://example.test/stream'
+  const req = { fileName: 'movie.strm', activeRouteKind: 'strm_direct' }
+  const data = new Uint8Array(65536)
+  service.fetch = async request => {
+    request.destination(data.buffer)
+    return { statusCode: 206, headers: { 'Content-Range': 'bytes 0-65535/97123456789' } }
+  }
+  service.open = async (url, size, disc) => {
+    assert.equal(url, target)
+    assert.equal(size, 97123456789)
+    assert.equal(disc, true)
+    return JSON.stringify({ stream: { url: 'local', token: 'sample' }, playlist: { durationMs: 12000, chapterPositionsMs: [0, 6000] } })
+  }
+  assert.equal(await new RemotePlaybackSource(target, {}).open(req), target)
+  const hinted = new RemotePlaybackSource(target, {})
+  assert.equal(await hinted.open({ ...req, isoHint: true }), 'local')
+  data.set(Buffer.from('NSR03'), 34817)
+  const probe = new RemotePlaybackSource(target, {})
+  assert.equal(await probe.open(req), 'local')
+  const proxy = new RemotePlaybackSource(target, {})
+  assert.equal(await proxy.open({ activeRouteKind: 'mp_proxy', probeDisc: true }), 'local')
+  assert.equal(probe.durationMs, 12000)
+  assert.equal(probe.chapters[1].startMs, 6000)
+  service.fetch = async () => ({ statusCode: 206, headers: { 'Content-Range': 'bytes 1-65536/97123456789' } })
+  await assert.rejects(new RemotePlaybackSource(target, {}).open({ ...req, isoHint: true }))
 })
 
 test('暂停时换流保留断点，新清单切换后只结束旧会话，失败仅回退一次', async () => {
   const { host, EMBY_LEVELS, switches, requests, stops } = setup()
   await host.changeQuality(EMBY_LEVELS[2])
   assert.equal(host.routeSummaryLabel(), 'Emby 转码 · HLS')
-  assert.deepEqual(switches[0], [32001, 'native', false, true])
+  assert.deepEqual(switches[0], [32001, false, true])
   assert.equal(stops.length, 0)
   await host.changeQuality(EMBY_LEVELS[3])
   assert.equal(host.activeVideoReq.playSessionId, 'two')
@@ -143,12 +169,8 @@ test('暂停时换流保留断点，新清单切换后只结束旧会话，失�
   assert.match(host.qualityNotice, /480p/)
 })
 
-test('旧系统、重复会话和切集时迟到的清单均不替换当前片源', async () => {
+test('重复会话和切集时迟到的清单均不替换当前片源', async () => {
   const { service, host, EMBY_LEVELS, switches, requests } = setup()
-  service.sdkApiVersion = 17
-  await host.changeQuality(EMBY_LEVELS[2])
-  assert.equal(switches.length, 0)
-  service.sdkApiVersion = 18
   await host.changeQuality(EMBY_LEVELS[2])
   service.fetchVideoStreamInfo = async () => direct()
   await host.changeQuality(EMBY_LEVELS[1])

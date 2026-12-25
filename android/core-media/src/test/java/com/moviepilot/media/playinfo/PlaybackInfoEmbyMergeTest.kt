@@ -9,40 +9,39 @@ class PlaybackInfoEmbyMergeTest {
 
     private val request = MediaPlaybackRequest(url = "http://127.0.0.1/a.mkv", title = "Movie")
 
+    /** 用服务器信息补充动态范围。 */
     @Test
     fun embyDolbyVisionAndHdr10PlusUpgradeHdrType() {
         val dolbyVision = EmbyStreamInfo(videoRangeType = "DOLBYVISION", dvProfile = 7)
         assertEquals(
             PlaybackHdrType.DOLBY_VISION,
-            resolveHdrType(isMpvActive = false, mpv = emptyMap(), videoFormat = null, embyInfo = dolbyVision),
+            resolveHdrType(mpv = emptyMap(), embyInfo = dolbyVision),
         )
 
         val hdr10Plus = EmbyStreamInfo(videoRangeType = "HDR10PLUS")
         assertEquals(
             PlaybackHdrType.HDR10_PLUS,
-            resolveHdrType(isMpvActive = false, mpv = emptyMap(), videoFormat = null, embyInfo = hdr10Plus),
+            resolveHdrType(mpv = emptyMap(), embyInfo = hdr10Plus),
         )
     }
 
+    /** 未读到流格式时补充容器。 */
     @Test
     fun embyContainerAppearsInVideoRows() {
         val rows = buildVideoRows(
             request = request,
-            format = null,
             mpv = emptyMap(),
-            isMpvActive = false,
             embyInfo = EmbyStreamInfo(container = "matroska"),
             displayMode = null,
         )
         assertEquals("MATROSKA", rows.first { it.label == "容器" }.value)
     }
 
+    /** 使用源音轨的位深。 */
     @Test
     fun embyAudioBitDepthAppearsInAudioRows() {
         val rows = buildAudioRows(
-            format = null,
             mpv = emptyMap(),
-            isMpvActive = false,
             embyInfo = EmbyStreamInfo(
                 audioBitDepth = 24,
                 audioStreams = listOf(EmbyAudioStream(language = "chi", bitDepth = 24)),
@@ -51,6 +50,7 @@ class PlaybackInfoEmbyMergeTest {
         assertEquals("24 bit", rows.first { it.label == "位深" }.value)
     }
 
+    /** 按当前语言选择位深。 */
     @Test
     fun multiTrackBitDepthFollowsSelectedLanguage() {
         val info = EmbyStreamInfo(
@@ -60,14 +60,13 @@ class PlaybackInfoEmbyMergeTest {
             ),
         )
         val rows = buildAudioRows(
-            format = null,
             mpv = mapOf("current-tracks/audio/lang" to "chi"),
-            isMpvActive = true,
             embyInfo = info,
         )
         assertEquals("24 bit", rows.first { it.label == "位深" }.value)
     }
 
+    /** 采样时使用最新的异步返回结果。 */
     @Test
     fun samplingReadsLatestEmbyInfoOnEveryTick() {
         var current: EmbyStreamInfo? = null

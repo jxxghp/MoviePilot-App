@@ -14,7 +14,6 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -178,20 +177,20 @@ object PlaybackServiceBridge {
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
     /**
-     * 将当前活跃的 `Player`（`ExoPlayer` 或 MPV `SimpleBasePlayer` 桥接器）绑定到系统 `MediaSession` 并唤醒前台通知。
+     * 将当前活跃的 `Player`（MPV 媒体会话桥接器）绑定到系统 `MediaSession` 并唤醒前台通知。
      */
     @Synchronized
     fun attachActivePlayer(
         context: Context,
-        exoPlayer: Player,
+        sessionPlayer: Player,
         canSkipPrevious: () -> Boolean = { true },
         canSkipNext: () -> Boolean = { false },
-        onSkipPrevious: () -> Unit = { exoPlayer.seekTo(0L) },
+        onSkipPrevious: () -> Unit = { sessionPlayer.seekTo(0L) },
         onSkipNext: () -> Unit = {},
     ) {
         val appContext = context.applicationContext
         val wrapped = QueueForwardingPlayer(
-            delegate = exoPlayer,
+            delegate = sessionPlayer,
             canSkipPreviousProvider = canSkipPrevious,
             canSkipNextProvider = canSkipNext,
             onSkipPreviousAction = onSkipPrevious,
@@ -227,10 +226,10 @@ object PlaybackServiceBridge {
 
     /** 当关联的播放器真正关闭释放时，解绑并清理 `MediaSession` 与前台通知。 */
     @Synchronized
-    fun detachIfMatching(exoPlayer: Player?) {
+    fun detachIfMatching(sessionPlayer: Player?) {
         val current = mediaSession ?: return
         val unwrapped = (current.player as? QueueForwardingPlayer)?.wrappedPlayer ?: current.player
-        if (exoPlayer == null || unwrapped === exoPlayer) {
+        if (sessionPlayer == null || unwrapped === sessionPlayer) {
             releaseAll()
         }
     }

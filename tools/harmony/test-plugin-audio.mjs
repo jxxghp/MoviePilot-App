@@ -87,30 +87,44 @@ function audioBridge({ context = {}, sdkVersion = 26, available = true, createGa
       getImageInfo: async () => ({ mimeType: state.imageMime }),
       release: async () => {},
     }) } },
-    '@kit.MediaKit': { media: {
-      BufferingInfoType: { BUFFERING_START: 1, BUFFERING_END: 2 },
-      PlaybackSpeed: { SPEED_FORWARD_1_00_X: 1 },
-      async createAVPlayer() {
-        const handlers = new Map()
-        const player = {
-          currentTime: 0, duration: 0, seeks: [],
-          on(name, callback) { handlers.set(name, callback) },
-          fire(name, ...args) {
-            if (name === 'stateChange') this.state = args[0]
-            handlers.get(name)?.(...args)
-          },
-          async prepare() { this.fire('stateChange', 'prepared') },
-          async play() { this.fire('stateChange', 'playing') },
-          async pause() { this.fire('stateChange', 'paused') },
-          async release() { this.released = true },
-          seek(position) { this.seeks.push(position) },
-          setVolume() {},
-          setSpeed() {},
-          set url(value) { this.source = value; this.fire('stateChange', 'initialized') },
+    '@moviepilot/media_player': {
+      /** 模拟独立 IJK 音频会话，所有进度和结束回调仍走真实插件桥。 */
+      HarmonyEnhancedPlayerController: class {
+        currentTime = 0
+        duration = 0
+        seeks = []
+        /** 用合成媒体立即交付准备事件。 */
+        async loadAudio(url, headers, callbacks) {
+          players.push(this)
+          this.source = url
+          this.callbacks = callbacks
+          callbacks.onPrepared(this.duration)
         }
-        players.push(player)
-        return player
+        /** 将测试事件交给实际 IJK 监听器。 */
+        fire(name, value) {
+          if (name === 'durationUpdate') this.duration = value
+          if (name === 'timeUpdate') this.callbacks.onProgress(value, this.duration, this.isPlaying())
+          if (name === 'stateChange' && value === 'completed') this.callbacks.onCompletion()
+          if (name === 'seekDone') this.callbacks.onSeekComplete()
+          if (name === 'error') this.callbacks.onError(-1, -1)
+        }
+        /** 进入播放并派发第一帧。 */
+        play() { this.state = 'playing'; this.callbacks.onProgress(this.currentTime, this.duration, true) }
+        /** 返回播放状态。 */
+        isPlaying() { return this.state === 'playing' }
+        /** 标记暂停。 */
+        pause() { this.state = 'paused' }
+        /** 标记资源已释放。 */
+        release() { this.released = true }
+        /** 记录跳转请求。 */
+        seekTo(position) { this.seeks.push(position); this.currentTime = position }
+        /** 接收音量。 */
+        setVolume() {}
+        /** 接收倍速。 */
+        setSpeed() {}
       },
+    },
+    '@kit.MediaKit': { media: {
       async createAVMetadataExtractor() {
       return {
         async fetchMetadata() {
@@ -250,7 +264,7 @@ test('内联播放器使用实际位置，旧版系统可读取 LRC 与字幕字
   bridge.playbackId = 'native'
   bridge.playbackPositionMs = 1800
   bridge.playbackState = 'playing'
-  bridge.avPlayer = { seek: position => seeks.push(position) }
+  bridge.inlinePlayer = { seekTo: position => seeks.push(position) }
   await send('audio.setNowPlaying', { title: '内联', durationMs: 2000, lyricLines: [
     { timeMs: 0, text: '开头' }, { timeMs: 1500, text: '下一句' },
   ] })

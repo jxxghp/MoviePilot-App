@@ -2,16 +2,6 @@ package com.moviepilot.media
 
 import android.content.Context
 import android.net.Uri
-import androidx.annotation.OptIn
-import androidx.media3.common.C
-import androidx.media3.common.Metadata
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.extractor.metadata.flac.PictureFrame
-import androidx.media3.extractor.metadata.flac.VorbisComment
-import androidx.media3.extractor.metadata.id3.ApicFrame
-import androidx.media3.extractor.metadata.id3.CommentFrame
-import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import com.moviepilot.rustbridge.AudioEmbeddedMetadataDto
 import com.moviepilot.rustbridge.NativeSecretStore
 import com.moviepilot.rustbridge.RustCoreBridge
@@ -45,7 +35,6 @@ data class ResolvedEmbeddedAudioMetadata(
  * 音频内嵌封面与歌词提取器（支持本地文件与远端 HTTP Range 音频流）：
  * - 零额外后端版本依赖，直接通过有界 HTTP Range（首段 256 KiB，按需追加至多 6 MiB 或 M4A 尾部 512 KiB）
  *   委托 Rust 共享内核解析 FLAC / ID3v2 / MP4·M4A / Ogg Vorbis·Opus 内嵌封面与歌词；
- * - 同时支持直接消费 Media3 `ExoPlayer` 已解码的 `MediaMetadata` 与 `Format.metadata`（零额外网络请求）；
  * - 封面图缓存至 `cacheDir/mp_embedded_artwork/` 并限制容量，供 Coil、动态取色引擎、迷你条与系统 `MediaSession` 复用。
  */
 object EmbeddedAudioMetadataFetcher {
@@ -126,111 +115,6 @@ object EmbeddedAudioMetadataFetcher {
             artworkBytes = newArtworkBytes,
             lyricsLrc = newLyrics,
         )
-    }
-
-    /**
-     * 零网络快路径：从 Media3 `ExoPlayer` 已解析的 `mediaMetadata` 与当前音轨 `Format.metadata` 中提取内嵌封面与歌词。
-     */
-    @OptIn(UnstableApi::class)
-    fun extractFromExoPlayer(
-        context: Context,
-        player: Player,
-        cacheKey: String,
-    ): ResolvedEmbeddedAudioMetadata? {
-        val mm = player.mediaMetadata
-        var title = mm.title?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        var artist = (mm.artist ?: mm.albumArtist)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        var album = mm.albumTitle?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-        var lyrics: String? = null
-        var coverBytes: ByteArray? = mm.artworkData?.takeIf { it.isNotEmpty() }
-        var coverMime: String? = null
-
-        fun inspectMetadata(metadata: Metadata?) {
-            if (metadata == null) return
-            for (i in 0 until metadata.length()) {
-                when (val entry = metadata.get(i)) {
-                    is VorbisComment -> {
-                        val key = entry.key.trim().uppercase()
-                        val value = entry.value.trim()
-                        if (value.isEmpty()) continue
-                        when (key) {
-                            "TITLE" -> if (title == null) title = value
-                            "ARTIST", "ALBUMARTIST", "ALBUM ARTIST" -> if (artist == null) artist = value
-                            "ALBUM" -> if (album == null) album = value
-                            "SYNCEDLYRICS", "LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "LYRIC", "SLT", "LRC" -> {
-                                if (lyrics == null || (parseLrcLyrics(lyrics).isEmpty() && parseLrcLyrics(value).isNotEmpty())) {
-                                    lyrics = value
-                                }
-                            }
-                        }
-                    }
-
-                    is PictureFrame -> {
-                        if (entry.pictureData.isNotEmpty() && (coverBytes == null || entry.pictureType == 3)) {
-                            coverBytes = entry.pictureData
-                            coverMime = entry.mimeType
-                        }
-                    }
-
-                    is ApicFrame -> {
-                        if (entry.pictureData.isNotEmpty() && (coverBytes == null || entry.pictureType == 3)) {
-                            coverBytes = entry.pictureData
-                            coverMime = entry.mimeType
-                        }
-                    }
-
-                    is TextInformationFrame -> {
-                        val id = entry.id.uppercase()
-                        val value = entry.values.firstOrNull()?.trim().orEmpty()
-                        if (value.isEmpty()) continue
-                        when (id) {
-                            "USLT", "ULT" -> {
-                                if (lyrics == null || (parseLrcLyrics(lyrics).isEmpty() && parseLrcLyrics(value).isNotEmpty())) {
-                                    lyrics = value
-                                }
-                            }
-
-                            "TXXX" -> {
-                                val desc = entry.description?.trim()?.uppercase().orEmpty()
-                                if (desc in setOf("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS", "SYNCEDLYRICS", "LYRIC", "LRC")) {
-                                    if (lyrics == null || (parseLrcLyrics(lyrics).isEmpty() && parseLrcLyrics(value).isNotEmpty())) {
-                                        lyrics = value
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    is CommentFrame -> {
-                        val desc = entry.description.trim().uppercase()
-                        val value = entry.text.trim()
-                        if (value.isNotEmpty() && (desc.contains("LYRIC") || parseLrcLyrics(value).isNotEmpty())) {
-                            if (lyrics == null || (parseLrcLyrics(lyrics).isEmpty() && parseLrcLyrics(value).isNotEmpty())) {
-                                lyrics = value
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        for (group in player.currentTracks.groups) {
-            if (group.type != C.TRACK_TYPE_AUDIO) continue
-            for (idx in 0 until group.length) {
-                inspectMetadata(group.getTrackFormat(idx).metadata)
-            }
-        }
-
-        val artUri = coverBytes?.let { persistArtworkToCache(context, cacheKey, it, coverMime) }
-        val result = ResolvedEmbeddedAudioMetadata(
-            title = title,
-            artist = artist,
-            album = album,
-            lyrics = lyrics,
-            artworkFileUri = artUri,
-            artworkBytes = coverBytes,
-        )
-        return result.takeIf { it.hasAnyContent }
     }
 
     /**

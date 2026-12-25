@@ -23,10 +23,16 @@ data class BlurayProbeResult(
  * 详情页预检与发现页「继续观看」角标共用同一套判定。
  */
 object BlurayProbe {
+    /** 直链只提供盘型提示，不能作为媒体服务器地址或菜单文件路径使用。 */
     suspend fun probe(itemId: String, manifest: MediaPlaybackManifestDto): BlurayProbeResult? =
         withContext(Dispatchers.IO) {
             val contentUrl = manifest.contentUrl
-            if (contentUrl.isBlank()) return@withContext null
+            if (isIsoTarget(manifest.strmUrl) || isIsoTarget(contentUrl) || isIsoTarget(manifest.fileName)) {
+                if (manifest.activeRouteKind == "strm_direct" || discExtension(manifest.fileName) == "strm") {
+                    return@withContext BlurayProbeResult(true, true, null)
+                }
+            }
+            if (contentUrl.isBlank() || manifest.activeRouteKind == "strm_direct") return@withContext null
             val uri = runCatching { URI(contentUrl) }.getOrNull() ?: return@withContext null
             val origin = buildString {
                 append(uri.scheme ?: "http")
@@ -38,7 +44,7 @@ object BlurayProbe {
             val videoMarker = contentPath.indexOf("/Videos/", ignoreCase = true)
             val prefix = if (videoMarker > 0) contentPath.substring(0, videoMarker) else ""
             val bases = listOf(origin + prefix, "$origin/emby", origin).distinct()
-            val headers = manifest.headers + manifest.sameOriginHeaders + manifest.streamHeaders
+            val headers = manifest.headers + manifest.streamHeaders
             val encodedId = URLEncoder.encode(itemId, "UTF-8")
             for (base in bases) {
                 val url = "$base/Items?Ids=$encodedId&Fields=Path,VideoType,MediaSources"
@@ -63,6 +69,7 @@ object BlurayProbe {
     private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = 5_000
             readTimeout = 8_000
             setRequestProperty("Accept", "application/json")

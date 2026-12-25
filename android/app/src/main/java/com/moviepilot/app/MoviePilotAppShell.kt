@@ -84,7 +84,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import com.moviepilot.media.engine.MpvPlaybackEngine
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
 import com.moviepilot.designsystem.BottomNavCollapseState
 import com.moviepilot.designsystem.CinematicAmbientGradient
@@ -168,6 +168,7 @@ import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.bluray.BlurayMenuScreen
 import com.moviepilot.media.bluray.BlurayNative
+import com.moviepilot.media.bluray.resolveRemoteDisc
 import com.moviepilot.media.bluray.hasBdjFiles
 import com.moviepilot.media.ExternalPlaybackService
 import com.moviepilot.media.ExternalPlayerLauncher
@@ -176,7 +177,6 @@ import com.moviepilot.media.NativeMediaPlayerOverlay
 import com.moviepilot.media.PlaybackServiceBridge
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
-import com.moviepilot.media.buildConfiguredExoPlayer
 import com.moviepilot.pluginhost.clearIsolatedPluginWebViewSession
 import com.moviepilot.pluginhost.VuePluginSurface
 import com.moviepilot.pluginhost.VuePluginSessionPayload
@@ -396,7 +396,7 @@ private fun isMeteredCellularOnly(context: Context): Boolean {
  * MoviePilot Android Material Design 3 根容器与全局播放协调器：
  * 1. 维护 4 个一级 Tab 各自独立的子路由栈（`tabStacks`）并配合 `rememberSaveableStateHolder` 保活状态；
  * 2. 窄屏提供 4+1 分离式磨砂玻璃底栏，宽屏常驻左侧 `FloatingNavigationRail`；
- * 3. 全局托管后台音乐 `ExoPlayer`、Media3 系统媒体通知栏/锁屏会话、延迟解析队列自动连播、15 秒持续进度上报（最小化至迷你条绝不误报 `stopped`）与受管缓存清理；
+ * 3. 全局托管后台 MPV 音频会话、Media3 系统媒体通知栏/锁屏会话、延迟解析队列自动连播、15 秒持续进度上报（最小化至迷你条绝不误报 `stopped`）与受管缓存清理；
  * 4. 在 401 会话过期、主动登出与实例切换时自动终止会话绑定播放并保留本机离线媒体播放。
  */
 @Composable
@@ -469,7 +469,9 @@ fun MoviePilotRootShell(
     val mediaZoomController = remember { MediaZoomTransitionController() }
     var activePlayerRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
     var bgAudioRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
-    var bgAudioPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var bgAudioEngine by remember { mutableStateOf<MpvPlaybackEngine?>(null) }
+    // 队列回调跨重组存活，始终读取此刻的会话，避免单曲循环操作已释放的播放器。
+    val bgAudioPlayer: Player? by remember { androidx.compose.runtime.derivedStateOf<Player?> { bgAudioEngine?.sessionPlayer } }
     var bgAudioPlaying by remember { mutableStateOf(false) }
     var audioShuffleEnabled by rememberSaveable { mutableStateOf(false) }
     var audioRepeatMode by rememberSaveable { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
@@ -721,8 +723,8 @@ fun MoviePilotRootShell(
             }
         }
         PlaybackServiceBridge.detachIfMatching(prevPlayer)
-        prevPlayer?.release()
-        bgAudioPlayer = null
+        bgAudioEngine?.release()
+        bgAudioEngine = null
         bgAudioRequest = null
         bgAudioSyncTracker = null
         bgAudioStartedSent = false
@@ -873,6 +875,8 @@ fun MoviePilotRootShell(
                     episodeNumber = manifest.episodeNumber,
                     year = manifest.year,
                     tmdbId = manifest.tmdbId,
+                    isoHint = com.moviepilot.media.bluray.isIsoTarget(manifest.strmUrl),
+                    probeDisc = manifest.strmUrl != null,
                     fileName = manifest.fileName,
                     fileSize = manifest.fileSize,
                 )
@@ -891,6 +895,7 @@ fun MoviePilotRootShell(
     // 前向声明供监听器与队列控制复用
     var startPlaybackInternalRef: ((MediaPlaybackRequest, Boolean) -> Unit)? = null
 
+    /** 根据循环和随机偏好选择下一首，按需解析播放清单。 */
     fun advanceAudioTrack(forward: Boolean, autoEnded: Boolean = false) {
         val cur = latestBgAudioReq ?: return
         val queue = cur.queue
@@ -945,10 +950,11 @@ fun MoviePilotRootShell(
         }
     }
 
-    fun attachAudioMediaSession(player: ExoPlayer, req: MediaPlaybackRequest) {
+    /** 将当前 MPV 音频会话接入通知栏和锁屏控制。 */
+    fun attachAudioMediaSession(player: Player, req: MediaPlaybackRequest) {
         PlaybackServiceBridge.attachActivePlayer(
             context = context,
-            exoPlayer = player,
+            sessionPlayer = player,
             canSkipPrevious = { true },
             canSkipNext = { req.queue.size > 1 || latestAudioRepeat != Player.REPEAT_MODE_OFF },
             onSkipPrevious = { advanceAudioTrack(forward = false, autoEnded = false) },
@@ -979,7 +985,7 @@ fun MoviePilotRootShell(
                     metaBuilder.setArtworkUri(android.net.Uri.parse(art))
                 }
                 val updatedItem = curItem.buildUpon().setMediaMetadata(metaBuilder.build()).build()
-                runCatching { player.replaceMediaItem(player.currentMediaItemIndex, updatedItem) }
+                runCatching { bgAudioEngine?.updateMetadata(updatedItem) }
             }
         }
         if (activePlayerRequest?.url == enriched.url) {
@@ -995,7 +1001,12 @@ fun MoviePilotRootShell(
     ) {
         scope.launch {
             val startingAuth = repository.session.value as? SessionState.Authenticated
-            val req = runCatching { resolvePlayableRequest(rawReq) }.getOrElse { error ->
+            val req = runCatching {
+                val request = resolvePlayableRequest(rawReq) ?: return@runCatching null
+                if (allowExternalPlayer && ExternalPlayerLauncher.shouldLaunchExternally(
+                        request, PlaybackPreferencesStore(context).defaultExternalPlayer,
+                    )) request else request.resolveRemoteDisc()
+            }.getOrElse { error ->
                 rawReq.blurayMainPlayback?.close()
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 null
@@ -1033,36 +1044,40 @@ fun MoviePilotRootShell(
                         localHistoryStore.recordPlaybackProgress(instanceUrl, prevReq.server, prevReq.localResumeId, prevPos, prevDur)
                         dispatchAudioSync(prevReq, "stop", prevPos, prevDur, isPaused = true)
                         PlaybackServiceBridge.detachIfMatching(prevPlayer)
-                        prevPlayer.release()
+                        bgAudioEngine?.release()
                         deleteTempFileIfUnused(prevReq.tempFilePath, keepPaths = setOf(req.tempFilePath))
                     }
                     bgAudioSyncTracker = PlaybackSyncSessionTracker(req.playSessionId.orEmpty())
                     bgAudioStartedSent = false
                     val savedMs = localHistoryStore.readResumePositionMs(instanceUrl, req.server, req.localResumeId)
                     val bestMs = LocalPlaybackHistoryStore.resolveBestResumeMs(savedMs, req.resumePositionMs)
-                    val player = buildConfiguredExoPlayer(context, req, resumePositionOverrideMs = bestMs).apply {
-                        shuffleModeEnabled = audioShuffleEnabled
-                        repeatMode = if (audioRepeatMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                    }
+                    val routes = ArrayDeque(req.fallbackRoutes)
+                    val route = java.util.concurrent.atomic.AtomicReference(req.url to req.streamHeaders)
+                    val engine = MpvPlaybackEngine(
+                        context, req, PlaybackPreferencesStore(context), bestMs, route,
+                        onStateSnapshot = { _, _, _ -> },
+                        onVideoSizeChanged = { _, _ -> },
+                        onTracksUpdated = { _, _ -> },
+                        onEnded = {}, // 由同一媒体会话的 STATE_ENDED 统一推进队列。
+                        onSeek = { pos ->
+                            dispatchAudioSync(latestBgAudioReq ?: req, "seek", pos,
+                                bgAudioEngine?.durationMs ?: 0L, isPaused = !bgAudioPlaying)
+                        },
+                        onError = {
+                            val next = routes.removeFirstOrNull()
+                            if (next == null) {
+                                bgAudioPlaying = false
+                                scope.launch { snackbarHostState.showSnackbar("音频加载失败") }
+                            } else bgAudioEngine?.reloadWithRoute(next.url, next.headers)
+                        },
+                    )
+                    bgAudioEngine = engine
+                    val player = engine.sessionPlayer
                     player.addListener(object : Player.Listener {
-                        override fun onPositionDiscontinuity(
-                            oldPosition: Player.PositionInfo,
-                            newPosition: Player.PositionInfo,
-                            reason: Int,
-                        ) {
-                            if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
-                                val curReq = latestBgAudioReq ?: req
-                                dispatchAudioSync(
-                                    req = curReq,
-                                    trigger = "seek",
-                                    posMs = newPosition.positionMs.coerceAtLeast(0L),
-                                    durMs = player.duration.coerceAtLeast(0L),
-                                    isPaused = !player.isPlaying,
-                                )
-                            }
-                        }
 
+                        /** 忽略切换歌曲后迟到的旧会话事件。 */
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            if (bgAudioEngine !== engine) return
                             bgAudioPlaying = isPlaying
                             val curReq = latestBgAudioReq ?: req
                             val pos = player.currentPosition.coerceAtLeast(0L)
@@ -1082,7 +1097,9 @@ fun MoviePilotRootShell(
                             )
                         }
 
+                        /** 只有当前歌曲自然结束时推进队列。 */
                         override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (bgAudioEngine !== engine) return
                             if (playbackState == Player.STATE_ENDED) {
                                 val curReq = latestBgAudioReq ?: req
                                 localHistoryStore.clearResumePosition(currentActiveInstanceUrl(), curReq.server, curReq.localResumeId)
@@ -1098,7 +1115,6 @@ fun MoviePilotRootShell(
                             }
                         }
                     })
-                    bgAudioPlayer = player
                     bgAudioRequest = req
                     bgAudioPlaying = true
                     attachAudioMediaSession(player, req)
@@ -1443,6 +1459,8 @@ fun MoviePilotRootShell(
                                         episodeNumber = manifest.episodeNumber,
                                         year = manifest.year,
                                         tmdbId = manifest.tmdbId,
+                                        isoHint = com.moviepilot.media.bluray.isIsoTarget(manifest.strmUrl),
+                                        probeDisc = manifest.strmUrl != null,
                                         fileName = manifest.fileName,
                                         fileSize = manifest.fileSize,
                                     ),
@@ -1482,6 +1500,9 @@ fun MoviePilotRootShell(
                                         fallbackRoutes = resolved.fallbackRoutes,
                                         itemId = resolved.itemId,
                                         isSessionBound = !resolved.isStrmDirect,
+                                        fileName = resolved.fileName,
+                                        isoHint = com.moviepilot.media.bluray.isIsoTarget(resolved.strmUrl),
+                                        probeDisc = resolved.strmUrl != null,
                                         tempFilePath = resolved.tempFilePath,
                                     ),
                                 )
@@ -2604,7 +2625,7 @@ fun MoviePilotRootShell(
                 )
             }
 
-            // 7. 全屏原生音视频播放器覆盖层（音频复用根壳共享 ExoPlayer；视频独立释放并在退出后恢复后台音频会话）
+            // 7. 全屏原生音视频播放器覆盖层（音频复用根壳共享 MPV；视频独立释放并在退出后恢复后台音频会话）
             activePlayerRequest?.let { req ->
                 NativeMediaPlayerOverlay(
                     request = req,

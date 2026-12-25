@@ -142,7 +142,7 @@ class BlurayMenuEngine(
     var lastIgFrameAt: Long = 0L
         private set
 
-    /** 盘内菜单选择的音频流序号（1 基），播放器据此切换 ExoPlayer 音轨。 */
+    /** 盘内菜单选择的音频流序号（1 基），播放器据此切换 MPV 音轨。 */
     private val _audioStream = MutableSharedFlow<Int>(extraBufferCapacity = 4)
     val audioStream = _audioStream.asSharedFlow()
 

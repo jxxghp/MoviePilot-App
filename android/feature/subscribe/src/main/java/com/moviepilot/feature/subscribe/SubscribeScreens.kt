@@ -3414,6 +3414,9 @@ private fun LibraryFileEntryCard(
                                             fallbackRoutes = resolved.fallbackRoutes,
                                             itemId = resolved.itemId,
                                             isSessionBound = !resolved.isStrmDirect,
+                                            fileName = resolved.fileName,
+                                            isoHint = com.moviepilot.media.bluray.isIsoTarget(resolved.strmUrl),
+                                            probeDisc = resolved.strmUrl != null,
                                             tempFilePath = resolved.tempFilePath,
                                         ),
                                     )

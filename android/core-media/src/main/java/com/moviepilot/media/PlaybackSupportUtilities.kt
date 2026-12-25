@@ -346,6 +346,8 @@ object LocalMediaMetadataExtractor {
                     subtitle = "STRM 直链播放",
                     isAudio = spec.mediaKind == "audio",
                     streamHeaders = spec.headers,
+                    activeRouteKind = "strm_direct",
+                    fileName = displayName,
                     isSessionBound = false,
                 )
             }

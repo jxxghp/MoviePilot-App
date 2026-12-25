@@ -1,8 +1,5 @@
 package com.moviepilot.media
 
-import androidx.annotation.OptIn
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.security.SecureRandom
@@ -14,7 +11,7 @@ import javax.net.ssl.X509TrustManager
 
 /**
  * 音视频流媒体安全传输工厂：
- * 1. 基于 `OkHttpDataSource.Factory` 支持 HTTP/HTTPS/HLS/DASH 流式拉取与连接池复用；
+ * 1. 基于 OkHttp 支持 HTTP/HTTPS/HLS/DASH 流式拉取与连接池复用；
  * 2. 尊重实例自签名证书开关（`allowSelfSignedTls`）；
  * 3. 通过网络层拦截器（`addNetworkInterceptor`）在每一跳校验 `host` 与 `port` 同源性，
  *    仅在同源请求上注入 `Authorization` / `Cookie` 等鉴权头，跨源 302 重定向至外部 CDN 时自动剥离敏感凭据。
@@ -59,7 +56,7 @@ object PlaybackHttpDataSource {
         return headers.filterKeys { key -> key.lowercase() !in SENSITIVE_HEADER_NAMES }
     }
 
-    /** 构建用于 Media3 与 MPV 本地环回转发代理共用的 TLS 感知、跨源 302 凭据隔离 `OkHttpClient`。 */
+    /** 构建用于 MPV 与外播 本地环回转发代理共用的 TLS 感知、跨源 302 凭据隔离 `OkHttpClient`。 */
     fun createOkHttpClient(
         originUrl: String,
         headers: Map<String, String>,
@@ -97,6 +94,12 @@ object PlaybackHttpDataSource {
                 reqBuilder.removeHeader("X-Emby-Authorization")
                 reqBuilder.removeHeader("X-MediaBrowser-Token")
                 reqBuilder.removeHeader("X-Plex-Token")
+                if (sameStreamOrigin && sameOrigin) {
+                    // 同一服务既托管实例又托管视频时，补齐当前流专用头，不覆盖实例凭据。
+                    currentStreamHeaders.forEach { (name, value) ->
+                        if (name.isNotBlank() && value.isNotBlank()) reqBuilder.header(name, value)
+                    }
+                }
                 if (sameOrigin) {
                     headers.forEach { (k, v) ->
                         if (k.isNotBlank() && v.isNotBlank()) {
@@ -134,24 +137,4 @@ object PlaybackHttpDataSource {
 
         return clientBuilder.build()
     }
-
-    /** 构建用于 Media3 播放器的 TLS 感知、同源凭据隔离与多级直连/降级请求头支持 `OkHttpDataSource.Factory`。 */
-    @OptIn(UnstableApi::class)
-    fun createFactory(
-        originUrl: String,
-        headers: Map<String, String>,
-        allowSelfSignedTls: Boolean,
-        streamUrl: String = "",
-        streamHeaders: Map<String, String> = emptyMap(),
-        activeStreamProvider: (() -> Pair<String, Map<String, String>>)? = null,
-    ): OkHttpDataSource.Factory = OkHttpDataSource.Factory(
-        createOkHttpClient(
-            originUrl = originUrl,
-            headers = headers,
-            allowSelfSignedTls = allowSelfSignedTls,
-            streamUrl = streamUrl,
-            streamHeaders = streamHeaders,
-            activeStreamProvider = activeStreamProvider,
-        ),
-    )
 }

@@ -25,6 +25,7 @@ import org.junit.Test
  */
 class PlaybackParityTest {
 
+    /** 验证歌词多时间戳与整体偏移。 */
     @Test
     fun parseLrcLyricsExpandsMultiTimestampsAndAppliesOffset() {
         val raw = """
@@ -51,6 +52,7 @@ class PlaybackParityTest {
         assertEquals("尾声余韵", lines[3].text)
     }
 
+    /** 验证选集优先续播未完成的条目。 */
     @Test
     fun smartNextPlayableEpisodeIndexPrefersResumableThenUnplayedThenZero() {
         assertNull(MoviePilotRepository.smartNextPlayableEpisodeIndex(emptyList()))
@@ -76,6 +78,7 @@ class PlaybackParityTest {
         assertEquals(0, MoviePilotRepository.smartNextPlayableEpisodeIndex(allPlayed))
     }
 
+    /** 验证简繁体和语言代码都能识别中文字幕。 */
     @Test
     fun chineseSubtitleMatcherRecognizesSimplifiedTraditionalAndIsoCodes() {
         listOf(
@@ -103,6 +106,7 @@ class PlaybackParityTest {
         assertTrue(simplifiedScore > traditionalScore)
     }
 
+    /** 验证续播阈值与不同播放来源的隔离。 */
     @Test
     fun localPlaybackHistoryStoreEnforcesThresholdsAndInstanceIsolation() {
         val keyA = LocalPlaybackHistoryStore.computeResumeKey("https://mp-a.example.com/", "Emby", "item-42")
@@ -129,6 +133,7 @@ class PlaybackParityTest {
         assertEquals(0L, store.readResumePositionMs("https://mp.example", "Emby", "ep-9"))
     }
 
+    /** 核对榜单和新歌的请求参数。 */
     @Test
     fun musicBrainzFeedEndpointsUseChartAndFreshModes() {
         val (popSegments, popQuery) = MoviePilotRepository.buildMusicFeedEndpoint("popular", page = 2)
@@ -155,6 +160,7 @@ class PlaybackParityTest {
         assertEquals(listOf("recommend", "music_weekly"), weeklySegments)
     }
 
+    /** 验证默认播放设置与可选倍速。 */
     @Test
     fun playbackPreferencesStoreDefaultsAndSupportedSpeedsMatchSpec() {
         val store = PlaybackPreferencesStore(null)
@@ -178,6 +184,7 @@ class PlaybackParityTest {
         assertEquals(0.5f, store.defaultSpeed, 0.001f)
     }
 
+    /** 验证跨源重定向不会携带实例凭据。 */
     @Test
     fun sameOriginTransportStripsCredentialsOnCrossOriginRedirect() {
         val headers = mapOf(
@@ -211,6 +218,7 @@ class PlaybackParityTest {
         assertNull(crossPort["Cookie"])
     }
 
+    /** 检查画中画比例与仪表盘顺序约束。 */
     @Test
     fun pipAspectRatioClampingAndDashboardCommunityFirstOrder() {
         assertEquals(16 to 9, PlaybackPipBridge.clampAspectRatioPair(0, 0))
@@ -225,6 +233,7 @@ class PlaybackParityTest {
         assertTrue(moduleIds.indexOf("cpu") < moduleIds.indexOf("memory"))
     }
 
+    /** 验证 STRM 直链、扩展名和附加请求头。 */
     @Test
     fun strmExtensionAndDirectLinkParserExtractsUrlHeadersAndKind() {
         val store = PlaybackPreferencesStore(context = null)
@@ -250,6 +259,7 @@ class PlaybackParityTest {
         assertNull(com.moviepilot.rustbridge.RustCoreBridge.parseStrm("http://user:pass@192.168.1.1/a.mp4", null))
     }
 
+    /** 验证主标签导航的返回顺序。 */
     @Test
     fun mainTabNavigationReturnsToDiscoverAfterVisitingOtherTabs() {
         var selectedTabId = com.moviepilot.designsystem.MainTab.Discover.id
@@ -259,6 +269,7 @@ class PlaybackParityTest {
             com.moviepilot.designsystem.MainTab.Dashboard to mutableListOf<String>(),
             com.moviepilot.designsystem.MainTab.Workspace to mutableListOf<String>(),
         )
+        /** 读取当前测试导航栈的选中标签。 */
         fun currentTab(): com.moviepilot.designsystem.MainTab =
             com.moviepilot.designsystem.MainTab.entries.firstOrNull { it.id == selectedTabId }
                 ?: com.moviepilot.designsystem.MainTab.Discover
@@ -293,6 +304,7 @@ class PlaybackParityTest {
         assertEquals(com.moviepilot.designsystem.MainTab.Discover, currentTab())
     }
 
+    /** 核对直连探测的优先级和回退顺序。 */
     @Test
     fun directPlayRoutePlannerPrioritizesLanWithinThresholdAndStripsCrossOriginDirectTokens() {
         val store = PlaybackPreferencesStore(context = null)
@@ -372,67 +384,29 @@ class PlaybackParityTest {
         )
     }
 
+    /** 验证单一内核下仍可设置解码、字幕与外播偏好。 */
     @Test
-    fun multiEngineRouterAndPreferencesAndLoopbackProxySecurityContract() {
+    fun enhancedPlaybackPreferencesAndLoopbackProxySecurityContract() {
         val prefs = PlaybackPreferencesStore(context = null)
-        assertEquals("auto", prefs.videoEngine)
         assertEquals("hw_auto", prefs.decodeMode)
         assertEquals("standard", prefs.bufferProfile)
-        assertEquals("surface", prefs.surfaceType)
         assertFalse(prefs.audioNightMode)
         assertFalse(prefs.ignoreAssStyle)
         assertFalse(prefs.defaultExternalPlayer)
 
-        prefs.updateVideoEngine("enhanced")
         prefs.updateDecodeMode("sw_force")
         prefs.updateBufferProfile("large")
-        prefs.updateSurfaceType("texture")
         prefs.updateAudioNightMode(true)
         prefs.updateIgnoreAssStyle(true)
         prefs.updateSubtitleScale(1.15f)
         prefs.updateDefaultExternalPlayer(true)
-        assertEquals("enhanced", prefs.videoEngine)
         assertEquals("sw_force", prefs.decodeMode)
         assertFalse(prefs.hwDecode)
         assertEquals("large", prefs.bufferProfile)
-        assertEquals("texture", prefs.surfaceType)
         assertTrue(prefs.audioNightMode)
         assertTrue(prefs.ignoreAssStyle)
         assertTrue(prefs.defaultExternalPlayer)
 
-        // 1. 常规 MP4 自动模式走 Media3 原生并配置 MPV 回退
-        val mp4Plan = com.moviepilot.rustbridge.RustCoreBridge.resolvePlaybackEngine(
-            com.moviepilot.rustbridge.EngineResolutionInputDto(
-                platform = "android",
-                preferred = "auto",
-                urlOrFilename = "https://cdn.example.com/movie.mp4",
-            ),
-        )
-        assertEquals("native", mp4Plan.primary)
-        assertEquals("enhanced", mp4Plan.fallback)
-
-        // 2. 自动模式默认优先使用原生内核（支持失败自动回退 MPV 全能内核），仅强制软解直入 MPV
-        val mkvPlan = com.moviepilot.rustbridge.RustCoreBridge.resolvePlaybackEngine(
-            com.moviepilot.rustbridge.EngineResolutionInputDto(
-                platform = "android",
-                preferred = "auto",
-                urlOrFilename = "https://cdn.example.com/anime.mkv",
-            ),
-        )
-        assertEquals("native", mkvPlan.primary)
-        assertEquals("enhanced", mkvPlan.fallback)
-
-        val swPlan = com.moviepilot.rustbridge.RustCoreBridge.resolvePlaybackEngine(
-            com.moviepilot.rustbridge.EngineResolutionInputDto(
-                platform = "android",
-                preferred = "auto",
-                decodeForceSoftware = true,
-                urlOrFilename = "https://cdn.example.com/movie.mp4",
-            ),
-        )
-        assertEquals("enhanced", swPlan.primary)
-
-        // 3. 外部播放器 URL 模板安全校验与敏感请求头剥离
         assertNotNull(
             com.moviepilot.rustbridge.RustCoreBridge.buildSafeExternalPlayerUrl(
                 "vlc-x-callback://x-callback-url/stream?url={url}&title={title}",

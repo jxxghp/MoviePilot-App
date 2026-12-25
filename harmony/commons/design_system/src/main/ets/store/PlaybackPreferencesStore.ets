@@ -17,10 +17,6 @@ export const PLAYBACK_SCALE_MODES: PlaybackScaleMode[] = ['fit', 'fill', 'stretc
 /** 视频画面比例展示文案。 */
 export const PLAYBACK_SCALE_LABELS: string[] = ['自适应', '铺满裁剪', '拉伸'];
 
-/** 鸿蒙端播放内核枚举值与标签。 */
-export const PLAYBACK_ENGINE_IDS: string[] = ['auto', 'native', 'enhanced'];
-export const PLAYBACK_ENGINE_LABELS: string[] = ['自动选择', 'AVPlayer', 'IJK 增强'];
-
 /** 鸿蒙端解码模式枚举值与标签。 */
 export const PLAYBACK_DECODE_IDS: string[] = ['hw_auto', 'sw_force'];
 export const PLAYBACK_DECODE_LABELS: string[] = ['硬解优先', '强制软解'];
@@ -55,7 +51,6 @@ export class PlaybackPreferencesStore {
   static readonly KEY_KEEP_MINI_BAR: string = 'mp_playback_keep_mini_bar';
   static readonly KEY_STRM_DIRECT: string = 'mp_playback_strm_direct';
   static readonly KEY_DIRECT_PLAY: string = 'mp_playback_direct_play';
-  static readonly KEY_VIDEO_ENGINE: string = 'mp_playback_video_engine';
   static readonly KEY_DECODE_MODE: string = 'mp_playback_decode_mode';
   static readonly KEY_BUFFER_PROFILE: string = 'mp_playback_buffer_profile';
   static readonly KEY_AUDIO_NIGHT_MODE: string = 'mp_playback_audio_night_mode';
@@ -86,7 +81,6 @@ export class PlaybackPreferencesStore {
     ensure<boolean>(PlaybackPreferencesStore.KEY_KEEP_MINI_BAR, true);
     ensure<boolean>(PlaybackPreferencesStore.KEY_STRM_DIRECT, true);
     ensure<boolean>(PlaybackPreferencesStore.KEY_DIRECT_PLAY, true);
-    ensure<string>(PlaybackPreferencesStore.KEY_VIDEO_ENGINE, 'auto');
     ensure<string>(PlaybackPreferencesStore.KEY_DECODE_MODE, 'hw_auto');
     ensure<string>(PlaybackPreferencesStore.KEY_BUFFER_PROFILE, 'standard');
     ensure<boolean>(PlaybackPreferencesStore.KEY_AUDIO_NIGHT_MODE, false);
@@ -139,12 +133,6 @@ export class PlaybackPreferencesStore {
 
       const rawDirect = await p.get(PlaybackPreferencesStore.KEY_DIRECT_PLAY, true);
       AppStorage.setOrCreate(PlaybackPreferencesStore.KEY_DIRECT_PLAY, Boolean(rawDirect));
-
-      const rawEngine = await p.get(PlaybackPreferencesStore.KEY_VIDEO_ENGINE, 'auto');
-      AppStorage.setOrCreate(
-        PlaybackPreferencesStore.KEY_VIDEO_ENGINE,
-        PlaybackPreferencesStore.normalizeVideoEngine(typeof rawEngine === 'string' ? rawEngine : 'auto')
-      );
 
       const rawDecode = await p.get(PlaybackPreferencesStore.KEY_DECODE_MODE, 'hw_auto');
       AppStorage.setOrCreate(
@@ -289,13 +277,6 @@ export class PlaybackPreferencesStore {
     PlaybackPreferencesStore.putPrefBool(PlaybackPreferencesStore.KEY_DIRECT_PLAY, enabled);
   }
 
-  static normalizeVideoEngine(raw: string): string {
-    if (raw === 'native' || raw === 'enhanced') {
-      return raw;
-    }
-    return 'auto';
-  }
-
   static normalizeSubtitleScale(raw: number): number {
     if (!Number.isFinite(raw) || raw < 0.7 || raw > 1.6) {
       return 1.0;
@@ -310,12 +291,6 @@ export class PlaybackPreferencesStore {
       }
     }
     return best;
-  }
-
-  static videoEngineToIndex(engine: string): number {
-    if (engine === 'native') { return 1; }
-    if (engine === 'enhanced') { return 2; }
-    return 0;
   }
 
   static subtitleScaleToIndex(scale: number): number {
@@ -333,13 +308,6 @@ export class PlaybackPreferencesStore {
     const value = options.encoded();
     AppStorage.setOrCreate(PlaybackPreferencesStore.KEY_INFO, value);
     PlaybackPreferencesStore.putPrefString(PlaybackPreferencesStore.KEY_INFO, value);
-  }
-
-  /** 持久化已校验的播放内核。 */
-  static setVideoEngine(engine: string): void {
-    const norm = PlaybackPreferencesStore.normalizeVideoEngine(engine);
-    AppStorage.setOrCreate(PlaybackPreferencesStore.KEY_VIDEO_ENGINE, norm);
-    PlaybackPreferencesStore.putPrefString(PlaybackPreferencesStore.KEY_VIDEO_ENGINE, norm);
   }
 
   static setDecodeMode(mode: string): void {
@@ -373,11 +341,6 @@ export class PlaybackPreferencesStore {
   static setDefaultExternalPlayer(enabled: boolean): void {
     AppStorage.setOrCreate(PlaybackPreferencesStore.KEY_DEFAULT_EXTERNAL_PLAYER, enabled);
     PlaybackPreferencesStore.putPrefBool(PlaybackPreferencesStore.KEY_DEFAULT_EXTERNAL_PLAYER, enabled);
-  }
-
-  static getVideoEngine(): string {
-    const raw = AppStorage.get<string>(PlaybackPreferencesStore.KEY_VIDEO_ENGINE) ?? 'auto';
-    return PlaybackPreferencesStore.normalizeVideoEngine(raw);
   }
 
   static getDecodeMode(): string {

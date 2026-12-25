@@ -1,6 +1,5 @@
 package com.moviepilot.media
 
-import com.moviepilot.media.subtitle.SubtitleFontStore
 import com.moviepilot.rustbridge.PlaybackChapterDto
 import android.app.Activity
 import android.app.PictureInPictureParams
@@ -19,7 +18,6 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Rational
 import android.view.HapticFeedbackConstants
-import android.view.LayoutInflater
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -49,8 +47,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -86,14 +82,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Cast
@@ -105,9 +99,7 @@ import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Comment
 import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
@@ -116,7 +108,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -147,6 +138,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Immutable
@@ -155,7 +148,6 @@ import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -164,7 +156,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -203,26 +194,8 @@ import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
-import androidx.media3.common.MimeTypes
-import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
-import androidx.media3.ui.CaptionStyleCompat
-import androidx.media3.ui.SubtitleView
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -230,7 +203,6 @@ import coil.request.SuccessResult
 import com.moviepilot.designsystem.ExpressiveDockAction
 import com.moviepilot.designsystem.ExpressiveGroupedActionDock
 import com.moviepilot.designsystem.ExpressiveMorphingPlayButton
-import com.moviepilot.designsystem.ExpressiveSplitIconPair
 import com.moviepilot.designsystem.ExpressiveWavySlider
 import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
@@ -242,15 +214,12 @@ import com.moviepilot.media.danmaku.DanmakuManualMatchBottomSheet
 import com.moviepilot.media.danmaku.DanmakuOverlayView
 import com.moviepilot.media.danmaku.DanmakuPreferencesStore
 import com.moviepilot.media.danmaku.DanmakuSettingsBottomSheet
-import com.moviepilot.media.engine.AndroidPlaybackEngineRouter
-import com.moviepilot.media.engine.AudioNightModeEffect
 import com.moviepilot.media.bluray.BlurayKey
 import com.moviepilot.media.bluray.BlurayMainPlayback
 import com.moviepilot.media.bluray.BlurayPlaybackSession
 import com.moviepilot.media.bluray.BlurayPlaybackSessions
 import com.moviepilot.media.engine.EngineTrackItem
 import com.moviepilot.media.engine.MpvPlaybackEngine
-import com.moviepilot.media.engine.ResolvedAndroidEngine
 import com.moviepilot.media.playinfo.PlaybackBadgeStyle
 import com.moviepilot.media.playinfo.PlaybackCodecSplash
 import com.moviepilot.media.playinfo.PlaybackInfoOverlay
@@ -275,7 +244,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -374,12 +342,18 @@ data class MediaPlaybackRequest(
     val episodeNumber: Int? = null,
     val year: Int? = null,
     val tmdbId: String? = null,
+    /** 清单中的 STRM 实际指向 ISO，即便当前是无后缀的代理地址。 */
+    val isoHint: Boolean = false,
+    /** 无文件名时仍保留指针来源，以便在中转线路上探测卷标。 */
+    val probeDisc: Boolean = false,
+    /** 蓝光本机地址每次都会变化，进度仍绑定到替换前的媒体。 */
+    val originalResumeId: String? = null,
     val fileName: String? = null,
     val fileSize: Long? = null,
 ) {
     /** 用于本地续播存储的稳定资源标识（优先 `itemId`，无 `itemId` 时采用文件路径或流地址）。 */
     val localResumeId: String
-        get() = itemId.ifBlank { tempFilePath?.takeIf { it.isNotBlank() } ?: url }
+        get() = originalResumeId ?: itemId.ifBlank { tempFilePath?.takeIf { it.isNotBlank() } ?: url }
 }
 
 /** 简易 LRC 同步歌词行。 */
@@ -441,7 +415,7 @@ fun formatDurationMs(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
 
-/** 格式化媒体服务器播放方式描述（供右上角弹出菜单与内核面板展示，不占用顶部标题空间）。 */
+/** 格式化媒体服务器播放方式描述（供右上角弹出菜单展示，不占用顶部标题空间）。 */
 private fun formatPlaybackRouteSummary(routeKind: String): String? = when (routeKind) {
     "emby_hls" -> "Emby 转码 · HLS"
     "server_lan" -> "直流播放 · 局域网直连"
@@ -451,15 +425,11 @@ private fun formatPlaybackRouteSummary(routeKind: String): String? = when (route
     else -> null
 }
 
-private const val EXO_EXT_SUB_ID_PREFIX = "mp_ext:"
 
 /** 播放器内可手动添加的外挂字幕格式（MPV 全量支持）。 */
 private val LOCAL_SUBTITLE_EXTENSIONS = setOf(
     "ass", "ssa", "srt", "vtt", "sub", "sup", "idx", "smi", "sami", "ttml", "dfxp", "mpl2",
 )
-
-/** Media3 可侧载的文本字幕格式；图形字幕（sup/idx/sub）需切到 MPV 内核。 */
-private val EXO_TEXT_SUBTITLE_EXTENSIONS = setOf("ass", "ssa", "srt", "vtt", "ttml", "dfxp")
 
 /** 从字幕文件名粗略推断语言，用于轨道标签与偏好匹配。 */
 private fun guessLocalSubtitleLanguage(fileName: String): String {
@@ -472,15 +442,6 @@ private fun guessLocalSubtitleLanguage(fileName: String): String {
         "jpn" in lower || "jp" in lower || "日" in lower -> "ja"
         "kor" in lower || "kr" in lower || "韩" in lower -> "ko"
         else -> "und"
-    }
-}
-
-private fun subtitleMimeTypeForUrl(url: String): String {
-    val lower = url.substringBefore('?').lowercase()
-    return when {
-        lower.endsWith(".vtt") -> MimeTypes.TEXT_VTT
-        lower.endsWith(".ass") || lower.endsWith(".ssa") -> MimeTypes.TEXT_SSA
-        else -> MimeTypes.APPLICATION_SUBRIP
     }
 }
 
@@ -522,199 +483,6 @@ private fun pickInitialExternalSubtitle(
             ?.first
     }
     return null
-}
-
-/**
- * 判断已嗅探落盘的外挂字幕是否需要从 Media3 原生内核智能升级至 MPV 全能内核：
- * - 含 `[Fonts]` 内嵌子集化字体的 ASS/SSA（且未忽略特效样式）必须使用 MPV `libass` 渲染；
- * - 用户处于默认自动选核（非强制固定原生内核）且真实格式为 ASS/SSA（如无后缀 URL 或 SRT 实时转 ASS）时自动切 MPV。
- */
-private fun shouldUpgradeToMpvForPrefetchedSubtitle(
-    prefetched: PrefetchedSubtitle,
-    prefs: PlaybackPreferencesStore,
-): Boolean {
-    if (!prefetched.isAssOrSsa || prefs.ignoreAssStyle) return false
-    if (prefetched.hasEmbeddedFonts) return true
-    return prefs.videoEngine != "native"
-}
-
-private fun upgradeReasonForSubtitle(prefetched: PrefetchedSubtitle): String =
-    if (prefetched.hasEmbeddedFonts) {
-        "检测到内嵌字体特效字幕，已切换至 MPV 渲染"
-    } else {
-        "检测到 ASS 特效字幕，已切换至 MPV 渲染"
-    }
-
-/**
- * 构建 Media3 `ExoPlayer` 外挂字幕配置：优先采用已预取的本地文件 `Uri` 与嗅探出的真实 `MimeTypes`，
- * 当开启延迟挂载远端字幕时跳过未预取的远端 HTTP URL，杜绝无后缀 MIME 误判与 `Range` 请求触发上游 `501`。
- */
-@OptIn(UnstableApi::class)
-private fun buildExoSubtitleConfigurations(
-    request: MediaPlaybackRequest,
-    prefetchedMap: Map<String, PrefetchedSubtitle>,
-    deferRemoteSubtitles: Boolean,
-    extraSubtitles: List<SubtitleTrackItem> = emptyList(),
-): List<MediaItem.SubtitleConfiguration> {
-    val allSubtitles = request.subtitles + extraSubtitles
-    if (request.isAudio || allSubtitles.isEmpty()) return emptyList()
-    val configs = mutableListOf<MediaItem.SubtitleConfiguration>()
-    for (sub in allSubtitles) {
-        val rawUrl = sub.url.trim()
-        if (rawUrl.isBlank()) continue
-        val subKey = SubtitlePrefetcher.subtitleKey(sub)
-        val prefetched = prefetchedMap[subKey]
-        val resolvedUriAndMime: Pair<Uri, String>? = when {
-            prefetched != null && prefetched.file.exists() ->
-                prefetched.localUri to prefetched.mimeType
-            rawUrl.startsWith("file://", ignoreCase = true) ->
-                Uri.parse(rawUrl) to subtitleMimeTypeForUrl(rawUrl)
-            rawUrl.startsWith("/") ->
-                Uri.fromFile(File(rawUrl)) to subtitleMimeTypeForUrl(rawUrl)
-            deferRemoteSubtitles -> null
-            else -> Uri.parse(rawUrl) to subtitleMimeTypeForUrl(rawUrl)
-        }
-        if (resolvedUriAndMime != null) {
-            val label = sub.title.ifBlank { sub.language.ifBlank { "外挂字幕" } }
-            val cfgId = if (deferRemoteSubtitles || prefetched != null) {
-                "$EXO_EXT_SUB_ID_PREFIX$subKey"
-            } else {
-                sub.id.ifBlank { "$EXO_EXT_SUB_ID_PREFIX$subKey" }
-            }
-            configs += MediaItem.SubtitleConfiguration.Builder(resolvedUriAndMime.first)
-                .setMimeType(resolvedUriAndMime.second)
-                .setLanguage(sub.language.ifBlank { "und" })
-                .setLabel(label)
-                .setId(cfgId)
-                .build()
-        }
-    }
-    return configs
-}
-
-/**
- * 根据播放清单构建完整配置的 `ExoPlayer`：
- * - 使用 `OkHttpDataSource.Factory` 支持自签名 TLS 与跨源重定向自动剥离敏感凭据；
- * - 启用 Media3 音频焦点托管（来电自动闪避/暂停）与拔出耳机自动暂停（`HandleAudioBecomingNoisy`）；
- * - 注入系统锁屏/通知栏/蓝牙媒体元数据与真实嗅探后的本地外挂字幕；
- * - 音频固定以 `1.0x` 原速启动，视频应用用户默认倍速与清晰度上限。
- */
-@OptIn(UnstableApi::class)
-fun buildConfiguredExoPlayer(
-    context: Context,
-    request: MediaPlaybackRequest,
-    resumePositionOverrideMs: Long? = null,
-    activeStreamProvider: (() -> Pair<String, Map<String, String>>)? = null,
-    prefetchedSubtitles: Map<String, PrefetchedSubtitle> = emptyMap(),
-    deferRemoteSubtitles: Boolean = false,
-): ExoPlayer {
-    val prefs = PlaybackPreferencesStore(context)
-    val allowInsecureTls = request.allowSelfSignedTls ||
-        runCatching { NativeSecretStore(context).allowSelfSignedTls }.getOrDefault(false)
-    val effectiveOrigin = request.originUrl.ifBlank { request.url }
-    val effectiveOriginHeaders = request.sameOriginHeaders.ifEmpty { request.headers }
-    val httpFactory = PlaybackHttpDataSource.createFactory(
-        originUrl = effectiveOrigin,
-        headers = effectiveOriginHeaders,
-        allowSelfSignedTls = allowInsecureTls,
-        streamUrl = request.url,
-        streamHeaders = request.streamHeaders,
-        activeStreamProvider = activeStreamProvider,
-    )
-    val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
-    val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-    val renderersFactory = DefaultRenderersFactory(context)
-        .setEnableDecoderFallback(true)
-        .setExtensionRendererMode(
-            if (prefs.hwDecode) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-            else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
-        )
-
-    val metadataBuilder = MediaMetadata.Builder()
-        .setTitle(request.title)
-        .setDisplayTitle(request.title)
-    if (request.subtitle.isNotBlank()) {
-        metadataBuilder.setArtist(request.subtitle)
-        metadataBuilder.setSubtitle(request.subtitle)
-    }
-    if (request.albumTitle.isNotBlank()) {
-        metadataBuilder.setAlbumTitle(request.albumTitle)
-    }
-    request.artworkBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
-        metadataBuilder.setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-    }
-    request.artworkUrl?.takeIf { it.isNotBlank() }?.let { art ->
-        metadataBuilder.setArtworkUri(Uri.parse(art))
-    }
-
-    val itemBuilder = MediaItem.Builder()
-        .setUri(Uri.parse(request.url))
-        .setMediaMetadata(metadataBuilder.build())
-
-    if (request.subtitles.isNotEmpty()) {
-        val subConfigs = buildExoSubtitleConfigurations(
-            request = request,
-            prefetchedMap = prefetchedSubtitles,
-            deferRemoteSubtitles = deferRemoteSubtitles,
-        )
-        if (subConfigs.isNotEmpty()) {
-            itemBuilder.setSubtitleConfigurations(subConfigs)
-        }
-    }
-
-    val audioAttributes = AudioAttributes.Builder()
-        .setUsage(C.USAGE_MEDIA)
-        .setContentType(if (request.isAudio) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_MOVIE)
-        .build()
-
-    val isLargeBuffer = prefs.bufferProfile == "large"
-    val loadControl = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(
-            if (isLargeBuffer) 30_000 else 15_000,
-            if (isLargeBuffer) 120_000 else 50_000,
-            if (request.isAudio) (if (isLargeBuffer) 1_000 else 500) else (if (isLargeBuffer) 2_500 else 1_000),
-            if (request.isAudio) (if (isLargeBuffer) 2_000 else 1_000) else (if (isLargeBuffer) 5_000 else 2_000),
-        )
-        .setPrioritizeTimeOverSizeThresholds(true)
-        .build()
-
-    // 仅视频应用默认倍速偏好；音乐固定 1.0x 原速启动
-    val initialSpeed = if (request.isAudio) 1.0f else prefs.defaultSpeed.coerceIn(0.5f, 2.0f)
-    val effectiveStartMs = (resumePositionOverrideMs ?: request.resumePositionMs).coerceAtLeast(0L)
-
-    return ExoPlayer.Builder(context, renderersFactory)
-        .setMediaSourceFactory(mediaSourceFactory)
-        .setLoadControl(loadControl)
-        .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
-        .setHandleAudioBecomingNoisy(true)
-        .build()
-        .apply {
-            // 蓝光菜单背景视频循环播放，避免菜单停在最后一帧。
-            if (request.blurayMenuMode) {
-                repeatMode = Player.REPEAT_MODE_ONE
-            }
-            // 将初始位置与媒体一起提交，prepare 前就确定解码起点。
-            setMediaItem(itemBuilder.build(), effectiveStartMs)
-            playbackParameters = PlaybackParameters(initialSpeed)
-            if (!request.isAudio) {
-                when (prefs.defaultQuality) {
-                    "720p", "流畅省流" -> {
-                        trackSelectionParameters = trackSelectionParameters
-                            .buildUpon()
-                            .setMaxVideoSize(1280, 720)
-                            .build()
-                    }
-                    "1080p" -> {
-                        trackSelectionParameters = trackSelectionParameters
-                            .buildUpon()
-                            .setMaxVideoSize(1920, 1080)
-                            .build()
-                    }
-                }
-            }
-            prepare()
-            playWhenReady = true
-        }
 }
 
 @Immutable
@@ -830,7 +598,6 @@ private data class ResolvedTrackChoice(
     val label: String,
     val language: String?,
     val trackId: String?,
-    val group: Tracks.Group?,
     val trackIndex: Int,
     val selected: Boolean,
     val externalSub: SubtitleTrackItem? = null,
@@ -842,18 +609,13 @@ private data class ResolvedTrackChoice(
     val isDisable: Boolean = false,
 )
 
-/** 三端统一的画面适应、裁剪和拉伸选项，映射到 Media3 原生比例常量。 */
-@OptIn(UnstableApi::class)
-private val VIDEO_RESIZE_MODES: List<Pair<Int, String>> = listOf(
-    AspectRatioFrameLayout.RESIZE_MODE_FIT to "自适应",
-    AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "铺满裁剪",
-    AspectRatioFrameLayout.RESIZE_MODE_FILL to "拉伸填充",
-)
+/** 画面模式的顺序与 MPV 缩放策略一致。 */
+private val VIDEO_RESIZE_MODES = listOf("自适应", "铺满裁剪", "拉伸填充")
 
 /** 支持的全量倍速档位（与播放偏好页一致）。 */
 val PLAYER_SUPPORTED_SPEEDS: List<Float> = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
-/** 跨内核切换保留播放界面状态，方向锁独立于系统自动旋转。 */
+/** 切换片源时保留播放界面状态，方向锁独立于系统自动旋转。 */
 @Stable
 private class PlayerUiPersistentState(
     initialResizeMode: Int,
@@ -878,7 +640,6 @@ private class PlayerUiPersistentState(
     var showSubtitleSheet by mutableStateOf(false)
     var showAudioTrackSheet by mutableStateOf(false)
     var showSpeedSheet by mutableStateOf(false)
-    var showEngineSheet by mutableStateOf(false)
     var showCastSheet by mutableStateOf(false)
     var showTopMoreMenu by mutableStateOf(false)
     var showPlaybackInfo by mutableStateOf(false)
@@ -898,7 +659,7 @@ private class PlayerUiPersistentState(
 
     val anySheetOpen: Boolean
         get() = showQueueSheet || showSubtitleSheet || showAudioTrackSheet ||
-            showSpeedSheet || showEngineSheet || showCastSheet || showTopMoreMenu ||
+            showSpeedSheet || showCastSheet || showTopMoreMenu ||
             showChapterSheet || showDanmakuSettingsSheet || showDanmakuMatchSheet ||
             showBlurayRemote || showPlaybackInfo
     /** 更新交互时间，菜单或拖动期间延后自动隐藏控制栏。 */
@@ -914,7 +675,6 @@ private class PlayerUiPersistentState(
         showAudioTrackSheet = false
         showQueueSheet = false
         showSpeedSheet = false
-        showEngineSheet = false
         showCastSheet = false
         showDanmakuSettingsSheet = false
         showDanmakuMatchSheet = false
@@ -926,8 +686,6 @@ private class PlayerUiPersistentState(
 @Stable
 private class PlayerSessionState(
     request: MediaPlaybackRequest,
-    ownsPlayer: Boolean,
-    primaryEngineId: String,
     bestInitialResumeMs: Long,
     initialExternalSubKey: String? = null,
     blurayResumePromptMs: Long? = null,
@@ -958,16 +716,7 @@ private class PlayerSessionState(
         !request.isBlurayDisc && request.activeRouteKind in setOf("server_lan", "server_wan") &&
         request.streamHeaders.any { it.key.equals("X-Emby-Token", true) && it.value.isNotBlank() } &&
         embyQualityUrl(request.url, EmbyQuality.HD, "") != null
-    var activeEngineKind by mutableStateOf(
-        if (ownsPlayer && !request.isAudio) {
-            ResolvedAndroidEngine.fromId(primaryEngineId)
-        } else {
-            ResolvedAndroidEngine.NATIVE
-        },
-    )
-    var engineCarryPositionMs by mutableLongStateOf(bestInitialResumeMs)
-    val suppressStopForEngineSwitchRef: AtomicBoolean = AtomicBoolean(false)
-    var didAutoFallbackEngine by mutableStateOf(false)
+    var startPositionMs by mutableLongStateOf(bestInitialResumeMs)
     var playbackLoadFailed by mutableStateOf(false)
     /** 活动内核完成初始加载后才展示视频播放控件。 */
     var videoReadyForControls by mutableStateOf(false)
@@ -975,14 +724,13 @@ private class PlayerSessionState(
     var blurayTitleEnded by mutableStateOf(false)
     var mpvAudioTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
     var mpvSubtitleTracks by mutableStateOf<List<EngineTrackItem>>(emptyList())
-    /** 播放器内字幕时间差（秒）；每次播放重置，仅 MPV 内核生效。 */
+    /** 播放器内字幕时间差（秒）；每次播放重置，由 MPV 调整。 */
     var subtitleDelaySeconds by mutableFloatStateOf(0f)
     var positionMs by mutableLongStateOf(bestInitialResumeMs.coerceAtLeast(0L))
     var durationMs by mutableLongStateOf(request.blurayMainPlayback?.durationMs ?: 1L)
     var activePreferredAudioLang by mutableStateOf(request.preferredAudioLang)
     var activePreferredSubtitleLang by mutableStateOf(request.preferredSubtitleLang)
     var activeDisableSubtitles by mutableStateOf(request.disableSubtitles)
-    var appliedInitialTracks by mutableStateOf(false)
     val prefetchedSubtitles = mutableStateMapOf<String, PrefetchedSubtitle>()
     /** 用户在播放器里临时添加的本地字幕（文件选择器导入），按轨道 id 保存。 */
     val localSubtitles = mutableStateMapOf<String, SubtitleTrackItem>()
@@ -999,8 +747,6 @@ private class PlayerSessionState(
     var upNextCancelled by mutableStateOf(false)
     var autoAdvancedTriggered by mutableStateOf(false)
     var mpvEngineHolder by mutableStateOf<MpvPlaybackEngine?>(null)
-    /** 刚发生内核热切换：用于放行中途接流的失败回退与诊断。 */
-    var engineJustSwitched by mutableStateOf(false)
     var mpvFallbackRoutes: ArrayDeque<PlaybackRouteDto> = buildFallbackRoutesDeque(request)
 }
 
@@ -1046,8 +792,7 @@ private class PlayerRuntimeController(
     val localHistoryStore: LocalPlaybackHistoryStore,
     val ui: PlayerUiPersistentState,
     val session: PlayerSessionState,
-    val exoPlayer: ExoPlayer?,
-    val isMpvActive: Boolean,
+    val audioPlayer: Player?,
     val speeds: List<Float>,
     private val isPlayingState: MutableState<Boolean>,
     private val speedIndexState: MutableIntState,
@@ -1094,60 +839,38 @@ private class PlayerRuntimeController(
         latestMetadataEnrichedState.value?.invoke(enriched)
     }
 
+    /** 后台音频由根窗口托管，视频由本页托管。 */
     fun activeCurrentPositionMs(): Long =
-        if (isMpvActive) {
-            session.mpvEngineHolder?.positionMs ?: session.positionMs
-        } else {
-            exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: session.positionMs
-        }
+        audioPlayer?.currentPosition ?: session.mpvEngineHolder?.positionMs ?: session.positionMs
 
-    /** 光盘章节、滑杆及续播使用盘内正片总时长。 */
-    fun activeDurationMs(): Long =
-        request.blurayMainPlayback?.durationMs ?: if (isMpvActive) {
-            session.mpvEngineHolder?.durationMs ?: session.durationMs
-        } else {
-            exoPlayer?.duration?.coerceAtLeast(0L) ?: session.durationMs
-        }
+    /** 原盘以完整播放列表时长为准。 */
+    fun activeDurationMs(): Long = request.blurayMainPlayback?.durationMs
+        ?: audioPlayer?.duration ?: session.mpvEngineHolder?.durationMs ?: session.durationMs
 
-    fun activeIsPlaying(): Boolean =
-        if (isMpvActive) {
-            session.mpvEngineHolder?.isPlaying ?: isPlaying
-        } else {
-            exoPlayer?.isPlaying == true
-        }
+    /** 读取当前媒体会话的实际状态。 */
+    fun activeIsPlaying(): Boolean = audioPlayer?.isPlaying ?: session.mpvEngineHolder?.isPlaying ?: isPlaying
 
+    /** 恢复当前会话，失败时重试同一地址。 */
     fun activePlay() {
-        if (isMpvActive) {
-            if (session.playbackLoadFailed) {
-                session.playbackLoadFailed = false
-                val curRoute = session.activeStreamRouteRef.get()
-                session.mpvEngineHolder?.reloadWithRoute(curRoute.first, curRoute.second)
-            } else {
-                session.mpvEngineHolder?.play()
-            }
+        audioPlayer?.let { it.play(); return }
+        if (session.playbackLoadFailed) {
+            session.playbackLoadFailed = false
+            val curRoute = session.activeStreamRouteRef.get()
+            session.mpvEngineHolder?.reloadWithRoute(curRoute.first, curRoute.second)
         } else {
-            exoPlayer?.let { ep ->
-                if (session.playbackLoadFailed || ep.playbackState == Player.STATE_IDLE) {
-                    session.playbackLoadFailed = false
-                    ep.prepare()
-                }
-                ep.play()
-            }
+            session.mpvEngineHolder?.play()
         }
     }
 
     fun activePause() {
-        if (isMpvActive) session.mpvEngineHolder?.pause() else exoPlayer?.pause()
+        audioPlayer?.pause() ?: session.mpvEngineHolder?.pause()
     }
 
     fun activeSeekTo(targetMs: Long) {
         val clamped = targetMs.coerceAtLeast(0L)
-        if (isMpvActive) {
-            session.mpvEngineHolder?.seekTo(clamped)
-            session.positionMs = clamped
-        } else {
-            exoPlayer?.seekTo(clamped)
-        }
+        audioPlayer?.seekTo(clamped) ?: session.mpvEngineHolder?.seekTo(clamped)
+        session.positionMs = clamped
+        if (!request.isAudio) dispatchVideoSync("seek", posOverrideMs = clamped)
         ui.danmakuOverlayRef?.syncPlayback(
             positionMs = clamped,
             playing = activeIsPlaying(),
@@ -1157,11 +880,7 @@ private class PlayerRuntimeController(
     }
 
     fun activeSetSpeed(spd: Float) {
-        if (isMpvActive) {
-            session.mpvEngineHolder?.setSpeed(spd)
-        } else {
-            exoPlayer?.playbackParameters = PlaybackParameters(spd)
-        }
+        audioPlayer?.setPlaybackSpeed(spd) ?: session.mpvEngineHolder?.setSpeed(spd)
         ui.danmakuOverlayRef?.syncPlayback(
             positionMs = activeCurrentPositionMs(),
             playing = activeIsPlaying(),
@@ -1183,7 +902,7 @@ private class PlayerRuntimeController(
         )
     }
 
-    /** HLS 分片由原生内核同源鉴权，换流沿用当前进度与外挂字幕。 */
+    /** HLS 分片由环回代理同源鉴权，换流沿用当前进度与外挂字幕。 */
     fun changeEmbyQuality(quality: EmbyQuality) {
         if (!session.supportsEmbyQuality || quality == session.embyQuality) return
         if (session.qualitySwitchJob?.isActive == true) return
@@ -1192,7 +911,7 @@ private class PlayerRuntimeController(
         val refresh = quality != EmbyQuality.ORIGINAL && session.encodingUsed
         val oldRoute = session.activeStreamRouteRef.get()
         val stop = stopEmbyEncodingRequest(oldRoute.first)
-        val player = exoPlayer
+        val player = session.mpvEngineHolder
         if (refresh || stop != null) {
             session.qualityError = ""
             ui.hudMessage = "正在切换至 ${quality.label}"
@@ -1215,7 +934,7 @@ private class PlayerRuntimeController(
                     if (session.activeStreamRouteRef.get() !== oldRoute) return@launch
                     position = activeCurrentPositionMs().coerceAtLeast(0L)
                     val oldDuration = activeDurationMs()
-                    player?.stop()
+                    player?.pause()
                     dispatchVideoSync("stop", posOverrideMs = position, durOverrideMs = oldDuration, pausedOverride = true)
                     session.directUrl = route.url
                     session.directHeaders = route.headers
@@ -1223,7 +942,7 @@ private class PlayerRuntimeController(
                     hasEmittedVideoStart = false
                 } else {
                     position = activeCurrentPositionMs().coerceAtLeast(0L)
-                    player?.stop()
+                    player?.pause()
                 }
                 val url = embyQualityUrl(session.directUrl, quality, deviceId) ?: return@launch
                 val status = if (stop == null) 204 else withContext(Dispatchers.IO) {
@@ -1265,87 +984,30 @@ private class PlayerRuntimeController(
         session.activeStreamRouteRef.set(url to session.directHeaders)
         session.currentRouteKind = if (quality == EmbyQuality.ORIGINAL) request.activeRouteKind else "emby_hls"
         session.playbackLoadFailed = false
-        if (isMpvActive) {
-            switchVideoEngine(ResolvedAndroidEngine.NATIVE, "已切换原生内核播放转码流")
-        } else {
-            exoPlayer?.let { player ->
-                val item = player.currentMediaItem?.buildUpon() ?: MediaItem.Builder()
-                player.setMediaItem(item.setUri(Uri.parse(url)).build(), position)
-                player.prepare()
-            }
-            ui.hudMessage = "画质 · ${quality.label}"
-        }
+        session.mpvEngineHolder?.reloadWithRoute(url, session.directHeaders, position)
+        ui.hudMessage = "画质 · ${quality.label}"
     }
 
-    /** 播放器内一键热切换内核：保留当前进度与 `play_session_id`，绝不向媒体服务器发送 `stopped`。 */
-    fun switchVideoEngine(target: ResolvedAndroidEngine, reasonNotice: String? = null) {
-        // 蓝光导航固定 mpv，禁止内核热切换，避免盘内字幕/菜单失效。
-        if (!ownsPlayer || request.isAudio || request.isBlurayDisc || target == session.activeEngineKind) return
-        if (target == ResolvedAndroidEngine.ENHANCED) session.qualitySwitchJob?.cancel()
-        if (target == ResolvedAndroidEngine.ENHANCED && session.embyQuality != EmbyQuality.ORIGINAL) {
-            session.embyQuality = EmbyQuality.ORIGINAL
-            session.currentRouteKind = request.activeRouteKind
-            session.activeStreamRouteRef.set(session.directUrl to session.directHeaders)
-        }
-        session.engineCarryPositionMs = activeCurrentPositionMs().coerceAtLeast(0L)
-        session.suppressStopForEngineSwitchRef.set(true)
-        session.playbackLoadFailed = false
-        session.invalidatePlaybackInfo()
-        // 中途切换时重新构建回退队列，避免沿用开局已消费的路由快照。
-        session.mpvFallbackRoutes = buildFallbackRoutesDeque(request)
-        session.engineJustSwitched = true
-        session.mpvAudioTracks = emptyList()
-        session.mpvSubtitleTracks = emptyList()
-        session.activeEngineKind = target
-        ui.hudMessage = reasonNotice ?: "已切换至 ${target.displayName}"
-    }
-
+    /** 选中的内嵌音轨序号。 */
     fun resolveSelectedAudioIndex(): Int? {
-        if (isMpvActive) {
-            val idx = session.mpvAudioTracks.indexOfFirst { it.isSelected }
-            return if (idx >= 0) idx else null
-        }
-        val ep = exoPlayer ?: return null
-        var ordinal = 0
-        for (grp in ep.currentTracks.groups) {
-            if (grp.type != C.TRACK_TYPE_AUDIO) continue
-            for (i in 0 until grp.length) {
-                if (grp.isTrackSelected(i)) return ordinal
-                ordinal++
-            }
-        }
-        return null
+        val idx = session.mpvAudioTracks.indexOfFirst { it.isSelected }
+        return if (idx >= 0) idx else null
     }
 
+    /** 返回内封字幕序号，关闭字幕时使用 -1。 */
     fun resolveSelectedSubtitleIndex(): Int? {
-        if (isMpvActive) {
-            val idx = session.mpvSubtitleTracks.indexOfFirst { it.isSelected }
-            return if (idx >= 0) idx else -1
-        }
-        val ep = exoPlayer ?: return null
-        if (ep.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
-            return -1
-        }
-        var ordinal = 0
-        for (grp in ep.currentTracks.groups) {
-            if (grp.type != C.TRACK_TYPE_TEXT) continue
-            for (i in 0 until grp.length) {
-                if (grp.isTrackSelected(i)) return ordinal
-                ordinal++
-            }
-        }
-        return null
+        val idx = session.mpvSubtitleTracks.indexOfFirst { it.isSelected }
+        return if (idx >= 0) idx else -1
     }
 
-    /** 播放器内调整字幕字号：写回全局偏好，MPV 与原生内核都实时生效。 */
+    /** 播放器内调整字幕字号：写回全局偏好，立即生效。 */
     fun setSubtitleScale(scale: Float) {
         playbackPrefs.updateSubtitleScale(scale)
-        if (isMpvActive) session.mpvEngineHolder?.setSubtitleScale(playbackPrefs.subtitleScale)
+        session.mpvEngineHolder?.setSubtitleScale(playbackPrefs.subtitleScale)
     }
 
-    /** 播放器内调整字幕时间差；仅 MPV 内核支持，原生内核不提供该能力。 */
+    /** 播放器内调整字幕时间差。 */
     fun setSubtitleDelay(delaySeconds: Float) {
-        if (!isMpvActive) return
         val clamped = delaySeconds.coerceIn(-5f, 5f)
         session.subtitleDelaySeconds = clamped
         session.mpvEngineHolder?.setSubtitleDelay(clamped)
@@ -1354,10 +1016,8 @@ private class PlayerRuntimeController(
     /** 重置本轮字幕调节：字号回 100%，时间差回 0。 */
     fun resetSubtitleAdjustments() {
         setSubtitleScale(1.0f)
-        if (isMpvActive) {
-            session.subtitleDelaySeconds = 0f
-            session.mpvEngineHolder?.setSubtitleDelay(0f)
-        }
+        session.subtitleDelaySeconds = 0f
+        session.mpvEngineHolder?.setSubtitleDelay(0f)
     }
 
     fun dispatchVideoSync(
@@ -1448,65 +1108,7 @@ private class PlayerRuntimeController(
         latestSwitchRequestState.value?.invoke(next)
     }
 
-    /** 当 Media3 轨道列表就绪或动态注入外挂字幕后，确保当前选中的预取外挂字幕被精确激活。 */
-    fun applySelectedExternalSubtitleToExoIfPresent(tracks: Tracks) {
-        val ep = exoPlayer ?: return
-        val targetSubKey = session.selectedExternalSubKey ?: return
-        if (request.isAudio || session.activeDisableSubtitles) return
-        val targetTrackId = "$EXO_EXT_SUB_ID_PREFIX$targetSubKey"
-        for (grp in tracks.groups) {
-            if (grp.type != C.TRACK_TYPE_TEXT) continue
-            for (i in 0 until grp.length) {
-                val fmt = grp.getTrackFormat(i)
-                if (fmt.id == targetTrackId || fmt.id?.endsWith(":$targetTrackId") == true) {
-                    val isTextDisabled = ep.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
-                    if (isTextDisabled || !grp.isTrackSelected(i)) {
-                        ep.trackSelectionParameters = ep.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .setOverrideForType(TrackSelectionOverride(grp.mediaTrackGroup, i))
-                            .build()
-                        ui.tracksVersion++
-                    }
-                    return
-                }
-            }
-        }
-    }
-
-    /** 将新预取落盘的外挂字幕动态注入 Media3 当前播放项并保持当前播放进度无缝对齐。 */
-    private fun injectPrefetchedSubtitlesIntoExo(selectKey: String?) {
-        val ep = exoPlayer ?: return
-        val curItem = ep.currentMediaItem ?: return
-        val curUri = curItem.localConfiguration?.uri ?: Uri.parse(request.url)
-        val curMeta = curItem.mediaMetadata
-        val subConfigs = buildExoSubtitleConfigurations(
-            request = request,
-            prefetchedMap = session.prefetchedSubtitles.toMap(),
-            deferRemoteSubtitles = true,
-            extraSubtitles = session.localSubtitles.values.toList(),
-        )
-        val updatedItem = MediaItem.Builder()
-            .setUri(curUri)
-            .setMediaMetadata(curMeta)
-            .setSubtitleConfigurations(subConfigs)
-            .build()
-        val currentPos = ep.currentPosition.coerceAtLeast(0L)
-        val wasPlayWhenReady = ep.playWhenReady
-        if (selectKey != null) {
-            session.selectedExternalSubKey = selectKey
-            session.activeDisableSubtitles = false
-        }
-        ep.setMediaItem(updatedItem, currentPos)
-        ep.prepare()
-        ep.playWhenReady = wasPlayWhenReady
-    }
-
-    /**
-     * 应用预取成功的外挂字幕：
-     * - 若检测到内嵌 `[Fonts]` 字体或自动模式下嗅探出 ASS/SSA，自动热切至 MPV 渲染完整特效与子集化字体；
-     * - 否则挂载至当前活动内核（MPV `sub-add` 或 Media3 本地 `SubtitleConfiguration`），自动对齐当前时间轴。
-     */
+    /** 挂载已预取的本地字幕，保留时间轴和用户选择。 */
     fun applyPrefetchedExternalSubtitle(
         sub: SubtitleTrackItem,
         prefetched: PrefetchedSubtitle,
@@ -1519,31 +1121,13 @@ private class PlayerRuntimeController(
         session.failedExternalSubKey = null
         session.activePreferredSubtitleLang = sub.language.ifBlank { sub.title }
 
-        if (
-            !isMpvActive &&
-            ownsPlayer &&
-            !request.isAudio &&
-            shouldUpgradeToMpvForPrefetchedSubtitle(prefetched, playbackPrefs)
-        ) {
-            switchVideoEngine(
-                ResolvedAndroidEngine.ENHANCED,
-                upgradeReasonForSubtitle(prefetched),
-            )
-            return
-        }
-
         val label = sub.title.ifBlank { sub.language.ifBlank { "外挂字幕" } }
-        if (isMpvActive) {
-            session.mpvEngineHolder?.addExternalSubtitleFile(
-                localFilePath = prefetched.file.absolutePath,
-                title = label,
-                language = sub.language,
-                select = true,
-            )
-        } else {
-            injectPrefetchedSubtitlesIntoExo(selectKey = subKey)
-            exoPlayer?.currentTracks?.let { applySelectedExternalSubtitleToExoIfPresent(it) }
-        }
+        session.mpvEngineHolder?.addExternalSubtitleFile(
+            localFilePath = prefetched.file.absolutePath,
+            title = label,
+            language = sub.language,
+            select = true,
+        )
         ui.tracksVersion++
         ui.hudMessage = if (fromAutoStartup) "已加载外挂字幕：$label" else "字幕：$label"
         if (hasEmittedVideoStart) {
@@ -1574,13 +1158,6 @@ private class PlayerRuntimeController(
         val extension = displayName.substringAfterLast('.', "").lowercase()
         if (extension !in LOCAL_SUBTITLE_EXTENSIONS) {
             ui.hudMessage = "不支持的字幕格式：${if (extension.isBlank()) "未知" else ".$extension"}"
-            ui.bumpInteraction()
-            resumeIfNeeded()
-            return
-        }
-        // 图形字幕（sup/idx/sub）等 Media3 无法解析，提示先切到 MPV 内核。
-        if (!isMpvActive && extension !in EXO_TEXT_SUBTITLE_EXTENSIONS) {
-            ui.hudMessage = "该字幕格式需要 MPV 内核，请先切换内核再添加"
             ui.bumpInteraction()
             resumeIfNeeded()
             return
@@ -1616,132 +1193,15 @@ private class PlayerRuntimeController(
             session.localSubtitles[item.id] = item
             session.activeDisableSubtitles = false
             session.selectedExternalSubKey = SubtitlePrefetcher.subtitleKey(item)
-            if (isMpvActive) {
-                session.mpvEngineHolder?.addExternalSubtitleFile(
-                    localFilePath = target.absolutePath,
-                    title = title,
-                    language = language,
-                    select = true,
-                )
-            } else {
-                injectPrefetchedSubtitlesIntoExo(selectKey = session.selectedExternalSubKey)
-                exoPlayer?.currentTracks?.let { applySelectedExternalSubtitleToExoIfPresent(it) }
-            }
+            session.mpvEngineHolder?.addExternalSubtitleFile(
+                localFilePath = target.absolutePath,
+                title = title,
+                language = language,
+                select = true,
+            )
             ui.tracksVersion++
             ui.hudMessage = "已添加字幕：$title"
             ui.bumpInteraction()
-        }
-    }
-
-    fun applyInitialTrackPreferencesIfReady(tracks: Tracks) {
-        val ep = exoPlayer ?: return
-        if (request.isAudio || session.appliedInitialTracks) return
-        val hasMediaGroups = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO }
-        if (!hasMediaGroups) return
-        session.appliedInitialTracks = true
-
-        var paramsBuilder = ep.trackSelectionParameters.buildUpon()
-        var changed = false
-
-        val audioGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-        if (audioGroups.isNotEmpty()) {
-            val flattenedAudio = buildList {
-                audioGroups.forEach { grp ->
-                    for (i in 0 until grp.length) add(grp to i)
-                }
-            }
-            val matchedAudio: Pair<Tracks.Group, Int>? = when {
-                request.preferredAudioIndex != null && request.preferredAudioIndex in flattenedAudio.indices ->
-                    flattenedAudio[request.preferredAudioIndex]
-                !request.preferredAudioLang.isNullOrBlank() -> {
-                    val targetLang = request.preferredAudioLang.trim().lowercase()
-                    flattenedAudio.firstOrNull { (grp, idx) ->
-                        val fmt = grp.getTrackFormat(idx)
-                        fmt.language?.lowercase() == targetLang ||
-                            fmt.label?.lowercase()?.contains(targetLang) == true
-                    }
-                }
-                else -> null
-            }
-            if (matchedAudio != null) {
-                paramsBuilder = paramsBuilder.setOverrideForType(
-                    TrackSelectionOverride(matchedAudio.first.mediaTrackGroup, matchedAudio.second),
-                )
-                changed = true
-            }
-        }
-
-        val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
-        if (request.disableSubtitles) {
-            paramsBuilder = paramsBuilder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            changed = true
-        } else if (session.selectedExternalSubKey != null) {
-            // 已指定或正在后台预取首选外挂字幕：若已挂载则直接选中，否则保持等待预取完成注入
-            if (changed) {
-                ep.trackSelectionParameters = paramsBuilder.build()
-                ui.tracksVersion++
-            }
-            applySelectedExternalSubtitleToExoIfPresent(tracks)
-            return
-        } else if (textGroups.isNotEmpty()) {
-            val flattenedSubs = buildList {
-                textGroups.forEach { grp ->
-                    for (i in 0 until grp.length) add(grp to i)
-                }
-            }
-            val explicitSub: Pair<Tracks.Group, Int>? = when {
-                !request.preferredSubtitleId.isNullOrBlank() -> {
-                    val targetId = request.preferredSubtitleId.trim()
-                    flattenedSubs.firstOrNull { (grp, idx) ->
-                        val fmt = grp.getTrackFormat(idx)
-                        fmt.id == targetId || fmt.id?.endsWith(":$targetId") == true || fmt.label == targetId
-                    }
-                }
-                !request.preferredSubtitleLang.isNullOrBlank() -> {
-                    val targetLang = request.preferredSubtitleLang.trim().lowercase()
-                    flattenedSubs.firstOrNull { (grp, idx) ->
-                        val fmt = grp.getTrackFormat(idx)
-                        fmt.language?.lowercase() == targetLang ||
-                            fmt.label?.lowercase()?.contains(targetLang) == true
-                    }
-                }
-                else -> null
-            }
-            val chosenSub = explicitSub ?: if (playbackPrefs.preferChineseSub) {
-                flattenedSubs
-                    .map { pair ->
-                        val fmt = pair.first.getTrackFormat(pair.second)
-                        val isDefault = (fmt.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0
-                        val isExternal = fmt.sampleMimeType == MimeTypes.APPLICATION_SUBRIP ||
-                            fmt.sampleMimeType == MimeTypes.TEXT_VTT ||
-                            fmt.sampleMimeType == MimeTypes.TEXT_SSA
-                        pair to ChineseSubtitleMatcher.scoreChineseSubtitle(
-                            language = fmt.language,
-                            label = fmt.label,
-                            isDefault = isDefault,
-                            isExternal = isExternal,
-                        )
-                    }
-                    .filter { it.second > 0 }
-                    .maxByOrNull { it.second }
-                    ?.first
-            } else {
-                null
-            }
-
-            if (chosenSub != null) {
-                paramsBuilder = paramsBuilder
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .setOverrideForType(
-                        TrackSelectionOverride(chosenSub.first.mediaTrackGroup, chosenSub.second),
-                    )
-                changed = true
-            }
-        }
-
-        if (changed) {
-            ep.trackSelectionParameters = paramsBuilder.build()
-            ui.tracksVersion++
         }
     }
 
@@ -1766,17 +1226,12 @@ private class PlayerRuntimeController(
                     localRaw
                 }
                 session.loadingExternalSubKey = null
-                if (isMpvActive) {
-                    session.mpvEngineHolder?.addExternalSubtitleFile(
-                        localFilePath = localPath,
-                        title = extSub.title.ifBlank { "本地字幕" },
-                        language = extSub.language,
-                        select = true,
-                    )
-                } else {
-                    injectPrefetchedSubtitlesIntoExo(selectKey = subKey)
-                    exoPlayer?.currentTracks?.let { applySelectedExternalSubtitleToExoIfPresent(it) }
-                }
+                session.mpvEngineHolder?.addExternalSubtitleFile(
+                    localFilePath = localPath,
+                    title = extSub.title.ifBlank { "本地字幕" },
+                    language = extSub.language,
+                    select = true,
+                )
                 ui.tracksVersion++
                 return
             }
@@ -1821,60 +1276,28 @@ private class PlayerRuntimeController(
         session.loadingExternalSubKey = null
         session.selectedExternalSubKey = null
 
-        if (isMpvActive) {
-            if (choice.trackId == null) {
-                session.mpvEngineHolder?.disableSubtitles()
-                session.activeDisableSubtitles = true
-                session.activePreferredSubtitleLang = null
-            } else {
-                session.mpvEngineHolder?.selectSubtitleTrack(choice.trackId)
-                session.activeDisableSubtitles = false
-                session.activePreferredSubtitleLang = choice.language ?: choice.label
-            }
-            dispatchVideoSync("track_change")
+        if (choice.trackId == null) {
+            session.mpvEngineHolder?.disableSubtitles()
+            session.activeDisableSubtitles = true
+            session.activePreferredSubtitleLang = null
         } else {
-            val ep = exoPlayer
-            if (ep != null) {
-                val builder = ep.trackSelectionParameters.buildUpon()
-                if (choice.group == null) {
-                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                    session.activeDisableSubtitles = true
-                    session.activePreferredSubtitleLang = null
-                } else {
-                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .setOverrideForType(TrackSelectionOverride(choice.group.mediaTrackGroup, choice.trackIndex))
-                    session.activeDisableSubtitles = false
-                    session.activePreferredSubtitleLang = choice.language ?: choice.label
-                }
-                ep.trackSelectionParameters = builder.build()
-            }
+            session.mpvEngineHolder?.selectSubtitleTrack(choice.trackId)
+            session.activeDisableSubtitles = false
+            session.activePreferredSubtitleLang = choice.language ?: choice.label
         }
+        dispatchVideoSync("track_change")
         ui.tracksVersion++
         ui.hudMessage = "字幕：${choice.label}"
         ui.showSubtitleSheet = false
     }
 
     fun selectAudioChoice(choice: ResolvedTrackChoice) {
-        if (isMpvActive) {
-            choice.trackId?.let { id ->
-                session.mpvEngineHolder?.selectAudioTrack(id)
-                session.activePreferredAudioLang = choice.language ?: choice.label
-                ui.tracksVersion++
-                dispatchVideoSync("track_change")
-                ui.hudMessage = "音轨：${choice.label}"
-            }
-        } else {
-            choice.group?.let { grp ->
-                exoPlayer?.let { ep ->
-                    ep.trackSelectionParameters = ep.trackSelectionParameters
-                        .buildUpon()
-                        .setOverrideForType(TrackSelectionOverride(grp.mediaTrackGroup, choice.trackIndex))
-                        .build()
-                    session.activePreferredAudioLang = choice.language ?: choice.label
-                    ui.tracksVersion++
-                    ui.hudMessage = "音轨：${choice.label}"
-                }
-            }
+        choice.trackId?.let { id ->
+            session.mpvEngineHolder?.selectAudioTrack(id)
+            session.activePreferredAudioLang = choice.language ?: choice.label
+            ui.tracksVersion++
+            dispatchVideoSync("track_change")
+            ui.hudMessage = "音轨：${choice.label}"
         }
         ui.showAudioTrackSheet = false
     }
@@ -1882,8 +1305,6 @@ private class PlayerRuntimeController(
 
 @OptIn(UnstableApi::class)
 private fun resolveSubtitleChoices(
-    isMpvActive: Boolean,
-    exoPlayer: ExoPlayer?,
     mpvEngine: MpvPlaybackEngine?,
     mpvSubtitleTracks: List<EngineTrackItem>,
     externalSubtitles: List<SubtitleTrackItem>,
@@ -1898,102 +1319,33 @@ private fun resolveSubtitleChoices(
     val list = mutableListOf<ResolvedTrackChoice>()
     val validExtSubs = externalSubtitles.filter { it.url.isNotBlank() }
 
-    if (isMpvActive) {
-        val extTrackIdBySubKey = HashMap<String, String>()
-        for (sub in validExtSubs) {
-            val subKey = SubtitlePrefetcher.subtitleKey(sub)
-            val localFile = prefetchedSubtitles[subKey]?.file
-            if (localFile != null) {
-                mpvEngine?.findTrackIdForExternalFile(localFile.absolutePath)?.let { tid ->
-                    extTrackIdBySubKey[subKey] = tid
-                }
-            }
-        }
-        val mappedExtIds = extTrackIdBySubKey.values.toSet()
-        val embeddedTracks = mpvSubtitleTracks.filter { it.id !in mappedExtIds }
-        val anySelected = !disableSubtitles && (
-            selectedExternalSubKey != null || embeddedTracks.any { it.isSelected }
-            )
-        list += ResolvedTrackChoice("关闭字幕", null, null, null, -1, !anySelected, isDisable = true)
-        embeddedTracks.forEachIndexed { idx, track ->
-            val enriched = embeddedLabels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: track.label
-            list += ResolvedTrackChoice(
-                label = "内封 · $enriched",
-                language = track.language,
-                trackId = track.id,
-                group = null,
-                trackIndex = idx,
-                selected = !disableSubtitles && selectedExternalSubKey == null && track.isSelected,
-                isEmbedded = true,
-            )
-        }
-        validExtSubs.forEachIndexed { idx, sub ->
-            val subKey = SubtitlePrefetcher.subtitleKey(sub)
-            val prefetched = prefetchedSubtitles[subKey]
-            val fmtTag = prefetched?.format?.extension?.uppercase()
-            val label = listOfNotNull(
-                "外挂",
-                sub.title.takeIf { it.isNotBlank() },
-                sub.language.takeIf { it.isNotBlank() && it != "und" },
-                fmtTag,
-            ).distinct().joinToString(" · ").ifBlank { "外挂字幕 ${idx + 1}" }
-            val loading = loadingExternalSubKey == subKey
-            val failed = failedExternalSubKey == subKey && !loading
-            list += ResolvedTrackChoice(
-                label = label,
-                language = sub.language,
-                trackId = extTrackIdBySubKey[subKey],
-                group = null,
-                trackIndex = idx,
-                selected = !disableSubtitles && selectedExternalSubKey == subKey,
-                externalSub = sub,
-                isLoading = loading,
-                isFailed = failed,
-            )
-        }
-        return if (blurayOnlyCurrent) list.blurayCurrentOnly() else list
-    }
-
-    val ep = exoPlayer
-    val tracks = ep?.currentTracks
-    val isTextDisabled = ep?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
-
-    val exoExtMatch = HashMap<String, Pair<Tracks.Group, Int>>()
-    val embeddedExoItems = mutableListOf<ResolvedTrackChoice>()
-    var embeddedOrdinal = 0
-    tracks?.groups?.filter { it.type == C.TRACK_TYPE_TEXT }?.forEachIndexed { gIdx, grp ->
-        for (i in 0 until grp.length) {
-            val fmt = grp.getTrackFormat(i)
-            val rawId = fmt.id.orEmpty()
-            val markerIdx = rawId.indexOf(EXO_EXT_SUB_ID_PREFIX)
-            if (markerIdx >= 0) {
-                val subKey = rawId.substring(markerIdx + EXO_EXT_SUB_ID_PREFIX.length)
-                exoExtMatch[subKey] = grp to i
-            } else {
-                val enrichedLabel = embeddedLabels.getOrNull(embeddedOrdinal)?.takeIf { it.isNotBlank() }
-                embeddedOrdinal++
-                val baseLabel = enrichedLabel ?: listOfNotNull(
-                    fmt.label?.takeIf { it.isNotBlank() },
-                    fmt.language?.takeIf { it.isNotBlank() && it != "und" },
-                ).joinToString(" · ").ifBlank { "字幕轨道 ${gIdx + 1}" }
-                embeddedExoItems += ResolvedTrackChoice(
-                    label = "内封 · $baseLabel",
-                    language = fmt.language,
-                    trackId = fmt.id,
-                    group = grp,
-                    trackIndex = i,
-                    selected = !disableSubtitles && !isTextDisabled && selectedExternalSubKey == null && grp.isTrackSelected(i),
-                    isEmbedded = true,
-                )
+    val extTrackIdBySubKey = HashMap<String, String>()
+    for (sub in validExtSubs) {
+        val subKey = SubtitlePrefetcher.subtitleKey(sub)
+        val localFile = prefetchedSubtitles[subKey]?.file
+        if (localFile != null) {
+            mpvEngine?.findTrackIdForExternalFile(localFile.absolutePath)?.let { tid ->
+                extTrackIdBySubKey[subKey] = tid
             }
         }
     }
-
+    val mappedExtIds = extTrackIdBySubKey.values.toSet()
+    val embeddedTracks = mpvSubtitleTracks.filter { it.id !in mappedExtIds }
     val anySelected = !disableSubtitles && (
-        selectedExternalSubKey != null || embeddedExoItems.any { it.selected }
+        selectedExternalSubKey != null || embeddedTracks.any { it.isSelected }
         )
-    list += ResolvedTrackChoice("关闭字幕", null, null, null, -1, !anySelected, isDisable = true)
-    list += embeddedExoItems
+    list += ResolvedTrackChoice("关闭字幕", null, null, -1, !anySelected, isDisable = true)
+    embeddedTracks.forEachIndexed { idx, track ->
+        val enriched = embeddedLabels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: track.label
+        list += ResolvedTrackChoice(
+            label = "内封 · $enriched",
+            language = track.language,
+            trackId = track.id,
+            trackIndex = idx,
+            selected = !disableSubtitles && selectedExternalSubKey == null && track.isSelected,
+            isEmbedded = true,
+        )
+    }
     validExtSubs.forEachIndexed { idx, sub ->
         val subKey = SubtitlePrefetcher.subtitleKey(sub)
         val prefetched = prefetchedSubtitles[subKey]
@@ -2004,15 +1356,13 @@ private fun resolveSubtitleChoices(
             sub.language.takeIf { it.isNotBlank() && it != "und" },
             fmtTag,
         ).distinct().joinToString(" · ").ifBlank { "外挂字幕 ${idx + 1}" }
-        val exoPair = exoExtMatch[subKey]
         val loading = loadingExternalSubKey == subKey
         val failed = failedExternalSubKey == subKey && !loading
         list += ResolvedTrackChoice(
             label = label,
             language = sub.language,
-            trackId = sub.id,
-            group = exoPair?.first,
-            trackIndex = exoPair?.second ?: idx,
+            trackId = extTrackIdBySubKey[subKey],
+            trackIndex = idx,
             selected = !disableSubtitles && selectedExternalSubKey == subKey,
             externalSub = sub,
             isLoading = loading,
@@ -2023,49 +1373,20 @@ private fun resolveSubtitleChoices(
 }
 
 private fun resolveAudioChoices(
-    isMpvActive: Boolean,
-    exoPlayer: ExoPlayer?,
     mpvAudioTracks: List<EngineTrackItem>,
     embeddedLabels: List<String> = emptyList(),
     blurayOnlySelected: Boolean = false,
 ): List<ResolvedTrackChoice> {
     val list = mutableListOf<ResolvedTrackChoice>()
-    if (isMpvActive) {
-        mpvAudioTracks.forEachIndexed { idx, track ->
-            val enriched = embeddedLabels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: track.label
-            list += ResolvedTrackChoice(
-                label = enriched,
-                language = track.language,
-                trackId = track.id,
-                group = null,
-                trackIndex = idx,
-                selected = track.isSelected,
-            )
-        }
-        return list.currentOnlyIf(blurayOnlySelected)
-    }
-    val ep = exoPlayer ?: return list
-    var audioOrdinal = 0
-    ep.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEachIndexed { gIdx, grp ->
-        for (i in 0 until grp.length) {
-            val fmt = grp.getTrackFormat(i)
-            val ch = if (fmt.channelCount > 0) "${fmt.channelCount}ch" else null
-            val enrichedLabel = embeddedLabels.getOrNull(audioOrdinal)?.takeIf { it.isNotBlank() }
-            audioOrdinal++
-            val label = enrichedLabel ?: listOfNotNull(
-                fmt.label?.takeIf { it.isNotBlank() },
-                fmt.language?.takeIf { it.isNotBlank() && it != "und" },
-                ch,
-            ).joinToString(" · ").ifBlank { "音轨 ${gIdx + 1}" }
-            list += ResolvedTrackChoice(
-                label = label,
-                language = fmt.language,
-                trackId = fmt.id,
-                group = grp,
-                trackIndex = i,
-                selected = grp.isTrackSelected(i),
-            )
-        }
+    mpvAudioTracks.forEachIndexed { idx, track ->
+        val enriched = embeddedLabels.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: track.label
+        list += ResolvedTrackChoice(
+            label = enriched,
+            language = track.language,
+            trackId = track.id,
+            trackIndex = idx,
+            selected = track.isSelected,
+        )
     }
     return list.currentOnlyIf(blurayOnlySelected)
 }
@@ -2092,7 +1413,7 @@ private fun List<ResolvedTrackChoice>.currentOnlyIf(enabled: Boolean): List<Reso
 /**
  * Material 3 Expressive 原生全屏音视频播放器：
  * - **音频模式**：动态丝绒封面着色、LRC 多时间戳同步歌词、3 秒上一曲规则、随机/循环与延迟解析队列、收起迷你条不误报停止；
- * - **视频模式**：Media3 硬件/FFmpeg 渲染、4.5 秒控制栏自动隐藏与沉浸式系统栏、三分区双击快进快退/播控、长按 2.0x 触觉加速、
+ * - **视频模式**：MPV 渲染、4.5 秒控制栏自动隐藏与沉浸式系统栏、三分区双击快进快退/播控、长按 2.0x 触觉加速、
  *   横竖屏双态锁屏、动态比例自动画中画（PiP）、中文字幕与播前选轨自动匹配、本地断点续播胶囊、5 秒片尾自动连播下一集玻璃卡片及外部播放器唤起。
  */
 @OptIn(UnstableApi::class)
@@ -2100,7 +1421,7 @@ private fun List<ResolvedTrackChoice>.currentOnlyIf(enabled: Boolean): List<Reso
 @Composable
 fun NativeMediaPlayerOverlay(
     request: MediaPlaybackRequest,
-    sharedPlayer: ExoPlayer? = null,
+    sharedPlayer: Player? = null,
     instanceUrl: String = "",
     audioShuffleEnabled: Boolean = false,
     audioRepeatMode: Int = Player.REPEAT_MODE_OFF,
@@ -2210,26 +1531,9 @@ fun NativeMediaPlayerOverlay(
             null
         }
     }
-    val enginePlan = remember(
-        request.url,
-        request.isAudio,
-        request.isBlurayDisc,
-        playbackPrefs.videoEngine,
-        playbackPrefs.decodeMode,
-        playbackPrefs.ignoreAssStyle,
-    ) {
-        // 蓝光导航固定使用 mpv：PGS 内嵌字幕与 m2ts 音轨在原生内核上不完整。
-        AndroidPlaybackEngineRouter.resolvePlan(
-            request,
-            playbackPrefs,
-            preferredOverride = if (request.isBlurayDisc) ResolvedAndroidEngine.ENHANCED.id else null,
-        )
-    }
     val session = remember(request.url, ownsPlayer) {
         PlayerSessionState(
             request = request,
-            ownsPlayer = ownsPlayer,
-            primaryEngineId = enginePlan.primary,
             bestInitialResumeMs = bestInitialResumeMs,
             initialExternalSubKey = initialExternalSub?.let { SubtitlePrefetcher.subtitleKey(it) },
             blurayResumePromptMs = blurayResumePromptMs,
@@ -2253,33 +1557,12 @@ fun NativeMediaPlayerOverlay(
         }
     }
 
-    val isMpvActive = ownsPlayer && !request.isAudio && session.activeEngineKind == ResolvedAndroidEngine.ENHANCED
-    val exoPlayer: ExoPlayer? = remember(request.url, sharedPlayer, isMpvActive, session.startupSubtitleGateReady) {
-        if (isMpvActive || (!session.startupSubtitleGateReady && ownsPlayer && !request.isAudio)) {
-            null
-        } else {
-            val built = sharedPlayer ?: buildConfiguredExoPlayer(
-                context = context,
-                request = if (!session.encodingUsed) request else
-                    request.copy(url = session.activeStreamRouteRef.get().first, streamHeaders = session.directHeaders),
-                resumePositionOverrideMs = session.engineCarryPositionMs,
-                activeStreamProvider = { session.activeStreamRouteRef.get() },
-                prefetchedSubtitles = session.prefetchedSubtitles.toMap(),
-                deferRemoteSubtitles = ownsPlayer && !request.isAudio,
-            )
-            session.positionMs = session.positionMs.coerceAtLeast(built.currentPosition.coerceAtLeast(0L))
-            session.durationMs = (built.duration).coerceAtLeast(1L)
-            built
-        }
+    val audioPlayer = sharedPlayer
+    val speeds = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f) }
+    val isPlayingState = remember(audioPlayer) {
+        mutableStateOf(audioPlayer?.let { it.isPlaying || it.playWhenReady } ?: true)
     }
-
-    val speeds = remember(isMpvActive) {
-        if (isMpvActive) listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f) else PLAYER_SUPPORTED_SPEEDS
-    }
-    val isPlayingState = remember(exoPlayer, isMpvActive) {
-        mutableStateOf(exoPlayer?.let { it.isPlaying || it.playWhenReady } ?: true)
-    }
-    val speedIndexState = remember(request.isAudio, isMpvActive) {
+    val speedIndexState = remember(request.isAudio) {
         val targetSpd = if (request.isAudio) 1.0f else playbackPrefs.defaultSpeed
         val defaultIdx = speeds.indexOfFirst { abs(it - targetSpd) < 0.05f }.takeIf { it >= 0 }
             ?: speeds.indexOf(1.0f).coerceAtLeast(0)
@@ -2300,8 +1583,7 @@ fun NativeMediaPlayerOverlay(
     val controller = remember(
         request,
         ownsPlayer,
-        exoPlayer,
-        isMpvActive,
+        audioPlayer,
         videoSyncTracker,
         instanceUrl,
         repository,
@@ -2318,8 +1600,7 @@ fun NativeMediaPlayerOverlay(
             localHistoryStore = localHistoryStore,
             ui = ui,
             session = session,
-            exoPlayer = exoPlayer,
-            isMpvActive = isMpvActive,
+            audioPlayer = audioPlayer,
             speeds = speeds,
             isPlayingState = isPlayingState,
             speedIndexState = speedIndexState,
@@ -2346,7 +1627,6 @@ fun NativeMediaPlayerOverlay(
         initialExternalSub = initialExternalSub,
     )
     PlayerMpvEngineEffect(controller = controller)
-    PlayerExoEngineEffect(controller = controller)
     PlayerWindowPipAndSessionEffects(
         controller = controller,
         activity = activity,
@@ -2407,12 +1687,11 @@ private fun PlayerBackAndCommonTimersEffect(
         } else if (!request.isAudio && isTelevision && ui.controlsVisible) {
             ui.controlsVisible = false
             ui.bumpInteraction()
-        } else if (!request.isAudio && (ui.showQueueSheet || ui.showSubtitleSheet || ui.showAudioTrackSheet || ui.showSpeedSheet || ui.showEngineSheet || ui.showBlurayRemote)) {
+        } else if (!request.isAudio && (ui.showQueueSheet || ui.showSubtitleSheet || ui.showAudioTrackSheet || ui.showSpeedSheet || ui.showBlurayRemote)) {
             ui.showQueueSheet = false
             ui.showSubtitleSheet = false
             ui.showAudioTrackSheet = false
             ui.showSpeedSheet = false
-            ui.showEngineSheet = false
             ui.showBlurayRemote = false
             ui.bumpInteraction()
         } else if (canMinimizeAudio) {
@@ -2458,7 +1737,7 @@ private fun PlayerBackAndCommonTimersEffect(
 /**
  * 起播阶段首选外挂字幕受控预取协调器：
  * - 启动后台无 Range 预取并在顶部展示非阻塞「正在加载外挂字幕…」提示；
- * - 最多等待 2500ms：若已完成则零延迟带真实嗅探格式与最优内核（含内嵌字体自动切 MPV）起播；
+ * - 最多等待 2500ms：若已完成则零延迟带真实嗅探格式起播；
  * - 若超过 2500ms 仍在实时子集化，则立即放行画面起播，并在预取完成瞬间动态注入/热切对齐当前进度。
  */
 @Composable
@@ -2490,13 +1769,6 @@ private fun PlayerInitialSubtitlePrefetchEffect(
             }
             fastResult.onSuccess { prefetched ->
                 session.prefetchedSubtitles[targetKey] = prefetched
-                if (
-                    session.activeEngineKind != ResolvedAndroidEngine.ENHANCED &&
-                    shouldUpgradeToMpvForPrefetchedSubtitle(prefetched, latestController.playbackPrefs)
-                ) {
-                    session.activeEngineKind = ResolvedAndroidEngine.ENHANCED
-                    ui.hudMessage = upgradeReasonForSubtitle(prefetched)
-                }
             }.onFailure {
                 if (session.selectedExternalSubKey == targetKey) {
                     session.selectedExternalSubKey = null
@@ -2542,8 +1814,8 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
     val request = controller.request
     val session = controller.session
     val ui = controller.ui
-    DisposableEffect(request.url, controller.isMpvActive, session.startupSubtitleGateReady) {
-        if (!controller.isMpvActive || !session.startupSubtitleGateReady) {
+    DisposableEffect(request.url, session.startupSubtitleGateReady) {
+        if (request.isAudio || !session.startupSubtitleGateReady) {
             session.mpvEngineHolder = null
             return@DisposableEffect onDispose {}
         }
@@ -2551,7 +1823,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             context = controller.context,
             request = request,
             prefs = controller.playbackPrefs,
-            initialStartPositionMs = session.engineCarryPositionMs,
+            initialStartPositionMs = session.startPositionMs,
             activeStreamRouteRef = session.activeStreamRouteRef,
             onStateSnapshot = { playing, pos, dur ->
                 controller.isPlaying = playing
@@ -2563,7 +1835,6 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             },
             onPlaybackReady = {
                 session.videoReadyForControls = true
-                session.engineJustSwitched = false
             },
             onVideoSizeChanged = { w, h ->
                 if (w > 0 && h > 0) session.decodedSize = "$w × $h"
@@ -2578,7 +1849,6 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
                 val dur = controller.activeDurationMs()
                 controller.dispatchVideoSync("finish", posOverrideMs = dur, durOverrideMs = dur, pausedOverride = true)
-                // MPV 内核不会触发 ExoPlayer 的 STATE_ENDED，这里补上蓝光回菜单的触发。
                 if (!request.blurayMenuMode && request.blurayMenuSessionId.isNotBlank()) {
                     session.blurayTitleEnded = true
                 }
@@ -2588,6 +1858,11 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 }
             },
             onError = { _ ->
+                if (session.embyQuality != EmbyQuality.ORIGINAL) {
+                    controller.changeEmbyQuality(EmbyQuality.ORIGINAL)
+                    session.qualityError = "转码播放失败，已切回原画"
+                    return@MpvPlaybackEngine
+                }
                 val curPos = controller.activeCurrentPositionMs()
                 val isStartupFailure = !controller.hasEmittedVideoStart || curPos <= 3_000L
                 if (isStartupFailure && session.mpvFallbackRoutes.isNotEmpty()) {
@@ -2605,14 +1880,9 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                         return@MpvPlaybackEngine
                     }
                 }
-                if (controller.playbackPrefs.videoEngine == "auto" && !session.didAutoFallbackEngine && isStartupFailure) {
-                    session.didAutoFallbackEngine = true
-                    controller.switchVideoEngine(ResolvedAndroidEngine.NATIVE, "已自动切换至 Media3 原生内核")
-                    return@MpvPlaybackEngine
-                }
                 session.playbackLoadFailed = true
                 controller.isPlaying = false
-                ui.hudMessage = "无法加载当前媒体流，请检查网络或在右上角菜单切换内核重试"
+                ui.hudMessage = "无法加载当前媒体流，请检查网络或重试"
             },
             prefetchedSubtitlesProvider = { session.prefetchedSubtitles.toMap() },
             selectedExternalSubKeyProvider = {
@@ -2621,269 +1891,18 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
             deferRemoteSubtitlesToPrefetcher = true,
         )
         engine.setResizeMode(ui.resizeModeIndex)
-        // 内核热切换或重新起播后恢复本轮字幕时间差。
+        // 重新起播后恢复本轮字幕时间差。
         engine.setSubtitleDelay(session.subtitleDelaySeconds)
         session.mpvEngineHolder = engine
         onDispose {
-            val isEngineSwitch = session.suppressStopForEngineSwitchRef.compareAndSet(true, false)
             val pos = engine.positionMs.coerceAtLeast(0L)
             val dur = engine.durationMs.coerceAtLeast(0L)
-            if (!isEngineSwitch) {
-                controller.recordResumeHistory(pos, dur)
-                controller.dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
-            }
+            controller.recordResumeHistory(pos, dur)
+            controller.dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
             if (session.mpvEngineHolder === engine) {
                 session.mpvEngineHolder = null
             }
             engine.release()
-        }
-    }
-}
-
-@OptIn(UnstableApi::class)
-@Composable
-private fun PlayerExoEngineEffect(controller: PlayerRuntimeController) {
-    val ep = controller.exoPlayer
-    val request = controller.request
-    val session = controller.session
-    val ui = controller.ui
-    val nightModeEffect = remember(ep) { AudioNightModeEffect() }
-
-    LaunchedEffect(request.url, request.isAudio) {
-        if (!request.isAudio || !EmbeddedAudioMetadataFetcher.needsExtraction(request)) {
-            return@LaunchedEffect
-        }
-        val fetched = EmbeddedAudioMetadataFetcher.fetchEmbeddedMetadata(controller.context, request)
-        if (fetched != null) {
-            session.embeddedAudioMeta = fetched
-            controller.notifyMetadataEnriched(EmbeddedAudioMetadataFetcher.applyToRequest(request, fetched))
-        }
-    }
-
-    DisposableEffect(ep, controller.ownsPlayer, request.url) {
-        if (ep == null) return@DisposableEffect onDispose {}
-        val fallbackQueue = buildFallbackRoutesDeque(request)
-        nightModeEffect.apply(ep.audioSessionId, controller.playbackPrefs.audioNightMode)
-        val listener = createExoOverlayListener(controller, ep, nightModeEffect, fallbackQueue)
-        ep.addListener(listener)
-        if (ep.currentTracks.groups.isNotEmpty()) {
-            controller.applyInitialTrackPreferencesIfReady(ep.currentTracks)
-        }
-        onDispose {
-            ep.removeListener(listener)
-            session.qualitySwitchJob?.cancel()
-            nightModeEffect.release()
-            if (controller.ownsPlayer) {
-                val isEngineSwitch = session.suppressStopForEngineSwitchRef.compareAndSet(true, false)
-                val pos = ep.currentPosition.coerceAtLeast(0L)
-                val dur = ep.duration.coerceAtLeast(0L)
-                if (!isEngineSwitch) {
-                    controller.recordResumeHistory(pos, dur)
-                    if (!request.isAudio) {
-                        controller.dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
-                    }
-                }
-                ep.release()
-            }
-        }
-    }
-}
-
-@OptIn(UnstableApi::class)
-private fun createExoOverlayListener(
-    controller: PlayerRuntimeController,
-    ep: ExoPlayer,
-    nightModeEffect: AudioNightModeEffect,
-    fallbackQueue: ArrayDeque<PlaybackRouteDto>,
-): Player.Listener {
-    val request = controller.request
-    val session = controller.session
-    val ui = controller.ui
-
-    fun extractLiveAudioMetaIfNeeded() {
-        val currentDisplay = EmbeddedAudioMetadataFetcher.applyToRequest(request, session.embeddedAudioMeta)
-        if (!request.isAudio || !EmbeddedAudioMetadataFetcher.needsExtraction(currentDisplay)) return
-        val liveMeta = EmbeddedAudioMetadataFetcher.extractFromExoPlayer(
-            context = controller.context,
-            player = ep,
-            cacheKey = request.localResumeId.ifBlank { request.url },
-        ) ?: return
-        val prev = session.embeddedAudioMeta
-        val mergedMeta = ResolvedEmbeddedAudioMetadata(
-            title = prev?.title ?: liveMeta.title,
-            artist = prev?.artist ?: liveMeta.artist,
-            album = prev?.album ?: liveMeta.album,
-            lyrics = prev?.lyrics ?: liveMeta.lyrics,
-            artworkFileUri = prev?.artworkFileUri ?: liveMeta.artworkFileUri,
-            artworkBytes = prev?.artworkBytes ?: liveMeta.artworkBytes,
-        )
-        session.embeddedAudioMeta = mergedMeta
-        controller.notifyMetadataEnriched(EmbeddedAudioMetadataFetcher.applyToRequest(request, mergedMeta))
-    }
-
-    return object : Player.Listener {
-        override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            nightModeEffect.apply(audioSessionId, controller.playbackPrefs.audioNightMode)
-        }
-
-        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            if (session.embyQuality != EmbyQuality.ORIGINAL) {
-                val failedHeight = session.embyQuality.height
-                session.qualitySwitchJob?.cancel()
-                controller.changeEmbyQuality(EmbyQuality.ORIGINAL)
-                val httpError = generateSequence<Throwable>(error) { it.cause }
-                    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-                val reason = httpError?.let { "HTTP ${it.responseCode}" } ?: error.errorCodeName
-                session.qualityError = "${failedHeight}p 加载失败，已切回原画 · $reason"
-                ui.hudMessage = session.qualityError
-                return
-            }
-            val currentPositionMs = ep.currentPosition.coerceAtLeast(0L)
-            android.util.Log.i(
-                "PlayerEngine",
-                "exo error code=${error.errorCode} pos=$currentPositionMs switched=${session.engineJustSwitched} msg=${error.message}",
-            )
-            if (!controller.ownsPlayer) return
-            // 中途切换内核时位置天然大于 3 秒，不能按「起播失败」静默吞掉错误。
-            if (!session.engineJustSwitched && controller.hasEmittedVideoStart && currentPositionMs > 3_000L) return
-            val isDecoderOrFormatError = error.errorCode in setOf(
-                androidx.media3.common.PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-                androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED,
-                androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-                androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
-                androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-                androidx.media3.common.PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
-            )
-            if (
-                isDecoderOrFormatError &&
-                !request.isAudio &&
-                session.activeEngineKind == ResolvedAndroidEngine.NATIVE &&
-                !session.didAutoFallbackEngine
-            ) {
-                session.didAutoFallbackEngine = true
-                controller.switchVideoEngine(
-                    ResolvedAndroidEngine.ENHANCED,
-                    "当前格式不兼容，已自动切换至 ${ResolvedAndroidEngine.ENHANCED.displayName}",
-                )
-                return
-            }
-            val failedKind = session.currentRouteKind
-            val failedUrl = session.activeStreamRouteRef.get().first
-            if (failedKind == "server_lan" || failedKind == "server_wan") {
-                controller.repository?.playbackRouteResolver?.markRouteFailed(request.server, failedUrl)
-            }
-            while (fallbackQueue.isNotEmpty()) {
-                val nextRoute = fallbackQueue.removeFirst()
-                if (nextRoute.url.isBlank() || nextRoute.url == failedUrl) continue
-                session.invalidatePlaybackInfo()
-                session.activeStreamRouteRef.set(nextRoute.url to nextRoute.headers)
-                session.currentRouteKind = nextRoute.kind
-                val curMeta = ep.currentMediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
-                val curSubs = ep.currentMediaItem?.localConfiguration?.subtitleConfigurations.orEmpty()
-                val fallbackItem = MediaItem.Builder()
-                    .setUri(Uri.parse(nextRoute.url))
-                    .setMediaMetadata(curMeta)
-                    .setSubtitleConfigurations(curSubs)
-                    .build()
-                ep.setMediaItem(fallbackItem)
-                ep.prepare()
-                ep.playWhenReady = true
-                return
-            }
-            if (!request.isAudio && controller.playbackPrefs.videoEngine == "auto" && !session.didAutoFallbackEngine) {
-                session.didAutoFallbackEngine = true
-                controller.switchVideoEngine(
-                    ResolvedAndroidEngine.ENHANCED,
-                    "当前格式不兼容，已自动切换至 ${ResolvedAndroidEngine.ENHANCED.displayName}",
-                )
-                return
-            }
-            // 中途从 MPV 切过来却无法接流：直接切回 MPV，避免停在黑屏/加载中。
-            if (!request.isAudio && session.engineJustSwitched) {
-                session.didAutoFallbackEngine = true
-                controller.switchVideoEngine(
-                    ResolvedAndroidEngine.ENHANCED,
-                    "当前线路无法用原生内核接流，已切回 MPV",
-                )
-                return
-            }
-            session.playbackLoadFailed = true
-            controller.isPlaying = false
-            ui.hudMessage = "无法加载当前媒体流，请检查网络或在右上角菜单切换内核重试"
-        }
-
-        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-            extractLiveAudioMetaIfNeeded()
-        }
-
-        override fun onTracksChanged(tracks: Tracks) {
-            val hadInitial = session.appliedInitialTracks
-            ui.tracksVersion++
-            controller.applyInitialTrackPreferencesIfReady(tracks)
-            controller.applySelectedExternalSubtitleToExoIfPresent(tracks)
-            extractLiveAudioMetaIfNeeded()
-            if (controller.ownsPlayer && !request.isAudio && hadInitial && controller.hasEmittedVideoStart) {
-                controller.dispatchVideoSync("track_change")
-            }
-        }
-
-        override fun onPositionDiscontinuity(
-            oldPosition: Player.PositionInfo,
-            newPosition: Player.PositionInfo,
-            reason: Int,
-        ) {
-            if (
-                controller.ownsPlayer &&
-                !request.isAudio &&
-                (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
-            ) {
-                controller.dispatchVideoSync("seek", posOverrideMs = newPosition.positionMs.coerceAtLeast(0L))
-            }
-        }
-
-        override fun onVideoSizeChanged(videoSize: VideoSize) {
-            if (videoSize.width > 0 && videoSize.height > 0) {
-                session.decodedSize = "${videoSize.width} × ${videoSize.height}"
-                ui.videoAspectRatio = PlaybackPipBridge.computeClampedPipAspectRatio(videoSize.width, videoSize.height)
-            }
-        }
-
-        override fun onIsPlayingChanged(playing: Boolean) {
-            controller.isPlaying = playing
-            if (controller.ownsPlayer && !request.isAudio) {
-                val pos = ep.currentPosition.coerceAtLeast(0L)
-                val dur = ep.duration.coerceAtLeast(0L)
-                controller.recordResumeHistory(pos, dur)
-                val trigger = when {
-                    playing && !controller.hasEmittedVideoStart -> "start"
-                    playing -> "resume"
-                    else -> "pause"
-                }
-                controller.dispatchVideoSync(trigger, posOverrideMs = pos, durOverrideMs = dur, pausedOverride = !playing)
-            }
-        }
-
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_READY && controller.ownsPlayer && !request.isAudio) {
-                val size = ep.videoSize
-                if (size.width > 0 && size.height > 0) session.decodedSize = "${size.width} × ${size.height}"
-                session.videoReadyForControls = true
-                session.playbackLoadFailed = false
-                session.engineJustSwitched = false
-            }
-            if (playbackState == Player.STATE_ENDED && controller.ownsPlayer && !request.isAudio) {
-                controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
-                val dur = ep.duration.coerceAtLeast(0L)
-                controller.dispatchVideoSync("finish", posOverrideMs = dur, durOverrideMs = dur, pausedOverride = true)
-                // 蓝光正片/特典播完：交给播放页统一处理（先回盘内菜单，失败则强制重启菜单）。
-                if (!request.blurayMenuMode && request.blurayMenuSessionId.isNotBlank()) {
-                    session.blurayTitleEnded = true
-                }
-                if (controller.hasNextVideoEpisode && !session.upNextCancelled && !session.autoAdvancedTriggered) {
-                    session.autoAdvancedTriggered = true
-                    controller.switchVideoEpisode(request.queueIndex + 1)
-                }
-            }
         }
     }
 }
@@ -2986,12 +2005,12 @@ private fun PlayerWindowPipAndSessionEffects(
         }
     }
 
-    val sessionBridgePlayer: Player? = if (controller.isMpvActive) session.mpvEngineHolder?.sessionPlayer else controller.exoPlayer
+    val sessionBridgePlayer = session.mpvEngineHolder?.sessionPlayer
     DisposableEffect(sessionBridgePlayer, controller.ownsPlayer, request.isAudio, request.queueIndex, request.queue.size) {
         if (controller.ownsPlayer && !request.isAudio && sessionBridgePlayer != null) {
             PlaybackServiceBridge.attachActivePlayer(
                 context = controller.context,
-                exoPlayer = sessionBridgePlayer,
+                sessionPlayer = sessionBridgePlayer,
                 canSkipPrevious = { controller.activeCurrentPositionMs() > 3_000L || controller.hasPrevVideoEpisode },
                 canSkipNext = { controller.hasNextVideoEpisode },
                 onSkipPrevious = {
@@ -3039,7 +2058,7 @@ private fun PlayerProgressTickerEffect(controller: PlayerRuntimeController) {
     val request = controller.request
     val session = controller.session
     val ui = controller.ui
-    LaunchedEffect(controller.exoPlayer, session.mpvEngineHolder, controller.isMpvActive, controller.ownsPlayer, request.url) {
+    LaunchedEffect(controller.audioPlayer, session.mpvEngineHolder, controller.ownsPlayer, request.url) {
         var tick = 0
         while (true) {
             val playing = controller.activeIsPlaying()
@@ -3219,87 +2238,6 @@ private fun SpeedSelectorBottomSheet(
     }
 }
 
-@kotlin.OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EngineSelectorBottomSheet(
-    visible: Boolean,
-    activeEngineKind: ResolvedAndroidEngine,
-    routeSummary: String?,
-    onSelectEngine: (ResolvedAndroidEngine) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    if (!visible) return
-    val colors = LocalMoviePilotColors.current
-    val options = listOf(
-        Triple(
-            ResolvedAndroidEngine.NATIVE,
-            "Media3 原生",
-            "系统硬解省电秒开，支持原生画中画与 SurfaceView/TextureView",
-        ),
-        Triple(
-            ResolvedAndroidEngine.ENHANCED,
-            "MPV 全能",
-            "libmpv 全格式内核，支持视频软解、完整 ASS 动漫特效与 PGS 蓝光字幕",
-        ),
-    )
-    NativeGlassSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("切换播放内核", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "切换时自动保留当前进度且不中断媒体服务器正在播放状态",
-                color = colors.textSecondary,
-                fontSize = 12.5.sp,
-            )
-            if (routeSummary != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(colors.surfaceContainerLow)
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("播放方式", color = colors.textSecondary, fontSize = 13.5.sp)
-                    Text(routeSummary, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            options.forEach { (kind, title, desc) ->
-                val selected = activeEngineKind == kind
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(if (selected) colors.activeIndicator else colors.surfaceContainerLow)
-                        .clickable { onSelectEngine(kind) }
-                        .padding(horizontal = 16.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = title,
-                            color = colors.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        )
-                        Text(text = desc, color = colors.textSecondary, fontSize = 12.sp)
-                    }
-                    if (selected) {
-                        Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-        }
-    }
-}
-
 @Composable
 private fun NativeAudioPlayerStage(
     controller: PlayerRuntimeController,
@@ -3363,7 +2301,7 @@ private fun NativeAudioPlayerStage(
                 onClick = {
                     val nextVal = !effectiveShuffle
                     if (onUpdateAudioShuffle != null) onUpdateAudioShuffle(nextVal) else ui.localShuffle = nextVal
-                    controller.exoPlayer?.shuffleModeEnabled = nextVal
+
                     ui.hudMessage = if (nextVal) "已开启随机播放" else "已关闭随机播放"
                 },
             ),
@@ -3380,7 +2318,6 @@ private fun NativeAudioPlayerStage(
                         else -> Player.REPEAT_MODE_OFF
                     }
                     if (onUpdateAudioRepeatMode != null) onUpdateAudioRepeatMode(nextMode) else ui.localRepeatMode = nextMode
-                    controller.exoPlayer?.repeatMode = if (nextMode == Player.REPEAT_MODE_ONE) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                     ui.hudMessage = when (nextMode) {
                         Player.REPEAT_MODE_ALL -> "列表循环"
                         Player.REPEAT_MODE_ONE -> "单曲循环"
@@ -4506,29 +3443,16 @@ private fun NativeVideoPlayerStage(
     }
 
     // 盘内菜单切换音频时，按流序号映射到当前播放内核的音轨。
-    // 盘内菜单切换音频/字幕：按流序号映射到当前播放内核的轨道（MPV 与 Exo 的轨道都按文件内顺序）。
+    /** 将蓝光菜单中的流序号映射到实际音轨。 */
     fun applyBdAudio(stream: Int, source: String) {
         val index = (stream - 1).coerceAtLeast(0)
-        android.util.Log.i("BlurayMenu", "apply audio($source) stream=$stream index=$index mpv=${controller.isMpvActive}")
-        if (controller.isMpvActive) {
-            val tracks = session.mpvAudioTracks
-            android.util.Log.i("BlurayMenu", "mpv audio tracks=${tracks.map { "${it.id}:${it.label}" }}")
-            val track = tracks.getOrNull(index) ?: return
-            android.util.Log.i("BlurayMenu", "mpv select aid=${track.id}")
-            session.mpvEngineHolder?.selectAudioTrack(track.id)
-            ui.tracksVersion++
-            return
-        }
-        val exo = controller.exoPlayer ?: return
-        // TS/m2ts 里每条音轨通常各自成组（每组 1 条），先把所有轨道摊平再按序号取。
-        val tracks = exo.currentTracks.groups
-            .filter { it.type == C.TRACK_TYPE_AUDIO }
-            .flatMap { group -> (0 until group.length).map { group to it } }
-        val target = tracks.getOrNull(index) ?: return
-        android.util.Log.i("BlurayMenu", "exo select audio track=$index/${tracks.size}")
-        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
-            .setOverrideForType(TrackSelectionOverride(target.first.mediaTrackGroup, target.second))
-            .build()
+        android.util.Log.i("BlurayMenu", "apply audio($source) stream=$stream index=$index")
+        val tracks = session.mpvAudioTracks
+        android.util.Log.i("BlurayMenu", "mpv audio tracks=${tracks.map { "${it.id}:${it.label}" }}")
+        val track = tracks.getOrNull(index) ?: return
+        android.util.Log.i("BlurayMenu", "mpv select aid=${track.id}")
+        session.mpvEngineHolder?.selectAudioTrack(track.id)
+        ui.tracksVersion++
     }
 
     /** 盘内字幕事件会被直接忽略（用户正看外挂字幕且没有回菜单改设置）时为 true。 */
@@ -4555,41 +3479,24 @@ private fun NativeVideoPlayerStage(
         }
         android.util.Log.i(
             "BlurayMenu",
-            "apply subtitle($source) enabled=$enabled stream=$stream mpv=${controller.isMpvActive}",
+            "apply subtitle($source) enabled=$enabled stream=$stream",
         )
-        if (controller.isMpvActive) {
-            val mpv = session.mpvEngineHolder ?: return
-            if (off) {
-                mpv.disableSubtitles()
-            } else {
-                val tracks = session.mpvSubtitleTracks
-                android.util.Log.i("BlurayMenu", "mpv subtitle tracks=${tracks.map { "${it.id}:${it.label}" }}")
-                tracks.getOrNull(stream - 1)?.let {
-                    android.util.Log.i("BlurayMenu", "mpv select sid=${it.id}")
-                    mpv.selectSubtitleTrack(it.id)
-                }
-            }
-            ui.tracksVersion++
-            return
-        }
-        val exo = controller.exoPlayer ?: return
-        val params = exo.trackSelectionParameters.buildUpon()
+        val mpv = session.mpvEngineHolder ?: return
         if (off) {
-            exo.trackSelectionParameters = params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-            return
+            mpv.disableSubtitles()
+        } else {
+            val tracks = session.mpvSubtitleTracks
+            android.util.Log.i("BlurayMenu", "mpv subtitle tracks=${tracks.map { "${it.id}:${it.label}" }}")
+            tracks.getOrNull(stream - 1)?.let {
+                android.util.Log.i("BlurayMenu", "mpv select sid=${it.id}")
+                mpv.selectSubtitleTrack(it.id)
+            }
         }
-        val tracks = exo.currentTracks.groups
-            .filter { it.type == C.TRACK_TYPE_TEXT }
-            .flatMap { group -> (0 until group.length).map { group to it } }
-        val target = tracks.getOrNull(stream - 1) ?: return
-        exo.trackSelectionParameters = params
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .setOverrideForType(TrackSelectionOverride(target.first.mediaTrackGroup, target.second))
-            .build()
+        ui.tracksVersion++
     }
 
     // 菜单→正片会重建播放会话，监听必须随 request.url 重新订阅，否则会拿着已释放的旧引擎。
-    LaunchedEffect(blurayMenuSession, request.url, controller.isMpvActive) {
+    LaunchedEffect(blurayMenuSession, request.url) {
         val engine = blurayMenuSession?.engine ?: return@LaunchedEffect
         engine.audioStream.collect { stream ->
             runBlurayTrackSwitch(
@@ -4599,7 +3506,7 @@ private fun NativeVideoPlayerStage(
             ) { applyBdAudio(stream, "event") }
         }
     }
-    LaunchedEffect(blurayMenuSession, request.url, controller.isMpvActive) {
+    LaunchedEffect(blurayMenuSession, request.url) {
         val engine = blurayMenuSession?.engine ?: return@LaunchedEffect
         engine.subtitleState.collect { (enabled, stream) ->
             runBlurayTrackSwitch(
@@ -4609,11 +3516,11 @@ private fun NativeVideoPlayerStage(
         }
     }
     // 进入正片（或新起播）后，把菜单里设定好的音频/字幕重新应用一次。
-    LaunchedEffect(request.url, session.videoReadyForControls, controller.isMpvActive) {
+    LaunchedEffect(request.url, session.videoReadyForControls) {
         if (!session.videoReadyForControls) return@LaunchedEffect
         val engine = blurayMenuSession?.engine ?: return@LaunchedEffect
         var waited = 0
-        while (controller.isMpvActive && waited < 1_500 &&
+        while (waited < 1_500 &&
             session.mpvAudioTracks.isEmpty() && session.mpvSubtitleTracks.isEmpty()
         ) {
             delay(300L)
@@ -4659,7 +3566,7 @@ private fun NativeVideoPlayerStage(
                 isPlaying = controller.activeIsPlaying(),
                 positionMs = controller.activeCurrentPositionMs(),
                 durationMs = controller.activeDurationMs(),
-                canSeek = controller.isMpvActive || controller.exoPlayer?.isCurrentMediaItemSeekable == true,
+                canSeek = true,
             ),
         )
         if (result.interaction) ui.bumpInteraction()
@@ -4677,14 +3584,12 @@ private fun NativeVideoPlayerStage(
     }.focusGroup() else Modifier
 
     val prefetchedSnapshot = session.prefetchedSubtitles.toMap()
-    // 播放器内临时添加的本地字幕，参与轨道列表与 Media3 注入。
+    // 播放器内临时添加的本地字幕，参与轨道列表与 MPV 注入。
     val localSubsSnapshot = session.localSubtitles.values.toList()
     val subtitleChoices = remember(
         ui.tracksVersion,
-        controller.exoPlayer,
         session.mpvEngineHolder,
         session.mpvSubtitleTracks,
-        controller.isMpvActive,
         request.subtitles,
         localSubsSnapshot,
         prefetchedSnapshot,
@@ -4696,8 +3601,6 @@ private fun NativeVideoPlayerStage(
         bluraySessionActive,
     ) {
         resolveSubtitleChoices(
-            isMpvActive = controller.isMpvActive,
-            exoPlayer = controller.exoPlayer,
             mpvEngine = session.mpvEngineHolder,
             mpvSubtitleTracks = session.mpvSubtitleTracks,
             externalSubtitles = request.subtitles + localSubsSnapshot,
@@ -4712,15 +3615,11 @@ private fun NativeVideoPlayerStage(
     }
     val audioChoices = remember(
         ui.tracksVersion,
-        controller.exoPlayer,
         session.mpvAudioTracks,
-        controller.isMpvActive,
         request.audioTrackLabels,
         bluraySessionActive,
     ) {
         resolveAudioChoices(
-            controller.isMpvActive,
-            controller.exoPlayer,
             session.mpvAudioTracks,
             request.audioTrackLabels,
             blurayOnlySelected = request.preferDiscSubtitle && bluraySessionActive,
@@ -5111,15 +4010,7 @@ private fun NativeVideoPlayerStage(
         }
         // 当前字幕类型：位图（PGS / VobSub）不能调字号，ASS 缩放会伴随定位微调。
         val selectedSubtitleChoice = subtitleChoices.firstOrNull { it.selected }
-        val selectedSubtitleCodec = when {
-            selectedSubtitleChoice == null -> ""
-            controller.isMpvActive ->
-                session.mpvSubtitleTracks.firstOrNull { it.isSelected }?.codec.orEmpty()
-            else ->
-                selectedSubtitleChoice.group
-                    ?.getTrackFormat(selectedSubtitleChoice.trackIndex)
-                    ?.sampleMimeType.orEmpty()
-        }
+        val selectedSubtitleCodec = session.mpvSubtitleTracks.firstOrNull { it.isSelected }?.codec.orEmpty()
         val selectedExternalSubUrl = selectedSubtitleChoice?.externalSub?.url?.lowercase().orEmpty()
         val bitmapSubtitle = selectedSubtitleCodec.contains("pgs", ignoreCase = true) ||
             selectedSubtitleCodec.contains("vobsub", ignoreCase = true) ||
@@ -5141,7 +4032,6 @@ private fun NativeVideoPlayerStage(
             } else {
                 null
             },
-            isMpvActive = controller.isMpvActive,
             subtitleScale = controller.playbackPrefs.subtitleScale,
             subtitleDelaySeconds = session.subtitleDelaySeconds,
             bitmapSubtitle = bitmapSubtitle,
@@ -5192,17 +4082,6 @@ private fun NativeVideoPlayerStage(
                 ui.showSpeedSheet = false
             },
             onDismiss = { ui.showSpeedSheet = false },
-        )
-        VideoEngineRightDrawer(
-            visible = ui.showEngineSheet && controller.ownsPlayer && !request.isBlurayDisc,
-            activeEngineKind = session.activeEngineKind,
-            routeSummary = routeSummary,
-            safePlayerInsets = safePlayerInsets,
-            onSelectEngine = { kind ->
-                ui.showEngineSheet = false
-                controller.switchVideoEngine(kind)
-            },
-            onDismiss = { ui.showEngineSheet = false },
         )
         if (!isTelevision && blurayMenuSession != null && blurayRemoteCollapsed && ui.showBlurayRemote && !ui.isInPipMode) {
             // 收起后贴右侧窗口边缘，只留一个展开把手。
@@ -5268,9 +4147,7 @@ private fun NativeVideoPlayerStage(
         }
         val playbackInfoSnapshot = rememberPlaybackInfoSnapshot(
             request = infoRequest,
-            exoPlayer = controller.exoPlayer,
             mpvEngine = session.mpvEngineHolder,
-            isMpvActive = controller.isMpvActive,
             visible = session.videoReadyForControls && !session.playbackLoadFailed && (ui.showPlaybackInfo || codecSplashVisible),
             refreshKey = ui.tracksVersion,
             sourceGeneration = sourceGeneration,
@@ -5397,81 +4274,32 @@ private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
     val surfaceModifier = Modifier.fillMaxSize().then(
         if (isTelevision) Modifier.focusProperties { canFocus = false } else Modifier,
     )
-    if (controller.isMpvActive) {
-        val activeMpv = session.mpvEngineHolder
-        if (activeMpv != null) {
-            androidx.compose.runtime.key(activeMpv) {
-                AndroidView(
-                    factory = { ctx ->
-                        SurfaceView(ctx).apply {
-                            if (isTelevision) {
-                                isFocusable = false
-                                isFocusableInTouchMode = false
-                            }
-                            keepScreenOn = true
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                            holder.addCallback(activeMpv.createSurfaceCallback())
-                            activeMpv.attachExistingSurfaceIfReady(holder)
+    val activeMpv = session.mpvEngineHolder
+    if (activeMpv != null) {
+        androidx.compose.runtime.key(activeMpv) {
+            AndroidView(
+                factory = { ctx ->
+                    SurfaceView(ctx).apply {
+                        if (isTelevision) {
+                            isFocusable = false
+                            isFocusableInTouchMode = false
                         }
-                    },
-                    update = { sv ->
-                        activeMpv.attachExistingSurfaceIfReady(sv.holder)
-                        activeMpv.setResizeMode(ui.resizeModeIndex)
-                    },
-                    modifier = surfaceModifier,
-                )
-            }
-        }
-    } else {
-        val useTexture = controller.playbackPrefs.surfaceType == "texture"
-        // 在组合作用域读取字号，播放器内调节后能立即重组并刷新字幕大小。
-        val subtitleScale = controller.playbackPrefs.subtitleScale
-        AndroidView(
-            factory = { ctx ->
-                val layoutId = if (useTexture) R.layout.mp_player_view_texture else R.layout.mp_player_view_surface
-                (LayoutInflater.from(ctx).inflate(layoutId, null) as PlayerView).apply {
-                    useController = false
-                    if (isTelevision) {
-                        isFocusable = false
-                        isFocusableInTouchMode = false
-                        descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                    }
-                    keepScreenOn = true
-                    player = controller.exoPlayer
-                    subtitleView?.setFractionalTextSize(
-                        SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale,
-                    )
-                    // 原生内核字幕字体：优先使用设置里导入的第一个字体，缺字时由系统字体回退。
-                    SubtitleFontStore.primaryTypeface(ctx)?.let { typeface ->
-                        subtitleView?.setStyle(
-                            CaptionStyleCompat(
-                                AndroidColor.WHITE,
-                                AndroidColor.TRANSPARENT,
-                                AndroidColor.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_NONE,
-                                AndroidColor.TRANSPARENT,
-                                typeface,
-                            ),
+                        keepScreenOn = true
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
                         )
+                        holder.addCallback(activeMpv.createSurfaceCallback())
+                        activeMpv.attachExistingSurfaceIfReady(holder)
                     }
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                }
-            },
-            update = { pv ->
-                if (pv.player !== controller.exoPlayer) pv.player = controller.exoPlayer
-                pv.resizeMode = VIDEO_RESIZE_MODES[ui.resizeModeIndex].first
-                pv.subtitleView?.setFractionalTextSize(
-                    SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleScale,
-                )
-            },
-            modifier = surfaceModifier,
-        )
+                },
+                update = { sv ->
+                    activeMpv.attachExistingSurfaceIfReady(sv.holder)
+                    activeMpv.setResizeMode(ui.resizeModeIndex)
+                },
+                modifier = surfaceModifier,
+            )
+        }
     }
 }
 
@@ -5488,7 +4316,7 @@ private fun cycleVideoResizeMode(controller: PlayerRuntimeController) {
     val next = (ui.resizeModeIndex + 1) % VIDEO_RESIZE_MODES.size
     ui.resizeModeIndex = next
     controller.session.mpvEngineHolder?.setResizeMode(next)
-    val modeLabel = VIDEO_RESIZE_MODES[next].second
+    val modeLabel = VIDEO_RESIZE_MODES[next]
     ui.hudMessage = when (next) {
         1 -> "画面已铺满裁剪"
         2 -> "画面已拉伸填充"
@@ -5856,7 +4684,7 @@ private fun VideoTopBarOverlay(
         }
         ui.bumpInteraction()
     }
-    val resizeModeLabel = VIDEO_RESIZE_MODES.getOrElse(ui.resizeModeIndex) { VIDEO_RESIZE_MODES[0] }.second
+    val resizeModeLabel = VIDEO_RESIZE_MODES.getOrElse(ui.resizeModeIndex) { VIDEO_RESIZE_MODES[0] }
     val speedLabel = controller.speeds.getOrNull(controller.speedIndex)?.let { "${it}x" } ?: "1.0x"
     // 左上角显示剧名 + 季集号，避免只看到剧名。
     val headerTitle = remember(request.title, request.seriesName, request.seasonNumber, request.episodeNumber) {
@@ -5969,11 +4797,6 @@ private fun VideoTopBarOverlay(
                     }
                     if (controller.hasNextVideoEpisode) {
                         VideoMoreItem("下一集", Icons.Rounded.SkipNext) { ui.showTopMoreMenu = false; controller.switchVideoEpisode(request.queueIndex + 1) }
-                    }
-                    if (controller.ownsPlayer && !request.isBlurayDisc) {
-                        VideoMoreItem("切换播放内核 · ${session.activeEngineKind.displayName}", Icons.Rounded.Memory) {
-                            ui.showTopMoreMenu = false; ui.showEngineSheet = true; ui.bumpInteraction()
-                        }
                     }
                     val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
                     if (routeSummary != null) DropdownMenuItem(text = { Text("播放方式 · $routeSummary") }, enabled = false, onClick = {})
@@ -6642,7 +5465,6 @@ private fun VideoSubtitleRightDrawer(
     choices: List<ResolvedTrackChoice>,
     safePlayerInsets: WindowInsets,
     hint: String? = null,
-    isMpvActive: Boolean,
     subtitleScale: Float,
     subtitleDelaySeconds: Float,
     bitmapSubtitle: Boolean,
@@ -6681,7 +5503,6 @@ private fun VideoSubtitleRightDrawer(
     ) {
         if (showSettings) {
             SubtitleAdjustContent(
-                isMpvActive = isMpvActive,
                 subtitleScale = subtitleScale,
                 subtitleDelaySeconds = subtitleDelaySeconds,
                 bitmapSubtitle = bitmapSubtitle,
@@ -6838,7 +5659,6 @@ private fun VideoSubtitleRightDrawer(
 /** 抽屉内二级视图：字幕字号与时间差调节，改动实时生效。 */
 @Composable
 private fun SubtitleAdjustContent(
-    isMpvActive: Boolean,
     subtitleScale: Float,
     subtitleDelaySeconds: Float,
     bitmapSubtitle: Boolean,
@@ -6933,7 +5753,7 @@ private fun SubtitleAdjustContent(
                 Text("字幕时间差", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
                     text = formatSubtitleDelay(subtitleDelaySeconds),
-                    color = if (isMpvActive) accent else Color.White.copy(alpha = 0.4f),
+                    color = accent,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -6942,17 +5762,14 @@ private fun SubtitleAdjustContent(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                SubtitleDelayChip("◀1s", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds + 1f) }
-                SubtitleDelayChip("◀0.1s", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds + 0.1f) }
+                SubtitleDelayChip("◀1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 1f) }
+                SubtitleDelayChip("◀0.1s", enabled = true) { onDelayChange(subtitleDelaySeconds + 0.1f) }
                 SubtitleDelayChip(
                     label = "归零",
-                    enabled = isMpvActive && kotlin.math.abs(subtitleDelaySeconds) > 0.04f,
+                    enabled = kotlin.math.abs(subtitleDelaySeconds) > 0.04f,
                 ) { onDelayChange(0f) }
-                SubtitleDelayChip("0.1s▶", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds - 0.1f) }
-                SubtitleDelayChip("1s▶", enabled = isMpvActive) { onDelayChange(subtitleDelaySeconds - 1f) }
-            }
-            if (!isMpvActive) {
-                SubtitleAdjustHint("当前为原生内核，时间差需切换到 MPV 内核后可用", warning = true)
+                SubtitleDelayChip("0.1s▶", enabled = true) { onDelayChange(subtitleDelaySeconds - 0.1f) }
+                SubtitleDelayChip("1s▶", enabled = true) { onDelayChange(subtitleDelaySeconds - 1f) }
             }
         }
 
@@ -7145,63 +5962,6 @@ private fun VideoSpeedRightDrawer(
                     if (selected) {
                         Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF4DD0E1), modifier = Modifier.size(16.dp))
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VideoEngineRightDrawer(
-    visible: Boolean,
-    activeEngineKind: ResolvedAndroidEngine,
-    routeSummary: String?,
-    safePlayerInsets: WindowInsets,
-    onSelectEngine: (ResolvedAndroidEngine) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val options = listOf(
-        Triple(ResolvedAndroidEngine.NATIVE, "Media3 原生", "系统硬解省电秒开，支持原生画中画"),
-        Triple(ResolvedAndroidEngine.ENHANCED, "MPV 全能", "libmpv 全格式，支持 ASS/PGS 特效字幕"),
-    )
-    VideoRightSideDrawer(
-        visible = visible,
-        title = "切换播放内核",
-        safePlayerInsets = safePlayerInsets,
-        onDismiss = onDismiss,
-    ) {
-        if (routeSummary != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
-                    .padding(horizontal = 11.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("播放方式", color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
-                Text(routeSummary, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-        options.forEach { (kind, title, desc) ->
-            val selected = activeEngineKind == kind
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(if (selected) Color(0x384DD0E1) else Color.White.copy(alpha = 0.06f))
-                    .clickable { onSelectEngine(kind) }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(title, color = Color.White, fontSize = 13.5.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                    Text(desc, color = Color.White.copy(alpha = 0.58f), fontSize = 11.sp)
-                }
-                if (selected) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color(0xFF4DD0E1), modifier = Modifier.size(16.dp))
                 }
             }
         }
@@ -7614,7 +6374,7 @@ private fun CastOptionsBottomSheet(
                 Icon(Icons.Rounded.Cast, contentDescription = null, tint = colors.accent, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("系统无线投屏（Miracast）", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    Text("兼容全部播放内核、外挂特效字幕与实时弹幕", color = colors.textSecondary, fontSize = 12.sp)
+                    Text("支持外挂特效字幕与实时弹幕", color = colors.textSecondary, fontSize = 12.sp)
                 }
             }
 

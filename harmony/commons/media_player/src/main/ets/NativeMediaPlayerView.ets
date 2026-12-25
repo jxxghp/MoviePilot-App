@@ -1,5 +1,4 @@
-import { media } from '@kit.MediaKit';
-import { audio } from '@kit.AudioKit';
+import { RemotePlaybackSource } from './RemotePlaybackSource';
 import { common, Want } from '@kit.AbilityKit';
 import { window, display } from '@kit.ArkUI';
 import { thermal } from '@kit.BasicServicesKit';
@@ -34,15 +33,14 @@ import {
   MultipartPlaybackTimeline,
   expandMultipartPlayback,
   buildPlaybackRequestFromStreamInfo,
-  HARMONY_SPEED_ENUMS,
   HARMONY_SPEED_VALUES,
   HARMONY_SPEED_LABELS,
   DEFAULT_AUDIO_SPEED_INDEX,
-  BOOST_2X_SPEED_INDEX,
   formatMediaDurationMs,
   formatSignedDeltaSec,
   buildPlaybackResumeKey,
   closeLocalPlaybackStream,
+  isIsoTarget,
   isChineseLanguageTrack,
   mapExternalSubtitlesToOptions
 } from './MediaPlayerModels';
@@ -52,13 +50,13 @@ import {
   parseSubtitleText,
   findActiveSubtitleText
 } from './SubtitleAndLyricsParser';
-import { EMBY_LEVELS, EmbyQuality, EmbyDirectSession, EmbyStreamLoader } from './EmbyQuality';
+import { EMBY_LEVELS, EmbyQuality, EmbyDirectSession } from './EmbyQuality';
 import { HarmonyPipController } from './HarmonyPipController';
 import {
   HarmonyAudioSession,
   AudioStateListener,
   OpenedLocalMediaFd,
-  attachSourceToAvPlayer,
+  openLocalPlaybackFd, resolveLocalStrmFile,
   closeLocalPlaybackFd
 } from './HarmonyAudioSession';
 import {
@@ -79,11 +77,11 @@ export {
   AudioStateListener
 };
 
-type PlayerSheetKind = 'none' | 'subtitles' | 'audioTracks' | 'speed' | 'queue' | 'engine' | 'cast' | 'danmakuSettings' | 'danmakuMatch' | 'more' | 'chapters' | 'quality';
+type PlayerSheetKind = 'none' | 'subtitles' | 'audioTracks' | 'speed' | 'queue' | 'cast' | 'danmakuSettings' | 'danmakuMatch' | 'more' | 'chapters' | 'quality';
 type PanGestureAxisMode = 'undecided' | 'scrub' | 'brightness' | 'volume';
 
 /**
- * 鸿蒙原生全格式影院视频与全屏音乐播放器（`AVPlayer` + `XComponent` + `PiPWindow` + `HarmonyAudioSession`）：
+ * 鸿蒙原生全格式影院视频与全屏音乐播放器（`IJK` + `XComponent` + `PiPWindow` + `HarmonyAudioSession`）：
  * - 视频影院支持：自适应/铺满裁剪/拉伸三档比例、内封+外挂字幕（SRT/VTT/ASS/SSA）与多音轨切换、6 档倍速、选集连播与 5 秒下一集浮卡、断点续播胶囊与 15s 进度回传、画中画（PiP）、双击快退/暂停/快进、水平滑动预览跳转、左半屏亮度/右半屏音量手势、长按 2.0x 倍速与横竖屏防误触锁；
  * - 音乐舞台支持：高清封面与高斯模糊背景、同步滚动可点击跳转的 LRC 歌词列表、4 种循环模式、6 档倍速与播放队列面板。
  */
@@ -103,9 +101,7 @@ export struct NativeMediaPlayerView {
 
   @State private activeVideoReq: HarmonyPlaybackRequest = { url: '', title: '', subtitle: '', isAudio: false };
   private didFallbackToProxy: boolean = false;
-  @State private activeEngineKind: string = 'native';
-  private didAutoFallbackEngine: boolean = false;
-  private suppressStopForEngineSwitch: boolean = false;
+  private preservePlaybackSession: boolean = false;
   private enhancedPlayer: HarmonyEnhancedPlayerController = new HarmonyEnhancedPlayerController();
   private ijkSurfaceId: string = 'mp_harmony_ijk_surface';
   @State private activeRouteKind: string = '';
@@ -145,7 +141,6 @@ export struct NativeMediaPlayerView {
   private infoPoll: number = -1;
   private infoTimeout: number = -1;
   private infoSplashStarted: boolean = false;
-  private infoBufferMs: number = 0;
 
   // 字幕与音轨状态
   @State private subtitleOptions: HarmonySubtitleOption[] = [];
@@ -253,7 +248,8 @@ export struct NativeMediaPlayerView {
   private entryWindowOrientation: window.Orientation = window.Orientation.PORTRAIT;
   @State private chapterTimelineWidth: number = 0;
   private xComponentController: XComponentController = new XComponentController();
-  private videoPlayer: media.AVPlayer | null = null;
+  private preparedUrl: string = '';
+  private remoteSource: RemotePlaybackSource | null = null;
   private openedVideoFd: OpenedLocalMediaFd | null = null;
   private videoLoadGeneration: number = 0;
   @State private quality: EmbyQuality = EMBY_LEVELS[0];
@@ -261,7 +257,7 @@ export struct NativeMediaPlayerView {
   @State private qualityBusy: boolean = false;
   private qualityEpoch: number = 0;
   private encodingDevice: string = '';
-  private streamLoader: EmbyStreamLoader | null = null;
+  private transcodeSession: EmbyDirectSession | null = null;
   private episodeEpoch: number = 0;
   private videoLoadFailed: boolean = false;
   private controlsHideTimer: number = -1;
@@ -507,21 +503,6 @@ export struct NativeMediaPlayerView {
     return Math.max(1, Math.round(cw / aspect));
   }
 
-  private applyPlayerScaleType(): void {
-    if (!this.videoPlayer) {
-      return;
-    }
-    try {
-      if (this.scaleMode === 'fill') {
-        this.videoPlayer.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT_CROP;
-      } else {
-        this.videoPlayer.videoScaleType = media.VideoScaleType.VIDEO_SCALE_TYPE_FIT;
-      }
-    } catch {
-      // ignore on initial/idle state
-    }
-  }
-
   /** 根据当前画面比例模式返回对应直观图标。 */
   private scaleModeSymbol(): Resource {
     if (this.scaleMode === 'fill') {
@@ -550,7 +531,6 @@ export struct NativeMediaPlayerView {
       this.scaleMode === 'fit' ? 'fill' : (this.scaleMode === 'fill' ? 'stretch' : 'fit');
     this.scaleMode = next;
     PlaybackPreferencesStore.setScaleMode(this.scaleMode);
-    this.applyPlayerScaleType();
     const hint =
       this.scaleMode === 'fill'
         ? '画面已铺满裁剪'
@@ -649,7 +629,7 @@ export struct NativeMediaPlayerView {
       HarmonyAudioSession.shared().unsubscribe(this.audioListener);
     } else {
       if (this.pipController.isActive()) {
-        // 画中画小窗运行中：保持底层 AVPlayer 不断流续播，待小窗关闭时再释放
+        // 画中画小窗运行中：保持底层 IJK 不断流续播，待小窗关闭时再释放
         return;
       }
       this.dispatchVideoSync('stop', true);
@@ -699,32 +679,26 @@ export struct NativeMediaPlayerView {
     }
   }
 
-  /** 清理上次播放的内核与画面信息，布局自行使用默认纵横比。 */
   /** 释放旧播放器并移除旧片源的尺寸、缓冲和开播状态。 */
-  private releaseVideoPlayerResources(): void {
+  private releaseVideoPlayerResources(keepSource: boolean = false): void {
     this.videoW = 0;
     this.videoH = 0;
-    this.infoBufferMs = 0;
     this.infoSplashStarted = false;
     this.stopVideoProgressTimer();
-    if (!this.suppressStopForEngineSwitch) {
+    if (!this.preservePlaybackSession) {
       this.danmakuController.clearAll();
     }
     this.enhancedPlayer.release();
-    const prev = this.videoPlayer;
-    this.videoPlayer = null;
-    if (prev) {
-      try {
-        prev.release().catch(() => {});
-      } catch {
-        // ignore
-      }
-    }
+    if (keepSource) { return; }
+    this.preparedUrl = '';
+    this.remoteSource?.close();
+    this.remoteSource = null;
     const fdHandle = this.openedVideoFd;
     this.openedVideoFd = null;
     closeLocalPlaybackFd(fdHandle);
   }
 
+  /** 正在播放时定期保存本机断点并同步服务器。 */
   private startVideoProgressTimer(): void {
     if (this.videoProgressTimer !== -1) {
       return;
@@ -803,7 +777,7 @@ export struct NativeMediaPlayerView {
       this.durationMs,
       audioIdx,
       subIdx,
-      this.streamLoader ? 'Transcode' : 'DirectPlay'
+      this.transcodeSession ? 'Transcode' : 'DirectPlay'
     );
   }
 
@@ -886,9 +860,8 @@ export struct NativeMediaPlayerView {
 
   /** 结束旧播放器对应的转码，不触碰同一设备上的其他播放会话。 */
   private stopEncoding(): void {
-    if (!this.streamLoader) { return; }
-    this.streamLoader.close();
-    this.streamLoader = null;
+    if (!this.transcodeSession) { return; }
+    this.transcodeSession = null;
     this.quality = EMBY_LEVELS[0];
     const old = EmbyDirectSession.from(this.activeVideoReq);
     const epoch = this.qualityEpoch;
@@ -903,10 +876,6 @@ export struct NativeMediaPlayerView {
     if (this.qualityBusy || this.quality.height === level.height || this.viewDisappeared || this.isPipActive) { return; }
     const previous = EmbyDirectSession.from(this.activeVideoReq);
     if (!previous) { return; }
-    if (level.height > 0 && !EmbyStreamLoader.supported()) {
-      this.qualityNotice = '切换画质需要 HarmonyOS API 18 或更高版本';
-      return;
-    }
     const epoch = ++this.qualityEpoch;
     const generation = this.videoLoadGeneration;
     this.qualityBusy = true;
@@ -939,11 +908,11 @@ export struct NativeMediaPlayerView {
       this.stopEncoding();
       if (level.height > 0) {
         this.encodingDevice = device;
-        this.streamLoader = new EmbyStreamLoader(session);
+        this.transcodeSession = session;
       }
       this.quality = level;
-      this.suppressStopForEngineSwitch = session === previous;
-      await this.initVideoPlayer(session.original, position, 'native', this.isPlaying, true);
+      this.preservePlaybackSession = session === previous;
+      await this.initVideoPlayer(session.original, position, this.isPlaying, true);
       if (epoch === this.qualityEpoch && !this.videoLoadFailed) { this.showTransientHud('waveform', '画质 · ' + level.label); }
     } catch {
       if (epoch !== this.qualityEpoch) { return; }
@@ -956,20 +925,20 @@ export struct NativeMediaPlayerView {
 
   /** 转码失败先恢复当前会话的直连原画，原画本身出错才进入常规路由降级。 */
   private recoverQuality(): boolean {
-    if (!this.streamLoader) { return false; }
+    if (!this.transcodeSession) { return false; }
     const position = this.positionMs;
     this.qualityNotice = this.quality.height.toString() + 'p 加载失败，已切回原画';
     this.invalidateQuality();
     this.stopEncoding();
     this.showTransientHud('xmark', this.qualityNotice);
-    this.suppressStopForEngineSwitch = true;
-    this.initVideoPlayer(this.activeVideoReq, position, 'native', this.isPlaying, true).catch(() => {});
+    this.preservePlaybackSession = true;
+    this.initVideoPlayer(this.activeVideoReq, position, this.isPlaying, true).catch(() => {});
     return true;
   }
 
   /** 根据当前实际播放方式显示路由说明。 */
   private routeSummaryLabel(): string {
-    if (this.streamLoader) { return 'Emby 转码 · HLS'; }
+    if (this.transcodeSession) { return 'Emby 转码 · HLS'; }
     if (this.activeRouteKind === 'server_lan') { return '直流播放 · 局域网直连'; }
     if (this.activeRouteKind === 'server_wan') { return '直流播放 · 外网直连'; }
     if (this.activeRouteKind === 'strm_direct') { return '直流播放 · STRM 直链'; }
@@ -977,29 +946,15 @@ export struct NativeMediaPlayerView {
     return '';
   }
 
-  /** 播放器内一键热切换内核：保留当前进度与 `play_session_id`，绝不向媒体服务器发送 `stopped`。 */
-  private switchVideoEngine(target: string, notice?: string): void {
-    const normalized = target === 'enhanced' ? 'enhanced' : 'native';
-    if (this.request.isAudio || normalized === this.activeEngineKind) {
-      return;
-    }
-    this.invalidateQuality();
-    if (this.streamLoader) { notice = '切换内核，已恢复原画'; this.stopEncoding(); }
-    const carryMs = Math.max(0, this.positionMs);
-    this.suppressStopForEngineSwitch = true;
-    this.showTransientHud('waveform', notice ?? `已切换至 ${normalized === 'enhanced' ? 'IJK 增强内核' : 'AVPlayer 原生'}`);
-    this.initVideoPlayer(this.activeVideoReq, carryMs, normalized, this.isPlaying, true).catch(() => {});
-  }
-
-  /** 光盘硬解时钟已推进但未输出首帧时，沿用当前光盘流并在同一位置切至软解。 */
-  private retryBluRayUsingSoftwareDecode(req: HarmonyPlaybackRequest, startMs: number, positionMs: number): boolean {
-    const duration = req.bluRayDurationMs;
-    if (duration === undefined || positionMs - startMs < 1600 || positionMs >= duration - 500 ||
+  /** 硬解时钟已推进但未输出首帧时，在同一会话内从当前位置重试软解。 */
+  private retryUsingSoftwareDecode(req: HarmonyPlaybackRequest, startMs: number, positionMs: number): boolean {
+    const duration = req.bluRayDurationMs ?? this.durationMs;
+    if (!duration || positionMs - startMs < 1600 || positionMs >= duration - 500 ||
       this.enhancedPlayer.hasRenderedVideo()) {
       return false;
     }
-    this.suppressStopForEngineSwitch = true;
-    this.initVideoPlayer(req, positionMs, 'enhanced', true, true, true).catch(() => {});
+    this.preservePlaybackSession = true;
+    this.initVideoPlayer(req, positionMs, true, true, true).catch(() => {});
     return true;
   }
 
@@ -1032,6 +987,10 @@ export struct NativeMediaPlayerView {
       const fallbackReq: HarmonyPlaybackRequest = {
         url: nextRoute.url,
         headers: nextHeaders,
+        isoHint: req.isoHint || isIsoTarget(req.url),
+        probeDisc: req.probeDisc || req.activeRouteKind === 'strm_direct',
+        fileName: req.fileName,
+        chapters: req.chapters,
         proxyFallbackUrl: req.proxyFallbackUrl,
         proxyFallbackHeaders: req.proxyFallbackHeaders,
         activeRouteKind: nextRoute.kind,
@@ -1063,41 +1022,16 @@ export struct NativeMediaPlayerView {
         partGroupId: req.partGroupId,
         initialPositionMsOverride: req.initialPositionMsOverride
       };
-      this.initVideoPlayer(fallbackReq, undefined, this.activeEngineKind).catch(() => {});
+      this.initVideoPlayer(fallbackReq).catch(() => {});
       return true;
     }
     return false;
   }
 
-  /** 综合字幕与偏好选择受支持的视频内核。 */
-  private resolveVideoEngineForRequest(req: HarmonyPlaybackRequest, engineOverride?: string): string {
-    if (engineOverride === 'native' || engineOverride === 'enhanced') {
-      return engineOverride;
-    }
-    if (req.bluRayDurationMs !== undefined) { return 'enhanced'; }
-    const hasAssOrPgs = (req.subtitles ?? []).some((s: HarmonySubtitleOption) => {
-      const probe = `${s.format ?? ''} ${s.url ?? ''}`.toLowerCase();
-      return probe.includes('ass') || probe.includes('ssa') || probe.includes('pgs') || probe.includes('sup');
-    });
-    const plan = RustCoreBridge.resolvePlaybackEngine({
-      platform: 'harmony',
-      preferred: PlaybackPreferencesStore.getVideoEngine(),
-      is_audio: false,
-      decode_force_software: PlaybackPreferencesStore.getDecodeMode() === 'sw_force',
-      has_enhanced_engine: true,
-      has_legacy_engine: false,
-      url_or_filename: (req.fdPath && req.fdPath.length > 0) ? req.fdPath : req.url,
-      has_ass_or_pgs_subtitle: hasAssOrPgs,
-      ignore_ass_style: PlaybackPreferencesStore.getIgnoreAssStyle()
-    });
-    return plan.primary === 'enhanced' ? 'enhanced' : 'native';
-  }
-
-  /** 初始化选定的视频内核，并在加载或切核期间收起所有播放操作。 */
+  /** 初始化当前播放线路，换画质或软解重试时沿用播放进度。 */
   private async initVideoPlayer(
     incoming: HarmonyPlaybackRequest,
     startPosOverrideMs?: number,
-    engineOverride?: string,
     autoPlay: boolean = true,
     keepSession: boolean = false,
     softwareDecodeRetry: boolean = false
@@ -1116,22 +1050,20 @@ export struct NativeMediaPlayerView {
     this.videoQueue = req.queue ?? [];
     this.videoQueueIdx = req.queueIndex ?? 0;
     startPosOverrideMs = startPosOverrideMs ?? req.initialPositionMsOverride;
-    const isHotSwitch = this.suppressStopForEngineSwitch;
+    const isHotSwitch = this.preservePlaybackSession;
     this.videoLoadFailed = false;
     this.videoReadyForControls = false;
     this.controlsVisible = true;
     this.syncImmersiveSystemBars(true);
-    this.releaseVideoPlayerResources();
-    this.suppressStopForEngineSwitch = false;
+    // 软解重试复用已经打开的文件和正片，避免再次读取光盘目录或提前删除临时文件。
+    const keepSource = softwareDecodeRetry && this.preparedUrl.length > 0 && this.activeVideoReq === req;
+    this.releaseVideoPlayerResources(keepSource);
+    this.preservePlaybackSession = false;
     if (!isHotSwitch) {
-      this.didAutoFallbackEngine = false;
       this.videoSyncTracker.reset(req.playSessionId ?? '');
       this.videoStartedSent = false;
       this.videoProgressTickCount = 0;
     }
-
-    const resolvedEngine = this.resolveVideoEngineForRequest(req, engineOverride);
-    this.activeEngineKind = resolvedEngine;
 
     this.activeVideoReq = req;
     this.activeRouteKind = req.activeRouteKind ?? '';
@@ -1166,382 +1098,170 @@ export struct NativeMediaPlayerView {
     this.isBuffering = true;
     this.isPlaying = autoPlay;
 
-    if (resolvedEngine === 'enhanced') {
-      const localResume = PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
-      const initialResumeMs = startPosOverrideMs !== undefined
-        ? carriedStartMs
-        : Math.max(localResume, req.resumePositionMs ?? 0);
-      const effectiveStartMs = initialResumeMs > 30000 || startPosOverrideMs !== undefined ? initialResumeMs : 0;
-      const targetUrl = (req.fdPath && req.fdPath.length > 0) ? req.fdPath : req.url;
-      const cfg: EnhancedLoadConfig = {
-        url: targetUrl,
-        headers: req.headers ?? {},
-        startPositionMs: effectiveStartMs,
-        autoPlay: autoPlay,
-        speed: HARMONY_SPEED_VALUES[this.speedIndex] ?? 1.0,
-        forceSoftwareDecode: softwareDecodeRetry || PlaybackPreferencesStore.getDecodeMode() === 'sw_force',
-        largeBuffer: PlaybackPreferencesStore.getBufferProfile() === 'large'
-      };
-      this.enhancedPlayer.load(cfg, {
-        onPrepared: (durMs: number) => {
-          if (gen !== this.videoLoadGeneration) { return; }
-          this.videoReadyForControls = true;
-          this.isBuffering = false;
-          this.isPlaying = autoPlay;
-          if (durMs > 0 && req.bluRayDurationMs === undefined) {
-            this.durationMs = durMs;
-          }
-          if (!isHotSwitch && effectiveStartMs > 30000) {
-            this.showResumeBanner(effectiveStartMs);
-          }
-          this.startVideoProgressTimer();
-          if (autoPlay) { this.dispatchVideoSync(this.videoStartedSent ? 'resume' : 'start', false); }
-          this.resetControlsAutoHideTimer();
-          if (!isHotSwitch && this.subtitleOptions.length > 0 && !req.disableSubtitles) {
-            this.applyInitialExternalSubtitleForEnhanced(req);
-          }
-        },
-        onVideoSizeChanged: (w: number, h: number) => {
-          if (gen !== this.videoLoadGeneration) { return; }
-          if (w > 0 && h > 0) {
-            this.videoW = w;
-            this.videoH = h;
-          }
-        },
-        onBufferingChanged: (buffering: boolean) => {
-          if (gen !== this.videoLoadGeneration) { return; }
-          this.isBuffering = buffering;
-        },
-        onProgress: (posMs: number, durMs: number, playing: boolean) => {
-          if (gen !== this.videoLoadGeneration) { return; }
-          if (playing && !cfg.forceSoftwareDecode && !this.isDraggingSlider &&
-            this.panMode !== 'scrub' && this.retryBluRayUsingSoftwareDecode(req, effectiveStartMs, posMs)) {
-            return;
-          }
-          this.isPlaying = playing;
-          if (playing) { this.schedulePlaybackSplash(); }
-          if (durMs > 0 && req.bluRayDurationMs === undefined) {
-            this.durationMs = durMs;
-          }
-          if (!this.isDraggingSlider && this.panMode !== 'scrub') {
-            this.positionMs = posMs;
-            if (this.durationMs > 0) {
-              this.progress = Math.min(100, Math.max(0, (posMs / this.durationMs) * 100));
-            }
-          }
-          if (this.activeSubIsExternal && this.selectedSubId !== 'off') {
-            this.activeSubtitleText = findActiveSubtitleText(this.externalSubCues, this.positionMs);
-          }
-          this.syncDanmakuClock(this.positionMs, playing);
-          this.checkUpNextTrigger();
-        },
-        onTimedText: (text: string) => {
-          if (gen !== this.videoLoadGeneration) { return; }
-          if (!this.activeSubIsExternal && this.selectedSubId !== 'off') {
-            this.activeSubtitleText = text;
-          }
-        },
-        onCompletion: () => {
-          if (gen !== this.videoLoadGeneration) { return; }
-          this.isPlaying = false;
-          this.stopVideoProgressTimer();
-          const resumeKey = buildPlaybackResumeKey(req);
-          if (resumeKey.length > 0) {
-            PlaybackPreferencesStore.clearLocalResumeMs(resumeKey);
-          }
-          this.dispatchVideoSync('finish', true, this.durationMs > 0 ? this.durationMs : this.positionMs);
-          if (!this.upNextDismissedForCurrent && this.videoQueueIdx + 1 < this.videoQueue.length) {
-            this.clearUpNextTimer();
-            this.showUpNextCard = false;
-            this.playNextVideoEpisode();
+    const localResume = PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
+    const initialResumeMs = startPosOverrideMs !== undefined
+      ? carriedStartMs
+      : Math.max(localResume, req.resumePositionMs ?? 0);
+    const effectiveStartMs = initialResumeMs > 30000 || startPosOverrideMs !== undefined ? initialResumeMs : 0;
+    let targetUrl = req.fdPath?.trim() || req.url;
+    let headers = req.headers ?? {};
+    try {
+      if (keepSource) {
+        targetUrl = this.preparedUrl;
+      } else {
+        if (this.transcodeSession) {
+          targetUrl = this.transcodeSession.playlist(this.quality, this.encodingDevice);
+          headers = this.transcodeSession.headers;
+        } else if (targetUrl.startsWith('file://') || targetUrl.startsWith('/')) {
+          if (RustCoreBridge.isStrmPath(targetUrl)) {
+            const parsed = resolveLocalStrmFile(targetUrl, req.cleanupTempOnClose === true);
+            if (!parsed) { throw new Error('STRM 无效'); }
+            targetUrl = parsed.url;
+            headers = parsed.headers;
+            req.activeRouteKind = 'strm_direct';
+            req.url = targetUrl;
+            req.headers = headers;
+            req.fdPath = undefined;
           } else {
-            this.controlsVisible = true;
-            this.syncImmersiveSystemBars(true);
+            this.openedVideoFd = openLocalPlaybackFd(targetUrl, req.cleanupTempOnClose === true);
+            if (!this.openedVideoFd) { throw new Error('无法读取本地视频'); }
+            targetUrl = '/proc/self/fd/' + this.openedVideoFd.fd.toString();
           }
-        },
-        onError: () => {
-          if (gen !== this.videoLoadGeneration) { return; }
-          const isStartupFailure = !this.videoStartedSent || this.positionMs <= 3000;
-          if (isStartupFailure && this.tryFallbackVideoRoute(req)) {
-            return;
-          }
-          if (
-            PlaybackPreferencesStore.getVideoEngine() === 'auto' &&
-            !this.didAutoFallbackEngine &&
-            isStartupFailure
-          ) {
-            this.didAutoFallbackEngine = true;
-            this.switchVideoEngine('native', '已自动切换至 AVPlayer 原生内核');
-            return;
-          }
-          this.videoLoadFailed = true;
-          this.videoReadyForControls = true;
-          this.isBuffering = false;
-          this.isPlaying = false;
-          this.stopVideoProgressTimer();
-          this.showTransientHud('xmark', '无法加载当前媒体流，请在右上角菜单切换内核重试');
         }
-      });
+        const source = new RemotePlaybackSource(targetUrl, headers);
+        this.remoteSource = source;
+        targetUrl = await source.open(req, this.transcodeSession !== null);
+        if (gen !== this.videoLoadGeneration || source !== this.remoteSource) { source.close(); return; }
+        if (source.durationMs !== undefined) {
+          req.bluRayDurationMs = source.durationMs;
+          this.durationMs = source.durationMs;
+          if (source.chapters.length > 0) { req.chapters = source.chapters; }
+        }
+        this.preparedUrl = targetUrl;
+      }
+    } catch {
+      if (gen !== this.videoLoadGeneration || this.recoverQuality() || this.tryFallbackVideoRoute(req)) { return; }
+      this.markVideoFailed();
       return;
     }
-
-    try {
-      const player = await media.createAVPlayer();
-      if (gen !== this.videoLoadGeneration) {
-        try { await player.release(); } catch { /* ignore */ }
-        return;
+    const cfg: EnhancedLoadConfig = {
+      url: targetUrl,
+      headers: {},
+      autoPlay: false,
+      speed: HARMONY_SPEED_VALUES[this.speedIndex] ?? 1.0,
+      forceSoftwareDecode: softwareDecodeRetry || PlaybackPreferencesStore.getDecodeMode() === 'sw_force',
+      largeBuffer: PlaybackPreferencesStore.getBufferProfile() === 'large'
+    };
+    let pendingResume = effectiveStartMs > 0;
+    const finishPreparation = (): void => {
+      if (gen !== this.videoLoadGeneration || this.videoLoadFailed) { return; }
+      this.videoReadyForControls = true;
+      this.isBuffering = false;
+      if (this.isPlaying) {
+        this.enhancedPlayer.play();
+        this.dispatchVideoSync(this.videoStartedSent ? 'resume' : 'start', false);
       }
-      this.videoPlayer = player;
-      let awaitingInitialSeek: boolean = false;
-      let preparedPlaybackStarted: boolean = false;
-
-      /** 初始定位完成后才兑现播放意图，避免准备阶段输出片头。 */
-      const startPreparedPlayback = (): void => {
-        if (gen !== this.videoLoadGeneration || awaitingInitialSeek || preparedPlaybackStarted || this.videoLoadFailed) {
-          return;
-        }
-        if (!this.isPlaying) { this.videoReadyForControls = true; this.isBuffering = false; return; }
-        preparedPlaybackStarted = true;
-        this.videoReadyForControls = true;
-        player.play().catch(() => {});
-        this.isPlaying = true;
-        this.pipController.updatePlayState(true);
-        this.startVideoProgressTimer();
-        this.resetControlsAutoHideTimer();
-      };
-
-      player.on('seekDone', (position: number) => {
-        if (gen !== this.videoLoadGeneration || !awaitingInitialSeek) { return; }
-        awaitingInitialSeek = false;
-        this.positionMs = Math.max(0, position);
-        this.isBuffering = false;
-        startPreparedPlayback();
-      });
-
-      player.on('videoSizeChange', (w: number, h: number) => {
+      if (!isHotSwitch && effectiveStartMs > 30000) { this.showResumeBanner(effectiveStartMs); }
+      this.startVideoProgressTimer();
+      this.resetControlsAutoHideTimer();
+      this.attachPipIfSupported();
+      this.inspectTracksAndApplyDefaults(targetUrl, req, gen).catch(() => {});
+    };
+    this.enhancedPlayer.load(cfg, {
+      onPrepared: (durMs: number) => {
+        if (gen !== this.videoLoadGeneration) { return; }
+        if (durMs > 0 && req.bluRayDurationMs === undefined) { this.durationMs = durMs; }
+        if (!pendingResume) { finishPreparation(); return; }
+        this.positionMs = effectiveStartMs;
+        if (!this.enhancedPlayer.seekTo(effectiveStartMs)) { this.markVideoFailed(); }
+      },
+      onSeekComplete: () => {
+        if (!pendingResume || gen !== this.videoLoadGeneration) { return; }
+        pendingResume = false;
+        finishPreparation();
+      },
+      onInterrupt: (resume: boolean) => {
+        if (gen !== this.videoLoadGeneration) { return; }
+        if (!resume && this.isPlaying) { this.interruptedVideoWhilePlaying = true; this.setVideoPlaying(false); }
+        if (resume && this.interruptedVideoWhilePlaying) { this.interruptedVideoWhilePlaying = false; this.setVideoPlaying(true); }
+      },
+      onVideoSizeChanged: (w: number, h: number) => {
         if (gen !== this.videoLoadGeneration) { return; }
         if (w > 0 && h > 0) {
           this.videoW = w;
           this.videoH = h;
-          this.pipController.updateVideoSize(w, h);
         }
-      });
-
-      player.on('durationUpdate', (dur: number) => {
+      },
+      onBufferingChanged: (buffering: boolean) => {
         if (gen !== this.videoLoadGeneration) { return; }
-        this.durationMs = req.bluRayDurationMs ?? Math.max(0, dur);
-      });
-
-      player.on('bufferingUpdate', (infoType: media.BufferingInfoType, _val: number) => {
-        if (gen !== this.videoLoadGeneration) { return; }
-        if (infoType === media.BufferingInfoType.CACHED_DURATION) {
-          this.infoBufferMs = _val;
-        } else if (infoType === media.BufferingInfoType.BUFFERING_START) {
-          this.isBuffering = true;
-        } else if (infoType === media.BufferingInfoType.BUFFERING_END) {
-          this.isBuffering = false;
+        this.isBuffering = buffering;
+      },
+      onProgress: (posMs: number, durMs: number, playing: boolean) => {
+        if (gen !== this.videoLoadGeneration || pendingResume || this.videoLoadFailed) { return; }
+        if (playing && !cfg.forceSoftwareDecode && !this.isDraggingSlider &&
+          this.panMode !== 'scrub' && this.retryUsingSoftwareDecode(req, effectiveStartMs, posMs)) {
+          return;
         }
-      });
-
-      player.on('subtitleUpdate', (info: media.SubtitleInfo) => {
-        if (gen !== this.videoLoadGeneration) { return; }
-        if (!this.activeSubIsExternal && this.selectedSubId !== 'off') {
-          this.activeSubtitleText = (info.text ?? '').trim();
+        this.isPlaying = playing;
+        if (playing) { this.schedulePlaybackSplash(); }
+        if (durMs > 0 && req.bluRayDurationMs === undefined) {
+          this.durationMs = durMs;
         }
-      });
-
-      player.on('audioInterrupt', (ev: audio.InterruptEvent) => {
-        if (gen !== this.videoLoadGeneration) { return; }
-        if (ev.forceType === audio.InterruptForceType.INTERRUPT_FORCE) {
-          if (
-            ev.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE ||
-            ev.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP
-          ) {
-            this.interruptedVideoWhilePlaying = this.isPlaying;
-            this.setVideoPlaying(false);
-          }
-        } else if (ev.hintType === audio.InterruptHint.INTERRUPT_HINT_RESUME && this.interruptedVideoWhilePlaying) {
-          this.interruptedVideoWhilePlaying = false;
-          this.setVideoPlaying(true);
-        }
-      });
-
-      player.on('audioOutputDeviceChangeWithInfo', (info: audio.AudioStreamDeviceChangeInfo) => {
-        if (gen !== this.videoLoadGeneration) { return; }
-        if (info.changeReason === audio.AudioStreamDeviceChangeReason.REASON_OLD_DEVICE_UNAVAILABLE && this.isPlaying) {
-          this.setVideoPlaying(false);
-        }
-      });
-
-      player.on('timeUpdate', (time: number) => {
-        if (gen !== this.videoLoadGeneration || awaitingInitialSeek) { return; }
         if (!this.isDraggingSlider && this.panMode !== 'scrub') {
-          this.positionMs = Math.max(0, time);
+          this.positionMs = posMs;
           if (this.durationMs > 0) {
-            this.progress = Math.min(100, Math.max(0, (this.positionMs / this.durationMs) * 100));
+            this.progress = Math.min(100, Math.max(0, (posMs / this.durationMs) * 100));
           }
         }
         if (this.activeSubIsExternal && this.selectedSubId !== 'off') {
           this.activeSubtitleText = findActiveSubtitleText(this.externalSubCues, this.positionMs);
         }
-        this.syncDanmakuClock(this.positionMs, this.isPlaying);
+        this.syncDanmakuClock(this.positionMs, playing);
         this.checkUpNextTrigger();
-      });
-
-      player.on('error', () => {
+      },
+      onTimedText: (text: string) => {
         if (gen !== this.videoLoadGeneration) { return; }
-        if (this.recoverQuality()) { return; }
-        const isStartupFailure = !this.videoStartedSent || this.positionMs <= 3000;
-        if (isStartupFailure) {
-          if (this.tryFallbackVideoRoute(req)) {
-            return;
-          }
-          if (!this.didAutoFallbackEngine) {
-            this.didAutoFallbackEngine = true;
-            this.switchVideoEngine('enhanced', '当前格式不兼容，已自动切换至 IJK 增强内核');
-            return;
-          }
+        if (!this.activeSubIsExternal && this.selectedSubId !== 'off') {
+          this.activeSubtitleText = text;
         }
-        this.videoLoadFailed = true;
-        this.videoReadyForControls = true;
-        this.isBuffering = false;
+      },
+      onCompletion: () => {
+        if (gen !== this.videoLoadGeneration) { return; }
         this.isPlaying = false;
         this.stopVideoProgressTimer();
-        this.showTransientHud('xmark', '无法加载当前媒体流，请在右上角菜单切换内核重试');
-      });
-
-      player.on('stateChange', (state: string) => {
-        if (gen !== this.videoLoadGeneration) { return; }
-        if (state === 'initialized') {
-          try {
-            const surfaceId = this.xComponentController.getXComponentSurfaceId();
-            if (surfaceId && surfaceId.length > 0) {
-              player.surfaceId = surfaceId;
-            }
-          } catch {
-            // ignore in headless preview
-          }
-          player.prepare().catch(() => {
-            if (gen === this.videoLoadGeneration) { this.recoverQuality(); }
-          });
-        } else if (state === 'prepared') {
-          this.isBuffering = false;
-          if (this.durationMs <= 0 && player.duration > 0) {
-            this.durationMs = player.duration;
-          }
-          if (player.width > 0 && player.height > 0) {
-            this.videoW = player.width;
-            this.videoH = player.height;
-          }
-          this.applyPlayerScaleType();
-          try {
-            player.setSpeed(HARMONY_SPEED_ENUMS[this.speedIndex]);
-          } catch {
-            // ignore
-          }
-
-          // 读取内封音轨与字幕轨道并应用播前偏好
-          this.inspectTracksAndApplyDefaults(player, req, gen).catch(() => {});
-
-          // 检查热切进度或本地 + 服务端断点续播
-          const localResume = PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
-          const resumeMs = startPosOverrideMs !== undefined ? carriedStartMs : Math.max(localResume, req.resumePositionMs ?? 0);
-          // 首次 seek 是异步操作，必须收到 seekDone 才能开始播放。
-          const needsInitialSeek = (startPosOverrideMs !== undefined && resumeMs > 0) ||
-            (resumeMs > 30000 && (this.durationMs <= 0 || resumeMs < this.durationMs * 0.95));
-          this.attachPipIfSupported();
-          if (needsInitialSeek) {
-            awaitingInitialSeek = true;
-            this.isBuffering = true;
-            try {
-              player.seek(resumeMs);
-              this.positionMs = resumeMs;
-              if (this.durationMs > 0) {
-                this.progress = Math.min(100, (resumeMs / this.durationMs) * 100);
-              }
-              if (!isHotSwitch && resumeMs > 30000) {
-                this.showResumeBanner(resumeMs);
-              }
-            } catch {
-              awaitingInitialSeek = false;
-              if (this.recoverQuality()) { return; }
-              this.videoLoadFailed = true;
-              this.isBuffering = false;
-              this.isPlaying = false;
-              this.showTransientHud('xmark', '无法恢复播放位置，请重试');
-            }
-            return;
-          }
-          startPreparedPlayback();
-        } else if (state === 'playing') {
-          this.videoReadyForControls = true;
-          this.schedulePlaybackSplash();
-          this.isBuffering = false;
-          this.isPlaying = true;
-          this.pipController.updatePlayState(true);
-          this.startVideoProgressTimer();
-          this.dispatchVideoSync(this.videoStartedSent ? 'resume' : 'start', false);
-          this.resetControlsAutoHideTimer();
-        } else if (state === 'paused') {
-          this.isPlaying = false;
-          this.pipController.updatePlayState(false);
-          // 保持 1 秒状态机心跳以支持暂停 12 秒保活与 15 分钟自动释放会话
-          this.startVideoProgressTimer();
-          this.dispatchVideoSync('pause', true);
-          this.clearControlsAutoHideTimer();
-        } else if (state === 'completed') {
-          this.isPlaying = false;
-          this.pipController.updatePlayState(false);
-          this.stopVideoProgressTimer();
-          const resumeKey = buildPlaybackResumeKey(req);
-          if (resumeKey.length > 0) {
-            PlaybackPreferencesStore.clearLocalResumeMs(resumeKey);
-          }
-          this.dispatchVideoSync('finish', true, this.durationMs > 0 ? this.durationMs : this.positionMs);
-          if (!this.upNextDismissedForCurrent && this.videoQueueIdx + 1 < this.videoQueue.length) {
-            this.clearUpNextTimer();
-            this.showUpNextCard = false;
-            this.playNextVideoEpisode();
-          } else {
-            this.controlsVisible = true;
-            this.syncImmersiveSystemBars(true);
-          }
+        const resumeKey = buildPlaybackResumeKey(req);
+        if (resumeKey.length > 0) {
+          PlaybackPreferencesStore.clearLocalResumeMs(resumeKey);
         }
-      });
+        this.dispatchVideoSync('finish', true, this.durationMs > 0 ? this.durationMs : this.positionMs);
+        if (!this.upNextDismissedForCurrent && this.videoQueueIdx + 1 < this.videoQueue.length) {
+          this.clearUpNextTimer();
+          this.showUpNextCard = false;
+          this.playNextVideoEpisode();
+        } else {
+          this.controlsVisible = true;
+          this.syncImmersiveSystemBars(true);
+        }
+      },
+      onError: () => {
+        if (gen !== this.videoLoadGeneration || this.recoverQuality()) { return; }
+        const isStartupFailure = !this.videoStartedSent || this.positionMs <= 3000;
+        if (isStartupFailure && this.tryFallbackVideoRoute(req)) {
+          return;
+        }
+        this.markVideoFailed();
+      }
+    });
+  }
 
-      const isLargeBuffer = PlaybackPreferencesStore.getBufferProfile() === 'large';
-      const strategy: media.PlaybackStrategy = {
-        preferredBufferDuration: isLargeBuffer ? 60 : 20,
-        // 断点尚未定位完成时不展示准备阶段的片头帧。
-        showFirstFrameOnPrepare: false
-      };
-      if (req.preferredAudioLang && req.preferredAudioLang.length > 0) {
-        strategy.preferredAudioLanguage = req.preferredAudioLang;
-      }
-      if (!req.disableSubtitles && req.preferredSubLang && req.preferredSubLang.length > 0) {
-        strategy.preferredSubtitleLanguage = req.preferredSubLang;
-      }
-
-      if (this.streamLoader) {
-        const direct = EmbyDirectSession.from(req);
-        if (!direct) { throw new Error('缺少直连信息'); }
-        await player.setMediaSource(this.streamLoader.source(direct.playlist(this.quality, this.encodingDevice)), strategy);
-        return;
-      }
-      const opened = await attachSourceToAvPlayer(player, req, strategy);
-      if (gen !== this.videoLoadGeneration) {
-        closeLocalPlaybackFd(opened);
-        return;
-      }
-      this.openedVideoFd = opened;
-    } catch {
-      if (gen !== this.videoLoadGeneration || this.recoverQuality()) { return; }
-      this.videoLoadFailed = true;
-      this.videoReadyForControls = true;
-      this.showTransientHud('xmark', '无法加载当前媒体流，请切换内核重试');
-      this.isBuffering = false;
-      this.isPlaying = false;
-    }
+  /** 线路全部失败时显式结束等待，允许在原位重试。 */
+  private markVideoFailed(): void {
+    this.videoLoadFailed = true;
+    this.videoReadyForControls = true;
+    this.isBuffering = false;
+    this.isPlaying = false;
+    this.stopVideoProgressTimer();
+    this.showTransientHud('xmark', '无法加载当前媒体流，请检查播放线路后重试');
   }
 
   /** 将系统小窗绑定到当前内核并在退出时释放对应会话。 */
@@ -1599,27 +1319,29 @@ export struct NativeMediaPlayerView {
     ).catch(() => {});
   }
 
+  /** 按 IJK 原始流索引恢复音轨与字幕选择。 */
   private async inspectTracksAndApplyDefaults(
-    player: media.AVPlayer,
+    targetUrl: string,
     req: HarmonyPlaybackRequest,
     gen: number
   ): Promise<void> {
+    const player = this.enhancedPlayer;
     const audioList: HarmonyAudioTrackOption[] = [];
     const embeddedSubs: HarmonySubtitleOption[] = [];
     try {
-      const descriptions = await player.getTrackDescription();
+      const descriptions = await RustCoreBridge.playbackTracks(targetUrl);
       if (gen !== this.videoLoadGeneration) {
         return;
       }
       for (let i = 0; i < descriptions.length; i++) {
         const desc = descriptions[i] as Record<string, Object>;
-        const trackIdx = Number(desc['track_index'] ?? i);
-        const trackType = Number(desc['track_type'] ?? -1);
+        const trackIdx = Number(desc['index'] ?? i);
+        const type = String(desc['type'] ?? '');
         const lang = String(desc['language'] ?? '').trim();
         const rawName = String(desc['track_name'] ?? '').trim();
-        const codec = String(desc['codec_mime'] ?? '').trim();
+        const codec = String(desc['codec_name'] ?? '').trim();
 
-        if (trackType === 0) {
+        if (type === 'audio') {
           const parts: string[] = [];
           if (rawName.length > 0) { parts.push(rawName); }
           if (lang.length > 0 && lang !== 'und') { parts.push(lang.toUpperCase()); }
@@ -1630,7 +1352,7 @@ export struct NativeMediaPlayerView {
             language: lang,
             codec: codec
           });
-        } else if (trackType === 2) {
+        } else if (type === 'timedtext' || type === 'subtitle') {
           const parts: string[] = [];
           if (rawName.length > 0) { parts.push(rawName); }
           if (lang.length > 0 && lang !== 'und') { parts.push(lang); }
@@ -1669,7 +1391,7 @@ export struct NativeMediaPlayerView {
       this.selectedAudioTrackIndex = chosenAudio.trackIndex;
       if (audioList.length > 1 && chosenAudio.trackIndex !== audioList[0].trackIndex) {
         try {
-          await player.selectTrack(chosenAudio.trackIndex);
+          player.selectTrack(chosenAudio.trackIndex);
         } catch {
           // ignore
         }
@@ -1732,60 +1454,18 @@ export struct NativeMediaPlayerView {
     }
   }
 
-  /** 为增强内核起播阶段匹配首选外挂字幕（遵循显式 URL -> 显式语言 -> 中文偏好优先级）。 */
-  private applyInitialExternalSubtitleForEnhanced(req: HarmonyPlaybackRequest): void {
-    const extList = this.subtitleOptions.filter((s: HarmonySubtitleOption) =>
-      s.isExternal && ((s.url ?? '').trim().length > 0 || s.localText !== undefined));
-    if (extList.length === 0) {
-      return;
-    }
-    if (req.preferredExternalSubUrl && req.preferredExternalSubUrl.trim().length > 0) {
-      const matchedByUrl = extList.find((s: HarmonySubtitleOption) => s.url === req.preferredExternalSubUrl);
-      if (matchedByUrl) {
-        this.selectSubtitleOption(matchedByUrl).catch(() => {});
-        return;
-      }
-    }
-    if (req.preferredSubLang && req.preferredSubLang.trim().length > 0) {
-      const targetLang = req.preferredSubLang.trim().toLowerCase();
-      const matchedByLang = extList.find((s: HarmonySubtitleOption) =>
-        s.language.toLowerCase() === targetLang || s.label.toLowerCase().includes(targetLang)
-      );
-      if (matchedByLang) {
-        this.selectSubtitleOption(matchedByLang).catch(() => {});
-        return;
-      }
-    }
-    if (PlaybackPreferencesStore.getPreferZhSub()) {
-      const zhSub = extList.find((s: HarmonySubtitleOption) => isChineseLanguageTrack(s.language, s.label));
-      if (zhSub) {
-        this.selectSubtitleOption(zhSub).catch(() => {});
-      }
-    }
-  }
-
   /** 读取当前视频最精确的实时播放毫秒位置，确保慢速外挂字幕下载完瞬间与画面帧零偏差对齐。 */
   private resolveLiveVideoPositionMs(): number {
-    if (this.activeEngineKind !== 'enhanced' && this.videoPlayer) {
-      try {
-        const live = this.videoPlayer.currentTime;
-        if (Number.isFinite(live) && live >= 0) {
-          return Math.max(0, live);
-        }
-      } catch {
-        // ignore invalid state
-      }
-    }
     return Math.max(0, this.positionMs);
   }
 
   /** 选取内封、本机或远程外挂字幕，迟到的读取不得替换已切换的轨道。 */
   private async selectSubtitleOption(opt: HarmonySubtitleOption | null): Promise<void> {
     const subSeq = ++this.subtitleLoadSeq;
-    const player = this.videoPlayer;
-    if (this.activeEmbeddedSubTrackIndex >= 0 && player) {
+    const player = this.enhancedPlayer;
+    if (this.activeEmbeddedSubTrackIndex >= 0) {
       try {
-        await player.deselectTrack(this.activeEmbeddedSubTrackIndex);
+        player.deselectTrack(this.activeEmbeddedSubTrackIndex);
       } catch {
         // ignore
       }
@@ -1837,12 +1517,12 @@ export struct NativeMediaPlayerView {
       const livePos = this.resolveLiveVideoPositionMs();
       this.positionMs = livePos;
       this.activeSubtitleText = findActiveSubtitleText(this.externalSubCues, livePos);
-    } else if (!opt.isExternal && opt.trackIndex !== undefined && player) {
+    } else if (!opt.isExternal && opt.trackIndex !== undefined) {
       this.isSubtitleLoading = false;
       this.activeSubIsExternal = false;
       this.activeEmbeddedSubTrackIndex = opt.trackIndex;
       try {
-        await player.selectTrack(opt.trackIndex);
+        player.selectTrack(opt.trackIndex);
       } catch {
         // ignore
       }
@@ -1856,14 +1536,8 @@ export struct NativeMediaPlayerView {
 
   private async selectAudioTrack(opt: HarmonyAudioTrackOption): Promise<void> {
     this.selectedAudioTrackIndex = opt.trackIndex;
-    if (this.videoPlayer) {
-      try {
-        await this.videoPlayer.selectTrack(opt.trackIndex);
-        this.showTransientHud('waveform', `已切换：${opt.label}`);
-      } catch {
-        // ignore
-      }
-    }
+    this.enhancedPlayer.selectTrack(opt.trackIndex);
+    this.showTransientHud('waveform', '已切换音轨 · ' + opt.label);
     if (this.videoStartedSent) {
       this.dispatchVideoSync('track_change', !this.isPlaying);
     }
@@ -1966,6 +1640,7 @@ export struct NativeMediaPlayerView {
       episodeNumber: stream.episodeNumber,
       year: stream.year,
       tmdbId: stream.tmdbId,
+      isoHint: isIsoTarget(stream.strmUrl),
       fileName: stream.fileName,
       fileSize: stream.fileSize
     };
@@ -1976,30 +1651,15 @@ export struct NativeMediaPlayerView {
     this.isPlaying = nextPlaying;
     this.syncDanmakuClock(this.positionMs, nextPlaying);
     this.pipController.updatePlayState(nextPlaying);
-    if (this.activeEngineKind === 'enhanced') {
-      if (nextPlaying) {
-        this.enhancedPlayer.play();
-        this.startVideoProgressTimer();
-        this.resetControlsAutoHideTimer();
-      } else {
-        this.enhancedPlayer.pause();
-        this.startVideoProgressTimer();
-        this.dispatchVideoSync('pause', true);
-        this.clearControlsAutoHideTimer();
-      }
-      return;
-    }
-    if (this.videoPlayer) {
-      if (nextPlaying) {
-        this.videoPlayer.play().catch(() => {});
-        this.startVideoProgressTimer();
-        this.resetControlsAutoHideTimer();
-      } else {
-        this.videoPlayer.pause().catch(() => {});
-        this.startVideoProgressTimer();
-        this.dispatchVideoSync('pause', true);
-        this.clearControlsAutoHideTimer();
-      }
+    if (nextPlaying) {
+      this.enhancedPlayer.play();
+      this.startVideoProgressTimer();
+      this.resetControlsAutoHideTimer();
+    } else {
+      this.enhancedPlayer.pause();
+      this.startVideoProgressTimer();
+      this.dispatchVideoSync('pause', true);
+      this.clearControlsAutoHideTimer();
     }
   }
 
@@ -2009,7 +1669,7 @@ export struct NativeMediaPlayerView {
       return;
     }
     if (!this.isPlaying && this.videoLoadFailed) {
-      this.initVideoPlayer(this.activeVideoReq, this.positionMs, this.activeEngineKind).catch(() => {});
+      this.initVideoPlayer(this.activeVideoReq, this.positionMs).catch(() => {});
       return;
     }
     this.setVideoPlaying(!this.isPlaying);
@@ -2027,15 +1687,7 @@ export struct NativeMediaPlayerView {
     if (this.activeSubIsExternal && this.selectedSubId !== 'off') {
       this.activeSubtitleText = findActiveSubtitleText(this.externalSubCues, clamped);
     }
-    if (this.activeEngineKind === 'enhanced') {
-      this.enhancedPlayer.seekTo(clamped);
-    } else if (this.videoPlayer) {
-      try {
-        this.videoPlayer.seek(clamped);
-      } catch {
-        // ignore
-      }
-    }
+    this.enhancedPlayer.seekTo(clamped);
     this.syncDanmakuClock(clamped, this.isPlaying);
     this.dispatchVideoSync('seek', !this.isPlaying, clamped);
   }
@@ -2088,22 +1740,14 @@ export struct NativeMediaPlayerView {
   }
 
   private applySpeedIndex(idx: number): void {
-    const clamped = Math.max(0, Math.min(HARMONY_SPEED_ENUMS.length - 1, idx));
+    const clamped = Math.max(0, Math.min(HARMONY_SPEED_VALUES.length - 1, idx));
     if (this.request.isAudio) {
       this.speedIndex = HarmonyAudioSession.shared().setSpeedIndex(clamped);
       return;
     }
     this.speedIndex = clamped;
     if (!this.isLongPressBoosting) {
-      if (this.activeEngineKind === 'enhanced') {
-        this.enhancedPlayer.setSpeed(HARMONY_SPEED_VALUES[clamped] ?? 1.0);
-      } else if (this.videoPlayer) {
-        try {
-          this.videoPlayer.setSpeed(HARMONY_SPEED_ENUMS[clamped]);
-        } catch {
-          // ignore
-        }
-      }
+      this.enhancedPlayer.setSpeed(HARMONY_SPEED_VALUES[clamped] ?? 1.0);
     }
     this.syncDanmakuClock(this.positionMs, this.isPlaying);
     this.showTransientHud('timer', `倍速：${HARMONY_SPEED_LABELS[clamped]}`);
@@ -2333,33 +1977,15 @@ export struct NativeMediaPlayerView {
     if (generation !== this.infoGeneration || !this.infoMode) { return; }
     const sample = new PlaybackInformation();
     sample.resolution(this.videoW, this.videoH);
-    const player = this.videoPlayer;
-    if (this.activeEngineKind === 'enhanced') {
-      sample.add('video', '解码器', 'IJK');
-      this.enhancedPlayer.samplePlaybackInfo(sample);
-    } else if (player) {
-      sample.add('video', '解码器', 'AVPlayer');
-      sample.measure('realtime', '缓冲', this.infoBufferMs / 1000, '秒');
-      try {
-        const selected = await player.getSelectedTracks();
-        if (generation !== this.infoGeneration || player !== this.videoPlayer) { return; }
-        const descriptions = await player.getTrackDescription();
-        for (let i = 0; i < descriptions.length; i++) {
-          const desc = descriptions[i] as Record<string, Object>;
-          if (selected.includes(Number(desc['track_index'] ?? i))) { sample.track(desc); }
-        }
-      } catch { /* 部分流不提供轨道详情，保留尺寸。 */ }
-    }
-    if (generation !== this.infoGeneration || player !== this.videoPlayer) { return; }
+    sample.add('video', '解码器', 'IJK');
+    this.enhancedPlayer.samplePlaybackInfo(sample);
     if (this.infoMode === 'panel') {
       const speed = this.isLongPressBoosting ? 2 : HARMONY_SPEED_VALUES[this.speedIndex];
       if (speed > 0) { sample.add('realtime', '播放速度', speed.toString() + '×'); }
       sample.measure('bluray', '章节', this.videoChapters().length, '个', 0);
-      if (this.activeEngineKind === 'native') {
-        sample.measure('bluray', '音轨', this.audioTrackOptions.length, '条', 0);
-      }
+      sample.measure('bluray', '音轨', this.audioTrackOptions.length, '条', 0);
       sample.measure('bluray', '字幕', this.subtitleOptions.length, '条', 0);
-      if (!this.streamLoader) { sample.add('file', '文件名', this.activeVideoReq.fileName ?? ''); }
+      if (!this.transcodeSession) { sample.add('file', '文件名', this.activeVideoReq.fileName ?? ''); }
       if (new PlaybackInfoOptions(this.infoSettings).enabled('system')) { this.appendDeviceInfo(sample); }
     }
     this.infoSample = sample;
@@ -2415,20 +2041,9 @@ export struct NativeMediaPlayerView {
     if (this.request.isAudio || this.isLocked || !this.isPlaying) {
       return;
     }
-    if (this.activeEngineKind !== 'enhanced' && !this.videoPlayer) {
-      return;
-    }
     this.savedSpeedBeforeBoost = this.speedIndex;
     this.isLongPressBoosting = true;
-    if (this.activeEngineKind === 'enhanced') {
-      this.enhancedPlayer.setSpeed(2.0);
-    } else if (this.videoPlayer) {
-      try {
-        this.videoPlayer.setSpeed(HARMONY_SPEED_ENUMS[BOOST_2X_SPEED_INDEX]);
-      } catch {
-        // ignore
-      }
-    }
+    this.enhancedPlayer.setSpeed(2.0);
   }
 
   private handleLongPressEnd(): void {
@@ -2436,15 +2051,7 @@ export struct NativeMediaPlayerView {
       return;
     }
     this.isLongPressBoosting = false;
-    if (this.activeEngineKind === 'enhanced') {
-      this.enhancedPlayer.setSpeed(HARMONY_SPEED_VALUES[this.savedSpeedBeforeBoost] ?? 1.0);
-    } else if (this.videoPlayer) {
-      try {
-        this.videoPlayer.setSpeed(HARMONY_SPEED_ENUMS[this.savedSpeedBeforeBoost]);
-      } catch {
-        // ignore
-      }
-    }
+    this.enhancedPlayer.setSpeed(HARMONY_SPEED_VALUES[this.savedSpeedBeforeBoost] ?? 1.0);
   }
 
   private handlePanStart(ev: GestureEvent): void {
@@ -2507,15 +2114,7 @@ export struct NativeMediaPlayerView {
       const delta = -ev.offsetY / Math.max(160, areaH * 0.72);
       const nextV = Math.min(1.0, Math.max(0.0, this.volumeStart + delta));
       this.gestureVolume = nextV;
-      if (this.activeEngineKind === 'enhanced') {
-        this.enhancedPlayer.setVolume(nextV);
-      } else if (this.videoPlayer) {
-        try {
-          this.videoPlayer.setVolume(nextV);
-        } catch {
-          // ignore
-        }
-      }
+      this.enhancedPlayer.setVolume(nextV);
       this.showTransientHud(
         nextV <= 0.01 ? 'speaker_slash_fill' : 'speaker_wave_2_fill',
         `音量 ${Math.round(nextV * 100)}%`,
@@ -3235,15 +2834,13 @@ export struct NativeMediaPlayerView {
               ? '音轨选择'
               : (this.activeSheetKind === 'speed'
                 ? '播放倍速'
-                : (this.activeSheetKind === 'engine'
-                  ? '更多播放选项'
                   : (this.activeSheetKind === 'cast'
                     ? '投屏与音频流转'
                     : (this.activeSheetKind === 'danmakuSettings'
                       ? '弹幕设置'
                       : (this.activeSheetKind === 'danmakuMatch'
                         ? '搜索弹幕剧集'
-                        : (this.request.isAudio ? '播放队列' : '剧集选集')))))))
+                        : (this.request.isAudio ? '播放队列' : '剧集选集'))))))
         )
           .fontSize(17)
           .fontWeight(FontWeight.Bold)
@@ -3274,7 +2871,7 @@ export struct NativeMediaPlayerView {
                 this.showPlayerSheet = false;
                 this.handleToggleAspectFill();
               })
-              if (this.pipSupported && this.activeEngineKind === 'native') {
+              if (this.pipSupported) {
                 this.videoMoreOption($r('sys.symbol.dual_view_PIP'), '小窗播放', () => {
                   this.showPlayerSheet = false;
                   this.handleStartManualPip();
@@ -3313,7 +2910,9 @@ export struct NativeMediaPlayerView {
                 this.showPlayerSheet = false; this.playNextVideoEpisode();
               })
             }
-            this.videoMoreOption($r('sys.symbol.dot_grid_2x2'), '切换播放内核', () => this.openSheet('engine'))
+            if (this.activeRouteServer.length > 0 && this.routeSummaryLabel().length > 0) {
+              Text(this.routeSummaryLabel()).fontSize(13).fontColor('#99FFFFFF').width('100%')
+            }
           }.width('100%').padding({ left: 16, right: 16, bottom: 20 })
         }.align(Alignment.Top).width('100%').layoutWeight(1)
       } else if (this.activeSheetKind === 'quality') {
@@ -3321,15 +2920,11 @@ export struct NativeMediaPlayerView {
           Column({ space: 8 }) {
             Text(this.videoW > 0 && this.videoH > 0 ? '实际解码 · ' + this.videoW.toString() + ' × ' + this.videoH.toString() : '等待画面')
               .fontSize(14).fontColor('#B3FFFFFF')
-            if (!EmbyStreamLoader.supported()) {
-              Text('切换画质需要 HarmonyOS API 18 或更高版本').fontSize(14).fontColor('#B3FFFFFF')
-            } else {
-              ForEach(EMBY_LEVELS, (level: EmbyQuality) => {
-                this.videoMoreOption($r('sys.symbol.TV_tv'), (this.quality.height === level.height ? '✓ ' : '') + level.label, () => {
-                  this.changeQuality(level).catch(() => {});
-                })
-              }, (level: EmbyQuality) => level.label)
-            }
+            ForEach(EMBY_LEVELS, (level: EmbyQuality) => {
+              this.videoMoreOption($r('sys.symbol.TV_tv'), (this.quality.height === level.height ? '✓ ' : '') + level.label, () => {
+                this.changeQuality(level).catch(() => {});
+              })
+            }, (level: EmbyQuality) => level.label)
             if (this.qualityNotice.length > 0) { Text(this.qualityNotice).fontSize(14).fontColor('#FFB84D') }
           }.width('100%').padding({ left: 16, right: 16, bottom: 20 })
         }.align(Alignment.Top).width('100%').layoutWeight(1)
@@ -3581,80 +3176,6 @@ export struct NativeMediaPlayerView {
         .width('100%')
         .layoutWeight(1)
         .padding({ left: 16, right: 16, bottom: 20 })
-      } else if (this.activeSheetKind === 'engine') {
-        Column({ space: 10 }) {
-          if (this.activeRouteServer.length > 0 && this.routeSummaryLabel().length > 0) {
-            Row() {
-              Text('播放方式')
-                .fontSize(13.5)
-                .fontColor('#99FFFFFF')
-                .layoutWeight(1)
-              Text(this.routeSummaryLabel())
-                .fontSize(13.5)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(Color.White)
-            }
-            .width('100%')
-            .padding({ left: 16, right: 16, top: 11, bottom: 11 })
-            .borderRadius(14)
-            .backgroundColor('#18FFFFFF')
-          }
-
-          Text('切换内核时自动保留当前进度且不中断媒体服务器正在播放状态')
-            .fontSize(12)
-            .fontColor('#99FFFFFF')
-            .width('100%')
-
-          Row() {
-            Column({ space: 3 }) {
-              Text('AVPlayer 原生内核')
-                .fontSize(15)
-                .fontWeight(this.activeEngineKind === 'native' ? FontWeight.Bold : FontWeight.Regular)
-                .fontColor(this.activeEngineKind === 'native' ? '#317AF7' : Color.White)
-              Text('系统硬解省电秒开，完整支持画中画小窗')
-                .fontSize(12)
-                .fontColor('#99FFFFFF')
-            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            if (this.activeEngineKind === 'native') {
-              SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor(['#317AF7'])
-            }
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 13, bottom: 13 })
-          .borderRadius(14)
-          .backgroundColor(this.activeEngineKind === 'native' ? '#26317AF7' : '#18FFFFFF')
-          .onClick(() => {
-            this.showPlayerSheet = false;
-            this.switchVideoEngine('native');
-          })
-
-          Row() {
-            Column({ space: 3 }) {
-              Text('IJK 增强内核（FFmpeg）')
-                .fontSize(15)
-                .fontWeight(this.activeEngineKind === 'enhanced' ? FontWeight.Bold : FontWeight.Regular)
-                .fontColor(this.activeEngineKind === 'enhanced' ? '#317AF7' : Color.White)
-              Text('补齐 MKV / TS / FLV 与 DTS / TrueHD / AC3 / EAC3 及软解')
-                .fontSize(12)
-                .fontColor('#99FFFFFF')
-            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            if (this.activeEngineKind === 'enhanced') {
-              SymbolGlyph($r('sys.symbol.checkmark')).fontSize(18).fontColor(['#317AF7'])
-            }
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 13, bottom: 13 })
-          .borderRadius(14)
-          .backgroundColor(this.activeEngineKind === 'enhanced' ? '#26317AF7' : '#18FFFFFF')
-          .onClick(() => {
-            this.showPlayerSheet = false;
-            this.switchVideoEngine('enhanced');
-          })
-
-
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 20 })
       } else if (this.activeSheetKind === 'cast') {
         Column({ space: 10 }) {
           Text('通过鸿蒙无线投屏（Cast+）或播控中心流转，可将音视频输出至智慧屏、电视或无线音箱。')
@@ -3668,7 +3189,7 @@ export struct NativeMediaPlayerView {
                 .fontSize(15)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Color.White)
-              Text('兼容全部播放内核、外挂字幕与实时弹幕')
+              Text('支持外挂字幕与实时弹幕')
                 .fontSize(12)
                 .fontColor('#99FFFFFF')
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
@@ -4158,32 +3679,22 @@ export struct NativeMediaPlayerView {
       if (this.request.isAudio) {
         this.fullMusicStageBuilder()
       } else {
-        // 视频渲染表面层（按活动内核挂载系统 AVPlayer XComponent 或 IJK NAPI XComponent）
+        // 播放和系统小窗共用 IJK 的画面表面。
         Stack({ alignContent: Alignment.Center }) {
-          if (this.activeEngineKind === 'enhanced') {
-            XComponent({
-              id: this.ijkSurfaceId,
-              type: XComponentType.SURFACE,
+          XComponent({
+            id: this.ijkSurfaceId,
+            type: XComponentType.SURFACE,
+            controller: this.xComponentController,
               libraryname: 'ijkplayer_napi'
+          })
+            .onLoad((ctx?: object) => {
+              if (ctx) {
+                this.enhancedPlayer.bindSurfaceContext(this.ijkSurfaceId, ctx);
+              }
             })
-              .onLoad((ctx?: object) => {
-                if (ctx) {
-                  this.enhancedPlayer.bindSurfaceContext(this.ijkSurfaceId, ctx);
-                }
-              })
-              .width(this.videoSurfaceWidth())
-              .height(this.videoSurfaceHeight())
-              .backgroundColor(Color.Black)
-          } else {
-            XComponent({
-              id: 'mp_harmony_video_surface',
-              type: XComponentType.SURFACE,
-              controller: this.xComponentController
-            })
-              .width(this.videoSurfaceWidth())
-              .height(this.videoSurfaceHeight())
-              .backgroundColor(Color.Black)
-          }
+            .width(this.videoSurfaceWidth())
+            .height(this.videoSurfaceHeight())
+            .backgroundColor(Color.Black)
         }
         .width('100%')
         .height('100%')
@@ -4497,7 +4008,7 @@ export struct NativeMediaPlayerView {
                     this.scaleMode !== 'fit',
                     () => this.handleToggleAspectFill()
                   )
-                  this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported && this.activeEngineKind === 'native')
+                  this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported)
                   this.videoControlIcon($r('sys.symbol.TV_tv'), '投屏', false, () => this.openSheet('cast'))
                 }
                 this.videoControlIcon($r('sys.symbol.dot_grid_1x2'), '更多播放选项', false, () => this.openSheet('more'))

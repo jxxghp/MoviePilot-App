@@ -24,6 +24,13 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+#[cfg(feature = "bluray")]
+mod remote;
+#[cfg(feature = "bluray")]
+use remote::RemoteSource;
+#[cfg(feature = "bluray")]
+pub use remote::remote_media_json;
+
 const MAX_STREAMS: usize = 4;
 const MAX_CONNECTIONS: usize = 8;
 const READ_CHUNK: u64 = 512 * 1024;
@@ -110,6 +117,10 @@ struct Resource {
 enum Reader {
     Smb(Box<FileReader>),
     #[cfg(feature = "bluray")]
+    Remote(Arc<RemoteSource>),
+    #[cfg(feature = "bluray")]
+    Segment(Bytes),
+    #[cfg(feature = "bluray")]
     Bluray(Arc<Mutex<super::bluray::DiscStream>>, u64),
 }
 
@@ -119,6 +130,10 @@ impl Reader {
         match self {
             Self::Smb(reader) => reader.size(),
             #[cfg(feature = "bluray")]
+            Self::Remote(source) => source.size,
+            #[cfg(feature = "bluray")]
+            Self::Segment(data) => data.len() as u64,
+            #[cfg(feature = "bluray")]
             Self::Bluray(_, size) => *size,
         }
     }
@@ -126,6 +141,21 @@ impl Reader {
     /// SMB 使用异步请求，原盘读取留在阻塞 I/O 线程。
     async fn read_at(&self, offset: u64, length: u64) -> io::Result<Vec<u8>> {
         match self {
+            #[cfg(feature = "bluray")]
+            Self::Segment(data) => Ok(data[offset as usize..(offset + length) as usize].to_vec()),
+            #[cfg(feature = "bluray")]
+            Self::Remote(source) => {
+                let source = Arc::clone(source);
+                tokio::task::spawn_blocking(move || {
+                    let data = (source.fetch)(format!("{}-{}", offset, offset + length - 1));
+                    if data.len() as u64 != length {
+                        return Err(io::Error::other("short read"));
+                    }
+                    Ok(data)
+                })
+                .await
+                .map_err(io::Error::other)?
+            }
             Self::Smb(reader) => reader
                 .read_at(offset, length)
                 .await
@@ -152,7 +182,7 @@ impl Reader {
                 let _ = reader.close().await;
             }
             #[cfg(feature = "bluray")]
-            Self::Bluray(_, _) => {}
+            Self::Bluray(_, _) | Self::Remote(_) | Self::Segment(_) => {}
         }
     }
 }
@@ -309,7 +339,7 @@ async fn listen(listener: TcpListener, resource: Arc<Resource>, cancel: &Cancell
                 connections.spawn(async move {
                     let service = service_fn(move |request| {
                         let resource = resource.clone();
-                        async move { Ok::<_, Infallible>(respond(request, resource)) }
+                        async move { Ok::<_, Infallible>(respond(request, resource).await) }
                     });
                     let _ = http1::Builder::new()
                         .keep_alive(false)
@@ -325,7 +355,7 @@ async fn listen(listener: TcpListener, resource: Arc<Resource>, cancel: &Cancell
 }
 
 /// 校验本机地址和随机资源路径后，根据 HEAD 或 GET 返回标准 Range 语义。
-fn respond(request: Request<Incoming>, resource: Arc<Resource>) -> Response<Body> {
+async fn respond(request: Request<Incoming>, resource: Arc<Resource>) -> Response<Body> {
     let blank = |status| {
         Response::builder()
             .status(status)
@@ -333,8 +363,7 @@ fn respond(request: Request<Incoming>, resource: Arc<Resource>) -> Response<Body
             .body(empty_body())
             .expect("static response")
     };
-    if request.uri().path_and_query().map(|value| value.as_str()) != Some(resource.path.as_str())
-        || request.uri().scheme().is_some()
+    if request.uri().scheme().is_some()
         || request
             .headers()
             .get(HOST)
@@ -350,6 +379,24 @@ fn respond(request: Request<Incoming>, resource: Arc<Resource>) -> Response<Body
             hyper::header::HeaderValue::from_static("GET, HEAD"),
         );
         return response;
+    }
+    let path = request
+        .uri()
+        .path_and_query()
+        .map(|value| value.as_str())
+        .unwrap_or_default();
+    #[cfg(feature = "bluray")]
+    let resource = match &resource.reader {
+        Reader::Remote(source) if source.size == 0 => {
+            let Some(segment) = source.load_segment(path).await else {
+                return blank(StatusCode::NOT_FOUND);
+            };
+            Arc::new(segment)
+        }
+        _ => resource,
+    };
+    if path != resource.path {
+        return blank(StatusCode::NOT_FOUND);
     }
     let size = resource.reader.size();
     let mut response = Response::builder()

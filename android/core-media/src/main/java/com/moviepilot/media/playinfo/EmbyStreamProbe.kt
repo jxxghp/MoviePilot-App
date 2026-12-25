@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * Emby / Jellyfin 静态流信息：原生内核拿不到 DV Profile、HDR10+、位深、声道布局，
+ * Emby / Jellyfin 静态流信息：补充 DV Profile、HDR10+、位深、声道布局，
  * 这里直连服务器的 PlaybackInfo 补一次，失败就返回 null，面板对应行继续显示占位符。
  *
  * 只在面板首次打开时拉取，并按 服务器+条目+媒体源 缓存，避免每次打开都打服务器。
@@ -26,7 +26,7 @@ data class EmbyAudioStream(
     val spatialFormat: String? = null,
 )
 
-/** 媒体源静态流信息汇总：原生内核缺失的 HDR / 容器 / 位深等字段。 */
+/** 媒体源静态流信息汇总：补充当前轨道缺失的 HDR / 容器 / 位深等字段。 */
 data class EmbyStreamInfo(
     val container: String? = null,
     val videoRangeType: String? = null,

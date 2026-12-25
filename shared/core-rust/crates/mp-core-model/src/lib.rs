@@ -5,10 +5,11 @@ pub mod audio_metadata;
 pub mod cloudflare_oauth;
 pub mod danmaku;
 pub mod deep_link;
+pub mod external_player;
 pub mod markdown;
 pub mod medals;
 pub mod passkey;
-pub mod playback_engine;
+pub use external_player::ExternalPlayerUrl;
 pub mod playback_route;
 pub mod playback_sync;
 pub mod server_address;
@@ -37,10 +38,6 @@ pub use passkey::{
     PasskeyCallbackOutcome, PasskeyErrorCode, PreparedPasskeyRequest, decode_state_hex_32,
     is_passkey_secure_origin, parse_passkey_provider_enabled, prepare_passkey_request,
     supports_passkey_frontend_marker, verify_passkey_callback,
-};
-pub use playback_engine::{
-    BufferProfile, DecodeMode, EngineResolutionInput, EngineResolutionPlan, PlatformKind,
-    PlaybackEngineChoice, PlaybackEngineRouter, ResolvedPlaybackEngine,
 };
 pub use playback_route::{
     DEFAULT_LAN_PREFERRED_MAX_LATENCY_MS, PlaybackRouteCandidate, PlaybackRouteKind,

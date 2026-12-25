@@ -145,10 +145,6 @@
       "value": "重新整理帳號狀態"
     },
     {
-      "name": "mp_08128200",
-      "value": "僅全能增強核心支援視訊強制軟解，系統原生核心僅支援硬解或音訊軟解"
-    },
-    {
       "name": "mp_082dd865",
       "value": "自訂標頭權杖"
     },
@@ -349,10 +345,6 @@
       "value": "系統與擴充"
     },
     {
-      "name": "mp_112c8584",
-      "value": "全能增強核心"
-    },
-    {
       "name": "mp_1135a57a",
       "value": "豆瓣熱映"
     },
@@ -459,10 +451,6 @@
     {
       "name": "mp_15af8908",
       "value": "刮削失敗"
-    },
-    {
-      "name": "mp_15cdd697",
-      "value": "系統原生核心"
     },
     {
       "name": "mp_162ffa3f",
@@ -2037,10 +2025,6 @@
       "value": "整理與目錄"
     },
     {
-      "name": "mp_58d5873b",
-      "value": "播放核心"
-    },
-    {
       "name": "mp_591f3aa5",
       "value": "移動"
     },
@@ -2465,10 +2449,6 @@
       "value": "請輸入用戶名和密碼。"
     },
     {
-      "name": "mp_6b7f2134",
-      "value": "目前格式不相容，已自動切換至 %s"
-    },
-    {
       "name": "mp_6ba4b7be",
       "value": "繼續觀看？"
     },
@@ -2873,16 +2853,8 @@
       "value": "類型（依副檔名）"
     },
     {
-      "name": "mp_8150b51b",
-      "value": "目前格式不相容，已自動切換全能核心"
-    },
-    {
       "name": "mp_81a0b3a0",
       "value": "目錄與檔案"
-    },
-    {
-      "name": "mp_81c80048",
-      "value": "播放核心與解碼"
     },
     {
       "name": "mp_81d56e3e",
@@ -3909,10 +3881,6 @@
       "value": "忽略 ASS 字幕特效樣式"
     },
     {
-      "name": "mp_avplayer_acd36c1d",
-      "value": "AVPlayer 原生"
-    },
-    {
       "name": "mp_b03887f2",
       "value": "整理佇列"
     },
@@ -3983,10 +3951,6 @@
     {
       "name": "mp_b4672d23",
       "value": "頁面狀態"
-    },
-    {
-      "name": "mp_b4a74a0e",
-      "value": "切換播放核心"
     },
     {
       "name": "mp_b4d9b610",
@@ -4715,10 +4679,6 @@
     {
       "name": "mp_d1edda3e",
       "value": "啓用當前帳號"
-    },
-    {
-      "name": "mp_d1ef28a0",
-      "value": "無法載入目前媒體串流，請檢查網路連線或在右上角選單中切換播放核心重試。"
     },
     {
       "name": "mp_d2052a57",
@@ -5485,10 +5445,6 @@
       "value": "媒體伺服器直連優先"
     },
     {
-      "name": "mp_eb562977",
-      "value": "自動選擇播放引擎"
-    },
-    {
       "name": "mp_eb88ff57",
       "value": "已安裝"
     },
@@ -6205,10 +6161,6 @@
       "value": "忽略時長 (ignore_duration)"
     },
     {
-      "name": "mp_ijk_dda147c6",
-      "value": "IJK 增強"
-    },
-    {
       "name": "mp_ipv6_local_ec409aad",
       "value": "此 IPv6 地址包含網卡標識，網頁無法使用。請改用 .local 主機名或其他可訪問的地址。"
     },
@@ -6253,16 +6205,8 @@
       "value": "Material You 桌布取色"
     },
     {
-      "name": "mp_media3_f7911ba3",
-      "value": "Media3 原生"
-    },
-    {
       "name": "mp_mib_82530aba",
       "value": "最小檔案大小 (MiB)"
-    },
-    {
-      "name": "mp_mkv_d2679df8",
-      "value": "一般影片與音樂走系統原生核心省電秒開；MKV、多聲道原盤或特效字幕自動切至全能核心"
     },
     {
       "name": "mp_moviepilot_00c24418",
@@ -6375,10 +6319,6 @@
     {
       "name": "mp_mp_559ec70d",
       "value": "MP 系統通知"
-    },
-    {
-      "name": "mp_mpv_0f7c51b4",
-      "value": "MPV 全能"
     },
     {
       "name": "mp_nas_23c593cb",

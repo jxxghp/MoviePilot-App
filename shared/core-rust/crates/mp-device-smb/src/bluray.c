@@ -170,15 +170,8 @@ int mp_bluray_dup_fd(int fd, int is_directory) {
     return fcntl(fd, F_DUPFD_CLOEXEC, 0);
 }
 
-/** 打开授权来源并检查盘型。受保护的光盘交给上层显示明确提示。 */
-BLURAY *mp_bluray_open(int *fd, int is_directory, int *error) {
-    *error = 1;
-    BLURAY *disc = bd_init();
-    if (!disc) {
-        return NULL;
-    }
-    int opened = is_directory ? bd_open_files(disc, fd, open_dir, open_file)
-                              : bd_open_stream(disc, fd, read_blocks);
+/** 本地和远端镜像共用盘型与保护状态检查。 */
+static BLURAY *check_disc(BLURAY *disc, int opened, int *error) {
     const BLURAY_DISC_INFO *info = opened ? bd_get_disc_info(disc) : NULL;
     if (info && info->bluray_detected) {
         if (!info->aacs_detected && !info->bdplus_detected) {
@@ -189,6 +182,26 @@ BLURAY *mp_bluray_open(int *fd, int is_directory, int *error) {
     }
     bd_close(disc);
     return NULL;
+}
+
+/** 打开授权来源并检查盘型。受保护的光盘交给上层显示明确提示。 */
+BLURAY *mp_bluray_open(int *fd, int is_directory, int *error) {
+    *error = 1;
+    BLURAY *disc = bd_init();
+    if (!disc) {
+        return NULL;
+    }
+    int opened = is_directory ? bd_open_files(disc, fd, open_dir, open_file)
+                              : bd_open_stream(disc, fd, read_blocks);
+    return check_disc(disc, opened, error);
+}
+
+/** 仅通过调用方提供的有界区间回调读取网络镜像，不持有远端地址或请求头。 */
+BLURAY *mp_bluray_open_remote(void *source, int (*reader)(void *, void *, int, int), int *error) {
+    *error = 1;
+    BLURAY *disc = bd_init();
+    if (!disc) return NULL;
+    return check_disc(disc, bd_open_stream(disc, source, reader), error);
 }
 
 /** 填充已解析的列表编号、时长和章节起点，Rust 无需依赖 C 结构体布局。 */

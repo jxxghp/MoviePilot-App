@@ -719,6 +719,8 @@ fun MediaServerLibraryScreen(
                                                         episodeNumber = manifest.episodeNumber,
                                                         year = manifest.year,
                                                         tmdbId = manifest.tmdbId,
+                                                        isoHint = com.moviepilot.media.bluray.isIsoTarget(manifest.strmUrl),
+                                                        probeDisc = manifest.strmUrl != null,
                                                         fileName = manifest.fileName,
                                                         fileSize = manifest.fileSize,
                                                     ),

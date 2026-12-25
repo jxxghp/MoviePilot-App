@@ -242,8 +242,9 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     title = try container.decode(String.self, forKey: .title)
     contentUrl = try container.decode(URL.self, forKey: .contentUrl)
     let rawStrm = try container.decodeIfPresent(String.self, forKey: .strmUrl)
-    strmUrl = rawStrm.flatMap(PlayableMediaFormat.sanitizeDirectStreamURL)
-    customHeaders = [:]
+    let pointer = rawStrm.flatMap { PlayableMediaFormat.parseStrmContent($0) }
+    strmUrl = pointer?.url
+    customHeaders = pointer?.headers ?? [:]
     mediaType = try container.decodeIfPresent(String.self, forKey: .mediaType)
     artist = try container.decodeIfPresent(String.self, forKey: .artist)
     album = try container.decodeIfPresent(String.self, forKey: .album)
@@ -272,7 +273,28 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     fileNameHint = fileName
   }
 
-  /// 按用户「STRM 直链播放」开关返回优先起播地址。
+  /// 代理地址可能没有后缀，使用已校验的目标路径或文件名判断原盘。
+  var isISOImage: Bool {
+    [strmUrl, contentUrl].contains { $0?.pathExtension.lowercased() == "iso" }
+      || playbackRoutes.contains { route in
+        route.kind == .strmDirect && URL(string: route.url)?.pathExtension.lowercased() == "iso"
+      }
+      || [fileName, fileNameHint].contains { $0?.lowercased().hasSuffix(".iso") == true }
+  }
+
+  /// 只有无法从文件名判断格式的 STRM 才需要探测卷标。
+  var isStreamPointer: Bool {
+    strmUrl != nil || playbackRoutes.contains { $0.kind == .strmDirect }
+      || [fileName, fileNameHint].contains { $0?.lowercased().hasSuffix(".strm") == true }
+  }
+
+  /// STRM 中的附加请求头只属于该直链，代理或其他媒体服务器使用各自的凭据。
+  func streamHeaders(for url: URL) -> [String: String] {
+    if let strmUrl, url != strmUrl { return [:] }
+    return customHeaders
+  }
+
+  /// 按用户的 STRM 偏好选择实际线路。
   func preferredPlaybackURL(strmDirectEnabled: Bool) -> URL {
     if strmDirectEnabled, let strmUrl {
       return strmUrl
@@ -925,7 +947,17 @@ final class MediaPlaybackClient {
         }
         continue
       }
-      candidates.append(route)
+      if route.kind == .strmDirect, route.url == manifest.strmUrl?.absoluteString,
+        !manifest.customHeaders.isEmpty
+      {
+        candidates.append(
+          PlaybackRouteCandidate(
+            kind: route.kind, url: route.url, probeUrl: route.probeUrl,
+            headers: manifest.customHeaders.merging(route.headers) { _, explicit in explicit },
+            priority: route.priority, requiresSameOriginAuth: route.requiresSameOriginAuth))
+      } else {
+        candidates.append(route)
+      }
     }
     if let strmUrl = manifest.strmUrl,
       !candidates.contains(where: { $0.kind == .strmDirect })
@@ -1150,7 +1182,9 @@ final class MediaPlaybackClient {
       throw MediaPlaybackError.unavailable
     }
     guard address.contains(url) else {
-      return EngineMediaSource(url: url, headers: customHeaders)
+      return EngineMediaSource(
+        url: url, headers: customHeaders, isoImage: manifest?.isISOImage == true,
+        probeDisc: manifest?.isStreamPointer == true)
     }
     guard let cookie = resourceCookie else {
       throw MediaPlaybackError.unavailable
@@ -1168,7 +1202,9 @@ final class MediaPlaybackClient {
     where !headers.keys.contains(where: { $0.caseInsensitiveCompare(key) == .orderedSame }) {
       headers[key] = value
     }
-    return EngineMediaSource(url: url, headers: headers)
+    return EngineMediaSource(
+      url: url, headers: headers, isoImage: manifest?.isISOImage == true,
+      probeDisc: manifest?.isStreamPointer == true)
   }
 
 
@@ -3850,7 +3886,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         activeRoute = nil
         remainingFallbackRoutes = []
         source = try makePlaybackSource(
-          url: targetURL, customHeaders: manifest.customHeaders, manifest: manifest)
+          url: targetURL, customHeaders: manifest.streamHeaders(for: targetURL), manifest: manifest)
       }
       try activateEngine(
         source: source, startPositionMs: initialPlaybackPositionMs, autoPlay: false)
@@ -4526,7 +4562,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       throw MediaPlaybackError.unavailable
     }
     return EngineMediaSource(
-      url: url, headers: customHeaders, bluRayPlaylistID: manifest?.bluRayPlaylistID,
+      url: url, headers: customHeaders, isoImage: manifest?.isISOImage == true,
+      probeDisc: manifest?.isStreamPointer == true, bluRayPlaylistID: manifest?.bluRayPlaylistID,
       bluRayDurationMs: manifest?.bluRayPlaylistID == nil ? nil : manifest?.durationMs)
   }
 
@@ -4564,7 +4601,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
     let targetURL = activeRoute.flatMap { URL(string: $0.url) } ?? manifest.contentUrl
     let customHeaders =
-      (activeRoute?.headers.isEmpty == false ? activeRoute?.headers : nil) ?? manifest.customHeaders
+      (activeRoute?.headers.isEmpty == false ? activeRoute?.headers : nil)
+      ?? manifest.streamHeaders(for: targetURL)
     let currentClient = client
 
     embeddedMetadataTask?.cancel()
@@ -5708,7 +5746,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           let nextURL = nextManifest.preferredPlaybackURL(
             strmDirectEnabled: self.isStrmDirectEnabled)
           nextSource = try client.makeEngineSource(
-            url: nextURL, customHeaders: nextManifest.customHeaders, manifest: nextManifest)
+            url: nextURL, customHeaders: nextManifest.streamHeaders(for: nextURL), manifest: nextManifest)
           self.activeRoute = nil
           self.remainingFallbackRoutes = []
         }

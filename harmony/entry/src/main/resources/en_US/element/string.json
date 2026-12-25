@@ -145,10 +145,6 @@
       "value": "Refresh Account"
     },
     {
-      "name": "mp_08128200",
-      "value": "Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode"
-    },
-    {
       "name": "mp_082dd865",
       "value": "Custom Header Token"
     },
@@ -349,10 +345,6 @@
       "value": "System & Extensions"
     },
     {
-      "name": "mp_112c8584",
-      "value": "Enhanced Engine"
-    },
-    {
       "name": "mp_1135a57a",
       "value": "Now showing on Douban"
     },
@@ -459,10 +451,6 @@
     {
       "name": "mp_15af8908",
       "value": "Couldn’t scrape metadata"
-    },
-    {
-      "name": "mp_15cdd697",
-      "value": "System Native"
     },
     {
       "name": "mp_162ffa3f",
@@ -2037,10 +2025,6 @@
       "value": "Transfer & Directories"
     },
     {
-      "name": "mp_58d5873b",
-      "value": "Playback Engine"
-    },
-    {
       "name": "mp_591f3aa5",
       "value": "Move"
     },
@@ -2465,10 +2449,6 @@
       "value": "Enter your username and password."
     },
     {
-      "name": "mp_6b7f2134",
-      "value": "Incompatible format, automatically switched to %s"
-    },
-    {
       "name": "mp_6ba4b7be",
       "value": "Resume watching?"
     },
@@ -2873,16 +2853,8 @@
       "value": "Type (by extension)"
     },
     {
-      "name": "mp_8150b51b",
-      "value": "Format unsupported by native engine; switched to enhanced engine"
-    },
-    {
       "name": "mp_81a0b3a0",
       "value": "Directories & Files"
-    },
-    {
-      "name": "mp_81c80048",
-      "value": "Playback Engine & Decoding"
     },
     {
       "name": "mp_81d56e3e",
@@ -3909,10 +3881,6 @@
       "value": "Ignore ASS Subtitle Styles"
     },
     {
-      "name": "mp_avplayer_acd36c1d",
-      "value": "AVPlayer Native"
-    },
-    {
       "name": "mp_b03887f2",
       "value": "Organization queue"
     },
@@ -3983,10 +3951,6 @@
     {
       "name": "mp_b4672d23",
       "value": "Page status"
-    },
-    {
-      "name": "mp_b4a74a0e",
-      "value": "Switch Playback Engine"
     },
     {
       "name": "mp_b4d9b610",
@@ -4715,10 +4679,6 @@
     {
       "name": "mp_d1edda3e",
       "value": "Enable current account"
-    },
-    {
-      "name": "mp_d1ef28a0",
-      "value": "Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu."
     },
     {
       "name": "mp_d2052a57",
@@ -5485,10 +5445,6 @@
       "value": "Prefer Direct Media Server Streaming"
     },
     {
-      "name": "mp_eb562977",
-      "value": "Automatic engine"
-    },
-    {
       "name": "mp_eb88ff57",
       "value": "Installed"
     },
@@ -6205,10 +6161,6 @@
       "value": "Ignore duration"
     },
     {
-      "name": "mp_ijk_dda147c6",
-      "value": "IJK Enhanced"
-    },
-    {
       "name": "mp_ipv6_local_ec409aad",
       "value": "This IPv6 address includes a network interface identifier that web pages cannot use. Use a .local hostname or another reachable address."
     },
@@ -6253,16 +6205,8 @@
       "value": "Material You wallpaper colors"
     },
     {
-      "name": "mp_media3_f7911ba3",
-      "value": "Media3 Native"
-    },
-    {
       "name": "mp_mib_82530aba",
       "value": "Minimum file size (MiB)"
-    },
-    {
-      "name": "mp_mkv_d2679df8",
-      "value": "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles"
     },
     {
       "name": "mp_moviepilot_00c24418",
@@ -6375,10 +6319,6 @@
     {
       "name": "mp_mp_559ec70d",
       "value": "MP system notifications"
-    },
-    {
-      "name": "mp_mpv_0f7c51b4",
-      "value": "MPV Enhanced"
     },
     {
       "name": "mp_nas_23c593cb",

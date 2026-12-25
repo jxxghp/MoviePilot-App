@@ -15,7 +15,7 @@ export interface HarmonyPipActionCallbacks {
  * 鸿蒙原生视频画中画控制器（基于 `@kit.ArkUI` `PiPWindow`）：
  * - 绑定播放器 `XComponentController` 与 `PiPTemplateType.VIDEO_PLAY` 模板；
  * - 联动设置项 `mp_playback_auto_pip` 控制退后台自动启动画中画；
- * - 精确区分「从画中画恢复全屏」与「直接关闭画中画小窗」，避免切换小窗时误释放 `AVPlayer`。
+ * - 精确区分「从画中画恢复全屏」与「直接关闭画中画小窗」，避免切换小窗时误释放 `IJK`。
  */
 export class HarmonyPipController {
   private controller: PiPWindow.PiPController | null = null;

@@ -37,7 +37,6 @@
 "6 位动态验证码 (OTP)" = "6-digit verification code (OTP)";
 "AI 对话与自动化操控" = "Conversational control";
 "APNs 提醒" = "APNs Alerts";
-"AVPlayer 原生" = "AVPlayer Native";
 "App 导航连接已中断。请确认实例前端已更新，再重新打开。" = "The App navigation connection was interrupted. Update the instance frontend, then reopen.";
 "BD-J 交互式光盘 · 请直接播放正片" = "Interactive BD-J disc · Play the main feature";
 "Bangumi 番剧" = "Bangumi anime";
@@ -51,12 +50,9 @@
 "GitHub 提供未签名 HAP，安装前需使用适用的证书签名。" = "The GitHub HAP requires signing with a valid certificate before installation.";
 "GitHub 提供未签名 IPA，安装前需使用适用的证书与描述文件签名。" = "The GitHub IPA requires a valid certificate and provisioning profile before installation.";
 "HTTP / SOCKS5 代理地址" = "HTTP / SOCKS5 proxy address";
-"IJK 增强" = "IJK Enhanced";
 "KB/s（0 表示不限速）" = "KB/s (0 for unlimited)";
 "MP 系统通知" = "MP system notifications";
-"MPV 全能" = "MPV Enhanced";
 "Material You 壁纸取色" = "Material You wallpaper colors";
-"Media3 原生" = "Media3 Native";
 "MoviePilot 实例配置" = "MoviePilot instance settings";
 "MoviePilot 小组件" = "MoviePilot widgets";
 "MoviePilot 服务地址" = "MoviePilot server address";
@@ -137,7 +133,6 @@
 "五段顺序：分、时、日、月、周。" = "Five fields: minute, hour, day, month, weekday.";
 "人物" = "People";
 "仅 qBittorrent 支持" = "qBittorrent only";
-"仅全能增强内核支持视频强制软解，系统原生内核仅支持硬解或音频软解" = "Only the enhanced engine supports software video decoding; the system native engine uses hardware video decode";
 "仅删除历史记录" = "Delete record only";
 "仅删除记录" = "Delete record only";
 "仅文件" = "Files only";
@@ -196,7 +191,6 @@
 "入库记录与手动重整理" = "Import logs & re-transfer";
 "全局搜索" = "Global search";
 "全能增强" = "Enhanced engine";
-"全能增强内核" = "Enhanced Engine";
 "全选" = "Select all";
 "全部" = "All";
 "全部下载器" = "All download clients";
@@ -235,7 +229,6 @@
 "切换 MoviePilot 服务实例" = "Switch MoviePilot instance";
 "切换存储器 %@" = "Switch storage, %@";
 "切换实例" = "Switch server";
-"切换播放内核" = "Switch Playback Engine";
 "切换服务" = "Switch Server";
 "切换服务地址" = "Switch server";
 "切换界面语言" = "Change interface language";
@@ -585,7 +578,6 @@
 "常用入口" = "Quick access";
 "常用功能" = "Quick Tools";
 "常用计划" = "Presets";
-"常规影片与音乐走系统原生内核省电秒开；MKV、多声道原盘或特效字幕自动切至全能内核" = "Use system native engine for fast, power-efficient standard playback; switch automatically to enhanced engine for MKV, surround audio, or rich subtitles";
 "年份" = "Year";
 "幻夜紫韵" = "Twilight Violet";
 "应用" = "Apps";
@@ -631,8 +623,6 @@
 "当前服务" = "Current server";
 "当前服务端暂未开启此平台的原生通行密钥支持。" = "Native passkeys are not yet enabled on this server for this platform.";
 "当前服务端版本暂不支持原生通行密钥，请先将 MoviePilot 升级到最新版本。" = "This server version does not support native passkeys. Upgrade MoviePilot to the latest version.";
-"当前格式不兼容，已自动切换全能内核" = "Format unsupported by native engine; switched to enhanced engine";
-"当前格式不兼容，已自动切换至 %@" = "Incompatible format, automatically switched to %@";
 "当前没有正在下载的任务" = "No active downloads";
 "当前没有正在进行的下载任务" = "No active downloads";
 "当前版本" = "Installed version";
@@ -769,8 +759,6 @@
 "播放" = "Playback";
 "播放偏好" = "Playback Preferences";
 "播放全部" = "Play all";
-"播放内核" = "Playback Engine";
-"播放内核与解码" = "Playback Engine & Decoding";
 "播放列表 %@" = "Playlist %@";
 "播放失败：%@" = "Playback failed: %@";
 "播放文件" = "Play";
@@ -851,7 +839,6 @@
 "无法加载存储选项，请下拉刷新重试" = "Couldn’t load storage locations. Pull to refresh.";
 "无法加载存储选项，请刷新重试" = "Couldn’t load storage locations. Refresh and try again.";
 "无法加载存储选项，请稍后重试" = "Couldn’t load storage locations. Try again later.";
-"无法加载当前媒体流，请检查网络连接或在右上角菜单中切换播放内核重试。" = "Unable to load media stream. Check your network connection or switch the playback engine in the top-right menu.";
 "无法加载插件，请重试。" = "Couldn’t load plugins. Try again.";
 "无法启动系统音频会话，请检查设备声音设置。" = "Unable to start audio. Check your device's sound settings.";
 "无法定位到此字母" = "Couldn’t jump to this letter";
@@ -1283,7 +1270,6 @@
 "系统" = "System";
 "系统与扩展" = "System & Extensions";
 "系统原生" = "System player";
-"系统原生内核" = "System Native";
 "系统未能注册 APNs。请检查签名能力，或使用主屏幕通知。" = "APNs registration failed. Check signing capabilities or use Home Screen notifications.";
 "系统检查" = "Health Check";
 "系统概览" = "System overview";
@@ -1331,7 +1317,6 @@
 "脱口秀" = "Talk";
 "自动" = "Automatic";
 "自动 · %@" = "Auto · %@";
-"自动内核" = "Automatic engine";
 "自动刮削元数据" = "Scrape metadata";
 "自动化流程与节点画布" = "Visual automation workflows";
 "自动匹配" = "Auto match";

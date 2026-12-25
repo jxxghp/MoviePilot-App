@@ -182,10 +182,21 @@ final class AetherPlaybackEngine {
 
   /// 通过 App 管理的代理转发带自定义请求头的流和 HLS 子资源。
   private func playableURL(for source: EngineMediaSource) async throws -> URL {
-    guard !source.url.isFileURL, !source.headers.isEmpty else { return source.url }
-    let proxy = try LoopbackAuthProxy(target: source.url, headers: source.headers)
+    let needsSuffix = source.isoImage && source.url.pathExtension.lowercased() != "iso"
+    let probe = source.probeDisc && !source.isoImage
+      && !["mp4", "mkv", "ts", "m2ts", "webm", "m3u8", "iso"].contains(
+        source.url.pathExtension.lowercased())
+    guard !source.url.isFileURL, !source.headers.isEmpty || needsSuffix || probe else {
+      return source.url
+    }
+    let proxy = try LoopbackAuthProxy(
+      target: source.url, headers: source.headers, isoImage: needsSuffix)
     self.proxy = proxy
-    return try await Task.detached { try proxy.start() }.value
+    let local = try await Task.detached { try proxy.start() }.value
+    if probe, await LoopbackAuthProxy.hasUDFVolume(at: local) {
+      return local.deletingPathExtension().appendingPathExtension("iso")
+    }
+    return local
   }
 
   /// 从主控、锁屏或加载过程记录播放意图。

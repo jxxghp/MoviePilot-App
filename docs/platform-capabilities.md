@@ -16,10 +16,12 @@
 
 | 能力 | iOS / iPadOS | Android | HarmonyOS NEXT |
 | --- | --- | --- | --- |
-| 内置播放 | 标准包使用 AetherEngine 7.83.1，兼容包使用 AetherEngine 6.89.1 | Media3、MPV，按媒体与设置路由 | AVPlayer 和增强播放内核，按来源与解码能力路由 |
+| 内置播放 | 标准包使用 AetherEngine 7.83.1，兼容包使用 AetherEngine 6.89.1 | MPV，系统播控使用 Media3 会话 | IJK，系统播控使用 AVSession |
 | 设备端 SMB | 可保存共享、浏览和播放 | 可保存共享、浏览和播放 | 可保存共享、浏览和播放 |
 | 无保护蓝光 | 两个包均可打开本地 ISO 并选择正片和章节。标准包还可打开授权的 BDMV 目录 | arm64 可打开 ISO 正片和可识别的蓝光菜单。armeabi-v7a 和 x86_64 的目录盘可回退到单片段，ISO 和蓝光菜单受打包的原生库限制 | 可读取 ISO 的播放列表和章节，目录播放依赖系统文件夹授权 |
 | 字幕字体 | 支持导入并排序 TTF、OTF、TTC、OTC，用于引擎输出的文本字幕 | 支持导入、排序和移除字体，播放结果取决于内核 | 支持 TTF、OTF，API 23 起支持读取 TTC 首张字体，位图字幕由内核渲染 |
+
+当 STRM 指向无保护的蓝光 ISO 时，播放线路需要支持 HTTP Range 分段读取。客户端按蓝光播放列表播放正片，章节以盘内信息为准。
 
 设备端 SMB 由手机直接访问。后端存储则使用 MoviePilot 配置的账号和路径。盘片格式、外挂和内嵌字幕的覆盖记录可查 [整改路线图的播放验收](design/three-platform-remediation-roadmap.md#r18-光盘列表章节和架构能力)。
 

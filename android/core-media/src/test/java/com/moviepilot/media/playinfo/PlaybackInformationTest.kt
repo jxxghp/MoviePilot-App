@@ -17,7 +17,7 @@ class PlaybackInformationTest {
         val hls = original.forPlaybackInfo("emby_hls")
         assertEquals("emby_hls", hls.activeRouteKind)
         assertNull(hls.fileName)
-        val rows = buildVideoRows(hls, null, emptyMap(), false, null, null)
+        val rows = buildVideoRows(hls, emptyMap(), null, null)
         assertNull(rows.first { it.label == "容器" }.value)
         assertEquals("电影.mkv", original.forPlaybackInfo("server_lan").fileName)
     }
@@ -25,7 +25,7 @@ class PlaybackInformationTest {
     /** 忽略空画幅和占位徽章，禁用选项、纯音频和蓝光菜单均不触发开播提示。 */
     @Test
     fun splashNeedsMediaAndVisibleFields() {
-        val rows = buildVideoRows(original, null, mapOf("video-params/w" to "0", "video-params/h" to "0"), true, null, null)
+        val rows = buildVideoRows(original, mapOf("video-params/w" to "0", "video-params/h" to "0"), null, null)
         assertEquals("", splashTitle(PlaybackInfoSnapshot(videoRows = rows)))
         assertEquals("", splashSubtitle(PlaybackInfoSnapshot()))
         val sections = setOf("video")
@@ -61,19 +61,19 @@ class PlaybackInformationTest {
         val second = EmbyAudioStream(language = "zho", title = "评论", channels = 2, bitDepth = 16, channelLayout = "2.0")
         val info = EmbyStreamInfo(channelLayout = "5.1", audioBitDepth = 24, audioSpatialFormat = "Atmos", audioStreams = listOf(first, second))
         val track = mapOf("current-tracks/audio/lang" to "zh")
-        assertNull(selectedEmbyAudio(null, track, true, info))
-        assertNull(selectedEmbyAudio(null, track + ("current-tracks/audio/title" to "英语"), true, info))
-        val rows = buildAudioRows(null, track, true, info)
+        assertNull(selectedEmbyAudio(track, info))
+        assertNull(selectedEmbyAudio(track + ("current-tracks/audio/title" to "英语"), info))
+        val rows = buildAudioRows(track, info)
         assertNull(rows.first { it.label == "位深" }.value)
         assertNull(rows.first { it.label == "声道" }.value)
-        assertEquals(second, selectedEmbyAudio(null, track + ("current-tracks/audio/title" to "评论"), true, info))
-        assertEquals(second, selectedEmbyAudio(null, track + ("audio-params/channel-count" to "2"), true, info))
+        assertEquals(second, selectedEmbyAudio(track + ("current-tracks/audio/title" to "评论"), info))
+        assertEquals(second, selectedEmbyAudio(track + ("audio-params/channel-count" to "2"), info))
     }
 
     /** 空项不占位；保留非整数采样率和低码率。 */
     @Test
     fun preservesLowBitRatesAndHidesUnavailableRows() {
-        val rows = buildAudioRows(null, mapOf("audio-bitrate" to "3880", "audio-params/samplerate" to "44100"), true, null)
+        val rows = buildAudioRows(mapOf("audio-bitrate" to "3880", "audio-params/samplerate" to "44100"), null)
         val visible = PlaybackInfoSnapshot(audioRows = rows).applyingSections(setOf("audio"))
         assertEquals(listOf("44.1 kHz", "3.88 kbps"), visible.audioRows.map { it.value })
     }

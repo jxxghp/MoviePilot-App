@@ -1,6 +1,10 @@
 package com.moviepilot.media.engine
 
 import okhttp3.Call
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Response
+import okio.ByteString.Companion.encodeUtf8
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedInputStream
@@ -34,6 +38,7 @@ class LoopbackAuthProxy(
 
     private val sessionToken: String = generateRandomHexToken()
     private val targetUrlRef = AtomicReference(initialTargetUrl)
+    private val hlsRoutes = ConcurrentHashMap<String, String>()
     private val extraRoutes = ConcurrentHashMap<String, String>()
     private val closed = AtomicBoolean(false)
     private val activeCalls = CopyOnWriteArraySet<Call>()
@@ -61,7 +66,8 @@ class LoopbackAuthProxy(
 
     /** 供播放器加载的主流本机环回地址（含单会话随机令牌，绝不暴露实例主凭据）。 */
     val streamUrl: String
-        get() = "http://127.0.0.1:$port/$sessionToken/stream"
+        get() = "http://127.0.0.1:$port/$sessionToken/stream" +
+            if (isPlaylist(targetUrlRef.get().toHttpUrlOrNull())) ".m3u8" else ""
 
     init {
         acceptExecutor.execute { acceptLoop() }
@@ -69,6 +75,7 @@ class LoopbackAuthProxy(
 
     /** 热更新主媒体目标地址（例如直连失败降级回代理流时，无需重建环回端口）。 */
     fun updatePrimaryTarget(url: String, headers: Map<String, String> = emptyMap()) {
+        hlsRoutes.clear()
         targetUrlRef.set(url)
         streamHeadersRef?.set(url to headers)
     }
@@ -163,7 +170,7 @@ class LoopbackAuthProxy(
             if (isAuxRoute) {
                 // 外挂字幕辅助通道不转发 Range/If-Range 并要求 identity 编码，避免动态子集化上游返回 200 触发后端 501
                 reqBuilder.header("Accept-Encoding", "identity")
-            } else {
+            } else if (!isPlaylist(remoteUrl.toHttpUrlOrNull())) {
                 rangeHeader?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("Range", it) }
                 ifRangeHeader?.takeIf { it.isNotBlank() }?.let { reqBuilder.header("If-Range", it) }
             }
@@ -175,6 +182,7 @@ class LoopbackAuthProxy(
             try {
                 if (closed.get()) return
                 call.execute().use { resp ->
+                    if (!isAuxRoute && method == "GET" && resp.isSuccessful && writePlaylist(resp, output)) return
                     val statusLine = "HTTP/1.1 ${resp.code} ${resp.message.ifBlank { "OK" }}\r\n"
                     val headersBuf = StringBuilder(statusLine)
                     resp.header("Content-Type")?.let { headersBuf.append("Content-Type: ").append(it).append("\r\n") }
@@ -219,15 +227,61 @@ class LoopbackAuthProxy(
     /** 精确匹配本次会话的已注册目标，拒绝任意路径与请求参数改写上游。 */
     private fun resolveRemoteUrl(path: String): String? {
         val streamPrefix = "/$sessionToken/stream"
-        if (path == streamPrefix) {
+        if (path == streamPrefix || path == "$streamPrefix.m3u8") {
             return targetUrlRef.get().takeIf { it.isNotBlank() }
         }
+        if (path.startsWith("/$sessionToken/hls/")) return hlsRoutes[path]
         val auxPrefix = "/$sessionToken/aux/"
         if (path.startsWith(auxPrefix)) {
             val key = path.removePrefix(auxPrefix)
             return extraRoutes[key]
         }
         return null
+    }
+
+    /** 仅从路径判断，签名参数可能包含与媒体格式无关的文件名。 */
+    private fun isPlaylist(url: HttpUrl?): Boolean = url?.encodedPath?.endsWith(".m3u8", true) == true
+
+    /** 重写 HLS 主清单、子清单、密钥和初始化片段。保留分片 Range，不沿用原清单长度。 */
+    private fun writePlaylist(response: Response, output: OutputStream): Boolean {
+        val body = response.body ?: return false
+        val base = response.request.url
+        val type = response.header("Content-Type").orEmpty()
+        if (!isPlaylist(base) && !type.contains("mpegurl", true) &&
+            !body.source().rangeEquals(0L, HLS_SIGNATURE)) return false
+        val bytes = response.peekBody(MAX_PLAYLIST_BYTES + 1).bytes()
+        require(bytes.size <= MAX_PLAYLIST_BYTES)
+        val text = bytes.decodeToString().removePrefix("\uFEFF")
+        require(text.startsWith("#EXTM3U"))
+        val playlist = text.lineSequence().joinToString("\n") { raw ->
+            val line = raw.trim()
+            when {
+                line.isEmpty() -> ""
+                !line.startsWith('#') -> registerSegment(base, line)
+                else -> HLS_URI.replace(line) { match ->
+                    "URI=\"${registerSegment(base, match.groupValues[1])}\""
+                }
+            }
+        }.toByteArray()
+        val header = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n" +
+            "Content-Length: ${playlist.size}\r\nConnection: close\r\n\r\n"
+        output.write(header.toByteArray(Charsets.US_ASCII))
+        output.write(playlist)
+        output.flush()
+        return true
+    }
+
+    /** 仅登记当前清单同源的媒体路径，不接受客户端任意拼接的上游链接。 */
+    private fun registerSegment(base: HttpUrl, path: String): String {
+        val target = requireNotNull(base.resolve(path))
+        require(base.scheme == target.scheme && base.host == target.host && base.port == target.port)
+        require(target.username.isEmpty() && target.password.isEmpty() && hlsRoutes.size < 32768)
+        val suffix = target.pathSegments.last().substringAfterLast('.', "").takeIf {
+            it.length in 1..8 && it.all(Char::isLetterOrDigit)
+        } ?: "ts"
+        val route = "/$sessionToken/hls/${generateRandomHexToken()}.$suffix"
+        hlsRoutes[route] = target.toString()
+        return "http://127.0.0.1:$port$route"
     }
 
     /** 有界读取 HTTP 请求行与头，限制本机请求占用的单行内存。 */
@@ -267,6 +321,10 @@ class LoopbackAuthProxy(
 
     /** 每个代理独立生成不可预测的会话访问令牌。 */
     companion object {
+        private const val MAX_PLAYLIST_BYTES = 4L * 1024 * 1024
+        private val HLS_SIGNATURE = "#EXTM3U".encodeUtf8()
+        private val HLS_URI = Regex("""\bURI="([^"]+)"""")
+
         /** 生成 128 位安全随机值；不复用账号令牌或播放会话标识。 */
         private fun generateRandomHexToken(): String {
             val bytes = ByteArray(16)

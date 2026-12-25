@@ -177,6 +177,7 @@ function environment({ now = null, token = 'A-token', notificationEnabled = true
       generateRandomUUID: () => 'test-notification-uuid',
       Base64Helper: class { decodeSync(value) { return Uint8Array.from(Buffer.from(value, 'base64')) } },
       TextDecoder: { create: () => ({ decodeToString: bytes => new TextDecoder().decode(bytes) }) } } },
+    '@moviepilot/media_player': {},
     '@moviepilot/design_system': { HarmonyAppearanceStore: { KEY_IS_DARK: 'isDark' } },
     './HarmonyPluginCapsule': { HarmonyPluginCapsuleManager: { shared: () => ({}) } },
   }

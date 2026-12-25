@@ -1,14 +1,13 @@
 package com.moviepilot.feature.agent
 
 import android.content.Context
-import android.media.MediaDataSource
-import android.media.MediaPlayer
+import com.moviepilot.media.engine.MpvInlineAudio
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import com.moviepilot.rustbridge.AgentConversationMessage
 import com.moviepilot.rustbridge.AgentConversationAttachment
@@ -37,30 +36,14 @@ internal fun agentExportName(raw: String?): String = raw.orEmpty().trim().takeIf
         name.none { it == '/' || it.code == 92 || it.isISOControl() }
 } ?: "附件"
 
-/** 内存数据源只向播放器交付已校验的字节。 */
-private class AgentAudioSource(private val bytes: ByteArray) : MediaDataSource() {
-    /** 按播放器给定的范围读取，超出末尾报告 EOF。 */
-    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-        if (size == 0) return 0
-        if (position < 0 || position >= bytes.size.toLong()) return -1
-        val count = minOf(size, bytes.size - position.toInt())
-        bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
-        return count
-    }
-
-    /** 返回完整字节数。 */
-    override fun getSize(): Long = bytes.size.toLong()
-
-    /** 内存数据源没有额外句柄。 */
-    override fun close() = Unit
-}
 
 /** 页面内朗读和播音互斥，初始化、下载和播放回调都绑定原操作。 */
 internal class AgentReplyMedia(private val context: Context) {
     var active by mutableStateOf<AgentReplySource?>(null)
         private set
     private var token: String? = null
-    private var player: MediaPlayer? = null
+    private var audioFile: java.io.File? = null
+    private var player: MpvInlineAudio? = null
     private var speech: TextToSpeech? = null
     private val main = Handler(Looper.getMainLooper())
 
@@ -85,16 +68,18 @@ internal class AgentReplyMedia(private val context: Context) {
         if (id != token) return
         if (!current()) return finish(id)
         runCatching {
-            val next = MediaPlayer()
+            val next = MpvInlineAudio(context)
             player = next
-            next.setDataSource(AgentAudioSource(bytes))
-            next.setOnCompletionListener { finish(id) }
-            next.setOnErrorListener { _, _, _ -> finish(id, failed); true }
-            next.setOnPreparedListener { prepared ->
+            val file = java.io.File.createTempFile("agent-audio-", ".bin", context.cacheDir)
+            audioFile = file
+            file.writeBytes(bytes)
+            next.onEnd = { finish(id) }
+            next.onFailure = { _, _ -> finish(id, failed) }
+            next.onReady = { prepared ->
                 if (token == id && current()) runCatching { prepared.start() }.onFailure { finish(id, failed) }
                 else finish(id)
             }
-            next.prepareAsync()
+            next.load(file.absolutePath)
         }.onFailure { finish(id, failed) }
     }
 
@@ -139,6 +124,8 @@ internal class AgentReplyMedia(private val context: Context) {
         token = null
         active = null
         player?.release()
+        audioFile?.delete()
+        audioFile = null
         player = null
         speech?.stop()
         speech?.shutdown()
