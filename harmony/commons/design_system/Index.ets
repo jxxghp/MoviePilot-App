@@ -77,6 +77,7 @@ export {
   HarmonySheetHeader,
   HarmonyLanguageSelection,
   HarmonyBottomNavBar,
+  HarmonyBottomNavScrollTracker,
   HarmonySideNavRail,
   FloatingAiMascotButton,
   NativeAdaptiveBadge,

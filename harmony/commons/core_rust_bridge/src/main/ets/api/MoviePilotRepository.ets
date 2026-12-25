@@ -3980,9 +3980,28 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 拉取继续观看条目，通过统一映射保留媒体服务器图片鉴权需求。 */
+  /** 拉取继续观看条目，优先展示当前用户已绑定账号所在的媒体服务器并保留图片鉴权需求。 */
   async fetchContinueWatching(): Promise<MpMediaItem[]> {
-    const servers = await this.fetchMediaServerClients();
+    const rawServers = await this.fetchMediaServerClients();
+    const boundNames: Set<string> = new Set();
+    try {
+      const bindings = await this.fetchMediaServerAccountBindings();
+      for (let i = 0; i < bindings.length; i++) {
+        if (bindings[i].bound) {
+          boundNames.add(bindings[i].server);
+        }
+      }
+    } catch { /* ignore binding lookup failures */ }
+    const boundServers: string[] = [];
+    const otherServers: string[] = [];
+    for (let i = 0; i < rawServers.length; i++) {
+      if (boundNames.has(rawServers[i])) {
+        boundServers.push(rawServers[i]);
+      } else {
+        otherServers.push(rawServers[i]);
+      }
+    }
+    const servers = boundServers.concat(otherServers);
     const out: MpMediaItem[] = [];
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};
@@ -4003,9 +4022,28 @@ export class MoviePilotRepository {
     return out;
   }
 
-  /** 拉取媒体服务器最新入库条目，完整保留 `serverItemId` 与 `serverName`。 */
+  /** 拉取媒体服务器最新入库条目，优先展示当前用户已绑定账号所在服务器并保留 `serverItemId` 与 `serverName`。 */
   async fetchMediaServerLatest(): Promise<MpMediaItem[]> {
-    const servers = await this.fetchMediaServerClients();
+    const rawServers = await this.fetchMediaServerClients();
+    const boundNames: Set<string> = new Set();
+    try {
+      const bindings = await this.fetchMediaServerAccountBindings();
+      for (let i = 0; i < bindings.length; i++) {
+        if (bindings[i].bound) {
+          boundNames.add(bindings[i].server);
+        }
+      }
+    } catch { /* ignore binding lookup failures */ }
+    const boundServers: string[] = [];
+    const otherServers: string[] = [];
+    for (let i = 0; i < rawServers.length; i++) {
+      if (boundNames.has(rawServers[i])) {
+        boundServers.push(rawServers[i]);
+      } else {
+        otherServers.push(rawServers[i]);
+      }
+    }
+    const servers = boundServers.concat(otherServers);
     const out: MpMediaItem[] = [];
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};
@@ -7184,7 +7222,26 @@ export class MoviePilotRepository {
   async fetchMediaServerLibraries(): Promise<MpMediaServerLibrary[]> {
     const owner = this.settingsSessionGeneration();
     const typeByName = await this.mediaServerClientTypes();
-    const servers = Array.from(typeByName.keys());
+    const rawServers = Array.from(typeByName.keys());
+    const boundNames: Set<string> = new Set();
+    try {
+      const bindings = await this.fetchMediaServerAccountBindings();
+      for (let i = 0; i < bindings.length; i++) {
+        if (bindings[i].bound) {
+          boundNames.add(bindings[i].server);
+        }
+      }
+    } catch { /* ignore binding lookup failures */ }
+    const boundServers: string[] = [];
+    const otherServers: string[] = [];
+    for (let i = 0; i < rawServers.length; i++) {
+      if (boundNames.has(rawServers[i])) {
+        boundServers.push(rawServers[i]);
+      } else {
+        otherServers.push(rawServers[i]);
+      }
+    }
+    const servers = boundServers.concat(otherServers);
     const out: MpMediaServerLibrary[] = [];
     for (let s = 0; s < servers.length; s++) {
       const q: Record<string, string> = {};

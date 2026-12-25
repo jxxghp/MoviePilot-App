@@ -54,7 +54,9 @@ export struct HarmonyMoreHubPage {
   @Prop canSearch: boolean = false;
   @Prop canManage: boolean = false;
   @Prop canAdmin: boolean = false;
+  private mainScroller: Scroller = new Scroller();
   onSelectRoute: (routeId: string) => void = () => {};
+  onNavScrollOffset: (offsetY: number) => void = () => {};
 
   @State private siteCount: number = 0;
   @State private userCount: number = 0;
@@ -213,7 +215,7 @@ export struct HarmonyMoreHubPage {
         onPrimaryClick: () => this.onSelectRoute('settings')
       })
 
-      Scroll() {
+      Scroll(this.mainScroller) {
         Column({ space: 18 }) {
           if (this.quickTools().length > 0) {
             Column({ space: 8 }) {
@@ -270,6 +272,10 @@ export struct HarmonyMoreHubPage {
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
+      .onDidScroll(() => {
+        const off = this.mainScroller.currentOffset();
+        this.onNavScrollOffset(off ? off.yOffset : 0);
+      })
       .layoutWeight(1)
     }
     .width('100%')

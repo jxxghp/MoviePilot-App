@@ -740,8 +740,69 @@ export struct HarmonySheetHeader {
 }
 
 /**
+ * 鸿蒙底部导航滚动折叠状态机：基于真实纵向滚动偏移量累积迟滞阈值，
+ * 避免轻触抖动或回到顶部时反复闪烁；上滑浏览内容（offset 增加）时折叠，回滚或回到顶部时展开。
+ */
+export class HarmonyBottomNavScrollTracker {
+  private readonly collapseThresholdVp: number;
+  private readonly expandThresholdVp: number;
+  private lastOffsetY: number = 0;
+  private hasBaseline: boolean = false;
+  private accumulatedDelta: number = 0;
+  private collapsed: boolean = false;
+
+  constructor(collapseThresholdVp: number = 28, expandThresholdVp: number = 18) {
+    this.collapseThresholdVp = collapseThresholdVp;
+    this.expandThresholdVp = expandThresholdVp;
+  }
+
+  /** 重置累积位移与折叠状态（切换标签、点击展开或进入/退出子页时调用）。 */
+  reset(): void {
+    this.hasBaseline = false;
+    this.lastOffsetY = 0;
+    this.accumulatedDelta = 0;
+    this.collapsed = false;
+  }
+
+  /** 接收当前滚动容器的纵向偏移（vp），返回更新后的折叠状态。 */
+  onOffsetY(rawOffsetY: number): boolean {
+    const offsetY = Math.max(0, rawOffsetY);
+    if (offsetY <= 12) {
+      this.lastOffsetY = offsetY;
+      this.hasBaseline = true;
+      this.accumulatedDelta = 0;
+      this.collapsed = false;
+      return false;
+    }
+    if (!this.hasBaseline) {
+      this.lastOffsetY = offsetY;
+      this.hasBaseline = true;
+      return this.collapsed;
+    }
+    const delta = offsetY - this.lastOffsetY;
+    this.lastOffsetY = offsetY;
+    if (Math.abs(delta) < 0.5) {
+      return this.collapsed;
+    }
+    if ((delta > 0 && this.accumulatedDelta < 0) || (delta < 0 && this.accumulatedDelta > 0)) {
+      this.accumulatedDelta = 0;
+    }
+    this.accumulatedDelta += delta;
+    if (!this.collapsed && this.accumulatedDelta >= this.collapseThresholdVp) {
+      this.accumulatedDelta = 0;
+      this.collapsed = true;
+    } else if (this.collapsed && this.accumulatedDelta <= -this.expandThresholdVp) {
+      this.accumulatedDelta = 0;
+      this.collapsed = false;
+    }
+    return this.collapsed;
+  }
+}
+
+/**
  * 鸿蒙底部 4+1 分离式圆角悬浮动态光感导航栏：
  * - 左侧圆角悬浮胶囊承载「发现 · 订阅 · 我的 · 更多」4 大主导航；
+ * - 向下浏览滚动时左侧胶囊通过弹性动画收缩为左下角单一圆形按钮（显示当前页图标），回滚或轻点后恢复原状；
  * - 右侧独立悬浮圆形动态光感「搜索」按钮，与主胶囊共享一致材质与高度。
  */
 @Component
@@ -753,13 +814,37 @@ export struct HarmonyBottomNavBar {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @Prop selectedTab: HarmonyMainTab = 'discover';
+  @Prop @Watch('onCollapsedChanged') collapsed: boolean = false;
   @Prop userInitial: string = 'A';
   @Prop userAvatar: string = '';
   @Prop canDiscover: boolean = true;
   @Prop canSubscribe: boolean = true;
   @Prop canSearch: boolean = true;
   onTabClick: (tab: HarmonyMainTab) => void = () => {};
+  onExpandClick: () => void = () => {};
   onSearchClick: () => void = () => {};
+
+  @State private visualCollapsed: boolean = false;
+  @State private containerWidthVp: number = 380;
+
+  aboutToAppear(): void {
+    this.visualCollapsed = this.collapsed;
+  }
+
+  private onCollapsedChanged(): void {
+    if (this.visualCollapsed === this.collapsed) {
+      return;
+    }
+    try {
+      this.getUIContext().animateTo({
+        curve: HarmonyMotionTokens.settleSpring()
+      }, () => {
+        this.visualCollapsed = this.collapsed;
+      });
+    } catch {
+      this.visualCollapsed = this.collapsed;
+    }
+  }
 
   /** 按当前用户权限生成可见的主导航项目。 */
   private visibleTabs(): HarmonyMainTab[] {
@@ -784,69 +869,115 @@ export struct HarmonyBottomNavBar {
     return this.isCompact() ? 54 : 60;
   }
 
+  private gapVp(): number {
+    return this.isCompact() ? 10 : 12;
+  }
+
+  private expandedCapsuleWidthVp(): number {
+    const barH = this.barHeightVp();
+    const searchReserve = this.canSearch ? barH + this.gapVp() : 0;
+    return Math.max(barH, Math.min(460, this.containerWidthVp) - searchReserve);
+  }
+
+  private capsuleWidthVp(): number {
+    return this.visualCollapsed ? this.barHeightVp() : this.expandedCapsuleWidthVp();
+  }
+
+  @Builder
+  private tabIconBuilder(tab: HarmonyMainTab, active: boolean) {
+    if (tab === 'dashboard') {
+      if (this.userAvatar.length > 0) {
+        Image(this.userAvatar)
+          .width(22)
+          .height(22)
+          .borderRadius(11)
+          .objectFit(ImageFit.Cover)
+          .border({
+            width: active ? 1.8 : 0.8,
+            color: active ? this.accentHex : HarmonyThemeColors.borderSubtle(this.isDark),
+            radius: 11
+          })
+      } else {
+        Text(this.userInitial)
+          .fontSize(11)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(Color.White)
+          .width(22)
+          .height(22)
+          .textAlign(TextAlign.Center)
+          .borderRadius(11)
+          .backgroundColor(this.accentHex)
+      }
+    } else {
+      SymbolGlyph($r(this.tabSymbol(tab, active)))
+        .fontSize(20)
+        .fontColor([active ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827')])
+    }
+  }
+
   build() {
     Row() {
-      Row({ space: this.isCompact() ? 10 : 12 }) {
-        Row({ space: 2 }) {
-          ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
-            Column({ space: 2 }) {
-              if (tab === 'dashboard') {
-                if (this.userAvatar.length > 0) {
-                  Image(this.userAvatar)
-                    .width(22)
-                    .height(22)
-                    .borderRadius(11)
-                    .objectFit(ImageFit.Cover)
-                    .border({
-                      width: this.selectedTab === tab ? 1.8 : 0.8,
-                      color: this.selectedTab === tab ? this.accentHex : HarmonyThemeColors.borderSubtle(this.isDark),
-                      radius: 11
-                    })
-                } else {
-                  Text(this.userInitial)
-                    .fontSize(11)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(Color.White)
-                    .width(22)
-                    .height(22)
-                    .textAlign(TextAlign.Center)
-                    .borderRadius(11)
-                    .backgroundColor(this.accentHex)
+      Row() {
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 2 }) {
+            ForEach(this.visibleTabs(), (tab: HarmonyMainTab) => {
+              Column({ space: 2 }) {
+                this.tabIconBuilder(tab, this.selectedTab === tab)
+                Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
+                  .fontSize(10.5)
+                  .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
+                  .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
+              }
+              .layoutWeight(1)
+              .height(this.isCompact() ? 44 : 50)
+              .justifyContent(FlexAlign.Center)
+              .borderRadius(this.isCompact() ? 22 : 25)
+              .backgroundColor(this.selectedTab === tab
+                ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '3A' : '1E')
+                : Color.Transparent)
+              .border(this.selectedTab === tab
+                ? {
+                  width: 0.75,
+                  color: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '5A' : '32'),
+                  radius: this.isCompact() ? 22 : 25
                 }
-              } else {
-                SymbolGlyph($r(this.tabSymbol(tab, this.selectedTab === tab)))
-                  .fontSize(20)
-                  .fontColor([this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827')])
-              }
-              Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
-                .fontSize(10.5)
-                .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
-                .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
-            }
-            .layoutWeight(1)
-            .height(this.isCompact() ? 44 : 50)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(this.isCompact() ? 22 : 25)
-            .backgroundColor(this.selectedTab === tab
-              ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '3A' : '1E')
-              : Color.Transparent)
-            .border(this.selectedTab === tab
-              ? {
-                width: 0.75,
-                color: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '5A' : '32'),
-                radius: this.isCompact() ? 22 : 25
-              }
-              : { width: 0, color: Color.Transparent, radius: this.isCompact() ? 22 : 25 })
-            .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
-            .hoverEffect(HoverEffect.Highlight)
-            .focusable(true)
-            .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
-            .onClick(() => this.onTabClick(tab))
-          }, (tab: HarmonyMainTab) => tab)
+                : { width: 0, color: Color.Transparent, radius: this.isCompact() ? 22 : 25 })
+              .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
+              .hoverEffect(HoverEffect.Highlight)
+              .focusable(!this.visualCollapsed)
+              .enabled(!this.visualCollapsed)
+              .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
+              .onClick(() => this.onTabClick(tab))
+            }, (tab: HarmonyMainTab) => tab)
+          }
+          .width('100%')
+          .height('100%')
+          .padding({ left: 5, right: 5 })
+          .opacity(this.visualCollapsed ? 0 : 1)
+          .scale({
+            x: this.visualCollapsed ? 0.92 : 1,
+            y: this.visualCollapsed ? 0.92 : 1
+          })
+          .hitTestBehavior(this.visualCollapsed ? HitTestMode.None : HitTestMode.Default)
+
+          Stack({ alignContent: Alignment.Center }) {
+            this.tabIconBuilder(this.selectedTab, true)
+          }
+          .width(this.barHeightVp())
+          .height(this.barHeightVp())
+          .opacity(this.visualCollapsed ? 1 : 0)
+          .scale({
+            x: this.visualCollapsed ? 1 : 0.72,
+            y: this.visualCollapsed ? 1 : 0.72
+          })
+          .hitTestBehavior(this.visualCollapsed ? HitTestMode.Default : HitTestMode.None)
+          .focusable(this.visualCollapsed)
+          .enabled(this.visualCollapsed)
+          .accessibilityText(`${harmonyText(this.locale, this.getUIContext(), '展开导航栏')}：${harmonyMainTabLabel(this.selectedTab, this.locale, this.getUIContext())}`)
+          .onClick(() => this.onExpandClick())
         }
-        .layoutWeight(1)
+        .width(this.capsuleWidthVp())
         .height(this.barHeightVp())
-        .padding({ left: 5, right: 5 })
         .borderRadius(this.barHeightVp() / 2)
         .clip(true)
         .attributeModifier(new HarmonySurfaceModifier(
@@ -859,6 +990,8 @@ export struct HarmonyBottomNavBar {
         ))
 
         if (this.canSearch) {
+          Blank().layoutWeight(1)
+
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass'))
               .fontSize(this.isCompact() ? 19 : 22)
@@ -884,6 +1017,12 @@ export struct HarmonyBottomNavBar {
       }
       .width('100%')
       .constraintSize({ maxWidth: 460 })
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        const measured = Number(newArea.width);
+        if (measured > 0 && Math.abs(measured - this.containerWidthVp) >= 1) {
+          this.containerWidthVp = measured;
+        }
+      })
     }
     .width('100%')
     .justifyContent(FlexAlign.Center)

@@ -231,8 +231,10 @@ export struct HarmonyDashboardPage {
   @State private sendingReply: boolean = false;
   @State private msgFeedback: string = '';
 
+  private mainScroller: Scroller = new Scroller();
   onOpenShortcutRoute: (routeId: string) => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
+  onNavScrollOffset: (offsetY: number) => void = () => {};
 
   /** 恢复模块及首次汇总，实时速率等待页面可见。 */
   aboutToAppear(): void {
@@ -1652,7 +1654,7 @@ export struct HarmonyDashboardPage {
       })
 
       Refresh({ refreshing: $$this.refreshing }) {
-        Scroll() {
+        Scroll(this.mainScroller) {
           Column({ space: 18 }) {
             if (this.loading && !this.hasLoadedOnce) {
               HarmonyBentoDashboardSkeleton()
@@ -1702,6 +1704,10 @@ export struct HarmonyDashboardPage {
         }
         .align(Alignment.Top)
         .scrollBar(BarState.Off)
+        .onDidScroll(() => {
+          const off = this.mainScroller.currentOffset();
+          this.onNavScrollOffset(off ? off.yOffset : 0);
+        })
       }
       .onRefreshing(() => { this.refreshDashboard(); })
       .layoutWeight(1)

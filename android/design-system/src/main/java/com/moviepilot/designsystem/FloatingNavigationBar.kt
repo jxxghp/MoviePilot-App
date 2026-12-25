@@ -2,6 +2,8 @@ package com.moviepilot.designsystem
 
 import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -11,6 +13,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,10 +70,13 @@ import dev.chrisbanes.haze.hazeEffect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 
 /**
@@ -237,8 +243,59 @@ private fun FloatingNavGlassCapsule(
 }
 
 /**
+ * 底部导航滚动折叠状态机：基于真实纵向消费距离累积迟滞阈值，防止轻触抖动、短页不可滚动或横向滑动误触发折叠。
+ */
+class BottomNavCollapseState(
+    private val collapseThresholdPx: Float,
+    private val expandThresholdPx: Float,
+) {
+    private var accumulatedY = 0f
+
+    /** 清空累积位移（切换标签、进入子页或点击展开时调用）。 */
+    fun reset() {
+        accumulatedY = 0f
+    }
+
+    /**
+     * 处理一次来自 `NestedScrollConnection.onPostScroll` 的纵向滚动增量。
+     *
+     * @param consumedY 内容容器实际消费的纵向像素（上滑浏览下方内容时为负值）。
+     * @param availableY 内容容器未消费的剩余纵向像素（已在顶部继续下拉时为正值）。
+     * @param currentlyCollapsed 当前是否处于折叠态。
+     * @return 更新后的折叠态。
+     */
+    fun onVerticalScroll(
+        consumedY: Float,
+        availableY: Float,
+        currentlyCollapsed: Boolean,
+    ): Boolean {
+        if (currentlyCollapsed && consumedY == 0f && availableY > 1f) {
+            accumulatedY = 0f
+            return false
+        }
+        if (kotlin.math.abs(consumedY) < 0.5f) {
+            return currentlyCollapsed
+        }
+        if ((consumedY < 0f && accumulatedY > 0f) || (consumedY > 0f && accumulatedY < 0f)) {
+            accumulatedY = 0f
+        }
+        accumulatedY += consumedY
+        if (!currentlyCollapsed && accumulatedY <= -collapseThresholdPx) {
+            accumulatedY = 0f
+            return true
+        }
+        if (currentlyCollapsed && accumulatedY >= expandThresholdPx) {
+            accumulatedY = 0f
+            return false
+        }
+        return currentlyCollapsed
+    }
+}
+
+/**
  * Material 3 Expressive 底部 4+1 分离式悬浮磨砂玻璃胶囊导航栏：
  * - 左侧 `62.dp` 实时背板模糊圆胶囊承载「发现、订阅、我的、更多」4 大主入口；
+ * - 向下浏览内容时左侧胶囊弹性收缩为左下角 `62.dp` 单一圆形按钮（展示当前激活标签图标），回滚或轻点后弹性展开；
  * - 右侧独立分离 `62.dp` 圆形实时磨砂玻璃「全局搜索」按钮，与 iOS / 鸿蒙形成统一视觉节奏；
  * - 兼容「外观与主题」中的 `FloatingPill`（通透晶体悬浮）与 `RoundedDock`（高对比贴底 4+1 胶囊）模式。
  */
@@ -247,6 +304,8 @@ fun MoviePilotBottomNavigationBar(
     selectedTab: MainTab,
     onTabClick: (MainTab) -> Unit,
     onSearchClick: () -> Unit = {},
+    collapsed: Boolean = false,
+    onExpandClick: () -> Unit = {},
     userAvatarUrl: String? = null,
     userInitial: String = "M",
     hazeState: HazeState? = LocalHazeState.current,
@@ -257,13 +316,25 @@ fun MoviePilotBottomNavigationBar(
     val haptic = LocalHapticFeedback.current
     val isFloating = colors.navBarStyle == ExpressiveNavBarStyle.FloatingPill
     val verticalPad = if (isFloating) 10.dp else 6.dp
+    val barHeight = 62.dp
     val activeFg = scheme.primary
     val inactiveFg = if (colors.isDark) Color.White.copy(alpha = 0.78f) else Color(0xFF1A202C).copy(alpha = 0.74f)
     val activePillTarget = scheme.primary.copy(alpha = if (colors.isDark) 0.22f else 0.13f)
     val activePillBorder = scheme.primary.copy(alpha = if (colors.isDark) 0.36f else 0.22f)
     val searchInteraction = remember { MutableInteractionSource() }
+    val expandInteraction = remember { MutableInteractionSource() }
     val currentOnTabClick by rememberUpdatedState(onTabClick)
     val currentOnSearchClick by rememberUpdatedState(onSearchClick)
+    val currentOnExpandClick by rememberUpdatedState(onExpandClick)
+    val collapseProgress by animateFloatAsState(
+        targetValue = if (collapsed) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f),
+        label = "bottomNavCollapseProgress",
+    )
+    val clampedProgress = collapseProgress.coerceIn(0f, 1f)
+    val tabsAlpha = (1f - clampedProgress * 2.1f).coerceIn(0f, 1f)
+    val collapsedIconAlpha = ((clampedProgress - 0.32f) / 0.68f).coerceIn(0f, 1f)
+    val collapsedIconScale = 0.74f + 0.26f * collapsedIconAlpha
 
     Row(
         modifier = modifier
@@ -273,78 +344,129 @@ fun MoviePilotBottomNavigationBar(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧 4-Tab 平面磨砂主胶囊
-        FloatingNavGlassCapsule(
-            shape = CircleShape,
-            isFloating = isFloating,
-            hazeState = hazeState,
-            modifier = Modifier
-                .weight(1f)
-                .height(62.dp),
+        // 左侧 4-Tab 平面磨砂主胶囊（折叠时锚定左下角收缩为单个圆形按钮）
+        BoxWithConstraints(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Row(
+            val capsuleWidth = lerp(maxWidth, barHeight, clampedProgress).coerceAtLeast(barHeight)
+            FloatingNavGlassCapsule(
+                shape = CircleShape,
+                isFloating = isFloating,
+                hazeState = hazeState,
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .width(capsuleWidth)
+                    .height(barHeight),
             ) {
-                MainTab.entries.forEach { tab ->
-                    val active = tab == selectedTab
-                    val pillBg by animateColorAsState(
-                        targetValue = if (active) activePillTarget else Color.Transparent,
-                        animationSpec = tween(200),
-                        label = "navPillBg",
-                    )
-                    val contentColor by animateColorAsState(
-                        targetValue = if (active) activeFg else inactiveFg,
-                        animationSpec = tween(200),
-                        label = "navPillFg",
-                    )
-                    val interaction = remember { MutableInteractionSource() }
+                if (tabsAlpha > 0.01f) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(4.dp)
+                            .graphicsLayer {
+                                alpha = tabsAlpha
+                                val scale = 0.94f + 0.06f * tabsAlpha
+                                scaleX = scale
+                                scaleY = scale
+                            },
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            val active = tab == selectedTab
+                            val pillBg by animateColorAsState(
+                                targetValue = if (active) activePillTarget else Color.Transparent,
+                                animationSpec = tween(200),
+                                label = "navPillBg",
+                            )
+                            val contentColor by animateColorAsState(
+                                targetValue = if (active) activeFg else inactiveFg,
+                                animationSpec = tween(200),
+                                label = "navPillFg",
+                            )
+                            val interaction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clip(CircleShape)
+                                    .background(pillBg, CircleShape)
+                                    .then(
+                                        if (active) Modifier.border(0.75.dp, activePillBorder, CircleShape) else Modifier,
+                                    )
+                                    .remoteFocusHighlight(CircleShape)
+                                    .clickable(
+                                        enabled = !collapsed,
+                                        interactionSource = interaction,
+                                        indication = ripple(bounded = true, color = scheme.primary),
+                                        role = Role.Tab,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            currentOnTabClick(tab)
+                                        },
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    MainTabIcon(
+                                        tab = tab,
+                                        active = active,
+                                        tint = contentColor,
+                                        userAvatarUrl = userAvatarUrl,
+                                        userInitial = userInitial,
+                                    )
+                                    Text(
+                                        text = moviePilotText(tab.label),
+                                        color = contentColor,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Clip,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (collapsed || collapsedIconAlpha > 0.01f) {
+                    val expandDescription = "${moviePilotText("展开导航栏")}：${moviePilotText(selectedTab.label)}"
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
+                            .fillMaxSize()
                             .clip(CircleShape)
-                            .background(pillBg, CircleShape)
-                            .then(
-                                if (active) Modifier.border(0.75.dp, activePillBorder, CircleShape) else Modifier,
-                            )
-                            .remoteFocusHighlight(CircleShape)
+                            .graphicsLayer {
+                                alpha = collapsedIconAlpha
+                                scaleX = collapsedIconScale
+                                scaleY = collapsedIconScale
+                            }
+                            .semantics {
+                                contentDescription = expandDescription
+                            }
                             .clickable(
-                                interactionSource = interaction,
+                                enabled = collapsed,
+                                interactionSource = expandInteraction,
                                 indication = ripple(bounded = true, color = scheme.primary),
-                                role = Role.Tab,
+                                role = Role.Button,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    currentOnTabClick(tab)
+                                    currentOnExpandClick()
                                 },
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            MainTabIcon(
-                                tab = tab,
-                                active = active,
-                                tint = contentColor,
-                                userAvatarUrl = userAvatarUrl,
-                                userInitial = userInitial,
-                            )
-                            Text(
-                                text = moviePilotText(tab.label),
-                                color = contentColor,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Clip,
-                            )
-                        }
+                        MainTabIcon(
+                            tab = selectedTab,
+                            active = true,
+                            tint = activeFg,
+                            userAvatarUrl = userAvatarUrl,
+                            userInitial = userInitial,
+                        )
                     }
                 }
             }
@@ -355,7 +477,7 @@ fun MoviePilotBottomNavigationBar(
             shape = CircleShape,
             isFloating = isFloating,
             hazeState = hazeState,
-            modifier = Modifier.size(62.dp),
+            modifier = Modifier.size(barHeight),
         ) {
             Box(
                 modifier = Modifier

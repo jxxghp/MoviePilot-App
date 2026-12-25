@@ -512,6 +512,7 @@ export struct HarmonyDiscoverPage {
   onQuickEditSub: (sub: MpSubscribeItem) => void = () => {};
   onOpenLibrary: (libraryId: string, serverName: string) => void = () => {};
   onPlayMedia: (req: HarmonyPlaybackRequest) => void = () => {};
+  onNavScrollOffset: (offsetY: number) => void = () => {};
 
   /** 响应音乐总开关，撤销保留页面中的音乐内容与操作。 */
   private onMusicPolicyChanged(): void {
@@ -1680,6 +1681,7 @@ export struct HarmonyDiscoverPage {
       .onDidScroll(() => {
         const off = this.scroller.currentOffset();
         const rawY = off ? off.yOffset : 0;
+        this.onNavScrollOffset(rawY);
         const clamped = Math.min(480, Math.max(0, rawY));
         if (
           Math.abs(clamped - this.scrollOffsetY) >= 2

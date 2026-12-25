@@ -69,7 +69,12 @@ import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
@@ -81,6 +86,7 @@ import kotlinx.coroutines.awaitCancellation
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.moviepilot.designsystem.AdaptiveDeviceLayout
+import com.moviepilot.designsystem.BottomNavCollapseState
 import com.moviepilot.designsystem.CinematicAmbientGradient
 import com.moviepilot.designsystem.FloatingAgentMascot
 import com.moviepilot.designsystem.FloatingNavigationRail
@@ -1654,6 +1660,42 @@ fun MoviePilotRootShell(
     val isTopLevelTab = currentRoute == AppRoute.TabRoot
     val showWideRail = isWideCanvas && authSession != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
     val showBottomNav = authSession != null && !isSwitchingServer && isTopLevelTab && !isWideCanvas && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
+    val density = LocalDensity.current
+    val navCollapseState = remember(density) {
+        with(density) {
+            BottomNavCollapseState(
+                collapseThresholdPx = 28.dp.toPx(),
+                expandThresholdPx = 18.dp.toPx(),
+            )
+        }
+    }
+    var isBottomNavCollapsed by remember { mutableStateOf(false) }
+    val currentBottomNavCollapsed by rememberUpdatedState(isBottomNavCollapsed)
+    LaunchedEffect(selectedTab, currentRoute, showBottomNav) {
+        navCollapseState.reset()
+        isBottomNavCollapsed = false
+    }
+    val navCollapseConnection = remember(navCollapseState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    val next = navCollapseState.onVerticalScroll(
+                        consumedY = consumed.y,
+                        availableY = available.y,
+                        currentlyCollapsed = currentBottomNavCollapsed,
+                    )
+                    if (next != currentBottomNavCollapsed) {
+                        isBottomNavCollapsed = next
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
     LaunchedEffect(musicFeatureEnabled) {
         if (!musicFeatureEnabled) {
             tabStacks.keys.toList().forEach { tab ->
@@ -1723,6 +1765,7 @@ fun MoviePilotRootShell(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
+                            .then(if (showBottomNav) Modifier.nestedScroll(navCollapseConnection) else Modifier)
                             .then(if (showBottomNav) Modifier.hazeSource(state = navHazeState) else Modifier),
                     ) {
                         CinematicAmbientGradient()
@@ -2511,6 +2554,11 @@ fun MoviePilotRootShell(
                                     selectedTab = selectedTab,
                                     onTabClick = { onTabBarClick(it) },
                                     onSearchClick = { pushRoute(AppRoute.GlobalSearch()) },
+                                    collapsed = isBottomNavCollapsed,
+                                    onExpandClick = {
+                                        navCollapseState.reset()
+                                        isBottomNavCollapsed = false
+                                    },
                                     userAvatarUrl = repository.resolveImageUrl(authed.identity.avatar),
                                     userInitial = authed.identity.name.ifBlank { "M" },
                                     hazeState = navHazeState,

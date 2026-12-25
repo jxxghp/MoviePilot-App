@@ -98,6 +98,7 @@ struct NativeV2MainShell: View {
   @State private var lastTrailingActionAt: Date = .distantPast
   @State private var hasLoadedDiscoveryOnce = false
   @State private var launchSplashTimedOut = false
+  @State private var isLegacyTabBarCollapsed = false
 
   /// 首次进入发现页前保持与系统 LaunchScreen 一致的居中 Logo 启动屏，彻底消除首屏加载空窗与浮动控件闪烁。
   private var showsLaunchSplash: Bool {
@@ -232,6 +233,11 @@ struct NativeV2MainShell: View {
       }
     }
     .onChange(of: selectedTab) { next in
+      if isLegacyTabBarCollapsed {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+          isLegacyTabBarCollapsed = false
+        }
+      }
       dashboardScheduleCoordinator.setActive(
         next == .mine && UIApplication.shared.applicationState == .active)
     }
@@ -538,6 +544,14 @@ struct NativeV2MainShell: View {
     return !NativeDeviceLayout.isIPad && !usesDuoSideOperationBar
   }
 
+  /// 统一以弹性动画更新 iOS 26 以下自定义底栏折叠态，避免重复触发重绘。
+  private func setLegacyTabBarCollapsed(_ collapsed: Bool) {
+    guard usesLegacyFloatingTabBar, isLegacyTabBarCollapsed != collapsed else { return }
+    withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+      isLegacyTabBarCollapsed = collapsed
+    }
+  }
+
   /// 自定义悬浮胶囊底栏为滚动内容预留的底部安全余量。
   private var legacyTabBarReservedHeight: CGFloat {
     isCompactPhoneLandscape ? 58 : 72
@@ -623,6 +637,12 @@ struct NativeV2MainShell: View {
       trailingSymbol: trailingButtonSymbol,
       isTrailingActive: selectedTab == .search || hasTrailingCustomAction,
       isCompactLandscape: isCompactPhoneLandscape,
+      isCollapsed: isLegacyTabBarCollapsed,
+      onExpand: {
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+          isLegacyTabBarCollapsed = false
+        }
+      },
       onTrailingAction: {
         if hasTrailingCustomAction {
           triggerTrailingCustomAction()
@@ -1006,9 +1026,11 @@ struct NativeV2MainShell: View {
   }
 
   /// iPhone iOS 18+ 原生 4+1 TabView：前 4 项为发现、订阅、我的（仪表盘）、更多，第 +1 项为右侧动态主按钮/全局搜索。
+  /// iOS 26+ 启用系统原生 `.tabBarMinimizeBehavior(.onScrollDown)`：向下浏览内容时左侧 4 项胶囊原生折叠为左下角单圆形按钮，向上回滚或轻点后弹性展开。
   @available(iOS 18, *)
+  @ViewBuilder
   private var iPhoneModernTabShell: some View {
-    TabView(selection: tabSelection) {
+    let tabView = TabView(selection: tabSelection) {
       if canDiscover {
         Tab(t("发现"), image: "DiscoverCards", value: Page.discover) {
           discoveryTab
@@ -1052,6 +1074,11 @@ struct NativeV2MainShell: View {
         }
         .accessibilityIdentifier("native-v2-search-tab-item")
       }
+    }
+    if #available(iOS 26.0, *) {
+      tabView.tabBarMinimizeBehavior(.onScrollDown)
+    } else {
+      tabView
     }
   }
 
@@ -1135,7 +1162,9 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar, height: legacyTabBarReservedHeight)
+        enabled: usesLegacyFloatingTabBar,
+        height: legacyTabBarReservedHeight,
+        onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
   }
@@ -1175,7 +1204,9 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar, height: legacyTabBarReservedHeight)
+        enabled: usesLegacyFloatingTabBar,
+        height: legacyTabBarReservedHeight,
+        onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
   }
@@ -1282,7 +1313,9 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar, height: legacyTabBarReservedHeight)
+        enabled: usesLegacyFloatingTabBar,
+        height: legacyTabBarReservedHeight,
+        onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
   }
@@ -1514,7 +1547,9 @@ struct NativeV2MainShell: View {
     }
     .modifier(
       NativeLegacyBottomClearanceModifier(
-        enabled: usesLegacyFloatingTabBar, height: legacyTabBarReservedHeight)
+        enabled: usesLegacyFloatingTabBar,
+        height: legacyTabBarReservedHeight,
+        onCollapseChange: setLegacyTabBarCollapsed)
     )
     .background(tabReselectInterceptor)
   }
@@ -2357,6 +2392,19 @@ struct NativeV2MainShell: View {
       enabledSet.contains(.doubanTop250)
       ? (try? requestRecommendMedia("douban_movie_top250", page: 1)) : nil
 
+    let boundServerNames: Set<String> = Set(
+      ((try? await MediaServerAccountBindingClient.listBindings(session: session)) ?? [])
+        .filter(\.bound)
+        .map(\.server)
+    )
+    let orderedClients: [NativeMediaServerClient] = (clients ?? []).enumerated()
+      .sorted { lhs, rhs in
+        let lhsBound = lhs.element.name.map { boundServerNames.contains($0) } ?? false
+        let rhsBound = rhs.element.name.map { boundServerNames.contains($0) } ?? false
+        if lhsBound != rhsBound { return lhsBound }
+        return lhs.offset < rhs.offset
+      }
+      .map(\.element)
     var continueWatching: [NativeDiscoverProgress] = []
     var latestItems: [NativeDiscoverMedia] = []
     var favoriteItems: [NativeDiscoverMedia] = []
@@ -2365,16 +2413,58 @@ struct NativeV2MainShell: View {
     async let favoritesTask: [NativeMediaServerPlayItem]? =
       enabledSet.contains(.favorites)
       ? (try? requestMediaServerFavorites(count: 20, page: 1)) : nil
-    if let server = clients?.first?.name, !server.isEmpty {
+    if let primaryClient = orderedClients.first(where: { !($0.name ?? "").isEmpty }),
+      let server = primaryClient.name, !server.isEmpty
+    {
       latestServerName = server
-      async let playingTask = try? requestMediaServerPlaying(server: server)
+      async let allPlayingTask: [(String, [NativeMediaServerPlayItem])] =
+        withTaskGroup(of: (Int, String, [NativeMediaServerPlayItem]).self) { group in
+          for (index, client) in orderedClients.enumerated() {
+            guard let clientName = client.name, !clientName.isEmpty else { continue }
+            group.addTask {
+              let rows = (try? await self.requestMediaServerPlaying(server: clientName)) ?? []
+              return (index, clientName, rows)
+            }
+          }
+          var collected: [(Int, String, [NativeMediaServerPlayItem])] = []
+          for await entry in group {
+            collected.append(entry)
+          }
+          return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
+        }
       async let latestTask = try? requestMediaServerLatest(server: server, count: 20, page: 1)
-      async let libraryTask = try? requestMediaServerLibraries(server: server)
-      let (playingRows, latestRows, libraryRows) = await (playingTask, latestTask, libraryTask)
+      async let allLibrariesTask: [(String, String?, [NativeMediaServerLibrary])] =
+        withTaskGroup(of: (Int, String, String?, [NativeMediaServerLibrary]).self) { group in
+          for (index, client) in orderedClients.enumerated() {
+            guard let clientName = client.name, !clientName.isEmpty else { continue }
+            let clientType = client.type
+            group.addTask {
+              let rows = (try? await self.requestMediaServerLibraries(server: clientName)) ?? []
+              return (index, clientName, clientType, rows)
+            }
+          }
+          var collected: [(Int, String, String?, [NativeMediaServerLibrary])] = []
+          for await entry in group {
+            collected.append(entry)
+          }
+          return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2, $0.3) }
+        }
+      let (playingByServer, latestRows, librariesByServer) = await (
+        allPlayingTask, latestTask, allLibrariesTask
+      )
       guard !Task.isCancelled, discoveryGeneration == generation else { return }
-      continueWatching = (playingRows ?? []).compactMap {
-        projectContinueWatching($0, server: server)
+      var seenPlayingKeys: Set<String> = []
+      var mergedContinueWatching: [NativeDiscoverProgress] = []
+      for (clientName, rows) in playingByServer {
+        for row in rows {
+          guard let progress = projectContinueWatching(row, server: clientName) else { continue }
+          let dedupKey = "\(progress.server ?? clientName)|\(progress.itemID ?? progress.id)"
+          if seenPlayingKeys.insert(dedupKey).inserted {
+            mergedContinueWatching.append(progress)
+          }
+        }
       }
+      continueWatching = mergedContinueWatching
       for progress in continueWatching {
         if let itemID = progress.itemID, !itemID.isEmpty {
           nextMediaServerItems[progress.media.id] = .detail(
@@ -2398,10 +2488,21 @@ struct NativeV2MainShell: View {
           )
         }
       }
-      let defaultType = clients?.first?.type
-      providers = (libraryRows ?? []).compactMap {
-        projectLibraryProvider($0, server: server, defaultServerType: defaultType)
+      var seenProviderKeys: Set<String> = []
+      var mergedProviders: [NativeDiscoverProvider] = []
+      for (clientName, clientType, rows) in librariesByServer {
+        for row in rows {
+          guard
+            let provider = projectLibraryProvider(
+              row, server: clientName, defaultServerType: clientType)
+          else { continue }
+          let key = "\(provider.server ?? clientName)|\(provider.itemID ?? provider.id)"
+          if seenProviderKeys.insert(key).inserted {
+            mergedProviders.append(provider)
+          }
+        }
       }
+      providers = mergedProviders
     } else {
       latestServerName = nil
     }
@@ -4797,22 +4898,161 @@ private struct NativeLegacyHideSystemTabBarModifier: ViewModifier {
   }
 }
 
-/// iOS 26 以下 iPhone 为自定义悬浮胶囊底栏预留页面滚动安全高度，保证滚到底部时内容不被遮挡且滑动时透过毛玻璃。
+/// iOS 26 以下 iPhone 为自定义悬浮胶囊底栏预留页面滚动安全高度，并在绑定回调时监听当前主标签主纵向滚动视图驱动底栏折叠。
 private struct NativeLegacyBottomClearanceModifier: ViewModifier {
   let enabled: Bool
   let height: CGFloat
+  var onCollapseChange: ((Bool) -> Void)? = nil
 
   @ViewBuilder
   func body(content: Content) -> some View {
     if enabled {
-      content.safeAreaInset(edge: .bottom, spacing: 0) {
-        Color.clear
-          .frame(height: height)
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-      }
+      content
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+          Color.clear
+            .frame(height: height)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .background {
+          if let onCollapseChange {
+            NativeLegacyScrollCollapseObserver(onCollapseChange: onCollapseChange)
+              .frame(width: 0, height: 0)
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
+          }
+        }
     } else {
       content
+    }
+  }
+}
+
+/// 仅在 iOS 26 以下自定义悬浮底栏启用：监听所属主标签内可纵向滚动的主 `UIScrollView`，向下浏览折叠左侧胶囊、回滚或回到顶部展开。
+private struct NativeLegacyScrollCollapseObserver: UIViewControllerRepresentable {
+  let onCollapseChange: (Bool) -> Void
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator(onCollapseChange: onCollapseChange)
+  }
+
+  func makeUIViewController(context: Context) -> ObserverHostController {
+    let controller = ObserverHostController()
+    controller.onLayout = { [weak coordinator = context.coordinator] vc in
+      coordinator?.attachIfNeeded(from: vc)
+    }
+    return controller
+  }
+
+  func updateUIViewController(_ uiViewController: ObserverHostController, context: Context) {
+    context.coordinator.onCollapseChange = onCollapseChange
+    context.coordinator.attachIfNeeded(from: uiViewController)
+  }
+
+  final class ObserverHostController: UIViewController {
+    var onLayout: ((UIViewController) -> Void)?
+
+    override func viewDidAppear(_ animated: Bool) {
+      super.viewDidAppear(animated)
+      onLayout?(self)
+    }
+
+    override func viewDidLayoutSubviews() {
+      super.viewDidLayoutSubviews()
+      onLayout?(self)
+    }
+  }
+
+  @MainActor
+  final class Coordinator {
+    var onCollapseChange: (Bool) -> Void
+    private weak var observedScrollView: UIScrollView?
+    private var offsetObservation: NSKeyValueObservation?
+    private var lastOffsetY: CGFloat = 0
+    private var accumulatedDelta: CGFloat = 0
+    private var isCollapsed = false
+
+    init(onCollapseChange: @escaping (Bool) -> Void) {
+      self.onCollapseChange = onCollapseChange
+    }
+
+    func attachIfNeeded(from host: UIViewController) {
+      guard let rootView = host.parent?.view ?? host.view.superview else { return }
+      guard let candidate = Self.findPrimaryVerticalScrollView(in: rootView) else { return }
+      guard candidate !== observedScrollView else { return }
+      observedScrollView = candidate
+      lastOffsetY = candidate.contentOffset.y + candidate.adjustedContentInset.top
+      accumulatedDelta = 0
+      offsetObservation = candidate.observe(\.contentOffset, options: [.new]) {
+        [weak self] scrollView, _ in
+        Task { @MainActor [weak self] in
+          self?.handleScrollOffsetChange(scrollView)
+        }
+      }
+    }
+
+    private func handleScrollOffsetChange(_ scrollView: UIScrollView) {
+      let maxOffsetY = max(
+        0,
+        scrollView.contentSize.height + scrollView.adjustedContentInset.top
+          + scrollView.adjustedContentInset.bottom - scrollView.bounds.height)
+      guard maxOffsetY > 40 else { return }
+      let offsetY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+      let delta = offsetY - lastOffsetY
+      lastOffsetY = offsetY
+
+      if offsetY <= 12 {
+        accumulatedDelta = 0
+        updateCollapsed(false)
+        return
+      }
+      if offsetY >= maxOffsetY {
+        return
+      }
+      guard scrollView.isTracking || scrollView.isDragging else { return }
+      if abs(delta) < 0.5 { return }
+
+      if (delta > 0 && accumulatedDelta < 0) || (delta < 0 && accumulatedDelta > 0) {
+        accumulatedDelta = 0
+      }
+      accumulatedDelta += delta
+
+      if !isCollapsed && accumulatedDelta >= 28 {
+        accumulatedDelta = 0
+        updateCollapsed(true)
+      } else if isCollapsed && accumulatedDelta <= -18 {
+        accumulatedDelta = 0
+        updateCollapsed(false)
+      }
+    }
+
+    private func updateCollapsed(_ next: Bool) {
+      guard isCollapsed != next else { return }
+      isCollapsed = next
+      onCollapseChange(next)
+    }
+
+    private static func findPrimaryVerticalScrollView(in root: UIView) -> UIScrollView? {
+      var best: UIScrollView?
+      var bestArea: CGFloat = 0
+      var queue: [UIView] = [root]
+      while !queue.isEmpty {
+        let view = queue.removeFirst()
+        if let scroll = view as? UIScrollView,
+          !scroll.isHidden,
+          scroll.bounds.width >= 200,
+          scroll.bounds.height >= 200,
+          scroll.contentSize.height > scroll.bounds.height + 40
+        {
+          let area = scroll.bounds.width * scroll.bounds.height
+          if area > bestArea {
+            bestArea = area
+            best = scroll
+          }
+        }
+        queue.append(contentsOf: view.subviews)
+      }
+      return best
     }
   }
 }
@@ -4831,7 +5071,8 @@ private struct NativeLegacyFloatingTabItem: Identifiable {
   let action: () -> Void
 }
 
-/// iOS 26 以下 iPhone 专属 4+1 悬浮毛玻璃胶囊导航栏：左侧 4 项通透毛玻璃胶囊 + 弹性滑动高亮底座，右侧独立圆形搜索/上下文动作按钮。
+/// iOS 26 以下 iPhone 专属 4+1 悬浮毛玻璃胶囊导航栏：左侧 4 项通透毛玻璃胶囊 + 弹性滑动高亮底座，右侧独立圆形搜索/上下文动作按钮；
+/// 向下浏览滚动时左侧胶囊收缩为左下角单一圆形按钮（显示当前激活页图标），回滚或轻点后弹性展开。
 @MainActor
 private struct NativeLegacyFloatingTabBar: View {
   let items: [NativeLegacyFloatingTabItem]
@@ -4841,94 +5082,93 @@ private struct NativeLegacyFloatingTabBar: View {
   let trailingSymbol: String
   let isTrailingActive: Bool
   let isCompactLandscape: Bool
+  let isCollapsed: Bool
+  let onExpand: () -> Void
   let onTrailingAction: () -> Void
 
   @ObservedObject private var appearance = NativeAppearanceStore.shared
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Namespace private var activePillNamespace
+
+  /// 当前激活的主标签项，供折叠态左下角单按钮复用对应图标或头像。
+  private var selectedItem: NativeLegacyFloatingTabItem? {
+    items.first(where: \.isSelected) ?? items.first
+  }
 
   var body: some View {
     let isLight = colorScheme == .light
     let barHeight: CGFloat = isCompactLandscape ? 48 : 58
     let accent = appearance.accentColor
+    let morphAnimation: Animation =
+      reduceMotion ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.84)
     HStack(spacing: isCompactLandscape ? 10 : 12) {
-      HStack(spacing: 2) {
-        ForEach(items) { item in
-          Button(action: item.action) {
-            VStack(spacing: isCompactLandscape ? 1.5 : 3) {
-              Group {
-                if item.isAvatar, let avatar = userTabAvatar {
-                  Image(uiImage: avatar)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(
-                      width: isCompactLandscape ? 19 : 22,
-                      height: isCompactLandscape ? 19 : 22
-                    )
-                    .clipShape(Circle())
-                    .overlay {
-                      Circle()
-                        .strokeBorder(
-                          item.isSelected ? accent : Color.primary.opacity(0.22),
-                          lineWidth: item.isSelected ? 1.5 : 0.7
-                        )
-                    }
-                } else if item.isAssetImage {
-                  Image(item.isSelected ? item.activeSymbol : item.symbol)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(
-                      width: isCompactLandscape ? 18 : 20,
-                      height: isCompactLandscape ? 18 : 20
-                    )
-                    .frame(height: isCompactLandscape ? 19 : 22)
-                } else {
-                  Image(systemName: item.isSelected ? item.activeSymbol : item.symbol)
-                    .font(
-                      .system(
-                        size: isCompactLandscape ? 15.5 : 18,
-                        weight: item.isSelected ? .semibold : .medium
-                      )
-                    )
-                    .frame(height: isCompactLandscape ? 19 : 22)
-                }
+      Group {
+        if isCollapsed, let activeItem = selectedItem {
+          Button {
+            onExpand()
+          } label: {
+            tabGlyph(for: activeItem, isCompact: isCompactLandscape)
+              .foregroundStyle(accent)
+              .frame(width: barHeight, height: barHeight)
+              .background {
+                circleGlassSurface(isLight: isLight, accent: accent, active: true)
               }
-              Text(item.title)
-                .font(.system(size: 10, weight: item.isSelected ? .semibold : .medium))
-                .lineLimit(1)
-            }
-            .foregroundStyle(
-              item.isSelected
-                ? accent
-                : Color.primary.opacity(isLight ? 0.72 : 0.78)
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: barHeight - 8)
-            .background {
-              if item.isSelected {
-                Capsule()
-                  .fill(accent.opacity(isLight ? 0.15 : 0.22))
-                  .overlay {
-                    Capsule()
-                      .strokeBorder(accent.opacity(isLight ? 0.28 : 0.36), lineWidth: 0.6)
-                  }
-                  .matchedGeometryEffect(id: "legacy-floating-tab-pill", in: activePillNamespace)
-              }
-            }
-            .contentShape(Rectangle())
+              .contentShape(Circle())
           }
           .buttonStyle(.plain)
-          .accessibilityLabel(item.title)
-          .accessibilityAddTraits(item.isSelected ? .isSelected : [])
-          .accessibilityIdentifier(item.accessibilityID)
+          .accessibilityLabel("展开导航栏，当前：\(activeItem.title)")
+          .accessibilityIdentifier("native-v2-tab-collapsed-expand")
+          .transition(.scale(scale: 0.86).combined(with: .opacity))
+        } else {
+          HStack(spacing: 2) {
+            ForEach(items) { item in
+              Button(action: item.action) {
+                VStack(spacing: isCompactLandscape ? 1.5 : 3) {
+                  tabGlyph(for: item, isCompact: isCompactLandscape)
+                  Text(item.title)
+                    .font(.system(size: 10, weight: item.isSelected ? .semibold : .medium))
+                    .lineLimit(1)
+                }
+                .foregroundStyle(
+                  item.isSelected
+                    ? accent
+                    : Color.primary.opacity(isLight ? 0.72 : 0.78)
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: barHeight - 8)
+                .background {
+                  if item.isSelected {
+                    Capsule()
+                      .fill(accent.opacity(isLight ? 0.15 : 0.22))
+                      .overlay {
+                        Capsule()
+                          .strokeBorder(accent.opacity(isLight ? 0.28 : 0.36), lineWidth: 0.6)
+                      }
+                      .matchedGeometryEffect(id: "legacy-floating-tab-pill", in: activePillNamespace)
+                  }
+                }
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(item.title)
+              .accessibilityAddTraits(item.isSelected ? .isSelected : [])
+              .accessibilityIdentifier(item.accessibilityID)
+            }
+          }
+          .padding(.horizontal, 5)
+          .frame(maxWidth: .infinity)
+          .frame(height: barHeight)
+          .background {
+            capsuleGlassSurface(isLight: isLight, accent: accent)
+          }
+          .transition(.scale(scale: 0.94, anchor: .leading).combined(with: .opacity))
         }
       }
-      .padding(.horizontal, 5)
-      .frame(maxWidth: .infinity)
-      .frame(height: barHeight)
-      .background {
-        capsuleGlassSurface(isLight: isLight, accent: accent)
+
+      if isCollapsed && showsTrailingButton {
+        Spacer(minLength: 0)
       }
 
       if showsTrailingButton {
@@ -4956,6 +5196,41 @@ private struct NativeLegacyFloatingTabBar: View {
     .padding(.horizontal, isCompactLandscape ? 20 : 18)
     .padding(.bottom, isCompactLandscape ? 4 : 6)
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    .animation(morphAnimation, value: isCollapsed)
+  }
+
+  /// 渲染单个标签图标或「我的」头像，供展开态与折叠态左下角圆钮共用。
+  @ViewBuilder
+  private func tabGlyph(for item: NativeLegacyFloatingTabItem, isCompact: Bool) -> some View {
+    if item.isAvatar, let avatar = userTabAvatar {
+      Image(uiImage: avatar)
+        .resizable()
+        .scaledToFill()
+        .frame(width: isCompact ? 19 : 22, height: isCompact ? 19 : 22)
+        .clipShape(Circle())
+        .overlay {
+          Circle()
+            .strokeBorder(
+              item.isSelected ? appearance.accentColor : Color.primary.opacity(0.22),
+              lineWidth: item.isSelected ? 1.5 : 0.7
+            )
+        }
+    } else if item.isAssetImage {
+      Image(item.isSelected ? item.activeSymbol : item.symbol)
+        .resizable()
+        .scaledToFit()
+        .frame(width: isCompact ? 18 : 20, height: isCompact ? 18 : 20)
+        .frame(height: isCompact ? 19 : 22)
+    } else {
+      Image(systemName: item.isSelected ? item.activeSymbol : item.symbol)
+        .font(
+          .system(
+            size: isCompact ? 15.5 : 18,
+            weight: item.isSelected ? .semibold : .medium
+          )
+        )
+        .frame(height: isCompact ? 19 : 22)
+    }
   }
 
   @ViewBuilder

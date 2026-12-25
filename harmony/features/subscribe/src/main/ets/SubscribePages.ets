@@ -137,6 +137,7 @@ export struct HarmonySubscriptionsPage {
   @State private nextPopularPage: number = 2;
   private repeatedPopularPages: Set<string> = new Set<string>();
   private popularGeneration: number = 0;
+  private mineGridScroller: Scroller = new Scroller();
   private popularGridScroller: Scroller = new Scroller();
   @State private loadingShares: boolean = false;
   @State private loadingMoreShares: boolean = false;
@@ -208,6 +209,7 @@ export struct HarmonySubscriptionsPage {
   onOpenMedia: (item: MpMediaItem) => void = () => {};
   onPlayServerItem: (itemId: string, server: string, title: string) => void = () => {};
   onPlayStorageFile: (storage: string, filePath: string, title: string) => void = () => {};
+  onNavScrollOffset: (offsetY: number) => void = () => {};
 
   /** 页面销毁后拒绝迟到的规则、文件转场与推荐结果。 */
   aboutToDisappear(): void {
@@ -2222,7 +2224,7 @@ export struct HarmonySubscriptionsPage {
             .layoutWeight(1)
           } else {
             Refresh({ refreshing: $$this.refreshing }) {
-            Grid() {
+            Grid(this.mineGridScroller) {
               ForEach(this.filteredItems(), (sub: MpSubscribeItem) => {
                 GridItem() {
                   Column() {
@@ -2242,6 +2244,12 @@ export struct HarmonySubscriptionsPage {
             .rowsGap(12)
             .padding({ left: 16, right: 16, top: 4, bottom: this.showBack ? 40 : 128 })
             .scrollBar(BarState.Off)
+            .onDidScroll(() => {
+              if (!this.showBack) {
+                const off = this.mineGridScroller.currentOffset();
+                this.onNavScrollOffset(off ? off.yOffset : 0);
+              }
+            })
             .height('100%')
             }
             .onRefreshing(() => { this.refreshSubscriptions(); })

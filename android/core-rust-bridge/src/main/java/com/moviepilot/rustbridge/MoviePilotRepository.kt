@@ -2492,14 +2492,30 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return (resp.status in 200..299) to msg
     }
 
-    /** 拉取所有已启用媒体服务器的真实「继续观看」列表（聚合多媒体服务器，精确还原小数进度百分比）。 */
+    /** 拉取所有已启用媒体服务器的真实「继续观看」列表（优先展示当前用户已绑定账号所在服务器，兼容非管理员读取客户端列表）。 */
     suspend fun fetchContinueWatching(): List<ContinueWatchingItem> {
         val configs = fetchMediaServers().filter { it.enabled }
-        val servers = if (configs.isNotEmpty()) {
+        val baseServers = if (configs.isNotEmpty()) {
             configs.map { it.name to it.type }
         } else {
-            listOf("Emby" to "emby", "Jellyfin" to "jellyfin", "Plex" to "plex")
+            val clientResp = authedRequest(listOf("mediaserver", "clients")).getOrNull()
+            val clientArr = extractArray(clientResp?.body)
+            val clients = clientArr?.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val name = obj.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                name to (obj.str("type") ?: name)
+            }.orEmpty()
+            clients.ifEmpty {
+                listOf("Emby" to "emby", "Jellyfin" to "jellyfin", "Plex" to "plex")
+            }
         }
+        val boundServers = runCatching {
+            fetchMediaServerAccountBindings().getOrDefault(emptyList())
+                .filter { it.bound }
+                .map { it.server }
+                .toSet()
+        }.getOrDefault(emptySet())
+        val servers = baseServers.sortedByDescending { it.first in boundServers }
         val result = mutableListOf<ContinueWatchingItem>()
         for ((srv, srvType) in servers) {
             val resp = authedRequest(listOf("mediaserver", "playing"), query = listOf("server" to srv)).getOrNull()
@@ -2526,14 +2542,30 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return result.distinctBy { "${it.server}:${it.id}:${it.title}" }
     }
 
-    /** 拉取所有已启用媒体服务器的「最近入库」列表（聚合多媒体服务器，保留 `serverItemId` 与 `serverName` 供直达媒体库详情页）。 */
+    /** 拉取所有已启用媒体服务器的「最近入库」列表（优先展示当前用户已绑定账号所在服务器，兼容非管理员读取客户端列表）。 */
     suspend fun fetchMediaServerLatest(): List<MediaCardItem> {
         val configs = fetchMediaServers().filter { it.enabled }
-        val servers = if (configs.isNotEmpty()) {
+        val baseServers = if (configs.isNotEmpty()) {
             configs.map { it.name to it.type }
         } else {
-            listOf("Emby" to "emby", "Jellyfin" to "jellyfin", "Plex" to "plex")
+            val clientResp = authedRequest(listOf("mediaserver", "clients")).getOrNull()
+            val clientArr = extractArray(clientResp?.body)
+            val clients = clientArr?.mapNotNull { el ->
+                val obj = el.asObj() ?: return@mapNotNull null
+                val name = obj.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                name to (obj.str("type") ?: name)
+            }.orEmpty()
+            clients.ifEmpty {
+                listOf("Emby" to "emby", "Jellyfin" to "jellyfin", "Plex" to "plex")
+            }
         }
+        val boundServers = runCatching {
+            fetchMediaServerAccountBindings().getOrDefault(emptyList())
+                .filter { it.bound }
+                .map { it.server }
+                .toSet()
+        }.getOrDefault(emptySet())
+        val servers = baseServers.sortedByDescending { it.first in boundServers }
         val result = mutableListOf<MediaCardItem>()
         for ((srv, srvType) in servers) {
             val resp = authedRequest(listOf("mediaserver", "latest"), query = listOf("server" to srv)).getOrNull()
@@ -8317,9 +8349,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             listOf(server to "")
         } else {
             val clients = fetchMediaServerClients().map { it.name to it.type }
-            clients.ifEmpty {
+            val baseServers = clients.ifEmpty {
                 fetchMediaServers().filter { it.enabled }.map { it.name to it.type }
             }
+            val boundServers = runCatching {
+                fetchMediaServerAccountBindings().getOrDefault(emptyList())
+                    .filter { it.bound }
+                    .map { it.server }
+                    .toSet()
+            }.getOrDefault(emptySet())
+            baseServers.sortedByDescending { it.first in boundServers }
         }
         val result = mutableListOf<MediaServerLibraryDto>()
         for ((srvName, srvType) in targetServers) {
