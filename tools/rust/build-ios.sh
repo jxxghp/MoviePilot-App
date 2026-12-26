@@ -4,8 +4,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUST_DIR="$ROOT/shared/core-rust"
-OUT_FW="$ROOT/ios/Frameworks/MoviePilotRustCore.xcframework"
-SWIFT_OUT="$ROOT/ios/Sources/MoviePilotRustBridge/Generated"
+OUT_FW="$ROOT/apple/Frameworks/MoviePilotRustCore.xcframework"
+SWIFT_OUT="$ROOT/apple/Sources/MoviePilotRustBridge/Generated"
 
 if [[ -z "${CARGO_TARGET_DIR:-}" ]]; then
   if [[ -d "/Volumes/DISK/TmpBuild" ]]; then

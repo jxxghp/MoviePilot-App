@@ -785,7 +785,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", required=True)
     parser.add_argument("--derived-data", type=Path, required=True)
-    parser.add_argument("--project", type=Path, default=Path("ios/MoviePilot.xcodeproj"))
+    parser.add_argument("--project", type=Path, default=Path("apple/MoviePilot.xcodeproj"))
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--target", choices=("media", "plugins", "agent", "agent-history", "agent-empty", "settings", "workflow", "dashboard", "file-recognition", "app-policy"),

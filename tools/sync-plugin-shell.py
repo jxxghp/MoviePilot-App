@@ -16,7 +16,7 @@ ALLOWED_ROOT_FILES = {"plugin-shell.html", "remoteEntry.js"}
 ALLOWED_SUBDIRS = {"assets"}
 
 PLATFORM_TARGETS = (
-    "ios/MoviePilot/Resources/PluginShell",
+    "apple/MoviePilot/Resources/PluginShell",
     "android/core-plugin-host/src/main/assets/plugin_shell",
     "harmony/entry/src/main/resources/rawfile/plugin_shell",
 )

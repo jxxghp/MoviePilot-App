@@ -1,0 +1,372 @@
+import SwiftUI
+
+/// TV 极简偏好设置页：Liquid Glass 分栏视图，保留「播放偏好」「外观主题」「账号与连接」「关于与缓存」4 组。
+struct TVSettingsView: View {
+  enum SettingsGroup: String, CaseIterable, Identifiable {
+    case playback = "播放偏好"
+    case appearance = "外观主题"
+    case account = "账号与连接"
+    case about = "关于与缓存"
+
+    var id: String { rawValue }
+    var icon: String {
+      switch self {
+      case .playback: "play.fill"
+      case .appearance: "paintpalette.fill"
+      case .account: "person.crop.circle.fill"
+      case .about: "info.circle.fill"
+      }
+    }
+  }
+
+  @EnvironmentObject private var session: TVSessionManager
+  @EnvironmentObject private var prefs: TVPreferencesStore
+
+  @State private var selectedGroup: SettingsGroup = .playback
+  @State private var toastMessage: String?
+
+  var body: some View {
+    ZStack {
+      TVAmbientBackground()
+
+      HStack(alignment: .top, spacing: 56) {
+        // 左侧一体化 Liquid Glass 导航面板
+        VStack(alignment: .leading, spacing: 12) {
+          Text("偏好设置")
+            .font(.system(size: 36, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 12)
+
+          ForEach(SettingsGroup.allCases) { group in
+            Button {
+              selectedGroup = group
+            } label: {
+              HStack(spacing: 16) {
+                Image(systemName: group.icon)
+                  .font(.system(size: 20, weight: .semibold))
+                  .frame(width: 28)
+                Text(group.rawValue)
+                  .font(.system(size: 22, weight: .semibold))
+                Spacer()
+              }
+              .padding(.horizontal, 22)
+              .padding(.vertical, 17)
+            }
+            .buttonStyle(
+              TVGlassRowButtonStyle(
+                cornerRadius: 18,
+                isSelected: selectedGroup == group,
+                focusScale: 1.03
+              )
+            )
+          }
+
+          Spacer()
+
+          Text("客厅精简模式 · 复杂管理请使用手机端或 Web 端")
+            .font(.system(size: 15))
+            .foregroundStyle(Color.white.opacity(0.42))
+            .padding(.horizontal, 12)
+        }
+        .padding(24)
+        .frame(width: 400)
+        .tvLiquidGlass(cornerRadius: 30, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.30)
+
+        // 右侧无边框设置内容区
+        ScrollView(.vertical, showsIndicators: false) {
+          VStack(alignment: .leading, spacing: 16) {
+            switch selectedGroup {
+            case .playback:
+              playbackSection
+            case .appearance:
+              appearanceSection
+            case .account:
+              accountSection
+            case .about:
+              aboutSection
+            }
+          }
+          .padding(.horizontal, 8)
+          .padding(.bottom, 96)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .padding(.horizontal, 84)
+      .padding(.top, 134)
+      .padding(.bottom, 40)
+    }
+    .overlay(alignment: .bottom) {
+      if let toastMessage {
+        TVToastBanner(message: toastMessage)
+          .padding(.bottom, 48)
+          .transition(.opacity)
+      }
+    }
+  }
+
+  private var playbackSection: some View {
+    Group {
+      Text("播放与路由偏好")
+        .font(.system(size: 26, weight: .bold))
+        .foregroundStyle(Color.white.opacity(0.94))
+        .padding(.bottom, 6)
+
+      settingToggle(
+        title: "媒体服务器直连优先",
+        subtitle: "优先通过局域网或外网直连媒体服务器，不可达自动回退后台中转",
+        isOn: $prefs.preferServerDirect
+      )
+      settingToggle(
+        title: "STRM 直链播放",
+        subtitle: "对无凭据 HTTP(S) STRM 媒体直接发起直链播放",
+        isOn: $prefs.preferStrmDirect
+      )
+      settingToggle(
+        title: "自动连播下一集",
+        subtitle: "剧集片尾与多段分卷结束时自动衔接播放",
+        isOn: $prefs.autoPlayNextEpisode
+      )
+      settingToggle(
+        title: "优先简体中文字幕",
+        subtitle: "起播自动匹配中文内封或外挂字幕",
+        isOn: $prefs.preferChineseSubtitle
+      )
+      settingToggle(
+        title: "默认开启弹幕",
+        subtitle: "仅在后端已启用弹幕代理服务时生效",
+        isOn: $prefs.danmakuEnabled
+      )
+      settingToggle(
+        title: "高码率大缓冲策略",
+        subtitle: "为 4K 原盘 / REMUX 流提供更长预读窗口",
+        isOn: $prefs.useLargeBuffer
+      )
+      settingToggle(
+        title: "信任局域网自签名 HTTPS",
+        subtitle: "适用于 NAS 或内网反向代理自签证书环境",
+        isOn: $prefs.allowSelfSignedTLS
+      )
+    }
+  }
+
+  private var appearanceSection: some View {
+    VStack(alignment: .leading, spacing: 26) {
+      Text("影院背景氛围")
+        .font(.system(size: 26, weight: .bold))
+        .foregroundStyle(Color.white.opacity(0.94))
+
+      HStack(spacing: 18) {
+        ForEach(TVBackgroundPreset.allCases) { preset in
+          let selected = prefs.backgroundPreset == preset
+          Button {
+            prefs.backgroundPreset = preset
+            showToast("背景已切换为「\(preset.title)」")
+          } label: {
+            VStack(spacing: 14) {
+              Circle()
+                .fill(preset.swatch)
+                .frame(width: 64, height: 64)
+                .overlay {
+                  if selected {
+                    Image(systemName: "checkmark")
+                      .font(.system(size: 22, weight: .bold))
+                      .foregroundStyle(.white)
+                  } else {
+                    Circle().strokeBorder(Color.white.opacity(0.24), lineWidth: 1)
+                  }
+                }
+              Text(preset.title)
+                .font(.system(size: 18, weight: .semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+          }
+          .buttonStyle(
+            TVGlassRowButtonStyle(cornerRadius: 22, isSelected: selected, focusScale: 1.05)
+          )
+        }
+      }
+
+      Text("强调色")
+        .font(.system(size: 26, weight: .bold))
+        .foregroundStyle(Color.white.opacity(0.94))
+        .padding(.top, 10)
+
+      HStack(spacing: 18) {
+        ForEach(TVAccentPreset.allCases) { accent in
+          let selected = prefs.accentPreset == accent
+          Button {
+            prefs.accentPreset = accent
+            showToast("强调色已切换为「\(accent.title)」")
+          } label: {
+            VStack(spacing: 14) {
+              Circle()
+                .fill(accent.color)
+                .frame(width: 54, height: 54)
+                .overlay {
+                  if selected {
+                    Image(systemName: "checkmark")
+                      .font(.system(size: 20, weight: .bold))
+                      .foregroundStyle(.white)
+                  }
+                }
+              Text(accent.title)
+                .font(.system(size: 18, weight: .semibold))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 24)
+          }
+          .buttonStyle(
+            TVGlassRowButtonStyle(cornerRadius: 22, isSelected: selected, focusScale: 1.05)
+          )
+        }
+      }
+    }
+  }
+
+  private var accountSection: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      if let account = session.activeAccount {
+        VStack(alignment: .leading, spacing: 12) {
+          Text("当前连接实例")
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.52))
+          Text(account.serverURL)
+            .font(.system(size: 28, weight: .bold, design: .monospaced))
+            .foregroundStyle(.white)
+          HStack(spacing: 14) {
+            HStack(spacing: 6) {
+              Circle().fill(Color(hex: 0x75E6A3)).frame(width: 8, height: 8)
+              Text("用户：\(account.displayName)")
+            }
+            Text("·").foregroundStyle(Color.white.opacity(0.32))
+            Text("Keychain 安全存储")
+          }
+          .font(.system(size: 17, weight: .medium))
+          .foregroundStyle(Color.white.opacity(0.72))
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.08, rimOpacity: 0.22, shadowOpacity: 0.26)
+      }
+
+      actionRow(title: "切换家庭成员", icon: "person.2.fill") {
+        session.openProfileSwitcher()
+      }
+
+      actionRow(title: "扫码配对新实例", icon: "qrcode") {
+        session.beginAddAccount()
+      }
+
+      Button {
+        session.signOutCurrent()
+      } label: {
+        HStack(spacing: 14) {
+          Image(systemName: "rectangle.portrait.and.arrow.right")
+            .font(.system(size: 20, weight: .semibold))
+          Text("退出当前账号")
+            .font(.system(size: 22, weight: .semibold))
+          Spacer()
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 20)
+      }
+      .buttonStyle(TVPillButtonStyle(variant: .destructive, horizontalPadding: 0, verticalPadding: 0))
+    }
+  }
+
+  private var aboutSection: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.6"
+      VStack(alignment: .leading, spacing: 18) {
+        infoRow("应用名称", "MoviePilot for Apple TV")
+        Divider().overlay(Color.white.opacity(0.08))
+        infoRow("版本号", version)
+        Divider().overlay(Color.white.opacity(0.08))
+        infoRow("播放内核", "AetherEngine (tvOS Native)")
+        Divider().overlay(Color.white.opacity(0.08))
+        infoRow("共享核心", "MoviePilotCore / API / Session")
+        Divider().overlay(Color.white.opacity(0.08))
+        infoRow("字幕与弹幕", "ASS / PGS / SRT + 统一轨道防碰撞弹幕")
+      }
+      .padding(30)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .tvLiquidGlass(cornerRadius: 24, tintOpacity: 0.07, rimOpacity: 0.20, shadowOpacity: 0.26)
+
+      actionRow(title: "清理本地图片缓存", icon: "trash") {
+        TVImageCache.shared.removeAll()
+        showToast("已清理本地海报与封面缓存")
+      }
+    }
+  }
+
+  private func actionRow(title: String, icon: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 14) {
+        Image(systemName: icon)
+          .font(.system(size: 20, weight: .semibold))
+          .frame(width: 28)
+        Text(title)
+          .font(.system(size: 22, weight: .semibold))
+        Spacer()
+        Image(systemName: "chevron.right")
+          .font(.system(size: 16, weight: .semibold))
+          .opacity(0.45)
+      }
+      .padding(.horizontal, 26)
+      .padding(.vertical, 20)
+    }
+    .buttonStyle(TVGlassRowButtonStyle(cornerRadius: 20, focusScale: 1.02))
+  }
+
+  private func settingToggle(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
+    Button {
+      isOn.wrappedValue.toggle()
+    } label: {
+      HStack(spacing: 24) {
+        VStack(alignment: .leading, spacing: 5) {
+          Text(title)
+            .font(.system(size: 22, weight: .semibold))
+          Text(subtitle)
+            .font(.system(size: 17))
+            .opacity(0.62)
+        }
+        Spacer()
+        HStack(spacing: 8) {
+          Circle()
+            .fill(isOn.wrappedValue ? Color(hex: 0x75E6A3) : Color.gray.opacity(0.45))
+            .frame(width: 9, height: 9)
+          Text(isOn.wrappedValue ? "已开启" : "已关闭")
+            .font(.system(size: 17, weight: .semibold))
+            .opacity(isOn.wrappedValue ? 0.95 : 0.60)
+        }
+      }
+      .padding(.horizontal, 26)
+      .padding(.vertical, 20)
+    }
+    .buttonStyle(TVGlassRowButtonStyle(cornerRadius: 20, focusScale: 1.02))
+  }
+
+  private func infoRow(_ key: String, _ value: String) -> some View {
+    HStack {
+      Text(key)
+        .font(.system(size: 20))
+        .foregroundStyle(Color.white.opacity(0.56))
+      Spacer()
+      Text(value)
+        .font(.system(size: 20, weight: .semibold))
+        .foregroundStyle(.white)
+    }
+  }
+
+  private func showToast(_ text: String) {
+    withAnimation { toastMessage = text }
+    Task {
+      try? await Task.sleep(for: .seconds(1.8))
+      withAnimation {
+        if toastMessage == text { toastMessage = nil }
+      }
+    }
+  }
+}

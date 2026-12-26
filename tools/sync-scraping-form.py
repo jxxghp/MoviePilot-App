@@ -34,7 +34,7 @@ def sync_scraping_form(root: Path, check: bool = False) -> list[str]:
             kotlin.append(f'        ScrapingField({args}, listOf({ids[1:-1]}), listOf({labels[1:-1]})),')
             ark.append(f'  new ScrapingField({args}, {ids}, {labels}),')
     outputs = {
-        'ios/Sources/MoviePilotCore/ScrapingForm.swift': swift + ['  ]', '}'],
+        'apple/Sources/MoviePilotCore/ScrapingForm.swift': swift + ['  ]', '}'],
         'android/core-rust-bridge/src/main/java/com/moviepilot/rustbridge/ScrapingForm.kt': kotlin + ['    )', '}'],
         'harmony/commons/core_rust_bridge/src/main/ets/api/ScrapingForm.ets': ark + ['];'],
     }

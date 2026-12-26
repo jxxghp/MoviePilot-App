@@ -1,0 +1,323 @@
+import SwiftUI
+
+/// TV 端主导航外壳：原生 Apple TV 悬浮光学 Liquid Glass 顶栏（无嵌套内框）+ 动态全屏路由。
+struct TVMainShellView: View {
+  enum Tab: String, CaseIterable, Identifiable {
+    case home = "首页"
+    case library = "媒体库"
+    case subscribe = "订阅"
+    case calendar = "日历"
+    case collections = "合集"
+    case music = "音乐"
+    case search = "搜索"
+    case settings = "设置"
+
+    var id: String { rawValue }
+    static let primaryTabs: [Tab] = [.home, .library, .subscribe, .calendar, .collections, .music]
+  }
+
+  @EnvironmentObject private var session: TVSessionManager
+  @EnvironmentObject private var prefs: TVPreferencesStore
+  @ObservedObject private var musicPlayer = TVMusicPlayerController.shared
+
+  @State private var selectedTab: Tab = .home
+  @State private var subscribeInitialTab: TVSubscribeView.Tab = .all
+  @State private var subscribeAutoOpenSheet: Bool = false
+  @State private var pendingLibrary: TVMediaLibrary?
+  @State private var activeDetailCard: TVMediaCard?
+  @State private var activePlaybackRequest: TVPlaybackRequest?
+
+  var body: some View {
+    ZStack(alignment: .top) {
+      TVAmbientBackground()
+
+      // 页面内容区（铺满 1920×1080 屏幕，允许全幅背景自然延伸到顶栏下方）
+      Group {
+        switch selectedTab {
+        case .home:
+          TVHomeView(
+            onOpenDetail: { activeDetailCard = $0 },
+            onPlayItem: { activePlaybackRequest = $0 },
+            onOpenLibrary: { lib in
+              pendingLibrary = lib
+              selectedTab = .library
+            }
+          )
+        case .library:
+          TVLibraryView(
+            initialLibrary: pendingLibrary,
+            onOpenDetail: { activeDetailCard = $0 }
+          )
+        case .subscribe:
+          TVSubscribeView(
+            initialTab: subscribeInitialTab,
+            autoOpenFirstSheet: subscribeAutoOpenSheet,
+            onOpenDetail: { activeDetailCard = $0 }
+          )
+        case .calendar:
+          TVCalendarView(onOpenDetail: { activeDetailCard = $0 })
+        case .collections:
+          TVCollectionsView(onOpenDetail: { activeDetailCard = $0 })
+        case .music:
+          TVMusicView()
+        case .search:
+          TVSearchView(onOpenDetail: { activeDetailCard = $0 })
+        case .settings:
+          TVSettingsView()
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .focusSection()
+
+      // 悬浮 Apple TV Liquid Glass 顶栏
+      floatingTopBar
+        .padding(.top, 14)
+        .padding(.horizontal, 84)
+        .focusSection()
+    }
+    .fullScreenCover(item: $activeDetailCard) { card in
+      TVMediaDetailView(
+        card: card,
+        onPlayItem: { req in
+          activeDetailCard = nil
+          Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            activePlaybackRequest = req
+          }
+        },
+        onOpenDetail: { next in
+          activeDetailCard = next
+        }
+      )
+      .environmentObject(session)
+      .environmentObject(prefs)
+    }
+    .fullScreenCover(item: $activePlaybackRequest) { req in
+      TVPlayerView(request: req) {
+        activePlaybackRequest = nil
+      }
+      .environmentObject(session)
+      .environmentObject(prefs)
+    }
+    .fullScreenCover(isPresented: $musicPlayer.isPresented) {
+      TVFullScreenMusicPlayerView()
+        .environmentObject(session)
+        .environmentObject(prefs)
+    }
+    .onOpenURL { url in
+      handleDeepLink(url)
+    }
+    .task {
+      if let rawTab = ProcessInfo.processInfo.environment["MP_TV_INITIAL_TAB"], !rawTab.isEmpty {
+        applyRoute(name: rawTab)
+      }
+    }
+  }
+
+  private var floatingTopBar: some View {
+    HStack(spacing: 20) {
+      // 左侧极简品牌标识（无多余底框，自然悬浮于画面左上）
+      HStack(spacing: 12) {
+        TVBrandLogoMark(size: 32)
+        Text("MoviePilot")
+          .font(.system(size: 22, weight: .bold))
+          .foregroundStyle(.white)
+          .shadow(color: .black.opacity(0.42), radius: 8, y: 2)
+      }
+
+      Spacer()
+
+      // 中央单一 Liquid Glass 导航胶囊（内部标签完全无边框）
+      HStack(spacing: 4) {
+        ForEach(Tab.primaryTabs) { tab in
+          Button(tab.rawValue) {
+            subscribeAutoOpenSheet = false
+            selectedTab = tab
+          }
+          .buttonStyle(
+            TVTabItemButtonStyle(
+              isSelected: selectedTab == tab,
+              horizontalPadding: 22,
+              verticalPadding: 10
+            )
+          )
+        }
+      }
+      .padding(6)
+      .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.08, rimOpacity: 0.24, shadowOpacity: 0.38)
+
+      Spacer()
+
+      // 右侧一体化 Liquid Glass 工具胶囊（搜索 / 设置 / 账号）
+      HStack(spacing: 4) {
+        Button {
+          selectedTab = .search
+        } label: {
+          Image(systemName: "magnifyingglass")
+            .font(.system(size: 19, weight: .semibold))
+        }
+        .buttonStyle(
+          TVTabItemButtonStyle(
+            isSelected: selectedTab == .search,
+            horizontalPadding: 16,
+            verticalPadding: 10
+          )
+        )
+
+        Button {
+          selectedTab = .settings
+        } label: {
+          Image(systemName: "gearshape.fill")
+            .font(.system(size: 19, weight: .semibold))
+        }
+        .buttonStyle(
+          TVTabItemButtonStyle(
+            isSelected: selectedTab == .settings,
+            horizontalPadding: 16,
+            verticalPadding: 10
+          )
+        )
+
+        Button {
+          session.openProfileSwitcher()
+        } label: {
+          HStack(spacing: 8) {
+            Text(session.activeAccount?.initials ?? "M")
+              .font(.system(size: 14, weight: .bold))
+              .foregroundStyle(.white)
+              .frame(width: 28, height: 28)
+              .background(Circle().fill(prefs.accentColor))
+            Text(session.activeAccount?.displayName ?? "账号")
+              .font(.system(size: 18, weight: .semibold))
+              .lineLimit(1)
+          }
+        }
+        .buttonStyle(
+          TVTabItemButtonStyle(
+            isSelected: false,
+            horizontalPadding: 14,
+            verticalPadding: 7
+          )
+        )
+      }
+      .padding(6)
+      .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.08, rimOpacity: 0.24, shadowOpacity: 0.38)
+    }
+  }
+
+  /// 支持 Top Shelf 唤起的 `moviepilottv://play` 与 `moviepilottv://tab` 深链。
+  private func handleDeepLink(_ url: URL) {
+    guard url.scheme == "moviepilottv",
+      let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else { return }
+    let query = Dictionary(
+      uniqueKeysWithValues: (comps.queryItems ?? []).compactMap { item in
+        item.value.map { (item.name, $0) }
+      }
+    )
+    if url.host == "play", let itemID = query["itemid"] {
+      activePlaybackRequest = TVPlaybackRequest(
+        itemID: itemID,
+        server: query["server"],
+        title: query["title"] ?? "正在播放",
+        subtitle: nil,
+        artworkURL: nil,
+        queue: [
+          TVPlaybackQueueItem(
+            id: itemID, itemID: itemID, server: query["server"],
+            title: query["title"] ?? "正在播放", subtitle: nil, artworkURL: nil)
+        ],
+        currentIndex: 0,
+        startPositionMs: 0
+      )
+    } else if url.host == "tab", let name = query["name"] {
+      applyRoute(name: name)
+    }
+  }
+
+  private func applyRoute(name: String) {
+    activeDetailCard = nil
+    activePlaybackRequest = nil
+    musicPlayer.dismissPlayer()
+    subscribeAutoOpenSheet = false
+    if session.isShowingProfileSwitcher { session.closeProfileSwitcher() }
+    switch name {
+    case "home": selectedTab = .home
+    case "library": selectedTab = .library
+    case "subscribe":
+      subscribeInitialTab = .all
+      selectedTab = .subscribe
+    case "subscribe-sheet":
+      subscribeInitialTab = .all
+      subscribeAutoOpenSheet = true
+      selectedTab = .subscribe
+    case "subscribe-add":
+      subscribeInitialTab = .discover
+      selectedTab = .subscribe
+    case "calendar": selectedTab = .calendar
+    case "collections": selectedTab = .collections
+    case "music": selectedTab = .music
+    case "search": selectedTab = .search
+    case "settings": selectedTab = .settings
+    case "profile": session.openProfileSwitcher()
+    case "detail-first":
+      Task {
+        guard let api = TVMediaAPI.current(),
+          let srv = try? await api.fetchMediaServerClients().first?.name,
+          let first = try? await api.fetchLatest(server: srv).first
+        else { return }
+        activeDetailCard = first
+      }
+    case "music-player":
+      Task {
+        var cover: String? = nil
+        var title = "夜航星（Lyrics Preview）"
+        var artist = "MoviePilot 音乐厅"
+        var album = "精选无损专辑"
+        if let api = TVMediaAPI.current(),
+          let albums = try? await api.fetchMusicExplore(feed: "douban"),
+          let first = albums.first
+        {
+          cover = first.coverURL
+          title = first.title
+          artist = first.artist
+          album = first.year.map { "\($0) · 豆瓣音乐" } ?? album
+        }
+        let demo = TVMusicTrack(
+          id: "preview",
+          title: title,
+          artist: artist,
+          album: album,
+          coverURL: cover,
+          durationSec: 256,
+          streamServer: nil,
+          isPlayable: false
+        )
+        musicPlayer.play(track: demo, in: [demo], index: 0)
+      }
+    case "play-first":
+      Task {
+        guard let api = TVMediaAPI.current(),
+          let srv = try? await api.fetchMediaServerClients().first?.name,
+          let list = try? await api.fetchPlaying(server: srv),
+          let first = list.first,
+          case .mediaServer(let s, let id) = first.source
+        else { return }
+        activePlaybackRequest = TVPlaybackRequest(
+          itemID: id, server: s, title: first.title, subtitle: first.subtitle,
+          artworkURL: first.backdropURL ?? first.posterURL,
+          queue: [
+            TVPlaybackQueueItem(
+              id: first.id, itemID: id, server: s, title: first.title,
+              subtitle: first.subtitle, artworkURL: first.backdropURL ?? first.posterURL)
+          ],
+          currentIndex: 0, startPositionMs: 0
+        )
+      }
+    default:
+      if let tab = Tab.allCases.first(where: { "\($0)" == name }) {
+        selectedTab = tab
+      }
+    }
+  }
+}

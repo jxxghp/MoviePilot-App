@@ -15,7 +15,7 @@ BASE_PATH = Path(__file__).with_name("native-v2-fixture.py")
 SPEC = importlib.util.spec_from_file_location("native_entry_fixture", BASE_PATH)
 BASE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BASE)
-FIXTURE_PATH = Path(__file__).resolve().parents[2] / "ios/Tests/MoviePilotPluginUITests/Fixtures/mediadirwatcher-form.json"
+FIXTURE_PATH = Path(__file__).resolve().parents[2] / "apple/Tests/MoviePilotPluginUITests/Fixtures/mediadirwatcher-form.json"
 PHYSICAL_ID = "MediaDirWatcher_copy"
 
 

@@ -109,11 +109,11 @@ jobs:
         include:
           - variant: standard
             runner: xcode-27
-            lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            lockfile: apple/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
             suffix: ios-unsigned
           - variant: legacy
             runner: macos-26
-            lockfile: ios/Package.legacy.resolved
+            lockfile: apple/Package.legacy.resolved
             suffix: ios-legacy-unsigned
     timeout-minutes: 30
     steps:
@@ -138,8 +138,8 @@ jobs:
       - name: Cache SwiftPM core build
         uses: actions/cache@v6
         with:
-          path: ios/.build
-          key: swiftpm-core-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Sources/**/*.swift', 'ios/Tests/**/*.swift') }}
+          path: apple/.build
+          key: swiftpm-core-${{ runner.os }}-${{ hashFiles('apple/Package.swift', 'apple/Sources/**/*.swift', 'apple/Tests/**/*.swift') }}
           restore-keys: |
             swiftpm-core-${{ runner.os }}-
       - name: Run Swift core tests

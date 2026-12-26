@@ -64,7 +64,7 @@ def sync_system_form(root: Path, check: bool = False) -> list[str]:
         kotlin.append(f'        SystemField({kotlin_args}),')
         ark.append(f'  new SystemField({args}),')
     outputs = {
-        'ios/Sources/MoviePilotCore/SystemForm.swift': swift + ['  ]', '}'],
+        'apple/Sources/MoviePilotCore/SystemForm.swift': swift + ['  ]', '}'],
         'android/core-rust-bridge/src/main/java/com/moviepilot/rustbridge/SystemForm.kt': kotlin + ['    )', '}'],
         'harmony/commons/core_rust_bridge/src/main/ets/api/SystemForm.ets': ark + ['];'],
     }

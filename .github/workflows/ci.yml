@@ -68,14 +68,14 @@ jobs:
             native_test_class: NativeBluRayPlaybackTests
             simulator_runtime: ''
             project: MoviePilot.xcodeproj
-            lockfile: ios/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            lockfile: apple/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           - variant: legacy
             runner: macos-26
             # 全量门禁使用验证过的 iOS 26.5 WebKit 与系统选择器。
             native_test_class: ""
             simulator_runtime: '26.5'
             project: MoviePilotLegacy.xcodeproj
-            lockfile: ios/Package.legacy.resolved
+            lockfile: apple/Package.legacy.resolved
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -101,20 +101,20 @@ jobs:
       - name: Cache SwiftPM core build
         uses: actions/cache@v6
         with:
-          path: ios/.build
-          key: swiftpm-core-${{ runner.os }}-${{ hashFiles('ios/Package.swift', 'ios/Sources/**/*.swift', 'ios/Tests/**/*.swift') }}
+          path: apple/.build
+          key: swiftpm-core-${{ runner.os }}-${{ hashFiles('apple/Package.swift', 'apple/Sources/**/*.swift', 'apple/Tests/**/*.swift') }}
           restore-keys: |
             swiftpm-core-${{ runner.os }}-
       - name: Swift core tests
         if: matrix.variant == 'standard'
         run: zsh tools/ios/test-core.sh
       - name: Swift formatting check
-        run: xcrun swift-format lint --strict ios/NativeDesignSystem/GeneratedTokens.swift
+        run: xcrun swift-format lint --strict apple/NativeDesignSystem/GeneratedTokens.swift
       - name: Build iOS simulator app & WidgetKit extension
         run: |
           # 默认编译原生能力测试；可选 UI smoke 复用同一份 Products。
           xcodebuild build-for-testing -enableCodeCoverage NO -onlyUsePackageVersionsFromResolvedFile \
-            -project ios/${{ matrix.project }} \
+            -project apple/${{ matrix.project }} \
             -scheme MoviePilot \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "${{ runner.temp }}/DerivedData" \

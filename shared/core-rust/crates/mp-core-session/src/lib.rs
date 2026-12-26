@@ -69,7 +69,7 @@ pub fn decode_jwt_claims(token: &str, now_epoch_secs: i64) -> JwtClaims {
     }
 }
 
-/// 严格对齐 `ios/Sources/MoviePilotSession/NativePermissions.swift` 的权限矩阵。
+/// 严格对齐 `apple/Sources/MoviePilotSession/NativePermissions.swift` 的权限矩阵。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NativePermissions {
     pub discovery: bool,

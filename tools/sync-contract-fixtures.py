@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = (
-    "ios/Tests/MoviePilotCoreTests/Fixtures/Contracts",
+    "apple/Tests/MoviePilotCoreTests/Fixtures/Contracts",
     "android/core-rust-bridge/src/test/resources/contracts",
     "android/core-plugin-host/src/test/resources/contracts",
 )

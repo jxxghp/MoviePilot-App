@@ -1,0 +1,627 @@
+import Foundation
+import MoviePilotCore
+
+// MARK: - 连接与账号模型
+
+/// TV 端保存的单个 MoviePilot 实例与账号档案，令牌仅保存于 Keychain。
+struct TVSavedAccount: Codable, Identifiable, Equatable, Sendable {
+  let id: UUID
+  let serverURL: String
+  let serverName: String
+  let userID: Int
+  let username: String
+  let avatarURL: String?
+  let isSuperUser: Bool
+  let lastUsedAt: Date
+
+  var displayName: String {
+    username.isEmpty ? "MoviePilot 用户" : username
+  }
+
+  var initials: String {
+    String(displayName.prefix(1)).uppercased()
+  }
+}
+
+/// 局域网发现的候选 MoviePilot 实例。
+struct TVDiscoveredInstance: Identifiable, Hashable, Sendable {
+  let id: String
+  let name: String
+  let url: String
+  let latencyMs: Int?
+}
+
+/// 手机扫码配对提交的凭据载荷（仅在内存中瞬时传递，绝不写入源码或日志）。
+struct TVPairingSubmission: Sendable {
+  let serverURL: String
+  let username: String?
+  let password: String?
+  let accessToken: String?
+}
+
+// MARK: - 媒体服务器与浏览 DTO
+
+struct TVFlexibleString: Decodable, Sendable, Hashable {
+  let value: String
+
+  init(from decoder: Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if let str = try? container.decode(String.self) {
+      value = str
+    } else if let intVal = try? container.decode(Int64.self) {
+      value = String(intVal)
+    } else if let doubleVal = try? container.decode(Double.self) {
+      value = doubleVal.truncatingRemainder(dividingBy: 1) == 0
+        ? String(Int64(doubleVal))
+        : String(doubleVal)
+    } else {
+      value = ""
+    }
+  }
+}
+
+struct TVMediaServerClient: Decodable, Identifiable, Hashable, Sendable {
+  let name: String
+  let type: String?
+
+  var id: String { name }
+}
+
+struct TVMediaLibrary: Decodable, Identifiable, Hashable, Sendable {
+  let idValue: TVFlexibleString?
+  let itemIDValue: TVFlexibleString?
+  let name: String?
+  let type: String?
+  let itemCount: Int?
+  let image: String?
+  let server: String?
+  let serverType: String?
+
+  enum CodingKeys: String, CodingKey {
+    case name, type, image, server
+    case idValue = "id"
+    case itemIDValue = "item_id"
+    case itemCount = "item_count"
+    case serverType = "server_type"
+  }
+
+  var libraryID: String {
+    let primary = itemIDValue?.value ?? ""
+    if !primary.isEmpty { return primary }
+    return idValue?.value ?? ""
+  }
+
+  var displayName: String {
+    let n = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return n.isEmpty ? "媒体库" : n
+  }
+
+  var id: String { "\(server ?? ""):\(libraryID):\(displayName)" }
+}
+
+struct TVMediaCard: Identifiable, Hashable, Sendable {
+  enum Source: Hashable, Sendable {
+    case mediaServer(server: String?, itemID: String)
+    case discover(mediaSource: String, mediaID: String, mediaType: String)
+  }
+
+  let id: String
+  let title: String
+  let subtitle: String?
+  let overview: String?
+  let year: String?
+  let rating: Double?
+  let posterURL: String?
+  let backdropURL: String?
+  let itemType: String?
+  let progressPercent: Double?
+  let isPlayed: Bool
+  let isFavorite: Bool
+  let isInLibrary: Bool
+  let source: Source
+  let tmdbID: Int?
+  let seasonNumber: Int?
+  let episodeNumber: Int?
+  let seriesName: String?
+
+  var isDirectlyPlayable: Bool {
+    guard case .mediaServer = source else { return false }
+    if MediaServerItemKind(rawItemType: itemType).isDirectlyPlayable {
+      return true
+    }
+    let localized = (itemType ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return localized == "电影" || localized == "单集" || localized == "视频"
+  }
+
+  var isMusic: Bool {
+    let raw = (itemType ?? "").lowercased()
+    return raw.contains("music") || raw.contains("audio") || raw == "音乐"
+  }
+}
+
+struct TVMediaServerHomeItemDTO: Decodable, Sendable {
+  let itemID: TVFlexibleString?
+  let idScalar: TVFlexibleString?
+  let title: String?
+  let subtitle: String?
+  let type: String?
+  let itemType: String?
+  let image: String?
+  let poster: String?
+  let backdrop: String?
+  let thumb: String?
+  let server: String?
+  let serverType: String?
+  let year: TVFlexibleString?
+  let vote: Double?
+  let percent: Double?
+  let played: Bool?
+  let isFavorite: Bool?
+  let tmdbID: TVFlexibleString?
+  let overview: String?
+
+  enum CodingKeys: String, CodingKey {
+    case title, subtitle, type, image, poster, backdrop, thumb, server, year, vote, percent, played,
+      overview
+    case itemID = "item_id"
+    case idScalar = "id"
+    case itemType = "item_type"
+    case serverType = "server_type"
+    case isFavorite = "is_favorite"
+    case tmdbID = "tmdbid"
+  }
+
+  func toCard(fallbackServer: String?) -> TVMediaCard {
+    let resolvedID = (itemID?.value.isEmpty == false ? itemID?.value : idScalar?.value) ?? UUID().uuidString
+    let resolvedServer = (server?.isEmpty == false) ? server : fallbackServer
+    return TVMediaCard(
+      id: "ms:\(resolvedServer ?? ""):\(resolvedID)",
+      title: title?.isEmpty == false ? title! : "未命名作品",
+      subtitle: subtitle,
+      overview: overview,
+      year: year?.value,
+      rating: vote,
+      posterURL: poster ?? image ?? thumb,
+      backdropURL: backdrop ?? thumb ?? image ?? poster,
+      itemType: TVFormatters.mediaTypeLabel(type ?? itemType),
+      progressPercent: percent,
+      isPlayed: played ?? false,
+      isFavorite: isFavorite ?? false,
+      isInLibrary: true,
+      source: .mediaServer(server: resolvedServer, itemID: resolvedID),
+      tmdbID: tmdbID.flatMap { Int($0.value) },
+      seasonNumber: nil,
+      episodeNumber: nil,
+      seriesName: nil
+    )
+  }
+}
+
+struct TVMediaServerBrowsePayloadDTO: Decodable, Sendable {
+  let items: [MediaServerBrowseItemDTO]
+  let totalCount: Int?
+  let total: Int?
+  let nextStartIndex: Int?
+  let hasMore: Bool?
+
+  enum CodingKeys: String, CodingKey {
+    case items, total
+    case totalCount = "total_count"
+    case nextStartIndex = "next_start_index"
+    case hasMore = "has_more"
+  }
+}
+
+// MARK: - 发现 / TMDB / 订阅 DTO
+
+struct TVDiscoverMediaDTO: Decodable, Sendable {
+  let type: String?
+  let title: String?
+  let enTitle: String?
+  let year: TVFlexibleString?
+  let tmdbID: TVFlexibleString?
+  let doubanID: TVFlexibleString?
+  let mediaID: TVFlexibleString?
+  let source: String?
+  let voteAverage: Double?
+  let overview: String?
+  let posterPath: String?
+  let backdropPath: String?
+
+  enum CodingKeys: String, CodingKey {
+    case type, title, year, source, overview
+    case enTitle = "en_title"
+    case tmdbID = "tmdb_id"
+    case doubanID = "douban_id"
+    case mediaID = "mediaid_prefix"
+    case voteAverage = "vote_average"
+    case posterPath = "poster_path"
+    case backdropPath = "backdrop_path"
+  }
+
+  func toCard() -> TVMediaCard? {
+    let rawTMDB = tmdbID?.value ?? ""
+    let rawDouban = doubanID?.value ?? ""
+    let resolvedSource =
+      !rawTMDB.isEmpty ? "themoviedb" : (!rawDouban.isEmpty ? "douban" : (source ?? "themoviedb"))
+    let resolvedID = !rawTMDB.isEmpty ? rawTMDB : rawDouban
+    guard !resolvedID.isEmpty else { return nil }
+    let mType = (type?.isEmpty == false) ? type! : "电影"
+    return TVMediaCard(
+      id: "disc:\(resolvedSource):\(resolvedID)",
+      title: title?.isEmpty == false ? title! : (enTitle ?? "未知作品"),
+      subtitle: nil,
+      overview: overview,
+      year: year?.value,
+      rating: voteAverage,
+      posterURL: posterPath,
+      backdropURL: backdropPath ?? posterPath,
+      itemType: TVFormatters.mediaTypeLabel(mType),
+      progressPercent: nil,
+      isPlayed: false,
+      isFavorite: false,
+      isInLibrary: false,
+      source: .discover(mediaSource: resolvedSource, mediaID: resolvedID, mediaType: mType),
+      tmdbID: Int(rawTMDB),
+      seasonNumber: nil,
+      episodeNumber: nil,
+      seriesName: nil
+    )
+  }
+}
+
+struct TVDiscoverDetailDTO: Decodable, Sendable {
+  let type: String?
+  let title: String?
+  let year: TVFlexibleString?
+  let tmdbID: Int?
+  let doubanID: String?
+  let source: String?
+  let voteAverage: Double?
+  let overview: String?
+  let posterPath: String?
+  let backdropPath: String?
+  let runtime: Int?
+  let genres: [TVGenreDTO]?
+  let numberOfSeasons: Int?
+
+  enum CodingKeys: String, CodingKey {
+    case type, title, year, source, overview, runtime, genres
+    case tmdbID = "tmdb_id"
+    case doubanID = "douban_id"
+    case voteAverage = "vote_average"
+    case posterPath = "poster_path"
+    case backdropPath = "backdrop_path"
+    case numberOfSeasons = "number_of_seasons"
+  }
+}
+
+struct TVGenreDTO: Decodable, Sendable, Hashable {
+  let name: String?
+}
+
+struct TVSubscribeItem: Decodable, Identifiable, Hashable, Sendable {
+  let id: Int
+  let name: String
+  let year: TVFlexibleString?
+  let type: String?
+  let season: Int?
+  let tmdbID: Int?
+  let doubanID: String?
+  let mediaSource: String?
+  let mediaID: TVFlexibleString?
+  let poster: String?
+  let backdrop: String?
+  let state: String?
+  let vote: Double?
+  let overview: String?
+  let totalEpisode: Int?
+  let lackEpisode: Int?
+  let nextAirDate: String?
+  let date: String?
+
+  enum CodingKeys: String, CodingKey {
+    case id, name, year, type, season, poster, backdrop, state, vote, overview, date
+    case tmdbID = "tmdbid"
+    case doubanID = "doubanid"
+    case mediaSource = "media_source"
+    case mediaID = "media_id"
+    case totalEpisode = "total_episode"
+    case lackEpisode = "lack_episode"
+    case nextAirDate = "next_air_date"
+  }
+
+  var completedEpisodes: Int {
+    guard let total = totalEpisode, total > 0 else { return 0 }
+    return max(0, total - (lackEpisode ?? 0))
+  }
+
+  var progressFraction: Double {
+    guard let total = totalEpisode, total > 0 else { return 0 }
+    return min(1.0, Double(completedEpisodes) / Double(total))
+  }
+
+  var isPaused: Bool {
+    (state ?? "").uppercased() == "S"
+  }
+
+  var displayType: String {
+    let raw = type ?? ""
+    if raw.isEmpty { return "剧集" }
+    return raw
+  }
+
+  var targetMediaCard: TVMediaCard? {
+    let mSource = mediaSource ?? (tmdbID != nil ? "themoviedb" : (doubanID != nil ? "douban" : "themoviedb"))
+    let mID =
+      mediaID?.value.isEmpty == false
+      ? mediaID!.value
+      : (tmdbID.map(String.init) ?? doubanID ?? "")
+    guard !mID.isEmpty else { return nil }
+    return TVMediaCard(
+      id: "sub:\(id):\(mSource):\(mID)",
+      title: name,
+      subtitle: season.map { "第 \($0) 季" },
+      overview: overview,
+      year: year?.value,
+      rating: vote,
+      posterURL: poster,
+      backdropURL: backdrop ?? poster,
+      itemType: displayType,
+      progressPercent: totalEpisode.flatMap { $0 > 0 ? progressFraction * 100 : nil },
+      isPlayed: false,
+      isFavorite: false,
+      isInLibrary: false,
+      source: .discover(mediaSource: mSource, mediaID: mID, mediaType: displayType),
+      tmdbID: tmdbID,
+      seasonNumber: season,
+      episodeNumber: nil,
+      seriesName: name
+    )
+  }
+}
+
+struct TVCalendarPagePayload: Decodable, Sendable {
+  let items: [TVCalendarEntry]
+  let total: Int?
+}
+
+struct TVCalendarEntry: Decodable, Identifiable, Sendable {
+  struct EpisodeSummary: Decodable, Sendable {
+    let episodeNumber: Int?
+    let name: String?
+
+    enum CodingKeys: String, CodingKey {
+      case episodeNumber = "episode_number"
+      case name
+    }
+  }
+
+  struct SubscribeSummary: Decodable, Sendable {
+    let id: Int?
+    let name: String?
+    let type: String?
+    let season: Int?
+    let poster: String?
+    let mediaSource: String?
+    let mediaID: TVFlexibleString?
+    let tmdbID: Int?
+    let doubanID: String?
+    let totalEpisode: Int?
+    let completedEpisode: Int?
+
+    enum CodingKeys: String, CodingKey {
+      case id, name, type, season, poster
+      case tmdbID = "tmdbid"
+      case doubanID = "doubanid"
+      case mediaSource = "media_source"
+      case mediaID = "media_id"
+      case totalEpisode = "total_episode"
+      case completedEpisode = "completed_episode"
+    }
+  }
+
+  let date: String
+  let subscribe: SubscribeSummary?
+  let episode: EpisodeSummary?
+
+  var id: String {
+    "\(date):\(subscribe?.id ?? 0):\(episode?.episodeNumber ?? 0):\(subscribe?.name ?? "")"
+  }
+}
+
+struct TVMediaStatusDTO: Decodable, Sendable {
+  let subscribed: Bool?
+  let subscribeID: Int?
+  let exists: Bool?
+
+  enum CodingKeys: String, CodingKey {
+    case subscribed, exists
+    case subscribeID = "subscribe_id"
+  }
+}
+
+// MARK: - 音乐与歌词模型
+
+struct TVMusicAlbumCard: Identifiable, Hashable, Sendable {
+  let id: String
+  let title: String
+  let artist: String
+  let year: String?
+  let coverURL: String?
+  let mediaSource: String
+  let mediaID: String
+  let serverName: String?
+  let isMediaServerItem: Bool
+}
+
+struct TVMusicTrack: Identifiable, Hashable, Sendable {
+  let id: String
+  let title: String
+  let artist: String
+  let album: String
+  let coverURL: String?
+  let durationSec: Int?
+  let streamServer: String?
+  let isPlayable: Bool
+}
+
+struct TVLyricLine: Identifiable, Equatable, Sendable {
+  let id: Int
+  let timeSec: Double
+  let text: String
+}
+
+/// 标准 LRC 歌词时间戳解析器（兼容 `[mm:ss.xx]` 与 `[mm:ss]`，自动排序并过滤元数据行）。
+enum TVLyricsParser {
+  static func parse(_ raw: String) -> [TVLyricLine] {
+    guard !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+    let pattern = #"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+    var parsed: [(Double, String)] = []
+
+    for line in raw.components(separatedBy: .newlines) {
+      let nsLine = line as NSString
+      let matches = regex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
+      guard !matches.isEmpty else { continue }
+      let lastEnd = matches.last!.range.location + matches.last!.range.length
+      let text = nsLine.substring(from: lastEnd).trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !text.isEmpty else { continue }
+
+      for m in matches {
+        let minVal = Double(nsLine.substring(with: m.range(at: 1))) ?? 0
+        let secVal = Double(nsLine.substring(with: m.range(at: 2))) ?? 0
+        var frac = 0.0
+        if m.range(at: 3).location != NSNotFound {
+          let fracStr = nsLine.substring(with: m.range(at: 3))
+          if let f = Double(fracStr) {
+            frac = f / pow(10.0, Double(fracStr.count))
+          }
+        }
+        parsed.append((minVal * 60 + secVal + frac, text))
+      }
+    }
+
+    parsed.sort { $0.0 < $1.0 }
+    return parsed.enumerated().map { idx, entry in
+      TVLyricLine(id: idx, timeSec: entry.0, text: entry.1)
+    }
+  }
+
+  static func activeIndex(in lines: [TVLyricLine], at seconds: Double) -> Int? {
+    guard !lines.isEmpty else { return nil }
+    var result: Int?
+    for (idx, line) in lines.enumerated() {
+      if line.timeSec <= seconds + 0.15 {
+        result = idx
+      } else {
+        break
+      }
+    }
+    return result
+  }
+}
+
+// MARK: - 播放会话模型
+
+struct TVPlaybackChapter: Codable, Hashable, Sendable {
+  let startMs: Int
+  let title: String?
+  let imageUrl: String?
+
+  enum CodingKeys: String, CodingKey {
+    case title
+    case startMs = "start_ms"
+    case imageUrl = "image_url"
+  }
+}
+
+struct TVStreamInfoDTO: Decodable, Sendable {
+  let itemID: String?
+  let server: String?
+  let serverType: String?
+  let title: String?
+  let contentURL: String?
+  let strmURL: String?
+  let lyricsURL: String?
+  let playSessionID: String?
+  let progressSyncMode: String?
+  let positionTicks: Int64?
+  let durationMs: Int?
+  let playbackRoutes: [PlaybackRouteCandidate]?
+  let chapters: [TVPlaybackChapter]?
+  let subtitles: [TVSubtitleOptionDTO]?
+  let danmakuEnabled: Bool?
+  let seriesName: String?
+  let seasonNumber: Int?
+  let episodeNumber: Int?
+  let year: Int?
+  let tmdbID: String?
+  let fileName: String?
+
+  enum CodingKeys: String, CodingKey {
+    case server, title, chapters, subtitles, year
+    case itemID = "item_id"
+    case serverType = "server_type"
+    case contentURL = "content_url"
+    case strmURL = "strm_url"
+    case lyricsURL = "lyrics_url"
+    case playSessionID = "play_session_id"
+    case progressSyncMode = "progress_sync_mode"
+    case positionTicks = "position_ticks"
+    case durationMs = "duration_ms"
+    case playbackRoutes = "playback_routes"
+    case danmakuEnabled = "danmaku_enabled"
+    case seriesName = "series_name"
+    case seasonNumber = "season_number"
+    case episodeNumber = "episode_number"
+    case tmdbID = "tmdb_id"
+    case fileName = "file_name"
+  }
+}
+
+struct TVSubtitleOptionDTO: Decodable, Identifiable, Sendable {
+  let id: String
+  let label: String?
+  let language: String?
+  let url: String?
+}
+
+struct TVPlaybackRequest: Identifiable, Sendable {
+  let id = UUID()
+  let itemID: String
+  let server: String?
+  let title: String
+  let subtitle: String?
+  let artworkURL: String?
+  let queue: [TVPlaybackQueueItem]
+  let currentIndex: Int
+  let startPositionMs: Int
+}
+
+struct TVPlaybackQueueItem: Identifiable, Hashable, Sendable {
+  let id: String
+  let itemID: String
+  let server: String?
+  let title: String
+  let subtitle: String?
+  let artworkURL: String?
+}
+
+// MARK: - Top Shelf 共享快照模型
+
+struct TVTopShelfItemSnapshot: Codable, Identifiable, Sendable {
+  let id: String
+  let title: String
+  let subtitle: String?
+  let imageURL: String?
+  let server: String?
+  let itemID: String
+  let progressPercent: Double?
+}
+
+struct TVTopShelfSnapshot: Codable, Sendable {
+  let updatedAt: Date
+  let continueWatching: [TVTopShelfItemSnapshot]
+  let latest: [TVTopShelfItemSnapshot]
+}

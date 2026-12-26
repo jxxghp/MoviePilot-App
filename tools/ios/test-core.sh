@@ -2,7 +2,7 @@
 # 在完整 Xcode 或 Command Line Tools 下执行同一套核心协议测试。
 set -euo pipefail
 repo_root="${0:A:h:h:h}"
-cd "$repo_root/ios"
+cd "$repo_root/apple"
 
 toolchain_path="${DEVELOPER_DIR:-$(xcode-select -p)}"
 test_options=()

@@ -306,7 +306,7 @@ def sync_tokens(root: Path = ROOT, check: bool = False) -> list[str]:
 
     drifted: list[str] = []
     write_or_check(
-        root / "ios/NativeDesignSystem/GeneratedTokens.swift",
+        root / "apple/NativeDesignSystem/GeneratedTokens.swift",
         generate_swift(palette, surfaces, layout, icons),
         check,
         drifted,

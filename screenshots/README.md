@@ -1,9 +1,9 @@
 # MoviePilot-App 三端全原生界面实测图册
 
-本图册按平台归档直连真实 MoviePilot V3 后端实例运行的验收截图（全部采用压缩 JPG 格式，共 **144 张**）：
+本图册按平台归档直连真实 MoviePilot V3 后端实例运行的验收截图（全部采用压缩 JPG 格式，共 **145 张**）：
 
 - **[iOS / iPadOS（SwiftUI + Liquid Glass · 61 张）](#iosswiftui--liquid-glass--ios-26-实测验收)**：iPhone 17（iOS 26 模拟器 · 默认「极简石墨」主题）黄金基准界面
-- **[tvOS / Apple TV（SwiftUI + AetherEngine · 14 张）](#tvos--apple-tvswiftui--aetherengine--tvos-272-实测验收)**：Apple TV 4K（1080p 模拟器 · 遥控器优先浏览、订阅、日历、全屏音乐与 4K Dolby Vision 播放）
+- **[tvOS / Apple TV（SwiftUI + Liquid Glass + AetherEngine · 15 张）](#tvos--apple-tvswiftui--liquid-glass--aetherengine--tvos-272-实测验收)**：Apple TV 4K（1080p 模拟器 · 全幅羽化背景、Liquid Glass 交互、遥控器优先海报墙、弹出式订阅浮层、全屏音乐歌词与 AetherEngine 实时播放）
 - **[Android（Jetpack Compose + Material 3 Expressive · 28 张）](#androidjetpack-compose--material-3-expressive--api-35-实测验收)**：Android 15（API 35 硬件加速模拟器）实测界面
 - **[HarmonyOS NEXT（ArkUI + 动态光感 · 41 张）](#harmonyos-nextarkui--动态光感--api-26-实测验收)**：HarmonyOS 7（API 26 `Mate 90 Pro` 模拟器）实测界面
 
@@ -237,32 +237,32 @@
 
 ---
 
-## tvOS / Apple TV（SwiftUI + AetherEngine · tvOS 27.2 实测验收）
+## tvOS / Apple TV（SwiftUI + Liquid Glass + AetherEngine · tvOS 27.2 实测验收）
 
-以下 14 张截图采集自 **Apple TV 4K（3rd generation · 1080p）tvOS 27.2 模拟器** 直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面，默认启用「极简石墨」色板与 Liquid Glass 悬浮顶栏，覆盖扫码配对、局域网发现、媒体浏览、订阅与追剧日历、合集收藏、音乐与全屏歌词、分屏搜索、剧集详情、多账号切换、极简设置及 AetherEngine 4K Dolby Vision 实时播放。
+以下 15 张截图采集自 **Apple TV 4K（3rd generation · 1080p）tvOS 27.2 模拟器** 直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面，全面采用 **Apple TV 光学 Liquid Glass 材质**、**100% 全幅动态羽化背景** 与 **无边框海报墙**，订阅卡片零内嵌按钮（点击弹出遥控器直觉玻璃操作浮层），覆盖扫码配对、局域网发现、影院首页、媒体库、订阅与追剧日历、合集收藏、全屏音乐歌词、预填推荐分屏搜索、剧集详情、多成员居中头像切换、极简设置及 AetherEngine 实时播放。
 
-### 连接配对、影院首页、媒体库与账号
+### 连接配对、影院首页、媒体库与剧集详情
 
-| 手机扫码配对与局域网发现 | 影院首页（Hero + 继续观看） | 媒体库 6 列海报网格 |
+| 手机扫码配对与局域网发现 | 影院首页（全幅动态背景 + 继续观看） | 媒体库 6 列无边框海报墙 |
 | :---: | :---: | :---: |
 | ![tvOS连接服务](tvos/01-connect.jpg) | ![tvOS影院首页](tvos/02-home.jpg) | ![tvOS媒体库](tvos/03-library.jpg) |
 
-| 剧集详情与分季选集 | 家庭成员快速切换 | 极简偏好设置 |
+| 剧集详情与分季选集 | 家庭成员快速切换 | 极简偏好设置（Liquid Glass 分栏） |
 | :---: | :---: | :---: |
-| ![tvOS剧集详情](tvos/11-detail.jpg) | ![tvOS账号切换](tvos/12-profile.jpg) | ![tvOS偏好设置](tvos/13-settings.jpg) |
+| ![tvOS剧集详情](tvos/14-detail.jpg) | ![tvOS账号切换](tvos/12-profile.jpg) | ![tvOS偏好设置](tvos/13-settings.jpg) |
 
-### 订阅、追剧日历、合集收藏与搜索
+### 订阅海报墙、弹出式操作浮层、追剧日历与收藏搜索
 
-| 我的订阅（支持取消订阅） | 添加订阅（热门发现） | 订阅日历（周历与排期） |
+| 我的订阅（纯净无按钮海报墙） | 点击弹出 Liquid Glass 操作浮层 | 发现订阅（一键添加订阅） |
 | :---: | :---: | :---: |
-| ![tvOS我的订阅](tvos/04-subscribe.jpg) | ![tvOS添加订阅](tvos/05-subscribe-add.jpg) | ![tvOS订阅日历](tvos/06-calendar.jpg) |
+| ![tvOS我的订阅](tvos/04-subscribe.jpg) | ![tvOS订阅操作浮层](tvos/05-subscribe-sheet.jpg) | ![tvOS发现订阅](tvos/06-subscribe-add.jpg) |
 
-| 合集与个人收藏 | 分屏搜索（媒体库 + 可订阅） | |
+| 订阅日历（一体化玻璃周历与排期） | 合集与个人收藏 | 分屏搜索（热门预填 + 实时检索） |
 | :---: | :---: | :---: |
-| ![tvOS合集与收藏](tvos/07-collections.jpg) | ![tvOS分屏搜索](tvos/10-search.jpg) | |
+| ![tvOS订阅日历](tvos/07-calendar.jpg) | ![tvOS合集与收藏](tvos/08-collections.jpg) | ![tvOS分屏搜索](tvos/11-search.jpg) |
 
-### 全屏音乐歌词与 AetherEngine 4K 播放
+### 全屏音乐歌词与 AetherEngine 实时播放
 
-| 音乐专辑浏览 | 全屏音乐播放器与歌词 | AetherEngine 4K Dolby Vision 播放 |
+| 音乐专辑浏览（无边框方形封面） | 全屏音乐播放器与羽化歌词 | AetherEngine 实时播放与章节轨 |
 | :---: | :---: | :---: |
-| ![tvOS音乐浏览](tvos/08-music.jpg) | ![tvOS全屏音乐播放器](tvos/09-music-player.jpg) | ![tvOS视频播放](tvos/14-video-player.jpg) |
+| ![tvOS音乐浏览](tvos/09-music.jpg) | ![tvOS全屏音乐播放器](tvos/10-music-player.jpg) | ![tvOS视频播放](tvos/15-video-player.jpg) |

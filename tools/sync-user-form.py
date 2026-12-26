@@ -25,7 +25,7 @@ def sync_user_form(root: Path, check: bool = False) -> list[str]:
         kotlin += '    )\n'
         ark += '];\n'
     outputs = {
-        'ios/Sources/MoviePilotCore/UserFormOptions.swift': swift + '}\n',
+        'apple/Sources/MoviePilotCore/UserFormOptions.swift': swift + '}\n',
         'android/core-rust-bridge/src/main/java/com/moviepilot/rustbridge/UserFormOptions.kt': kotlin + '}\n',
         'harmony/commons/core_rust_bridge/src/main/ets/api/UserFormOptions.ets': ark,
     }

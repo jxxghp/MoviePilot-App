@@ -20,7 +20,7 @@ class SyncToolsTests(unittest.TestCase):
 
     def test_generated_token_files_exist_for_all_three_platforms(self):
         for rel in [
-            "ios/NativeDesignSystem/GeneratedTokens.swift",
+            "apple/NativeDesignSystem/GeneratedTokens.swift",
             "android/design-system/src/main/java/com/moviepilot/designsystem/GeneratedTokens.kt",
             "harmony/commons/design_system/src/main/ets/tokens/GeneratedTokens.ets",
         ]:
@@ -39,8 +39,8 @@ class SyncToolsTests(unittest.TestCase):
         for path in (
             "android/design-system/src/main/res/values/moviepilot_strings.xml",
             "harmony/entry/src/main/resources/base/element/string.json",
-            "ios/Sources/MoviePilotCore/Resources/en.lproj/Localizable.strings",
-            "ios/MoviePilotWidgets/Resources/en.lproj/Localizable.strings",
+            "apple/Sources/MoviePilotCore/Resources/en.lproj/Localizable.strings",
+            "apple/MoviePilotWidgets/Resources/en.lproj/Localizable.strings",
         ):
             self.assertTrue((ROOT / path).is_file(), path)
 
@@ -59,7 +59,7 @@ class SyncToolsTests(unittest.TestCase):
         for rel in [
             "shared/plugin-shell/manifest.json",
             "shared/plugin-shell/plugin-shell.html",
-            "ios/MoviePilot/Resources/PluginShell/plugin-shell.html",
+            "apple/MoviePilot/Resources/PluginShell/plugin-shell.html",
             "android/core-plugin-host/src/main/assets/plugin_shell/plugin-shell.html",
             "harmony/entry/src/main/resources/rawfile/plugin_shell/plugin-shell.html",
         ]:
@@ -81,7 +81,7 @@ class SyncToolsTests(unittest.TestCase):
 
         readme = (ROOT / "screenshots/README.md").read_text(encoding="utf-8")
         refs = set(re.findall(r"!\[[^\]]*\]\(([^)]+)\)", readme))
-        for sub in ("ios", "android", "harmony"):
+        for sub in ("ios", "tvos", "android", "harmony"):
             on_disk = {
                 f"{sub}/{p.name}"
                 for p in (ROOT / "screenshots" / sub).iterdir()

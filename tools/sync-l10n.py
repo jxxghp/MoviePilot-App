@@ -154,8 +154,8 @@ def sync_l10n(root: Path = ROOT, check: bool = False) -> list[str]:
 
     # 应用与 WidgetKit 保持各自资源包，扩展可独立解析现有词条。
     for folder, catalog in (
-        ("ios/Sources/MoviePilotCore/Resources", app_data),
-        ("ios/MoviePilotWidgets/Resources", widget_data),
+        ("apple/Sources/MoviePilotCore/Resources", app_data),
+        ("apple/MoviePilotWidgets/Resources", widget_data),
     ):
         for language in LANGUAGES:
             rows = ["/* 自动生成自 shared/l10n，请勿手工修改。 */"]

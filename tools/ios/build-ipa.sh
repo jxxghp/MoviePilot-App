@@ -64,7 +64,7 @@ xcodebuild -version
 # 使用真机 SDK；保留待正式重签的推送、共享组与域名声明，不注入个人团队。
 xcodebuild archive \
   -onlyUsePackageVersionsFromResolvedFile \
-  -project "$source_root/ios/$project" \
+  -project "$source_root/apple/$project" \
   -scheme MoviePilot \
   -configuration Release \
   -destination 'generic/platform=iOS' \
@@ -86,7 +86,7 @@ mkdir -p "$build_dir/staging/Payload"
 ditto --norsrc --noextattr "$app_path" "$build_dir/staging/Payload/MoviePilot.app"
 staged_app="$build_dir/staging/Payload/MoviePilot.app"
 # 构建变量需在元数据签名前展开；主包保留 APNs 与头像通知，扩展仅保留共享组。
-cp "$source_root/ios/MoviePilot/Resources/APNs.entitlements" "$build_dir/app.entitlements"
+cp "$source_root/apple/MoviePilot/Resources/APNs.entitlements" "$build_dir/app.entitlements"
 /usr/libexec/PlistBuddy -c 'Set :aps-environment production' "$build_dir/app.entitlements"
 if [[ "$native_passkeys" == 1 ]]; then
   /usr/libexec/PlistBuddy -c 'Set :MoviePilotNativePasskeysEnabled true' "$staged_app/Info.plist"
@@ -98,7 +98,7 @@ fi
 for extension in MoviePilotWidgets MoviePilotNotificationService; do
   if [[ -d "$staged_app/PlugIns/$extension.appex" ]]; then
     codesign --force --sign - --timestamp=none --generate-entitlement-der \
-      --entitlements "$source_root/ios/MoviePilotWidgets/Widgets.entitlements" \
+      --entitlements "$source_root/apple/MoviePilotWidgets/Widgets.entitlements" \
       "$staged_app/PlugIns/$extension.appex"
   fi
 done

@@ -73,14 +73,14 @@ def sync_version(root: Path = ROOT, check: bool = False) -> list[str]:
     drifted: list[str] = []
 
     # 1. iOS project.yml & project.pbxproj
-    ios_yml = root / "ios/project.yml"
+    ios_yml = root / "apple/project.yml"
     if ios_yml.exists():
         text = ios_yml.read_text(encoding="utf-8")
         text = re.sub(r"(MARKETING_VERSION:\s*).*", rf"\g<1>{ios_version}", text)
         text = re.sub(r"(CURRENT_PROJECT_VERSION:\s*).*", rf"\g<1>{build_number}", text)
         apply_or_check(ios_yml, text, check, drifted)
 
-    ios_pbxproj = root / "ios/MoviePilot.xcodeproj/project.pbxproj"
+    ios_pbxproj = root / "apple/MoviePilot.xcodeproj/project.pbxproj"
     if ios_pbxproj.exists():
         pbx_text = ios_pbxproj.read_text(encoding="utf-8")
         pbx_text = re.sub(

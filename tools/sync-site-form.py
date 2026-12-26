@@ -32,7 +32,7 @@ def sync_site_form(root: Path, check: bool = False) -> list[str]:
         kotlin += '    )' + newline
         ark += '];' + newline
     outputs = {
-        'ios/Sources/MoviePilotCore/SiteFormOptions.swift': swift + '}' + newline,
+        'apple/Sources/MoviePilotCore/SiteFormOptions.swift': swift + '}' + newline,
         'android/core-rust-bridge/src/main/java/com/moviepilot/rustbridge/SiteFormOptions.kt': kotlin + '}' + newline,
         'harmony/commons/core_rust_bridge/src/main/ets/api/SiteFormOptions.ets': ark,
     }
