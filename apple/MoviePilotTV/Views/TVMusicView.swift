@@ -1,6 +1,7 @@
 import AetherEngine
 import Combine
 import MoviePilotCore
+import MoviePilotSession
 import SwiftUI
 
 /// TV 全屏音乐播放控制器（基于 AetherEngine 音频解码 + 实时 LRC 歌词同步 + 专辑队列）。
@@ -23,10 +24,22 @@ final class TVMusicPlayerController: ObservableObject {
   private var engine: AetherEngine?
   private var subscriptions: Set<AnyCancellable> = []
   private var clockTimer: Timer?
+  private var progressReportTimer: Timer?
+  private var streamInfo: TVStreamInfoDTO?
+  private var loopbackProxy: LoopbackAuthProxy?
+  private var hasReportedStart = false
+  private var lastReportedEvent = ""
+  private var streamingTask: Task<Void, Never>?
+  private var playbackGeneration: UInt64 = 0
 
   private init() {}
 
   func play(track: TVMusicTrack, in tracks: [TVMusicTrack], index: Int) {
+    playbackGeneration &+= 1
+    let generation = playbackGeneration
+    streamingTask?.cancel()
+    streamingTask = nil
+    finishCurrentTrack(dismiss: false)
     queue = tracks
     currentIndex = max(0, min(index, tracks.count - 1))
     currentTrack = track
@@ -35,8 +48,13 @@ final class TVMusicPlayerController: ObservableObject {
     lyrics = []
     currentTimeSec = 0
     durationSec = Double(track.durationSec ?? 0)
+    streamInfo = nil
+    hasReportedStart = false
+    lastReportedEvent = ""
 
-    Task { await startStreaming(track) }
+    streamingTask = Task { [weak self] in
+      await self?.startStreaming(track, generation: generation)
+    }
   }
 
   func togglePlayPause() {
@@ -44,9 +62,11 @@ final class TVMusicPlayerController: ObservableObject {
     if isPlaying {
       engine.pause()
       isPlaying = false
+      reportProgress(event: "paused")
     } else {
       engine.play()
       isPlaying = true
+      reportProgress(event: "playing")
     }
   }
 
@@ -54,6 +74,8 @@ final class TVMusicPlayerController: ObservableObject {
     guard let engine, durationSec > 0 else { return }
     let next = max(0, min(durationSec, currentTimeSec + delta))
     Task { await engine.seek(to: next) }
+    currentTimeSec = next
+    reportProgress(event: "seek")
   }
 
   func nextTrack() {
@@ -73,17 +95,39 @@ final class TVMusicPlayerController: ObservableObject {
   }
 
   func stop() {
+    playbackGeneration &+= 1
+    streamingTask?.cancel()
+    streamingTask = nil
+    finishCurrentTrack(dismiss: true)
+  }
+
+  /// 结束当前曲目资源，切歌时保留全屏播放器，退出时关闭播放器。
+  private func finishCurrentTrack(dismiss: Bool) {
+    if hasReportedStart {
+      reportProgress(event: "stopped")
+    }
     clockTimer?.invalidate()
     clockTimer = nil
+    progressReportTimer?.invalidate()
+    progressReportTimer = nil
     subscriptions.removeAll()
     engine?.stop()
     engine = nil
+    loopbackProxy?.close()
+    loopbackProxy = nil
     isPlaying = false
-    currentTrack = nil
-    isPresented = false
+    if dismiss {
+      currentTrack = nil
+      isPresented = false
+    }
+    streamInfo = nil
+    hasReportedStart = false
+    lastReportedEvent = ""
   }
 
-  private func startStreaming(_ track: TVMusicTrack) async {
+  /// 解析播放清单、鉴权路由并启动音乐流。
+  private func startStreaming(_ track: TVMusicTrack, generation: UInt64) async {
+    guard generation == playbackGeneration, !Task.isCancelled else { return }
     guard let api = TVMediaAPI.current() else {
       statusText = "未连接服务"
       return
@@ -101,15 +145,36 @@ final class TVMusicPlayerController: ObservableObject {
 
     do {
       let info = try await api.fetchMusicStreamInfo(itemID: track.id, server: track.streamServer)
-      let urlStr = info.strmURL ?? info.contentURL
-      guard let urlStr, let url = URL(string: urlStr) else {
+      guard generation == playbackGeneration, !Task.isCancelled else { return }
+      streamInfo = info
+      if let durationMs = info.durationMs, durationMs > 0 {
+        durationSec = Double(durationMs) / 1000.0
+      }
+      var routes = info.playbackRoutes ?? []
+      if routes.isEmpty {
+        if let strm = info.strmURL, !strm.isEmpty {
+          routes.append(PlaybackRouteCandidate(kind: .strmDirect, url: strm, probeUrl: nil, headers: [:], priority: 10, requiresSameOriginAuth: false))
+        }
+        if let content = info.contentURL, !content.isEmpty {
+          routes.append(PlaybackRouteCandidate(kind: .mpProxy, url: content, probeUrl: nil, headers: [:], priority: 100, requiresSameOriginAuth: true))
+        }
+      }
+      let routePlan = await PlaybackRouteResolver.shared.resolve(
+        server: info.server ?? track.streamServer,
+        routes: routes,
+        preferStrmDirect: TVPreferencesStore.shared.preferStrmDirect,
+        preferServerDirect: TVPreferencesStore.shared.preferServerDirect
+      )
+      let orderedRoutes = routePlan.map { [$0.active] + $0.fallbacks } ?? routes
+      guard generation == playbackGeneration, !Task.isCancelled else { return }
+      guard !orderedRoutes.isEmpty else {
         statusText = "未获取到音频播放地址"
         return
       }
-      routeLabel = info.strmURL != nil ? "STRM 直链" : "后台中转"
       if let lyr = info.lyricsURL, let lyrURL = URL(string: lyr) {
         lyrics = await api.fetchLyrics(from: lyrURL)
       }
+      guard generation == playbackGeneration, !Task.isCancelled else { return }
 
       if engine == nil {
         engine = try AetherEngine()
@@ -121,24 +186,100 @@ final class TVMusicPlayerController: ObservableObject {
         .sink { [weak self] st in
           guard let self else { return }
           self.isPlaying = (st == .playing)
+          if st == .paused {
+            self.reportProgress(event: "paused")
+          }
           if st == .ended {
+            self.isPlaying = false
             if self.repeatEnabled {
               self.play(track: track, in: self.queue, index: self.currentIndex)
             } else if self.queue.count > 1 {
               self.nextTrack()
+            } else {
+              self.reportProgress(event: "stopped")
             }
           }
         }
         .store(in: &subscriptions)
 
-      var opts = LoadOptions(audioOnly: true)
-      opts.autoplay = true
-      try await engine.load(url: url, startPosition: nil, options: opts)
+      let resumeSec = info.resumePositionMs.map { Double($0) / 1000.0 }
+        ?? info.positionTicks.map { Double($0) / 10_000_000.0 }
+        ?? 0
+      var loaded = false
+      var lastRouteError: Error?
+      for route in orderedRoutes {
+        guard generation == playbackGeneration, !Task.isCancelled else { return }
+        do {
+          try await loadMusicRoute(route, engine: engine, resumeSec: resumeSec)
+          loaded = true
+          break
+        } catch {
+          lastRouteError = error
+          await PlaybackRouteResolver.shared.markRouteFailed(server: info.server, url: route.url)
+        }
+      }
+      guard loaded else {
+        throw lastRouteError ?? URLError(.cannotConnectToHost)
+      }
       engine.play()
+      guard generation == playbackGeneration, !Task.isCancelled else {
+        engine.stop()
+        loopbackProxy?.close()
+        loopbackProxy = nil
+        return
+      }
+      hasReportedStart = true
+      reportProgress(event: "started")
       statusText = nil
       startClock()
     } catch {
+      guard generation == playbackGeneration, !Task.isCancelled else { return }
       statusText = "播放失败：\(error.localizedDescription)"
+    }
+  }
+
+  /// 按单条候选路由加载音乐，并为后台中转注入同源鉴权头。
+  private func loadMusicRoute(
+    _ route: PlaybackRouteCandidate,
+    engine: AetherEngine,
+    resumeSec: Double
+  ) async throws {
+    guard let url = URL(string: route.url) else { throw URLError(.badURL) }
+    routeLabel = route.kind.labelKey
+    var headers = route.headers
+    let needsInstanceAuth = route.requiresSameOriginAuth || route.kind == .mpProxy
+    if needsInstanceAuth,
+      let token = TVSessionManager.shared.activeToken,
+      let origin = TVSessionManager.shared.activeOrigin,
+      let targetOrigin = WebOrigin(url: url),
+      targetOrigin == origin
+    {
+      headers["Authorization"] = "Bearer \(token)"
+      if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url), !cookie.isEmpty {
+        headers["Cookie"] = cookie
+      }
+    }
+    loopbackProxy?.close()
+    loopbackProxy = nil
+    let playbackURL: URL
+    if !url.isFileURL && !headers.isEmpty {
+      let proxy = try LoopbackAuthProxy(target: url, headers: headers, isoImage: false)
+      loopbackProxy = proxy
+      playbackURL = try await Task.detached { try proxy.start() }.value
+    } else {
+      playbackURL = url
+    }
+    var opts = LoadOptions(audioOnly: true)
+    opts.autoplay = true
+    if loopbackProxy == nil {
+      opts.httpHeaders = headers
+    }
+    do {
+      try await engine.load(url: playbackURL, startPosition: resumeSec > 1 ? resumeSec : nil, options: opts)
+    } catch {
+      loopbackProxy?.close()
+      loopbackProxy = nil
+      throw error
     }
   }
 
@@ -150,6 +291,33 @@ final class TVMusicPlayerController: ObservableObject {
         self.currentTimeSec = engine.currentTime
         if engine.duration > 0 { self.durationSec = engine.duration }
       }
+    }
+    progressReportTimer?.invalidate()
+    progressReportTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
+      Task { @MainActor in
+        guard let self, self.hasReportedStart else { return }
+        self.reportProgress(event: self.isPlaying ? "playing" : "paused")
+      }
+    }
+  }
+
+  /// 将音乐播放事件和当前位置同步到 MoviePilot 当前播放会话。
+  private func reportProgress(event: String) {
+    guard let api = TVMediaAPI.current(), let info = streamInfo,
+      let itemID = info.itemID, !itemID.isEmpty
+    else { return }
+    guard event != lastReportedEvent || event == "playing" else { return }
+    lastReportedEvent = event
+    Task {
+      await api.reportPlaybackProgress(
+        event: event,
+        itemID: itemID,
+        server: info.server,
+        playSessionID: info.playSessionID,
+        positionMs: max(0, Int(currentTimeSec * 1000)),
+        durationMs: max(0, Int(durationSec * 1000)),
+        isPaused: !isPlaying
+      )
     }
   }
 }
