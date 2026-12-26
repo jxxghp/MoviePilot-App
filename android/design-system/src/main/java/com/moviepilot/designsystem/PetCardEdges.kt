@@ -20,7 +20,14 @@ object PetCardEdges {
     private val revision = MutableStateFlow(0L)
     val changes = revision.asStateFlow()
     /** 保活页面保留上次布局，切回时无需等待重新定位。 */
-    internal data class Edge(val window: Any, val page: String, val x: Float, val y: Float, val width: Float)
+    internal data class Edge(
+        val window: Any,
+        val page: String,
+        val x: Float,
+        val y: Float,
+        val width: Float,
+        val height: Float,
+    )
     private val edges = mutableMapOf<Long, Edge>()
     internal var nextId = 0L
 
@@ -30,11 +37,11 @@ object PetCardEdges {
         revision.value++
     }
 
-    /** 只导出当前窗口前台页面的卡片上沿。 */
+    /** 导出当前窗口前台页面的可见卡片矩形，供舞台采样和定位上沿。 */
     fun snapshot(window: Any?, pageKey: String, origin: IntArray, density: Float) = edges.mapNotNull { (id, item) ->
-        val (token, page, x, y, width) = item
+        val (token, page, x, y, width, height) = item
         if (token != window || page != pageKey) return@mapNotNull null
-        listOf<Number>(id, (x - origin[0]) / density, (y - origin[1]) / density, width / density)
+        listOf<Number>(id, (x - origin[0]) / density, (y - origin[1]) / density, width / density, height / density)
     }
 }
 
@@ -48,6 +55,9 @@ fun Modifier.petCardEdge(): Modifier = composed {
         val rect = coordinates.boundsInWindow()
         val token = view.windowToken
         val visible = !rect.isEmpty && rect.top <= coordinates.positionInWindow().y + 1f
-        PetCardEdges.update(id, if (visible && token != null) PetCardEdges.Edge(token, page, rect.left, rect.top, rect.width) else null)
+        val edge = if (visible && token != null) {
+            PetCardEdges.Edge(token, page, rect.left, rect.top, rect.width, rect.height)
+        } else null
+        PetCardEdges.update(id, edge)
     }
 }

@@ -1,10 +1,16 @@
-// 全屏形象在独立文档中查询 .v-card。仅映射上沿，保持同一卡片的 DOM 身份以便跟随滚动。
+// 全屏形象在独立文档中采样 .v-card 内部，落在上沿。复用节点以便跟随滚动。
 (() => {
   const edges = new Map()
+  const layer = document.createElement('div')
+  layer.setAttribute('aria-hidden', 'true')
+  layer.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none'
   window.__mpPetSurfaces = rows => {
+    // 卡片层排在角色之前，重叠时点击和拖动仍优先命中角色。
+    const stage = document.querySelector('.mp-shell-mount-stage') || document.body
+    if (layer.parentElement !== stage) stage.prepend(layer)
     const live = new Set()
-    for (const [id, x, y, width] of rows) {
-      if (![x, y, width].every(Number.isFinite) || y < 0 || y >= innerHeight) continue
+    for (const [id, x, y, width, height = 4] of rows) {
+      if (![x, y, width, height].every(Number.isFinite) || height <= 0 || y < 0 || y >= innerHeight) continue
       const left = Math.max(0, x)
       const right = Math.min(innerWidth, x + width)
       // 插件要求站立面至少 120 CSS px。窄海报以可见中心补宽，排除屏幕边缘的碎片。
@@ -17,15 +23,17 @@
       if (!edge) {
         edge = document.createElement('div')
         edge.className = 'v-card'
-        edge.setAttribute('aria-hidden', 'true')
-        // 插件在上沿下方 2px 做命中测试。原生触摸热区仍只包含角色自身。
-        edge.style.cssText = 'all:initial;position:fixed;display:block;height:4px;opacity:0;pointer-events:auto;z-index:1'
-        document.body.appendChild(edge)
+        // 使用绝对定位，避免插件把靠近屏幕底部的宽卡片当作固定底栏。
+        edge.style.cssText = 'all:initial;position:absolute;display:block;opacity:0;pointer-events:auto'
+        layer.appendChild(edge)
         edges.set(id, edge)
       }
       edge.style.left = start + 'px'
       edge.style.top = y + 'px'
       edge.style.width = span + 'px'
+      edge.style.height = Math.min(height, innerHeight - y) + 'px'
+      // 大卡片包含其他卡片时，保留下方卡片上沿的命中优先级。
+      edge.style.zIndex = Math.floor(y)
     }
     for (const [id, edge] of edges) {
       if (!live.has(id)) {

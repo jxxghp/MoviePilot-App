@@ -113,7 +113,7 @@ export class PetCardEdge implements AttributeModifier<CommonAttribute> {
   }
 
   measure(area: Area): void {
-    this.row = [this.id, Number(area.globalPosition.x), Number(area.globalPosition.y), Number(area.width)];
+    this.row = [this.id, Number(area.globalPosition.x), Number(area.globalPosition.y), Number(area.width), Number(area.height)];
     this.publish();
   }
 

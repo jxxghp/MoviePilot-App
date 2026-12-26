@@ -3,7 +3,7 @@
   "protocol": "moviepilot.pluginHost",
   "protocolMajor": 2,
   "shellVersion": "dd6d4b928ee04c20",
-  "bundleHash": "7297c63384e4b144",
+  "bundleHash": "cbb290aba1c13d31",
   "entry": "plugin-shell.html",
   "files": {
     "assets/_virtual_mf-localSharedImportMap___mfe_internal__MoviePilot__mf_owner__1-DTn7a3ns.js": {
@@ -19,8 +19,8 @@
       "size": 61192
     },
     "assets/agent-pet-surfaces.js": {
-      "sha256": "d180760c75fb09a8c5f3fa229b542bdd854a17ec49df7738e05679d4c52b4479",
-      "size": 1629
+      "sha256": "718705b7b2e1086faada38228b0e8cbf7f7141f3722c7657ef827e63d4751dd3",
+      "size": 2170
     },
     "assets/helpers-Mspi5Is9.js": {
       "sha256": "38d8222b4d30d9e1be5cdfc4da3be492e7e78fc2d7216df3ee3fcd5447e780ab",

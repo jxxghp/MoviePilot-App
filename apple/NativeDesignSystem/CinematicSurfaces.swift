@@ -16,13 +16,13 @@ enum NativePetCardEdges {
     changes.send(())
   }
 
-  /// 全屏舞台和主窗口共用逻辑点坐标，仅传递上沿，不传递页面内容。
+  /// 全屏舞台和主窗口共用逻辑点坐标，仅传递卡片矩形，供主动跳跃采样。
   static func snapshot(size: CGSize) -> [[Any]] {
     frames.compactMap { id, rect -> [Any]? in
       guard !rect.isEmpty, rect.minY >= 0, rect.minY < size.height,
         rect.maxX > 0, rect.minX < size.width
       else { return nil }
-      return [id.uuidString, rect.minX, rect.minY, rect.width]
+      return [id.uuidString, rect.minX, rect.minY, rect.width, rect.height]
     }
   }
 }
