@@ -155,7 +155,7 @@ export struct TvMediaDetailView {
                   ep.server || parent.server,
                   `${parent.title} · ${ep.title}`,
                   ep.thumbUrl || ep.posterUrl || parent.backdropUrl,
-                  this.seasonEpisodes.map((item: MpMediaServerEpisode) => ({
+                  this.seasonEpisodes.map((item: MpMediaServerEpisode): HarmonyQueueItem => ({
                     itemId: item.itemId,
                     title: `${parent.title} · ${item.title}`,
                     subtitle: item.title,
@@ -190,7 +190,7 @@ export struct TvMediaDetailView {
                       ep.server || parent.server,
                       `${parent.title} · ${ep.title}`,
                       ep.thumbUrl || ep.backdropUrl || parent.backdropUrl,
-                      this.seasonEpisodes.map((item: MpMediaServerEpisode) => ({
+                      this.seasonEpisodes.map((item: MpMediaServerEpisode): HarmonyQueueItem => ({
                         itemId: item.itemId,
                         title: `${parent.title} · ${item.title}`,
                         subtitle: item.title,
