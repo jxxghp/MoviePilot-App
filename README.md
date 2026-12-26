@@ -1,8 +1,8 @@
-# MoviePilot-App（iOS · Android · HarmonyOS NEXT 全原生客户端）
+# MoviePilot-App（iOS · tvOS · Android · HarmonyOS NEXT 全原生客户端）
 
-MoviePilot 官方单仓三端全原生移动与大屏客户端，基于单一事实源（`shared/`）与 Rust 共享业务内核（`shared/core-rust/`），同时驱动 **iOS / iPadOS（SwiftUI + Liquid Glass）**、**Android（Jetpack Compose + Material 3 Expressive）** 与 **HarmonyOS NEXT（ArkTS / ArkUI + 动态光感材质）**，直接对接 MoviePilot V3 后端 REST/SSE API，拒绝跨端套壳与主流程 WebView。
+MoviePilot 官方单仓全原生移动与大屏客户端，基于单一事实源（`shared/`）与 Rust 共享业务内核（`shared/core-rust/`），同时驱动 **iOS / iPadOS（SwiftUI + Liquid Glass）**、**Apple TV / tvOS（SwiftUI + AetherEngine）**、**Android（Jetpack Compose + Material 3 Expressive）** 与 **HarmonyOS NEXT（ArkTS / ArkUI + 动态光感材质）**，直接对接 MoviePilot V3 后端 REST/SSE API，拒绝跨端套壳与主流程 WebView。
 
-👉 **[查看三端实测界面图册](screenshots/README.md)**
+👉 **[查看各端实测界面图册](screenshots/README.md)**
 
 📦 下载地址：https://github.com/jxxghp/MoviePilot-App/releases/latest
 
@@ -35,19 +35,20 @@ MoviePilot-App/
 │   ├── fixtures/                      # 三端共享插件 UI、表单、DeepLink 与 Markdown 黄金测试夹具
 │   ├── contracts/                     # MoviePilot V3 API 端点、moviepilot:// 路由与动态插件 Schema
 │   └── core-rust/                     # Rust 共享业务内核（UniFFI -> iOS/Android，ohos-rs NAPI -> HarmonyOS）
-├── ios/                               # iOS / iPadOS 全原生 SwiftUI 客户端与 WidgetKit
+├── ios/                               # iOS / iPadOS 全原生 SwiftUI 客户端、WidgetKit 与 Apple TV（MoviePilotTV / Top Shelf）
 ├── android/                           # Android 10+（API 29~35）17 模块 Jetpack Compose 客户端与 Glance 微件
 ├── harmony/                           # HarmonyOS NEXT（API 12~26）16 模块纯血 ArkTS/ArkUI 客户端与服务卡片
 ├── docs/                              # 面向插件开发者的接入文档
 │   └── design/                        # 内部设计方案与实现、回归记录
 ├── tools/                             # SSOT 同步器、Rust 跨端交叉编译、IPA/APK/HAP 打包校验工具链
-└── screenshots/                       # iOS / Android / HarmonyOS 真机与模拟器实测截图图册
+└── screenshots/                       # iOS / tvOS / Android / HarmonyOS 真机与模拟器实测截图图册
 ```
 
 ## 核心特性与三端原生设计
 
 - **地道原生视觉与交互**：
   - **iOS / iPadOS**：默认「深色 · 极简石墨」原生色板、iOS 26+ Liquid Glass 4+1 悬浮导航（发现、订阅、我的、更多 + 独立搜索）、iPad `sidebarAdaptable` 工作台与多列 Bento 栅格、SceneKit 3D 挤压社区勋章与背面三遍凹雕、AetherEngine 内置播放及画中画、WidgetKit 多尺寸小组件与 APNs 推送。
+  - **Apple TV / tvOS**：面向客厅遥控器交互的独立 Target（`ios/MoviePilotTV`），复用 `MoviePilotCore / API / Session`、`GeneratedTokens`、直连路由探测与弹幕引擎；支持手机扫码配对与局域网发现、多成员切换、影院首页与 6 列海报媒体库、精简订阅（添加/取消，不含复杂规则编辑）与追剧日历、合集收藏、分屏搜索、全屏音乐与 LRC 同步歌词、AetherEngine 4K 播放（含章节打点、Info Shelf 与片尾连播），以及 `MoviePilotTVTopShelf` 桌面推荐扩展。
   - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、MPV 音视频播放、`MediaSessionService` 锁屏播控与自动画中画、Jetpack Glance 桌面微件。
   - **HarmonyOS NEXT**：HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）与 4+1 分体式悬浮导航、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 多档半模态、一多自适应侧栏、3D 透视勋章与背面凹雕、`IJK` 音视频播放、`PiPWindow` 画中画、`AVSession` 后台播控、`FormExtensionAbility` 桌面卡片。
 - **Rust 共享核心（`shared/core-rust/`）**：
@@ -92,6 +93,19 @@ bash tools/ios/build-ipa.sh "$(cat VERSION)" artifacts
 MOVIEPILOT_IOS_VARIANT=legacy bash tools/ios/build-ipa.sh "$(cat VERSION)" artifacts
 ```
 
+### 2.1 Apple TV（tvOS · SwiftUI + AetherEngine）
+
+`MoviePilotTV` 要求 **tvOS 17.4** 及以上（Xcode 27），与 iOS 共用 `ios/project.yml`（XcodeGen）和 SwiftPM 核心包，仅覆盖观影浏览、订阅与日历、全屏音乐歌词及播放，不包含下载、PT、工作流、插件和后台管理。
+
+```zsh
+# 重新生成 Xcode 工程并运行 tvOS 单元测试（模拟器需保留临时签名以启用 Keychain / App Group）
+cd ios && xcodegen generate
+xcodebuild -project MoviePilot.xcodeproj -scheme MoviePilotTV \
+  -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation) (at 1080p)' \
+  -clonedSourcePackagesDirPath /Volumes/DISK/Xcode/SourcePackages \
+  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO test
+```
+
 ### 3. Android（Jetpack Compose + Rust UniFFI）
 
 在「设置 → 通知与个性化」中可开启默认关闭的「锁屏后台保活」。登录且通知同步开启时，服务以常驻通知尽力维持后台 30 秒轮询；关闭保活或退出登录后停止。Android 15+ 的 dataSync 后台运行受每 24 小时累计 6 小时配额限制，且不能绕过 Doze、强停或厂商后台限制；未开启或服务停止时由 WorkManager 低频兜底。
@@ -121,7 +135,7 @@ hdc shell aa start -a EntryAbility -b com.moviepilot.app
 
 - **持续集成（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：推送分支或更新 PR 时自动并行校验 SSOT 零漂移、Rust Clippy 与单测、iOS 核心测试与模拟器编译、Android 单测与 APK、以及 HarmonyOS NEXT HAP。推送 `codex/` 临时分支由 PR 的合并结果检查覆盖。合入时可复用已通过的 PR 检查，前提是核对它覆盖实际合入的文件树。
 - **iOS 界面回归开关**：默认关闭。需要完整交互测试时，在 Actions → Multiplatform CI → Run workflow 中勾选 `run_ios_ui_tests`；关闭时仍执行 iOS 核心测试以及 App、小组件编译检查。复用该工作流时也可传入同名布尔参数。
-- **三端打包发布（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：仅在推送 `vMAJOR.MINOR.PATCH` 标签或手动触发 `workflow_dispatch` 时运行，自动并行产出并合并校验以下四份产物与统一 `SHA256SUMS`：
+- **三端打包发布（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：仅在推送 `vMAJOR.MINOR.PATCH` 标签或手动触发 `workflow_dispatch` 时运行，自动并行产出并合并校验以下四份产物与统一 `SHA256SUMS`（tvOS 端暂独立构建验证）：
   - `MoviePilot-{version}-ios-unsigned.ipa`
   - `MoviePilot-{version}-android-arm64-v8a.apk`
   - `MoviePilot-{version}-android-universal.apk`
