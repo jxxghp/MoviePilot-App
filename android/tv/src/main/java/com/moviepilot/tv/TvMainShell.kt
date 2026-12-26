@@ -217,6 +217,10 @@ private fun TvMainShell(
                 itemId = manifest.itemId.ifBlank { serverItemId.orEmpty() },
                 server = manifest.server.ifBlank { server },
                 serverType = manifest.serverType,
+                mediaSourceId = manifest.mediaSourceId.orEmpty(),
+                playSessionId = manifest.playSessionId,
+                progressSyncMode = manifest.progressSyncMode,
+                resumePositionMs = manifest.resumePositionMs,
             )
         }
     }
