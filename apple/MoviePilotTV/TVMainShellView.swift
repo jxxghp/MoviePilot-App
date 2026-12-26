@@ -24,8 +24,15 @@ struct TVMainShellView: View {
   @State private var subscribeInitialTab: TVSubscribeView.Tab = .all
   @State private var subscribeAutoOpenSheet: Bool = false
   @State private var pendingLibrary: TVMediaLibrary?
-  @State private var activeDetailCard: TVMediaCard?
+  @State private var detailStack: [TVMediaCard] = []
   @State private var activePlaybackRequest: TVPlaybackRequest?
+
+  private var isShowingDetailCover: Binding<Bool> {
+    Binding(
+      get: { !detailStack.isEmpty },
+      set: { if !$0 { detailStack.removeAll() } }
+    )
+  }
 
   var body: some View {
     ZStack(alignment: .top) {
@@ -36,7 +43,7 @@ struct TVMainShellView: View {
         switch selectedTab {
         case .home:
           TVHomeView(
-            onOpenDetail: { activeDetailCard = $0 },
+            onOpenDetail: { detailStack = [$0] },
             onPlayItem: { activePlaybackRequest = $0 },
             onOpenLibrary: { lib in
               pendingLibrary = lib
@@ -46,22 +53,22 @@ struct TVMainShellView: View {
         case .library:
           TVLibraryView(
             initialLibrary: pendingLibrary,
-            onOpenDetail: { activeDetailCard = $0 }
+            onOpenDetail: { detailStack = [$0] }
           )
         case .subscribe:
           TVSubscribeView(
             initialTab: subscribeInitialTab,
             autoOpenFirstSheet: subscribeAutoOpenSheet,
-            onOpenDetail: { activeDetailCard = $0 }
+            onOpenDetail: { detailStack = [$0] }
           )
         case .calendar:
-          TVCalendarView(onOpenDetail: { activeDetailCard = $0 })
+          TVCalendarView(onOpenDetail: { detailStack = [$0] })
         case .collections:
-          TVCollectionsView(onOpenDetail: { activeDetailCard = $0 })
+          TVCollectionsView(onOpenDetail: { detailStack = [$0] })
         case .music:
           TVMusicView()
         case .search:
-          TVSearchView(onOpenDetail: { activeDetailCard = $0 })
+          TVSearchView(onOpenDetail: { detailStack = [$0] })
         case .settings:
           TVSettingsView()
         }
@@ -75,22 +82,37 @@ struct TVMainShellView: View {
         .padding(.horizontal, 84)
         .focusSection()
     }
-    .fullScreenCover(item: $activeDetailCard) { card in
-      TVMediaDetailView(
-        card: card,
-        onPlayItem: { req in
-          activeDetailCard = nil
-          Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            activePlaybackRequest = req
+    .fullScreenCover(isPresented: isShowingDetailCover) {
+      if let topCard = detailStack.last {
+        TVMediaDetailView(
+          card: topCard,
+          canPopBack: detailStack.count > 1,
+          onPopBack: {
+            if detailStack.count > 1 {
+              detailStack.removeLast()
+            } else {
+              detailStack.removeAll()
+            }
+          },
+          onPlayItem: { req in
+            detailStack.removeAll()
+            Task {
+              try? await Task.sleep(for: .milliseconds(120))
+              activePlaybackRequest = req
+            }
+          },
+          onOpenDetail: { next in
+            if let existingIdx = detailStack.lastIndex(where: { $0.id == next.id }) {
+              detailStack = Array(detailStack.prefix(existingIdx + 1))
+            } else {
+              detailStack.append(next)
+            }
           }
-        },
-        onOpenDetail: { next in
-          activeDetailCard = next
-        }
-      )
-      .environmentObject(session)
-      .environmentObject(prefs)
+        )
+        .id(topCard.id)
+        .environmentObject(session)
+        .environmentObject(prefs)
+      }
     }
     .fullScreenCover(item: $activePlaybackRequest) { req in
       TVPlayerView(request: req) {
@@ -236,7 +258,7 @@ struct TVMainShellView: View {
   }
 
   private func applyRoute(name: String) {
-    activeDetailCard = nil
+    detailStack.removeAll()
     activePlaybackRequest = nil
     musicPlayer.dismissPlayer()
     subscribeAutoOpenSheet = false
@@ -266,7 +288,38 @@ struct TVMainShellView: View {
           let srv = try? await api.fetchMediaServerClients().first?.name,
           let first = try? await api.fetchLatest(server: srv).first
         else { return }
-        activeDetailCard = first
+        detailStack = [first]
+      }
+    case "detail-season":
+      Task {
+        guard let api = TVMediaAPI.current(),
+          let srv = try? await api.fetchMediaServerClients().first?.name,
+          let series = try? await api.fetchLatest(server: srv).first,
+          case .mediaServer(let s, let seriesID) = series.source,
+          let seasons = try? await api.fetchSeasons(server: s ?? srv, itemID: seriesID),
+          let firstSeason = seasons.first(where: { ($0.seasonNumber ?? 0) >= 1 }) ?? seasons.first
+        else { return }
+        let seasonCard = TVMediaCard(
+          id: "ms:\(firstSeason.server ?? s ?? srv):\(firstSeason.itemId)",
+          title: firstSeason.title,
+          subtitle: firstSeason.childCount.map { "共 \($0) 集" },
+          overview: firstSeason.overview,
+          year: firstSeason.yearText ?? series.year,
+          rating: firstSeason.rating ?? series.rating,
+          posterURL: firstSeason.poster ?? series.posterURL,
+          backdropURL: firstSeason.backdrop ?? series.backdropURL ?? firstSeason.poster,
+          itemType: "Season",
+          progressPercent: firstSeason.playedPercentage,
+          isPlayed: firstSeason.played ?? false,
+          isFavorite: firstSeason.favorite ?? false,
+          isInLibrary: true,
+          source: .mediaServer(server: firstSeason.server ?? s ?? srv, itemID: firstSeason.itemId),
+          tmdbID: series.tmdbID,
+          seasonNumber: firstSeason.seasonNumber,
+          episodeNumber: nil,
+          seriesName: series.title
+        )
+        detailStack = [series, seasonCard]
       }
     case "music-player":
       Task {

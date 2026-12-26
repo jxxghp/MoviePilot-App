@@ -1,27 +1,27 @@
 import SwiftUI
 
-/// MoviePilot 极简品牌标志（无重框）。
+/// MoviePilot 官方真实品牌标志（复用 `shared/assets/brand/BrandMark.png` 同源图标资产）。
 struct TVBrandLogoMark: View {
   var size: CGFloat = 38
-  @EnvironmentObject private var prefs: TVPreferencesStore
 
   var body: some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-        .fill(
-          LinearGradient(
-            colors: [prefs.accentColor.opacity(0.85), prefs.accentColor.opacity(0.45)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
+    Image("BrandMark")
+      .resizable()
+      .scaledToFill()
+      .frame(width: size, height: size)
+      .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+      .overlay {
+        RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+          .strokeBorder(
+            LinearGradient(
+              colors: [Color.white.opacity(0.28), Color.white.opacity(0.04)],
+              startPoint: .topLeading,
+              endPoint: .bottomTrailing
+            ),
+            lineWidth: 0.75
           )
-        )
-        .shadow(color: prefs.accentColor.opacity(0.38), radius: 10, y: 4)
-      Image(systemName: "play.fill")
-        .font(.system(size: size * 0.42, weight: .bold))
-        .foregroundStyle(.white)
-        .offset(x: size * 0.03)
-    }
-    .frame(width: size, height: size)
+      }
+      .shadow(color: Color.black.opacity(0.42), radius: 10, y: 4)
   }
 }
 

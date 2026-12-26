@@ -177,6 +177,7 @@ final class TVMediaAPI {
   func browseMediaServer(
     server: String,
     libraryID: String? = nil,
+    parentID: String? = nil,
     itemType: String? = nil,
     sort: MediaServerBrowseSort = .dateCreated,
     order: String? = nil,
@@ -195,6 +196,9 @@ final class TVMediaAPI {
     ]
     if let libraryID, !libraryID.isEmpty {
       query.append(URLQueryItem(name: "library_id", value: libraryID))
+    }
+    if let parentID, !parentID.isEmpty {
+      query.append(URLQueryItem(name: "parent_id", value: parentID))
     }
     if let itemType, !itemType.isEmpty {
       query.append(URLQueryItem(name: "item_type", value: itemType))
@@ -350,6 +354,82 @@ final class TVMediaAPI {
       path: ["media", idKey],
       query: [URLQueryItem(name: "type_name", value: mediaType)]
     )
+  }
+
+  /// 拉取「你可能喜欢」关联推荐列表：优先按外部身份请求相似/推荐接口，缺省时按同流派回退媒体库高分作品。
+  func fetchSimilarWorks(
+    externalSource: String?,
+    externalID: String?,
+    mediaType: String?,
+    server: String?,
+    primaryGenre: String?,
+    excludeItemIDs: Set<String> = []
+  ) async -> [TVMediaCard] {
+    if let source = externalSource?.lowercased(), !source.isEmpty,
+      let mediaID = externalID, !mediaID.isEmpty, mediaID != "0"
+    {
+      let normalizedType = (mediaType == "电视剧" || mediaType?.lowercased() == "tv") ? "电视剧" : "电影"
+      var candidatePaths: [[String]] = []
+      switch source {
+      case "themoviedb", "tmdb":
+        candidatePaths.append(["tmdb", "similar", mediaID, normalizedType])
+        candidatePaths.append(["tmdb", "recommend", mediaID, normalizedType])
+      case "douban":
+        candidatePaths.append(["douban", "recommend", mediaID, normalizedType])
+      case "bangumi":
+        candidatePaths.append(["bangumi", "recommend", mediaID])
+      case "anilist":
+        candidatePaths.append(["anilist", "recommend", mediaID])
+      default:
+        break
+      }
+
+      for path in candidatePaths {
+        if let dtos = try? await requestDecoded(
+          [TVDiscoverMediaDTO].self,
+          path: path,
+          query: [URLQueryItem(name: "page", value: "1")]
+        ) {
+          let cards = dtos.compactMap { $0.toCard() }
+          if !cards.isEmpty {
+            return Array(cards.prefix(16))
+          }
+        }
+      }
+    }
+
+    // 媒体库同流派高分作品回退（对齐 iOS NativeMediaServerDetailPage.loadSimilarWorks）
+    if let server, !server.isEmpty {
+      if let primaryGenre, !primaryGenre.isEmpty,
+        let res = try? await browseMediaServer(
+          server: server,
+          sort: .rating,
+          order: "desc",
+          genre: primaryGenre,
+          limit: 18
+        )
+      {
+        let filtered = res.items.filter { card in
+          guard case .mediaServer(_, let id) = card.source else { return true }
+          return !excludeItemIDs.contains(id)
+        }
+        if !filtered.isEmpty { return Array(filtered.prefix(16)) }
+      }
+      if let res = try? await browseMediaServer(
+        server: server,
+        itemType: (mediaType == "电视剧") ? "Series" : "Movie",
+        sort: .rating,
+        order: "desc",
+        limit: 18
+      ) {
+        let filtered = res.items.filter { card in
+          guard case .mediaServer(_, let id) = card.source else { return true }
+          return !excludeItemIDs.contains(id)
+        }
+        if !filtered.isEmpty { return Array(filtered.prefix(16)) }
+      }
+    }
+    return []
   }
 
   func fetchSubscriptions() async throws -> [TVSubscribeItem] {
