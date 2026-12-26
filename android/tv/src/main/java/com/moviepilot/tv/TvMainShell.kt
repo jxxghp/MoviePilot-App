@@ -1,6 +1,7 @@
 package com.moviepilot.tv
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -34,8 +35,10 @@ import com.moviepilot.designsystem.NativeAppearanceStore
 import com.moviepilot.media.LocalForceTvPlayback
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.NativeMediaPlayerOverlay
+import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.MediaCardItem
+import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SubscribeItemDto
@@ -150,12 +153,24 @@ private fun TvMainShell(
         }
     }
 
-    fun launchServerPlayback(itemId: String, server: String, title: String, poster: String?) {
+    /** 获取服务端播放清单并启动 TV 播放器，携带剧集队列供连续播放使用。 */
+    fun launchServerPlayback(
+        itemId: String,
+        server: String,
+        title: String,
+        poster: String?,
+        episodeQueue: List<MediaServerBrowseItemDto> = emptyList(),
+        queueIndex: Int = 0,
+    ) {
         val auth = session as? SessionState.Authenticated ?: return
         scope.launch {
             val manifest = runCatching {
                 repository.fetchVideoStreamInfo(itemId = itemId, server = server)
-            }.getOrNull() ?: return@launch
+            }.getOrNull()
+            if (manifest == null || manifest.contentUrl.isBlank()) {
+                Toast.makeText(context, "未获取到播放地址，请检查连接后重试", Toast.LENGTH_LONG).show()
+                return@launch
+            }
             activePlayerRequest = MediaPlaybackRequest(
                 url = manifest.contentUrl,
                 title = manifest.title.ifBlank { title },
@@ -186,6 +201,20 @@ private fun TvMainShell(
                     )
                 },
                 chapters = manifest.chapters,
+                queue = episodeQueue.map { episode ->
+                    val episodeServer = episode.server.ifBlank { server }
+                    MediaPlaybackRequest(
+                        url = "",
+                        title = episode.title,
+                        subtitle = episode.subtitle,
+                        artworkUrl = episode.thumb ?: episode.poster ?: episode.backdrop,
+                        itemId = episode.itemId,
+                        server = episodeServer,
+                        resumePositionMs = episode.resumePositionMs,
+                        lazySpec = QueueTrackSpec.MediaServerItem(itemId = episode.itemId, server = episodeServer),
+                    )
+                },
+                queueIndex = queueIndex,
             )
         }
     }
@@ -271,7 +300,7 @@ private fun TvMainShell(
                             ),
                         )
                     },
-                    onPlayServerItem = ::launchServerPlayback,
+                    onPlayServerItem = { id, srv, title, poster, queue, queueIndex -> launchServerPlayback(id, srv, title, poster, queue, queueIndex) },
                 )
                 TvRoute.ProfileSettings -> TvProfileSettingsScreen(
                     auth = auth,

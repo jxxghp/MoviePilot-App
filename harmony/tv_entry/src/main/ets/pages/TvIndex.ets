@@ -9,6 +9,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   HarmonyPlaybackRequest,
+  HarmonyQueueItem,
   NativeMediaPlayerView,
   buildPlaybackRequestFromStreamInfo
 } from '@moviepilot/media_player';
@@ -245,14 +246,27 @@ struct TvIndex {
     this.loadingLib = false;
   }
 
-  private async playServerVideo(itemId: string, server: string, title: string, poster: string): Promise<void> {
-    const repo = MoviePilotRepository.shared();
-    const stream = await repo.fetchVideoStreamInfo(itemId, server);
-    if (!stream || stream.contentUrl.length === 0) { return; }
-    // TV 播放统一走 stream-info，保留后端返回的路由、鉴权头、断点、字幕和章节。
-    this.playerRequest = buildPlaybackRequestFromStreamInfo(stream, title, '', {
-      overrideArtworkUrl: poster
-    });
+  /** 获取视频播放清单并保留剧集队列，失败时提示用户检查连接后重试。 */
+  private async playServerVideo(
+    itemId: string, server: string, title: string, poster: string,
+    queue?: HarmonyQueueItem[], queueIndex: number = 0
+  ): Promise<void> {
+    try {
+      const repo = MoviePilotRepository.shared();
+      const stream = await repo.fetchVideoStreamInfo(itemId, server);
+      if (!stream || stream.contentUrl.length === 0) {
+        this.getUIContext().getPromptAction().showToast({ message: '未获取到播放地址，请检查连接后重试' });
+        return;
+      }
+      // TV 播放统一走 stream-info，保留后端返回的路由、鉴权头、断点、字幕和章节。
+      this.playerRequest = buildPlaybackRequestFromStreamInfo(stream, title, '', {
+        overrideArtworkUrl: poster,
+        queue: queue,
+        queueIndex: queueIndex
+      });
+    } catch {
+      this.getUIContext().getPromptAction().showToast({ message: '获取播放地址失败，请检查连接后重试' });
+    }
   }
 
   private async playMusic(title: string, artist: string, album: string, cover: string): Promise<void> {
@@ -1075,8 +1089,10 @@ struct TvIndex {
           onOpenMedia: (m: MpMediaItem) => {
             this.detailRoute = { itemId: m.inLibrary ? m.id : '', server: m.serverName, fallbackMedia: m };
           },
-          onPlayServerItem: (id: string, srv: string, title: string, poster: string) => {
-            this.playServerVideo(id, srv, title, poster).catch(() => {});
+          onPlayServerItem: (
+            id: string, srv: string, title: string, poster: string, queue?: HarmonyQueueItem[], queueIndex?: number
+          ) => {
+            this.playServerVideo(id, srv, title, poster, queue, queueIndex ?? 0).catch(() => {});
           }
         })
       } else if (this.showProfile) {

@@ -6,6 +6,7 @@ import {
   MpMediaServerPerson,
   MpRemoteImage
 } from '@moviepilot/core_rust_bridge';
+import { HarmonyQueueItem } from '@moviepilot/media_player';
 import {
   TvColors,
   TvLandscapeCard,
@@ -30,7 +31,7 @@ export struct TvMediaDetailView {
   onBack: () => void = () => {};
   onOpenServerItem: (itemId: string, server: string, title: string, poster: string) => void = () => {};
   onOpenMedia: (item: MpMediaItem) => void = () => {};
-  onPlayServerItem: (itemId: string, server: string, title: string, poster: string) => void = () => {};
+  onPlayServerItem: (itemId: string, server: string, title: string, poster: string, queue?: HarmonyQueueItem[], queueIndex?: number) => void = () => {};
 
   @State private detail: MpMediaServerDetail | null = null;
   @State private seasons: MpMediaServerEpisode[] = [];
@@ -153,7 +154,16 @@ export struct TvMediaDetailView {
                   ep.itemId,
                   ep.server || parent.server,
                   `${parent.title} · ${ep.title}`,
-                  ep.thumbUrl || ep.posterUrl || parent.backdropUrl
+                  ep.thumbUrl || ep.posterUrl || parent.backdropUrl,
+                  this.seasonEpisodes.map((item: MpMediaServerEpisode) => ({
+                    itemId: item.itemId,
+                    title: `${parent.title} · ${item.title}`,
+                    subtitle: item.title,
+                    server: item.server || parent.server,
+                    artworkUrl: item.thumbUrl || item.posterUrl || parent.backdropUrl,
+                    resumePositionMs: item.resumePositionMs
+                  })),
+                  0
                 );
               }
             })
@@ -179,7 +189,16 @@ export struct TvMediaDetailView {
                       ep.itemId,
                       ep.server || parent.server,
                       `${parent.title} · ${ep.title}`,
-                      ep.thumbUrl || ep.backdropUrl || parent.backdropUrl
+                      ep.thumbUrl || ep.backdropUrl || parent.backdropUrl,
+                      this.seasonEpisodes.map((item: MpMediaServerEpisode) => ({
+                        itemId: item.itemId,
+                        title: `${parent.title} · ${item.title}`,
+                        subtitle: item.title,
+                        server: item.server || parent.server,
+                        artworkUrl: item.thumbUrl || item.posterUrl || parent.backdropUrl,
+                        resumePositionMs: item.resumePositionMs
+                      })),
+                      this.seasonEpisodes.findIndex((item: MpMediaServerEpisode) => item.itemId === ep.itemId)
                     );
                   }
                 })

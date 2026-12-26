@@ -73,7 +73,7 @@ fun TvMediaDetailScreen(
     onBack: () -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit,
-    onPlayServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
+    onPlayServerItem: (itemId: String, server: String, title: String, poster: String?, queue: List<MediaServerBrowseItemDto>, queueIndex: Int) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var detail by remember { mutableStateOf<MediaServerItemDetailDto?>(null) }
@@ -198,6 +198,8 @@ fun TvMediaDetailScreen(
                                 firstEp.server.ifBlank { parentSeries.server },
                                 "${parentSeries.title} · ${firstEp.title}",
                                 firstEp.thumb ?: firstEp.poster ?: parentSeries.backdrop,
+                                seasonEpisodes,
+                                0,
                             )
                         },
                     )
@@ -235,6 +237,8 @@ fun TvMediaDetailScreen(
                                     ep.server.ifBlank { parentSeries.server },
                                     "${parentSeries.title} · $epTitle",
                                     thumb,
+                                    seasonEpisodes,
+                                    seasonEpisodes.indexOf(ep),
                                 )
                             },
                         )
@@ -377,7 +381,7 @@ fun TvMediaDetailScreen(
                                     icon = Icons.Rounded.PlayArrow,
                                     primary = true,
                                     onClick = {
-                                        onPlayServerItem(first.itemId, first.server.ifBlank { srvDetail.server }, first.title, first.poster)
+                                        onPlayServerItem(first.itemId, first.server.ifBlank { srvDetail.server }, first.title, first.poster, emptyList(), 0)
                                     },
                                 )
                             }
@@ -387,7 +391,7 @@ fun TvMediaDetailScreen(
                                     icon = Icons.Rounded.PlayArrow,
                                     primary = true,
                                     onClick = {
-                                        onPlayServerItem(srvDetail.itemId, srvDetail.server, srvDetail.title, srvDetail.backdrop ?: srvDetail.poster)
+                                        onPlayServerItem(srvDetail.itemId, srvDetail.server, srvDetail.title, srvDetail.backdrop ?: srvDetail.poster, emptyList(), 0)
                                     },
                                 )
                             }
