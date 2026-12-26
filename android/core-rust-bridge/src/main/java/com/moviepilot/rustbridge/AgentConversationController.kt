@@ -265,7 +265,8 @@ class AgentConversationController(
                 if (adapter.hasOpenRequests) {
                     setNotice("会话仍在更新，已保留当前消息。")
                 } else if (expectedContent != contentRevision) {
-                    if (notice.isEmpty()) setNotice("已保留当前会话的新消息。")
+                    // 切回会话后，旧停止回执也会使读取失效。此时正等待后台状态确认，不能宣称收到了新消息。
+                    if (!backgroundStatusPending && notice.isEmpty()) setNotice("已保留当前会话的新消息。")
                 } else if (traditional != null) {
                     checkTraditional(traditional, history, read)
                 } else {

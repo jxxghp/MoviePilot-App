@@ -6167,7 +6167,8 @@ class NativeApiRegressionTest {
                             assertTrue(c.state.value.busy); assertTrue(c.state.value.backgroundStatusPending)
                             assertFalse(c.state.value.loading)
                             assertTrue(c.messages.isEmpty())
-                            assertEquals("已保留当前会话的新消息。", c.state.value.notice)
+                            // 没有新内容时，等待停止归属复核不得声称收到新消息。
+                            assertEquals("", c.state.value.notice)
                         }
                         checking.reply(false, "新A权威结果")
                         awaitAgentControllerState(c, dispatcher) { !c.state.value.busy }
