@@ -1,7 +1,6 @@
 package com.moviepilot.tv
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -44,10 +44,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 
 /**
- * Android TV 影院首页（对标 Apple TV TVHomeView）：
- * - 100% 全出血实时羽化 Hero 焦点海报氛围背景
- * - 继续观看（16:9 剧照 + 进度条）、最近入库、我的收藏、正在追剧
- * - 所有卡片保持无按钮极简风格，随遥控器焦点丝滑切换全屏氛围背景
+ * Android TV 影院首页（严格对标 Apple TV 02-home）：
+ * - 全屏无模糊高清 Hero 剧照自由呼吸，左侧文字自然羽化浮现
+ * - 极简点分元数据 + 莹白主按钮 + 轻盈 16:9 继续观看与 2:3 无边框海报货架
  */
 @Composable
 fun TvHomeScreen(
@@ -97,80 +96,80 @@ fun TvHomeScreen(
 
     if (loading) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(color = TvPalette.Accent)
+            CircularProgressIndicator(color = TvPalette.PrimaryFill)
         }
         return
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 52.dp),
-        verticalArrangement = Arrangement.spacedBy(28.dp),
+        contentPadding = PaddingValues(top = 58.dp, bottom = 56.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
-        // 顶部沉浸 Hero 焦点展区
+        // 顶部沉浸 Hero 焦点展区（留足上部呼吸空间让高清剧照尽情展现）
         val hero = heroMedia
         if (hero != null) {
             item(key = "tv_hero") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 52.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(horizontal = 52.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    // 极简点分元数据（对标 Apple TV：电视剧 · ● 已入库 · 2024）
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (hero.type.isNotBlank()) {
-                            TvMetaPill(hero.type)
-                        }
-                        if (hero.year.isNotBlank()) {
-                            TvMetaPill(hero.year)
-                        }
-                        if (hero.voteAverage > 0.0) {
-                            TvMetaPill("★ ${"%.1f".format(hero.voteAverage)}", highlight = true)
+                            Text(hero.type, color = TvPalette.TextSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                         }
                         if (!hero.serverName.isNullOrBlank()) {
-                            TvMetaPill(hero.serverName!!)
+                            Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(TvPalette.Success))
+                            Text("已入库", color = TvPalette.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                        if (hero.year.isNotBlank()) {
+                            Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
+                            Text(hero.year, color = TvPalette.TextSecondary, fontSize = 13.5.sp)
+                        }
+                        if (hero.voteAverage > 0.0) {
+                            Text("·", color = TvPalette.TextMuted, fontSize = 13.5.sp)
+                            Text("★ ${"%.1f".format(hero.voteAverage)}", color = TvPalette.AccentGold, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+
                     Text(
                         text = hero.title,
                         color = Color.White,
-                        fontSize = 38.sp,
+                        fontSize = 42.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 720.dp),
+                        modifier = Modifier.widthIn(max = 680.dp),
                     )
-                    if (hero.overview.isNotBlank()) {
+
+                    if (hero.overview.isNotBlank() && hero.overview != hero.year) {
                         Text(
                             text = hero.overview,
                             color = TvPalette.TextSecondary,
-                            fontSize = 14.5.sp,
-                            lineHeight = 21.sp,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 660.dp),
+                            modifier = Modifier.widthIn(max = 580.dp),
                         )
                     }
+
                     Spacer(Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val srvItemId = hero.serverItemId
                         val srvName = hero.serverName.orEmpty()
-                        if (!srvItemId.isNullOrBlank()) {
-                            TvGlassPillButton(
-                                text = "立即播放",
-                                icon = Icons.Rounded.PlayArrow,
-                                primary = true,
-                                onClick = {
-                                    onQuickPlayServerItem(srvItemId, srvName, hero.title, hero.posterPath ?: hero.backdropPath)
-                                },
-                            )
-                        }
                         TvGlassPillButton(
                             text = "查看详情",
                             icon = Icons.Rounded.Info,
+                            primary = true,
                             onClick = {
                                 if (!srvItemId.isNullOrBlank()) {
                                     onOpenServerItem(srvItemId, srvName, hero.title, hero.posterPath)
@@ -179,6 +178,15 @@ fun TvHomeScreen(
                                 }
                             },
                         )
+                        if (!srvItemId.isNullOrBlank()) {
+                            TvGlassPillButton(
+                                text = "立即播放",
+                                icon = Icons.Rounded.PlayArrow,
+                                onClick = {
+                                    onQuickPlayServerItem(srvItemId, srvName, hero.title, hero.posterPath ?: hero.backdropPath)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -187,22 +195,21 @@ fun TvHomeScreen(
         // 1. 继续观看
         if (continueWatching.isNotEmpty()) {
             item(key = "shelf_continue") {
-                TvShelfSection(title = "继续观看") {
+                TvShelfSection(title = "继续观看", trailing = "按播放进度同步") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 52.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(continueWatching, key = { "${it.server}_${it.id}" }) { cw ->
                             TvLandscapeCard(
                                 title = cw.title,
                                 subtitle = cw.subtitle.ifBlank { cw.server },
                                 imageUrl = cw.image,
-                                badge = if (cw.percent in 1..99) "${cw.percent}%" else "",
+                                badge = if (cw.percent in 1..99) "看到 ${cw.percent}%" else "",
                                 progressFraction = if (cw.percent > 0) cw.percent / 100f else null,
+                                width = 232.dp,
                                 onFocused = { onBackdropChanged(cw.image) },
-                                onClick = {
-                                    onOpenServerItem(cw.id, cw.server, cw.title, cw.image)
-                                },
+                                onClick = { onOpenServerItem(cw.id, cw.server, cw.title, cw.image) },
                             )
                         }
                     }
@@ -216,14 +223,15 @@ fun TvHomeScreen(
                 TvShelfSection(title = "最近入库") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 52.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(latestItems, key = { "${it.serverItemId}_${it.title}_${it.year}" }) { item ->
                             TvPosterCard(
                                 title = item.title,
-                                subtitle = listOf(item.year, item.serverName.orEmpty()).filter { it.isNotBlank() }.joinToString(" · "),
+                                subtitle = item.year.ifBlank { item.type },
                                 imageUrl = item.posterPath ?: item.backdropPath,
                                 badge = if (item.voteAverage > 0.0) "★ ${"%.1f".format(item.voteAverage)}" else "",
+                                width = 152.dp,
                                 onFocused = {
                                     heroMedia = item
                                     onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
@@ -249,13 +257,14 @@ fun TvHomeScreen(
                 TvShelfSection(title = "我的收藏") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 52.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(favoriteItems, key = { "fav_${it.serverItemId}_${it.title}" }) { item ->
                             TvPosterCard(
                                 title = item.title,
                                 subtitle = item.year.ifBlank { item.type },
                                 imageUrl = item.posterPath ?: item.backdropPath,
+                                width = 152.dp,
                                 onFocused = {
                                     heroMedia = item
                                     onBackdropChanged(item.backdropPath?.takeIf { it.isNotBlank() } ?: item.posterPath)
@@ -275,27 +284,28 @@ fun TvHomeScreen(
             }
         }
 
-        // 4. 正在追剧（精简卡片，点击弹出遥控器操作菜单）
+        // 4. 正在追剧
         if (subscriptions.isNotEmpty()) {
             item(key = "shelf_subscriptions") {
                 TvShelfSection(title = "正在追剧") {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 52.dp),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(subscriptions.take(18), key = { "sub_${it.id}" }) { sub ->
-                            val badge = if (sub.totalEpisode > 0) {
-                                val done = (sub.totalEpisode - sub.lackEpisode).coerceAtLeast(0)
-                                "$done/${sub.totalEpisode}"
-                            } else sub.type
+                            val frac = if (sub.totalEpisode > 0) {
+                                (sub.totalEpisode - sub.lackEpisode).coerceAtLeast(0).toFloat() / sub.totalEpisode
+                            } else null
                             TvPosterCard(
                                 title = sub.name,
                                 subtitle = listOfNotNull(
-                                    sub.season?.let { "第 $it 季" },
                                     sub.year.takeIf { it.isNotBlank() },
+                                    sub.season?.let { "第 $it 季" },
                                 ).joinToString(" · "),
                                 imageUrl = sub.poster ?: sub.backdrop,
-                                badge = badge,
+                                badge = if (sub.vote > 0.0) "★ ${"%.1f".format(sub.vote)}" else "",
+                                bottomProgressFraction = frac,
+                                width = 152.dp,
                                 onFocused = { onBackdropChanged(sub.backdrop?.takeIf { it.isNotBlank() } ?: sub.poster) },
                                 onClick = { onOpenSubscriptionAction(sub) },
                             )
@@ -310,16 +320,31 @@ fun TvHomeScreen(
 @Composable
 internal fun TvShelfSection(
     title: String,
+    trailing: String = "",
     content: @Composable () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(
-            text = title,
-            color = TvPalette.TextPrimary,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 52.dp),
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 52.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(
+                text = title,
+                color = TvPalette.TextPrimary,
+                fontSize = 18.5.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            if (trailing.isNotBlank()) {
+                Text(
+                    text = trailing,
+                    color = TvPalette.TextMuted,
+                    fontSize = 12.sp,
+                )
+            }
+        }
         content()
     }
 }
@@ -332,15 +357,14 @@ internal fun TvMetaPill(
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (highlight) Color(0x33F6C358) else Color(0x28FFFFFF))
-            .border(0.8.dp, if (highlight) Color(0x66F6C358) else Color(0x30FFFFFF), CircleShape)
-            .padding(horizontal = 11.dp, vertical = 4.dp),
+            .background(if (highlight) Color(0x30F6C358) else Color(0x20FFFFFF))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = text,
             color = if (highlight) TvPalette.AccentGold else TvPalette.TextPrimary,
             fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
         )
     }
 }

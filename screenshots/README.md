@@ -5,9 +5,9 @@
 - **[iOS / iPadOS（SwiftUI + Liquid Glass · 61 张）](#iosswiftui--liquid-glass--ios-26-实测验收)**：iPhone 17（iOS 26 模拟器 · 默认「极简石墨」主题）黄金基准界面
 - **[tvOS / Apple TV（SwiftUI + Liquid Glass + AetherEngine · 16 张）](#tvos--apple-tvswiftui--liquid-glass--aetherengine--tvos-272-实测验收)**：Apple TV 4K（1080p 模拟器 · 官方真实 Logo、全幅羽化背景、Liquid Glass 交互、剧集分季→单季全集三层详情与你可能喜欢、弹出式订阅浮层、全屏音乐歌词与 AetherEngine 实时播放）
 - **[Android（Jetpack Compose + Material 3 Expressive · 28 张）](#androidjetpack-compose--material-3-expressive--api-35-实测验收)**：Android 15（API 35 硬件加速模拟器）实测界面
-- **[Android TV（独立 Leanback Compose + MPV · 11 张）](#android-tv独立-leanback-compose--mpv--1080p-实测验收)**：1920×1080 大屏实测界面（与 Apple TV 对齐的客厅暗夜液态玻璃美学、手机扫码免密配对、6 列无边框海报墙、三层剧集分季详情、弹出式订阅浮层、30 天追剧日历与 1:1 专辑音乐墙）
+- **[Android TV（独立 Leanback Compose + MPV · 11 张）](#android-tv独立-leanback-compose--mpv--1080p-实测验收)**：1920×1080 大屏实测界面（与 Apple TV 一致的暗夜光学玻璃美学、首页/详情零模糊全幅高清羽化背景、竖向扫码配对卡片、6 列无边框海报墙、三层剧集分季详情、带海报宽幅订阅操作浮层、7 天玻璃周历 + 2 列横版日历与 5 列 1:1 音乐墙）
 - **[HarmonyOS NEXT（ArkUI + 动态光感 · 41 张）](#harmonyos-nextarkui--动态光感--api-26-实测验收)**：HarmonyOS 7（API 26 `Mate 90 Pro` 模拟器）实测界面
-- **[HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkUI + AVPlayer · 11 张）](#harmonyos-next-智慧屏独立-tv_entry-arkui--avplayer--api-26-实测验收)**：HarmonyOS 7（API 26 模拟器横屏大屏实测 · 原生 `QRCode` 免密配对、全出血羽化背景、三层剧集分季详情、居中玻璃订阅浮层、追剧日历与 1:1 音乐专辑墙）
+- **[HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkUI + AVPlayer · 11 张）](#harmonyos-next-智慧屏独立-tv_entry-arkui--avplayer--api-26-实测验收)**：HarmonyOS 7（API 26 模拟器横屏大屏实测 · 竖向原生 `QRCode` 免密配对、零模糊全幅高清羽化背景、三层剧集分季详情、带海报宽幅玻璃订阅浮层、7 天玻璃周历与 5 列 1:1 音乐专辑墙）
 
 ---
 
@@ -277,7 +277,7 @@
 
 ## Android TV（独立 Leanback Compose + MPV · 1080p 实测验收）
 
-以下 11 张截图采集自独立 Android TV 模块（`android/tv`，`com.moviepilot.app.tv`）在 1920×1080 横屏模拟器中直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面。整体沿用与 Apple TV 一致的暗夜光学液态玻璃视觉、官方 BrandMark、100% 全出血实时羽化背景与无边框 6 列海报墙，并专为 Android TV D-Pad 遥控器与 MPV 4K 硬件解码深度适配。
+以下 11 张截图采集自独立 Android TV 模块（`android/tv`，`com.moviepilot.app.tv`）在 1920×1080 横屏模拟器中直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面。严格对标 Apple TV 光学液态玻璃视觉体系：首页与媒体详情采用零模糊 100% 全出血高清剧照羽化背景、莹白高亮主按钮与轻烟熏玻璃胶囊导航、真正无边框 6 列海报墙、带海报宽幅订阅操作浮层、一体化 7 天玻璃周历 + 2 列横版日历卡片及 5 列舒展 1:1 音乐墙，并专为 Android TV D-Pad 遥控器与 MPV 4K 硬件解码深度适配。
 
 ### 扫码配对、影院首页、媒体库与三层剧集详情
 
@@ -303,7 +303,7 @@
 
 ## HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkUI + AVPlayer · API 26 实测验收）
 
-以下 11 张截图采集自独立鸿蒙智慧屏模块（`harmony/tv_entry`，发布产物严格限定 `deviceTypes: ["tv"]`）在 HarmonyOS 7.0.0（API 26）横屏模拟器直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面。采用与 Apple TV / Android TV 统一的暗夜光学液态玻璃与全出血羽化海报背景，支持鸿蒙原生 `QRCode` 免密配对、方向键焦点导航、三层剧集分季详情、零内嵌按钮订阅与居中操作浮层，以及 `@kit.MediaKit` `AVPlayer` 4K 硬解与全屏歌词。
+以下 11 张截图采集自独立鸿蒙智慧屏模块（`harmony/tv_entry`，发布产物严格限定 `deviceTypes: ["tv"]`）在 HarmonyOS 7.0.0（API 26）横屏模拟器直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面。与 Apple TV / Android TV 共享同一套暗夜光学液态玻璃视觉与零模糊全出血高清剧照羽化背景，支持竖向原生 `QRCode` 扫码免密配对、方向键焦点导航、三层剧集分季详情、带海报宽幅玻璃订阅操作浮层、7 天玻璃周历 + 2 列横版日历、5 列 1:1 音乐专辑墙，以及 `@kit.MediaKit` `AVPlayer` 4K 硬解与全屏歌词。
 
 ### 扫码配对、影院首页、媒体库与三层剧集详情
 

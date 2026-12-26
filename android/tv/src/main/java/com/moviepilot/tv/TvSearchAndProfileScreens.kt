@@ -108,9 +108,9 @@ fun TvSearchScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = TvPalette.TextPrimary,
-                    focusedBorderColor = TvPalette.Accent,
-                    unfocusedBorderColor = TvPalette.SpecularRim,
-                    focusedContainerColor = TvPalette.GlassFill,
+                    focusedBorderColor = TvPalette.PrimaryFill,
+                    unfocusedBorderColor = TvPalette.Hairline,
+                    focusedContainerColor = TvPalette.GlassSurface,
                     unfocusedContainerColor = TvPalette.GlassCapsule,
                 ),
                 shape = RoundedCornerShape(16.dp),
@@ -129,6 +129,7 @@ fun TvSearchScreen(
             listOf("科幻", "悬疑", "动画", "纪录片", "高分电影", "热门剧集").forEach { chip ->
                 TvGlassPillButton(
                     text = chip,
+                    selected = query == chip,
                     onClick = { triggerSearch(chip) },
                 )
             }
@@ -137,7 +138,7 @@ fun TvSearchScreen(
         when {
             searching -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = TvPalette.Accent)
+                    CircularProgressIndicator(color = TvPalette.PrimaryFill)
                 }
             }
             results.isEmpty() -> {

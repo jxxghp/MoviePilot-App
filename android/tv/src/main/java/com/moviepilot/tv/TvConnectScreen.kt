@@ -3,6 +3,8 @@ package com.moviepilot.tv
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,13 +17,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -55,9 +59,9 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import kotlinx.coroutines.launch
 
 /**
- * Android TV 客厅配对连接页（对标 Apple TV TVConnectView）：
- * 左侧：手机扫一扫免密配对二维码 + 6 位屏幕配对码（兼容 iOS / Android / 鸿蒙三端 App 与系统相机网页兜底）
- * 右侧：局域网 NSD 自动发现的 MoviePilot 实例 + 手动输入登录入口
+ * Android TV 客厅配对连接页（严格对标 Apple TV 01-connect）：
+ * 左侧：竖向悬浮光学玻璃二维码卡片 + 居中 6 位配对码 + 莹白刷新按钮
+ * 右侧：无外框沉浸留白区（官方 Logo + 「连接你的家庭影院」+ 局域网发现列表 + 莹白手动登录按钮）
  */
 @Composable
 fun TvConnectScreen(
@@ -68,7 +72,7 @@ fun TvConnectScreen(
     val scope = rememberCoroutineScope()
 
     var pairingInfo by remember { mutableStateOf<TvPairingSessionInfo?>(null) }
-    var statusText by remember { mutableStateOf("打开手机 MoviePilot App 扫一扫或系统相机扫码") }
+    var statusText by remember { mutableStateOf("打开手机扫一扫即可快速配对") }
     var showManualDialog by remember { mutableStateOf(false) }
     var manualServer by remember { mutableStateOf(repository.secretStore.activeServerUrl().orEmpty().ifBlank { "http://192.168.1.10:3000" }) }
     var manualUser by remember { mutableStateOf("admin") }
@@ -111,205 +115,214 @@ fun TvConnectScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        TvCinematicBackdrop(imageUrl = null)
+        TvCinematicBackdrop(imageUrl = null, sharpHero = false)
 
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 56.dp, vertical = 38.dp),
+                .padding(horizontal = 88.dp, vertical = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(72.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 顶部真实官方 BrandMark + 标题
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            // 左侧：竖向光学玻璃二维码卡片（对标 Apple TV）
+            TvGlassPanel(
+                modifier = Modifier.width(268.dp),
+                shape = RoundedCornerShape(28.dp),
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 20.dp),
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.brandmark),
-                    contentDescription = "MoviePilot",
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(11.dp)),
-                )
-                Column {
-                    Text(
-                        text = "MoviePilot TV",
-                        color = TvPalette.TextPrimary,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "客厅影院 · Android TV",
-                        color = TvPalette.TextSecondary,
-                        fontSize = 13.5.sp,
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = TvPalette.Accent, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "手机扫码快速配对",
+                            color = TvPalette.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(164.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White)
+                            .padding(9.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val bmp = pairingInfo?.qrBitmap
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "扫码配对二维码",
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            CircularProgressIndicator(color = TvPalette.Accent)
+                        }
+                    }
+
+                    if (pairingInfo != null) {
+                        Text(
+                            text = pairingInfo!!.displayCode,
+                            color = Color.White,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 2.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = statusText,
+                            color = TvPalette.TextSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = pairingInfo!!.endpoint,
+                            color = TvPalette.TextMuted,
+                            fontSize = 10.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+
+                    TvGlassPillButton(
+                        text = "刷新二维码",
+                        icon = Icons.Rounded.Refresh,
+                        primary = true,
+                        onClick = {
+                            pairingInfo = runCatching { pairingServer.start() }.getOrNull()
+                            statusText = "二维码已刷新，请使用手机扫码"
+                        },
                     )
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(32.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // 右侧：无外框通透排版（官方 Logo + 标题 + 局域网发现列表 + 手动输入）
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // 左侧：扫码免密配对卡片
-                TvGlassPanel(
-                    modifier = Modifier
-                        .weight(1.18f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(28.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(184.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(Color.White)
-                                .padding(10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val bmp = pairingInfo?.qrBitmap
-                            if (bmp != null) {
-                                Image(
-                                    bitmap = bmp.asImageBitmap(),
-                                    contentDescription = "扫码配对二维码",
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                CircularProgressIndicator(color = TvPalette.Accent)
-                            }
-                        }
+                    Image(
+                        painter = painterResource(id = R.drawable.brandmark),
+                        contentDescription = "MoviePilot",
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                    Text(
+                        text = "MoviePilot",
+                        color = TvPalette.TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
 
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = "手机扫码免密登录",
-                                color = TvPalette.TextPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "连接你的家庭影院",
+                        color = Color.White,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "使用手机扫描左侧二维码快速配对，或选择局域网内自动发现的服务实例。",
+                        color = TvPalette.TextSecondary,
+                        fontSize = 14.sp,
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("局域网发现", color = TvPalette.TextSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    TvGlassPillButton(
+                        text = "重新扫描",
+                        icon = Icons.Rounded.Refresh,
+                        onClick = {
+                            lanDiscovery.stop()
+                            lanDiscovery.start()
+                        },
+                    )
+                }
+
+                val allCandidates = remember(discoveredServers, savedServers) {
+                    val list = mutableListOf<TvDiscoveredServer>()
+                    discoveredServers.forEach { list.add(it) }
+                    savedServers.forEach { saved ->
+                        if (list.none { it.url == saved.url }) {
+                            list.add(
+                                TvDiscoveredServer(
+                                    name = saved.name.ifBlank { "已保存实例" },
+                                    url = saved.url,
+                                    detail = "最近连接",
+                                ),
                             )
-                            Text(
-                                text = statusText,
-                                color = TvPalette.TextSecondary,
-                                fontSize = 13.5.sp,
-                                lineHeight = 20.sp,
-                            )
-                            if (pairingInfo != null) {
-                                Column(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .background(Color(0x22FFFFFF))
-                                        .border(1.dp, TvPalette.SpecularRim, RoundedCornerShape(14.dp))
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                ) {
-                                    Text("屏幕配对码", color = TvPalette.TextMuted, fontSize = 11.sp)
-                                    Text(
-                                        text = pairingInfo!!.displayCode,
-                                        color = Color.White,
-                                        fontSize = 21.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                    Text(
-                                        text = pairingInfo!!.endpoint,
-                                        color = TvPalette.TextMuted,
-                                        fontSize = 11.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                            }
-                            TvGlassPillButton(
-                                text = "刷新二维码",
-                                icon = Icons.Rounded.Refresh,
+                        }
+                    }
+                    list
+                }
+
+                if (allCandidates.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0x14FFFFFF))
+                            .border(0.8.dp, TvPalette.Hairline, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                    ) {
+                        Text(
+                            text = "正在扫描局域网内的 MoviePilot 服务… 也可直接点击下方手动输入地址。",
+                            color = TvPalette.TextMuted,
+                            fontSize = 13.sp,
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        allCandidates.take(3).forEach { candidate ->
+                            TvDiscoveredServerRow(
+                                name = candidate.name,
+                                url = candidate.url,
+                                detail = candidate.detail,
                                 onClick = {
-                                    pairingInfo = runCatching { pairingServer.start() }.getOrNull()
-                                    statusText = "二维码已刷新，请使用手机扫码"
+                                    manualServer = candidate.url
+                                    manualError = null
+                                    showManualDialog = true
                                 },
                             )
                         }
                     }
                 }
 
-                // 右侧：局域网自动发现 + 手动登录
-                TvGlassPanel(
-                    modifier = Modifier
-                        .weight(0.88f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(28.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Rounded.Wifi, contentDescription = null, tint = TvPalette.Accent)
-                            Text(
-                                text = "局域网服务与账号登录",
-                                color = TvPalette.TextPrimary,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                Spacer(Modifier.height(6.dp))
 
-                        val allCandidates = remember(discoveredServers, savedServers) {
-                            val list = mutableListOf<TvDiscoveredServer>()
-                            discoveredServers.forEach { list.add(it) }
-                            savedServers.forEach { saved ->
-                                if (list.none { it.url == saved.url }) {
-                                    list.add(TvDiscoveredServer(name = saved.name.ifBlank { saved.url }, url = saved.url, detail = "最近连接"))
-                                }
-                            }
-                            list
-                        }
-
-                        if (allCandidates.isEmpty()) {
-                            Text(
-                                text = "正在搜索同局域网内的 MoviePilot 服务…\n也可以直接点击下方手动输入地址与账号登录。",
-                                color = TvPalette.TextSecondary,
-                                fontSize = 13.5.sp,
-                                lineHeight = 20.sp,
-                            )
-                        } else {
-                            allCandidates.take(4).forEach { candidate ->
-                                TvGlassPillButton(
-                                    text = "${candidate.name}  ·  ${candidate.detail}",
-                                    icon = Icons.Rounded.Dns,
-                                    onClick = {
-                                        manualServer = candidate.url
-                                        manualError = null
-                                        showManualDialog = true
-                                    },
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(6.dp))
-
-                        TvGlassPillButton(
-                            text = "手动输入服务地址与密码登录",
-                            icon = Icons.Rounded.Key,
-                            primary = true,
-                            onClick = {
-                                manualError = null
-                                showManualDialog = true
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
+                TvGlassPillButton(
+                    text = "手动输入地址与账号",
+                    icon = Icons.Rounded.Keyboard,
+                    primary = true,
+                    onClick = {
+                        manualError = null
+                        showManualDialog = true
+                    },
+                )
             }
         }
     }
@@ -326,22 +339,22 @@ fun TvConnectScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 TvGlassPanel(
-                    modifier = Modifier.width(500.dp),
+                    modifier = Modifier.width(480.dp),
                     contentPadding = PaddingValues(28.dp),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
                             text = "连接 MoviePilot 服务",
-                            color = TvPalette.TextPrimary,
+                            color = Color.White,
                             fontSize = 21.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         val fieldColors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = TvPalette.TextPrimary,
-                            focusedBorderColor = TvPalette.Accent,
-                            unfocusedBorderColor = TvPalette.SpecularRim,
-                            focusedLabelColor = TvPalette.Accent,
+                            focusedBorderColor = TvPalette.PrimaryFill,
+                            unfocusedBorderColor = TvPalette.Hairline,
+                            focusedLabelColor = TvPalette.TextPrimary,
                             unfocusedLabelColor = TvPalette.TextSecondary,
                         )
                         OutlinedTextField(
@@ -423,5 +436,66 @@ fun TvConnectScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvDiscoveredServerRow(
+    name: String,
+    url: String,
+    detail: String,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (focused) Color.White else Color(0x18FFFFFF))
+            .border(0.8.dp, if (focused) Color.White else TvPalette.Hairline, RoundedCornerShape(16.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(TvPalette.Success),
+                )
+                Text(
+                    text = name,
+                    color = if (focused) TvPalette.PrimaryInk else Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (detail.isNotBlank()) {
+                    Text(
+                        text = detail,
+                        color = if (focused) TvPalette.PrimaryInk.copy(alpha = 0.65f) else TvPalette.TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            Text(
+                text = url,
+                color = if (focused) TvPalette.PrimaryInk.copy(alpha = 0.72f) else TvPalette.TextSecondary,
+                fontSize = 12.5.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = if (focused) TvPalette.PrimaryInk else TvPalette.TextMuted,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }

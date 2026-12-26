@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,8 +31,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
- * Android TV 客厅音乐中心（对标 Apple TV TVMusicView）：
- * 支持浏览媒体库音乐专辑/曲目与发现音乐榜单，点击即刻唤起全屏音乐与 LRC 同步歌词播放界面。
+ * Android TV 客厅音乐中心（严格对标 Apple TV 09-music）：
+ * 一体化玻璃分段胶囊 + 舒展 5 列无边框 1:1 方形专辑封面墙，点击即刻唤起全屏音乐与 LRC 同步歌词播放界面。
  */
 @Composable
 fun TvMusicScreen(
@@ -44,7 +41,7 @@ fun TvMusicScreen(
     onPlayAudioTrack: (title: String, artist: String, album: String, artworkUrl: String?, serverItemId: String?, server: String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var mode by remember { mutableStateOf("library") } // library | discover
+    var mode by remember { mutableStateOf("discover") } // discover | library
     var libraryItems by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
     var discoverAlbums by remember { mutableStateOf<List<MusicAlbumDto>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
@@ -71,31 +68,23 @@ fun TvMusicScreen(
             libraryItems = libDef.await()
             discoverAlbums = discDef.await()
         }
-        if (libraryItems.isEmpty() && discoverAlbums.isNotEmpty()) {
-            mode = "discover"
-        }
-        val firstBg = libraryItems.firstOrNull()?.poster ?: discoverAlbums.firstOrNull()?.coverUrl
+        mode = if (libraryItems.isNotEmpty()) "library" else "discover"
+        val firstBg = if (mode == "library") libraryItems.firstOrNull()?.poster else discoverAlbums.firstOrNull()?.coverUrl
         onBackdropChanged(firstBg)
         loading = false
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.padding(horizontal = 52.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 48.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvGlassPillButton(
-                text = "媒体库音乐 (${libraryItems.size})",
-                icon = Icons.Rounded.MusicNote,
-                selected = mode == "library",
-                onClick = { mode = "library" },
-            )
-            TvGlassPillButton(
-                text = "热门专辑 (${discoverAlbums.size})",
-                icon = Icons.Rounded.Album,
-                selected = mode == "discover",
-                onClick = { mode = "discover" },
+            TvSegmentedBar(
+                items = listOf("discover", "library"),
+                selected = mode,
+                labelOf = { if (it == "discover") "豆瓣音乐" else "媒体库音乐" },
+                onSelect = { mode = it },
             )
             if (!statusTip.isNullOrBlank()) {
                 TvMetaPill(statusTip!!, highlight = true)
@@ -104,7 +93,7 @@ fun TvMusicScreen(
 
         if (loading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = TvPalette.Accent)
+                CircularProgressIndicator(color = TvPalette.PrimaryFill)
             }
             return
         }
@@ -112,12 +101,12 @@ fun TvMusicScreen(
         if (mode == "library") {
             if (libraryItems.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("暂未发现已入库的音乐媒体库，可切换「热门专辑」浏览。", color = TvPalette.TextSecondary, fontSize = 15.sp)
+                    Text("暂未发现已入库的音乐媒体库，可切换「豆瓣音乐」浏览。", color = TvPalette.TextSecondary, fontSize = 15.sp)
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(6),
-                    contentPadding = PaddingValues(horizontal = 52.dp, vertical = 18.dp),
+                    columns = GridCells.Fixed(5),
+                    contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -151,8 +140,8 @@ fun TvMusicScreen(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(6),
-                    contentPadding = PaddingValues(horizontal = 52.dp, vertical = 18.dp),
+                    columns = GridCells.Fixed(5),
+                    contentPadding = PaddingValues(horizontal = 48.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier.fillMaxSize(),
@@ -160,9 +149,8 @@ fun TvMusicScreen(
                     items(discoverAlbums, key = { it.lookupAlbumId.ifBlank { "${it.title}_${it.artist}" } }) { album ->
                         TvPosterCard(
                             title = album.title,
-                            subtitle = listOf(album.artist, album.year).filter { it.isNotBlank() }.joinToString(" · "),
+                            subtitle = album.artist.ifBlank { album.year },
                             imageUrl = album.coverUrl,
-                            badge = if (album.voteAverage > 0.0) "★ ${"%.1f".format(album.voteAverage)}" else "",
                             aspectRatio = 1f,
                             onFocused = { onBackdropChanged(album.coverUrl) },
                             onClick = {

@@ -29,13 +29,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Subscriptions
-import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,44 +64,48 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 
-/** 对标 Apple TV 的客厅暗夜影院液态玻璃视觉体系（Android TV 专属）。 */
+/** 对标 Apple TV Liquid Glass 的客厅暗夜光学玻璃视觉体系（Android TV 专属）。 */
 object TvPalette {
-    val Canvas = Color(0xFF07090F)
-    val DeepSurface = Color(0xFF0E131F)
-    val GlassFill = Color(0xCC161C2B)
-    val GlassFillFocused = Color(0xE8242D44)
-    val GlassCapsule = Color(0x99131826)
-    val SpecularRim = Color(0x38FFFFFF)
-    val SpecularRimFocused = Color(0xEAFFFFFF)
-    val Accent = Color(0xFF5B8CFF)
-    val AccentSoft = Color(0x335B8CFF)
+    val Canvas = Color(0xFF07080D)
+    val DeepSurface = Color(0xFF13151F)
+    val GlassCapsule = Color(0x781B1D26)
+    val GlassSurface = Color(0xB8181A24)
+    val GlassFill = Color(0x28FFFFFF)
+    val GlassSubtle = Color(0x16FFFFFF)
+    val Hairline = Color(0x1EFFFFFF)
+    val SpecularRim = Color(0x2EFFFFFF)
+    val SpecularRimFocused = Color(0xF2FFFFFF)
+    val PrimaryFill = Color(0xF2F5F7FA)
+    val PrimaryInk = Color(0xFF0A0C12)
+    val Accent = Color(0xFF8B6BFF)
     val AccentGold = Color(0xFFF6C358)
     val Danger = Color(0xFFFF6B7A)
-    val Success = Color(0xFF39D98A)
+    val DangerGlass = Color(0x40A83848)
+    val Success = Color(0xFF42D689)
     val TextPrimary = Color(0xFFF5F7FC)
-    val TextSecondary = Color(0xB8E4E9F7)
-    val TextMuted = Color(0x78C8D2EA)
+    val TextSecondary = Color(0xB8E6EAF4)
+    val TextMuted = Color(0x78C8D0E4)
 }
 
-enum class TvNavTab(val label: String, val icon: ImageVector) {
-    Home("首页", Icons.Rounded.Home),
-    Library("媒体库", Icons.Rounded.VideoLibrary),
-    Subscribe("订阅", Icons.Rounded.Subscriptions),
-    Calendar("日历", Icons.Rounded.CalendarMonth),
-    Music("音乐", Icons.Rounded.MusicNote),
-    Search("搜索", Icons.Rounded.Search),
+enum class TvNavTab(val label: String) {
+    Home("首页"),
+    Library("媒体库"),
+    Subscribe("订阅"),
+    Calendar("日历"),
+    Music("音乐"),
+    Search("搜索"),
 }
 
 /**
- * 100% 全出血实时羽化动态海报氛围背景：
- * 随当前焦点影片/海报平滑交叉渐变，用多层径向与纵向暗角消除任何硬边界。
+ * 100% 全出血实时动态海报氛围背景：
+ * - sharpHero = true（首页 / 详情页）：零模糊高清剧照铺满右上主视觉区，左缘与底缘丝滑羽化融进暗夜画布（对标 Apple TV）。
+ * - sharpHero = false（媒体库 / 订阅 / 日历 / 音乐 / 搜索）：极柔和远景光晕氛围，突出无边框海报墙本身。
  */
 @Composable
 fun TvCinematicBackdrop(
     imageUrl: String?,
     modifier: Modifier = Modifier,
-    ambientAlpha: Float = 0.62f,
-    blurRadius: Dp = 20.dp,
+    sharpHero: Boolean = false,
 ) {
     Box(
         modifier = modifier
@@ -114,18 +114,20 @@ fun TvCinematicBackdrop(
     ) {
         Crossfade(
             targetState = imageUrl.orEmpty(),
-            animationSpec = tween(durationMillis = 560),
+            animationSpec = tween(durationMillis = 520),
             label = "tv_backdrop",
         ) { url ->
             if (url.isNotBlank()) {
+                val imgMod = if (sharpHero) {
+                    Modifier.fillMaxSize().alpha(0.92f)
+                } else {
+                    Modifier.fillMaxSize().alpha(0.32f).blur(44.dp)
+                }
                 AsyncImage(
                     model = url,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .alpha(ambientAlpha)
-                        .blur(blurRadius),
+                    modifier = imgMod,
                 )
             } else {
                 Box(
@@ -133,108 +135,141 @@ fun TvCinematicBackdrop(
                         .fillMaxSize()
                         .background(
                             Brush.radialGradient(
-                                colors = listOf(Color(0xFF1A2542), Color(0xFF0A0E18), TvPalette.Canvas),
-                                radius = 1400f,
+                                colors = listOf(Color(0xFF1D1B32), Color(0xFF0C0D16), TvPalette.Canvas),
+                                radius = 1500f,
                             ),
                         ),
                 )
             }
         }
-        // 顶部柔和暗角（保证悬浮顶栏可读性）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color(0xBA07090F),
-                        0.22f to Color(0x3607090F),
-                        0.60f to Color(0x8807090F),
-                        1.0f to Color(0xFA07090F),
+
+        if (sharpHero) {
+            // 顶部极轻暗角（保证悬浮玻璃胶囊清晰可读，但不压暗高清海报主体）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0x7807080D),
+                            0.18f to Color(0x1007080D),
+                            0.52f to Color(0x2807080D),
+                            0.74f to Color(0xCC07080D),
+                            0.90f to Color(0xFA07080D),
+                            1.0f to TvPalette.Canvas,
+                        ),
                     ),
-                ),
-        )
-        // 左侧电影感羽化暗角（突出 Hero 标题与元数据）
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to Color(0xD807090F),
-                        0.42f to Color(0x6607090F),
-                        0.78f to Color(0x1807090F),
-                        1.0f to Color(0x4A07090F),
+            )
+            // 左侧电影感平滑羽化暗角（让标题与按钮漂浮在柔和暗幕之上，右侧高清画面完整呼吸）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to Color(0xE807080D),
+                            0.28f to Color(0xA607080D),
+                            0.54f to Color(0x2407080D),
+                            0.78f to Color(0x0007080D),
+                            1.0f to Color(0x2207080D),
+                        ),
                     ),
-                ),
-        )
+            )
+        } else {
+            // 浏览页柔和暗夜光晕蒙层（零硬边框、高质感深邃黑）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color(0x9907080D),
+                            0.35f to Color(0xB807080D),
+                            0.78f to Color(0xEE07080D),
+                            1.0f to TvPalette.Canvas,
+                        ),
+                    ),
+            )
+        }
     }
 }
 
-/** 顶部悬浮毛玻璃导航胶囊：左官方 BrandMark、中胶囊导航、右成员入口。 */
+/**
+ * 顶部悬浮光学玻璃导航栏（严格对标 Apple TV）：
+ * - 左：官方 BrandMark + MoviePilot 字标
+ * - 中：纯净无图标毛玻璃主导航胶囊（首页 / 媒体库 / 订阅 / 日历 / 音乐）
+ * - 右：一体化玻璃工具胶囊（搜索图标 · 设置图标 · 成员紫色徽章 + 用户名）
+ */
 @Composable
 fun TvTopNavigationBar(
     selectedTab: TvNavTab,
     userName: String,
     onSelectTab: (TvNavTab) -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val primaryTabs = remember {
+        listOf(TvNavTab.Home, TvNavTab.Library, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Music)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 44.dp, vertical = 22.dp),
+            .padding(horizontal = 48.dp, vertical = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 左侧官方 BrandMark + 品牌字标
+        // 左侧官方 BrandMark
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Image(
                 painter = painterResource(id = R.drawable.brandmark),
                 contentDescription = "MoviePilot",
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(9.dp)),
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp)),
             )
             Text(
                 text = "MoviePilot",
                 color = TvPalette.TextPrimary,
-                fontSize = 20.sp,
+                fontSize = 18.5.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.4.sp,
+                letterSpacing = 0.2.sp,
             )
         }
 
         Spacer(Modifier.weight(1f))
 
-        // 中央悬浮玻璃导航胶囊
+        // 中央纯净光学玻璃导航胶囊
         Row(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(TvPalette.GlassCapsule)
-                .border(1.dp, TvPalette.SpecularRim, CircleShape)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .border(0.8.dp, TvPalette.Hairline, CircleShape)
+                .padding(horizontal = 5.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TvNavTab.entries.forEach { tab ->
+            primaryTabs.forEach { tab ->
                 val isSelected = tab == selectedTab
                 var isFocused by remember { mutableStateOf(false) }
                 val scale by animateFloatAsState(
-                    targetValue = if (isFocused) 1.06f else 1f,
+                    targetValue = if (isFocused) 1.05f else 1f,
                     animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                     label = "nav_scale",
                 )
                 val bg by animateColorAsState(
                     targetValue = when {
-                        isFocused -> Color(0xF0FFFFFF)
-                        isSelected -> Color(0x2EFFFFFF)
+                        isFocused -> TvPalette.PrimaryFill
+                        isSelected -> Color(0x34FFFFFF)
                         else -> Color.Transparent
                     },
                     label = "nav_bg",
                 )
-                val fg = if (isFocused) Color(0xFF0A0D16) else if (isSelected) TvPalette.TextPrimary else TvPalette.TextSecondary
-                Row(
+                val fg = when {
+                    isFocused -> TvPalette.PrimaryInk
+                    isSelected -> Color.White
+                    else -> TvPalette.TextSecondary
+                }
+                Box(
                     modifier = Modifier
                         .scale(scale)
                         .clip(CircleShape)
@@ -242,16 +277,9 @@ fun TvTopNavigationBar(
                         .onFocusChanged { isFocused = it.isFocused }
                         .focusable()
                         .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = fg,
-                        modifier = Modifier.size(17.dp),
-                    )
                     Text(
                         text = tab.label,
                         color = fg,
@@ -264,16 +292,152 @@ fun TvTopNavigationBar(
 
         Spacer(Modifier.weight(1f))
 
-        // 右侧成员切换胶囊
-        TvGlassPillButton(
-            text = userName.ifBlank { "成员" },
-            icon = Icons.Rounded.Person,
-            onClick = onOpenProfile,
-        )
+        // 右侧一体化玻璃工具胶囊（搜索 · 设置 · 成员头像）
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(TvPalette.GlassCapsule)
+                .border(0.8.dp, TvPalette.Hairline, CircleShape)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvCapsuleIconButton(
+                icon = Icons.Rounded.Search,
+                contentDescription = "搜索",
+                selected = selectedTab == TvNavTab.Search,
+                onClick = onOpenSearch,
+            )
+            TvCapsuleIconButton(
+                icon = Icons.Rounded.Settings,
+                contentDescription = "设置",
+                selected = false,
+                onClick = onOpenProfile,
+            )
+            var profFocused by remember { mutableStateOf(false) }
+            val initial = userName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "M"
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (profFocused) TvPalette.PrimaryFill else Color.Transparent)
+                    .onFocusChanged { profFocused = it.isFocused }
+                    .focusable()
+                    .clickable(onClick = onOpenProfile)
+                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(TvPalette.Accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(initial, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = userName.ifBlank { "成员" },
+                    color = if (profFocused) TvPalette.PrimaryInk else TvPalette.TextPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
-/** 通用 TV 液态玻璃胶囊按钮：遥控焦点高亮反白、柔和弹簧缩放。 */
+@Composable
+private fun TvCapsuleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> TvPalette.PrimaryFill
+        selected -> Color(0x34FFFFFF)
+        else -> Color.Transparent
+    }
+    val fg = when {
+        focused -> TvPalette.PrimaryInk
+        selected -> Color.White
+        else -> TvPalette.TextSecondary
+    }
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = contentDescription, tint = fg, modifier = Modifier.size(17.dp))
+    }
+}
+
+/** 统一的一体化毛玻璃分段筛选胶囊（对标 Apple TV 媒体库 / 订阅 / 音乐顶部筛选条）。 */
+@Composable
+fun <T> TvSegmentedBar(
+    items: List<T>,
+    selected: T,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(TvPalette.GlassCapsule)
+            .border(0.8.dp, TvPalette.Hairline, CircleShape)
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEach { item ->
+            val isSelected = item == selected
+            var focused by remember { mutableStateOf(false) }
+            val bg = when {
+                focused -> TvPalette.PrimaryFill
+                isSelected -> Color(0xE8F5F7FA)
+                else -> Color.Transparent
+            }
+            val fg = when {
+                focused || isSelected -> TvPalette.PrimaryInk
+                else -> TvPalette.TextSecondary
+            }
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(bg)
+                    .onFocusChanged { focused = it.isFocused }
+                    .focusable()
+                    .clickable { onSelect(item) }
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = labelOf(item),
+                    color = fg,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 通用 TV 光学玻璃胶囊按钮：
+ * - primary = true：Apple TV 标志性莹白高亮按钮（白底黑字，高级克制，不用刺眼蓝）
+ * - secondary：轻透烟熏玻璃胶囊（无粗边框）
+ * - destructive：柔和暗酒红玻璃胶囊
+ */
 @Composable
 fun TvGlassPillButton(
     text: String,
@@ -287,31 +451,31 @@ fun TvGlassPillButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
+        targetValue = if (focused) 1.05f else 1f,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "pill_scale",
     )
     val bgColor = when {
-        !enabled -> Color(0x33FFFFFF)
+        !enabled -> Color(0x20FFFFFF)
         focused && destructive -> TvPalette.Danger
-        focused -> Color(0xF5FFFFFF)
-        primary -> TvPalette.Accent
-        destructive -> Color(0x36FF6B7A)
-        selected -> Color(0x38FFFFFF)
+        focused -> Color.White
+        primary -> TvPalette.PrimaryFill
+        destructive -> TvPalette.DangerGlass
+        selected -> Color(0x36FFFFFF)
         else -> TvPalette.GlassFill
     }
     val fgColor = when {
         !enabled -> TvPalette.TextMuted
         focused && destructive -> Color.White
-        focused -> Color(0xFF0A0D16)
-        primary -> Color.White
-        destructive -> Color(0xFFFFB3BC)
+        focused || primary -> TvPalette.PrimaryInk
+        destructive -> Color(0xFFFFB5BE)
         else -> TvPalette.TextPrimary
     }
     val borderColor = when {
         focused -> Color.White
-        selected -> Color(0x66FFFFFF)
-        else -> TvPalette.SpecularRim
+        primary -> Color.Transparent
+        destructive -> Color(0x44FF6B7A)
+        else -> TvPalette.Hairline
     }
     Row(
         modifier = modifier
@@ -320,16 +484,16 @@ fun TvGlassPillButton(
             .shadow(if (focused) 18.dp else 0.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
             .clip(CircleShape)
             .background(bgColor)
-            .border(if (focused) 1.6.dp else 1.dp, borderColor, CircleShape)
+            .then(if (borderColor != Color.Transparent) Modifier.border(0.9.dp, borderColor, CircleShape) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .focusable(enabled)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 11.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = fgColor, modifier = Modifier.size(17.dp))
         }
         Text(
             text = text,
@@ -342,7 +506,7 @@ fun TvGlassPillButton(
     }
 }
 
-/** 液态玻璃信息面板容器。 */
+/** 烟熏光学玻璃容器。 */
 @Composable
 fun TvGlassPanel(
     modifier: Modifier = Modifier,
@@ -353,16 +517,16 @@ fun TvGlassPanel(
     Box(
         modifier = modifier
             .clip(shape)
-            .background(TvPalette.GlassFill)
-            .border(1.dp, TvPalette.SpecularRim, shape)
+            .background(TvPalette.GlassSurface)
+            .border(0.8.dp, TvPalette.Hairline, shape)
             .padding(contentPadding),
         content = content,
     )
 }
 
 /**
- * 无边框客厅海报卡（2:3 竖版）：
- * 聚焦时流畅弹簧放大并亮起细腻镜面高光，卡片内部保持极简、不堆砌操作按钮。
+ * 真正无边框客厅海报卡（2:3 竖版 / 1:1 音乐方形）：
+ * 未聚焦时零硬边框，仅以柔和投影融入画布；聚焦时流畅弹簧浮起并亮起细腻高光环；可选底部极细订阅进度条。
  */
 @Composable
 fun TvPosterCard(
@@ -372,17 +536,19 @@ fun TvPosterCard(
     modifier: Modifier = Modifier,
     subtitle: String = "",
     badge: String = "",
+    topStartBadge: String = "",
+    bottomProgressFraction: Float? = null,
     onFocused: (() -> Unit)? = null,
     width: Dp = 166.dp,
     aspectRatio: Float = 2f / 3f,
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.075f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (focused) 1.07f else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
         label = "poster_scale",
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
             .width(width)
@@ -394,7 +560,7 @@ fun TvPosterCard(
             }
             .focusable()
             .clickable(onClick = onClick),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(
             modifier = Modifier
@@ -402,7 +568,7 @@ fun TvPosterCard(
                 .aspectRatio(aspectRatio)
                 .scale(scale)
                 .shadow(
-                    elevation = if (focused) 28.dp else 8.dp,
+                    elevation = if (focused) 28.dp else 10.dp,
                     shape = shape,
                     ambientColor = Color.Black,
                     spotColor = Color.Black,
@@ -411,7 +577,7 @@ fun TvPosterCard(
                 .background(TvPalette.DeepSurface)
                 .then(
                     if (focused) Modifier.border(2.dp, TvPalette.SpecularRimFocused, shape)
-                    else Modifier.border(0.75.dp, Color(0x1EFFFFFF), shape),
+                    else Modifier,
                 ),
         ) {
             if (!imageUrl.isNullOrBlank()) {
@@ -425,18 +591,31 @@ fun TvPosterCard(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1C253B), Color(0xFF0E1320)),
-                            ),
-                        ),
+                        .background(Brush.linearGradient(listOf(Color(0xFF1D202E), Color(0xFF10121B)))),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = title.take(2),
-                        color = TvPalette.TextSecondary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
+                        color = TvPalette.TextMuted,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (topStartBadge.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xB8080A10))
+                        .padding(horizontal = 7.dp, vertical = 2.5.dp),
+                ) {
+                    Text(
+                        text = topStartBadge,
+                        color = Color(0xE8FFFFFF),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
             }
@@ -445,16 +624,31 @@ fun TvPosterCard(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xBB0A0E18))
-                        .border(0.7.dp, Color(0x36FFFFFF), CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xB8080A10))
+                        .padding(horizontal = 7.dp, vertical = 2.5.dp),
                 ) {
                     Text(
                         text = badge,
-                        color = TvPalette.TextPrimary,
-                        fontSize = 11.sp,
+                        color = if (badge.startsWith("★")) TvPalette.AccentGold else Color(0xF0FFFFFF),
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            if (bottomProgressFraction != null && bottomProgressFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color(0x38FFFFFF)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(bottomProgressFraction.coerceIn(0f, 1f))
+                            .height(3.dp)
+                            .background(TvPalette.Accent),
                     )
                 }
             }
@@ -462,7 +656,7 @@ fun TvPosterCard(
         Column(modifier = Modifier.padding(horizontal = 2.dp)) {
             Text(
                 text = title,
-                color = if (focused) Color.White else TvPalette.TextPrimary.copy(alpha = 0.90f),
+                color = if (focused) Color.White else TvPalette.TextPrimary.copy(alpha = 0.92f),
                 fontSize = 13.5.sp,
                 fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
@@ -481,7 +675,7 @@ fun TvPosterCard(
     }
 }
 
-/** 16:9 横版剧照卡（用于继续观看与单季分集列表），带柔和进度条。 */
+/** 16:9 无边框横版剧照卡（用于继续观看与单季分集网格），带轻盈底部进度条。 */
 @Composable
 fun TvLandscapeCard(
     title: String,
@@ -492,15 +686,15 @@ fun TvLandscapeCard(
     badge: String = "",
     progressFraction: Float? = null,
     onFocused: (() -> Unit)? = null,
-    width: Dp = 286.dp,
+    width: Dp = 264.dp,
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (focused) 1.055f else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = Spring.StiffnessMediumLow),
         label = "landscape_scale",
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = modifier
             .width(width)
@@ -520,7 +714,7 @@ fun TvLandscapeCard(
                 .aspectRatio(16f / 9f)
                 .scale(scale)
                 .shadow(
-                    elevation = if (focused) 26.dp else 8.dp,
+                    elevation = if (focused) 24.dp else 10.dp,
                     shape = shape,
                     ambientColor = Color.Black,
                     spotColor = Color.Black,
@@ -529,7 +723,7 @@ fun TvLandscapeCard(
                 .background(TvPalette.DeepSurface)
                 .then(
                     if (focused) Modifier.border(2.dp, TvPalette.SpecularRimFocused, shape)
-                    else Modifier.border(0.75.dp, Color(0x1EFFFFFF), shape),
+                    else Modifier,
                 ),
         ) {
             if (!imageUrl.isNullOrBlank()) {
@@ -547,7 +741,7 @@ fun TvLandscapeCard(
                         Brush.verticalGradient(
                             0.0f to Color.Transparent,
                             0.65f to Color.Transparent,
-                            1.0f to Color(0xCC07090F),
+                            1.0f to Color(0xBA07080D),
                         ),
                     ),
             )
@@ -555,12 +749,12 @@ fun TvLandscapeCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(10.dp)
+                        .padding(9.dp)
                         .clip(CircleShape)
-                        .background(Color(0xBA0A0E18))
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                        .background(Color(0xB8080A10))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
                 ) {
-                    Text(badge, color = TvPalette.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(badge, color = Color(0xF0FFFFFF), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             if (progressFraction != null && progressFraction > 0f) {
@@ -568,16 +762,13 @@ fun TvLandscapeCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                        .height(4.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x45FFFFFF)),
+                        .height(3.dp)
+                        .background(Color(0x40FFFFFF)),
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
-                            .height(4.dp)
-                            .clip(CircleShape)
+                            .height(3.dp)
                             .background(Color.White),
                     )
                 }
@@ -587,7 +778,7 @@ fun TvLandscapeCard(
             Text(
                 text = title,
                 color = if (focused) Color.White else TvPalette.TextPrimary,
-                fontSize = 14.sp,
+                fontSize = 13.5.sp,
                 fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -596,7 +787,7 @@ fun TvLandscapeCard(
                 Text(
                     text = subtitle,
                     color = TvPalette.TextMuted,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -605,11 +796,15 @@ fun TvLandscapeCard(
     }
 }
 
-/** 遥控器友好的居中液态玻璃操作弹窗（对标 Apple TV 订阅操作弹窗，保持卡片零按钮）。 */
+/**
+ * 遥控器友好的宽幅光学玻璃操作浮层（严格对标 Apple TV 05-subscribe-sheet）：
+ * 左侧呈现高清 2:3 海报，右侧呈现标题、元数据与带右箭头的精简玻璃操作列表。
+ */
 @Composable
 fun TvActionSheetDialog(
     title: String,
     subtitle: String = "",
+    posterUrl: String? = null,
     onDismiss: () -> Unit,
     actions: List<TvSheetAction>,
 ) {
@@ -620,56 +815,128 @@ fun TvActionSheetDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xAA04060B))
+                .background(Color(0xA605060A))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
                 modifier = Modifier
-                    .width(440.dp)
+                    .width(if (!posterUrl.isNullOrBlank()) 580.dp else 430.dp)
                     .clickable(enabled = false, onClick = {}),
                 shape = RoundedCornerShape(28.dp),
-                color = Color(0xF0151B29),
-                border = BorderStroke(1.dp, TvPalette.SpecularRim),
-                shadowElevation = 28.dp,
+                color = Color(0xE81C1D24),
+                border = BorderStroke(0.9.dp, TvPalette.Hairline),
+                shadowElevation = 36.dp,
             ) {
-                Column(
+                Row(
                     modifier = Modifier.padding(28.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    horizontalArrangement = Arrangement.spacedBy(26.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = title,
-                        color = TvPalette.TextPrimary,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (subtitle.isNotBlank()) {
-                        Text(
-                            text = subtitle,
-                            color = TvPalette.TextSecondary,
-                            fontSize = 13.5.sp,
+                    if (!posterUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = posterUrl,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .width(152.dp)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(TvPalette.DeepSurface),
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
-                    actions.forEach { action ->
-                        TvGlassPillButton(
-                            text = action.label,
-                            icon = action.icon,
-                            primary = action.primary,
-                            destructive = action.destructive,
-                            onClick = {
-                                onDismiss()
-                                action.onClick()
-                            },
-                            modifier = Modifier.fillMaxWidth(),
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 23.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                text = subtitle,
+                                color = TvPalette.TextSecondary,
+                                fontSize = 13.5.sp,
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        actions.forEach { action ->
+                            TvSheetRowButton(
+                                label = action.label,
+                                icon = action.icon,
+                                destructive = action.destructive,
+                                onClick = {
+                                    onDismiss()
+                                    action.onClick()
+                                },
+                            )
+                        }
+                        TvSheetRowButton(
+                            label = "关闭",
+                            icon = null,
+                            destructive = false,
+                            onClick = onDismiss,
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TvSheetRowButton(
+    label: String,
+    icon: ImageVector?,
+    destructive: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused && destructive -> TvPalette.Danger
+        focused -> Color.White
+        else -> Color(0x18FFFFFF)
+    }
+    val fg = when {
+        focused && destructive -> Color.White
+        focused -> TvPalette.PrimaryInk
+        destructive -> Color(0xFFFFA5B0)
+        else -> TvPalette.TextPrimary
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .border(0.8.dp, if (focused) Color.White else TvPalette.Hairline, RoundedCornerShape(14.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp))
+        }
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = fg.copy(alpha = 0.65f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 

@@ -4,6 +4,7 @@ import {
   MpMediaItem,
   MpMediaServerLibrary,
   MpMusicAlbum,
+  MpRemoteImage,
   MpSubscribeItem
 } from '@moviepilot/core_rust_bridge';
 import {
@@ -11,10 +12,8 @@ import {
   TvCinematicBackdrop,
   TvColors,
   TvLandscapeCard,
-  TvMetaChip,
   TvPillButton,
-  TvPosterCard,
-  TvSheetActionItem
+  TvPosterCard
 } from '../tv/TvComponents';
 import { TvConnectView, TvProfileView } from '../tv/TvConnectAndProfileViews';
 import { TvMediaDetailView } from '../tv/TvMediaDetailView';
@@ -27,9 +26,19 @@ interface TvDetailRoute {
   autoOpenFirstSeason?: boolean;
 }
 
+interface TvWeekDaySlot {
+  iso: string;
+  weekday: string;
+  dayNum: string;
+  count: number;
+}
+
 /**
- * MoviePilot 鸿蒙智慧屏主页面（对标 Apple TV TVMainShellView & Android TV TvMainShell）：
- * 顶部悬浮毛玻璃胶囊导航（首页 / 媒体库 / 订阅 / 日历 / 音乐 / 搜索）+ 全屏实时羽化海报背景 + 三层媒体详情 + 4K 硬件解码与全屏音乐歌词。
+ * MoviePilot 鸿蒙智慧屏主页面（严格对标 Apple TV 光学液态玻璃大屏设计）：
+ * - 顶部悬浮毛玻璃导航胶囊（首页 / 媒体库 / 订阅 / 日历 / 音乐）+ 右侧一体化工具胶囊（搜索 / 设置 / 成员头像）
+ * - 首页与详情使用零模糊全出血高清剧照 + 平滑羽化，浏览页使用柔和暗夜光晕与真正无边框海报墙
+ * - 订阅页支持一体化分段胶囊、底部紫色进度条与宽幅带海报玻璃操作浮层
+ * - 日历页采用 7 天一体化光学玻璃周历条 + 2 列横版玻璃排期卡片
  */
 @Entry
 @Component
@@ -64,8 +73,8 @@ struct TvIndex {
   // 订阅筛选 & 日历
   @State private subFilter: string = '全部';
   @State private calendarItems: MpCalendarEpisodeItem[] = [];
-  @State private calendarDates: string[] = [];
   @State private selectedCalDate: string = '';
+  @State private calWeekOffset: number = 0;
 
   // 音乐 & 搜索
   @State private musicMode: string = 'discover';
@@ -75,14 +84,13 @@ struct TvIndex {
   @State private searchResults: MpMediaItem[] = [];
   @State private searching: boolean = false;
 
-  private readonly navTabs: string[] = ['home', 'library', 'subscribe', 'calendar', 'music', 'search'];
+  private readonly navTabs: string[] = ['home', 'library', 'subscribe', 'calendar', 'music'];
   private readonly navLabels: Record<string, string> = {
     'home': '首页',
     'library': '媒体库',
     'subscribe': '订阅',
     'calendar': '日历',
-    'music': '音乐',
-    'search': '搜索'
+    'music': '音乐'
   };
 
   aboutToAppear(): void {
@@ -113,6 +121,10 @@ struct TvIndex {
     return false;
   }
 
+  private formatIso(d: Date): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
   private async bootstrap(): Promise<void> {
     const repo = MoviePilotRepository.shared();
     const launchServer = AppStorage.get<string>('tv_launch_server') || '';
@@ -126,7 +138,7 @@ struct TvIndex {
     const launchFirstSeason = AppStorage.get<boolean>('tv_launch_first_season') === true;
     const launchFirstSubSheet = AppStorage.get<boolean>('tv_launch_first_sub_sheet') === true;
 
-    if (launchTab.length > 0 && this.navTabs.includes(launchTab)) {
+    if (launchTab.length > 0 && (this.navTabs.includes(launchTab) || launchTab === 'search')) {
       this.activeTab = launchTab;
     }
     if (launchServer.length > 0 && launchUser.length > 0 && launchPass.length > 0) {
@@ -208,19 +220,12 @@ struct TvIndex {
       }
     }
 
-    // 加载未来 30 天追剧日历
     const now = new Date();
+    const start = new Date(now.getTime() - 6 * 86400 * 1000);
     const end = new Date(now.getTime() + 30 * 86400 * 1000);
-    const fmt = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    this.calendarItems = await repo.fetchSubscribeCalendar(fmt(now), fmt(end)).catch((): MpCalendarEpisodeItem[] => []);
-    const dateSet: string[] = [];
-    for (let i = 0; i < this.calendarItems.length; i++) {
-      const dt = this.calendarItems[i].airDate;
-      if (dt.length > 0 && !dateSet.includes(dt)) { dateSet.push(dt); }
-    }
-    dateSet.sort();
-    this.calendarDates = dateSet;
-    this.selectedCalDate = dateSet.length > 0 ? dateSet[0] : '';
+    this.calendarItems = await repo.fetchSubscribeCalendar(this.formatIso(start), this.formatIso(end))
+      .catch((): MpCalendarEpisodeItem[] => []);
+    this.selectedCalDate = this.formatIso(now);
 
     this.loadingHome = false;
   }
@@ -299,9 +304,74 @@ struct TvIndex {
     return this.subscriptions;
   }
 
+  private totalSubEpisodes(): number {
+    let total = 0;
+    for (let i = 0; i < this.subscriptions.length; i++) {
+      total += Math.max(0, this.subscriptions[i].totalEpisode);
+    }
+    return total;
+  }
+
+  private doneSubEpisodes(): number {
+    let done = 0;
+    for (let i = 0; i < this.subscriptions.length; i++) {
+      done += Math.max(0, this.subscriptions[i].totalEpisode - this.subscriptions[i].lackEpisode);
+    }
+    return done;
+  }
+
+  private weekSlots(): TvWeekDaySlot[] {
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    const base = new Date();
+    const startMs = base.getTime() + this.calWeekOffset * 7 * 86400 * 1000;
+    const slots: TvWeekDaySlot[] = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date(startMs + i * 86400 * 1000);
+      const iso = this.formatIso(d);
+      let cnt = 0;
+      for (let j = 0; j < this.calendarItems.length; j++) {
+        if (this.calendarItems[j].airDate === iso) { cnt += 1; }
+      }
+      slots.push({
+        iso: iso,
+        weekday: weekdays[d.getDay()],
+        dayNum: String(d.getDate()),
+        count: cnt
+      });
+    }
+    return slots;
+  }
+
   private activeCalendarItems(): MpCalendarEpisodeItem[] {
     if (this.selectedCalDate.length === 0) { return this.calendarItems; }
     return this.calendarItems.filter((c: MpCalendarEpisodeItem) => c.airDate === this.selectedCalDate);
+  }
+
+  private selectedCalHeading(): string {
+    const parts = this.selectedCalDate.split('-');
+    if (parts.length === 3) {
+      return `${Number(parts[1])} 月 ${Number(parts[2])} 日更新`;
+    }
+    return '今日更新';
+  }
+
+  private selectedCalMonthHeading(): string {
+    const parts = this.selectedCalDate.split('-');
+    if (parts.length === 3) {
+      return `${parts[0]} 年 ${Number(parts[1])} 月`;
+    }
+    const now = new Date();
+    return `${now.getFullYear()} 年 ${now.getMonth() + 1} 月`;
+  }
+
+  private currentLibCountText(): string {
+    for (let i = 0; i < this.libraries.length; i++) {
+      if (this.libraries[i].id === this.selectedLibId && this.libraries[i].serverName === this.selectedLibServer) {
+        const cnt = this.libraries[i].itemCount || this.libraryItems.length;
+        return `${cnt} 项`;
+      }
+    }
+    return `${this.libraryItems.length} 项`;
   }
 
   private subToMediaItem(sub: MpSubscribeItem): MpMediaItem {
@@ -330,18 +400,26 @@ struct TvIndex {
     };
   }
 
+  private isSharpHeroActive(): boolean {
+    if (!this.authenticated || this.showConnect || this.showProfile) { return false; }
+    if (this.detailRoute !== null) { return true; }
+    return this.activeTab === 'home';
+  }
+
   @Builder
   private topNavigationBar() {
     Row() {
-      Row({ space: 10 }) {
-        Image($r('app.media.brandmark')).width(32).height(32).borderRadius(8)
+      // 左侧官方 BrandMark
+      Row({ space: 9 }) {
+        Image($r('app.media.brandmark')).width(28).height(28).borderRadius(7)
         Text('MoviePilot')
-          .fontSize(19).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
+          .fontSize(17.5).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
       }
 
       Blank()
 
-      Row({ space: 4 }) {
+      // 中央纯净光学玻璃导航胶囊
+      Row({ space: 2 }) {
         ForEach(this.navTabs, (tab: string) => {
           TvPillButton({
             label: this.navLabels[tab] || tab,
@@ -351,60 +429,76 @@ struct TvIndex {
           })
         }, (tab: string) => tab)
       }
-      .padding({ left: 6, right: 6, top: 4, bottom: 4 })
+      .padding({ left: 5, right: 5, top: 3, bottom: 3 })
       .borderRadius(999)
       .backgroundColor(TvColors.GLASS_CAPSULE)
-      .border({ width: 1, color: TvColors.SPECULAR_RIM })
+      .border({ width: 0.8, color: TvColors.HAIRLINE })
 
       Blank()
 
-      TvPillButton({
-        label: this.userName || '成员',
-        onTap: () => { this.showProfile = true; }
-      })
+      // 右侧一体化工具玻璃胶囊（搜索 · 设置 · 成员紫色徽章）
+      Row({ space: 4 }) {
+        TvPillButton({
+          label: '搜索',
+          selected: this.activeTab === 'search',
+          ghost: true,
+          onTap: () => { this.activeTab = 'search'; }
+        })
+        Row({ space: 6 }) {
+          Row() {
+            Text((this.userName || 'A').substring(0, 1).toUpperCase())
+              .fontSize(11).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+          }
+          .width(22).height(22).borderRadius(11).backgroundColor(TvColors.ACCENT)
+          .justifyContent(FlexAlign.Center)
+          Text(this.userName || '成员')
+            .fontSize(13).fontWeight(FontWeight.Medium).fontColor(TvColors.TEXT_PRIMARY)
+        }
+        .padding({ left: 6, right: 12, top: 4, bottom: 4 })
+        .borderRadius(999)
+        .focusable(true)
+        .onClick(() => { this.showProfile = true; })
+      }
+      .padding({ left: 5, right: 4, top: 3, bottom: 3 })
+      .borderRadius(999)
+      .backgroundColor(TvColors.GLASS_CAPSULE)
+      .border({ width: 0.8, color: TvColors.HAIRLINE })
     }
     .width('100%')
-    .padding({ left: 44, right: 44, top: 18, bottom: 14 })
+    .padding({ left: 48, right: 48, top: 16, bottom: 10 })
   }
 
   @Builder
   private homeContent() {
     if (this.loadingHome && this.latestItems.length === 0 && this.continueWatching.length === 0) {
-      Column() { LoadingProgress().width(44).height(44).color(TvColors.ACCENT) }
+      Column() { LoadingProgress().width(44).height(44).color(TvColors.PRIMARY_FILL) }
         .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
     } else {
       Scroll() {
-        Column({ space: 26 }) {
+        Column({ space: 22 }) {
           if (this.heroMedia) {
-            Column({ space: 10 }) {
-              Row({ space: 8 }) {
-                if (this.heroMedia.type.length > 0) { TvMetaChip({ text: this.heroMedia.type }) }
-                if (this.heroMedia.year.length > 0) { TvMetaChip({ text: this.heroMedia.year }) }
-                if (this.heroMedia.vote > 0) { TvMetaChip({ text: `★ ${this.heroMedia.vote.toFixed(1)}`, highlight: true }) }
-                if (this.heroMedia.serverName.length > 0) { TvMetaChip({ text: this.heroMedia.serverName }) }
+            Column({ space: 8 }) {
+              Row({ space: 7 }) {
+                if (this.heroMedia.type.length > 0) {
+                  Text(this.heroMedia.type).fontSize(12.5).fontColor(TvColors.TEXT_SECONDARY)
+                }
+                if (this.heroMedia.serverName.length > 0) {
+                  Text('·').fontSize(12.5).fontColor(TvColors.TEXT_MUTED)
+                  Column().width(6).height(6).borderRadius(3).backgroundColor(TvColors.SUCCESS)
+                  Text('已入库').fontSize(12.5).fontColor(TvColors.TEXT_PRIMARY)
+                }
+                if (this.heroMedia.year.length > 0) {
+                  Text('·').fontSize(12.5).fontColor(TvColors.TEXT_MUTED)
+                  Text(this.heroMedia.year).fontSize(12.5).fontColor(TvColors.TEXT_SECONDARY)
+                }
               }
               Text(this.heroMedia.title)
-                .fontSize(34).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').maxLines(2)
-                .constraintSize({ maxWidth: 680 })
-              if (this.heroMedia.overview.length > 0) {
-                Text(this.heroMedia.overview)
-                  .fontSize(14).lineHeight(20).fontColor(TvColors.TEXT_SECONDARY)
-                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .constraintSize({ maxWidth: 620 })
-              }
-              Row({ space: 12 }) {
-                if (this.heroMedia.id.length > 0 && this.heroMedia.inLibrary) {
-                  TvPillButton({
-                    label: '立即播放',
-                    primary: true,
-                    onTap: () => {
-                      const h = this.heroMedia!;
-                      this.playServerVideo(h.id, h.serverName, h.title, h.posterUrl || h.backdropUrl).catch(() => {});
-                    }
-                  })
-                }
+                .fontSize(36).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').maxLines(2)
+                .constraintSize({ maxWidth: 640 })
+              Row({ space: 10 }) {
                 TvPillButton({
                   label: '查看详情',
+                  primary: true,
                   onTap: () => {
                     const h = this.heroMedia!;
                     this.detailRoute = {
@@ -414,91 +508,97 @@ struct TvIndex {
                     };
                   }
                 })
+                if (this.heroMedia.id.length > 0 && this.heroMedia.inLibrary) {
+                  TvPillButton({
+                    label: '立即播放',
+                    onTap: () => {
+                      const h = this.heroMedia!;
+                      this.playServerVideo(h.id, h.serverName, h.title, h.posterUrl || h.backdropUrl).catch(() => {});
+                    }
+                  })
+                }
               }.margin({ top: 4 })
             }
             .width('100%')
-            .padding({ left: 48, right: 48, top: 8, bottom: 4 })
+            .padding({ left: 48, right: 48, top: 30, bottom: 4 })
             .alignItems(HorizontalAlign.Start)
           }
 
           if (this.continueWatching.length > 0) {
-            Column({ space: 12 }) {
-              Text('继续观看').fontSize(19).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
-                .padding({ left: 48 })
-              List({ space: 18 }) {
+            Column({ space: 10 }) {
+              Row() {
+                Text('继续观看').fontSize(17.5).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
+                Blank()
+                Text('按播放进度同步').fontSize(11.5).fontColor(TvColors.TEXT_MUTED)
+              }.width('100%').padding({ left: 48, right: 48 })
+              List({ space: 16 }) {
                 ForEach(this.continueWatching, (cw: MpMediaItem) => {
                   ListItem() {
                     TvLandscapeCard({
                       title: cw.title,
                       subtitle: cw.subtitle || cw.serverName,
                       imageUrl: cw.backdropUrl || cw.posterUrl,
-                      badge: cw.percent > 0 && cw.percent < 100 ? `${cw.percent}%` : '',
+                      badge: cw.percent > 0 && cw.percent < 100 ? `看到 ${cw.percent}%` : '',
                       progress: cw.percent,
+                      cardWidth: 214,
                       onCardFocus: () => { this.backdropUrl = cw.backdropUrl || cw.posterUrl; },
-                      onTap: () => {
-                        this.detailRoute = { itemId: cw.id, server: cw.serverName, fallbackMedia: cw };
-                      }
+                      onTap: () => { this.detailRoute = { itemId: cw.id, server: cw.serverName, fallbackMedia: cw }; }
                     })
                   }
-                }, (cw: MpMediaItem) => `${cw.serverName}_${cw.id}`)
+                }, (cw: MpMediaItem) => `cw_${cw.serverName}_${cw.id}`)
               }
               .listDirection(Axis.Horizontal)
               .contentStartOffset(48)
               .contentEndOffset(48)
               .width('100%')
-              .height(212)
-            }.alignItems(HorizontalAlign.Start).width('100%')
+              .height(176)
+            }.alignItems(HorizontalAlign.Start)
           }
 
           if (this.latestItems.length > 0) {
-            Column({ space: 12 }) {
-              Text('最近入库').fontSize(19).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
+            Column({ space: 10 }) {
+              Text('最近入库').fontSize(17.5).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
                 .padding({ left: 48 })
-              List({ space: 18 }) {
+              List({ space: 16 }) {
                 ForEach(this.latestItems, (item: MpMediaItem) => {
                   ListItem() {
                     TvPosterCard({
                       title: item.title,
-                      subtitle: item.year || item.serverName,
+                      subtitle: item.year || item.type,
                       imageUrl: item.posterUrl || item.backdropUrl,
                       badge: item.vote > 0 ? `★ ${item.vote.toFixed(1)}` : '',
+                      cardWidth: 132,
                       onCardFocus: () => {
                         this.heroMedia = item;
                         this.backdropUrl = item.backdropUrl || item.posterUrl;
                       },
-                      onTap: () => {
-                        this.detailRoute = { itemId: item.id, server: item.serverName, fallbackMedia: item };
-                      }
+                      onTap: () => { this.detailRoute = { itemId: item.id, server: item.serverName, fallbackMedia: item }; }
                     })
                   }
-                }, (item: MpMediaItem) => `latest_${item.id}_${item.title}`)
+                }, (item: MpMediaItem) => `lat_${item.id}_${item.title}`)
               }
               .listDirection(Axis.Horizontal)
               .contentStartOffset(48)
               .contentEndOffset(48)
               .width('100%')
-              .height(276)
-            }.alignItems(HorizontalAlign.Start).width('100%')
+              .height(248)
+            }.alignItems(HorizontalAlign.Start)
           }
 
           if (this.favoriteItems.length > 0) {
-            Column({ space: 12 }) {
-              Text('我的收藏').fontSize(19).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
+            Column({ space: 10 }) {
+              Text('我的收藏').fontSize(17.5).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
                 .padding({ left: 48 })
-              List({ space: 18 }) {
+              List({ space: 16 }) {
                 ForEach(this.favoriteItems, (item: MpMediaItem) => {
                   ListItem() {
                     TvPosterCard({
                       title: item.title,
                       subtitle: item.year || item.type,
                       imageUrl: item.posterUrl || item.backdropUrl,
-                      onCardFocus: () => {
-                        this.heroMedia = item;
-                        this.backdropUrl = item.backdropUrl || item.posterUrl;
-                      },
-                      onTap: () => {
-                        this.detailRoute = { itemId: item.id, server: item.serverName, fallbackMedia: item };
-                      }
+                      cardWidth: 132,
+                      onCardFocus: () => { this.backdropUrl = item.backdropUrl || item.posterUrl; },
+                      onTap: () => { this.detailRoute = { itemId: item.id, server: item.serverName, fallbackMedia: item }; }
                     })
                   }
                 }, (item: MpMediaItem) => `fav_${item.id}_${item.title}`)
@@ -507,22 +607,24 @@ struct TvIndex {
               .contentStartOffset(48)
               .contentEndOffset(48)
               .width('100%')
-              .height(276)
-            }.alignItems(HorizontalAlign.Start).width('100%')
+              .height(248)
+            }.alignItems(HorizontalAlign.Start)
           }
 
           if (this.subscriptions.length > 0) {
-            Column({ space: 12 }) {
-              Text('正在追剧').fontSize(19).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
+            Column({ space: 10 }) {
+              Text('正在追剧').fontSize(17.5).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
                 .padding({ left: 48 })
-              List({ space: 18 }) {
-                ForEach(this.subscriptions.slice(0, 18), (sub: MpSubscribeItem) => {
+              List({ space: 16 }) {
+                ForEach(this.subscriptions.slice(0, 16), (sub: MpSubscribeItem) => {
                   ListItem() {
                     TvPosterCard({
                       title: sub.name,
                       subtitle: sub.year || sub.type,
                       imageUrl: sub.posterUrl || sub.backdropUrl,
-                      badge: sub.totalEpisode > 0 ? `${Math.max(0, sub.totalEpisode - sub.lackEpisode)}/${sub.totalEpisode}` : sub.type,
+                      badge: sub.vote > 0 ? `★ ${sub.vote.toFixed(1)}` : '',
+                      bottomProgress: sub.totalEpisode > 0 ? Math.round(Math.max(0, sub.totalEpisode - sub.lackEpisode) * 100 / sub.totalEpisode) : 0,
+                      cardWidth: 132,
                       onCardFocus: () => { this.backdropUrl = sub.backdropUrl || sub.posterUrl; },
                       onTap: () => { this.pendingSubModal = sub; }
                     })
@@ -533,8 +635,8 @@ struct TvIndex {
               .contentStartOffset(48)
               .contentEndOffset(48)
               .width('100%')
-              .height(276)
-            }.alignItems(HorizontalAlign.Start).width('100%')
+              .height(248)
+            }.alignItems(HorizontalAlign.Start)
           }
         }
         .width('100%')
@@ -547,32 +649,49 @@ struct TvIndex {
 
   @Builder
   private libraryContent() {
-    Column({ space: 14 }) {
+    Column({ space: 12 }) {
       if (this.libraries.length > 0) {
-        List({ space: 10 }) {
-          ForEach(this.libraries, (lib: MpMediaServerLibrary) => {
-            ListItem() {
+        Row({ space: 10 }) {
+          if (this.selectedLibServer.length > 0) {
+            Row({ space: 6 }) {
+              Column().width(6).height(6).borderRadius(3).backgroundColor(TvColors.SUCCESS)
+              Text(this.selectedLibServer).fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(TvColors.TEXT_PRIMARY)
+            }
+            .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+            .borderRadius(999)
+            .backgroundColor(TvColors.GLASS_CAPSULE)
+            .border({ width: 0.8, color: TvColors.HAIRLINE })
+          }
+
+          Row({ space: 2 }) {
+            ForEach(this.libraries, (lib: MpMediaServerLibrary) => {
               TvPillButton({
-                label: lib.itemCount && lib.itemCount > 0 ? `${lib.name} (${lib.itemCount})` : lib.name,
+                label: lib.name,
                 selected: this.selectedLibId === lib.id && this.selectedLibServer === lib.serverName,
+                selectedWhite: true,
+                ghost: true,
                 onTap: () => {
                   this.selectedLibId = lib.id;
                   this.selectedLibServer = lib.serverName;
                   this.loadLibraryPage(lib.serverName, lib.id).catch(() => {});
                 }
               })
-            }
-          }, (lib: MpMediaServerLibrary) => `${lib.serverName}_${lib.id}`)
+            }, (lib: MpMediaServerLibrary) => `${lib.serverName}_${lib.id}`)
+          }
+          .padding({ left: 4, right: 4, top: 3, bottom: 3 })
+          .borderRadius(999)
+          .backgroundColor(TvColors.GLASS_CAPSULE)
+          .border({ width: 0.8, color: TvColors.HAIRLINE })
+
+          Blank()
+          Text(this.currentLibCountText()).fontSize(12.5).fontColor(TvColors.TEXT_MUTED)
         }
-        .listDirection(Axis.Horizontal)
-        .contentStartOffset(48)
-        .contentEndOffset(48)
         .width('100%')
-        .height(48)
+        .padding({ left: 48, right: 48 })
       }
 
       if (this.loadingLib && this.libraryItems.length === 0) {
-        Column() { LoadingProgress().width(42).height(42).color(TvColors.ACCENT) }
+        Column() { LoadingProgress().width(42).height(42).color(TvColors.PRIMARY_FILL) }
           .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         Grid() {
@@ -582,6 +701,7 @@ struct TvIndex {
                 title: item.title,
                 subtitle: item.year || item.type,
                 imageUrl: item.posterUrl || item.backdropUrl,
+                badge: item.vote > 0 ? `★ ${item.vote.toFixed(1)}` : '',
                 cardWidth: 0,
                 onCardFocus: () => { this.backdropUrl = item.backdropUrl || item.posterUrl; },
                 onTap: () => {
@@ -592,9 +712,9 @@ struct TvIndex {
           }, (item: MpMediaItem) => `lib_${item.id}_${item.title}`)
         }
         .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-        .columnsGap(18)
-        .rowsGap(24)
-        .padding({ left: 48, right: 48, bottom: 36 })
+        .columnsGap(14)
+        .rowsGap(20)
+        .padding({ left: 48, right: 48, bottom: 32 })
         .width('100%')
         .layoutWeight(1)
       }
@@ -603,15 +723,36 @@ struct TvIndex {
 
   @Builder
   private subscribeContent() {
-    Column({ space: 14 }) {
+    Column({ space: 12 }) {
       Row({ space: 10 }) {
-        ForEach(['全部', '电影', '电视剧'], (f: string) => {
-          TvPillButton({
-            label: f,
-            selected: this.subFilter === f,
-            onTap: () => { this.subFilter = f; }
-          })
-        }, (f: string) => f)
+        Row({ space: 2 }) {
+          ForEach(['全部', '电视剧', '电影'], (f: string) => {
+            TvPillButton({
+              label: f,
+              selected: this.subFilter === f,
+              selectedWhite: true,
+              ghost: true,
+              onTap: () => { this.subFilter = f; }
+            })
+          }, (f: string) => f)
+        }
+        .padding({ left: 4, right: 4, top: 3, bottom: 3 })
+        .borderRadius(999)
+        .backgroundColor(TvColors.GLASS_CAPSULE)
+        .border({ width: 0.8, color: TvColors.HAIRLINE })
+
+        Blank()
+
+        Row({ space: 6 }) {
+          Text(`${this.subscriptions.length}`).fontSize(13.5).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+          Text('项订阅').fontSize(12).fontColor(TvColors.TEXT_MUTED)
+          if (this.totalSubEpisodes() > 0) {
+            Text('·').fontSize(12).fontColor(TvColors.TEXT_MUTED)
+            Text(`${Math.round(this.doneSubEpisodes() * 100 / this.totalSubEpisodes())}%`)
+              .fontSize(13.5).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+            Text(`(${this.doneSubEpisodes()}/${this.totalSubEpisodes()} 集)`).fontSize(12).fontColor(TvColors.TEXT_MUTED)
+          }
+        }
       }.width('100%').padding({ left: 48, right: 48 })
 
       Grid() {
@@ -619,9 +760,12 @@ struct TvIndex {
           GridItem() {
             TvPosterCard({
               title: sub.name,
-              subtitle: sub.year || sub.type,
+              subtitle: sub.totalEpisode > 0
+                ? `${sub.year || ''} · ${Math.max(0, sub.totalEpisode - sub.lackEpisode)}/${sub.totalEpisode} 集`
+                : `${sub.year || ''} · ${sub.type}`,
               imageUrl: sub.posterUrl || sub.backdropUrl,
-              badge: sub.totalEpisode > 0 ? `${Math.max(0, sub.totalEpisode - sub.lackEpisode)}/${sub.totalEpisode}` : sub.type,
+              badge: sub.vote > 0 ? `★ ${sub.vote.toFixed(1)}` : '',
+              bottomProgress: sub.totalEpisode > 0 ? Math.round(Math.max(0, sub.totalEpisode - sub.lackEpisode) * 100 / sub.totalEpisode) : 0,
               cardWidth: 0,
               onCardFocus: () => { this.backdropUrl = sub.backdropUrl || sub.posterUrl; },
               onTap: () => { this.pendingSubModal = sub; }
@@ -630,9 +774,9 @@ struct TvIndex {
         }, (sub: MpSubscribeItem) => `subgrid_${sub.id}`)
       }
       .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-      .columnsGap(18)
-      .rowsGap(24)
-      .padding({ left: 48, right: 48, bottom: 36 })
+      .columnsGap(14)
+      .rowsGap(20)
+      .padding({ left: 48, right: 48, bottom: 32 })
       .width('100%')
       .layoutWeight(1)
     }.width('100%').layoutWeight(1)
@@ -641,53 +785,142 @@ struct TvIndex {
   @Builder
   private calendarContent() {
     Column({ space: 14 }) {
-      if (this.calendarDates.length > 0) {
-        List({ space: 10 }) {
-          ListItem() {
-            TvPillButton({
-              label: `全部 (${this.calendarItems.length})`,
-              selected: this.selectedCalDate === '',
-              onTap: () => { this.selectedCalDate = ''; }
-            })
-          }
-          ForEach(this.calendarDates, (dt: string) => {
-            ListItem() {
-              TvPillButton({
-                label: dt,
-                selected: this.selectedCalDate === dt,
-                onTap: () => { this.selectedCalDate = dt; }
-              })
-            }
-          }, (dt: string) => dt)
-        }
-        .listDirection(Axis.Horizontal)
-        .contentStartOffset(48)
-        .contentEndOffset(48)
-        .width('100%')
-        .height(48)
-      }
+      // 顶部月份标题 + 周切换胶囊（严格对标 Apple TV 07-calendar）
+      Row() {
+        Row({ space: 12 }) {
+          Text(this.selectedCalMonthHeading())
+            .fontSize(22).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+          Text(`共 ${this.calendarItems.length} 条播出排期`)
+            .fontSize(12).fontColor(TvColors.TEXT_MUTED)
+        }.alignItems(VerticalAlign.Bottom)
 
+        Blank()
+
+        Row({ space: 2 }) {
+          TvPillButton({
+            label: '‹ 上一周',
+            ghost: true,
+            onTap: () => {
+              this.calWeekOffset -= 1;
+              const slots = this.weekSlots();
+              if (slots.length > 0) { this.selectedCalDate = slots[0].iso; }
+            }
+          })
+          TvPillButton({
+            label: '回到今天',
+            selected: this.calWeekOffset === 0,
+            ghost: true,
+            onTap: () => {
+              this.calWeekOffset = 0;
+              this.selectedCalDate = this.formatIso(new Date());
+            }
+          })
+          TvPillButton({
+            label: '下一周 ›',
+            ghost: true,
+            onTap: () => {
+              this.calWeekOffset += 1;
+              const slots = this.weekSlots();
+              if (slots.length > 0) { this.selectedCalDate = slots[0].iso; }
+            }
+          })
+        }
+        .padding({ left: 4, right: 4, top: 3, bottom: 3 })
+        .borderRadius(999)
+        .backgroundColor(TvColors.GLASS_CAPSULE)
+        .border({ width: 0.8, color: TvColors.HAIRLINE })
+      }.width('100%').padding({ left: 48, right: 48 })
+
+      // 7 天一体化光学玻璃周历条
+      Row({ space: 8 }) {
+        ForEach(this.weekSlots(), (slot: TvWeekDaySlot) => {
+          Column({ space: 3 }) {
+            Text(slot.weekday)
+              .fontSize(10.5)
+              .fontColor(this.selectedCalDate === slot.iso ? '#990A0C12' : TvColors.TEXT_MUTED)
+            Text(slot.dayNum)
+              .fontSize(19)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.selectedCalDate === slot.iso ? TvColors.PRIMARY_INK : '#FFFFFF')
+            Row({ space: 4 }) {
+              if (slot.count > 0) {
+                Column().width(5).height(5).borderRadius(3).backgroundColor(TvColors.ACCENT)
+                Text(`${slot.count} 项`)
+                  .fontSize(10)
+                  .fontColor(this.selectedCalDate === slot.iso ? '#B80A0C12' : TvColors.TEXT_MUTED)
+              } else {
+                Text('—')
+                  .fontSize(10)
+                  .fontColor(this.selectedCalDate === slot.iso ? '#660A0C12' : '#55FFFFFF')
+              }
+            }
+          }
+          .layoutWeight(1)
+          .padding({ top: 9, bottom: 9 })
+          .borderRadius(14)
+          .backgroundColor(this.selectedCalDate === slot.iso ? TvColors.PRIMARY_FILL : '#14FFFFFF')
+          .border({ width: 0.7, color: this.selectedCalDate === slot.iso ? '#FFFFFF' : '#14FFFFFF' })
+          .alignItems(HorizontalAlign.Center)
+          .focusable(true)
+          .onClick(() => { this.selectedCalDate = slot.iso; })
+        }, (slot: TvWeekDaySlot) => `${slot.iso}_${slot.count}_${this.selectedCalDate === slot.iso ? 1 : 0}`)
+      }
+      .width('100%')
+      .padding(7)
+      .borderRadius(20)
+      .backgroundColor('#52181A22')
+      .border({ width: 0.8, color: TvColors.HAIRLINE })
+      .margin({ left: 48, right: 48 })
+
+      Text(this.selectedCalHeading())
+        .fontSize(15.5).fontWeight(FontWeight.Bold).fontColor(TvColors.TEXT_PRIMARY)
+        .width('100%').padding({ left: 48, right: 48 })
+
+      // 2 列横版玻璃排期卡片（对标 Apple TV）
       Grid() {
         ForEach(this.activeCalendarItems(), (entry: MpCalendarEpisodeItem) => {
           GridItem() {
-            TvPosterCard({
-              title: entry.subscription.name,
-              subtitle: entry.episodeTitle || entry.airDate,
-              imageUrl: entry.subscription.posterUrl || entry.subscription.backdropUrl,
-              badge: entry.episodeNumber > 0 ? `E${entry.episodeNumber}` : entry.airDate.substring(5),
-              cardWidth: 0,
-              onCardFocus: () => { this.backdropUrl = entry.subscription.backdropUrl || entry.subscription.posterUrl; },
-              onTap: () => {
-                this.detailRoute = { itemId: '', server: '', fallbackMedia: this.subToMediaItem(entry.subscription) };
+            Row({ space: 14 }) {
+              MpRemoteImage({
+                src: entry.subscription.posterUrl || entry.subscription.backdropUrl,
+                imgWidth: 50,
+                imgHeight: 75,
+                imgRadius: 9,
+                fit: ImageFit.Cover,
+                placeholderColor: TvColors.DEEP_SURFACE
+              })
+                .width(50).height(75).borderRadius(9).clip(true)
+
+              Column({ space: 3 }) {
+                Text(`${entry.airDate} · ${entry.subscription.type}`)
+                  .fontSize(10.5).fontColor(TvColors.TEXT_MUTED)
+                Text(entry.subscription.name)
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                Text(entry.episodeNumber > 0 ? `第 ${entry.episodeNumber} 集 · ${entry.episodeTitle}` : entry.episodeTitle)
+                  .fontSize(11.5).fontColor(TvColors.TEXT_SECONDARY)
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(16)
+            .backgroundColor('#9913151E')
+            .border({ width: 0.8, color: TvColors.HAIRLINE })
+            .focusable(true)
+            .onFocus(() => { this.backdropUrl = entry.subscription.backdropUrl || entry.subscription.posterUrl; })
+            .onClick(() => {
+              this.detailRoute = { itemId: '', server: '', fallbackMedia: this.subToMediaItem(entry.subscription) };
             })
           }
         }, (entry: MpCalendarEpisodeItem) => entry.id)
       }
-      .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-      .columnsGap(18)
-      .rowsGap(24)
-      .padding({ left: 48, right: 48, bottom: 36 })
+      .columnsTemplate('1fr 1fr')
+      .columnsGap(14)
+      .rowsGap(12)
+      .padding({ left: 48, right: 48, bottom: 28 })
       .width('100%')
       .layoutWeight(1)
     }.width('100%').layoutWeight(1)
@@ -695,18 +928,28 @@ struct TvIndex {
 
   @Builder
   private musicContent() {
-    Column({ space: 14 }) {
+    Column({ space: 12 }) {
       Row({ space: 10 }) {
-        TvPillButton({
-          label: `媒体库音乐 (${this.musicLibraryItems.length})`,
-          selected: this.musicMode === 'library',
-          onTap: () => { this.musicMode = 'library'; }
-        })
-        TvPillButton({
-          label: `热门专辑 (${this.musicAlbums.length})`,
-          selected: this.musicMode === 'discover',
-          onTap: () => { this.musicMode = 'discover'; }
-        })
+        Row({ space: 2 }) {
+          TvPillButton({
+            label: '豆瓣音乐',
+            selected: this.musicMode === 'discover',
+            selectedWhite: true,
+            ghost: true,
+            onTap: () => { this.musicMode = 'discover'; }
+          })
+          TvPillButton({
+            label: '媒体库音乐',
+            selected: this.musicMode === 'library',
+            selectedWhite: true,
+            ghost: true,
+            onTap: () => { this.musicMode = 'library'; }
+          })
+        }
+        .padding({ left: 4, right: 4, top: 3, bottom: 3 })
+        .borderRadius(999)
+        .backgroundColor(TvColors.GLASS_CAPSULE)
+        .border({ width: 0.8, color: TvColors.HAIRLINE })
       }.width('100%').padding({ left: 48, right: 48 })
 
       if (this.musicMode === 'library') {
@@ -725,10 +968,10 @@ struct TvIndex {
             }
           }, (item: MpMediaItem) => `mlib_${item.id}`)
         }
-        .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
+        .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
         .columnsGap(18)
-        .rowsGap(24)
-        .padding({ left: 48, right: 48, bottom: 36 })
+        .rowsGap(22)
+        .padding({ left: 48, right: 48, bottom: 32 })
         .width('100%')
         .layoutWeight(1)
       } else {
@@ -739,7 +982,6 @@ struct TvIndex {
                 title: album.title,
                 subtitle: album.artist || album.year,
                 imageUrl: album.coverUrl,
-                badge: album.rating > 0 ? `★ ${album.rating.toFixed(1)}` : '',
                 cardWidth: 0,
                 aspectRatioVal: 1.0,
                 onCardFocus: () => { this.backdropUrl = album.coverUrl; },
@@ -748,10 +990,10 @@ struct TvIndex {
             }
           }, (album: MpMusicAlbum) => `malb_${album.id}_${album.title}`)
         }
-        .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
+        .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
         .columnsGap(18)
-        .rowsGap(24)
-        .padding({ left: 48, right: 48, bottom: 36 })
+        .rowsGap(22)
+        .padding({ left: 48, right: 48, bottom: 32 })
         .width('100%')
         .layoutWeight(1)
       }
@@ -760,11 +1002,11 @@ struct TvIndex {
 
   @Builder
   private searchContent() {
-    Column({ space: 14 }) {
+    Column({ space: 12 }) {
       Row({ space: 12 }) {
         TextInput({ placeholder: '输入片名、剧集名或关键字…', text: this.searchQuery })
-          .layoutWeight(1).height(46).fontColor('#FFFFFF').placeholderColor(TvColors.TEXT_MUTED)
-          .backgroundColor(TvColors.GLASS_FILL).borderRadius(14)
+          .layoutWeight(1).height(44).fontColor('#FFFFFF').placeholderColor(TvColors.TEXT_MUTED)
+          .backgroundColor(TvColors.GLASS_CAPSULE).borderRadius(14)
           .onChange((v: string) => { this.searchQuery = v; })
           .onSubmit(() => { this.runSearch(this.searchQuery).catch(() => {}); })
         TvPillButton({
@@ -774,14 +1016,18 @@ struct TvIndex {
         })
       }.width('100%').padding({ left: 48, right: 48 })
 
-      Row({ space: 10 }) {
+      Row({ space: 8 }) {
         ForEach(['科幻', '悬疑', '动画', '纪录片', '高分电影', '热门剧集'], (kw: string) => {
-          TvPillButton({ label: kw, onTap: () => { this.runSearch(kw).catch(() => {}); } })
+          TvPillButton({
+            label: kw,
+            selected: this.searchQuery === kw,
+            onTap: () => { this.runSearch(kw).catch(() => {}); }
+          })
         }, (kw: string) => kw)
       }.width('100%').padding({ left: 48, right: 48 })
 
       if (this.searching) {
-        Column() { LoadingProgress().width(42).height(42).color(TvColors.ACCENT) }
+        Column() { LoadingProgress().width(42).height(42).color(TvColors.PRIMARY_FILL) }
           .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         Grid() {
@@ -802,9 +1048,9 @@ struct TvIndex {
           }, (item: MpMediaItem) => `srch_${item.source}_${item.id}_${item.title}`)
         }
         .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
-        .columnsGap(18)
-        .rowsGap(24)
-        .padding({ left: 48, right: 48, bottom: 36 })
+        .columnsGap(14)
+        .rowsGap(20)
+        .padding({ left: 48, right: 48, bottom: 32 })
         .width('100%')
         .layoutWeight(1)
       }
@@ -813,7 +1059,7 @@ struct TvIndex {
 
   build() {
     Stack() {
-      TvCinematicBackdrop({ imageUrl: this.backdropUrl })
+      TvCinematicBackdrop({ imageUrl: this.backdropUrl, sharpHero: this.isSharpHeroActive() })
 
       if (!this.authenticated || this.showConnect) {
         TvConnectView({
@@ -882,14 +1128,15 @@ struct TvIndex {
         .height('100%')
       }
 
-      // 订阅卡片遥控器操作弹窗（保持卡片零按钮）
+      // 宽幅带海报遥控器操作弹窗（对标 Apple TV 05-subscribe-sheet）
       if (this.pendingSubModal) {
         TvActionSheetOverlay({
           title: this.pendingSubModal.name,
           subtitle: `${this.pendingSubModal.type} · ${this.pendingSubModal.year}`,
+          posterUrl: this.pendingSubModal.posterUrl || this.pendingSubModal.backdropUrl,
           actions: [
             {
-              label: '查看详情',
+              label: '查看影片详情',
               primary: true,
               destructive: false,
               onTap: () => {

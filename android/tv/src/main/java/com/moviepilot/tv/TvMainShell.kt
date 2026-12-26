@@ -233,11 +233,13 @@ private fun TvMainShell(
         return
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // 全局 100% 全出血实时羽化海报氛围背景
-        TvCinematicBackdrop(imageUrl = backdropUrl)
+    val currentOverlay = backStack.lastOrNull()
+    val useSharpHero = (currentOverlay is TvRoute.MediaDetail) || (currentOverlay == null && selectedTab == TvNavTab.Home)
 
-        val currentOverlay = backStack.lastOrNull()
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 全局 100% 全出血动态海报氛围背景（首页/详情使用零模糊高清剧照 + 平滑羽化，浏览页使用柔和暗夜光晕）
+        TvCinematicBackdrop(imageUrl = backdropUrl, sharpHero = useSharpHero)
+
         if (currentOverlay != null) {
             when (currentOverlay) {
                 is TvRoute.MediaDetail -> TvMediaDetailScreen(
@@ -283,6 +285,7 @@ private fun TvMainShell(
                     selectedTab = selectedTab,
                     userName = auth.identity.name,
                     onSelectTab = { selectedTab = it },
+                    onOpenSearch = { selectedTab = TvNavTab.Search },
                     onOpenProfile = { backStack.add(TvRoute.ProfileSettings) },
                 )
 
@@ -382,10 +385,11 @@ private fun TvMainShell(
             TvActionSheetDialog(
                 title = subModal.name,
                 subtitle = detailSubtitle,
+                posterUrl = subModal.poster ?: subModal.backdrop,
                 onDismiss = { pendingSubSheet = null },
                 actions = listOf(
                     TvSheetAction(
-                        label = "查看详情",
+                        label = "查看影片详情",
                         icon = Icons.Rounded.Info,
                         primary = true,
                         onClick = {
