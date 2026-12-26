@@ -117,6 +117,17 @@ struct AgentHistoryTurn: Sendable {
 public struct AgentHistorySnapshot: Sendable {
   public let detail: AgentConversationHistory
   let metadata: AgentHistoryMetadata?
+  public let allowsContinuation: Bool
+  private let hasReplyAddress: Bool
+
+  /// 仅接受本次新建的当前账号 Web 副本，拒绝旧会话、空会话和携带原渠道回复地址的结果。
+  public func isContinuation(seed: String, userID: String, sourceEpoch: String) -> Bool {
+    guard let metadata, metadata.epoch != sourceEpoch else { return false }
+    return detail.clientSessionID == seed && detail.sessionID.hasPrefix("web-agent:\(userID):")
+      && detail.access.userID == userID && detail.access.channel == "WebAgent"
+      && !hasReplyAddress && !detail.isProcessing && !detail.messages.isEmpty
+  }
+
   /// 无记录只提示用户重新读取，不自动重发。
   public var hasUnknownReceipt: Bool { metadata?.receipts.contains { $0.serverID == nil } == true }
 
@@ -124,10 +135,12 @@ public struct AgentHistorySnapshot: Sendable {
   public init(legacy detail: AgentConversationHistory) {
     self.detail = detail
     metadata = nil
+    allowsContinuation = false
+    hasReplyAddress = false
   }
 
   /// 校验完整会话后再解析普通消息，禁止未知字段绕过敏感输出隔离。
-  public init(response: Data, requested: [String]) throws {
+  public init(response: Data, requested: [String], allowsContinuation: Bool = false) throws {
     var fields = try AgentHistoryProtocol.data(response)
     let strings: Set<String> = [
       "client_session_id", "title", "channel", "source", "user_id", "username", "original_chat_id",
@@ -151,6 +164,8 @@ public struct AgentHistorySnapshot: Sendable {
     }
     metadata = try AgentHistoryMetadata(
       fields.removeValue(forKey: "history_meta"), requested: requested)
+    self.allowsContinuation = allowsContinuation
+    hasReplyAddress = fields["original_chat_id"] is String
     for row in rows { try AgentConversationEventValidation.message(row) }
     detail = try JSONDecoder().decode(
       AgentConversationHistory.self, from: JSONSerialization.data(withJSONObject: fields))

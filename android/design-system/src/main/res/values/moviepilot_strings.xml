@@ -141,6 +141,7 @@
     <string name="mp_1955f6f3" formatted="false">清除选择</string>
     <string name="mp_199d45f0" formatted="false">续期</string>
     <string name="mp_19a9d20f" formatted="false">通知服务中心已更新，请重新生成绑定码。</string>
+    <string name="mp_19baa1d2" formatted="false">暂时无法接续此对话，请重新读取后重试。</string>
     <string name="mp_19c0b3d2" formatted="false">通行密钥验证已过期，请重新尝试。</string>
     <string name="mp_19ead8f5" formatted="false">字体设置暂不可用，请重试。</string>
     <string name="mp_1_12_9f3386d4" formatted="false">如 1-12</string>
@@ -754,6 +755,7 @@
     <string name="mp_878af01d" formatted="false">底部弹幕</string>
     <string name="mp_886237e7" formatted="false">西部</string>
     <string name="mp_88d4d7ba" formatted="false">删除媒体</string>
+    <string name="mp_88e09b51" formatted="false">在此继续</string>
     <string name="mp_88f1fef7" formatted="false">做种时间上限</string>
     <string name="mp_88f4626a" formatted="false">已清除「%1$s」的保存密码</string>
     <string name="mp_89121f40" formatted="false">删除已保存服务</string>

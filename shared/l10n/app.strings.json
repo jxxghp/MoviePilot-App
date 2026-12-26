@@ -5446,6 +5446,16 @@
       "zh-Hant": "此下載器暫不支援進階設定",
       "en": "This download client doesn’t support advanced settings."
     },
+    "在此继续": {
+      "zh-Hans": "在此继续",
+      "zh-Hant": "在此繼續",
+      "en": "Continue here"
+    },
+    "暂时无法接续此对话，请重新读取后重试。": {
+      "zh-Hans": "暂时无法接续此对话，请重新读取后重试。",
+      "zh-Hant": "暫時無法接續此對話，請重新讀取後重試。",
+      "en": "Couldn’t continue this conversation. Reload it and try again."
+    },
     "此会话仅供查看，请新建对话后发送消息。": {
       "zh-Hans": "此会话仅供查看，请新建对话后发送消息。",
       "zh-Hant": "此對話僅供檢視，請建立新對話後傳送訊息。",

@@ -29,6 +29,7 @@ public struct AgentConversationSessionAccess: Codable, Equatable, Sendable {
 
   /// 新协议只有精确所有者可以提交输入；缺省元数据的旧服务仍由服务端校验写入权限。
   public func canContinue(as userID: String) -> Bool {
-    !hasOwnerMetadata || self.userID == userID
+    if let channel, !channel.isEmpty, channel != "WebAgent" { return false }
+    return !hasOwnerMetadata || self.userID == userID
   }
 }

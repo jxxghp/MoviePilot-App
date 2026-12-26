@@ -699,19 +699,12 @@ fun AgentChatScreen(
                     }
                 }
             }
-            if (presentation.backgroundStatusPending) {
+            if (presentation.backgroundStatusPending && !presentation.pendingReceipts && presentation.unconfirmedStart == null) {
                 Text("后台状态待确认", color = colors.textSecondary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = margin, vertical = 4.dp))
             }
-            val hasUnconfirmed = presentation.unconfirmedStart != null || presentation.pendingReceipts
-            if ((hasUnconfirmed || presentation.historyRetryAvailable) && !presentation.loading && !presentation.busy) {
-                FlowRow(modifier = Modifier.fillMaxWidth().padding(horizontal = margin),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { controller.openSession(activeSessionId) }) { Text("重新读取") }
-                    if (hasUnconfirmed) {
-                        TextButton(onClick = { controller.showServerHistory() }) { Text("放弃未确认内容，仅看服务器记录") }
-                    }
-                }
+            if (presentation.historyRetryAvailable && !presentation.loading && !presentation.busy) {
+                TextButton(onClick = { controller.openSession(activeSessionId) }) { Text("重新读取") }
             }
             if ((isInitialLoading || presentation.loading || presentation.busy) && messages.isEmpty()) {
                 NativeCardListSkeleton(style = SkeletonCardStyle.ChatBubbles, count = 4,
@@ -723,9 +716,6 @@ fun AgentChatScreen(
                         AgentWelcomeContent(resourceSearchEnabled, onSend = ::sendPrompt)
                     }
                     items(messages, key = { it.uiId }) { message ->
-                        if (message.uiId == presentation.unconfirmedStart) {
-                            Text("以下消息尚未确认保存", color = colors.textSecondary, fontSize = 12.sp)
-                        }
                         AgentConversationMessageRow(message, revision,
                             if (presentation.readOnly) message.choices.mapTo(mutableSetOf()) { it.id } else presentation.pendingChoiceIds,
                             media.active,
@@ -753,7 +743,12 @@ fun AgentChatScreen(
                 }
             }
 
-            if (presentation.readOnly) {
+            if (presentation.canContinueChannel) {
+                TextButton(onClick = controller::continueChannel, enabled = !presentation.loading,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = margin, vertical = 6.dp)) {
+                    Text(moviePilotText("在此继续"))
+                }
+            } else if (presentation.readOnly) {
                 Text(moviePilotText("此会话仅供查看，请新建对话后发送消息。"), color = colors.textSecondary,
                     modifier = Modifier.padding(horizontal = margin, vertical = 14.dp))
             } else {
@@ -1035,7 +1030,7 @@ fun AgentChatScreen(
                     ) {
                         items(pendingOnly.size) { index ->
                             TextButton(onClick = { showHistorySheet = false; openSession(pendingOnly[index]) }) {
-                                Text("未确认对话 ${index + 1}")
+                                Text("对话 ${index + 1}")
                             }
                         }
                         items(sessions, key = { it.sessionId }) { sess ->

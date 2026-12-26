@@ -141,6 +141,7 @@
     <string name="mp_1955f6f3" formatted="false">清除選擇</string>
     <string name="mp_199d45f0" formatted="false">續期</string>
     <string name="mp_19a9d20f" formatted="false">通知服務中心已更新，請重新生成綁定碼。</string>
+    <string name="mp_19baa1d2" formatted="false">暫時無法接續此對話，請重新讀取後重試。</string>
     <string name="mp_19c0b3d2" formatted="false">通行密鑰驗證已過期，請重新嘗試。</string>
     <string name="mp_19ead8f5" formatted="false">字型設定暫時無法使用，請重試。</string>
     <string name="mp_1_12_9f3386d4" formatted="false">例如 1-12</string>
@@ -754,6 +755,7 @@
     <string name="mp_878af01d" formatted="false">底部彈幕</string>
     <string name="mp_886237e7" formatted="false">西部</string>
     <string name="mp_88d4d7ba" formatted="false">刪除媒體</string>
+    <string name="mp_88e09b51" formatted="false">在此繼續</string>
     <string name="mp_88f1fef7" formatted="false">做種時間上限</string>
     <string name="mp_88f4626a" formatted="false">已清除「%1$s」儲存的密碼</string>
     <string name="mp_89121f40" formatted="false">刪除已儲存服務</string>

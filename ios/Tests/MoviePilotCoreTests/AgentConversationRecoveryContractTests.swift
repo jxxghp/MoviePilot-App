@@ -9,6 +9,7 @@ struct AgentConversationRecoveryContractTests {
   /// 管理员读到的其他渠道、其他账号和无主历史仅可查看；精确所有者与缺省字段的旧服务保持兼容。
   @Test(arguments: [
     (#"{"user_id":"10","channel":"WebAgent"}"#, true),
+    (#"{"user_id":"10","channel":"Telegram"}"#, false),
     (#"{"user_id":"telegram-user","channel":"Telegram"}"#, false),
     (#"{"user_id":"20","channel":"WebAgent"}"#, false),
     (#"{"user_id":null,"channel":"Telegram"}"#, false),

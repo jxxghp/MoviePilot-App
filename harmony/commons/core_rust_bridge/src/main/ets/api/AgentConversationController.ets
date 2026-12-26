@@ -16,7 +16,7 @@ export interface AgentConversationService {
   /** 只在当前登录实例协商生产支持的协议。 */
   supportsAgentHistory(): Promise<boolean>;
   /** 已有会话只读，新会话在首发前准备一次。 */
-  readAgentHistory(id: string, ids: string[], prepare?: boolean): Promise<AgentConversationHistory>;
+  readAgentHistory(id: string, ids: string[], prepare?: boolean, source?: Record<string, string>): Promise<AgentConversationHistory>;
   /** 返回严格解码后的完整详情，业务失败必须拒绝。 */
   fetchAgentSessionDetail(sessionID: string): Promise<AgentConversationHistory>;
   /** 保留完整回执供选择事务原子消费。 */
@@ -79,14 +79,21 @@ export class AgentConversationController {
   private pendingStops: Map<string, number> = new Map<string, number>();
   private feedback: string = '';
   private viewingOnly: boolean = false;
+  private continuationAllowed: boolean = false;
+
+  /** 只展示当前服务端明确允许的渠道接续入口。 */
+  get canContinueChannel(): boolean { return this.continuationAllowed; }
 
   /** 页面与所有写入动作共用会话归属判断。 */
   get readOnly(): boolean { return this.viewingOnly; }
 
   /** 旧服务省略归属时由服务器校验，明确无主或其他用户的记录仅供查看。 */
   private updateAccess(history: AgentConversationHistory): void {
-    this.viewingOnly = history.user_id !== undefined &&
-      (!history.user_id || history.user_id !== this.service.agentAccountID());
+    const external = !!history.channel && history.channel !== 'WebAgent';
+    this.viewingOnly = external || (history.user_id !== undefined &&
+      (!history.user_id || history.user_id !== this.service.agentAccountID()));
+    this.continuationAllowed = external && history.allowsChannelContinuation === true &&
+      !!history.historyMeta && !history.is_processing && history.messages.length > 0;
   }
 
   private originalChatID: string | null | undefined = undefined;
@@ -118,7 +125,7 @@ export class AgentConversationController {
   }
   /** 未知后台状态独立于服务端上次 processing 快照，不把断流误报为任务仍在执行。 */
   get processingNotice(): string {
-    if (!this.processingRecoveryNeeded) { return ''; }
+    if (!this.processingRecoveryNeeded || this.pendingReceipts) { return ''; }
     return this.processingCheckFailed ? '后台任务状态确认失败，将自动重试。' : '后台任务状态待确认。';
   }
   /** 历史读取与 SSE 忙碌相互独立。 */
@@ -250,14 +257,9 @@ export class AgentConversationController {
       const history = await this.loadHistory(sessionID);
       if (!this.accepts(conversation) || read.sequence !== this.latestHistorySequence) { return; }
       if (serverOnly && (!this.attached || this.presentation !== presentation)) { return; }
-      if (this.adapter.hasOpenRequests || (this.versioned && this.pendingChoices.size > 0)) {
-        this.feedback = '会话仍在更新，已保留当前消息。';
-        return;
-      }
-      if (revision !== this.revision) {
-        if (this.feedback.length === 0) { this.feedback = '已保留当前会话的新消息。'; }
-        return;
-      }
+      // 已有更新的流、选择或正文时静默忽略旧快照。
+      if (this.adapter.hasOpenRequests || (this.versioned && this.pendingChoices.size > 0) ||
+        revision !== this.revision) { return; }
       const result = this.restoreHistory(history, read, serverOnly);
       if (result.kind === 'recoveryRequired' && !history.historyMeta) {
         this.feedback = '会话记录身份不匹配，请重新选择会话。';
@@ -273,6 +275,51 @@ export class AgentConversationController {
         this.reading = false;
         this.changed();
         this.scheduleProcessingCheck();
+      }
+    }
+  }
+
+  /** 复制当前渠道版本的可见正文。新账号、页面或会话均不会采用迟到的准备结果。 */
+  async continueChannel(): Promise<boolean> {
+    const source = this.adapter.history;
+    const account = this.service.agentAccountID();
+    if (!this.checkScope() || !this.attached || !this.canContinueChannel || this.reading || !source || !account) return false;
+    const origin = this.sessionID;
+    const conversation = this.conversation;
+    const presentation = this.presentation;
+    const seed = 'harmony-' + util.generateRandomUUID().toLowerCase();
+    const reference: Record<string, string> = {
+      'session_id': origin, 'display_epoch': source.epoch, 'display_revision': source.revision
+    };
+    this.reading = true;
+    this.preparing = true;
+    this.feedback = '';
+    this.changed();
+    try {
+      const history = await this.service.readAgentHistory(seed, [], true, reference);
+      if (!this.accepts(conversation) || presentation !== this.presentation || source !== this.adapter.history) return false;
+      const target = history.session_id;
+      if (!target.startsWith('web-agent:' + account + ':') || target === origin || history.client_session_id !== seed ||
+        history.channel !== 'WebAgent' || history.user_id !== account || history.original_chat_id != null ||
+        history.is_processing || !history.messages.length || !history.historyMeta || history.historyMeta.epoch === source.epoch ||
+        history.historyMeta.receipts.length > 0 || this.aliases.has(target) || this.parked.has(target) ||
+        this.adapter.pendingSessions().includes(target)) throw new Error('接续会话身份不匹配');
+      this.resetConversation(target);
+      this.newConversation = false;
+      const result = this.restoreHistory(history, this.adapter.beginHistoryRead());
+      this.changed();
+      return result.kind === 'applied';
+    } catch {
+      if (this.accepts(conversation) && presentation === this.presentation) {
+        this.needsHistoryRetry = true;
+        this.feedback = '暂时无法接续此对话，请重新读取后重试。';
+      }
+      return false;
+    } finally {
+      if (this.accepts(conversation)) {
+        this.preparing = false;
+        this.reading = false;
+        this.changed();
       }
     }
   }
@@ -763,6 +810,7 @@ export class AgentConversationController {
     this.parked.delete(sessionID);
     this.updateRecoveryStart();
     this.viewingOnly = false;
+    this.continuationAllowed = false;
     this.originalChatID = undefined;
     this.reading = false;
     this.feedback = '';
@@ -785,7 +833,7 @@ export class AgentConversationController {
     this.live.clear();
   }
 
-  /** 用稳定的本地身份标记分界，用户可继续保留或明确放弃未确认分支。 */
+  /** 记录尚未合并的首行，供再次读取时核对本地分支。 */
   private updateRecoveryStart(): void {
     const rows = this.adapter.pendingRows();
     this.recoveryStart = rows.length > 0 ? rows[0].uiId : '';
@@ -796,20 +844,17 @@ export class AgentConversationController {
     serverOnly: boolean = false): AgentConversationApplyResult {
     if (history.historyMeta && history.session_id !== this.sessionID &&
       (this.parked.has(history.session_id) || this.aliases.has(history.session_id))) {
-      this.needsHistoryRetry = true;
+      this.needsHistoryRetry = false;
       this.processingRecoveryNeeded = false;
       this.adapter.isProcessing = false;
-      this.feedback = '会话记录身份不匹配，已保留本地消息。';
       return { kind: 'recoveryRequired' };
     }
     const result = this.adapter.restoreHistory(history, read, serverOnly);
     this.updateRecoveryStart();
     if (history.historyMeta && (result.kind === 'recoveryRequired' || (result.kind === 'ignored' && ++this.receiptAttempts >= 4))) {
-      this.needsHistoryRetry = true;
+      this.needsHistoryRetry = false;
       this.processingRecoveryNeeded = false;
       this.adapter.isProcessing = false;
-      this.feedback = result.historyFeedback === 'epoch_conflict' ? '会话实例已变化，已保留本地消息。' :
-        '服务器记录与当前会话不一致，已保留本地消息。';
     }
     if (result.kind !== 'ignored' && result.kind !== 'recoveryRequired') {
       if (serverOnly) this.deliveries.delete(this.sessionID);
@@ -829,10 +874,8 @@ export class AgentConversationController {
       this.needsHistoryRetry = false;
       // 有效的运行中快照会打断连续失败，但空闲且仍缺回执时必须保留重试上限。
       if (history.is_processing || !this.pendingReceipts) this.receiptAttempts = 0;
-      if (this.pendingReceipts && !history.is_processing) {
-        if (result.historyFeedback === 'receipt_unknown' || ++this.receiptAttempts >= 4) {
-          this.feedback = '本轮输入尚未确认保存，请重新读取会话记录。';
-        } else this.processingRecoveryNeeded = true;
+      if (this.pendingReceipts && !history.is_processing && !this.readOnly) {
+        this.processingRecoveryNeeded = result.historyFeedback !== 'receipt_unknown' && ++this.receiptAttempts < 4;
       }
       this.processingCheckFailed = false;
       this.revision++;
@@ -891,11 +934,10 @@ export class AgentConversationController {
       if (!this.acceptsProcessingCheck(epoch, conversation, session, revision, read.sequence)) { return; }
       this.processingCheckFailed = true;
       if (error instanceof AgentHistoryRejected || ++this.receiptAttempts >= 4) {
-        this.needsHistoryRetry = true;
+        this.needsHistoryRetry = !this.pendingReceipts;
         this.processingRecoveryNeeded = false;
         this.adapter.isProcessing = false;
-        this.feedback = this.pendingReceipts ? '无法确认本轮保存状态，请重新读取会话记录。' :
-          '无法确认后台任务状态，请重新读取会话记录。';
+        if (this.needsHistoryRetry) this.feedback = '会话记录加载失败，请重试。';
         this.updateRecoveryStart();
       }
       delayed = true;

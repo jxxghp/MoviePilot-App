@@ -191,7 +191,6 @@ struct AgentMessageItemView {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @ObjectLink msg: ObservableAgentMessage;
   @Prop revision: number = 0;
-  @Prop unconfirmedStart: string = '';
   @Prop activeReplyKey: string = '';
   isChoicePending: (choiceID: string) => boolean = () => false;
   choiceRecovery: (messageUIID: string, choiceID: string) => string = () => '';
@@ -402,19 +401,10 @@ struct AgentMessageItemView {
     .width('100%').padding(10).borderRadius(12).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
   }
 
-  /** 在第一条未确认消息的现有布局内标记服务器记录与本地内容的分界。 */
-  @Builder
-  recoveryMarker() {
-    if (this.unconfirmedStart === this.msg.uiId) {
-      Text('以下消息尚未确认保存').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
-    }
-  }
-
   /** 规范消息片段保持显式空集合语义，不再将全部工具挪到正文之前。 */
   build() {
     if (this.currentMessage(this.revision).role === 'user') {
       Column({ space: 6 }) {
-        this.recoveryMarker()
         if (this.currentMessage(this.revision).attachments.length > 0) {
           Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.End, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
             ForEach(this.currentMessage(this.revision).attachments, (attachment: AgentConversationAttachment, index: number) => {
@@ -432,7 +422,6 @@ struct AgentMessageItemView {
     } else {
       CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
         Column({ space: 10 }) {
-          this.recoveryMarker()
           if (this.currentMessage(this.revision).thinking === true) {
             Text('正在思考…').fontSize(12).fontColor(mpSecondaryText(this.isDark))
               .id(`native-agent-thinking-${this.msg.uiId}`)
@@ -503,13 +492,12 @@ export struct HarmonyAgentChatPage {
   @State private protectedDeliveries: AgentConversationProtectedDelivery[] = [];
   @State private controllerNotice: string = '';
   @State private processingNotice: string = '';
-  @State private unconfirmedStart: string = '';
-  @State private pendingReceipts: boolean = false;
   @State private historyRetryAvailable: boolean = false;
   @State private pendingSessionIDs: string[] = [];
   @State private pendingAttachments: MpAgentAttachment[] = [];
   @State private prompt: string = '';
   @State private readOnly: boolean = false;
+  @State private canContinueChannel: boolean = false;
   @State private loadingMessages: boolean = true;
   @State private loadingSessions: boolean = true;
   @State private hasOlderSessions: boolean = false;
@@ -631,8 +619,6 @@ export struct HarmonyAgentChatPage {
       this.loadingMessages = false;
       this.controllerNotice = '';
       this.processingNotice = '';
-      this.unconfirmedStart = '';
-      this.pendingReceipts = false;
       this.historyRetryAvailable = false;
       this.pendingSessionIDs = [];
       this.sessions = [];
@@ -640,6 +626,7 @@ export struct HarmonyAgentChatPage {
       this.notice = '';
       this.activeSessionTitle = '新对话';
       this.activeSessionId = '';
+      this.canContinueChannel = false;
       this.resetPageOperations();
       return;
     }
@@ -662,12 +649,11 @@ export struct HarmonyAgentChatPage {
     }
     this.activeSessionId = controller.sessionID;
     this.readOnly = controller.readOnly;
+    this.canContinueChannel = controller.canContinueChannel;
     this.sending = controller.busy;
     this.loadingMessages = controller.loading;
     this.controllerNotice = controller.notice;
     this.processingNotice = controller.processingNotice;
-    this.unconfirmedStart = controller.unconfirmedStart;
-    this.pendingReceipts = controller.pendingReceipts;
     this.historyRetryAvailable = controller.historyRetryAvailable;
     this.pendingSessionIDs = controller.pendingSessions;
     const summary = this.sessions.find((item: MpAgentSessionSummary) => item.sessionId === controller.sessionID);
@@ -754,20 +740,29 @@ export struct HarmonyAgentChatPage {
     this.publishController(ticket.controller);
   }
 
-  /** 重新读取仅发起详情 GET，用户明确放弃时也须等待有效的同会话结果。 */
-  private async reloadHistory(serverOnly: boolean): Promise<void> {
+  /** 仅在新会话被采用后重置页面附件、录音与标题。 */
+  private async continueChannel(): Promise<void> {
     const ticket = this.pageTicket();
-    if (!ticket || ticket.controller.loading || ticket.controller.busy) { return; }
-    if (!ticket.controller.unconfirmedStart && !ticket.controller.pendingReceipts &&
-      (serverOnly || !ticket.controller.historyRetryAvailable)) { return; }
+    if (!ticket || !await ticket.controller.continueChannel() || !this.isTicketCurrent(ticket, false)) return;
+    this.resetPageOperations();
+    this.activeSessionTitle = '新对话';
     this.notice = '';
-    await ticket.controller.openSession(ticket.sessionID, serverOnly);
+    this.publishController(ticket.controller);
+    this.refreshSessions();
+  }
+
+  /** 实际加载失败时只重新读取当前会话，不提交输入也不清除本地行。 */
+  private async reloadHistory(): Promise<void> {
+    const ticket = this.pageTicket();
+    if (!ticket || ticket.controller.loading || ticket.controller.busy || !ticket.controller.historyRetryAvailable) { return; }
+    this.notice = '';
+    await ticket.controller.openSession(ticket.sessionID);
   }
 
   /** 切回尚未出现在服务端列表的本地会话，复用正式切换流程。 */
   private async reopenPending(sessionID: string): Promise<void> {
     if (!this.pendingSessionIDs.includes(sessionID)) { return; }
-    const session: MpAgentSessionSummary = { sessionId: sessionID, title: '未确认对话', messageCount: 0, updatedAt: '' };
+    const session: MpAgentSessionSummary = { sessionId: sessionID, title: '对话', messageCount: 0, updatedAt: '' };
     await this.switchSession(session);
   }
 
@@ -1229,7 +1224,7 @@ export struct HarmonyAgentChatPage {
         Column({ space: 10 }) {
           ForEach(this.pendingSessionIDs, (sessionID: string, index: number) => {
             if (!this.sessions.some((item: MpAgentSessionSummary) => item.sessionId === sessionID)) {
-              NativeAdaptivePill({ title: `未确认对话 ${index + 1}`, onTap: () => this.reopenPending(sessionID) })
+              NativeAdaptivePill({ title: `对话 ${index + 1}`, onTap: () => this.reopenPending(sessionID) })
             }
           }, (sessionID: string) => sessionID)
           if (this.failedSessionPage === 1) {
@@ -1422,7 +1417,7 @@ export struct HarmonyAgentChatPage {
       }
 
       if (this.notice.length > 0 || this.controllerNotice.length > 0) {
-        Text(this.notice || this.controllerNotice)
+        Text(harmonyText(this.locale, this.getUIContext(), this.notice || this.controllerNotice))
           .fontSize(12)
           .fontColor('#34C759')
           .padding({ left: 16, right: 16, bottom: 4 })
@@ -1439,20 +1434,8 @@ export struct HarmonyAgentChatPage {
           .constraintSize({ maxWidth: 780 })
       }
 
-      if ((this.unconfirmedStart.length > 0 || this.pendingReceipts || this.historyRetryAvailable) &&
-        !this.loadingMessages && !this.sending) {
-        Column({ space: 4 }) {
-          if (this.unconfirmedStart.length > 0 || this.pendingReceipts) {
-            Text('服务器未确认部分消息，已保留本地内容。').fontSize(12).fontColor(mpSecondaryText(this.isDark))
-          }
-          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,
-            space: { main: { value: 8, unit: 1 }, cross: { value: 4, unit: 1 } } }) {
-            NativeAdaptivePill({ title: '重新读取', onTap: () => this.reloadHistory(false) })
-            if (this.unconfirmedStart.length > 0 || this.pendingReceipts) {
-              NativeAdaptivePill({ title: '放弃未确认内容，仅看服务器记录', onTap: () => this.reloadHistory(true) })
-            }
-          }
-        }.width('100%').constraintSize({ maxWidth: 780 }).padding({ left: 12, right: 12, bottom: 6 })
+      if (this.historyRetryAvailable && !this.loadingMessages && !this.sending) {
+        NativeAdaptivePill({ title: '重新读取', onTap: () => this.reloadHistory() })
       }
 
       Scroll(this.msgScroller) {
@@ -1502,7 +1485,6 @@ export struct HarmonyAgentChatPage {
                 AgentMessageItemView({
                   msg: msg,
                   revision: this.controllerRevision,
-                  unconfirmedStart: this.unconfirmedStart,
                   activeReplyKey: this.activeReplyKey,
                   isChoicePending: (choiceID: string) => this.readOnly || (this.controller?.isCallbackPending(choiceID) ?? false),
                   choiceRecovery: (messageUIID: string, choiceID: string) =>
@@ -1536,7 +1518,11 @@ export struct HarmonyAgentChatPage {
         .alignItems(HorizontalAlign.Center)
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
 
-      if (this.readOnly) {
+      if (this.canContinueChannel) {
+        NativeAdaptivePill({ title: harmonyText(this.locale, this.getUIContext(), '在此继续'),
+          onTap: () => this.continueChannel() })
+          .enabled(!this.loadingMessages).margin({ top: 8, bottom: this.safeBottomVp + 8 })
+      } else if (this.readOnly) {
         Text(harmonyText(this.locale, this.getUIContext(), '此会话仅供查看，请新建对话后发送消息。'))
           .fontSize(14).fontColor(mpPrimaryText(this.isDark)).padding(12)
           .margin({ bottom: this.safeBottomVp })

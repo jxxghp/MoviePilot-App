@@ -2619,7 +2619,8 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["fixture-github-user"].exists)
     XCTAssertFalse(input.exists)
     tap(app.buttons["native-github-disconnect"], app: app)
-    let confirmation = app.buttons.matching(identifier: "native-github-disconnect-confirm").firstMatch
+    let confirmation = app.buttons.matching(identifier: "native-github-disconnect-confirm")
+      .firstMatch
     XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
     confirmation.tap()
     XCTAssertTrue(app.staticTexts["未授权"].waitForExistence(timeout: 10))
@@ -3654,6 +3655,32 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
+  /// 仅在详情明确授权后允许接续，追问只写入本次新会话并能按新实例恢复回执。
+  func testNativeAgentContinueChannel() async throws {
+    continueAfterFailure = false
+    let app = try await signInToNativeBusiness(mode: "agent-v2-continue")
+    defer { app.terminate() }
+    try await openAgentConversation(app)
+    XCTAssertTrue(app.staticTexts["推荐一部科幻片"].waitForExistence(timeout: 12))
+    tap(app.buttons["native-agent-sessions"], app: app)
+    let foreign = app.buttons["native-agent-session-telegram-history"]
+    XCTAssertTrue(foreign.waitForExistence(timeout: 10))
+    tap(foreign, app: app)
+    let action = app.buttons["native-agent-continue-channel"]
+    XCTAssertTrue(action.waitForExistence(timeout: 12))
+    XCTAssertFalse(app.textFields["native-agent-input"].isEnabled)
+    tap(action, app: app)
+    XCTAssertTrue(action.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["Telegram 中已完成的任务"].exists)
+    try await sendAgentFixtureText("history-test", app: app)
+    XCTAssertTrue(app.staticTexts["版本回执已确认"].waitForExistence(timeout: 20))
+    let counts = try await stats()
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/sessions/prepare"], 1)
+    XCTAssertEqual(counts["a"]?["POST api/v1/message/agent/stream"], 1)
+    XCTAssertEqual(counts["a"]?["GET api/v1/message/agent/sessions/telegram-history"], 1)
+    XCTAssertEqual(counts["unexpected"], [:])
+  }
+
   /// 明确业务拒绝退回草稿并展示原始原因，不以未知回执覆盖它或自动重发。
   func testNativeAgentRejectedInputReturnsDraft() async throws {
     try await verifyRejectedAgentInput(mode: "agent-v2-rejected", reason: "合成服务明确拒绝本次输入")
@@ -3685,7 +3712,7 @@ final class NativeV2EntryTests: XCTestCase {
     XCTAssertEqual(counts["unexpected"], [:])
   }
 
-  /// 新会话首帧前中断，未确认消息保持可见，显式重读后仅按提交回执收口。
+  /// 新会话首帧前中断后自动核对回执，保留输入且不弹出保存状态。
   func testNativeAgentNewHistoryReceipt() async throws {
     try await verifyHistoryRecovery(newSession: true)
   }
@@ -3925,12 +3952,10 @@ final class NativeV2EntryTests: XCTestCase {
     }
     try await sendAgentFixtureText("history-test", app: app)
     if newSession {
-      let reload = app.buttons["native-agent-reload-history"]
-      XCTAssertTrue(reload.waitForExistence(timeout: 12))
-      XCTAssertTrue(app.staticTexts["history-test"].exists)
-      let first = try await stats()
-      XCTAssertEqual(first["a"]?["agent-history-queries"], 1)
-      tap(reload, app: app)
+      XCTAssertTrue(app.staticTexts["history-test"].waitForExistence(timeout: 10))
+      XCTAssertFalse(app.descendants(matching: .any)["native-agent-unconfirmed-divider"].exists)
+      XCTAssertFalse(app.buttons["native-agent-discard-unconfirmed"].exists)
+      XCTAssertFalse(app.buttons["native-agent-reload-history"].exists)
     }
     XCTAssertTrue(app.staticTexts["版本回执已确认"].waitForExistence(timeout: 15))
     XCTAssertFalse(app.staticTexts["断流前的正文"].exists)
@@ -7927,8 +7952,10 @@ final class NativeV2EntryTests: XCTestCase {
     tap(playbackRow, app: app)
     let decode = app.descendants(matching: .any)["native-playback-decode-mode"].firstMatch
     XCTAssertTrue(decode.waitForExistence(timeout: 10))
-    XCTAssertFalse(app.descendants(matching: .any)["native-playback-video-engine"].firstMatch.exists)
-    XCTAssertTrue(app.descendants(matching: .any)["native-playback-buffer-profile"].firstMatch.exists)
+    XCTAssertFalse(
+      app.descendants(matching: .any)["native-playback-video-engine"].firstMatch.exists)
+    XCTAssertTrue(
+      app.descendants(matching: .any)["native-playback-buffer-profile"].firstMatch.exists)
     #if AETHER_ENGINE_LEGACY
       XCTAssertFalse(app.switches["native-playback-audio-night-mode"].exists)
     #else
@@ -8039,10 +8066,14 @@ final class NativeV2EntryTests: XCTestCase {
     if !more.isHittable { canvas.tap() }
     XCTAssertTrue(more.isHittable)
     more.tap()
-    XCTAssertFalse(app.buttons.matching(
-      NSPredicate(format: "label BEGINSWITH %@", "切换播放内核")).firstMatch.exists)
-    XCTAssertTrue(app.buttons.matching(
-      NSPredicate(format: "label CONTAINS %@", "播放方式")).firstMatch.exists)
+    XCTAssertFalse(
+      app.buttons.matching(
+        NSPredicate(format: "label BEGINSWITH %@", "切换播放内核")
+      ).firstMatch.exists)
+    XCTAssertTrue(
+      app.buttons.matching(
+        NSPredicate(format: "label CONTAINS %@", "播放方式")
+      ).firstMatch.exists)
     capture("aether-video-menu")
     // 点按系统菜单左侧的画面，避开菜单覆盖的中间区域。
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.4)).tap()
@@ -9192,11 +9223,13 @@ final class NativeV2EntryTests: XCTestCase {
     let app = try await signInToNativeBusiness(mode: "mediaserver-index")
     defer { app.terminate() }
     let discover = tabButton("发现", app: app)
-    let library = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"].firstMatch
+    let library = app.descendants(matching: .any)["native-discover-provider-library|lib-tv"]
+      .firstMatch
     let sort = app.buttons["native-mediaserver-filter-sort"].firstMatch
     let genre = app.buttons["native-mediaserver-filter-genre"].firstMatch
     let letter = app.buttons["native-mediaserver-index-C"].firstMatch
-    let deepItem = app.descendants(matching: .any)["native-mediaserver-item-box-traditional"].firstMatch
+    let deepItem = app.descendants(matching: .any)["native-mediaserver-item-box-traditional"]
+      .firstMatch
     let scroll = app.scrollViews["native-mediaserver-library-scroll"].firstMatch
 
     tap(discover, app: app)
