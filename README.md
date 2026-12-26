@@ -104,6 +104,9 @@ xcodebuild -project MoviePilot.xcodeproj -scheme MoviePilotTV \
   -destination 'platform=tvOS Simulator,name=Apple TV 4K (3rd generation) (at 1080p)' \
   -clonedSourcePackagesDirPath /Volumes/DISK/Xcode/SourcePackages \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO test
+
+# 构建并校验 Apple TV（tvOS）真机未签名 IPA
+bash tools/ios/build-tvos-ipa.sh "$(cat VERSION)" artifacts
 ```
 
 ### 3. Android（Jetpack Compose + Rust UniFFI）

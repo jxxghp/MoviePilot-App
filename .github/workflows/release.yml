@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: '需要同版本重建或发布的 Release 标签（如 v2.0.5）'
+        description: '需要同版本重建或发布的 Release 标签（如 v2.2.0）'
         required: true
         type: string
-        default: v2.0.5
+        default: v2.2.0
       rebuild_existing:
-        description: '若该标签 Release 已存在，确认覆盖更新其三端安装包与校验文件'
+        description: '若该标签 Release 已存在，确认覆盖更新其全端安装包与校验文件'
         required: true
         type: boolean
         default: false
@@ -158,6 +158,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-tvos:
+    needs: prepare
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Cache Xcode SwiftPM dependencies
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-packages-${{ runner.os }}-tvos-${{ hashFiles('apple/MoviePilot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: |
+            spm-packages-${{ runner.os }}-tvos-
+            spm-packages-${{ runner.os }}-standard-
+      - name: Build and verify unsigned Apple TV (tvOS) IPA
+        env:
+          CLONED_SOURCE_PACKAGES_DIR: ${{ runner.temp }}/SourcePackages
+        run: bash tools/ios/build-tvos-ipa.sh "${{ needs.prepare.outputs.version }}" artifacts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tvos-release-assets
+          path: artifacts/MoviePilot-${{ needs.prepare.outputs.version }}-tvos-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
   build-android:
     needs: prepare
     runs-on: ubuntu-latest
@@ -251,7 +278,7 @@ jobs:
           retention-days: 7
 
   publish-release:
-    needs: [prepare, build-ios, build-android, build-harmony]
+    needs: [prepare, build-ios, build-tvos, build-android, build-harmony]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -272,13 +299,14 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
-      - name: Verify tri-platform artifacts and generate SHA256SUMS
+      - name: Verify multiplatform artifacts and generate SHA256SUMS
         working-directory: release-assets
         shell: bash
         run: |
           ls -lh
           test -f "MoviePilot-${RELEASE_VERSION}-ios-unsigned.ipa"
           test -f "MoviePilot-${RELEASE_VERSION}-ios-legacy-unsigned.ipa"
+          test -f "MoviePilot-${RELEASE_VERSION}-tvos-unsigned.ipa"
           test -f "MoviePilot-${ANDROID_VERSION}-android-arm64-v8a.apk"
           test -f "MoviePilot-${ANDROID_VERSION}-android-universal.apk"
           test -f "MoviePilot-${HARMONY_VERSION}-harmony-unsigned.hap"
