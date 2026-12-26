@@ -97,11 +97,6 @@ import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAdaptivePill
 import com.moviepilot.designsystem.NativeBrandDrawable
-import com.moviepilot.designsystem.remoteFocusHighlight
-import com.moviepilot.designsystem.remoteInputFocusHighlight
-import com.moviepilot.designsystem.remoteInputFocusTracker
-import com.moviepilot.designsystem.rememberRemoteInputFocusState
-import com.moviepilot.designsystem.remoteInitialFocus
 import com.moviepilot.rustbridge.LoginAttemptSnapshot
 import com.moviepilot.rustbridge.LoginOutcome
 import com.moviepilot.rustbridge.MoviePilotRepository
@@ -121,7 +116,7 @@ private fun AuthLanguageButton(size: Dp = 44.dp) {
             icon = Icons.Outlined.Language,
             contentDescription = moviePilotText("语言"),
             onClick = open,
-            modifier = Modifier.remoteFocusHighlight(CircleShape),
+            modifier = Modifier,
             size = size,
         )
     }
@@ -159,7 +154,7 @@ fun ServerConnectionScreen(
         val statusText = errorMessage ?: cfStatusNotice
         val isErrorStatus = errorMessage != null
         Column(
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().remoteInitialFocus(),
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (statusText != null) {
@@ -202,7 +197,6 @@ fun ServerConnectionScreen(
                             .padding(horizontal = 18.dp, vertical = 6.dp),
                     ) {
                         Icon(Icons.Outlined.Link, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
-                        val addressFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
                             if (address.isEmpty()) {
                                 Text(moviePilotText("MoviePilot 服务地址"), color = colors.textMuted, fontSize = 16.sp)
@@ -213,13 +207,13 @@ fun ServerConnectionScreen(
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(addressFocused).remoteInputFocusHighlight(addressFocused),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                         if (address.isNotEmpty()) {
                             IconButton(
                                 onClick = { address = ""; errorMessage = null; cfStatusNotice = null },
-                                modifier = Modifier.size(36.dp).remoteFocusHighlight(CircleShape),
+                                modifier = Modifier.size(36.dp),
                             ) {
                                 Icon(
                                     Icons.Outlined.Close,
@@ -270,7 +264,7 @@ fun ServerConnectionScreen(
                             checked = allowSelfSignedTls,
                             onCheckedChange = onToggleSelfSignedTls,
                             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent),
-                            modifier = Modifier.remoteFocusHighlight(CircleShape),
+                            modifier = Modifier,
                         )
                     }
                 }
@@ -379,7 +373,7 @@ fun ServerConnectionScreen(
                         CinematicPanel(
                             padding = 13.dp,
                             cornerRadius = 18.dp,
-                            modifier = Modifier.remoteFocusHighlight(RoundedCornerShape(18.dp)).clickable { onSelectSaved(entry) },
+                            modifier = Modifier.clickable { onSelectSaved(entry) },
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -434,7 +428,7 @@ fun ServerConnectionScreen(
                                 }
                                 IconButton(
                                     onClick = { onDeleteSaved(entry.url) },
-                                    modifier = Modifier.size(34.dp).remoteFocusHighlight(CircleShape),
+                                    modifier = Modifier.size(34.dp),
                                 ) {
                                     Icon(
                                         Icons.Outlined.DeleteOutline,
@@ -473,7 +467,7 @@ fun ServerConnectionScreen(
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = moviePilotText("返回"),
                         onClick = onBack,
-                        modifier = Modifier.remoteFocusHighlight(CircleShape),
+                        modifier = Modifier,
                         size = 38.dp,
                     )
                 } else {
@@ -535,7 +529,7 @@ fun ServerConnectionScreen(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = moviePilotText("返回"),
                             onClick = onBack,
-                            modifier = Modifier.remoteFocusHighlight(CircleShape),
+                            modifier = Modifier,
                         )
                     } else {
                         Spacer(Modifier.size(44.dp))
@@ -674,7 +668,6 @@ fun LoginScreen(
                 .clip(CircleShape)
                 .background(colors.chipFill)
                 .border(0.7.dp, colors.chipBorder, CircleShape)
-                .remoteFocusHighlight(CircleShape)
                 .clickable(onClick = switchServer)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -707,7 +700,7 @@ fun LoginScreen(
             null
         }
         Column(
-            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().remoteInitialFocus(serverUrl),
+            modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (statusMessage != null) {
@@ -751,7 +744,6 @@ fun LoginScreen(
                             .padding(horizontal = 18.dp, vertical = 6.dp),
                     ) {
                         Icon(Icons.Outlined.Person, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
-                        val usernameFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
                             if (username.isEmpty()) Text(moviePilotText("用户名"), color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
@@ -760,7 +752,7 @@ fun LoginScreen(
                                 singleLine = true,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(usernameFocused).remoteInputFocusHighlight(usernameFocused),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -774,7 +766,6 @@ fun LoginScreen(
                             .padding(horizontal = 18.dp, vertical = 6.dp),
                     ) {
                         Icon(Icons.Outlined.Lock, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
-                        val passwordFocused = rememberRemoteInputFocusState()
                         Box(modifier = Modifier.weight(1f)) {
                             if (password.isEmpty()) Text(moviePilotText("密码"), color = colors.textMuted, fontSize = 16.sp)
                             BasicTextField(
@@ -784,10 +775,10 @@ fun LoginScreen(
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                 cursorBrush = SolidColor(colors.accent),
-                                modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(passwordFocused).remoteInputFocusHighlight(passwordFocused),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(40.dp).remoteFocusHighlight(CircleShape)) {
+                        IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(40.dp)) {
                             Icon(
                                 if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                 contentDescription = moviePilotText(if (showPassword) "隐藏密码" else "显示密码"),
@@ -808,7 +799,6 @@ fun LoginScreen(
                                 .padding(horizontal = 18.dp, vertical = 6.dp),
                         ) {
                             Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
-                            val otpFocused = rememberRemoteInputFocusState()
                             Box(modifier = Modifier.weight(1f)) {
                                 if (otpCode.isEmpty()) Text(moviePilotText("6 位动态验证码 (OTP)"), color = colors.textMuted, fontSize = 15.5.sp)
                                 BasicTextField(
@@ -818,7 +808,7 @@ fun LoginScreen(
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 16.sp),
                                     cursorBrush = SolidColor(colors.accent),
-                                    modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(otpFocused).remoteInputFocusHighlight(otpFocused),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }
@@ -1019,7 +1009,7 @@ fun LoginScreen(
                     icon = Icons.Outlined.Dns,
                     contentDescription = moviePilotText("切换服务"),
                     onClick = switchServer,
-                    modifier = Modifier.remoteFocusHighlight(CircleShape),
+                    modifier = Modifier,
                     size = 38.dp,
                 )
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1077,7 +1067,7 @@ fun LoginScreen(
                         icon = Icons.Outlined.Dns,
                         contentDescription = moviePilotText("切换服务"),
                         onClick = switchServer,
-                        modifier = Modifier.remoteFocusHighlight(CircleShape),
+                        modifier = Modifier,
                     )
                     AuthLanguageButton()
                 }
@@ -1132,7 +1122,6 @@ private fun CompactLoginCheckItem(
         modifier = Modifier
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(10.dp))
-            .remoteFocusHighlight(RoundedCornerShape(10.dp))
             .clickable(role = Role.Checkbox, onClick = { onCheckedChange(!checked) })
             .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1226,7 +1215,6 @@ private fun CompactCloudflareStatusStrip(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .remoteFocusHighlight(CircleShape)
                     .clickable(onClick = onClear)
                     .padding(horizontal = 8.dp, vertical = 3.dp),
             )
@@ -1293,7 +1281,6 @@ private fun GlassPrimaryPillButton(
             .clip(CircleShape)
             .background(bgBrush)
             .border(0.8.dp, Color.White.copy(alpha = if (enabled) 0.35f else 0.16f), CircleShape)
-            .remoteFocusHighlight(CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1353,7 +1340,6 @@ private fun SecondaryAuthPillButton(
     Box(
         modifier = modifier
             .height(48.dp)
-            .remoteFocusHighlight(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 2.dp)
             .clip(CircleShape)

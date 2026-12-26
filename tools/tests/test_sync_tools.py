@@ -81,7 +81,7 @@ class SyncToolsTests(unittest.TestCase):
 
         readme = (ROOT / "screenshots/README.md").read_text(encoding="utf-8")
         refs = set(re.findall(r"!\[[^\]]*\]\(([^)]+)\)", readme))
-        for sub in ("ios", "tvos", "android", "harmony"):
+        for sub in ("ios", "tvos", "android", "android-tv", "harmony", "harmony-tv"):
             on_disk = {
                 f"{sub}/{p.name}"
                 for p in (ROOT / "screenshots" / sub).iterdir()
@@ -127,6 +127,20 @@ class SyncToolsTests(unittest.TestCase):
                 verify_apk_mod.verify_apk(debug_apk, "2.0.5", ["arm64-v8a"], True)
             report_rel = verify_apk_mod.verify_apk(release_apk, "2.0.5", ["arm64-v8a"], True)
             self.assertEqual(report_rel["expectedVersion"], "2.0.5")
+
+            # Android TV 独立 APK 变体：要求 Leanback 与 tv 包名，不要求手机端勋章/品牌库
+            tv_apk = Path(tmp) / "tv-release-signed.apk"
+            with zipfile.ZipFile(tv_apk, "w") as zf:
+                zf.writestr(
+                    "AndroidManifest.xml",
+                    b"manifest\x00com.moviepilot.app.tv\x00android.software.leanback\x002.2.0\x00",
+                )
+                zf.writestr("classes.dex", b"dex\n039\x00")
+                zf.writestr("lib/arm64-v8a/libmoviepilot_core.so", b"\x7fELF")
+                zf.writestr("META-INF/CERT.RSA", b"CERT:CN=MoviePilot,OU=TV,O=MoviePilot,C=CN")
+            report_tv = verify_apk_mod.verify_apk(tv_apk, "2.2.0", ["arm64-v8a"], True, variant="tv")
+            self.assertEqual(report_tv["variant"], "tv")
+            self.assertEqual(report_tv["expectedVersion"], "2.2.0")
 
 
 if __name__ == "__main__":

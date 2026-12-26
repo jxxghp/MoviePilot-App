@@ -1,0 +1,18 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {},
+  "targets": [
+    {
+      "name": "default",
+      "config": {
+        "deviceType": ["tv"]
+      }
+    },
+    {
+      "name": "emulatorPreview",
+      "config": {
+        "deviceType": ["phone"]
+      }
+    }
+  ]
+}

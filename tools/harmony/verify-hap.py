@@ -18,8 +18,8 @@ def verify_native_passkey_abc(bytecode: bytes) -> None:
         raise ValueError("ArkTS 字节码缺少标准 WebAuthn clientDataJSON 字段，请重新编译原生通行密钥适配器")
 
 
-def verify_hap(hap_path: Path, expected_version: str | None = None) -> dict:
-    """校验实际 HAP 的身份、资源、原生库及已编译的通行密钥字段。"""
+def verify_hap(hap_path: Path, expected_version: str | None = None, variant: str = "phone") -> dict:
+    """校验实际 HAP 的身份、资源、原生库及目标形态（手机端或智慧屏 TV 端）。"""
     if not hap_path.is_file():
         raise ValueError(f"HAP 不存在：{hap_path}")
     with zipfile.ZipFile(hap_path, "r") as zf:
@@ -28,7 +28,8 @@ def verify_hap(hap_path: Path, expected_version: str | None = None) -> dict:
             raise ValueError("HAP 缺少 module.json")
         if "ets/modules.abc" not in names:
             raise ValueError("HAP 缺少编译后的 ArkTS 字节码 ets/modules.abc")
-        verify_native_passkey_abc(zf.read("ets/modules.abc"))
+        if variant == "phone":
+            verify_native_passkey_abc(zf.read("ets/modules.abc"))
 
         rust_libs = sorted(n for n in names if n.endswith("/libmoviepilot_core_ohos.so"))
         if not rust_libs:
@@ -47,17 +48,30 @@ def verify_hap(hap_path: Path, expected_version: str | None = None) -> dict:
             raise ValueError(f"HAP 版本号不匹配：{version_name} != {expected_version}")
 
         medals = [n for n in names if "community_medals/" in n]
-        if len(medals) < 73:
-            raise ValueError(f"HAP 社区勋章资产不足：{len(medals)} < 73")
-
         logos = [n for n in names if "rawfile/logos/" in n]
-        if len(logos) < 30:
-            raise ValueError(f"HAP 服务品牌 Logo 资产不足：{len(logos)} < 30")
+        device_types = meta.get("module", {}).get("deviceTypes", [])
+        module_name = meta.get("module", {}).get("name")
+
+        if variant == "phone":
+            if len(medals) < 73:
+                raise ValueError(f"HAP 社区勋章资产不足：{len(medals)} < 73")
+            if len(logos) < 30:
+                raise ValueError(f"HAP 服务品牌 Logo 资产不足：{len(logos)} < 30")
+        elif variant == "tv":
+            if module_name != "tv_entry":
+                raise ValueError(f"智慧屏 HAP module.name 异常：{module_name}")
+            if device_types != ["tv"]:
+                raise ValueError(f"智慧屏 HAP deviceTypes 必须严格限定为 ['tv']，当前：{device_types}")
+        else:
+            raise ValueError(f"不支持的 HAP 变体：{variant}")
 
         return {
             "hap": str(hap_path),
+            "variant": variant,
             "sizeBytes": hap_path.stat().st_size,
             "bundleName": bundle_name,
+            "moduleName": module_name,
+            "deviceTypes": device_types,
             "versionName": version_name,
             "rustLibs": rust_libs,
             "medalAssets": len(medals),
@@ -70,9 +84,15 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("hap", type=Path)
     parser.add_argument("--version", default=None)
+    parser.add_argument(
+        "--variant",
+        choices=("phone", "tv"),
+        default="phone",
+        help="HAP 形态（phone 手机端或 tv 鸿蒙智慧屏端）",
+    )
     args = parser.parse_args(argv)
     try:
-        report = verify_hap(args.hap, args.version)
+        report = verify_hap(args.hap, args.version, args.variant)
     except ValueError as err:
         print(f"HAP 校验失败：{err}", file=sys.stderr)
         return 1

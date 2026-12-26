@@ -58,3 +58,23 @@ class HarmonyPayloadTests(unittest.TestCase):
                     else:
                         with self.assertRaises(ValueError):
                             MARKET.verify_market_payload(package, '2.0.18')
+
+    def test_verify_tv_hap_requires_strict_tv_device_type(self):
+        """鸿蒙智慧屏独立 HAP 必须限定 module=tv_entry 且 deviceTypes=['tv']。"""
+        with tempfile.TemporaryDirectory() as directory:
+            valid_tv_hap = Path(directory) / 'tv-valid.hap'
+            invalid_tv_hap = Path(directory) / 'tv-mixed.hap'
+            for path, devices in [(valid_tv_hap, ['tv']), (invalid_tv_hap, ['tv', 'phone'])]:
+                with zipfile.ZipFile(path, 'w') as zf:
+                    zf.writestr('module.json', json.dumps({
+                        'app': {'bundleName': 'com.moviepilot.app', 'versionName': '2.2.0'},
+                        'module': {'name': 'tv_entry', 'deviceTypes': devices},
+                    }))
+                    zf.writestr('ets/modules.abc', b'abc-tv')
+                    zf.writestr('libs/arm64-v8a/libmoviepilot_core_ohos.so', b'\x7fELF')
+
+            report = VERIFY.verify_hap(valid_tv_hap, '2.2.0', variant='tv')
+            self.assertEqual(report['variant'], 'tv')
+            self.assertEqual(report['deviceTypes'], ['tv'])
+            with self.assertRaises(ValueError):
+                VERIFY.verify_hap(invalid_tv_hap, '2.2.0', variant='tv')

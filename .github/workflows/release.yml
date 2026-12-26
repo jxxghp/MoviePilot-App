@@ -216,7 +216,7 @@ jobs:
           tool: cargo-ndk
       - name: Add Rust Android targets
         run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-      - name: Build and verify Android Release APKs (arm64-v8a & universal)
+      - name: Build and verify Android Release APKs (Phone & Android TV)
         env:
           BUILD_UNIVERSAL: '1'
           SKIP_ANDROID_LINT: '1'
@@ -265,7 +265,7 @@ jobs:
           key: ohpm-${{ runner.os }}-${{ hashFiles('harmony/**/oh-package.json5') }}
           restore-keys: |
             ohpm-${{ runner.os }}-
-      - name: Build and verify HarmonyOS NEXT HAP
+      - name: Build and verify HarmonyOS NEXT HAPs (Phone & HarmonyOS TV)
         run: |
           sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 meson ninja-build
           rustup target add aarch64-unknown-linux-ohos
@@ -309,7 +309,10 @@ jobs:
           test -f "MoviePilot-${RELEASE_VERSION}-tvos-unsigned.ipa"
           test -f "MoviePilot-${ANDROID_VERSION}-android-arm64-v8a.apk"
           test -f "MoviePilot-${ANDROID_VERSION}-android-universal.apk"
+          test -f "MoviePilot-${ANDROID_VERSION}-android-tv-arm64-v8a.apk"
+          test -f "MoviePilot-${ANDROID_VERSION}-android-tv-universal.apk"
           test -f "MoviePilot-${HARMONY_VERSION}-harmony-unsigned.hap"
+          test -f "MoviePilot-${HARMONY_VERSION}-harmony-tv-unsigned.hap"
           sha256sum MoviePilot-* > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Create or update GitHub Release

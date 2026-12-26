@@ -1,0 +1,10 @@
+{
+  "name": "tv_entry",
+  "version": "2.2.0",
+  "description": "MoviePilot HarmonyOS NEXT 智慧屏（TV）独立入口 HAP",
+  "main": "",
+  "dependencies": {
+    "@moviepilot/core_rust_bridge": "file:../commons/core_rust_bridge",
+    "@moviepilot/design_system": "file:../commons/design_system"
+  }
+}

@@ -134,7 +134,7 @@ export struct TvPairingSheet {
   build() {
     Column({ space: 0 }) {
       HarmonySheetHeader({
-        title: '连接 Apple TV',
+        title: '连接电视端',
         cancelText: '关闭',
         onCancel: () => { this.onClose(); }
       })
@@ -153,12 +153,12 @@ export struct TvPairingSheet {
               .borderRadius(36)
               .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '29' : '1A'))
 
-              Text('扫描 Apple TV 配对二维码')
+              Text('扫描电视端配对二维码')
                 .fontSize(18)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(mpPrimaryText(this.isDark))
 
-              Text('打开 Apple TV 端 MoviePilot 连接页，扫描屏幕二维码并确认后，即可将当前账号免密同步至电视端。')
+              Text('打开 Apple TV / Android TV / 鸿蒙智慧屏连接页，扫描屏幕二维码并确认后，即可将当前账号免密同步至电视端。')
                 .fontSize(13.5)
                 .fontColor(mpSecondaryText(this.isDark))
                 .textAlign(TextAlign.Center)

@@ -9664,8 +9664,8 @@ export struct HarmonySettingsHubPage {
             CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
               Column() {
                 HarmonySettingsRow({
-                  title: this.settingsText('连接 Apple TV'),
-                  sub: this.settingsText('扫一扫免密授权电视端'),
+                  title: this.settingsText('连接电视端'),
+                  sub: this.settingsText('扫一扫免密授权 Apple TV / Android TV / 鸿蒙智慧屏'),
                   symbolName: 'sys.symbol.qrcode',
                   symbolTint: this.accentHex,
                   onTap: () => { this.showTvPairingSheet = true; }

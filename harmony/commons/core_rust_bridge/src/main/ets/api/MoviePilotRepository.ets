@@ -13327,11 +13327,76 @@ export class MoviePilotRepository {
     return windows.map((item: Object) => this.checkedWindow(item));
   }
 
-  /** 将当前登录态通过受控回调传递给局域网 Apple TV 免密授权提交器，避免向 UI 直接暴露令牌。 */
+  /** 读取当前实例地址（只读）。 */
+  currentServerUrl(): string {
+    return this.baseUrl;
+  }
+
+  /** 读取当前登录用户名（只读）。 */
+  currentUserName(): string {
+    return this.userName;
+  }
+
+  /** 当前是否存在有效的内存登录态。 */
+  hasActiveSession(): boolean {
+    return this.baseUrl.length > 0 && this.token.length > 0;
+  }
+
+  /** 将当前登录态通过受控回调传递给局域网电视免密授权提交器，避免向 UI 直接暴露令牌。 */
   async runWithTvPairingCredentials(
     submit: (serverUrl: string, accessToken: string) => Promise<void>
   ): Promise<void> {
     await submit(this.baseUrl, this.token);
+  }
+
+  /** 智慧屏扫码配对：使用手机端下发的实例地址与访问令牌校验身份并提交登录态。 */
+  async loginWithPairedToken(serverUrl: string, accessToken: string): Promise<MpLoginResult> {
+    const cleanUrl = RustCoreBridge.normalizeServerAddress(serverUrl);
+    const cleanToken = accessToken.trim();
+    if (!cleanUrl || !cleanToken) {
+      return {
+        success: false, requiresOtp: false, token: '', userName: '', isSuperuser: false, avatar: '',
+        message: '配对地址或访问令牌为空'
+      };
+    }
+    const attempt = this.beginLoginAttempt(cleanUrl);
+    const meUrl: string = RustCoreBridge.buildV3EndpointUrl(cleanUrl, ['user', 'current']);
+    const resp: NativeHttpResponse = await this.transport.execute(meUrl, 'GET', cleanToken);
+    if (resp.status < 200 || resp.status >= 300) {
+      return {
+        success: false, requiresOtp: false, token: '', userName: '', isSuperuser: false, avatar: '',
+        message: `配对令牌无效或已过期（HTTP ${resp.status}）`
+      };
+    }
+    const obj = asRec(parseJsonSafe(resp.body));
+    const claims = MoviePilotRepository.jwtClaims(cleanToken);
+    const claimName: string = strVal(claims, 'user_name');
+    const claimSu: boolean = boolVal(claims, 'super_user', false);
+    const userName: string = strVal(obj, 'name', claimName || 'MoviePilot');
+    const isSu: boolean = boolVal(obj, 'is_superuser', claimSu);
+    const avatar: string = strVal(obj, 'avatar');
+    const rawLevel = obj && obj['level'] !== undefined && obj['level'] !== null ? Number(obj['level']) : NaN;
+    const level: number = Number.isFinite(rawLevel) && rawLevel >= 0 ? Math.trunc(rawLevel) : 1;
+    const result: MpLoginResult = {
+      serverUrl: cleanUrl,
+      authAttempt: attempt,
+      success: true,
+      requiresOtp: false,
+      token: cleanToken,
+      userName: userName,
+      isSuperuser: isSu,
+      avatar: avatar,
+      userLevel: level,
+      message: '配对成功'
+    };
+    const committed = await this.commitLogin(result, true, true, null, false, (): boolean => true);
+    if (!committed) {
+      return {
+        success: false, requiresOtp: false, token: '', userName: '', isSuperuser: false, avatar: '',
+        message: '保存配对登录态失败'
+      };
+    }
+    return result;
   }
 
   /** 单时段按旧对象格式保存，多时段按展示顺序写入。 */

@@ -83,7 +83,7 @@ struct NativeTVPairingSheet: View {
           .padding(.vertical, 18)
         }
       }
-      .navigationTitle("连接 Apple TV")
+      .navigationTitle("连接电视端")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {

@@ -107,8 +107,6 @@ import com.moviepilot.designsystem.NativeSkeletonBlock
 import com.moviepilot.designsystem.ProvideSkeletonShimmer
 import com.moviepilot.designsystem.SkeletonSurfaceRole
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
-import com.moviepilot.designsystem.rememberIsTelevision
-import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
@@ -157,7 +155,6 @@ fun MediaServerLibraryScreen(
     val colors = LocalMoviePilotColors.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
-    val isTelevision = rememberIsTelevision()
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val scope = rememberCoroutineScope()
     val gridState = rememberLazyGridState()
@@ -451,18 +448,6 @@ fun MediaServerLibraryScreen(
         title = activeLibraryName,
         subtitle = activeServer.takeIf { it.isNotBlank() },
         onBack = onBack,
-        actions = if (isTelevision) {
-            {
-                Button(
-                    onClick = refreshLibrary,
-                    modifier = Modifier.remoteFocusHighlight(CircleShape),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isRefreshing || isLoading || isLoadingLibraries) "刷新中…" else "刷新")
-                }
-            }
-        } else null,
         headerExtra = if (libraries.isNotEmpty()) {
             {
                 ExpressivePillTabRow(
@@ -577,11 +562,11 @@ fun MediaServerLibraryScreen(
                                     singleLine = true,
                                     textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
                                     cursorBrush = SolidColor(colors.accent),
-                                    modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                             if (searchText.isNotEmpty()) {
-                                IconButton(onClick = { searchText = "" }, modifier = Modifier.size(22.dp).remoteFocusHighlight(CircleShape)) {
+                                IconButton(onClick = { searchText = "" }, modifier = Modifier.size(22.dp)) {
                                     Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                                 }
                             }

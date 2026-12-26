@@ -8,6 +8,13 @@
         "compatibleSdkVersion": "5.0.0(12)",
         "targetSdkVersion": "26.0.1",
         "runtimeOS": "HarmonyOS"
+      },
+      {
+        "name": "tv",
+        "signingConfig": "default",
+        "compatibleSdkVersion": "5.0.0(12)",
+        "targetSdkVersion": "26.0.1",
+        "runtimeOS": "HarmonyOS"
       }
     ],
     "buildModeSet": [
@@ -24,6 +31,14 @@
       "name": "entry",
       "srcPath": "./entry",
       "targets": [{ "name": "default", "applyToProducts": ["default"] }]
+    },
+    {
+      "name": "tv_entry",
+      "srcPath": "./tv_entry",
+      "targets": [
+        { "name": "default", "applyToProducts": ["tv"] },
+        { "name": "emulatorPreview", "applyToProducts": ["default"] }
+      ]
     },
     { "name": "core_rust_bridge", "srcPath": "./commons/core_rust_bridge" },
     { "name": "design_system", "srcPath": "./commons/design_system" },

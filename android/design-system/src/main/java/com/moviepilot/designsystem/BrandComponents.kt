@@ -1032,7 +1032,6 @@ fun NativePosterCard(
     var imageFailed by remember(posterUrl) { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     val hasLongPress = contextMenuContent != null || onLongClick != null
-    val television = rememberIsTelevision()
     val openContextMenu = {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         if (contextMenuContent != null) menuExpanded = true else onLongClick?.invoke()
@@ -1052,14 +1051,6 @@ fun NativePosterCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .onPreviewKeyEvent { event ->
-                    if (hasLongPress && event.key == Key.Menu) {
-                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                            openContextMenu()
-                        }
-                        true
-                    } else false
-                }
                 .then(
                     if (hasLongPress) {
                         Modifier.combinedClickable(
@@ -1194,16 +1185,6 @@ fun NativePosterCard(
                 maxLines = 1,
             )
         }
-        }
-        if (television && hasLongPress) {
-            IconButton(
-                onClick = openContextMenu,
-                modifier = Modifier.align(Alignment.TopStart)
-                    .remoteFocusHighlight(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-            ) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = "$title 更多操作", tint = Color.White)
-            }
         }
         if (contextMenuContent != null) {
             DropdownMenu(

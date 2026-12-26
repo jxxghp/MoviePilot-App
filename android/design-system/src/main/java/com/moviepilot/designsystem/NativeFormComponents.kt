@@ -290,7 +290,6 @@ fun NativeFormInputRow(
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
-    val inputFocused = rememberRemoteInputFocusState()
     var passwordVisible by remember { mutableStateOf(false) }
     val visualTransformation = if (isPassword && !passwordVisible) {
         PasswordVisualTransformation()
@@ -331,7 +330,6 @@ fun NativeFormInputRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .remoteInputFocusHighlight(inputFocused)
                     .defaultMinSize(minHeight = 44.dp),
                 contentAlignment = Alignment.CenterEnd,
             ) {
@@ -360,7 +358,7 @@ fun NativeFormInputRow(
                         textAlign = TextAlign.End,
                     ),
                     cursorBrush = SolidColor(colors.accent),
-                    modifier = Modifier.fillMaxWidth().remoteInputFocusTracker(inputFocused),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             if (isPassword && enabled) {

@@ -10442,15 +10442,82 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             ?: fallback
     }
 
-    /** 向局域网内经用户确认的 Apple TV 配对端点发送当前实例地址与访问令牌，实现免密登录。 */
+    /** 向局域网内经用户确认的电视配对端点发送当前实例地址与访问令牌，实现免密登录。 */
     suspend fun authorizeTVPairing(target: TVPairingTarget): Result<Unit> {
         val auth = synchronized(sessionLock) { _session.value as? SessionState.Authenticated }
-            ?: return Result.failure(IllegalStateException("当前未登录，无法授权 Apple TV"))
+            ?: return Result.failure(IllegalStateException("当前未登录，无法授权电视端"))
         return TVPairingSubmitter.submit(
             target = target,
             serverUrl = auth.serverUrl,
             accessToken = auth.token,
         )
+    }
+
+    /** 电视端扫码配对：使用手机端下发的实例地址与访问令牌校验身份并持久化当前登录会话。 */
+    suspend fun loginWithPairedToken(
+        serverUrl: String,
+        accessToken: String,
+        allowSelfSignedTls: Boolean = true,
+    ): LoginOutcome {
+        val cleanUrl = RustCoreBridge.normalizeAddress(serverUrl).getOrElse {
+            return LoginOutcome.Failure("服务地址无效：${it.message}")
+        }
+        val cleanToken = accessToken.trim()
+        if (cleanToken.isEmpty()) return LoginOutcome.Failure("配对访问令牌为空")
+        if (allowSelfSignedTls) {
+            secretStore.allowSelfSignedTls = true
+        }
+        val attempt = beginLoginAttempt(cleanUrl)
+        return runLoginAttempt(attempt, cleanUrl) {
+            val meUrl = RustCoreBridge.buildEndpointUrl(cleanUrl, listOf("user", "current"))
+            val identityResp = loginStep(attempt) {
+                transport.execute(
+                    cancellable = true,
+                    url = meUrl,
+                    method = "GET",
+                    token = cleanToken,
+                    authFailureHandlerOverride = {},
+                    cookieRequest = captureLoginCookies(attempt, meUrl),
+                )
+            }.getOrElse { err ->
+                return LoginOutcome.Failure("无法验证配对凭据：${err.message}")
+            }
+            if (identityResp.status !in 200..299 ||
+                RustCoreBridge.classifyAuthStatus(identityResp.status, identityResp.body) == "logout"
+            ) {
+                return LoginOutcome.Failure("配对令牌无效或已过期（HTTP ${identityResp.status}）")
+            }
+            val claims = RustCoreBridge.decodeJwt(cleanToken)
+            val dataObj = extractObject(identityResp.body)
+            val isSu = dataObj?.bool("is_superuser") ?: claims.superUser
+            val identity = UserIdentity(
+                id = dataObj?.int("id") ?: 0,
+                name = dataObj?.str("name")?.ifBlank { null } ?: claims.userName?.ifBlank { null } ?: "MoviePilot",
+                email = dataObj?.str("email").orEmpty(),
+                isSuperuser = isSu,
+                isActive = dataObj?.bool("is_active") ?: true,
+                isOtp = dataObj?.bool("is_otp") ?: false,
+                level = dataObj?.int("level") ?: 1,
+                avatar = dataObj?.str("avatar"),
+                permissions = dataObj?.get("permissions")?.asObj().orEmpty(),
+            )
+            val permissions = RustCoreBridge.evaluatePermissions(
+                dataObj?.get("permissions")?.toString() ?: "{}",
+                isSu,
+            )
+            ensureLoginAttempt(attempt)
+            val commitContext = currentCoroutineContext()
+            synchronized(sessionLock) {
+                commitContext.ensureActive()
+                if (!isLoginAttemptCurrent(attempt)) return LoginOutcome.Failure("", canceled = true)
+                secretStore.keepLogin = true
+                if (!persistLoginSecretsLocked(attempt, cleanToken, identity, null) { commitContext.ensureActive() }) {
+                    return LoginOutcome.Failure(secretStore.authenticationRecoveryNotice ?: "保存配对登录态失败，请重试")
+                }
+                commitLoginSessionLocked(cleanUrl, cleanToken, identity, permissions, attempt.cookies)
+            }
+            LoginOutcome.Success(identity)
+        }
     }
 
     companion object {

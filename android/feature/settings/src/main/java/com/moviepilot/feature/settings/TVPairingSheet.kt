@@ -144,7 +144,7 @@ internal fun TVPairingSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "连接 Apple TV",
+                    text = "连接电视端",
                     color = colors.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -175,13 +175,13 @@ internal fun TVPairingSheet(
                     }
 
                     Text(
-                        text = "扫描 Apple TV 配对二维码",
+                        text = "扫描电视端配对二维码",
                         color = colors.textPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "打开 Apple TV 端 MoviePilot 连接页，扫描屏幕二维码并确认后，即可将当前账号免密同步至电视端。",
+                        text = "打开 Apple TV / Android TV / 鸿蒙智慧屏连接页，扫描屏幕二维码并确认后，即可将当前账号免密同步至电视端。",
                         color = colors.textSecondary,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,

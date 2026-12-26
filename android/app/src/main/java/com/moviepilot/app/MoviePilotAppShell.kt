@@ -108,8 +108,6 @@ import com.moviepilot.designsystem.MoviePilotBottomNavigationBar
 import com.moviepilot.designsystem.PlaybackPreferencesStore
 import com.moviepilot.designsystem.AndroidKeepAlivePreferencesStore
 import com.moviepilot.designsystem.SystemNotificationPreferencesStore
-import com.moviepilot.designsystem.rememberIsTelevision
-import com.moviepilot.designsystem.remotePageFocus
 import com.moviepilot.feature.agent.AgentChatScreen
 import com.moviepilot.feature.auth.LoginScreen
 import com.moviepilot.feature.auth.ServerConnectionScreen
@@ -464,8 +462,7 @@ fun MoviePilotRootShell(
         )
     }
 
-    val isTelevision = rememberIsTelevision()
-    val isWideCanvas = AdaptiveDeviceLayout.isWideCanvas() || isTelevision
+    val isWideCanvas = AdaptiveDeviceLayout.isWideCanvas()
     val mediaZoomController = remember { MediaZoomTransitionController() }
     var activePlayerRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
     var bgAudioRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
@@ -593,7 +590,7 @@ fun MoviePilotRootShell(
             stateKey = "sub_${targetTab.id}_${nextEntrySeq++}",
             route = route,
         )
-        if (!isTelevision && (route is AppRoute.MediaDetail || route is AppRoute.MediaServerDetail)) {
+        if (route is AppRoute.MediaDetail || route is AppRoute.MediaServerDetail) {
             mediaZoomController.bindPendingToRoute(entry.stateKey)
         }
         tabStacks[targetTab] = currentList + entry
@@ -1885,10 +1882,6 @@ fun MoviePilotRootShell(
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxSize()
-                                                        .remotePageFocus(
-                                                            active = isActiveRoot && activePlayerRequest == null &&
-                                                                activeMedalShowcase == null && !isInPipMode,
-                                                        )
                                                         .layout { measurable, constraints ->
                                                             val placeable = measurable.measure(constraints)
                                                             if (isActiveRoot) {
@@ -1974,10 +1967,10 @@ fun MoviePilotRootShell(
                                         AnimatedContent(
                                             targetState = Triple(currentRoute, currentStateKey, activeStack.lastOrNull()?.searchState),
                                             transitionSpec = {
-                                                val targetZoomed = !isTelevision &&
+                                                val targetZoomed =
                                                     (targetState.first is AppRoute.MediaDetail || targetState.first is AppRoute.MediaServerDetail) &&
                                                     mediaZoomController.sourceForRoute(targetState.second) != null
-                                                val initialZoomed = !isTelevision &&
+                                                val initialZoomed =
                                                     (initialState.first is AppRoute.MediaDetail || initialState.first is AppRoute.MediaServerDetail) &&
                                                     mediaZoomController.sourceForRoute(initialState.second) != null
                                                 val enteringSub = targetState.first != AppRoute.TabRoot && initialState.first == AppRoute.TabRoot
@@ -1996,7 +1989,7 @@ fun MoviePilotRootShell(
                                             if (route == AppRoute.TabRoot) {
                                                 Spacer(Modifier.fillMaxSize())
                                             } else {
-                                                val zoomSource = if (!isTelevision &&
+                                                val zoomSource = if (
                                                     (route is AppRoute.MediaDetail || route is AppRoute.MediaServerDetail)
                                                 ) {
                                                     mediaZoomController.sourceForRoute(stateKey)
@@ -2011,10 +2004,7 @@ fun MoviePilotRootShell(
                                                     CinematicAmbientGradient()
                                                     saveableStateHolder.PageContent(stateKey) {
                                                         Box(
-                                                            modifier = Modifier.fillMaxSize().remotePageFocus(
-                                                                active = route == currentRoute && stateKey == currentStateKey &&
-                                                                    activePlayerRequest == null && activeMedalShowcase == null && !isInPipMode,
-                                                            ),
+                                                            modifier = Modifier.fillMaxSize(),
                                                         ) {
                                                                     when (route) {
                                                                                 AppRoute.TabRoot -> Unit
@@ -2078,8 +2068,6 @@ fun MoviePilotRootShell(
                                                                     is AppRoute.MediaDetail -> MediaDetailScreen(
                                                                         item = route.item,
                                                                         repository = repository,
-                                                                        remoteFocusActive = route == currentRoute && stateKey == currentStateKey &&
-                                                                            activePlayerRequest == null && activeMedalShowcase == null && !isInPipMode,
                                                                         onBack = requestRouteBack,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },
                                                                         onPlayMedia = ::startPlayback,
@@ -2108,8 +2096,6 @@ fun MoviePilotRootShell(
                                                                         fallbackTitle = route.fallbackTitle,
                                                                         fallbackPoster = route.fallbackPoster,
                                                                         repository = repository,
-                                                                        remoteFocusActive = route == currentRoute && stateKey == currentStateKey &&
-                                                                            activePlayerRequest == null && activeMedalShowcase == null && !isInPipMode,
                                                                         onBack = requestRouteBack,
                                                                         onPlayMedia = ::startPlayback,
                                                                         onSearchResource = { kw -> pushRoute(AppRoute.Resources(kw)) },

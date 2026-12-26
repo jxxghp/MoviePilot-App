@@ -58,11 +58,12 @@ fi
 
 python3 "$ROOT/tools/sync-all.py" --check
 
-# 按指定 ABI 构建安装包，并在同一版本、架构与签名约束下校验产物。
+# 按指定 ABI 构建手机端与 Android TV 端安装包，并在同一版本、架构与签名约束下校验产物。
 build_variant_apk() {
   local abis="$1"
   local dst_name="$2"
-  local run_tests="$3"
+  local tv_dst_name="$3"
+  local run_tests="$4"
 
   ANDROID_ABIS="$abis" bash "$ROOT/tools/rust/build-android.sh"
   cd "$ROOT/android"
@@ -73,10 +74,10 @@ build_variant_apk() {
     if [[ "${SKIP_ANDROID_LINT:-0}" != "1" ]]; then
       gradle_tasks+=(:app:lintDebug :core-plugin-host:lintDebug :widget:lintDebug)
     fi
-    gradle_tasks+=(:app:assembleRelease)
+    gradle_tasks+=(:app:assembleRelease :tv:assembleRelease)
     ./gradlew "${gradle_tasks[@]}" -PMOVIEPILOT_ABI_FILTERS="$csv_abis" --no-daemon
   else
-    ./gradlew :app:assembleRelease -PMOVIEPILOT_ABI_FILTERS="$csv_abis" --no-daemon
+    ./gradlew :app:assembleRelease :tv:assembleRelease -PMOVIEPILOT_ABI_FILTERS="$csv_abis" --no-daemon
   fi
 
   local apk_src="$ROOT/android/app/build/outputs/apk/release/app-release.apk"
@@ -86,22 +87,43 @@ build_variant_apk() {
   local apk_dst="$OUT_DIR/$dst_name"
   cp "$apk_src" "$apk_dst"
   # 始终保留必填参数，兼容 macOS Bash 3.2 在 set -u 下不能展开空数组的行为。
-  local verify_args=("$apk_dst" --version "$VERSION" --abis "$csv_abis")
+  local verify_args=("$apk_dst" --version "$VERSION" --abis "$csv_abis" --variant phone)
   if [[ "${REQUIRE_RELEASE_SIGNING:-0}" == "1" ]]; then
     verify_args+=(--require-release-cert)
   fi
   python3 "$ROOT/tools/android/verify-apk.py" "${verify_args[@]}"
-  echo "Android APK 构建与校验通过：$apk_dst"
+  echo "Android 手机端 APK 构建与校验通过：$apk_dst"
+
+  local tv_apk_src="$ROOT/android/tv/build/outputs/apk/release/tv-release.apk"
+  if [[ ! -f "$tv_apk_src" ]]; then
+    tv_apk_src="$(find "$ROOT/android/tv/build/outputs/apk/release" -name "*.apk" | head -n 1)"
+  fi
+  local tv_apk_dst="$OUT_DIR/$tv_dst_name"
+  cp "$tv_apk_src" "$tv_apk_dst"
+  local tv_verify_args=("$tv_apk_dst" --version "$VERSION" --abis "$csv_abis" --variant tv)
+  if [[ "${REQUIRE_RELEASE_SIGNING:-0}" == "1" ]]; then
+    tv_verify_args+=(--require-release-cert)
+  fi
+  python3 "$ROOT/tools/android/verify-apk.py" "${tv_verify_args[@]}"
+  echo "Android TV 端 APK 构建与校验通过：$tv_apk_dst"
 }
 
 # JVM 回归与设备产物复用相同 Rust 源码构建的宿主库。
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${RUNNER_TEMP:-/Volumes/DISK/TmpBuild}/moviepilot-rust-target}"
 export MOVIEPILOT_RUST_HOST_LIB_DIR="$CARGO_TARGET_DIR/release"
 
-# 1. 构建主力 arm64-v8a 轻量安装包
-build_variant_apk "${ANDROID_ABIS:-arm64-v8a}" "MoviePilot-${VERSION}-android-arm64-v8a.apk" "true"
+# 1. 构建主力 arm64-v8a 轻量安装包（手机端 + Android TV 端）
+build_variant_apk \
+  "${ANDROID_ABIS:-arm64-v8a}" \
+  "MoviePilot-${VERSION}-android-arm64-v8a.apk" \
+  "MoviePilot-${VERSION}-android-tv-arm64-v8a.apk" \
+  "true"
 
-# 2. 发版模式可选构建含 arm64-v8a / armeabi-v7a / x86_64 的通用安装包
+# 2. 发版模式可选构建含 arm64-v8a / armeabi-v7a / x86_64 的通用安装包（手机端 + Android TV 端）
 if [[ "${BUILD_UNIVERSAL:-0}" == "1" ]]; then
-  build_variant_apk "arm64-v8a armeabi-v7a x86_64" "MoviePilot-${VERSION}-android-universal.apk" "false"
+  build_variant_apk \
+    "arm64-v8a armeabi-v7a x86_64" \
+    "MoviePilot-${VERSION}-android-universal.apk" \
+    "MoviePilot-${VERSION}-android-tv-universal.apk" \
+    "false"
 fi

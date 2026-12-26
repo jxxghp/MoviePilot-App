@@ -153,8 +153,6 @@ import com.moviepilot.designsystem.moviePilotText
 import com.moviepilot.designsystem.rememberMoviePilotStrings
 import com.moviepilot.designsystem.nativePosterGridSkeletonItems
 import com.moviepilot.designsystem.petCardEdge
-import com.moviepilot.designsystem.rememberIsTelevision
-import com.moviepilot.designsystem.remoteFocusHighlight
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
@@ -361,7 +359,6 @@ fun DiscoverScreen(
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val context = LocalContext.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val isTelevision = rememberIsTelevision()
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
     val categoryCols = if (AdaptiveDeviceLayout.effectiveContentWidthDp() >= 640) 3 else 2
     val heroHeight = AdaptiveDeviceLayout.discoverHeroHeight()
@@ -889,17 +886,6 @@ fun DiscoverScreen(
     val currentHero = heroItems.getOrNull(pagerState.currentPage)
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (isTelevision) {
-            Row(
-                modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = margin, vertical = 4.dp),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TelevisionRefreshButton(
-                    refreshing = isRefreshing || isInitialLoading,
-                    onClick = refreshDiscover,
-                )
-            }
-        }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         // 1. 底层固定沉浸 Hero 背景（与滚动正文分离，仅在绘制层更新视差与透明度）
         Box(
@@ -2048,7 +2034,7 @@ fun DiscoverScreen(
                                         }
                                     },
                                     enabled = idx > 0,
-                                    modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
@@ -2066,7 +2052,7 @@ fun DiscoverScreen(
                                         }
                                     },
                                     enabled = idx < modules.lastIndex,
-                                    modifier = Modifier.size(32.dp).remoteFocusHighlight(CircleShape),
+                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,
@@ -2085,7 +2071,7 @@ fun DiscoverScreen(
                                         checkedTrackColor = colors.accent,
                                         checkedThumbColor = colors.primaryButtonFg,
                                     ),
-                                    modifier = Modifier.remoteFocusHighlight(CircleShape),
+                                    modifier = Modifier,
                                 )
                             }
                         }
@@ -2494,25 +2480,6 @@ private fun CategoryPosterTile(
     }
 }
 
-/** 电视专用显式刷新入口；加载期间保留焦点，仅忽略重复确认键。 */
-@Composable
-private fun TelevisionRefreshButton(
-    refreshing: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    Button(
-        onClick = { if (!refreshing) onClick() },
-        enabled = enabled,
-        modifier = modifier.remoteFocusHighlight(CircleShape),
-    ) {
-        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(moviePilotText(if (refreshing) "刷新中…" else "刷新"))
-    }
-}
-
 /** 完整收藏按收藏时间展示，复用发现页角标和媒体服务器详情入口。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2591,7 +2558,6 @@ fun ExploreScreen(
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val isTelevision = rememberIsTelevision()
     val compactHeight = AdaptiveDeviceLayout.isCompactHeight()
     val columns = AdaptiveDeviceLayout.posterGridColumns()
     val musicColumns = AdaptiveDeviceLayout.squareGridColumns()
@@ -2744,11 +2710,6 @@ fun ExploreScreen(
     ExpressiveTintedScaffold(
         title = if (isPluginRecommendSource) pluginRecommendTitle else "分类探索",
         onBack = onBack,
-        actions = if (isTelevision) {
-            {
-                TelevisionRefreshButton(refreshing = isRefreshing || isLoading, onClick = refreshExplore)
-            }
-        } else null,
         headerExtra = if (isPluginRecommendSource) null else {
             {
                 ExpressivePillTabRow(
@@ -3364,11 +3325,11 @@ fun GlobalSearchScreen(
                             singleLine = true,
                             textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
                             cursorBrush = SolidColor(colors.accent),
-                            modifier = Modifier.fillMaxWidth().remoteFocusHighlight(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp).remoteFocusHighlight(CircleShape)) {
+                        IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -3860,7 +3821,6 @@ fun MusicDiscoveryScreen(
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
-    val isTelevision = rememberIsTelevision()
     val cols = AdaptiveDeviceLayout.squareGridColumns()
     val scope = rememberCoroutineScope()
 
@@ -3945,15 +3905,6 @@ fun MusicDiscoveryScreen(
     ExpressiveTintedScaffold(
         title = "音乐探索",
         onBack = onBack,
-        actions = if (isTelevision) {
-            {
-                TelevisionRefreshButton(
-                    refreshing = isRefreshing || isLoading,
-                    onClick = refreshMusic,
-                    enabled = repository != null,
-                )
-            }
-        } else null,
         headerExtra = {
             ExpressivePillTabRow(
                 tabs = feeds.map { it.second },
@@ -4008,7 +3959,7 @@ fun MusicDiscoveryScreen(
                 } else if (!isLoading && filteredAlbums.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize().padding(horizontal = margin, vertical = 20.dp), contentAlignment = Alignment.TopCenter) {
                         CinematicPanel(padding = 24.dp, showsShadow = false) {
-                            Text("暂无匹配的音乐专辑，可切换上方榜单或${if (isTelevision) "点击刷新按钮" else "下拉刷新"}。", color = colors.textSecondary, fontSize = 14.sp)
+                            Text("暂无匹配的音乐专辑，可切换上方榜单或下拉刷新。", color = colors.textSecondary, fontSize = 14.sp)
                         }
                     }
                 } else {

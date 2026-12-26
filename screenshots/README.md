@@ -1,11 +1,13 @@
-# MoviePilot-App 三端全原生界面实测图册
+# MoviePilot-App 全端全原生界面实测图册
 
-本图册按平台归档直连真实 MoviePilot V3 后端实例运行的验收截图（全部采用压缩 JPG 格式，共 **146 张**）：
+本图册按平台归档直连真实 MoviePilot V3 后端实例运行的验收截图（全部采用压缩 JPG 格式，共 **168 张**）：
 
 - **[iOS / iPadOS（SwiftUI + Liquid Glass · 61 张）](#iosswiftui--liquid-glass--ios-26-实测验收)**：iPhone 17（iOS 26 模拟器 · 默认「极简石墨」主题）黄金基准界面
 - **[tvOS / Apple TV（SwiftUI + Liquid Glass + AetherEngine · 16 张）](#tvos--apple-tvswiftui--liquid-glass--aetherengine--tvos-272-实测验收)**：Apple TV 4K（1080p 模拟器 · 官方真实 Logo、全幅羽化背景、Liquid Glass 交互、剧集分季→单季全集三层详情与你可能喜欢、弹出式订阅浮层、全屏音乐歌词与 AetherEngine 实时播放）
 - **[Android（Jetpack Compose + Material 3 Expressive · 28 张）](#androidjetpack-compose--material-3-expressive--api-35-实测验收)**：Android 15（API 35 硬件加速模拟器）实测界面
+- **[Android TV（独立 Leanback Compose + MPV · 11 张）](#android-tv独立-leanback-compose--mpv--1080p-实测验收)**：1920×1080 大屏实测界面（与 Apple TV 对齐的客厅暗夜液态玻璃美学、手机扫码免密配对、6 列无边框海报墙、三层剧集分季详情、弹出式订阅浮层、30 天追剧日历与 1:1 专辑音乐墙）
 - **[HarmonyOS NEXT（ArkUI + 动态光感 · 41 张）](#harmonyos-nextarkui--动态光感--api-26-实测验收)**：HarmonyOS 7（API 26 `Mate 90 Pro` 模拟器）实测界面
+- **[HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkUI + AVPlayer · 11 张）](#harmonyos-next-智慧屏独立-tv_entry-arkui--avplayer--api-26-实测验收)**：HarmonyOS 7（API 26 模拟器横屏大屏实测 · 原生 `QRCode` 免密配对、全出血羽化背景、三层剧集分季详情、居中玻璃订阅浮层、追剧日历与 1:1 音乐专辑墙）
 
 ---
 
@@ -270,3 +272,55 @@
 | AetherEngine 实时播放与章节轨 | | |
 | :---: | :---: | :---: |
 | ![tvOS视频播放](tvos/16-video-player.jpg) | | |
+
+---
+
+## Android TV（独立 Leanback Compose + MPV · 1080p 实测验收）
+
+以下 11 张截图采集自独立 Android TV 模块（`android/tv`，`com.moviepilot.app.tv`）在 1920×1080 横屏模拟器中直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面。整体沿用与 Apple TV 一致的暗夜光学液态玻璃视觉、官方 BrandMark、100% 全出血实时羽化背景与无边框 6 列海报墙，并专为 Android TV D-Pad 遥控器与 MPV 4K 硬件解码深度适配。
+
+### 扫码配对、影院首页、媒体库与三层剧集详情
+
+| 手机扫码免密配对与局域网发现 | 影院首页（全幅羽化背景 + 继续观看） | 媒体库 6 列无边框海报墙 |
+| :---: | :---: | :---: |
+| ![AndroidTV扫码配对](android-tv/01-connect.jpg) | ![AndroidTV影院首页](android-tv/02-home.jpg) | ![AndroidTV媒体库](android-tv/03-library.jpg) |
+
+| 剧集详情（分季海报 + 收藏） | 单季详情页（返回剧集面包屑 + 3 列本季全集） | 成员与极简电视设置 |
+| :---: | :---: | :---: |
+| ![AndroidTV剧集详情](android-tv/04-detail.jpg) | ![AndroidTV单季详情](android-tv/05-detail-season.jpg) | ![AndroidTV设置](android-tv/11-profile.jpg) |
+
+### 订阅海报墙、弹出式操作浮层、追剧日历、音乐与搜索
+
+| 我的订阅（纯净无按钮海报墙） | 点击弹出居中玻璃操作浮层 | 30 天追剧日历 |
+| :---: | :---: | :---: |
+| ![AndroidTV我的订阅](android-tv/06-subscribe.jpg) | ![AndroidTV订阅操作浮层](android-tv/07-subscribe-sheet.jpg) | ![AndroidTV追剧日历](android-tv/08-calendar.jpg) |
+
+| 客厅音乐中心（1:1 专辑封面墙） | 遥控器聚合搜索（实时结果） | |
+| :---: | :---: | :---: |
+| ![AndroidTV音乐](android-tv/09-music.jpg) | ![AndroidTV搜索](android-tv/10-search.jpg) | |
+
+---
+
+## HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkUI + AVPlayer · API 26 实测验收）
+
+以下 11 张截图采集自独立鸿蒙智慧屏模块（`harmony/tv_entry`，发布产物严格限定 `deviceTypes: ["tv"]`）在 HarmonyOS 7.0.0（API 26）横屏模拟器直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面。采用与 Apple TV / Android TV 统一的暗夜光学液态玻璃与全出血羽化海报背景，支持鸿蒙原生 `QRCode` 免密配对、方向键焦点导航、三层剧集分季详情、零内嵌按钮订阅与居中操作浮层，以及 `@kit.MediaKit` `AVPlayer` 4K 硬解与全屏歌词。
+
+### 扫码配对、影院首页、媒体库与三层剧集详情
+
+| 鸿蒙原生 QRCode 扫码免密配对 | 影院首页（全幅羽化背景 + 继续观看） | 媒体库 6 列无边框海报墙 |
+| :---: | :---: | :---: |
+| ![鸿蒙智慧屏扫码配对](harmony-tv/01-connect.jpg) | ![鸿蒙智慧屏影院首页](harmony-tv/02-home.jpg) | ![鸿蒙智慧屏媒体库](harmony-tv/03-library.jpg) |
+
+| 剧集详情（分季海报 + 收藏） | 单季详情页（返回剧集面包屑 + 3 列本季全集） | 成员与极简智慧屏设置 |
+| :---: | :---: | :---: |
+| ![鸿蒙智慧屏剧集详情](harmony-tv/04-detail.jpg) | ![鸿蒙智慧屏单季详情](harmony-tv/05-detail-season.jpg) | ![鸿蒙智慧屏设置](harmony-tv/11-profile.jpg) |
+
+### 订阅海报墙、弹出式操作浮层、追剧日历、音乐与搜索
+
+| 我的订阅（纯净无按钮海报墙） | 点击弹出居中玻璃操作浮层 | 30 天追剧日历 |
+| :---: | :---: | :---: |
+| ![鸿蒙智慧屏我的订阅](harmony-tv/06-subscribe.jpg) | ![鸿蒙智慧屏订阅操作浮层](harmony-tv/07-subscribe-sheet.jpg) | ![鸿蒙智慧屏追剧日历](harmony-tv/08-calendar.jpg) |
+
+| 客厅音乐中心（1:1 专辑封面墙） | 遥控器聚合搜索（实时结果） | |
+| :---: | :---: | :---: |
+| ![鸿蒙智慧屏音乐](harmony-tv/09-music.jpg) | ![鸿蒙智慧屏搜索](harmony-tv/10-search.jpg) | |

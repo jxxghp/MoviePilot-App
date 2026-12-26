@@ -367,7 +367,7 @@ struct NativeSettingsHubPage: View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("账号安全")) {
       navRow(
-        title: t("连接 Apple TV"), subtitle: t("扫一扫免密授权电视端"), symbol: "appletv",
+        title: t("连接电视端"), subtitle: t("扫一扫免密授权 Apple TV / Android TV / 鸿蒙智慧屏"), symbol: "appletv",
         id: "native-settings-tv-pairing"
       ) { showsTVPairing = true }
       settingsRowDivider

@@ -637,8 +637,8 @@ fun SettingsHubScreen(
                             Column {
                                 SettingsRow(
                                     icon = Icons.Rounded.Tv,
-                                    title = strings.text("连接 Apple TV"),
-                                    value = strings.text("扫一扫免密授权电视端"),
+                                    title = strings.text("连接电视端"),
+                                    value = strings.text("扫一扫免密授权 Apple TV / Android TV / 鸿蒙智慧屏"),
                                     onClick = { showTVPairing = true },
                                 )
                                 NativeSettingsDivider()

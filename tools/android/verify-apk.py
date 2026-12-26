@@ -17,6 +17,7 @@ def verify_apk(
     expected_version: str | None = None,
     expected_abis: list[str] | None = None,
     require_release_cert: bool = False,
+    variant: str = "phone",
 ) -> dict:
     if not apk_path.is_file():
         raise ValueError(f"APK 不存在：{apk_path}")
@@ -47,15 +48,23 @@ def verify_apk(
                 raise ValueError(f"{so_name} 体积超出上限（{so_size} > {MAX_RUST_SO_BYTES}）")
 
         medals = [n for n in names if n.startswith("assets/community_medals/")]
-        if len(medals) < 73:
-            raise ValueError(f"APK 社区勋章资产数量不足：{len(medals)} < 73")
-
         logos = {Path(n).stem for n in names if n.startswith("res/") and "logo_" in Path(n).name}
         if "resources.arsc" in names:
             arsc_bytes = zf.read("resources.arsc")
             logos |= {m.decode("ascii") for m in re.findall(rb"logo_[a-z0-9_]+", arsc_bytes)}
-        if len(logos) < 36:
-            raise ValueError(f"APK 服务品牌 Logo 资源不足：{len(logos)} < 36")
+
+        if variant == "phone":
+            if len(medals) < 73:
+                raise ValueError(f"APK 社区勋章资产数量不足：{len(medals)} < 73")
+            if len(logos) < 36:
+                raise ValueError(f"APK 服务品牌 Logo 资源不足：{len(logos)} < 36")
+        elif variant == "tv":
+            manifest_bytes = zf.read("AndroidManifest.xml")
+            for marker in ("com.moviepilot.app.tv", "android.software.leanback"):
+                if marker.encode("utf-8") not in manifest_bytes and marker.encode("utf-16le") not in manifest_bytes:
+                    raise ValueError(f"Android TV APK AndroidManifest.xml 缺少关键声明：{marker}")
+        else:
+            raise ValueError(f"不支持的 APK 变体：{variant}")
 
         # 校验已签名（V1 META-INF 或 APK Signature Block v2/v3）
         v1_cert_entries = sorted(n for n in names if n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC")))
@@ -78,6 +87,7 @@ def verify_apk(
 
         return {
             "apk": str(apk_path),
+            "variant": variant,
             "sizeBytes": apk_path.stat().st_size,
             "abis": rust_abis,
             "medalAssets": len(medals),
@@ -93,6 +103,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", default=None)
     parser.add_argument("--abis", default=None, help="期望包含的逗号分隔 ABI 列表")
     parser.add_argument(
+        "--variant",
+        choices=("phone", "tv"),
+        default="phone",
+        help="APK 客户端变体（phone 手机端或 tv Android TV 端）",
+    )
+    parser.add_argument(
         "--require-release-cert",
         action="store_true",
         help="要求使用固定正式发布证书签名，拒绝 Android Debug 临时签名",
@@ -100,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     expected_abis = [a.strip() for a in args.abis.split(",") if a.strip()] if args.abis else None
     try:
-        report = verify_apk(args.apk, args.version, expected_abis, args.require_release_cert)
+        report = verify_apk(args.apk, args.version, expected_abis, args.require_release_cert, args.variant)
     except ValueError as err:
         print(f"APK 校验失败：{err}", file=sys.stderr)
         return 1

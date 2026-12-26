@@ -423,7 +423,6 @@ fun MediaServerDetailScreen(
     probeBlurayBdj: suspend (embyPath: String) -> Boolean? = { false },
     /** 短超时探测原盘主机是否可达；失败则不做蓝光判定，直接按普通视频播放。 */
     probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
-    remoteFocusActive: Boolean = true,
 ) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
@@ -1180,16 +1179,7 @@ fun MediaServerDetailScreen(
         }
     }
 
-    val remoteNavigation = rememberDetailRemoteNavigation(
-        screenKey = screenKey,
-        listState = listState,
-        active = remoteFocusActive,
-        blocked = showTopMoreMenu || showActionMoreMenu || showUnsubscribeDialog || activeSubscribeFilesId != null ||
-            subscriptionState.draft != null || showVersionPickerSheet || showPrePlayAudioSheet || showPrePlaySubtitleSheet,
-        ready = d != null && !isLoading,
-    )
-
-    Box(modifier = Modifier.fillMaxSize().then(remoteNavigation.pageModifier())) {
+    Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier.fillMaxSize(),
         ) {
@@ -1439,7 +1429,7 @@ fun MediaServerDetailScreen(
                             }
 
                             Column(
-                                modifier = Modifier.padding(horizontal = margin).then(remoteNavigation.actionsModifier()),
+                                modifier = Modifier.padding(horizontal = margin),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 val nativeClientScheme = remember(d.serverType, activeServerName, playTargetId, d.playUrl) {
@@ -1487,7 +1477,7 @@ fun MediaServerDetailScreen(
                                             contentColor = if (colors.isDark) Color(0xFF14111D) else colors.primaryButtonFg,
                                         ),
                                         shape = CircleShape,
-                                        modifier = Modifier.weight(1f).height(btnHeight).then(remoteNavigation.primaryModifier()),
+                                        modifier = Modifier.weight(1f).height(btnHeight),
                                     ) {
                                         Icon(
                                             when {
@@ -1518,7 +1508,7 @@ fun MediaServerDetailScreen(
                                             0.8.dp,
                                             if (isFavorited) favoriteRed.copy(alpha = 0.42f) else colors.chipBorder,
                                         ),
-                                        modifier = Modifier.size(btnHeight).then(remoteNavigation.actionButtonModifier()),
+                                        modifier = Modifier.size(btnHeight),
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
@@ -1537,7 +1527,7 @@ fun MediaServerDetailScreen(
                                             shape = CircleShape,
                                             color = colors.surfaceContainerHigh,
                                             border = BorderStroke(0.8.dp, colors.chipBorder),
-                                            modifier = Modifier.size(btnHeight).then(remoteNavigation.actionButtonModifier()),
+                                            modifier = Modifier.size(btnHeight),
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
@@ -1649,7 +1639,6 @@ fun MediaServerDetailScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .height(if (isCompactLandscape) 42.dp else 46.dp)
-                                                    .then(remoteNavigation.actionButtonModifier())
                                                     .then(
                                                         if (isCurrentSubscribed) {
                                                             Modifier.border(0.8.dp, subscribedEmeraldBorder, CircleShape)
@@ -1696,7 +1685,6 @@ fun MediaServerDetailScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .height(if (isCompactLandscape) 42.dp else 46.dp)
-                                                    .then(remoteNavigation.actionButtonModifier())
                                                     .border(0.8.dp, colors.chipBorder, CircleShape),
                                             ) {
                                                 Icon(
@@ -2410,8 +2398,6 @@ fun MediaServerDetailScreen(
         MediaServerDetailTopBar(
             easedProvider = easedProvider,
             isCompactLandscape = isCompactLandscape,
-            backModifier = remoteNavigation.backModifier(),
-            toolbarModifier = remoteNavigation.toolbarModifier(),
             onBack = onBack,
             resourceSearchEnabled = resourceSearchEnabled,
             showMoreMenu = showTopMoreMenu,
@@ -2643,8 +2629,6 @@ fun MediaServerDetailScreen(
 private fun BoxScope.MediaServerDetailTopBar(
     easedProvider: () -> Float,
     isCompactLandscape: Boolean,
-    backModifier: Modifier,
-    toolbarModifier: Modifier,
     onBack: () -> Unit,
     resourceSearchEnabled: Boolean,
     showMoreMenu: Boolean,
@@ -2695,8 +2679,7 @@ private fun BoxScope.MediaServerDetailTopBar(
                     .union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Top + WindowInsetsSides.Start),
             )
-            .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp)
-            .then(backModifier),
+            .padding(start = 16.dp, top = if (isCompactLandscape) 6.dp else 8.dp),
     )
 
     // 右上角搜索 + 更多操作胶囊（1:1 对应图2右上角胶囊）
@@ -2717,14 +2700,14 @@ private fun BoxScope.MediaServerDetailTopBar(
                         val q = d?.seriesName?.ifBlank { d.title } ?: fallbackTitle
                         onSearchResource(q)
                     },
-                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp).then(toolbarModifier),
+                    modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = "搜索资源", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                 }
             }
             IconButton(
                 onClick = { onShowMoreMenuChange(true) },
-                modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp).then(toolbarModifier),
+                modifier = Modifier.size(if (isCompactLandscape) 36.dp else 40.dp),
             ) {
                 Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多操作", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
             }

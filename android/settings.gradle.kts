@@ -23,6 +23,7 @@ rootProject.name = "MoviePilotAndroid"
 
 include(
     ":app",
+    ":tv",
     ":core-rust-bridge",
     ":design-system",
     ":core-media",

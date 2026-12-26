@@ -12,18 +12,22 @@ OUT_DIR="${1:-$ROOT/artifacts}"
 mkdir -p "$OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 
-# 自动探测 macOS DevEco Studio 或 CI setup-ohos SDK/CLI 路径
+# 自动探测 macOS DevEco Studio、本机 CLI SDK 或 CI setup-ohos SDK/CLI 路径
 if [[ -z "${DEVECO_SDK_HOME:-}" ]]; then
   if [[ -n "${HOS_SDK_HOME:-}" && -d "${HOS_SDK_HOME}" ]]; then
     export DEVECO_SDK_HOME="${HOS_SDK_HOME}"
   elif [[ -d "/Applications/DevEco-Studio.app/Contents/sdk" ]]; then
     export DEVECO_SDK_HOME="/Applications/DevEco-Studio.app/Contents/sdk"
+  elif [[ -d "/Volumes/DevVMs/Harmony/SDK/command-line-tools/sdk" ]]; then
+    export DEVECO_SDK_HOME="/Volumes/DevVMs/Harmony/SDK/command-line-tools/sdk"
   fi
 fi
 
 if [[ -d "/Applications/DevEco-Studio.app/Contents/tools" ]]; then
   DEVECO_TOOLS="/Applications/DevEco-Studio.app/Contents/tools"
   export PATH="$DEVECO_TOOLS/node/bin:$DEVECO_TOOLS/ohpm/bin:$DEVECO_TOOLS/hvigor/bin:$PATH"
+elif [[ -d "/Volumes/DevVMs/Harmony/SDK/command-line-tools/bin" ]]; then
+  export PATH="/Volumes/DevVMs/Harmony/SDK/command-line-tools/bin:/Volumes/DevVMs/Harmony/SDK/command-line-tools/tool/node/bin:$PATH"
 fi
 
 if ! command -v hvigorw >/dev/null 2>&1; then
@@ -75,14 +79,28 @@ fi
 
 cd "$ROOT/harmony"
 ohpm install --all
-hvigorw assembleHap --mode module -p product=default -p buildMode=release --no-daemon
+
+# 1. 构建并校验手机端 HarmonyOS NEXT HAP
+hvigorw assembleHap --mode module -p module=entry@default -p product=default -p buildMode=release --no-daemon
 
 # 本机 build 目录可软链接到外置盘；跟随链接收集产物，避免编译成功后取不到 HAP。
-HAP_SRC="$(find -L "$ROOT/harmony/entry/build" -path "*release*" -name "*.hap" | head -n 1)"
+HAP_SRC="$(find -L "$ROOT/harmony/entry/build" -path "*default*" -name "*.hap" | head -n 1)"
 if [[ -z "$HAP_SRC" ]]; then
   HAP_SRC="$(find -L "$ROOT/harmony/entry/build" -name "*.hap" | head -n 1)"
 fi
 HAP_DST="$OUT_DIR/MoviePilot-${VERSION}-harmony-unsigned.hap"
 cp "$HAP_SRC" "$HAP_DST"
-python3 "$ROOT/tools/harmony/verify-hap.py" "$HAP_DST" --version "$VERSION"
-echo "HarmonyOS NEXT HAP 构建与校验通过：$HAP_DST"
+python3 "$ROOT/tools/harmony/verify-hap.py" "$HAP_DST" --version "$VERSION" --variant phone
+echo "HarmonyOS NEXT 手机端 HAP 构建与校验通过：$HAP_DST"
+
+# 2. 构建并校验独立鸿蒙智慧屏（TV）HAP（deviceTypes 严格限定为 tv）
+hvigorw assembleHap --mode module -p module=tv_entry@default -p product=tv -p buildMode=release --no-daemon
+
+TV_HAP_SRC="$(find -L "$ROOT/harmony/tv_entry/build/tv" -name "*.hap" | head -n 1)"
+if [[ -z "$TV_HAP_SRC" ]]; then
+  TV_HAP_SRC="$(find -L "$ROOT/harmony/tv_entry/build" -path "*tv*" -name "*.hap" | head -n 1)"
+fi
+TV_HAP_DST="$OUT_DIR/MoviePilot-${VERSION}-harmony-tv-unsigned.hap"
+cp "$TV_HAP_SRC" "$TV_HAP_DST"
+python3 "$ROOT/tools/harmony/verify-hap.py" "$TV_HAP_DST" --version "$VERSION" --variant tv
+echo "HarmonyOS NEXT 智慧屏 HAP 构建与校验通过：$TV_HAP_DST"

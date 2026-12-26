@@ -1,6 +1,6 @@
-# MoviePilot-App（iOS · tvOS · Android · HarmonyOS NEXT 全原生客户端）
+# MoviePilot-App（iOS · tvOS · Android · Android TV · HarmonyOS NEXT 手机与智慧屏全原生客户端）
 
-MoviePilot 官方单仓全原生移动与大屏客户端，基于单一事实源（`shared/`）与 Rust 共享业务内核（`shared/core-rust/`），同时驱动 **iOS / iPadOS（SwiftUI + Liquid Glass）**、**Apple TV / tvOS（SwiftUI + AetherEngine）**、**Android（Jetpack Compose + Material 3 Expressive）** 与 **HarmonyOS NEXT（ArkTS / ArkUI + 动态光感材质）**，直接对接 MoviePilot V3 后端 REST/SSE API，拒绝跨端套壳与主流程 WebView。
+MoviePilot 官方单仓全原生移动与大屏客户端，基于单一事实源（`shared/`）与 Rust 共享业务内核（`shared/core-rust/`），同时驱动 **iOS / iPadOS（SwiftUI + Liquid Glass）**、**Apple TV / tvOS（SwiftUI + AetherEngine）**、**Android（Jetpack Compose + Material 3 Expressive）**、**Android TV（独立 Leanback Compose + MPV）**、**HarmonyOS NEXT 手机/平板（ArkTS / ArkUI + 动态光感材质）** 与 **HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkTS + AVPlayer）**，直接对接 MoviePilot V3 后端 REST/SSE API，拒绝跨端套壳与主流程 WebView。
 
 👉 **[查看各端实测界面图册](screenshots/README.md)**
 
@@ -36,21 +36,23 @@ MoviePilot-App/
 │   ├── contracts/                     # MoviePilot V3 API 端点、moviepilot:// 路由与动态插件 Schema
 │   └── core-rust/                     # Rust 共享业务内核（UniFFI -> iOS/Android，ohos-rs NAPI -> HarmonyOS）
 ├── apple/                             # Apple 生态全原生 SwiftUI 客户端：iOS / iPadOS（MoviePilot）、WidgetKit 与 Apple TV（MoviePilotTV / Top Shelf）
-├── android/                           # Android 10+（API 29~35）17 模块 Jetpack Compose 客户端与 Glance 微件
-├── harmony/                           # HarmonyOS NEXT（API 12~26）16 模块纯血 ArkTS/ArkUI 客户端与服务卡片
+├── android/                           # Android 10+（API 29~35）手机/平板客户端（:app + Glance 微件）与独立 Android TV 客户端（:tv）
+├── harmony/                           # HarmonyOS NEXT（API 12~26）手机/平板客户端（entry + 服务卡片）与独立鸿蒙智慧屏客户端（tv_entry）
 ├── docs/                              # 面向插件开发者的接入文档
 │   └── design/                        # 内部设计方案与实现、回归记录
 ├── tools/                             # SSOT 同步器、Rust 跨端交叉编译、IPA/APK/HAP 打包校验工具链
-└── screenshots/                       # iOS / tvOS / Android / HarmonyOS 真机与模拟器实测截图图册
+└── screenshots/                       # iOS / tvOS / Android / Android TV / HarmonyOS 手机与智慧屏实测截图图册
 ```
 
 ## 核心特性与三端原生设计
 
 - **地道原生视觉与交互**：
   - **iOS / iPadOS**：默认「深色 · 极简石墨」原生色板、iOS 26+ Liquid Glass 4+1 悬浮导航（发现、订阅、我的、更多 + 独立搜索）、iPad `sidebarAdaptable` 工作台与多列 Bento 栅格、SceneKit 3D 挤压社区勋章与背面三遍凹雕、AetherEngine 内置播放及画中画、WidgetKit 多尺寸小组件与 APNs 推送。
-  - **Apple TV / tvOS**：面向客厅遥控器交互的独立 Target（`apple/MoviePilotTV`），复用 `MoviePilotCore / API / Session`、`GeneratedTokens`、直连路由探测与弹幕引擎；支持 iOS / Android / 鸿蒙三端 App「设置 → 连接 Apple TV」扫一扫免密授权与局域网发现、多成员切换、影院首页与 6 列海报媒体库、精简订阅（添加/取消，不含复杂规则编辑）与追剧日历、合集收藏、分屏搜索、全屏音乐与 LRC 同步歌词、AetherEngine 4K 播放（含章节打点、Info Shelf 与片尾连播），以及 `MoviePilotTVTopShelf` 桌面推荐扩展。
-  - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、MPV 音视频播放、`MediaSessionService` 锁屏播控与自动画中画、Jetpack Glance 桌面微件。
+  - **Apple TV / tvOS**：面向客厅遥控器交互的独立 Target（`apple/MoviePilotTV`），复用 `MoviePilotCore / API / Session`、`GeneratedTokens`、直连路由探测与弹幕引擎；支持 iOS / Android / 鸿蒙三端 App「设置 → 连接电视端」扫一扫免密授权与局域网发现、多成员切换、影院首页与 6 列海报媒体库、剧集→单季→单集三层详情与「你可能喜欢」、精简订阅（添加/取消，不含复杂规则编辑）与追剧日历、合集收藏、分屏搜索、全屏音乐与 LRC 同步歌词、AetherEngine 4K 播放（含章节打点、Info Shelf 与片尾连播），以及 `MoviePilotTVTopShelf` 桌面推荐扩展。
+  - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、MPV 音视频播放、`MediaSessionService` 锁屏播控与自动画中画、Jetpack Glance 桌面微件；手机端已精简移除所有电视专用适配逻辑，由独立 Android TV 客户端承接大屏体验。
+  - **Android TV**：独立 Leanback 应用模块（`android/tv`，包名 `com.moviepilot.app.tv`），与 Apple TV 保持一致的客厅暗夜液态玻璃美学、100% 全出血实时羽化海报背景、官方 BrandMark 与无边框海报墙；支持三端手机 App 扫一扫免密配对、NSD 局域网自动发现、D-Pad 焦点缩放、剧集→单季→单集三层详情、精简订阅（零内嵌按钮卡片 + 居中玻璃操作弹窗）与 30 天追剧日历、1:1 专辑封面音乐浏览、全局搜索，以及 MPV 4K 硬件解码与全屏 LRC 歌词播放。
   - **HarmonyOS NEXT**：HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）与 4+1 分体式悬浮导航、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 多档半模态、一多自适应侧栏、3D 透视勋章与背面凹雕、`IJK` 音视频播放、`PiPWindow` 画中画、`AVSession` 后台播控、`FormExtensionAbility` 桌面卡片。
+  - **HarmonyOS NEXT 智慧屏（TV）**：独立 `tv_entry` 模块（`product=tv`，`deviceTypes: ["tv"]`），与 Apple TV / Android TV 统一客厅沉浸视觉语言与功能边界；内置原生 `QRCode` 局域网免密扫码配对、方向键焦点控制、6 列无边框海报墙、剧集→单季→单集三层详情、精简订阅与居中操作弹窗、追剧日历、音乐专辑墙，以及基于 `@kit.MediaKit` `AVPlayer` + `XComponent` 的 4K 硬件解码与全屏 LRC 同步歌词播放器。
 - **Rust 共享核心（`shared/core-rust/`）**：
   - `mp-core-model`：实例地址规范化与同源边界校验、`moviepilot://` 全路由深度链接解析、音视频后缀判定、Agent Markdown AST 解析、订阅进度与 3D 勋章金属色板。
   - `mp-core-api`：复用各平台原生网络栈（`URLSession` / `OkHttp` / HarmonyOS 网络栈，兼容 NAS 自签名 HTTPS 与系统代理）、V3 端点安全编码、SSE 流式帧解析与 9 维站点资源筛选/同规格分组引擎。
@@ -109,40 +111,45 @@ xcodebuild -project MoviePilot.xcodeproj -scheme MoviePilotTV \
 bash tools/ios/build-tvos-ipa.sh "$(cat VERSION)" artifacts
 ```
 
-### 3. Android（Jetpack Compose + Rust UniFFI）
+### 3. Android 与 Android TV（Jetpack Compose + Rust UniFFI）
 
-在「设置 → 通知与个性化」中可开启默认关闭的「锁屏后台保活」。登录且通知同步开启时，服务以常驻通知尽力维持后台 30 秒轮询；关闭保活或退出登录后停止。Android 15+ 的 dataSync 后台运行受每 24 小时累计 6 小时配额限制，且不能绕过 Doze、强停或厂商后台限制；未开启或服务停止时由 WorkManager 低频兜底。
+手机端（`:app`，`com.moviepilot.app`）与独立 Android TV 端（`:tv`，`com.moviepilot.app.tv`）共用 Rust 业务内核、设计 Token 与 MPV 播放器，互不耦合。手机端「设置 → 通知与个性化」中可开启默认关闭的「锁屏后台保活」。登录且通知同步开启时，服务以常驻通知尽力维持后台 30 秒轮询；关闭保活或退出登录后停止。Android 15+ 的 dataSync 后台运行受每 24 小时累计 6 小时配额限制，且不能绕过 Doze、强停或厂商后台限制；未开启或服务停止时由 WorkManager 低频兜底。
 
 ```zsh
-# 一键交叉编译 Rust 内核、运行单测并构建校验 Release APK
+# 一键交叉编译 Rust 内核、运行全模块单测并同时构建校验手机端与 Android TV 端 Release APK
 bash tools/android/build-android.sh artifacts
 
 # 如需同时产出 arm64-v8a 单架构包与多架构通用包（arm64-v8a + armeabi-v7a + x86_64）
 BUILD_UNIVERSAL=1 bash tools/android/build-android.sh artifacts
 ```
 
-### 4. HarmonyOS NEXT（ArkTS / ArkUI + ohos-rs NAPI）
+### 4. HarmonyOS NEXT 手机与智慧屏（ArkTS / ArkUI + ohos-rs NAPI）
 
-需安装 **DevEco Studio** 或 **HarmonyOS Command Line Tools**（含 `hvigorw` / `ohpm` / OpenHarmony Native NDK），以及 Meson 和 Ninja。打包时按固定版本与校验值构建光盘解码依赖。
+需安装 **DevEco Studio** 或 **HarmonyOS Command Line Tools**（含 `hvigorw` / `ohpm` / OpenHarmony Native NDK），以及 Meson 和 Ninja。打包时按固定版本与校验值构建光盘解码依赖，并同时产出手机端（`entry`，`product=default`）与独立鸿蒙智慧屏端（`tv_entry`，`product=tv`、`deviceTypes: ["tv"]`）两份 HAP。
 
 ```zsh
-# 一键编译 Rust NAPI .so、打包 Release HAP 并校验字节码与共享资产
+# 一键编译 Rust NAPI .so、同时打包并校验手机端与智慧屏端 Release HAP
 bash tools/harmony/build-harmony.sh artifacts
 
-# 安装已签名包至鸿蒙设备或模拟器运行
+# 安装已签名包至鸿蒙手机/智慧屏设备或模拟器运行
 hdc install artifacts/entry-default-signed.hap
 hdc shell aa start -a EntryAbility -b com.moviepilot.app
 ```
 
-## GitHub Actions CI 与三端联合发布
+## GitHub Actions CI 与全端联合发布
 
-- **持续集成（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：推送分支或更新 PR 时自动并行校验 SSOT 零漂移、Rust Clippy 与单测、iOS 核心测试与模拟器编译、Android 单测与 APK、以及 HarmonyOS NEXT HAP。推送 `codex/` 临时分支由 PR 的合并结果检查覆盖。合入时可复用已通过的 PR 检查，前提是核对它覆盖实际合入的文件树。
+- **持续集成（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）**：推送分支或更新 PR 时自动并行校验 SSOT 零漂移、Rust Clippy 与单测、iOS 核心测试与模拟器编译、Android 手机/TV 单测与 APK、以及 HarmonyOS NEXT 手机/智慧屏 HAP。推送 `codex/` 临时分支由 PR 的合并结果检查覆盖。合入时可复用已通过的 PR 检查，前提是核对它覆盖实际合入的文件树。
 - **iOS 界面回归开关**：默认关闭。需要完整交互测试时，在 Actions → Multiplatform CI → Run workflow 中勾选 `run_ios_ui_tests`；关闭时仍执行 iOS 核心测试以及 App、小组件编译检查。复用该工作流时也可传入同名布尔参数。
-- **三端打包发布（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：仅在推送 `vMAJOR.MINOR.PATCH` 标签或手动触发 `workflow_dispatch` 时运行，自动并行产出并合并校验以下四份产物与统一 `SHA256SUMS`（tvOS 端暂独立构建验证）：
-  - `MoviePilot-{version}-ios-unsigned.ipa`
-  - `MoviePilot-{version}-android-arm64-v8a.apk`
-  - `MoviePilot-{version}-android-universal.apk`
-  - `MoviePilot-{version}-harmony-unsigned.hap`
+- **全端打包发布（[`.github/workflows/release.yml`](.github/workflows/release.yml)）**：仅在推送 `vMAJOR.MINOR.PATCH` 标签或手动触发 `workflow_dispatch` 时运行，自动并行产出并合并校验以下九份全端安装包与统一 `SHA256SUMS`：
+  - `MoviePilot-{version}-ios-unsigned.ipa`（iOS / iPadOS 标准包）
+  - `MoviePilot-{version}-ios-legacy-unsigned.ipa`（iOS / iPadOS 兼容包）
+  - `MoviePilot-{version}-tvos-unsigned.ipa`（Apple TV / tvOS 独立包）
+  - `MoviePilot-{version}-android-arm64-v8a.apk`（Android 手机/平板 64 位包）
+  - `MoviePilot-{version}-android-universal.apk`（Android 手机/平板通用包）
+  - `MoviePilot-{version}-android-tv-arm64-v8a.apk`（Android TV 独立 64 位包）
+  - `MoviePilot-{version}-android-tv-universal.apk`（Android TV 独立通用包）
+  - `MoviePilot-{version}-harmony-unsigned.hap`（HarmonyOS NEXT 手机/平板包）
+  - `MoviePilot-{version}-harmony-tv-unsigned.hap`（HarmonyOS NEXT 智慧屏独立包）
 
 开发规范详见 [AGENTS.md](AGENTS.md)。
 
