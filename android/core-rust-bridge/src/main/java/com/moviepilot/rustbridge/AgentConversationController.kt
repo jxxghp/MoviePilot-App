@@ -262,9 +262,11 @@ class AgentConversationController(
                     service.version2History(id, listOf(checkNotNull(traditional.turnId)))
                 if (!accepts(expectedConversation) || read.sequence != latestHistorySequence) return@launch
                 if ((serverOnly || traditional != null) && !isPresentationCurrent(expectedPresentation)) return@launch
-                // 当前流或后来的操作已更新正文，静默忽略旧读取，保留原有业务反馈。
-                if (adapter.hasOpenRequests || expectedContent != contentRevision) return@launch
-                if (traditional != null) {
+                if (adapter.hasOpenRequests) {
+                    setNotice("会话仍在更新，已保留当前消息。")
+                } else if (expectedContent != contentRevision) {
+                    if (notice.isEmpty()) setNotice("已保留当前会话的新消息。")
+                } else if (traditional != null) {
                     checkTraditional(traditional, history, read)
                 } else {
                     restoreHistory(history, read, serverOnly)
