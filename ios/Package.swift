@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
   name: "MoviePilotCore",
   defaultLocalization: "zh-Hans",
-  platforms: [.iOS(.v16), .macOS(.v14)],
+  platforms: [.iOS(.v16), .tvOS(.v17), .macOS(.v14)],
   products: [
     .library(name: "MoviePilotCore", targets: ["MoviePilotCore"]),
     .library(name: "MoviePilotAPI", targets: ["MoviePilotAPI"]),

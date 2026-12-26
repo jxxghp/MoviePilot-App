@@ -1,8 +1,9 @@
 # MoviePilot-App 三端全原生界面实测图册
 
-本图册按平台归档直连真实 MoviePilot V3 后端实例运行的验收截图（全部采用压缩 JPG 格式，共 **130 张**）：
+本图册按平台归档直连真实 MoviePilot V3 后端实例运行的验收截图（全部采用压缩 JPG 格式，共 **144 张**）：
 
 - **[iOS / iPadOS（SwiftUI + Liquid Glass · 61 张）](#iosswiftui--liquid-glass--ios-26-实测验收)**：iPhone 17（iOS 26 模拟器 · 默认「极简石墨」主题）黄金基准界面
+- **[tvOS / Apple TV（SwiftUI + AetherEngine · 14 张）](#tvos--apple-tvswiftui--aetherengine--tvos-272-实测验收)**：Apple TV 4K（1080p 模拟器 · 遥控器优先浏览、订阅、日历、全屏音乐与 4K Dolby Vision 播放）
 - **[Android（Jetpack Compose + Material 3 Expressive · 28 张）](#androidjetpack-compose--material-3-expressive--api-35-实测验收)**：Android 15（API 35 硬件加速模拟器）实测界面
 - **[HarmonyOS NEXT（ArkUI + 动态光感 · 41 张）](#harmonyos-nextarkui--动态光感--api-26-实测验收)**：HarmonyOS 7（API 26 `Mate 90 Pro` 模拟器）实测界面
 
@@ -233,3 +234,35 @@
 | Emby 媒体库详情（相似 / 链接 / 媒体信息） | 订阅文件详情与入库播放 | |
 | :---: | :---: | :---: |
 | ![HarmonyOS媒体库详情](harmony/40-mediaserver-detail.jpg) | ![HarmonyOS订阅文件详情](harmony/41-subscribe-files.jpg) | |
+
+---
+
+## tvOS / Apple TV（SwiftUI + AetherEngine · tvOS 27.2 实测验收）
+
+以下 14 张截图采集自 **Apple TV 4K（3rd generation · 1080p）tvOS 27.2 模拟器** 直连真实 MoviePilot V3 后端与 Emby 媒体库的实测界面，默认启用「极简石墨」色板与 Liquid Glass 悬浮顶栏，覆盖扫码配对、局域网发现、媒体浏览、订阅与追剧日历、合集收藏、音乐与全屏歌词、分屏搜索、剧集详情、多账号切换、极简设置及 AetherEngine 4K Dolby Vision 实时播放。
+
+### 连接配对、影院首页、媒体库与账号
+
+| 手机扫码配对与局域网发现 | 影院首页（Hero + 继续观看） | 媒体库 6 列海报网格 |
+| :---: | :---: | :---: |
+| ![tvOS连接服务](tvos/01-connect.jpg) | ![tvOS影院首页](tvos/02-home.jpg) | ![tvOS媒体库](tvos/03-library.jpg) |
+
+| 剧集详情与分季选集 | 家庭成员快速切换 | 极简偏好设置 |
+| :---: | :---: | :---: |
+| ![tvOS剧集详情](tvos/11-detail.jpg) | ![tvOS账号切换](tvos/12-profile.jpg) | ![tvOS偏好设置](tvos/13-settings.jpg) |
+
+### 订阅、追剧日历、合集收藏与搜索
+
+| 我的订阅（支持取消订阅） | 添加订阅（热门发现） | 订阅日历（周历与排期） |
+| :---: | :---: | :---: |
+| ![tvOS我的订阅](tvos/04-subscribe.jpg) | ![tvOS添加订阅](tvos/05-subscribe-add.jpg) | ![tvOS订阅日历](tvos/06-calendar.jpg) |
+
+| 合集与个人收藏 | 分屏搜索（媒体库 + 可订阅） | |
+| :---: | :---: | :---: |
+| ![tvOS合集与收藏](tvos/07-collections.jpg) | ![tvOS分屏搜索](tvos/10-search.jpg) | |
+
+### 全屏音乐歌词与 AetherEngine 4K 播放
+
+| 音乐专辑浏览 | 全屏音乐播放器与歌词 | AetherEngine 4K Dolby Vision 播放 |
+| :---: | :---: | :---: |
+| ![tvOS音乐浏览](tvos/08-music.jpg) | ![tvOS全屏音乐播放器](tvos/09-music-player.jpg) | ![tvOS视频播放](tvos/14-video-player.jpg) |
