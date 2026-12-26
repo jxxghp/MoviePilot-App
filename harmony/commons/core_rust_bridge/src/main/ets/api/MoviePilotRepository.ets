@@ -1,5 +1,4 @@
 import { ScrapingPolicy } from './ScrapingPolicy';
-import { TvPairingOutcome, TvPairingTarget, submitTvPairingAuthorization } from './TVPairingHelper';
 import { SystemPolicy } from './SystemPolicy';
 import { SystemField } from './SystemField';
 import {
@@ -13328,9 +13327,11 @@ export class MoviePilotRepository {
     return windows.map((item: Object) => this.checkedWindow(item));
   }
 
-  /** 向局域网内经用户确认的 Apple TV 配对端点发送当前实例地址与访问令牌，实现免密登录。 */
-  async authorizeTvPairing(target: TvPairingTarget): Promise<TvPairingOutcome> {
-    return await submitTvPairingAuthorization(target, this.baseUrl, this.token);
+  /** 将当前登录态通过受控回调传递给局域网 Apple TV 免密授权提交器，避免向 UI 直接暴露令牌。 */
+  async runWithTvPairingCredentials(
+    submit: (serverUrl: string, accessToken: string) => Promise<void>
+  ): Promise<void> {
+    await submit(this.baseUrl, this.token);
   }
 
   /** 单时段按旧对象格式保存，多时段按展示顺序写入。 */

@@ -3,8 +3,10 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import {
   MoviePilotRepository,
+  TvPairingOutcome,
   TvPairingTarget,
-  parseTvPairingTarget
+  parseTvPairingTarget,
+  submitTvPairingAuthorization
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
@@ -92,7 +94,13 @@ export struct TvPairingSheet {
     this.busy = true;
     this.errorMessage = '';
     try {
-      const outcome = await MoviePilotRepository.shared().authorizeTvPairing(this.target);
+      const currentTarget = this.target;
+      let outcome: TvPairingOutcome = { ok: false, message: '授权失败，请刷新电视二维码后重试。' };
+      await MoviePilotRepository.shared().runWithTvPairingCredentials(
+        async (serverUrl: string, accessToken: string): Promise<void> => {
+          outcome = await submitTvPairingAuthorization(currentTarget, serverUrl, accessToken);
+        }
+      );
       if (outcome.ok) {
         this.stage = 'succeeded';
       } else {
