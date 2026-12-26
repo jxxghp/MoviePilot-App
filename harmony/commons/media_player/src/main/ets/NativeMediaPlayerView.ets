@@ -5,6 +5,8 @@ import { thermal } from '@kit.BasicServicesKit';
 import { hidebug } from '@kit.PerformanceAnalysisKit';
 import { image } from '@kit.ImageKit';
 import {
+  HarmonyAdaptiveLayout,
+  HarmonyAppearanceStore,
   PlaybackInfoOptions, PlaybackInformation, PlaybackInfoView,
   PlaybackScaleMode,
   PlaybackPreferencesStore, HarmonySubtitleFonts
@@ -93,6 +95,10 @@ export struct NativeMediaPlayerView {
   @StorageLink('mp_safe_bottom_vp') safeBottomVp: number = 16;
   @StorageLink('mp_safe_left_vp') safeLeftVp: number = 0;
   @StorageLink('mp_safe_right_vp') safeRightVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_FOLD_STATUS) foldStatus: string = 'unknown';
+  @StorageLink(HarmonyAppearanceStore.KEY_CREASE_ORIENTATION) creaseOrientation: string = 'none';
+  @StorageLink(HarmonyAppearanceStore.KEY_CREASE_TOP_VP) creaseTopVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_CREASE_BOTTOM_VP) creaseBottomVp: number = 0;
   @StorageLink('mp_playback_auto_pip') @Watch('onAutoPipChanged') autoPipEnabled: boolean = true;
   @StorageLink(PlaybackPreferencesStore.KEY_SUBTITLE_SCALE) subtitleScalePref: number = 1.0;
 
@@ -290,6 +296,39 @@ export struct NativeMediaPlayerView {
 
   private isShortLandscape(): boolean {
     return this.effectiveLandscape() && this.windowHeightVp > 0 && this.windowHeightVp < 480;
+  }
+
+  /** 判断当前是否处于折叠屏半折叠横向折痕悬停模式（始终以全窗口高度计算，避免收缩视频容器触发面积回调震荡）。 */
+  private isHoverSplit(): boolean {
+    return HarmonyAdaptiveLayout.shouldUseHoverSplit(
+      this.foldStatus,
+      this.creaseOrientation,
+      this.creaseTopVp,
+      this.creaseBottomVp,
+      this.windowHeightVp
+    );
+  }
+
+  /** 判断音乐舞台是否应使用平板/展开横屏双栏布局（封面左 + 同步歌词右）。 */
+  private isWideMusicStage(): boolean {
+    return HarmonyAdaptiveLayout.isWideMusicStage(this.windowWidthVp, this.windowHeightVp);
+  }
+
+  /** 计算悬停模式下折痕上方的可用高度（vp，基于全窗口高度而非视频子容器高度）。 */
+  private hoverUpperHeightVp(): number {
+    return Math.max(120, Math.min(this.windowHeightVp - 120, this.creaseTopVp));
+  }
+
+  /** 计算悬停模式下需要跳过的折痕间隙高度（vp）。 */
+  private hoverCreaseGapVp(): number {
+    return Math.max(0, this.creaseBottomVp - this.creaseTopVp);
+  }
+
+  /** 计算平板/展开双栏音乐舞台的自适应专辑封面边长（vp）。 */
+  private wideMusicArtworkSizeVp(): number {
+    const byHeight = Math.round(this.windowHeightVp * 0.42);
+    const byWidth = Math.round(this.windowWidthVp * 0.30);
+    return Math.max(180, Math.min(340, Math.min(byHeight, byWidth)));
   }
 
   private effectiveAreaWidth(): number {
@@ -2434,8 +2473,87 @@ export struct NativeMediaPlayerView {
           bottom: 8
         })
 
-        // 主舞台：横屏紧凑双栏 / 竖屏封面或歌词舞台
-        if (this.isShortLandscape()) {
+        // 主舞台：折叠屏悬停上下分屏 / 平板与展开横屏双栏 / 矮横屏紧凑双栏 / 竖屏封面或歌词舞台
+        if (this.isHoverSplit()) {
+          Column({ space: 0 }) {
+            Column({ space: 10 }) {
+              Text('悬停模式')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#CCFFFFFF')
+                .padding({ left: 10, right: 10, top: 3, bottom: 3 })
+                .borderRadius(10)
+                .backgroundColor('#33317AF7')
+              this.musicArtworkCard(Math.max(108, Math.min(188, Math.round(this.hoverUpperHeightVp() * 0.56))), 20)
+              Text(this.displayTitle)
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Color.White)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 24, right: 24 })
+              if (this.displaySubtitle.length > 0) {
+                Text(this.displaySubtitle)
+                  .fontSize(12.5)
+                  .fontColor('#B8FFFFFF')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .padding({ left: 24, right: 24 })
+              }
+            }
+            .width('100%')
+            .height(Math.max(120, this.hoverUpperHeightVp() - Math.max(54, this.safeTopVp + 46)))
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+
+            // 物理折痕安全留白区
+            Blank().height(this.hoverCreaseGapVp())
+
+            Column() {
+              this.musicLyricsList('100%')
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .padding({ left: 16 + this.safeLeftVp, right: 16 + this.safeRightVp, top: 6, bottom: 6 })
+          }
+          .width('100%')
+          .layoutWeight(1)
+        } else if (this.isWideMusicStage()) {
+          Row({ space: 28 }) {
+            Column({ space: 14 }) {
+              this.musicArtworkCard(this.wideMusicArtworkSizeVp(), 28)
+              Text(this.displayTitle)
+                .fontSize(22)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(Color.White)
+                .maxLines(2)
+                .textAlign(TextAlign.Center)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 16, right: 16 })
+              if (this.displaySubtitle.length > 0) {
+                Text(this.displaySubtitle)
+                  .fontSize(14)
+                  .fontColor('#B8FFFFFF')
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .padding({ left: 16, right: 16 })
+              }
+            }
+            .width('44%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+
+            Column() {
+              this.musicLyricsList('100%')
+            }
+            .layoutWeight(1)
+            .height('100%')
+            .padding({ top: 12, bottom: 12 })
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .padding({ left: 28 + this.safeLeftVp, right: 28 + this.safeRightVp })
+        } else if (this.isShortLandscape()) {
           Row({ space: 20 }) {
             Column({ space: 10 }) {
               this.musicArtworkCard(112, 22)
@@ -3706,7 +3824,8 @@ export struct NativeMediaPlayerView {
             .backgroundColor(Color.Black)
         }
         .width('100%')
-        .height('100%')
+        .height(this.isHoverSplit() ? this.hoverUpperHeightVp() : '100%')
+        .position({ x: 0, y: 0 })
         .onAreaChange((_oldArea: Area, newArea: Area) => {
           this.containerW = Number(newArea.width);
           this.containerH = Number(newArea.height);
@@ -3727,10 +3846,11 @@ export struct NativeMediaPlayerView {
             .hitTestBehavior(HitTestMode.None)
         }
 
-        // 全屏手势捕获层（置于画布之上、控制按钮之下）
+        // 全屏手势捕获层（悬停模式仅覆盖上半屏观影区，避免拦截下半屏控台点击）
         Stack()
           .width('100%')
-          .height('100%')
+          .height(this.isHoverSplit() ? this.hoverUpperHeightVp() : '100%')
+          .position({ x: 0, y: 0 })
           .backgroundColor('#01000000')
           .onTouch((ev: TouchEvent) => {
             if (ev.touches && ev.touches.length > 0 && ev.touches[0]) {
@@ -3795,9 +3915,11 @@ export struct NativeMediaPlayerView {
           .constraintSize({ maxWidth: '86%' })
           .position({
             left: '7%',
-            bottom: (this.controlsVisible && !this.isLocked)
-              ? Math.max(96, this.safeBottomVp + (this.isShortLandscape() ? 78 : 96))
-              : Math.max(24, this.safeBottomVp + 16)
+            bottom: this.isHoverSplit()
+              ? Math.max(12, this.windowHeightVp - this.hoverUpperHeightVp() + 12)
+              : ((this.controlsVisible && !this.isLocked)
+                ? Math.max(96, this.safeBottomVp + (this.isShortLandscape() ? 78 : 96))
+                : Math.max(24, this.safeBottomVp + 16))
           })
           .width('86%')
           .alignItems(HorizontalAlign.Center)
@@ -3932,8 +4054,8 @@ export struct NativeMediaPlayerView {
           })
         }
 
-        // 锁定键位于底部左侧，隐藏其它控制后仍可单击唤出。
-        if (this.videoReadyForControls && this.controlsVisible) {
+        // 锁定键位于底部左侧，隐藏其它控制后仍可单击唤出（悬停模式下让位给下半屏控台）。
+        if (!this.isHoverSplit() && this.videoReadyForControls && this.controlsVisible) {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r(this.isLocked ? 'sys.symbol.lock_fill' : 'sys.symbol.lock_open_fill'))
               .fontSize(22).fontColor([Color.White])
@@ -3944,7 +4066,7 @@ export struct NativeMediaPlayerView {
           .onClick(() => this.handleToggleScreenLock())
         }
 
-        if (this.videoReadyForControls && this.controlsVisible && !this.isLocked) {
+        if (!this.isHoverSplit() && this.videoReadyForControls && this.controlsVisible && !this.isLocked) {
             // 中央左右键统一采用上一项/下一项：优先章节定位，无章节时直接切换上一集/下一集。
             Row({ space: 28 }) {
               Stack() {
@@ -4001,8 +4123,84 @@ export struct NativeMediaPlayerView {
 
         }
 
-        // 视频主控面板（未锁定时可见）
-        if ((this.controlsVisible && !this.isLocked) || !this.videoReadyForControls) {
+        // 视频主控面板（折叠屏悬停模式自动落于折痕下半屏控制台，避免压在物理折痕上）
+        if (this.isHoverSplit()) {
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              this.videoControlIcon($r('sys.symbol.chevron_backward'), '返回', false, () => this.onClose())
+              Text(this.displayTitle).fontSize(15).fontWeight(FontWeight.Medium).fontColor(Color.White)
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+              Text('悬停观影')
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#CCFFFFFF')
+                .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                .borderRadius(9)
+                .backgroundColor('#33317AF7')
+              if (this.videoReadyForControls) {
+                this.videoControlIcon($r('sys.symbol.dual_view_PIP'), '小窗播放', false, () => this.handleStartManualPip(), this.pipSupported)
+                this.videoControlIcon($r('sys.symbol.TV_tv'), '投屏', false, () => this.openSheet('cast'))
+                this.videoControlIcon($r('sys.symbol.dot_grid_1x2'), '更多播放选项', false, () => this.openSheet('more'))
+              }
+            }
+            .width('100%')
+
+            if (this.videoReadyForControls) {
+              this.videoTimelineBuilder()
+
+              Row({ space: 28 }) {
+                Stack() {
+                  SymbolGlyph($r('sys.symbol.backward_end_fill')).fontSize(22).fontColor([Color.White])
+                }
+                .width(50).height(50).borderRadius(25)
+                .backgroundColor('#24FFFFFF')
+                .enabled(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0)
+                .opacity(this.targetPreviousVideoChapter() !== undefined || this.videoQueueIdx > 0 ? 1 : 0.42)
+                .accessibilityText(this.targetPreviousVideoChapter() !== undefined ? '上一章节' : '上一集')
+                .onClick(() => this.handleVideoPrevChapterOrEpisode())
+
+                Stack() {
+                  if (this.isBuffering) {
+                    LoadingProgress().width(30).height(30).color(Color.White)
+                  } else {
+                    SymbolGlyph($r(this.isPlaying ? 'sys.symbol.pause_fill' : 'sys.symbol.play_fill'))
+                      .fontSize(26).fontColor([Color.White])
+                  }
+                }
+                .width(64).height(64).borderRadius(32)
+                .backgroundColor('#33317AF7')
+                .border({ width: 0.8, color: '#55317AF7', radius: 32 })
+                .accessibilityText(this.isPlaying ? '暂停' : '播放')
+                .onClick(() => this.handleTogglePlay())
+
+                Stack() {
+                  SymbolGlyph($r('sys.symbol.forward_end_fill')).fontSize(22).fontColor([Color.White])
+                }
+                .width(50).height(50).borderRadius(25)
+                .backgroundColor('#24FFFFFF')
+                .enabled(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length)
+                .opacity(this.targetNextVideoChapter() !== undefined || this.videoQueueIdx + 1 < this.videoQueue.length ? 1 : 0.42)
+                .accessibilityText(this.targetNextVideoChapter() !== undefined ? '下一章节' : '下一集')
+                .onClick(() => this.handleVideoNextChapterOrEpisode())
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+              .layoutWeight(1)
+
+              Row() {
+                this.videoUtilityBuilder()
+              }
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+            }
+          }
+          .width('100%')
+          .height(Math.max(120, this.windowHeightVp - this.creaseBottomVp))
+          .position({ x: 0, y: this.creaseBottomVp })
+          .padding({ left: 18 + this.safeLeftVp, right: 18 + this.safeRightVp, top: 12, bottom: Math.max(14, this.safeBottomVp + 8) })
+          .backgroundColor('#F2090B10')
+          .border({ width: { top: 0.6 }, color: '#1FFFFFFF' })
+        } else if ((this.controlsVisible && !this.isLocked) || !this.videoReadyForControls) {
           Column() {
             // 横屏在右上角外露画面比例、小窗、投屏与更多；竖屏将辅助图标统一折进更多菜单。
             Row({ space: 8 }) {
@@ -4124,7 +4322,7 @@ export struct NativeMediaPlayerView {
     )
     .bindSheet($$this.showAudioBindSheet, this.playerSheetBuilder(), {
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],
-      preferType: SheetType.BOTTOM,
+      preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
       showClose: false,
       backgroundColor: '#F2151821',
       onDisappear: () => {

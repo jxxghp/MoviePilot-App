@@ -1250,7 +1250,9 @@ export struct HarmonyDashboardPage {
             CinematicPanel({ panelPadding: 15, cornerRadius: 18 }) {
               Column({ space: 6 }) {
                 Row() {
-                  Text(this.formatCount(this.stats.movieCount)).fontSize(26).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Text(this.formatCount(this.stats.movieCount))
+                    .fontSize(26).minFontSize(15).maxFontSize(26).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                   Stack({ alignContent: Alignment.Center }) {
                     SymbolGlyph($r('sys.symbol.film')).fontSize(16).fontColor(['#F29B38'])
                   }
@@ -1266,7 +1268,9 @@ export struct HarmonyDashboardPage {
             CinematicPanel({ panelPadding: 15, cornerRadius: 18 }) {
               Column({ space: 6 }) {
                 Row() {
-                  Text(this.formatCount(this.stats.tvCount)).fontSize(26).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Text(this.formatCount(this.stats.tvCount))
+                    .fontSize(26).minFontSize(15).maxFontSize(26).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                   Stack({ alignContent: Alignment.Center }) {
                     SymbolGlyph($r('sys.symbol.play_circle_fill')).fontSize(16).fontColor([this.accentHex])
                   }
@@ -1282,7 +1286,9 @@ export struct HarmonyDashboardPage {
             CinematicPanel({ panelPadding: 15, cornerRadius: 18 }) {
               Column({ space: 6 }) {
                 Row() {
-                  Text(this.formatCount(this.stats.episodeCount)).fontSize(26).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                  Text(this.formatCount(this.stats.episodeCount))
+                    .fontSize(26).minFontSize(15).maxFontSize(26).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                   Stack({ alignContent: Alignment.Center }) {
                     SymbolGlyph($r('sys.symbol.bookmark')).fontSize(16).fontColor(['#26B8A8'])
                   }
@@ -1299,7 +1305,9 @@ export struct HarmonyDashboardPage {
               CinematicPanel({ panelPadding: 15, cornerRadius: 18 }) {
                 Column({ space: 6 }) {
                   Row() {
-                    Text(this.formatCount(this.stats.musicCount)).fontSize(26).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+                    Text(this.formatCount(this.stats.musicCount))
+                      .fontSize(26).minFontSize(15).maxFontSize(26).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                     Stack({ alignContent: Alignment.Center }) {
                       SymbolGlyph($r('sys.symbol.music_fill')).fontSize(16).fontColor(['#EE6896'])
                     }
@@ -1313,7 +1321,14 @@ export struct HarmonyDashboardPage {
             }
           }
         }
-        .columnsTemplate(this.windowWidthVp >= 680 ? '1fr 1fr 1fr 1fr' : '1fr 1fr')
+        .columnsTemplate(
+          HarmonyAdaptiveLayout.contentWidthVp(
+            this.windowWidthVp,
+            0,
+            0,
+            HarmonyAdaptiveLayout.shouldUseSideNavRail(this.windowWidthVp, this.windowHeightVp)
+          ) >= 680 ? '1fr 1fr 1fr 1fr' : '1fr 1fr'
+        )
         .columnsGap(12)
         .rowsGap(12)
         .width('100%')
@@ -1655,52 +1670,58 @@ export struct HarmonyDashboardPage {
 
       Refresh({ refreshing: $$this.refreshing }) {
         Scroll(this.mainScroller) {
-          Column({ space: 18 }) {
-            if (this.loading && !this.hasLoadedOnce) {
-              HarmonyBentoDashboardSkeleton()
-            } else {
-              this.userProfileCardBuilder()
+          Column() {
+            Column({ space: 18 }) {
+              if (this.loading && !this.hasLoadedOnce) {
+                HarmonyBentoDashboardSkeleton()
+              } else {
+                this.userProfileCardBuilder()
 
-              ForEach(this.visibleDashboardModules(), (mod: CustomModulePref) => {
-                if (mod.enabled) {
-                  if (mod.id.startsWith('plugin_dashboard:')) {
-                    ForEach(this.pluginCards.filter((card: DashboardPluginCard): boolean => card.id === mod.id),
-                      (card: DashboardPluginCard) => { this.pluginCardView(card) },
-                      (card: DashboardPluginCard) => card.id)
-                  } else {
-                    this.renderDashboardModule(mod.id)
+                ForEach(this.visibleDashboardModules(), (mod: CustomModulePref) => {
+                  if (mod.enabled) {
+                    if (mod.id.startsWith('plugin_dashboard:')) {
+                      ForEach(this.pluginCards.filter((card: DashboardPluginCard): boolean => card.id === mod.id),
+                        (card: DashboardPluginCard) => { this.pluginCardView(card) },
+                        (card: DashboardPluginCard) => card.id)
+                    } else {
+                      this.renderDashboardModule(mod.id)
+                    }
                   }
+                }, (mod: CustomModulePref) => {
+                  // 保留排序身份，同时让 ArkUI 在插件内容刷新后重新挂载该卡片。
+                  const revision = mod.id.startsWith('plugin_dashboard:') ? this.pluginContentRevision : 0;
+                  return `dm_${mod.id}_${mod.enabled}_${this.resourceSearchEnable}_${revision}`;
+                })
+
+                if (this.pluginRefreshFailed) {
+                  Button(harmonyText(this.locale, this.getUIContext(), '重试加载插件卡片'))
+                    .buttonStyle(ButtonStyleMode.TEXTUAL)
+                    .onClick(() => { this.refreshPluginCards(); })
                 }
-              }, (mod: CustomModulePref) => {
-                // 保留排序身份，同时让 ArkUI 在插件内容刷新后重新挂载该卡片。
-                const revision = mod.id.startsWith('plugin_dashboard:') ? this.pluginContentRevision : 0;
-                return `dm_${mod.id}_${mod.enabled}_${this.resourceSearchEnable}_${revision}`;
-              })
 
-              if (this.pluginRefreshFailed) {
-                Button(harmonyText(this.locale, this.getUIContext(), '重试加载插件卡片'))
-                  .buttonStyle(ButtonStyleMode.TEXTUAL)
-                  .onClick(() => { this.refreshPluginCards(); })
+                Row({ space: 8 }) {
+                  SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
+                    .fontSize(16)
+                    .fontColor([mpPrimaryText(this.isDark)])
+                  Text(harmonyText(this.locale, this.getUIContext(), '自定义我的模块'))
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpPrimaryText(this.isDark))
+                }
+                .height(42)
+                .padding({ left: 20, right: 20 })
+                .borderRadius(21)
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .border({ width: 0.6, color: HarmonyThemeColors.borderSubtle(this.isDark), radius: 21 })
+                .onClick(() => { this.showModulesSheet = true; })
               }
-
-              Row({ space: 8 }) {
-                SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-                  .fontSize(16)
-                  .fontColor([mpPrimaryText(this.isDark)])
-                Text(harmonyText(this.locale, this.getUIContext(), '自定义我的模块'))
-                  .fontSize(13.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(mpPrimaryText(this.isDark))
-              }
-              .height(42)
-              .padding({ left: 20, right: 20 })
-              .borderRadius(21)
-              .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-              .border({ width: 0.6, color: HarmonyThemeColors.borderSubtle(this.isDark), radius: 21 })
-              .onClick(() => { this.showModulesSheet = true; })
             }
+            .width('100%')
+            .constraintSize({ maxWidth: HarmonyAdaptiveLayout.DASHBOARD_MAX_WIDTH_VP })
+            .padding({ left: 16, right: 16, top: 6, bottom: 128 })
           }
-          .padding({ left: 16, right: 16, top: 6, bottom: 128 })
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
         }
         .align(Alignment.Top)
         .scrollBar(BarState.Off)

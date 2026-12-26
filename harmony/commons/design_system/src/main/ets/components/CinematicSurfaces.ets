@@ -1,6 +1,7 @@
 import { GeneratedDesignTokens } from '../tokens/GeneratedTokens';
 import { HarmonyAppearanceStore } from '../store/AppearanceStore';
 import { harmonyText, HARMONY_LOCALE_OPTIONS, HarmonyLocaleOption } from '../store/HarmonyAppLanguage';
+import { HarmonyAdaptiveLayout } from './AdaptiveBreakpoints';
 import {
   HarmonyMotionTokens,
   HarmonySurfaceModifier,
@@ -812,6 +813,7 @@ export struct HarmonyBottomNavBar {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @Prop selectedTab: HarmonyMainTab = 'discover';
   @Prop @Watch('onCollapsedChanged') collapsed: boolean = false;
@@ -862,10 +864,14 @@ export struct HarmonyBottomNavBar {
   }
 
   private isCompact(): boolean {
-    return this.windowHeightVp > 0 && this.windowHeightVp < 480;
+    return (this.windowHeightVp > 0 && this.windowHeightVp < 480) ||
+      HarmonyAdaptiveLayout.isCompactSquare(this.windowWidthVp, this.windowHeightVp);
   }
 
   private barHeightVp(): number {
+    if (HarmonyAdaptiveLayout.isCompactSquare(this.windowWidthVp, this.windowHeightVp)) {
+      return 50;
+    }
     return this.isCompact() ? 54 : 60;
   }
 
@@ -1068,7 +1074,7 @@ export struct HarmonySideNavRail {
   }
 
   private isCompact(): boolean {
-    return this.windowHeightVp > 0 && this.windowHeightVp < 480;
+    return this.windowHeightVp > 0 && this.windowHeightVp < 520;
   }
 
   build() {
@@ -1149,7 +1155,7 @@ export struct HarmonySideNavRail {
       .layoutWeight(1)
       .width('100%')
     }
-    .width(84 + this.safeLeftVp)
+    .width(HarmonyAdaptiveLayout.SIDE_RAIL_BASE_WIDTH_VP + this.safeLeftVp)
     .height('100%')
     .padding({ left: this.safeLeftVp, bottom: Math.max(8, this.safeBottomVp) })
     .expandSafeArea(
@@ -1311,8 +1317,8 @@ export struct FloatingAiMascotButton {
   }
 
   private dockBounds(): [number, number] {
-    const railWidth = (this.breakpoint === 'md' || this.breakpoint === 'lg')
-      ? (84 + this.safeLeftVp)
+    const railWidth = HarmonyAdaptiveLayout.shouldUseSideNavRail(this.windowWidthVp, this.windowHeightVp)
+      ? (HarmonyAdaptiveLayout.SIDE_RAIL_BASE_WIDTH_VP + this.safeLeftVp)
       : this.safeLeftVp;
     const availW = Math.max(200, this.windowWidthVp - railWidth - this.safeRightVp);
     const minDx = Math.min(0, -(availW - 56 - this.baseRight - 8));

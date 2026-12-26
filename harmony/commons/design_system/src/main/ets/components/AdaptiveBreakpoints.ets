@@ -4,14 +4,64 @@ import { GeneratedDesignTokens } from '../tokens/GeneratedTokens';
 /** 鸿蒙「一次开发、多端部署」一多断点枚举。 */
 export type HarmonyBreakpoint = 'sm' | 'md' | 'lg';
 
+/** 折叠屏单/双轴折叠形态归一化语义（覆盖单轴折叠、阔折叠与三折叠双轴形态）。 */
+export type HarmonyFoldStatus =
+  | 'unknown'
+  | 'expanded'
+  | 'folded'
+  | 'half_folded'
+  | 'expanded_second_expanded'
+  | 'expanded_second_half_folded'
+  | 'folded_second_half_folded'
+  | 'half_folded_second_half_folded'
+  | 'folded_second_expanded';
+
+/** 折叠屏显示模式归一化语义。 */
+export type HarmonyFoldDisplayMode = 'unknown' | 'full' | 'main' | 'sub' | 'coordination';
+
+/** 窗口形态归一化语义（全屏、最大化、最小化、浮窗、分屏）。 */
+export type HarmonyWindowStatus =
+  | 'undefined'
+  | 'full_screen'
+  | 'maximize'
+  | 'minimize'
+  | 'floating'
+  | 'split_screen';
+
+/** 折痕方向。 */
+export type HarmonyCreaseOrientation = 'none' | 'horizontal' | 'vertical';
+
+/** 像素级折痕矩形输入（与 `display.Rect` 字段对齐）。 */
+export interface HarmonyPixelRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** 窗口坐标系下换算后的折痕避让信息（vp）。 */
+export interface HarmonyCreaseInfo {
+  orientation: HarmonyCreaseOrientation;
+  topVp: number;
+  bottomVp: number;
+  leftVp: number;
+  rightVp: number;
+}
+
 /** 兼容 ArkUI `SheetOptions.detents` 元组签名的弹层档位类型。 */
 export type HarmonySheetDetents = [(SheetSize | Length), (SheetSize | Length)?, (SheetSize | Length)?];
 
 /**
  * 鸿蒙响应式多形态布局中心（对齐 `shared/design-tokens/layout.json`）：
- * 自动结合窗口宽高 vp 与 `display.getFoldStatus()` 驱动手机、横屏、阔折叠屏、平板多栏与网格列数。
+ * 自动结合窗口宽高 vp、窗口形态与折叠屏姿态/折痕信息（`display.getFoldStatus()` / `getCurrentFoldCreaseRegion()`）
+ * 驱动手机、矮横屏、阔折叠内外屏（Pura X / Pura X Max）、大折叠屏（Mate X）、三折叠（Mate XT）与平板（MatePad）自适应布局。
  */
 export class HarmonyAdaptiveLayout {
+  static readonly SIDE_RAIL_BASE_WIDTH_VP: number = 84;
+  static readonly DASHBOARD_MAX_WIDTH_VP: number = 1080;
+  static readonly HUB_MAX_WIDTH_VP: number = 960;
+  static readonly DETAIL_BODY_MAX_WIDTH_VP: number = 960;
+
   static resolveBreakpoint(widthVp: number): HarmonyBreakpoint {
     if (widthVp >= GeneratedDesignTokens.BREAKPOINT_TABLET_SPLIT_VP) {
       return 'lg';
@@ -20,6 +70,195 @@ export class HarmonyAdaptiveLayout {
       return 'md';
     }
     return 'sm';
+  }
+
+  /** 将 `display.FoldStatus` 枚举值归一化为稳定字符串（覆盖单轴与双轴三折叠）。 */
+  static resolveFoldStatusName(raw: number): HarmonyFoldStatus {
+    switch (raw) {
+      case 1: return 'expanded';
+      case 2: return 'folded';
+      case 3: return 'half_folded';
+      case 11: return 'expanded_second_expanded';
+      case 12: return 'folded_second_expanded';
+      case 21: return 'expanded_second_half_folded';
+      case 22: return 'folded_second_half_folded';
+      case 23: return 'half_folded_second_half_folded';
+      default: return 'unknown';
+    }
+  }
+
+  /** 将 `display.FoldDisplayMode` 枚举值归一化为稳定字符串。 */
+  static resolveFoldDisplayModeName(raw: number): HarmonyFoldDisplayMode {
+    switch (raw) {
+      case 1: return 'full';
+      case 2: return 'main';
+      case 3: return 'sub';
+      case 4: return 'coordination';
+      default: return 'unknown';
+    }
+  }
+
+  /** 将 `window.WindowStatusType` 枚举值归一化为稳定字符串。 */
+  static resolveWindowStatusName(raw: number): HarmonyWindowStatus {
+    switch (raw) {
+      case 1: return 'full_screen';
+      case 2: return 'maximize';
+      case 3: return 'minimize';
+      case 4: return 'floating';
+      case 5: return 'split_screen';
+      default: return 'undefined';
+    }
+  }
+
+  /** 判断折叠状态是否处于任意大屏展开形态（含三折叠双屏/三屏展开）。 */
+  static isFoldExpandedStatus(status: string): boolean {
+    return status === 'expanded' ||
+      status === 'expanded_second_expanded' ||
+      status === 'expanded_second_half_folded' ||
+      status === 'folded_second_expanded';
+  }
+
+  /** 判断折叠状态是否处于任意半折叠/悬停姿态（含三折叠任一折轴半折）。 */
+  static isFoldHalfFoldedStatus(status: string): boolean {
+    return status === 'half_folded' ||
+      status === 'expanded_second_half_folded' ||
+      status === 'folded_second_half_folded' ||
+      status === 'half_folded_second_half_folded';
+  }
+
+  /**
+   * 解析与当前窗口相交的主折痕矩形并转换为窗口相对 vp 坐标。
+   * 对横向折痕（width > height）标记 `'horizontal'` 以支持悬停上下分屏，对纵向折痕标记 `'vertical'`。
+   */
+  static parseCreaseRect(
+    rects: HarmonyPixelRect[],
+    pxToVp: (px: number) => number,
+    windowWidthVp: number,
+    windowHeightVp: number,
+    windowOriginLeftPx: number = 0,
+    windowOriginTopPx: number = 0
+  ): HarmonyCreaseInfo {
+    const empty: HarmonyCreaseInfo = {
+      orientation: 'none',
+      topVp: 0,
+      bottomVp: 0,
+      leftVp: 0,
+      rightVp: 0
+    };
+    if (!rects || rects.length === 0 || windowWidthVp <= 0 || windowHeightVp <= 0) {
+      return empty;
+    }
+    // 使用带符号换算，避免分屏右侧/下侧窗口出现负偏移时被无符号 pxToVp 截断为 0 而误判折痕相交。
+    const signedPxToVp = (px: number): number => {
+      if (!Number.isFinite(px) || px === 0) {
+        return 0;
+      }
+      return px < 0 ? -pxToVp(-px) : pxToVp(px);
+    };
+    let best: HarmonyCreaseInfo | null = null;
+    let bestSpan = 0;
+    for (let i = 0; i < rects.length; i++) {
+      const r = rects[i];
+      if (!r || r.width <= 0 || r.height <= 0) {
+        continue;
+      }
+      const relLeftVp = signedPxToVp(r.left - windowOriginLeftPx);
+      const relTopVp = signedPxToVp(r.top - windowOriginTopPx);
+      const wVp = pxToVp(r.width);
+      const hVp = pxToVp(r.height);
+      const rawLeft = Math.max(0, relLeftVp);
+      const rawTop = Math.max(0, relTopVp);
+      const rawRight = Math.min(windowWidthVp, relLeftVp + wVp);
+      const rawBottom = Math.min(windowHeightVp, relTopVp + hVp);
+      if (rawRight <= rawLeft || rawBottom <= rawTop) {
+        continue;
+      }
+      const isHorizontal = wVp > hVp;
+      const span = isHorizontal ? (rawRight - rawLeft) : (rawBottom - rawTop);
+      if (span > bestSpan) {
+        bestSpan = span;
+        best = {
+          orientation: isHorizontal ? 'horizontal' : 'vertical',
+          topVp: Math.round(rawTop),
+          bottomVp: Math.round(rawBottom),
+          leftVp: Math.round(rawLeft),
+          rightVp: Math.round(rawRight)
+        };
+      }
+    }
+    return best ?? empty;
+  }
+
+  /**
+   * 判断当前是否应启用折叠屏悬停上下分屏（上屏观影/封面，下屏控台/歌词，中间物理折痕零遮挡）。
+   * 仅在半折叠姿态且存在有效横向折痕、上下两半屏均有充足交互高度（>= 120vp）时激活。
+   */
+  static shouldUseHoverSplit(
+    foldStatus: string,
+    creaseOrientation: string,
+    creaseTopVp: number,
+    creaseBottomVp: number,
+    windowHeightVp: number
+  ): boolean {
+    if (!HarmonyAdaptiveLayout.isFoldHalfFoldedStatus(foldStatus)) {
+      return false;
+    }
+    if (creaseOrientation !== 'horizontal') {
+      return false;
+    }
+    if (windowHeightVp < 320 || creaseTopVp < 120 || creaseBottomVp <= creaseTopVp) {
+      return false;
+    }
+    return (windowHeightVp - creaseBottomVp) >= 120;
+  }
+
+  /** 判断当前是否应采用侧边导航栏（兼容大折叠展开、阔折叠横屏、三折叠双/三屏、平板与窄窗分屏/浮窗自动退回底栏）。 */
+  static shouldUseSideNavRail(widthVp: number, heightVp: number, _windowStatus: string = 'full_screen'): boolean {
+    if (widthVp <= 0) {
+      return false;
+    }
+    // 浮窗、分屏、窄外屏或小方屏均统一按实际窗口宽度自动切换：>= 680vp 展开侧栏，否则退回底部胶囊栏。
+    return widthVp >= GeneratedDesignTokens.BREAKPOINT_WIDE_VP && (heightVp <= 0 || heightVp >= 340);
+  }
+
+  /** 计算侧边导航栏总宽度（含左侧安全区/挖孔避让）。 */
+  static sideRailWidthVp(windowWidthVp: number, safeLeftVp: number = 0, windowHeightVp: number = 892): number {
+    if (!HarmonyAdaptiveLayout.shouldUseSideNavRail(windowWidthVp, windowHeightVp)) {
+      return 0;
+    }
+    return HarmonyAdaptiveLayout.SIDE_RAIL_BASE_WIDTH_VP + Math.max(0, safeLeftVp);
+  }
+
+  /** 计算主内容区域真实可用宽度（扣除侧边栏与两侧安全区），避免大折叠展开时列数过密。 */
+  static contentWidthVp(
+    windowWidthVp: number,
+    safeLeftVp: number = 0,
+    safeRightVp: number = 0,
+    usesSideRail?: boolean
+  ): number {
+    const railOn = usesSideRail !== undefined
+      ? usesSideRail
+      : windowWidthVp >= GeneratedDesignTokens.BREAKPOINT_WIDE_VP;
+    const railReserve = railOn
+      ? (HarmonyAdaptiveLayout.SIDE_RAIL_BASE_WIDTH_VP + Math.max(0, safeLeftVp))
+      : Math.max(0, safeLeftVp);
+    return Math.max(240, windowWidthVp - railReserve - Math.max(0, safeRightVp));
+  }
+
+  /** 计算主内容区域真实可用宽度（自动结合侧边栏开关与两侧安全区）。 */
+  static effectiveContentWidth(
+    windowWidthVp: number,
+    windowHeightVp: number = 892,
+    safeLeftVp: number = 0,
+    safeRightVp: number = 0,
+    windowStatus: string = 'full_screen'
+  ): number {
+    return HarmonyAdaptiveLayout.contentWidthVp(
+      windowWidthVp,
+      safeLeftVp,
+      safeRightVp,
+      HarmonyAdaptiveLayout.shouldUseSideNavRail(windowWidthVp, windowHeightVp, windowStatus)
+    );
   }
 
   /** 判断当前窗口是否处于横屏（宽大于高）。 */
@@ -32,11 +271,35 @@ export class HarmonyAdaptiveLayout {
     return widthVp > heightVp && heightVp > 0 && heightVp < 480;
   }
 
+  /** 判断当前窗口是否为阔折叠外屏等紧凑方屏（如 Pura X 外屏 326×326vp）。 */
+  static isCompactSquare(widthVp: number, heightVp: number): boolean {
+    return widthVp > 0 && heightVp > 0 && widthVp < 480 && heightVp < 420;
+  }
+
+  /** 判断当前窗口是否为折叠屏内屏/双屏展开等近方形宽屏（如 Mate X 内屏或 Mate XT 双屏）。 */
+  static isFoldInnerSquare(widthVp: number, heightVp: number): boolean {
+    if (widthVp < 600 || heightVp < 560) {
+      return false;
+    }
+    const ratio = widthVp / heightVp;
+    return ratio >= 0.72 && ratio <= 1.32;
+  }
+
+  /** 判断当前窗口是否适合宽屏双栏舞台（平板横屏、阔折叠大屏展开、三折叠全开）。 */
+  static isWideTwoPane(contentWidthVp: number, windowHeightVp: number): boolean {
+    return contentWidthVp >= 760 && windowHeightVp >= 440;
+  }
+
+  /** 判断当前窗口是否适合双列音乐舞台（封面左 + 实时歌词右）。 */
+  static isWideMusicStage(widthVp: number, heightVp: number): boolean {
+    return widthVp >= 680 && widthVp > heightVp && heightVp >= 460;
+  }
+
   static isFoldUnfolded(): boolean {
     try {
       const status = display.getFoldStatus();
-      return status === display.FoldStatus.FOLD_STATUS_EXPANDED ||
-        status === display.FoldStatus.FOLD_STATUS_HALF_FOLDED;
+      return HarmonyAdaptiveLayout.isFoldExpandedStatus(HarmonyAdaptiveLayout.resolveFoldStatusName(status)) ||
+        HarmonyAdaptiveLayout.isFoldHalfFoldedStatus(HarmonyAdaptiveLayout.resolveFoldStatusName(status));
     } catch {
       return false;
     }
@@ -69,6 +332,20 @@ export class HarmonyAdaptiveLayout {
     return parts.join(' ');
   }
 
+  /** 发现页分类入口网格列模板字符串（基于真实内容宽度 2/3/4/6 列，适配平板与折叠屏）。 */
+  static discoverCategoriesTemplate(contentWidthVp: number): string {
+    if (contentWidthVp >= 1080) {
+      return '1fr 1fr 1fr 1fr 1fr 1fr';
+    }
+    if (contentWidthVp >= 820) {
+      return '1fr 1fr 1fr 1fr';
+    }
+    if (contentWidthVp >= 580) {
+      return '1fr 1fr 1fr';
+    }
+    return '1fr 1fr';
+  }
+
   /** 发现页横向 16:9 封面卡统一宽度（继续观看、本周趋势、我的媒体库及骨架共用，随窗口宽度自适应）。 */
   static discoverLandscapeCardWidthVp(widthVp: number): number {
     if (widthVp >= 960) {
@@ -85,21 +362,39 @@ export class HarmonyAdaptiveLayout {
     return Math.round(HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(widthVp) * 9 / 16);
   }
 
-  /** 发现页顶部沉浸 Hero 响应式高度（兼容竖屏、平板宽屏与矮横屏）。 */
+  /** 发现页顶部沉浸 Hero 响应式高度（兼容外屏方屏、手机竖屏/矮横屏、折叠内屏与平板大屏）。 */
   static discoverHeroHeightVp(widthVp: number, heightVp: number): number {
+    if (HarmonyAdaptiveLayout.isCompactSquare(widthVp, heightVp)) {
+      return Math.max(196, Math.min(248, Math.round(heightVp * 0.68)));
+    }
     if (HarmonyAdaptiveLayout.isShortLandscape(widthVp, heightVp)) {
       return Math.max(204, Math.min(244, Math.round(heightVp * 0.58)));
     }
+    if (HarmonyAdaptiveLayout.isFoldInnerSquare(widthVp, heightVp)) {
+      return Math.max(340, Math.min(400, Math.round(heightVp * 0.48)));
+    }
+    if (widthVp >= 1080 && heightVp >= 640) {
+      return Math.max(400, Math.min(472, Math.round(heightVp * 0.52)));
+    }
     if (widthVp >= 840 && heightVp >= 480) {
-      return 380;
+      return Math.max(360, Math.min(420, Math.round(heightVp * 0.54)));
     }
     return 420;
   }
 
-  /** 影视/媒体库详情页顶部沉浸 Hero 响应式高度（兼容竖屏、平板宽屏与矮横屏）。 */
+  /** 影视/媒体库详情页顶部沉浸 Hero 响应式高度（兼容外屏方屏、手机竖屏/矮横屏、折叠内屏与平板大屏）。 */
   static detailHeroHeightVp(widthVp: number, heightVp: number): number {
+    if (HarmonyAdaptiveLayout.isCompactSquare(widthVp, heightVp)) {
+      return Math.max(176, Math.min(220, Math.round(heightVp * 0.62)));
+    }
     if (HarmonyAdaptiveLayout.isShortLandscape(widthVp, heightVp)) {
       return Math.max(188, Math.round(heightVp * 0.50));
+    }
+    if (HarmonyAdaptiveLayout.isFoldInnerSquare(widthVp, heightVp)) {
+      return Math.max(320, Math.min(372, Math.round(heightVp * 0.44)));
+    }
+    if (widthVp >= 1080 && heightVp >= 640) {
+      return Math.max(360, Math.min(430, Math.round(heightVp * 0.48)));
     }
     if (widthVp >= 840 && heightVp >= 480) {
       return 340;
@@ -135,7 +430,7 @@ export class HarmonyAdaptiveLayout {
 
   /**
    * 自适应半屏弹窗高度档位：
-   * 矮横屏（`heightVp < 500`）直接展开 `SheetSize.LARGE`，避免 `MEDIUM` 仅剩约 195vp 狭缝。
+   * 矮横屏或外屏方屏（`heightVp < 500`）直接展开 `SheetSize.LARGE`，避免 `MEDIUM` 仅剩狭缝。
    */
   static adaptiveSheetDetents(heightVp: number, allowMedium: boolean = true): HarmonySheetDetents {
     if (!allowMedium || (heightVp > 0 && heightVp < 500)) {

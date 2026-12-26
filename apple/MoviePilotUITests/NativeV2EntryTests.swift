@@ -26,9 +26,16 @@ final class NativeV2EntryTests: XCTestCase {
       return XCTFail("一次性本机输入通道不可用。")
     }
     var input: LiveBackendInput? = try JSONDecoder().decode(LiveBackendInput.self, from: data)
+    let isIPadGallery = environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "ipad-gallery"
+    if isIPadGallery {
+      XCUIDevice.shared.orientation = .portrait
+    }
     let app = XCUIApplication()
     defer {
       input = nil
+      if isIPadGallery {
+        XCUIDevice.shared.orientation = .portrait
+      }
       app.terminate()
     }
     app.launchArguments = arguments + ["-moviepilot.instance.selected.v1", ""]
@@ -280,6 +287,118 @@ final class NativeV2EntryTests: XCTestCase {
       if app.scrollViews["native-downloads-scroll"].waitForExistence(timeout: 12) {
         try await Task.sleep(nanoseconds: 2_000_000_000)
         capture("native-v2-live-downloads-card")
+      }
+      XCTAssertEqual(app.webViews.count, 0)
+      return
+    }
+    if environment["MOVIEPILOT_NATIVE_V2_LIVE_SCOPE"] == "ipad-gallery" {
+      // 竖屏：发现首页 + 我的仪表盘
+      try await Task.sleep(nanoseconds: 4_000_000_000)
+      capture("09-portrait-discover")
+
+      tap(sidebarOrTabElement("我的", app: app), app: app)
+      XCTAssertTrue(app.scrollViews["native-dashboard-scroll"].waitForExistence(timeout: 15))
+      try await Task.sleep(nanoseconds: 2_500_000_000)
+      capture("10-portrait-dashboard")
+
+      // 切换横屏：iPadOS 侧栏工作台全套实测画面
+      tap(sidebarOrTabElement("发现", app: app), app: app)
+      XCTAssertTrue(more.waitForExistence(timeout: 12))
+      XCUIDevice.shared.orientation = .landscapeLeft
+      try await Task.sleep(nanoseconds: 2_200_000_000)
+      capture("01-landscape-discover")
+
+      // 在发现正文滚动容器中滚动至分类浏览，进入横屏多列探索页
+      let discoverScroll = app.scrollViews["native-discover-page"].firstMatch
+      let tmdbCat = app.buttons["native-discover-category-tmdb_movies"].firstMatch
+      for _ in 0..<8 where !tmdbCat.isHittable {
+        discoverScroll.swipeUp()
+        try await Task.sleep(nanoseconds: 450_000_000)
+      }
+      if tmdbCat.waitForExistence(timeout: 5) && tmdbCat.isHittable {
+        tmdbCat.tap()
+        if app.scrollViews["native-explore-scroll"].waitForExistence(timeout: 15) {
+          try await Task.sleep(nanoseconds: 3_500_000_000)
+          capture("02-landscape-explore")
+        }
+        if app.navigationBars.buttons.firstMatch.exists {
+          app.navigationBars.buttons.firstMatch.tap()
+          try await Task.sleep(nanoseconds: 800_000_000)
+        }
+      }
+
+      // 回到「热门电影」网格并进入首部作品采集横屏沉浸详情
+      for _ in 0..<8 where !more.isHittable {
+        discoverScroll.swipeDown()
+        try await Task.sleep(nanoseconds: 450_000_000)
+      }
+      if more.waitForExistence(timeout: 6) && more.isHittable {
+        more.tap()
+        if app.scrollViews["native-discover-grid"].waitForExistence(timeout: 12) {
+          try await Task.sleep(nanoseconds: 2_500_000_000)
+          let firstPoster = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'native-discover-grid-poster-'")
+          ).firstMatch
+          if firstPoster.waitForExistence(timeout: 12) {
+            firstPoster.tap()
+            if app.staticTexts["native-media-detail-title"].waitForExistence(timeout: 15) {
+              try await Task.sleep(nanoseconds: 3_000_000_000)
+              capture("03-landscape-detail")
+            }
+          }
+        }
+      }
+
+      // 侧栏「订阅」双列卡片
+      let subsSidebar = sidebarOrTabElement("订阅", app: app)
+      if subsSidebar.waitForExistence(timeout: 8) {
+        subsSidebar.tap()
+        if app.scrollViews["native-subscriptions-scroll"].waitForExistence(timeout: 15) {
+          try await Task.sleep(nanoseconds: 2_500_000_000)
+          capture("04-landscape-subscriptions")
+        }
+      }
+
+      // 侧栏「我的」Bento 双列仪表盘 + 社区勋章
+      let mineSidebar = sidebarOrTabElement("我的", app: app)
+      if mineSidebar.waitForExistence(timeout: 8) {
+        mineSidebar.tap()
+        if app.scrollViews["native-dashboard-scroll"].waitForExistence(timeout: 15) {
+          try await Task.sleep(nanoseconds: 2_500_000_000)
+          capture("05-landscape-dashboard")
+        }
+      }
+
+      // 侧栏「更多」总枢纽与设置中心
+      let moreSidebar = sidebarOrTabElement("更多", app: app)
+      if moreSidebar.waitForExistence(timeout: 8) {
+        moreSidebar.tap()
+        if app.scrollViews["native-more-scroll"].waitForExistence(timeout: 15) {
+          try await Task.sleep(nanoseconds: 1_500_000_000)
+          capture("06-landscape-more")
+        }
+        let settingsGear = app.buttons["native-more-settings-btn"].firstMatch
+        if settingsGear.waitForExistence(timeout: 8) && settingsGear.isHittable {
+          settingsGear.tap()
+          if app.scrollViews["native-settings-scroll"].waitForExistence(timeout: 12) {
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            capture("07-landscape-settings")
+          }
+        }
+      }
+
+      // 侧栏「工作台」：订阅日历 + 站点资源
+      let calCell = app.cells.staticTexts["订阅日历"].firstMatch
+      if calCell.waitForExistence(timeout: 6) && calCell.isHittable {
+        calCell.tap()
+        try await Task.sleep(nanoseconds: 2_500_000_000)
+        capture("08-landscape-calendar")
+      }
+      let searchSidebar = sidebarOrTabElement("搜索", app: app)
+      if searchSidebar.waitForExistence(timeout: 6) && searchSidebar.isHittable {
+        searchSidebar.tap()
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        capture("08b-landscape-search")
       }
       XCTAssertEqual(app.webViews.count, 0)
       return

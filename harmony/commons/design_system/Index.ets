@@ -46,6 +46,12 @@ export {
 
 export {
   HarmonyBreakpoint,
+  HarmonyFoldStatus,
+  HarmonyFoldDisplayMode,
+  HarmonyWindowStatus,
+  HarmonyCreaseOrientation,
+  HarmonyPixelRect,
+  HarmonyCreaseInfo,
   HarmonySheetDetents,
   HarmonyAdaptiveLayout
 } from './src/main/ets/components/AdaptiveBreakpoints';

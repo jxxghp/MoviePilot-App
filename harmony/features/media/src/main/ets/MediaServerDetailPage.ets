@@ -1938,6 +1938,7 @@ export struct HarmonyMediaServerDetailPage {
               .bindMenu(this.detailActionMenu())
             }
             .width('100%')
+            .constraintSize({ maxWidth: 540 })
 
             if (this.selectedParts().length > 1) {
               Column({ space: 8 }) {
@@ -2092,8 +2093,12 @@ export struct HarmonyMediaServerDetailPage {
               }
             }
             .width('100%')
+            .constraintSize({ maxWidth: 540 })
           }
+          .width('100%')
+          .constraintSize({ maxWidth: HarmonyAdaptiveLayout.DETAIL_BODY_MAX_WIDTH_VP })
           .padding({ left: 16, right: 16 })
+          .alignItems(HorizontalAlign.Start)
 
           if (this.statusMsg.length > 0) {
             Text(this.statusMsg)
@@ -2231,6 +2236,7 @@ export struct HarmonyMediaServerDetailPage {
             this.mediaInfoSectionBuilder()
           }
         }
+        .alignItems(HorizontalAlign.Start)
         .padding({ bottom: Math.max(52, this.safeBottomVp + 32) })
       }
       .align(Alignment.Top)

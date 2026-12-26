@@ -31,15 +31,16 @@ class HarmonyPayloadTests(unittest.TestCase):
             VERIFY.verify_native_passkey_abc(b'bytecode\x00clientDataJson\x00')
 
     def test_market_identity_domain_and_protocol_are_checked_together(self):
-        """商店变体须限定手机，并保留独立身份、域名验证与已修复的嵌套 HAP。"""
+        """商店变体须声明手机与平板（排除 2in1/tv），并保留独立身份、域名验证与已修复的嵌套 HAP。"""
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory) / 'market.app'
             for bundle, domain, bytecode, devices, valid in [
-                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone'], True),
-                ('com.moviepilot.app', 'movie-pilot.org', b'clientDataJSON', ['phone'], False),
-                ('com.moviepilot.client', 'other.example', b'clientDataJSON', ['phone'], False),
-                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJson', ['phone'], False),
-                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone', 'tablet'], False),
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone', 'tablet'], True),
+                ('com.moviepilot.app', 'movie-pilot.org', b'clientDataJSON', ['phone', 'tablet'], False),
+                ('com.moviepilot.client', 'other.example', b'clientDataJSON', ['phone', 'tablet'], False),
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJson', ['phone', 'tablet'], False),
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone'], False),
+                ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone', 'tablet', '2in1'], False),
                 ('com.moviepilot.client', 'movie-pilot.org', b'clientDataJSON', ['phone', '2in1'], False),
             ]:
                 hap_bytes = io.BytesIO()

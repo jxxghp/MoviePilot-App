@@ -583,13 +583,14 @@ struct PosterCard {
 @Component
 struct QuickSubscribeEditorSheetHost {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @Link visible: boolean;
   @Prop item: MpSubscribeItem | null = null;
 
   build() {
     Blank().width(0).height(0).bindSheet($$this.visible, this.sheetBuilder(), {
       detents: [SheetSize.LARGE],
-      preferType: SheetType.BOTTOM,
+      preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
       showClose: false,
       backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
     })
@@ -971,13 +972,13 @@ export struct HarmonyDiscoverPage {
   }
 
   private categoriesColumnsTemplate(): string {
-    if (this.windowWidthVp >= 1080) {
-      return '1fr 1fr 1fr 1fr 1fr 1fr';
-    }
-    if (this.windowWidthVp >= 680) {
-      return '1fr 1fr 1fr';
-    }
-    return '1fr 1fr';
+    const contentW = HarmonyAdaptiveLayout.contentWidthVp(
+      this.windowWidthVp,
+      0,
+      0,
+      HarmonyAdaptiveLayout.shouldUseSideNavRail(this.windowWidthVp, this.windowHeightVp)
+    );
+    return HarmonyAdaptiveLayout.discoverCategoriesTemplate(contentW);
   }
 
   private categoryEntries(): CategoryEntryDef[] {

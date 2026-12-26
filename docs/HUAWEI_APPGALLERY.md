@@ -2,7 +2,7 @@
 
 商店版固定使用 `com.moviepilot.client`，GitHub 原有 HAP 保持 `com.moviepilot.app`，两个应用分别安装，不能跨包名覆盖升级。
 
-鸿蒙版本号由 `VERSION_HARMONY` 单独维护；当前入口 HAP 仅声明 `phone`，商店包校验会拒绝重新引入平板或 PC/2in1 的介质。
+鸿蒙版本号由 `VERSION_HARMONY` 单独维护；当前入口 HAP 声明 `phone` 与 `tablet`（覆盖手机、折叠屏与平板），商店包校验会拒绝引入 `2in1` 或 `tv`（智慧屏由独立 `tv_entry` 承载）。
 
 `.app` 是商店发布文件，不能作为用户可直接安装的文件。`app_gallery` 类型的正式 Profile 也不允许普通真机通过 bm 直接安装。因此保留 GitHub 的 unsigned HAP 供自行签名调试，同时额外生成签名的 `harmony-appgallery.app` 用于商店分发；不要把它宣传成通用侧载安装包。
 

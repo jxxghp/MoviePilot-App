@@ -10,7 +10,7 @@
 | Apple TV / tvOS | tvOS 17.4（`MoviePilotTV` 与 `MoviePilotTVTopShelf`） | SwiftUI、UIKit（遥控器焦点优先） | `VERSION` |
 | Android（手机/平板） | Android 10（API 29），当前目标 API 35（`com.moviepilot.app`） | Jetpack Compose | `VERSION_ANDROID` 存在时使用该文件，否则使用 `VERSION` |
 | Android TV | Android TV 10（API 29），当前目标 API 35（独立模块 `:tv`，`com.moviepilot.app.tv`） | Jetpack Compose（Leanback / D-Pad 焦点优先） | `VERSION_ANDROID` 存在时使用该文件，否则使用 `VERSION` |
-| HarmonyOS NEXT（手机/平板） | HarmonyOS 5.0.0（API 12），当前目标 API 26。商店包声明支持手机 | ArkTS、ArkUI | `VERSION_HARMONY` 存在时使用该文件，否则使用 `VERSION` |
+| HarmonyOS NEXT（手机/折叠屏/平板） | HarmonyOS 5.0.0（API 12），当前目标 API 26。支持手机、折叠屏（折合/展开/三折叠/悬停观影）与平板（`deviceTypes: ["phone", "tablet"]`） | ArkTS、ArkUI | `VERSION_HARMONY` 存在时使用该文件，否则使用 `VERSION` |
 | HarmonyOS NEXT 智慧屏（TV） | HarmonyOS 5.0.0（API 12），当前目标 API 26（独立模块 `tv_entry`，`deviceTypes: ["tv"]`） | ArkTS、ArkUI（智慧屏遥控焦点优先） | `VERSION_HARMONY` 存在时使用该文件，否则使用 `VERSION` |
 
 三端原生页面使用 MoviePilot V3 的 REST 和 SSE。Vue 插件在受控的插件容器中运行，支持的 JSON 表单和数据页使用原生控件。版本文件与共用的 `BUILD_NUMBER` 通过共享资源同步工具写入工程。插件方法及单个参数的可用性可通过设备能力报告读取。 [插件开发者接入指南](plugin-development-guide.md#capabilities)

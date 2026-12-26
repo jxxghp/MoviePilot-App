@@ -123,6 +123,11 @@ struct Index {
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_BOTTOM_VP) safeBottomVp: number = 16;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_STATUS) windowStatus: string = 'full_screen';
+  @StorageLink(HarmonyAppearanceStore.KEY_FOLD_STATUS) foldStatus: string = 'unknown';
+  @StorageLink(HarmonyAppearanceStore.KEY_CREASE_ORIENTATION) creaseOrientation: string = 'none';
+  @StorageLink(HarmonyAppearanceStore.KEY_CREASE_TOP_VP) creaseTopVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_CREASE_BOTTOM_VP) creaseBottomVp: number = 0;
   @StorageLink(HarmonyAppearanceStore.KEY_SHOW_AI_MASCOT) showAiMascot: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ALLOW_SELF_SIGNED) allowSelfSigned: boolean = false;
   @StorageProp(MoviePilotRepository.KEY_APP_AGENT_ENABLE) @Watch('onAgentPolicyChanged') appAgentEnabled: boolean = false;
@@ -1344,7 +1349,7 @@ struct Index {
   }
 
   private isWideLayout(): boolean {
-    return this.breakpoint === 'md' || this.breakpoint === 'lg';
+    return HarmonyAdaptiveLayout.shouldUseSideNavRail(this.windowWidthVp, this.windowHeightVp, this.windowStatus);
   }
 
   private diagSectionFromRoute(route: string): string {
@@ -1793,18 +1798,23 @@ struct Index {
             this.acceptCommittedLogin(result);
           }
         })
-      } else if (this.isWideLayout()) {
+      } else {
+        // 保持单一常驻 Row 宿主，确保折叠屏开合、旋转与分屏切换侧栏/底栏时不销毁 Tabs 与二级子路由状态。
         Row() {
-          HarmonySideNavRail({
-            selectedTab: this.selectedTab,
-            userInitial: this.userName.substring(0, 1).toUpperCase(),
-            userAvatar: MoviePilotRepository.shared().resolveImageUrl(this.userAvatar),
-            canDiscover: this.canUsePermissionCategory('discovery'),
-            canSubscribe: this.canUsePermissionCategory('subscribe'),
-            canSearch: this.canUsePermissionCategory('search'),
-            onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
-            onSearchClick: () => this.pushRoute('search')
-          })
+          if (this.isWideLayout()) {
+            HarmonySideNavRail({
+              selectedTab: this.selectedTab,
+              userInitial: this.userName.substring(0, 1).toUpperCase(),
+              userAvatar: this.safeNavAvatarUrl(),
+              canDiscover: this.canUsePermissionCategory('discovery'),
+              canSubscribe: this.canUsePermissionCategory('subscribe'),
+              canSearch: this.canUsePermissionCategory('search'),
+              onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
+              onSearchClick: () => this.pushRoute('search')
+            })
+              .transition(TransitionEffect.OPACITY.combine(TransitionEffect.move(TransitionEdge.START))
+                .animation({ duration: 220, curve: Curve.EaseOut }))
+          }
 
           Stack({ alignContent: Alignment.Bottom }) {
             this.preservedTabsBuilder()
@@ -1813,23 +1823,50 @@ struct Index {
               this.subRouteOverlayBuilder()
             }
 
-            if (this.miniMusic && this.currentRoute() !== 'agent') {
+            if (!this.isWideLayout() && this.routeStack.length === 0) {
+              Column({ space: 8 }) {
+                if (this.miniMusic) {
+                  FloatingMiniMusicBar({
+                    request: this.miniMusic,
+                    isPlaying: this.audioIsPlaying,
+                    onTogglePlay: () => { HarmonyAudioSession.shared().togglePlayPause(); },
+                    onExpand: () => { this.activePlayer = HarmonyAudioSession.shared().currentRequest() ?? this.miniMusic; },
+                    onClose: () => {
+                      HarmonyAudioSession.shared().stopAndRelease();
+                      this.miniMusic = null;
+                    }
+                  })
+                }
+                HarmonyBottomNavBar({
+                  selectedTab: this.selectedTab,
+                  collapsed: this.bottomNavCollapsed,
+                  userInitial: this.userName.substring(0, 1).toUpperCase(),
+                  userAvatar: this.safeNavAvatarUrl(),
+                  canDiscover: this.canUsePermissionCategory('discovery'),
+                  canSubscribe: this.canUsePermissionCategory('subscribe'),
+                  canSearch: this.canUsePermissionCategory('search'),
+                  onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
+                  onExpandClick: () => this.resetBottomNavCollapse(),
+                  onSearchClick: () => this.pushRoute('search')
+                })
+              }
+            } else if (this.miniMusic && this.currentRoute() !== 'agent') {
               FloatingMiniMusicBar({
                 request: this.miniMusic,
                 isPlaying: this.audioIsPlaying,
                 onTogglePlay: () => { HarmonyAudioSession.shared().togglePlayPause(); },
-                onExpand: () => { this.activePlayer = this.miniMusic; },
+                onExpand: () => { this.activePlayer = HarmonyAudioSession.shared().currentRequest() ?? this.miniMusic; },
                 onClose: () => {
                   HarmonyAudioSession.shared().stopAndRelease();
                   this.miniMusic = null;
                 }
               })
-                .margin({ bottom: Math.max(12, this.safeBottomVp + 4) })
+                .margin({ bottom: Math.max(12, this.safeBottomVp + (this.isWideLayout() ? 4 : 6)) })
             }
           }
           .layoutWeight(1)
           .height('100%')
-          .padding({ right: this.safeRightVp })
+          .padding({ left: this.isWideLayout() ? 0 : this.safeLeftVp, right: this.safeRightVp })
           .expandSafeArea(
             [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
             [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]
@@ -1840,62 +1877,6 @@ struct Index {
         .expandSafeArea(
           [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
           [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END]
-        )
-      } else {
-        Stack({ alignContent: Alignment.Bottom }) {
-          this.preservedTabsBuilder()
-
-          if (this.routeStack.length > 0) {
-            this.subRouteOverlayBuilder()
-          }
-
-          if (this.routeStack.length === 0) {
-            Column({ space: 8 }) {
-              if (this.miniMusic) {
-                FloatingMiniMusicBar({
-                  request: this.miniMusic,
-                  isPlaying: this.audioIsPlaying,
-                  onTogglePlay: () => { HarmonyAudioSession.shared().togglePlayPause(); },
-                  onExpand: () => { this.activePlayer = this.miniMusic; },
-                  onClose: () => {
-                    HarmonyAudioSession.shared().stopAndRelease();
-                    this.miniMusic = null;
-                  }
-                })
-              }
-              HarmonyBottomNavBar({
-                selectedTab: this.selectedTab,
-                collapsed: this.bottomNavCollapsed,
-                userInitial: this.userName.substring(0, 1).toUpperCase(),
-                userAvatar: this.safeNavAvatarUrl(),
-                canDiscover: this.canUsePermissionCategory('discovery'),
-                canSubscribe: this.canUsePermissionCategory('subscribe'),
-                canSearch: this.canUsePermissionCategory('search'),
-                onTabClick: (tab: HarmonyMainTab) => this.switchTab(tab),
-                onExpandClick: () => this.resetBottomNavCollapse(),
-                onSearchClick: () => this.pushRoute('search')
-              })
-            }
-          } else if (this.miniMusic && this.currentRoute() !== 'agent') {
-            FloatingMiniMusicBar({
-              request: this.miniMusic,
-              isPlaying: this.audioIsPlaying,
-              onTogglePlay: () => { HarmonyAudioSession.shared().togglePlayPause(); },
-              onExpand: () => { this.activePlayer = HarmonyAudioSession.shared().currentRequest() ?? this.miniMusic; },
-              onClose: () => {
-                HarmonyAudioSession.shared().stopAndRelease();
-                this.miniMusic = null;
-              }
-            })
-              .margin({ bottom: Math.max(12, this.safeBottomVp + 6) })
-          }
-        }
-        .width('100%')
-        .height('100%')
-        .padding({ left: this.safeLeftVp, right: this.safeRightVp })
-        .expandSafeArea(
-          [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM]
         )
       }
 
@@ -1997,6 +1978,17 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_oldArea: Area, newArea: Area) => {
+      const nextW = Math.round(Number(newArea.width));
+      const nextH = Math.round(Number(newArea.height));
+      if (nextW > 0 && nextH > 0 && (Math.abs(nextW - this.windowWidthVp) >= 2 || Math.abs(nextH - this.windowHeightVp) >= 2)) {
+        const nextBp = HarmonyAdaptiveLayout.resolveBreakpoint(nextW);
+        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP, nextW);
+        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP, nextH);
+        AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_BREAKPOINT, nextBp);
+        EntryAbility.refreshFormFactorState();
+      }
+    })
     .expandSafeArea(
       [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
       [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END]

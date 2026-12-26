@@ -8,6 +8,11 @@ import {
   MpSubscribeItem
 } from '@moviepilot/core_rust_bridge';
 import {
+  HarmonyPlaybackRequest,
+  NativeMediaPlayerView,
+  buildPlaybackRequestFromStreamInfo
+} from '@moviepilot/media_player';
+import {
   TvActionSheetOverlay,
   TvCinematicBackdrop,
   TvColors,
@@ -17,7 +22,6 @@ import {
 } from '../tv/TvComponents';
 import { TvConnectView, TvProfileView } from '../tv/TvConnectAndProfileViews';
 import { TvMediaDetailView } from '../tv/TvMediaDetailView';
-import { TvPlaybackSpec, TvPlayerView } from '../tv/TvPlayerView';
 
 interface TvDetailRoute {
   itemId: string;
@@ -52,7 +56,7 @@ struct TvIndex {
   @State private backdropUrl: string = '';
   @State private showProfile: boolean = false;
   @State private detailRoute: TvDetailRoute | null = null;
-  @State private playerSpec: TvPlaybackSpec | null = null;
+  @State private playerRequest: HarmonyPlaybackRequest | null = null;
   @State private pendingSubModal: MpSubscribeItem | null = null;
 
   // 首页数据
@@ -98,8 +102,8 @@ struct TvIndex {
   }
 
   onBackPress(): boolean {
-    if (this.playerSpec) {
-      this.playerSpec = null;
+    if (this.playerRequest) {
+      this.playerRequest = null;
       return true;
     }
     if (this.pendingSubModal) {
@@ -243,21 +247,12 @@ struct TvIndex {
 
   private async playServerVideo(itemId: string, server: string, title: string, poster: string): Promise<void> {
     const repo = MoviePilotRepository.shared();
-    const detail = await repo.fetchMediaServerDetail(itemId, server);
-    const url = detail && detail.playUrl.length > 0 ? detail.playUrl : '';
-    if (url.length === 0) { return; }
-    this.playerSpec = {
-      url: url,
-      title: detail ? (detail.title || title) : title,
-      subtitle: detail ? detail.seriesName : '',
-      artworkUrl: poster,
-      isAudio: false,
-      lyricsLrc: '',
-      headers: {},
-      itemId: itemId,
-      server: server,
-      resumePositionMs: detail ? detail.resumePositionMs : 0
-    };
+    const stream = await repo.fetchVideoStreamInfo(itemId, server);
+    if (!stream || stream.contentUrl.length === 0) { return; }
+    // TV 播放统一走 stream-info，保留后端返回的路由、鉴权头、断点、字幕和章节。
+    this.playerRequest = buildPlaybackRequestFromStreamInfo(stream, title, '', {
+      overrideArtworkUrl: poster
+    });
   }
 
   private async playMusic(title: string, artist: string, album: string, cover: string): Promise<void> {
@@ -268,18 +263,11 @@ struct TvIndex {
     if (stream.lyricsUrl && stream.lyricsUrl.length > 0) {
       lrc = await repo.fetchSubtitleOrLyricsText(stream.lyricsUrl, true).catch((): string => '');
     }
-    this.playerSpec = {
-      url: stream.contentUrl,
-      title: title,
-      subtitle: artist,
-      artworkUrl: cover,
-      isAudio: true,
-      lyricsLrc: lrc,
-      headers: {},
-      itemId: '',
-      server: '',
-      resumePositionMs: 0
-    };
+    const request = buildPlaybackRequestFromStreamInfo(stream, title, artist, {
+      overrideArtworkUrl: cover
+    });
+    request.lyricsLrc = lrc;
+    this.playerRequest = request;
   }
 
   private async runSearch(keyword: string): Promise<void> {
@@ -1163,10 +1151,11 @@ struct TvIndex {
         })
       }
 
-      if (this.playerSpec) {
-        TvPlayerView({
-          spec: this.playerSpec,
-          onClose: () => { this.playerSpec = null; }
+      if (this.playerRequest) {
+        // TV 仅复用增强播放器的必要能力，交互仍由遥控器可达的全屏播放界面承载。
+        NativeMediaPlayerView({
+          request: this.playerRequest,
+          isLandscape: true
         })
       }
     }

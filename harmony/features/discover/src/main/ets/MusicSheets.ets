@@ -11,6 +11,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import { HarmonySubscribeEditorSheet } from '@moviepilot/subscribe';
 import {
+  HarmonyAdaptiveLayout,
   HarmonyAppearanceStore,
   HarmonyThemeColors,
   harmonyText,
@@ -44,6 +45,8 @@ export struct MusicAlbumArtistSheetHost {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_LOCALE) locale: string = 'zh-CN';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @State private libraryTracks: Map<number, MpMediaItem> = new Map<number, MpMediaItem>();
   private albumGeneration: number = 0;
   private albumOwner: number = -1;
@@ -718,8 +721,8 @@ export struct MusicAlbumArtistSheetHost {
         .width(0)
         .height(0)
         .bindSheet($$this.visible, this.sheetContentBuilder(), {
-          detents: [SheetSize.MEDIUM, SheetSize.LARGE],
-          preferType: SheetType.BOTTOM,
+          detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           showClose: false,
           onDisappear: () => { if (!this.visible) { this.albumGeneration++; } },
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
@@ -729,7 +732,7 @@ export struct MusicAlbumArtistSheetHost {
         .height(0)
         .bindSheet($$this.showSubscribeEditorSheet, this.subscribeEditorSheetBuilder(), {
           detents: [SheetSize.LARGE],
-          preferType: SheetType.BOTTOM,
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
         })
@@ -747,6 +750,8 @@ export struct MusicAlbumArtistSheetHost {
 export struct LibrarySeriesEpisodeSheetHost {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
   @Link visible: boolean;
   @Prop @Watch('onTargetChanged') seriesItem: MpMediaItem | null = null;
   @Prop @Watch('onTriggerChanged') openTrigger: number = 0;
@@ -1020,8 +1025,8 @@ export struct LibrarySeriesEpisodeSheetHost {
       .width(0)
       .height(0)
       .bindSheet($$this.visible, this.sheetContentBuilder(), {
-        detents: [SheetSize.MEDIUM, SheetSize.LARGE],
-        preferType: SheetType.BOTTOM,
+        detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })

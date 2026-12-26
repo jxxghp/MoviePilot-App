@@ -31,6 +31,7 @@ import { HarmonyWidgetSyncService } from '../widget/HarmonyWidgetSyncService';
 export default class EntryAbility extends UIAbility {
   private static mainWin: window.Window | null = null;
   static mainWindow: window.Window | null = null;
+  private static activeAbility: EntryAbility | null = null;
   private static appCtx: common.UIAbilityContext | null = null;
   private static windowLoaded: boolean = false;
   private static appearanceHydrated: boolean = false;
@@ -40,6 +41,12 @@ export default class EntryAbility extends UIAbility {
   private agentForeground: boolean = false;
   private agentWindowStageAvailable: boolean = false;
   private pushRefresh: ((token: string) => void) | null = null;
+  private foldStatusListener: ((status: display.FoldStatus) => void) | null = null;
+  private foldDisplayModeListener: ((mode: display.FoldDisplayMode) => void) | null = null;
+  private displayChangeListener: ((displayId: number) => void) | null = null;
+  private windowSizeListener: ((size: window.Size) => void) | null = null;
+  private avoidAreaListener: ((opts: window.AvoidAreaOptions) => void) | null = null;
+  private windowStatusListener: ((status: window.WindowStatusType) => void) | null = null;
 
   /** 将应用外观模式映射为 HarmonyOS ApplicationContext.setColorMode 枚举，确保 system 释放覆盖以跟随系统。 */
   static resolveApplicationColorMode(mode: string | undefined): ConfigurationConstant.ColorMode {
@@ -366,8 +373,220 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
-  /** 初始化主窗口、全屏与键盘避让，并监听尺寸及安全区变化。 */
+  /** 更新窗口形态（全屏 / 分屏 / 浮窗 / 最大化）。 */
+  private updateWindowStatus(rawStatus: window.WindowStatusType): void {
+    const statusName = HarmonyAdaptiveLayout.resolveWindowStatusName(rawStatus);
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_WINDOW_STATUS, statusName);
+  }
+
+  /**
+   * 同步折叠屏硬件能力、当前折叠姿态（含双轴三折叠）、显示模式与折痕避让矩形（窗口相对 vp）。
+   * 折叠屏开合、悬停切换与旋转后均会触发本方法，驱动页面零丢状态实时重排。
+   */
+  private updateFoldableState(win?: window.Window | null): void {
+    let foldable = false;
+    try {
+      foldable = display.isFoldable();
+    } catch {
+      foldable = false;
+    }
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_IS_FOLDABLE, foldable);
+    if (!foldable) {
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_FOLD_STATUS, 'unknown');
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_FOLD_DISPLAY_MODE, 'unknown');
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_ORIENTATION, 'none');
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_TOP_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_BOTTOM_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_LEFT_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_RIGHT_VP, 0);
+      return;
+    }
+    let statusName = 'unknown';
+    try {
+      statusName = HarmonyAdaptiveLayout.resolveFoldStatusName(display.getFoldStatus());
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_FOLD_STATUS, statusName);
+    } catch {
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_FOLD_STATUS, 'unknown');
+    }
+    let modeName = 'unknown';
+    try {
+      modeName = HarmonyAdaptiveLayout.resolveFoldDisplayModeName(display.getFoldDisplayMode());
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_FOLD_DISPLAY_MODE, modeName);
+    } catch {
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_FOLD_DISPLAY_MODE, 'unknown');
+    }
+    // 折叠态外屏或单外屏显示模式下强制清空折痕区，避免部分机型仍返回内屏折痕坐标。
+    if (statusName === 'folded' || modeName === 'sub') {
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_ORIENTATION, 'none');
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_TOP_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_BOTTOM_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_LEFT_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_RIGHT_VP, 0);
+      return;
+    }
+    try {
+      const region = display.getCurrentFoldCreaseRegion();
+      const targetWin = win ?? EntryAbility.mainWindow ?? EntryAbility.mainWin;
+      const winProps = targetWin ? targetWin.getWindowProperties() : null;
+      const originLeftPx = winProps && winProps.windowRect ? winProps.windowRect.left : 0;
+      const originTopPx = winProps && winProps.windowRect ? winProps.windowRect.top : 0;
+      const widthVp = AppStorage.get<number>(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) ?? 412;
+      const heightVp = AppStorage.get<number>(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) ?? 892;
+      const rects = region && Array.isArray(region.creaseRects) ? region.creaseRects : [];
+      const crease = HarmonyAdaptiveLayout.parseCreaseRect(
+        rects,
+        (px: number) => this.pxToVp(px, targetWin),
+        widthVp,
+        heightVp,
+        originLeftPx,
+        originTopPx
+      );
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_ORIENTATION, crease.orientation);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_TOP_VP, crease.topVp);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_BOTTOM_VP, crease.bottomVp);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_LEFT_VP, crease.leftVp);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_RIGHT_VP, crease.rightVp);
+    } catch {
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_ORIENTATION, 'none');
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_TOP_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_BOTTOM_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_LEFT_VP, 0);
+      AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_CREASE_RIGHT_VP, 0);
+    }
+  }
+
+  /** 供根页面在布局尺寸变化（如折叠屏开合、旋转、分屏）时同步刷新安全区与折叠姿态。 */
+  static refreshFormFactorState(): void {
+    const inst = EntryAbility.activeAbility;
+    const win = EntryAbility.mainWindow ?? EntryAbility.mainWin;
+    if (!inst) {
+      return;
+    }
+    if (win) {
+      inst.updateAvoidAreas(win);
+      inst.updateFoldableState(win);
+    }
+  }
+
+  /** 注册折叠屏姿态、显示模式、屏幕切换与窗口状态监听；重复注册前先解绑防止泄露。 */
+  private registerFormFactorListeners(win: window.Window): void {
+    this.unregisterFormFactorListeners(win);
+    const refreshFromWindow = (): void => {
+      try {
+        const props = win.getWindowProperties();
+        if (props && props.windowRect && props.windowRect.width > 0) {
+          this.updateWindowMetricsFromPx(props.windowRect.width, props.windowRect.height, win);
+        }
+      } catch {
+        // ignore transient window property error
+      }
+      this.updateAvoidAreas(win);
+      this.updateFoldableState(win);
+    };
+    const refreshWithPostLayoutCheck = (): void => {
+      refreshFromWindow();
+      setTimeout(() => {
+        if (EntryAbility.activeAbility === this) {
+          refreshFromWindow();
+        }
+      }, 180);
+    };
+
+    try {
+      const sizeListener = (size: window.Size): void => {
+        if (size && size.width > 0) {
+          this.updateWindowMetricsFromPx(size.width, size.height, win);
+          this.updateAvoidAreas(win);
+          this.updateFoldableState(win);
+        }
+      };
+      win.on('windowSizeChange', sizeListener);
+      this.windowSizeListener = sizeListener;
+    } catch {
+      // ignore listener registration failure
+    }
+    try {
+      const avoidListener = (_opts: window.AvoidAreaOptions): void => {
+        this.updateAvoidAreas(win);
+      };
+      win.on('avoidAreaChange', avoidListener);
+      this.avoidAreaListener = avoidListener;
+    } catch {
+      // ignore listener registration failure
+    }
+    try {
+      const statusListener = (status: window.WindowStatusType): void => {
+        this.updateWindowStatus(status);
+        refreshWithPostLayoutCheck();
+      };
+      win.on('windowStatusChange', statusListener);
+      this.windowStatusListener = statusListener;
+    } catch {
+      // ignore windowStatusChange registration on older runtimes
+    }
+    try {
+      const foldListener = (_status: display.FoldStatus): void => {
+        refreshWithPostLayoutCheck();
+      };
+      display.on('foldStatusChange', foldListener);
+      this.foldStatusListener = foldListener;
+    } catch {
+      // ignore on non-foldable or restricted runtimes
+    }
+    try {
+      const modeListener = (_mode: display.FoldDisplayMode): void => {
+        refreshWithPostLayoutCheck();
+      };
+      display.on('foldDisplayModeChange', modeListener);
+      this.foldDisplayModeListener = modeListener;
+    } catch {
+      // ignore on non-foldable or restricted runtimes
+    }
+    try {
+      const dispListener = (_displayId: number): void => {
+        refreshWithPostLayoutCheck();
+      };
+      display.on('change', dispListener);
+      this.displayChangeListener = dispListener;
+    } catch {
+      // ignore display change listener failure
+    }
+  }
+
+  /** 解绑窗口尺寸、安全区、窗口形态与折叠屏姿态监听。 */
+  private unregisterFormFactorListeners(win?: window.Window | null): void {
+    const targetWin = win ?? EntryAbility.mainWindow ?? EntryAbility.mainWin;
+    if (targetWin) {
+      if (this.windowSizeListener) {
+        try { targetWin.off('windowSizeChange', this.windowSizeListener); } catch {}
+        this.windowSizeListener = null;
+      }
+      if (this.avoidAreaListener) {
+        try { targetWin.off('avoidAreaChange', this.avoidAreaListener); } catch {}
+        this.avoidAreaListener = null;
+      }
+      if (this.windowStatusListener) {
+        try { targetWin.off('windowStatusChange', this.windowStatusListener); } catch {}
+        this.windowStatusListener = null;
+      }
+    }
+    if (this.foldStatusListener) {
+      try { display.off('foldStatusChange', this.foldStatusListener); } catch {}
+      this.foldStatusListener = null;
+    }
+    if (this.foldDisplayModeListener) {
+      try { display.off('foldDisplayModeChange', this.foldDisplayModeListener); } catch {}
+      this.foldDisplayModeListener = null;
+    }
+    if (this.displayChangeListener) {
+      try { display.off('change', this.displayChangeListener); } catch {}
+      this.displayChangeListener = null;
+    }
+  }
+
+  /** 初始化主窗口、全屏与键盘避让，并监听尺寸、安全区、窗口形态与折叠屏变化。 */
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    EntryAbility.activeAbility = this;
     this.agentWindowStageAvailable = true;
     this.syncAgentPresentation();
     try {
@@ -388,6 +607,12 @@ export default class EntryAbility extends UIAbility {
           this.updateWindowMetricsFromPx(syncProps.windowRect.width, syncProps.windowRect.height, syncWin);
         }
         this.updateAvoidAreas(syncWin);
+        try {
+          this.updateWindowStatus(syncWin.getWindowStatus());
+        } catch {
+          // ignore on older runtimes
+        }
+        this.updateFoldableState(syncWin);
       }
     } catch {
       // fallback to async main window
@@ -408,6 +633,7 @@ export default class EntryAbility extends UIAbility {
             win.setWindowLayoutFullScreen(true).then(() => {
               EntryAbility.syncWindowAppearance(AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true);
               this.updateAvoidAreas(win);
+              this.updateFoldableState(win);
             }).catch(() => {});
             EntryAbility.syncWindowAppearance(AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_IS_DARK) ?? true);
             const props = win.getWindowProperties();
@@ -415,15 +641,13 @@ export default class EntryAbility extends UIAbility {
               this.updateWindowMetricsFromPx(props.windowRect.width, props.windowRect.height, win);
             }
             this.updateAvoidAreas(win);
-            win.on('windowSizeChange', (size: window.Size) => {
-              if (size && size.width > 0) {
-                this.updateWindowMetricsFromPx(size.width, size.height, win);
-                this.updateAvoidAreas(win);
-              }
-            });
-            win.on('avoidAreaChange', (_opts: window.AvoidAreaOptions) => {
-              this.updateAvoidAreas(win);
-            });
+            try {
+              this.updateWindowStatus(win.getWindowStatus());
+            } catch {
+              // ignore on older runtimes
+            }
+            this.updateFoldableState(win);
+            this.registerFormFactorListeners(win);
           } catch {
             // ignore avoid area or listener setup failure
           }
@@ -432,10 +656,14 @@ export default class EntryAbility extends UIAbility {
     });
   }
 
-  /** 窗口销毁先撤销本实例秘密展示资格，再清理加载标记和外观基线。 */
+  /** 窗口销毁先撤销本实例秘密展示资格，再清理监听、加载标记和外观基线。 */
   onWindowStageDestroy(): void {
     this.agentWindowStageAvailable = false;
     this.syncAgentPresentation();
+    this.unregisterFormFactorListeners();
+    if (EntryAbility.activeAbility === this) {
+      EntryAbility.activeAbility = null;
+    }
     EntryAbility.windowLoaded = false;
     EntryAbility.lastAppliedColorMode = null;
   }

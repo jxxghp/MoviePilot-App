@@ -994,6 +994,7 @@ export struct HarmonyMediaDetailPage {
                 }
               }
               .width('100%')
+              .constraintSize({ maxWidth: 540 })
               .height(48)
               .borderRadius(24)
               .backgroundColor(this.accentHex)
@@ -1083,8 +1084,12 @@ export struct HarmonyMediaDetailPage {
               }
             }
             .width('100%')
+            .constraintSize({ maxWidth: 540 })
           }
+          .width('100%')
+          .constraintSize({ maxWidth: HarmonyAdaptiveLayout.DETAIL_BODY_MAX_WIDTH_VP })
           .padding({ left: 16, right: 16 })
+          .alignItems(HorizontalAlign.Start)
 
           if (this.statusMsg.length > 0) {
             Text(this.statusMsg)
@@ -1132,6 +1137,7 @@ export struct HarmonyMediaDetailPage {
             }
             .alignItems(HorizontalAlign.Start)
             .width('100%')
+            .constraintSize({ maxWidth: HarmonyAdaptiveLayout.DETAIL_BODY_MAX_WIDTH_VP })
             .padding({ left: 18, right: 18, top: 2, bottom: 2 })
 
             // 剧集分季与横滑 16:9 分集卡片
@@ -1203,6 +1209,7 @@ export struct HarmonyMediaDetailPage {
             }
           }
         }
+        .alignItems(HorizontalAlign.Start)
         .padding({ bottom: Math.max(48, this.safeBottomVp + 28) })
       }
       .align(Alignment.Top)

@@ -4,6 +4,7 @@ import {
 } from '@moviepilot/core_rust_bridge';
 import {
   CinematicPanel,
+  HarmonyAdaptiveLayout,
   HarmonyAppearanceStore,
   HarmonyPageHeader,
   HarmonyThemeColors,
@@ -46,6 +47,10 @@ export struct HarmonyMoreHubPage {
   @StorageLink(HarmonyAppearanceStore.KEY_PURE_BLACK) pureBlack: boolean = false;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_BREAKPOINT) breakpoint: string = 'sm';
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @StorageProp(MoviePilotRepository.KEY_APP_RESOURCE_SEARCH_ENABLE) resourceSearchEnable: boolean = true;
   /** 当前连接的实例地址，用于在存储卡片展示域名。 */
   @Prop serverUrl: string = '';
@@ -110,9 +115,26 @@ export struct HarmonyMoreHubPage {
     return [];
   }
 
-  /** 按窗口宽度设置每行工具数。 */
+  /** 计算主内容区域可用宽度（扣除宽屏侧边栏与两侧安全区）。 */
+  private contentWidth(): number {
+    return HarmonyAdaptiveLayout.contentWidthVp(
+      this.windowWidthVp,
+      this.safeLeftVp,
+      this.safeRightVp,
+      HarmonyAdaptiveLayout.shouldUseSideNavRail(this.windowWidthVp, this.windowHeightVp)
+    );
+  }
+
+  /** 按真实可用宽度设置每行工具数（宽屏 6 列，窄屏/方屏 3 列）。 */
   private toolColumnsTemplate(): string {
-    return this.breakpoint === 'lg' ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr';
+    return this.contentWidth() >= 720 ? '1fr 1fr 1fr 1fr 1fr 1fr' : '1fr 1fr 1fr';
+  }
+
+  /** 平板/大折叠宽屏下将两组菜单并排双栏展示。 */
+  private useTwoColumnGroups(): boolean {
+    return HarmonyAdaptiveLayout.isWideTwoPane(this.contentWidth(), this.windowHeightVp) &&
+      this.mediaEntries().length > 0 &&
+      this.systemExtensionEntries().length > 0;
   }
 
   /** 仅展示当前实例和账号开放的媒体管理入口。 */
@@ -216,59 +238,80 @@ export struct HarmonyMoreHubPage {
       })
 
       Scroll(this.mainScroller) {
-        Column({ space: 18 }) {
-          if (this.quickTools().length > 0) {
-            Column({ space: 8 }) {
-              Text(this.t('常用功能'))
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(mpSecondaryText(this.isDark))
-                .padding({ left: 6 })
-                .width('100%')
+        Column() {
+          Column({ space: 18 }) {
+            if (this.quickTools().length > 0) {
+              Column({ space: 8 }) {
+                Text(this.t('常用功能'))
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .padding({ left: 6 })
+                  .width('100%')
 
-              Grid() {
-                ForEach(this.quickTools(), (item: HarmonyQuickToolItem) => {
-                  GridItem() {
-                    Column() {
-                      CinematicPanel({ panelPadding: 12, cornerRadius: 18, interactive: true }) {
-                        Column({ space: 8 }) {
-                          SymbolGlyph($r(item.symbolName))
-                            .fontSize(21)
-                            .fontColor([mpPrimaryText(this.isDark)])
-                          Text(this.t(item.title))
-                            .fontSize(12.5)
-                            .fontWeight(FontWeight.Medium)
-                            .fontColor(mpPrimaryText(this.isDark))
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
+                Grid() {
+                  ForEach(this.quickTools(), (item: HarmonyQuickToolItem) => {
+                    GridItem() {
+                      Column() {
+                        CinematicPanel({ panelPadding: 12, cornerRadius: 18, interactive: true }) {
+                          Column({ space: 8 }) {
+                            SymbolGlyph($r(item.symbolName))
+                              .fontSize(21)
+                              .fontColor([mpPrimaryText(this.isDark)])
+                            Text(this.t(item.title))
+                              .fontSize(12.5)
+                              .fontWeight(FontWeight.Medium)
+                              .fontColor(mpPrimaryText(this.isDark))
+                              .maxLines(1)
+                              .textOverflow({ overflow: TextOverflow.Ellipsis })
+                          }
+                          .width('100%')
+                          .constraintSize({ minHeight: 52 })
+                          .justifyContent(FlexAlign.Center)
+                          .alignItems(HorizontalAlign.Center)
                         }
-                        .width('100%')
-                        .constraintSize({ minHeight: 52 })
-                        .justifyContent(FlexAlign.Center)
-                        .alignItems(HorizontalAlign.Center)
                       }
+                      .width('100%')
+                      .accessibilityText(this.t(item.title))
+                      .onClick(() => this.onSelectRoute(item.id))
                     }
-                    .width('100%')
-                    .accessibilityText(this.t(item.title))
-                    .onClick(() => this.onSelectRoute(item.id))
-                  }
-                }, (item: HarmonyQuickToolItem) => item.id)
-              }
-              .columnsTemplate(this.toolColumnsTemplate())
-              .columnsGap(10)
-              .rowsGap(10)
-              .width('100%')
-            }.width('100%')
-          }
+                  }, (item: HarmonyQuickToolItem) => item.id)
+                }
+                .columnsTemplate(this.toolColumnsTemplate())
+                .columnsGap(10)
+                .rowsGap(10)
+                .width('100%')
+              }.width('100%')
+            }
 
-          if (this.mediaEntries().length > 0) {
-            this.menuGroup(this.t(this.resourceSearchEnable ? '资源与整理' : '整理与目录'), this.mediaEntries())
+            if (this.useTwoColumnGroups()) {
+              Row({ space: 16 }) {
+                Column() {
+                  this.menuGroup(this.t(this.resourceSearchEnable ? '资源与整理' : '整理与目录'), this.mediaEntries())
+                }
+                .layoutWeight(1)
+                Column() {
+                  this.menuGroup(this.t('系统与扩展'), this.systemExtensionEntries())
+                }
+                .layoutWeight(1)
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Top)
+            } else {
+              if (this.mediaEntries().length > 0) {
+                this.menuGroup(this.t(this.resourceSearchEnable ? '资源与整理' : '整理与目录'), this.mediaEntries())
+              }
+              if (this.systemExtensionEntries().length > 0) {
+                this.menuGroup(this.t('系统与扩展'), this.systemExtensionEntries())
+              }
+            }
           }
-          if (this.systemExtensionEntries().length > 0) {
-            this.menuGroup(this.t('系统与扩展'), this.systemExtensionEntries())
-          }
+          .width('100%')
+          .constraintSize({ maxWidth: HarmonyAdaptiveLayout.HUB_MAX_WIDTH_VP })
+          .padding({ left: 16, right: 16, top: 8, bottom: 128 })
         }
-        .padding({ left: 16, right: 16, top: 8, bottom: 128 })
+        .width('100%')
+        .alignItems(HorizontalAlign.Center)
       }
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
