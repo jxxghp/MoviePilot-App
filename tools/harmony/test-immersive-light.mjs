@@ -104,11 +104,13 @@ test('HarmonyOS codebase enforces clean ImmersiveMaterial pipeline across module
   assert.match(dlSource, /uiMaterial\.Material\.empty/);
   assert.match(dlSource, /RenderStrategy\.OFFSCREEN/);
 
-  // Ensure API 26 branch does NOT call applyFallbackSurface before systemMaterial
+  // Ensure custom container modifier uses hardware optical backgroundEffect + pointLight
+  // instead of out-of-scope CommonMethod.systemMaterial (which ACE rejects on generic Stack/Column)
   const applyFn = dlSource.slice(dlSource.indexOf('applyNormalAttribute('), dlSource.indexOf('applyPressedAttribute('));
-  const immersiveIdx = applyFn.indexOf("if (tier === 'harmonyos7_immersive')");
-  const fallbackIdx = applyFn.indexOf('this.applyFallbackSurface(instance);');
-  assert.ok(immersiveIdx > 0 && fallbackIdx > immersiveIdx, 'API 26 branch must precede fallback surface to prevent BlurStyle/backgroundColor conflict');
+  assert.equal(applyFn.includes('instance.systemMaterial('), false, 'Generic HarmonySurfaceModifier must not call out-of-scope instance.systemMaterial');
+  assert.match(applyFn, /applyOpticalSurface\(instance\)/);
+  assert.match(applyFn, /pointLight\(/);
+  assert.match(dlSource, /instance\.backgroundEffect\(/);
 
   // Verify entry and tv_entry module.json5 both declare UIMaterial enable metadata
   for (const modRel of ['harmony/entry/src/main/module.json5', 'harmony/tv_entry/src/main/module.json5']) {

@@ -599,10 +599,12 @@ export struct HarmonyPillTabBar {
       .padding({ left: equalWidth ? 8 : 18, right: equalWidth ? 8 : 18 })
       .justifyContent(FlexAlign.Center)
       .borderRadius(21)
-      .backgroundColor(this.selectedIndex === idx ? this.accentHex : Color.Transparent)
-      .attributeModifier(this.selectedIndex === idx
-        ? undefined
-        : new HarmonySurfaceModifier(this.isDark, 'pill', 21, this.accentHex, true, this.dynamicLight))
+      .backgroundColor(this.selectedIndex === idx ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
+      .border({
+        width: this.selectedIndex === idx ? 0 : 0.65,
+        color: this.selectedIndex === idx ? Color.Transparent : HarmonyThemeColors.borderSubtle(this.isDark),
+        radius: 21
+      })
       .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
       .hoverEffect(HoverEffect.Highlight)
       .focusable(true)
@@ -1141,9 +1143,13 @@ export struct HarmonySideNavRail {
             .backgroundColor(this.selectedTab === tab
               ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '30' : '1E')
               : Color.Transparent)
-            .attributeModifier(this.selectedTab === tab
-              ? new HarmonySurfaceModifier(this.isDark, 'pill', this.isCompact() ? 14 : 18, this.accentHex, true, this.dynamicLight)
-              : undefined)
+            .border({
+              width: this.selectedTab === tab ? 0.75 : 0,
+              color: this.selectedTab === tab
+                ? HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '66' : '44')
+                : Color.Transparent,
+              radius: this.isCompact() ? 14 : 18
+            })
             .hoverEffect(HoverEffect.Highlight)
             .focusable(true)
             .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))

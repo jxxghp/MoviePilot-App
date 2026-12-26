@@ -193,9 +193,6 @@ export struct TvPillButton {
       width: this.focused ? 1.5 : (this.primary || this.ghost ? 0 : 0.8),
       color: this.focused ? '#FFFFFF' : (this.destructive ? '#44FF6B7A' : TvColors.HAIRLINE)
     })
-    .attributeModifier((!this.focused && !this.primary && !this.ghost && !this.destructive && !this.selected)
-      ? new HarmonySurfaceModifier(true, 'pill', 22, TvColors.ACCENT, true, true)
-      : undefined)
     .scale({ x: this.focused ? 1.05 : 1.0, y: this.focused ? 1.05 : 1.0 })
     .animation({ duration: 180, curve: Curve.EaseOut })
     .focusable(true)

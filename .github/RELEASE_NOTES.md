@@ -8,6 +8,7 @@ MoviePilot **2.2.0** 正式发布 **Apple TV（tvOS）、Android TV 与鸿蒙智
   - **Android TV**：独立 Leanback 模块（`com.moviepilot.app.tv`，可与手机版并行安装），内置 D-Pad 焦点弹簧缩放、NSD 局域网自动发现与 MPV 4K 硬件解码/弹幕播放；同时彻底精简移除 Android 手机端内原有的 TV 专用适配代码，让手机与大屏职责清晰分离。
   - **HarmonyOS NEXT 智慧屏**：独立 `tv_entry` 模块（`deviceTypes: ["tv"]`），内置原生 `QRCode` 局域网免密配对、方向键焦点导航与基于 `@kit.MediaKit` `AVPlayer` + `XComponent` 的 4K 硬件解码与全屏歌词播控。
 - **三端手机 App 统一扫一扫免密授权三大电视端**：iOS / iPadOS、Android 与 HarmonyOS NEXT 均在「更多 → 账号安全 → 连接电视端」（或设置中心入口）提供统一原生扫码配对入口，兼容 Apple TV、Android TV 与鸿蒙智慧屏。仅接受同一局域网配对端点，并在确认卡片核对电视地址、6 位屏幕配对码与当前账号后才发起无重定向一次性令牌授权；同时保留系统相机网页配对兜底与家庭多成员切换。
+- **HarmonyOS NEXT 平板与折叠屏全形态适配及沉浸光感升级**：入口包正式声明支持手机、折叠屏与平板（`deviceTypes: ["phone", "tablet"]`、`fullscreen / split / floating` 多窗），完整接入折合/展开/三折叠状态与物理折痕避让，实现外屏 4+1 底栏与内屏/平板侧栏零状态丢失无缝切换、半折叠横屏「悬停观影 / 悬停音乐」分屏播控；全面适配 HarmonyOS 7（API 26）官方 `ImmersiveMaterial`（应用级开关 + 全量半模态弹窗沉浸材质 + 沉浸软键盘）及硬件光学毛玻璃与 `hdsEffect.pointLight` 动态受光，并在「主题与外观」提供「沉浸动态光感」开关。
 - **支持跨渠道 AI 助手会话延续**：移动端支持直接继续在其他渠道发起的 AI 智能助手会话，修复 Android 切回会话等待停止确认时误报新消息的问题。
 - **Apple 生态目录统一重构**：将原 `ios/` 顶层目录整合为 `apple/`，统一承接 iOS、iPadOS、WidgetKit、Apple TV 与 Top Shelf 共享原生工程与核心库。
 

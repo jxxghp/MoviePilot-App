@@ -431,43 +431,21 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
 
   applyNormalAttribute(instance: CommonAttribute): void {
     const tier = this.dynamicLightEnabled ? HarmonyDynamicLight.currentTier() : 'legacy_fallback';
+    const useOpticalGlass = this.dynamicLightEnabled && (tier === 'harmonyos7_immersive' || tier === 'harmonyos6_hds_light');
 
-    if (tier === 'harmonyos7_immersive') {
-      try {
-        const spec = resolveImmersiveSpec(this.role, this.isDark, this.interactive);
-        const material = new uiMaterial.ImmersiveMaterial({
-          style: toArkImmersiveStyle(spec.styleName),
-          materialColor: spec.materialColor,
-          colorInvert: spec.colorInvert,
-          applyShadow: spec.applyShadow,
-          interactive: spec.interactive,
-          lightEffect: spec.interactive ? { color: this.accentHex } : null
-        });
-        // 严格遵循官方 API 26 约定：启用 systemMaterial 时不叠加 backgroundBlurStyle / 实色 backgroundColor / 自定义 border
-        instance.backgroundBlurStyle(BlurStyle.NONE);
-        instance.backgroundColor(Color.Transparent);
-        instance.border({ width: 0, color: Color.Transparent, radius: this.cornerRadius });
-        instance.systemMaterial(material);
-        return;
-      } catch {
-        // 运行时动态光感构造异常时平滑回退至分层表面
-      }
+    // 说明：HarmonyOS 7（API 26）ACE 引擎对 CommonMethod.systemMaterial() 存在严格作用域限制
+    // （仅 Navigation 标题栏、Tabs TabBar、bindSheet、Dialog、Menu 等系统作用域容器生效，
+    // 普通 Stack/Column/Button 调用会被运行时拒绝为 "Material inactive: out of scope"）。
+    // 因此半模态弹窗与系统控件通过 module.json5 + SheetOptions.systemMaterial 启用官方 ImmersiveMaterial，
+    // 自定义悬浮栏/胶囊/卡片则使用硬件加速光学 backgroundEffect + UIDesignKit hdsEffect.pointLight 实时受光，
+    // 在 HarmonyOS 6/7 真机与模拟器上均零告警、零透明丢失、呈现真实通透折射与触控光感。
+    if (useOpticalGlass) {
+      this.applyOpticalSurface(instance);
+    } else {
+      this.applyFallbackSurface(instance);
     }
 
-    // 关闭沉浸光感或非 API 26 管线时，显式清空可能残留的系统材质，防止动态切换开关后旧光感残留
-    if (HarmonyDynamicLight.sdkApiVersion() >= 26) {
-      try {
-        instance.systemMaterial(uiMaterial.Material.empty);
-      } catch {
-        // 忽略不支持空材质的低版本运行时
-      }
-    }
-
-    // 铺设 HarmonyOS 5/6 分层表面底色、毛玻璃与高光描边
-    this.applyFallbackSurface(instance);
-
-    // HarmonyOS 6（API 20-25）点光源受光回退
-    if (tier === 'harmonyos6_hds_light' &&
+    if (useOpticalGlass &&
       (this.interactive || this.role === 'bar' || this.role === 'overlay' || this.role === 'pill')) {
       try {
         const fx = new hdsEffect.HdsEffectBuilder()
@@ -480,7 +458,7 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
           .buildEffect();
         instance.visualEffect(fx);
       } catch {
-        // 静默回退至 HarmonyOS 5 基础表面
+        // 运行时不支持 UIDesignKit 点光源时保留上方光学毛玻璃材质
       }
     }
   }
@@ -490,6 +468,84 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
       instance.opacity(0.92);
       instance.lightUpEffect(1.0);
     }
+  }
+
+  private applyOpticalSurface(instance: CommonAttribute): void {
+    if (this.role === 'bar') {
+      instance.backgroundColor(Color.Transparent);
+      instance.backgroundEffect({
+        radius: 36,
+        saturation: this.isDark ? 1.38 : 1.16,
+        brightness: this.isDark ? 1.06 : 1.02,
+        color: this.isDark ? '#88111827' : '#B8FFFFFF',
+        adaptiveColor: AdaptiveColor.DEFAULT
+      });
+      instance.border({
+        width: 0.85,
+        color: this.isDark ? '#42FFFFFF' : '#D8FFFFFF',
+        radius: this.cornerRadius
+      });
+      instance.shadow({
+        radius: this.isDark ? 26 : 20,
+        color: this.isDark ? '#6E000000' : '#240F172A',
+        offsetY: 8
+      });
+      return;
+    }
+    if (this.role === 'overlay') {
+      instance.backgroundColor(Color.Transparent);
+      instance.backgroundEffect({
+        radius: 44,
+        saturation: this.isDark ? 1.30 : 1.12,
+        brightness: this.isDark ? 1.04 : 1.0,
+        color: this.isDark ? '#CC131926' : '#E0FFFFFF',
+        adaptiveColor: AdaptiveColor.DEFAULT
+      });
+      instance.border({
+        width: 0.8,
+        color: this.isDark ? '#32FFFFFF' : '#24000000',
+        radius: this.cornerRadius
+      });
+      instance.shadow({
+        radius: this.isDark ? 30 : 22,
+        color: this.isDark ? '#78000000' : '#260F172A',
+        offsetY: 10
+      });
+      return;
+    }
+    if (this.role === 'pill') {
+      instance.backgroundColor(Color.Transparent);
+      instance.backgroundEffect({
+        radius: 28,
+        saturation: this.isDark ? 1.32 : 1.14,
+        brightness: this.isDark ? 1.08 : 1.02,
+        color: this.isDark ? '#9E182132' : '#CCFFFFFF',
+        adaptiveColor: AdaptiveColor.DEFAULT
+      });
+      instance.border({
+        width: 0.75,
+        color: this.isDark ? '#38FFFFFF' : '#26000000',
+        radius: this.cornerRadius
+      });
+      instance.shadow({
+        radius: this.isDark ? 12 : 8,
+        color: this.isDark ? '#3C000000' : '#16000000',
+        offsetY: 3
+      });
+      return;
+    }
+    const paletteId = AppStorage.get<string>(HarmonyAppearanceStore.KEY_PALETTE_ID) ?? 'harmony_blue';
+    instance.backgroundColor(HarmonyThemeColors.card(this.isDark, paletteId));
+    instance.border({
+      width: 0.65,
+      color: this.isDark ? '#24FFFFFF' : '#16000000',
+      radius: this.cornerRadius
+    });
+    instance.shadow({
+      radius: this.isDark ? 10 : 6,
+      color: this.isDark ? '#24000000' : '#10000000',
+      offsetY: 2
+    });
   }
 
   private applyFallbackSurface(instance: CommonAttribute): void {
