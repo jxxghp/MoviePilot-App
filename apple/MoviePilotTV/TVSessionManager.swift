@@ -497,10 +497,11 @@ final class TVSessionManager: ObservableObject {
           guard let self, let listener else { return }
           if case .ready = newState, let port = listener.port?.rawValue {
             let host = Self.localWiFiIPv4() ?? "127.0.0.1"
-            let urlStr = "http://\(host):\(port)/pair?t=\(self.pairingToken)"
+            let compactCode = self.pairingCode.replacingOccurrences(of: " ", with: "")
+            let urlStr = "http://\(host):\(port)/pair?t=\(self.pairingToken)&code=\(compactCode)"
             self.pairingURLString = urlStr
             self.pairingQRImage = Self.generateQRCode(from: urlStr)
-            self.pairingStatusMessage = "打开手机相机扫一扫即可配对"
+            self.pairingStatusMessage = "打开手机相机或 MoviePilot App 扫一扫"
           } else if case .failed = newState {
             self.pairingStatusMessage = "局域网配对服务启动失败，请使用手动登录"
           }
@@ -595,6 +596,7 @@ final class TVSessionManager: ObservableObject {
         ok = await login(serverURL: serverURL, username: user, password: pass)
       }
       if ok {
+        pairingToken = ""
         sendHTTP(connection: connection, status: "200 OK", contentType: "application/json", body: "{\"ok\":true}")
       } else {
         let msg = (loginError ?? "验证失败").replacingOccurrences(of: "\"", with: "'")

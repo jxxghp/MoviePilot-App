@@ -24,6 +24,7 @@ struct NativeSettingsHubPage: View {
   @State private var showsNotificationSettings = false
   @State private var showsWidgetSettings = false
   @State private var showsPasskeySettings = false
+  @State private var showsTVPairing = false
   @State private var showsGitHubAuthorization = false
   @State private var showsServerUpdate = false
   @State private var showsClientUpdate = false
@@ -117,6 +118,9 @@ struct NativeSettingsHubPage: View {
     }
     .sheet(isPresented: $showsPasskeySettings) {
       NativePasskeySettingsSheet(session: session).nativeAdaptiveSheetSizing()
+    }
+    .sheet(isPresented: $showsTVPairing) {
+      NativeTVPairingSheet(session: session, snapshot: snapshot).nativeAdaptiveSheetSizing()
     }
     .sheet(isPresented: $showsWidgetSettings) {
       NativeWidgetSettingsSheet(session: session)
@@ -362,6 +366,11 @@ struct NativeSettingsHubPage: View {
   private var accountSecuritySection: some View {
     let host = session.instance.address.url.host ?? session.instance.address.url.absoluteString
     return settingsGroup(t("账号安全")) {
+      navRow(
+        title: t("连接 Apple TV"), subtitle: t("扫一扫免密授权电视端"), symbol: "appletv",
+        id: "native-settings-tv-pairing"
+      ) { showsTVPairing = true }
+      settingsRowDivider
       if NativePasskeyAuthenticator.isAvailable {
         navRow(
           title: t("通行密钥"), subtitle: t("管理当前账号的登录密钥"), symbol: "key",

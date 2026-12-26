@@ -51,6 +51,85 @@ public final class NativeSession {
     return (instance.address, accessToken)
   }
 
+  /// 向局域网内经用户明确确认的 Apple TV 配对端点发送当前实例地址与访问令牌，实现免密登录。
+  /// 严禁跟随重定向，严禁向公网主机发送令牌。
+  public func authorizeTVPairing(
+    _ target: TVPairingTarget,
+    session customSession: URLSession? = nil
+  ) async throws {
+    try checkActive()
+    guard TVPairingTarget.isLocalNetworkHost(target.host) else {
+      throw TVPairingAuthorizationError.untrustedHost
+    }
+
+    var request = URLRequest(url: target.submitURL)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 10
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+    let normalizedServer = instance.address.url.absoluteString.trimmingCharacters(
+      in: CharacterSet(charactersIn: "/")
+    )
+    let payload: [String: String] = [
+      "token": target.token,
+      "server": normalizedServer,
+      "access_token": accessToken,
+    ]
+    request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+
+    let httpSession: URLSession
+    let shouldInvalidate: Bool
+    if let customSession {
+      httpSession = customSession
+      shouldInvalidate = false
+    } else {
+      let config = URLSessionConfiguration.ephemeral
+      config.timeoutIntervalForRequest = 10
+      config.timeoutIntervalForResource = 12
+      config.httpCookieStorage = nil
+      config.httpShouldSetCookies = false
+      httpSession = URLSession(
+        configuration: config,
+        delegate: TVPairingNoRedirectDelegate(),
+        delegateQueue: nil
+      )
+      shouldInvalidate = true
+    }
+    defer {
+      if shouldInvalidate {
+        httpSession.finishTasksAndInvalidate()
+      }
+    }
+
+    let data: Data
+    let response: URLResponse
+    do {
+      (data, response) = try await httpSession.data(for: request)
+    } catch {
+      throw TVPairingAuthorizationError.unreachable
+    }
+
+    guard let http = response as? HTTPURLResponse else {
+      throw TVPairingAuthorizationError.unreachable
+    }
+
+    struct PairingResponse: Decodable {
+      let ok: Bool?
+      let message: String?
+    }
+    let decoded = try? JSONDecoder().decode(PairingResponse.self, from: data)
+    if (200...299).contains(http.statusCode), decoded?.ok == true {
+      return
+    }
+    if http.statusCode == 403 {
+      throw TVPairingAuthorizationError.expired
+    }
+    let msg = decoded?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+    throw TVPairingAuthorizationError.rejected(
+      (msg?.isEmpty == false) ? msg! : "Apple TV 验证失败，请刷新电视二维码后重试"
+    )
+  }
+
   /// 运行时同步最新界面语言至底层网络客户端，使后续 API 与 SSE 请求立即生效。
   public func updateLanguage(_ value: AppLanguage) {
     api.updateLanguage(value)
@@ -335,6 +414,39 @@ public final class NativeSession {
       onInvalidated(scope, .api(.unauthorized))
     }
     throw error
+  }
+}
+
+/// Apple TV 局域网免密配对错误类型。
+public enum TVPairingAuthorizationError: LocalizedError, Equatable, Sendable {
+  case untrustedHost
+  case unreachable
+  case expired
+  case rejected(String)
+
+  public var errorDescription: String? {
+    switch self {
+    case .untrustedHost:
+      return "仅允许向同一局域网内的 Apple TV 发起免密配对"
+    case .unreachable:
+      return "无法连接到 Apple TV，请确认手机与电视位于同一局域网"
+    case .expired:
+      return "配对二维码已过期，请在 Apple TV 上刷新二维码后重新扫描"
+    case .rejected(let message):
+      return message
+    }
+  }
+}
+
+private final class TVPairingNoRedirectDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest,
+    completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
   }
 }
 

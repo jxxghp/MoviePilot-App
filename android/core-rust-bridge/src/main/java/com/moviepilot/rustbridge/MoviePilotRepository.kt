@@ -10442,6 +10442,17 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             ?: fallback
     }
 
+    /** 向局域网内经用户确认的 Apple TV 配对端点发送当前实例地址与访问令牌，实现免密登录。 */
+    suspend fun authorizeTVPairing(target: TVPairingTarget): Result<Unit> {
+        val auth = synchronized(sessionLock) { _session.value as? SessionState.Authenticated }
+            ?: return Result.failure(IllegalStateException("当前未登录，无法授权 Apple TV"))
+        return TVPairingSubmitter.submit(
+            target = target,
+            serverUrl = auth.serverUrl,
+            accessToken = auth.token,
+        )
+    }
+
     companion object {
         private const val AGENT_PREFERENCES = "mp_agent_state_v3"
         private val sharedRepositories = java.util.WeakHashMap<Context, MoviePilotRepository>()

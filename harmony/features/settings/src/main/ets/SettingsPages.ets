@@ -4,6 +4,7 @@ import { SubtitleFontsSheet } from './SubtitleFontsSheet';
 import { WidgetBackgroundSheet } from './WidgetBackgroundSheet';
 import { LengthMetrics } from '@kit.ArkUI';
 import { NativePasskeySettingsSheet } from './NativePasskeySettingsSheet';
+import { TvPairingSheet } from './TvPairingSheet';
 import { StorageEditorSheet } from './StorageEditorSheet';
 import { ChannelSettingsSheet } from './ChannelSettingsSheet';
 import { ChannelAuthorizationSheet } from './ChannelAuthorizationSheet';
@@ -2705,6 +2706,7 @@ export struct HarmonySettingsHubPage {
   @Prop userName: string = 'admin';
   @Prop isSuperuser: boolean = true;
   @State private showPasskeySettingsSheet: boolean = false;
+  @State private showTvPairingSheet: boolean = false;
   @State private stats: MpDashboardStats = {
     movieCount: 0, tvCount: 0, episodeCount: 0, userCount: 0,
     storageUsedBytes: 0, storageTotalBytes: 0,
@@ -4944,6 +4946,17 @@ export struct HarmonySettingsHubPage {
   @Builder
   private passkeySettingsSheetBuilder() {
     NativePasskeySettingsSheet({ isDark: this.isDark, onClose: () => { this.showPasskeySettingsSheet = false; } })
+  }
+
+  /** 扫一扫配对 Apple TV 免密授权半模态。 */
+  @Builder
+  private tvPairingSheetBuilder() {
+    TvPairingSheet({
+      isDark: this.isDark,
+      serverUrl: this.serverUrl,
+      userName: this.userName,
+      onClose: () => { this.showTvPairingSheet = false; }
+    })
   }
 
   @Builder
@@ -9651,6 +9664,14 @@ export struct HarmonySettingsHubPage {
             CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
               Column() {
                 HarmonySettingsRow({
+                  title: this.settingsText('连接 Apple TV'),
+                  sub: this.settingsText('扫一扫免密授权电视端'),
+                  symbolName: 'sys.symbol.qrcode',
+                  symbolTint: this.accentHex,
+                  onTap: () => { this.showTvPairingSheet = true; }
+                })
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                HarmonySettingsRow({
                   title: this.settingsText('通行密钥'),
                   sub: this.settingsText('管理当前账号的登录密钥'),
                   symbolName: 'sys.symbol.key',
@@ -9903,6 +9924,12 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       })
       Blank().width(0).height(0).bindSheet($$this.showPasskeySettingsSheet, this.passkeySettingsSheetBuilder(), {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR, showClose: false, dragBar: true,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      })
+      Blank().width(0).height(0).bindSheet($$this.showTvPairingSheet, this.tvPairingSheetBuilder(), {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR, showClose: false, dragBar: true,

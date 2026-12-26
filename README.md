@@ -48,7 +48,7 @@ MoviePilot-App/
 
 - **地道原生视觉与交互**：
   - **iOS / iPadOS**：默认「深色 · 极简石墨」原生色板、iOS 26+ Liquid Glass 4+1 悬浮导航（发现、订阅、我的、更多 + 独立搜索）、iPad `sidebarAdaptable` 工作台与多列 Bento 栅格、SceneKit 3D 挤压社区勋章与背面三遍凹雕、AetherEngine 内置播放及画中画、WidgetKit 多尺寸小组件与 APNs 推送。
-  - **Apple TV / tvOS**：面向客厅遥控器交互的独立 Target（`apple/MoviePilotTV`），复用 `MoviePilotCore / API / Session`、`GeneratedTokens`、直连路由探测与弹幕引擎；支持手机扫码配对与局域网发现、多成员切换、影院首页与 6 列海报媒体库、精简订阅（添加/取消，不含复杂规则编辑）与追剧日历、合集收藏、分屏搜索、全屏音乐与 LRC 同步歌词、AetherEngine 4K 播放（含章节打点、Info Shelf 与片尾连播），以及 `MoviePilotTVTopShelf` 桌面推荐扩展。
+  - **Apple TV / tvOS**：面向客厅遥控器交互的独立 Target（`apple/MoviePilotTV`），复用 `MoviePilotCore / API / Session`、`GeneratedTokens`、直连路由探测与弹幕引擎；支持 iOS / Android / 鸿蒙三端 App「设置 → 连接 Apple TV」扫一扫免密授权与局域网发现、多成员切换、影院首页与 6 列海报媒体库、精简订阅（添加/取消，不含复杂规则编辑）与追剧日历、合集收藏、分屏搜索、全屏音乐与 LRC 同步歌词、AetherEngine 4K 播放（含章节打点、Info Shelf 与片尾连播），以及 `MoviePilotTVTopShelf` 桌面推荐扩展。
   - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、MPV 音视频播放、`MediaSessionService` 锁屏播控与自动画中画、Jetpack Glance 桌面微件。
   - **HarmonyOS NEXT**：HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）与 4+1 分体式悬浮导航、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 多档半模态、一多自适应侧栏、3D 透视勋章与背面凹雕、`IJK` 音视频播放、`PiPWindow` 画中画、`AVSession` 后台播控、`FormExtensionAbility` 桌面卡片。
 - **Rust 共享核心（`shared/core-rust/`）**：

@@ -91,6 +91,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -326,6 +327,16 @@ fun SettingsHubScreen(
     var showPasskeySettings by remember { mutableStateOf(false) }
     if (showPasskeySettings) {
         NativePasskeySettingsSheet(repository) { showPasskeySettings = false }
+    }
+
+    var showTVPairing by remember { mutableStateOf(false) }
+    if (showTVPairing) {
+        TVPairingSheet(
+            repository = repository,
+            serverUrl = serverUrl,
+            userName = userName,
+            onDismiss = { showTVPairing = false },
+        )
     }
 
     val initialSummary = remember { repository.cachedSettingsSummary }
@@ -624,6 +635,13 @@ fun SettingsHubScreen(
                         Text(strings.text("账号安全"), color = colors.textSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 6.dp))
                         CinematicPanel(padding = 0.dp, cornerRadius = 22.dp, showsShadow = false) {
                             Column {
+                                SettingsRow(
+                                    icon = Icons.Rounded.Tv,
+                                    title = strings.text("连接 Apple TV"),
+                                    value = strings.text("扫一扫免密授权电视端"),
+                                    onClick = { showTVPairing = true },
+                                )
+                                NativeSettingsDivider()
                                 SettingsRow(Icons.Outlined.Key, strings.text("通行密钥"), strings.text("管理当前账号的登录密钥"), onClick = { showPasskeySettings = true })
                                 if (canAuthorizeGitHub) {
                                     NativeSettingsDivider()

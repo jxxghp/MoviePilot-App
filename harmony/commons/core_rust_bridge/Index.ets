@@ -405,3 +405,10 @@ export {
   parsePluginSourceOptionsResponse,
   parsePluginSourceInstallResponse
 } from './src/main/ets/api/PluginSourceBinding';
+export {
+  TvPairingTarget,
+  TvPairingOutcome,
+  isLocalTvPairingHost,
+  parseTvPairingTarget,
+  submitTvPairingAuthorization
+} from './src/main/ets/api/TVPairingHelper';

@@ -31,7 +31,7 @@
 
 | 能力 | iOS / iPadOS | Apple TV / tvOS | Android | HarmonyOS NEXT |
 | --- | --- | --- | --- | --- |
-| 登录与配对 | 实例地址 + 密码 / 通行密钥 / OAuth | 手机扫码配对、Bonjour / 局域网自动发现、手动输入与家庭多成员切换 | 实例地址 + 密码 / 通行密钥 / OAuth | 实例地址 + 密码 / 通行密钥 / OAuth |
+| 登录与配对 | 实例地址 + 密码 / 通行密钥 / OAuth，支持扫一扫免密授权 Apple TV | 手机扫码配对（支持三端 App 免密授权与网页兜底）、Bonjour / 局域网自动发现、手动输入与家庭多成员切换 | 实例地址 + 密码 / 通行密钥 / OAuth，支持扫一扫免密授权 Apple TV | 实例地址 + 密码 / 通行密钥 / OAuth，支持扫一扫免密授权 Apple TV |
 | MoviePilot 业务通知 | 签名应用经 APNs 接收，依赖服务端启用 AppPush | 不适用 | 按允许的前后台策略同步消息 | 签名应用经 Push Kit 接收，依赖 AppPush 注册和服务端投递 |
 | 桌面推荐 / 小组件 | WidgetKit 调度，主体刷新依赖 App 账号授权及一致的 App Group | `MoviePilotTVTopShelf` 扩展（App Group 共享继续观看与最近入库） | Glance / WorkManager，受系统调度约束 | 系统卡片回调与主 App 更新。主体卡片可为当前账号开启独立后台授权 |
 | 客户端更新 | 在设置中检查 GitHub 发布，IPA 安装取决于签名方式 | 随工程源码与 Xcode 独立构建分发 | 查找符合架构的 APK，在安装前核对包名、签名和校验和 | AppGallery 版打开商店商品页，GitHub 版查找对应 HAP |
