@@ -7,6 +7,8 @@ import { image } from '@kit.ImageKit';
 import {
   HarmonyAdaptiveLayout,
   HarmonyAppearanceStore,
+  HarmonyDynamicLight,
+  HarmonySurfaceModifier,
   PlaybackInfoOptions, PlaybackInformation, PlaybackInfoView,
   PlaybackScaleMode,
   PlaybackPreferencesStore, HarmonySubtitleFonts
@@ -104,6 +106,8 @@ export struct NativeMediaPlayerView {
 
   @Prop request: HarmonyPlaybackRequest = { url: '', title: '', subtitle: '', isAudio: false };
   @Prop isLandscape: boolean = false;
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
 
   @State private activeVideoReq: HarmonyPlaybackRequest = { url: '', title: '', subtitle: '', isAudio: false };
   private didFallbackToProxy: boolean = false;
@@ -2448,7 +2452,8 @@ export struct NativeMediaPlayerView {
             .width(38)
             .height(38)
             .borderRadius(19)
-            .backgroundColor('#33FFFFFF')
+            .clip(true)
+            .attributeModifier(new HarmonySurfaceModifier(true, 'pill', 19, this.accentHex, true, this.dynamicLight))
             .accessibilityText('投屏与音频流转')
             .onClick(() => this.openSheet('cast'))
 
@@ -2460,7 +2465,8 @@ export struct NativeMediaPlayerView {
             .width(38)
             .height(38)
             .borderRadius(19)
-            .backgroundColor('#33FFFFFF')
+            .clip(true)
+            .attributeModifier(new HarmonySurfaceModifier(true, 'pill', 19, this.accentHex, true, this.dynamicLight))
             .accessibilityText('更多音乐选项')
             .bindMenu(this.musicOptionsMenuBuilder())
           }
@@ -3594,6 +3600,7 @@ export struct NativeMediaPlayerView {
                 .fontColor(Color.White)
                 .flexShrink(0)
               TextInput({ text: this.danmakuKeywordDraft, placeholder: '支持 /正则/' })
+                .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(true))
                 .layoutWeight(1)
                 .textAlign(TextAlign.End)
                 .fontSize(13.5)
@@ -3657,6 +3664,7 @@ export struct NativeMediaPlayerView {
               .fontSize(15)
               .fontColor(['#99FFFFFF'])
             TextInput({ text: this.danmakuSearchQuery, placeholder: '输入作品名搜索弹幕' })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(true))
               .layoutWeight(1)
               .fontSize(13.5)
               .fontColor(Color.White)
@@ -3940,8 +3948,8 @@ export struct NativeMediaPlayerView {
           }
           .padding({ left: 14, right: 14, top: 7, bottom: 7 })
           .borderRadius(18)
-          .backgroundColor('#CC141824')
-          .border({ width: 0.6, color: '#30FFFFFF', radius: 18 })
+          .clip(true)
+          .attributeModifier(new HarmonySurfaceModifier(true, 'pill', 18, this.accentHex, false, this.dynamicLight))
           .position({ x: '50%', top: Math.max(18, this.safeTopVp + 10) })
           .markAnchor({ x: '50%', y: 0 })
           .hitTestBehavior(HitTestMode.None)
@@ -4300,10 +4308,9 @@ export struct NativeMediaPlayerView {
               top: 10 + this.safeTopVp,
               bottom: 10 + this.safeBottomVp
             })
-            .backgroundColor('#EB141822')
             .borderRadius(18)
-            .border({ width: 1, color: '#24FFFFFF', radius: 18 })
             .clip(true)
+            .attributeModifier(new HarmonySurfaceModifier(true, 'overlay', 18, this.accentHex, false, this.dynamicLight))
             .transition(TransitionEffect.move(TransitionEdge.END).animation({ duration: 220, curve: Curve.EaseOut }))
             .onClick(() => {})
           }
@@ -4320,7 +4327,7 @@ export struct NativeMediaPlayerView {
       [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
       [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END]
     )
-    .bindSheet($$this.showAudioBindSheet, this.playerSheetBuilder(), {
+    .bindSheet($$this.showAudioBindSheet, this.playerSheetBuilder(), HarmonyDynamicLight.sheetOptions(true, {
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
       showClose: false,
@@ -4329,7 +4336,7 @@ export struct NativeMediaPlayerView {
         this.showPlayerSheet = false;
         this.resetControlsAutoHideTimer();
       }
-    })
+    }, this.dynamicLight))
   }
 }
 
@@ -4340,6 +4347,8 @@ export struct NativeMediaPlayerView {
  */
 @Component
 export struct FloatingMiniMusicBar {
+  @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @Prop request: HarmonyPlaybackRequest = { url: '', title: '', subtitle: '', isAudio: true };
   @Prop isPlaying: boolean = true;
   @State private liveTitle: string = '';
@@ -4486,8 +4495,6 @@ export struct FloatingMiniMusicBar {
     .constraintSize({ maxWidth: 480 })
     .borderRadius(20)
     .clip(true)
-    .backgroundColor('#E01A1A22')
-    .backgroundBlurStyle(BlurStyle.COMPONENT_THIN)
-    .border({ width: 0.6, color: '#24FFFFFF', radius: 20 })
+    .attributeModifier(new HarmonySurfaceModifier(true, 'bar', 20, this.accentHex, true, this.dynamicLight))
   }
 }

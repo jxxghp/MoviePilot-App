@@ -31,7 +31,8 @@ import {
   HarmonyPosterGridSkeleton,
   HarmonyPosterRowCardGridSkeleton,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   HarmonyPlaybackRequest,
@@ -1248,14 +1249,14 @@ export struct HarmonyMediaDetailPage {
       .position({ left: 16, top: Math.max(10, this.safeTopVp + 4) })
       .onClick(() => this.onBack())
 
-      Row().width(0).height(0).bindSheet($$this.showSubscribeEditorSheet, this.subscribeEditorSheetBuilder(), {
+      Row().width(0).height(0).bindSheet($$this.showSubscribeEditorSheet, this.subscribeEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')
@@ -2198,14 +2199,14 @@ export struct HarmonyMediaSeasonDetailPage {
       })
       .layoutWeight(1)
 
-      Blank().width(0).height(0).bindSheet($$this.showSubscribeEditorSheet, this.seasonSubscribeEditorSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showSubscribeEditorSheet, this.seasonSubscribeEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')

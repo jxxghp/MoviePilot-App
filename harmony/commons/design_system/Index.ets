@@ -59,6 +59,11 @@ export {
 export {
   HarmonyLightTier,
   HarmonySurfaceRole,
+  HarmonyImmersiveStyleName,
+  HarmonyImmersiveSpec,
+  resolveHarmonyLightTier,
+  resolveImmersiveSpec,
+  resolveKeyboardAppearanceCode,
   HarmonyMotionTokens,
   HarmonyThemeColors,
   HarmonyDynamicLight,

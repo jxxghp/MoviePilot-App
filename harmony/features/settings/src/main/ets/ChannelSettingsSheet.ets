@@ -30,7 +30,8 @@ import {
   NativeAdaptiveBadge,
   NativeAdaptivePill,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   CHANNEL_ADMISSION_OPTIONS,
@@ -1823,10 +1824,12 @@ export struct ChannelSettingsSheet {
         if (this.draftRuleUseSendTime) {
           Row({ space: 10 }) {
             TextInput({ text: this.draftRuleStartTime, placeholder: '08:00' })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .layoutWeight(1).height(38).borderRadius(10)
               .onChange((v: string) => { this.draftRuleStartTime = v; })
             Text('至').fontSize(13).fontColor(mpSecondaryText(this.isDark))
             TextInput({ text: this.draftRuleEndTime, placeholder: '22:00' })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .layoutWeight(1).height(38).borderRadius(10)
               .onChange((v: string) => { this.draftRuleEndTime = v; })
           }.width('100%')

@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { MpRemoteImage } from '@moviepilot/core_rust_bridge';
+import { HarmonySurfaceModifier } from '@moviepilot/design_system';
 
 /** 对标 Apple TV Liquid Glass 的鸿蒙智慧屏客厅暗夜光学玻璃色板与无边框焦点组件体系。 */
 export class TvColors {
@@ -192,6 +193,9 @@ export struct TvPillButton {
       width: this.focused ? 1.5 : (this.primary || this.ghost ? 0 : 0.8),
       color: this.focused ? '#FFFFFF' : (this.destructive ? '#44FF6B7A' : TvColors.HAIRLINE)
     })
+    .attributeModifier((!this.focused && !this.primary && !this.ghost && !this.destructive && !this.selected)
+      ? new HarmonySurfaceModifier(true, 'pill', 22, TvColors.ACCENT, true, true)
+      : undefined)
     .scale({ x: this.focused ? 1.05 : 1.0, y: this.focused ? 1.05 : 1.0 })
     .animation({ duration: 180, curve: Curve.EaseOut })
     .focusable(true)
@@ -555,9 +559,8 @@ export struct TvActionSheetOverlay {
       .width(this.posterUrl.length > 0 ? 520 : 390)
       .padding(24)
       .borderRadius(26)
-      .backgroundColor('#EB1C1D24')
-      .border({ width: 0.9, color: TvColors.HAIRLINE })
-      .shadow({ radius: 36, color: '#D0000000', offsetY: 16 })
+      .clip(true)
+      .attributeModifier(new HarmonySurfaceModifier(true, 'overlay', 26, TvColors.ACCENT, false, true))
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')

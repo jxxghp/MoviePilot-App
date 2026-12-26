@@ -43,7 +43,8 @@ import {
   PlaybackPreferencesStore,
   mpPrimaryText,
   mpSecondaryText,
-  mpMutedText
+  mpMutedText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   HarmonyPlaybackRequest,
@@ -2275,24 +2276,24 @@ export struct HarmonyMediaServerDetailPage {
       .position({ left: 16, top: Math.max(10, this.safeTopVp + 4) })
       .onClick(() => this.onBack())
 
-      Row().width(0).height(0).bindSheet($$this.showVersionPickerSheet, this.versionPickerSheetBuilder(), {
+      Row().width(0).height(0).bindSheet($$this.showVersionPickerSheet, this.versionPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')
-    .bindSheet($$this.showSubscribeOptions, this.subscribeOptionsBuilder(), {
+    .bindSheet($$this.showSubscribeOptions, this.subscribeOptionsBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
       detents: [SheetSize.LARGE],
       preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
       blurStyle: BlurStyle.COMPONENT_REGULAR,
       dragBar: true,
       showClose: false,
       backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-    })
+    }))
   }
 }

@@ -9,7 +9,8 @@ import {
   NativeAdaptiveBadge,
   NativeAdaptivePill,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 import { calendarDateAfter, calendarDateKey, SubscribeCalendarDay, subscribeCalendarWeek } from './SubscribeCalendarDates';
@@ -321,7 +322,7 @@ export struct HarmonySubscribeCalendar {
         })
         .layoutWeight(1)
       }
-      Blank().width(0).height(0).bindSheet($$this.showingDatePicker, this.datePickerSheet(), {
+      Blank().width(0).height(0).bindSheet($$this.showingDatePicker, this.datePickerSheet(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -330,7 +331,7 @@ export struct HarmonySubscribeCalendar {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
   }

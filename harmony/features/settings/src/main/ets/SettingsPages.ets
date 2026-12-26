@@ -2554,59 +2554,59 @@ export struct HarmonyPluginsPage {
           this.pluginListBodyBuilder(this.filteredPlugins())
         }
 
-        Blank().width(0).height(0).bindSheet($$this.showInstalledOrderSheet, this.installedOrderSheet(), {
+        Blank().width(0).height(0).bindSheet($$this.showInstalledOrderSheet, this.installedOrderSheet(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
 
-        Blank().width(0).height(0).bindSheet($$this.showMarketFacetSheet, this.marketFacetSheetBuilder(), {
+        Blank().width(0).height(0).bindSheet($$this.showMarketFacetSheet, this.marketFacetSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
 
-        Blank().width(0).height(0).bindSheet($$this.showPluginActionSheet, this.pluginActionSheetBuilder(), {
+        Blank().width(0).height(0).bindSheet($$this.showPluginActionSheet, this.pluginActionSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
 
-        Blank().width(0).height(0).bindSheet($$this.showPluginAboutSheet, this.pluginAboutSheetBuilder(), {
+        Blank().width(0).height(0).bindSheet($$this.showPluginAboutSheet, this.pluginAboutSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
 
-        Blank().width(0).height(0).bindSheet($$this.showPluginLogSheet, this.pluginLogSheetBuilder(), {
+        Blank().width(0).height(0).bindSheet($$this.showPluginLogSheet, this.pluginLogSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
 
-        Blank().width(0).height(0).bindSheet($$this.showMarketDetailSheet, this.marketDetailSheetBuilder(), {
+        Blank().width(0).height(0).bindSheet($$this.showMarketDetailSheet, this.marketDetailSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_THIN,
           dragBar: true,
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
       }
       .width('100%')
       .height('100%')
@@ -5386,30 +5386,30 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').enabled(!this.savingSubSearch).padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
-      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }.padding(20).width('100%').height('100%')
   }
 
@@ -5501,6 +5501,21 @@ export struct HarmonySettingsHubPage {
                     this.persistAppearanceToDisk();
                   })
               }.width('100%')
+
+              Divider().color(HarmonyThemeColors.divider(this.isDark))
+
+              Row() {
+                Column({ space: 2 }) {
+                  Text('沉浸动态光感').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                  Text(HarmonyDynamicLight.tierLabel()).fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.dynamicLight })
+                  .selectedColor(this.accentHex)
+                  .onChange((v: boolean) => {
+                    this.dynamicLight = v;
+                    this.persistAppearanceToDisk();
+                  })
+              }.width('100%')
             }
           }
 
@@ -5548,30 +5563,30 @@ export struct HarmonySettingsHubPage {
           .width('100%')
         }.width('100%').padding({ bottom: 28 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
-      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }.padding(20).width('100%').height('100%')
   }
 
@@ -6309,30 +6324,30 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').padding({ bottom: 24 }).enabled(!this.crudSaving)
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
-      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }.padding(20).width('100%').height('100%')
   }
 
@@ -6770,30 +6785,30 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
-      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }.padding(20).width('100%').height('100%')
   }
 
@@ -7077,7 +7092,7 @@ export struct HarmonySettingsHubPage {
       : (target === 'resources'
         ? '将重启服务并安装站点资源更新，重启期间会短暂断连。'
         : '将重启服务并安装主程序更新，重启期间会短暂断连。');
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: '确认安装更新？',
       message: message,
       autoCancel: true,
@@ -7776,22 +7791,22 @@ export struct HarmonySettingsHubPage {
                   .fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
                 SymbolGlyph($r('sys.symbol.chevron_forward')).fontSize(14).fontColor([mpSecondaryText(this.isDark)])
               }.padding(16).width('100%').onClick(() => { this.showPlaybackInfoSheet = true; })
-                .bindSheet($$this.showPlaybackInfoSheet, this.playbackInfoSheetBuilder(), {
+                .bindSheet($$this.showPlaybackInfoSheet, this.playbackInfoSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
                   detents: [SheetSize.LARGE], showClose: false, dragBar: true,
                   preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
                   blurStyle: BlurStyle.COMPONENT_REGULAR, backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-                })
+                }))
               HarmonyFormDivider()
               HarmonyFormValueRow({
                 label: harmonyText(this.locale, this.getUIContext(), '字幕字体'),
                 placeholder: '',
                 onTap: () => { this.showSubtitleFontsSheet = true; }
               })
-              Blank().width(0).height(0).bindSheet($$this.showSubtitleFontsSheet, this.subtitleFontsSheetBuilder(), {
+              Blank().width(0).height(0).bindSheet($$this.showSubtitleFontsSheet, this.subtitleFontsSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
                 detents: [SheetSize.LARGE], showClose: false, dragBar: true,
                 preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
                 blurStyle: BlurStyle.COMPONENT_REGULAR, backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-              })
+              }))
             }.width('100%')
           }
           Text('播放与解码').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
@@ -8587,7 +8602,7 @@ export struct HarmonySettingsHubPage {
   }
 
   private confirmUnbindMediaServer(server: string): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: `解除 ${server} 绑定？`,
       message: '解绑后将清除已保存的个人同步令牌，恢复为服务器默认进度同步模式。',
       autoCancel: true,
@@ -9451,30 +9466,30 @@ export struct HarmonySettingsHubPage {
           }
         }.width('100%').padding({ bottom: 24 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
-      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLlmModelPicker, this.llmModelPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAgentMcpSheet, this.agentMcpSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }.padding(20).width('100%').height('100%')
   }
 
@@ -9746,7 +9761,7 @@ export struct HarmonySettingsHubPage {
       .layoutWeight(1)
       .width('100%')
 
-      Blank().width(0).height(0).bindSheet($$this.showBusinessNotificationSheet, this.businessNotificationSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showBusinessNotificationSheet, this.businessNotificationSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onDisappear: () => { this.businessNotificationGeneration++; },
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -9754,16 +9769,16 @@ export struct HarmonySettingsHubPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showWidgetBackgroundSheet, this.widgetBackgroundSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showWidgetBackgroundSheet, this.widgetBackgroundSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showClientUpdateSheet, this.clientUpdateSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showClientUpdateSheet, this.clientUpdateSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onDisappear: () => { this.clientUpdateGeneration++; },
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -9771,32 +9786,32 @@ export struct HarmonySettingsHubPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showLanguageSheet, this.languageSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLanguageSheet, this.languageSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAppearanceSheet, this.appearanceSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAppearanceSheet, this.appearanceSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showUsersSheet, this.usersSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showUsersSheet, this.usersSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showUserEditorSheet, this.userEditorSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showUserEditorSheet, this.userEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onDisappear: () => {
           this.userEditorPassword = '';
           this.userEditorConfirmation = '';
@@ -9808,56 +9823,56 @@ export struct HarmonySettingsHubPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAuthorizationSheet, this.authorizationSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAuthorizationSheet, this.authorizationSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showMediaSourcesSheet, this.mediaSourcesSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showMediaSourcesSheet, this.mediaSourcesSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showSubscribeSearchSheet, this.subscribeSearchSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showSubscribeSearchSheet, this.subscribeSearchSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDefaultSubscribeRuleSheet, this.defaultSubscribeRuleSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDefaultSubscribeRuleSheet, this.defaultSubscribeRuleSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDownloadersSheet, this.downloadersSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDownloadersSheet, this.downloadersSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showMediaServersSheet, this.mediaServersSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showMediaServersSheet, this.mediaServersSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showScrapingSheet, this.scrapingSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showScrapingSheet, this.scrapingSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
@@ -9865,24 +9880,24 @@ export struct HarmonySettingsHubPage {
         showClose: false,
         onDisappear: () => { this.closeScrapingSheet(); },
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDirectoriesSheet, this.directoriesSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDirectoriesSheet, this.directoriesSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showStorageEditorSheet, this.storageEditorSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showStorageEditorSheet, this.storageEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showNotificationsSheet, this.notificationsSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showNotificationsSheet, this.notificationsSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onWillDismiss: (action: DismissSheetAction) => { this.dismissNotifications(action); },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -9890,68 +9905,68 @@ export struct HarmonySettingsHubPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showNotifEditorSheet, this.notifEditorSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showNotifEditorSheet, this.notifEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showPlaybackSheet, this.playbackSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showPlaybackSheet, this.playbackSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showServerUpdateSheet, this.serverUpdateSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showServerUpdateSheet, this.serverUpdateSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showMediaServerBindingsSheet, this.mediaServerBindingsSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showMediaServerBindingsSheet, this.mediaServerBindingsSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showPasskeySettingsSheet, this.passkeySettingsSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showPasskeySettingsSheet, this.passkeySettingsSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR, showClose: false, dragBar: true,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showTvPairingSheet, this.tvPairingSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showTvPairingSheet, this.tvPairingSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR, showClose: false, dragBar: true,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAccountBindSheet, this.accountBindSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAccountBindSheet, this.accountBindSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDanmakuAdminSheet, this.danmakuAdminSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDanmakuAdminSheet, this.danmakuAdminSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showCrudEditor, this.crudEditorSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showCrudEditor, this.crudEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onWillDismiss: (action: DismissSheetAction) => { if (!this.crudSaving) { action.dismiss(); } },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -9959,16 +9974,16 @@ export struct HarmonySettingsHubPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showMedalsSheet, this.medalsSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showMedalsSheet, this.medalsSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showSystemEnvSheet, this.systemEnvSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showSystemEnvSheet, this.systemEnvSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onDisappear: () => { this.closeSystemEnvSheet(); },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -9976,15 +9991,15 @@ export struct HarmonySettingsHubPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showGitHubAuthorization, this.gitHubAuthorizationSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showGitHubAuthorization, this.gitHubAuthorizationSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')

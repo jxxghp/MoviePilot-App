@@ -38,7 +38,8 @@ import {
   HarmonyFormSectionHeader,
   harmonyText,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 const SORT_MODES: string[][] = [
@@ -1209,6 +1210,7 @@ export struct HarmonyResourceSearchPage {
             SymbolGlyph($r('sys.symbol.magnifyingglass'))
               .fontSize(17).fontColor([mpSecondaryText(this.isDark)]).margin({ left: 6 })
             TextInput({ placeholder: '输入关键词，留空可浏览站点', text: this.keyword })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .layoutWeight(1)
               .fontSize(13.5)
               .fontColor(mpPrimaryText(this.isDark))
@@ -1480,38 +1482,38 @@ export struct HarmonyResourceSearchPage {
         .layoutWeight(1)
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showSiteSheet, this.sitePickerSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showSiteSheet, this.sitePickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showSortSheet, this.sortSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showSortSheet, this.sortSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showFilterSheet, this.filterSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showFilterSheet, this.filterSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDownloadSheet, this.downloadConfirmBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDownloadSheet, this.downloadConfirmBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')
@@ -1965,14 +1967,14 @@ export struct HarmonyDownloadsPage {
         })
         .layoutWeight(1)
       }
-      Blank().width(0).height(0).bindSheet($$this.showEditor, this.editorSheet(), {
+      Blank().width(0).height(0).bindSheet($$this.showEditor, this.editorSheet(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onWillDismiss: (action: DismissSheetAction) => {
           if (!this.busy) { action.dismiss(); this.closeEditor(); }
         },
         detents: [SheetSize.LARGE], preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR, dragBar: true, showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }.width('100%').height('100%')
   }
 }

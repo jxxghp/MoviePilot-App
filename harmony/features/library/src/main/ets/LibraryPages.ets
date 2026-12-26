@@ -43,7 +43,8 @@ import {
   mpPrimaryText,
   mpSecondaryText,
   mpMutedText,
-  harmonyText
+  harmonyText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   HarmonyPlaybackRequest,
@@ -3165,70 +3166,70 @@ export struct HarmonyLibraryPage {
         .layoutWeight(1)
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showTransferSheet, this.manualTransferSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showTransferSheet, this.manualTransferSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDeleteHistorySheet, this.deleteHistorySheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDeleteHistorySheet, this.deleteHistorySheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showRenameSheet, this.renameSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showRenameSheet, this.renameSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showBatchRenameSheet, this.batchRenameSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showBatchRenameSheet, this.batchRenameSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showNewFolderSheet, this.newFolderSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showNewFolderSheet, this.newFolderSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showRecognizeSheet, this.recognizeSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showRecognizeSheet, this.recognizeSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDeleteConfirm, this.deleteConfirmSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDeleteConfirm, this.deleteConfirmSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.actionBusy, this.actionProgressSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.actionBusy, this.actionProgressSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.MEDIUM],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')

@@ -1,5 +1,5 @@
 import { HarmonyAppearanceStore } from '../store/AppearanceStore';
-import { HarmonyThemeColors } from './HarmonyDynamicLight';
+import { HarmonyDynamicLight, HarmonyThemeColors } from './HarmonyDynamicLight';
 import { mpMutedText, mpPrimaryText, mpSecondaryText } from './CinematicSurfaces';
 
 /** 表单卡片内细分隔线（对齐 iOS 设置分组样式，左右各缩进 16vp）。 */
@@ -61,6 +61,7 @@ export struct HarmonyFormSectionFooter {
 export struct HarmonyFormInputRow {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @Prop label: string = '';
   @Prop subtitle: string = '';
   @Prop value: string = '';
@@ -103,6 +104,7 @@ export struct HarmonyFormInputRow {
           .fontColor(this.enabledInput ? mpPrimaryText(this.isDark) : mpMutedText(this.isDark))
           .placeholderColor(mpMutedText(this.isDark))
           .caretColor(this.accentHex)
+          .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark, this.dynamicLight))
           .backgroundColor(Color.Transparent)
           .borderRadius(0)
           .padding({ left: 4, right: 0, top: 8, bottom: 8 })
@@ -161,6 +163,7 @@ export struct HarmonyFormInputRow {
 export struct HarmonyFormMultilineRow {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @Prop label: string = '';
   @Prop subtitle: string = '';
   @Prop value: string = '';
@@ -207,6 +210,7 @@ export struct HarmonyFormMultilineRow {
         .fontColor(this.enabledInput ? mpPrimaryText(this.isDark) : mpMutedText(this.isDark))
         .placeholderColor(mpMutedText(this.isDark))
         .caretColor(this.accentHex)
+        .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark, this.dynamicLight))
         .backgroundColor(Color.Transparent)
         .borderRadius(0)
         .padding({ left: 0, right: 0, top: 4, bottom: 4 })
@@ -317,6 +321,7 @@ export struct HarmonyFormValueRow {
 export struct HarmonyFormSearchBar {
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
+  @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @Prop value: string = '';
   @Prop placeholder: string = '搜索…';
   onChange: (val: string) => void = () => {};
@@ -333,6 +338,7 @@ export struct HarmonyFormSearchBar {
         .fontColor(mpPrimaryText(this.isDark))
         .placeholderColor(mpMutedText(this.isDark))
         .caretColor(this.accentHex)
+        .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark, this.dynamicLight))
         .backgroundColor(Color.Transparent)
         .borderRadius(0)
         .padding({ left: 0, right: 0, top: 6, bottom: 6 })

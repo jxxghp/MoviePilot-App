@@ -20,7 +20,8 @@ import {
   NativeAdaptiveBadge,
   NativeAdaptivePill,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   availableStorageCatalogForAdd,
@@ -865,6 +866,7 @@ export struct StorageEditorSheet {
       HarmonyFormSectionHeader({ title: '配置内容（INI）' })
       CinematicPanel({ panelPadding: 12, cornerRadius: 18 }) {
         TextArea({ text: this.rcloneContent, placeholder: '[MP]\ntype = webdav\n...' })
+          .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
           .width('100%')
           .height(220)
           .fontSize(13)
@@ -984,6 +986,7 @@ export struct StorageEditorSheet {
         CinematicPanel({ panelPadding: 12, cornerRadius: 18 }) {
           Column({ space: 6 }) {
             TextArea({ text: this.smbSharesText, placeholder: 'video\ndownloads' })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .width('100%')
               .height(100)
               .fontSize(13.5)

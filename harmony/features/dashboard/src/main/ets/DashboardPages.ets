@@ -52,7 +52,8 @@ import {
   HarmonyFormSearchBar,
   mpPrimaryText,
   mpSecondaryText,
-  mpMutedText
+  mpMutedText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   NativeCommunityMedalsWidget,
@@ -960,6 +961,7 @@ export struct HarmonyDashboardPage {
       // 交互式回复输入栏（POST /api/v1/message/web）
       Row({ space: 8 }) {
         TextInput({ placeholder: '输入消息或命令（如 /help）…', text: this.replyText })
+          .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
           .layoutWeight(1)
           .height(42)
           .fontSize(13.5)
@@ -1733,30 +1735,30 @@ export struct HarmonyDashboardPage {
       .onRefreshing(() => { this.refreshDashboard(); })
       .layoutWeight(1)
 
-      Blank().width(0).height(0).bindSheet($$this.showMessagesSheet, this.messagesSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showMessagesSheet, this.messagesSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showModulesSheet, this.modulesSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showModulesSheet, this.modulesSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showMedalSheet, this.medalShowcaseSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showMedalSheet, this.medalShowcaseSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')

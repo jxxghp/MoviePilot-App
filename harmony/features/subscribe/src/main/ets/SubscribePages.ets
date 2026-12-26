@@ -44,7 +44,8 @@ import {
   harmonyText,
   mpPrimaryText,
   mpSecondaryText,
-  mpMutedText
+  mpMutedText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 /** 从路径中提取文件分辨率标签。 */
@@ -2454,15 +2455,15 @@ export struct HarmonySubscriptionsPage {
         }
       }
 
-      Column().width(0).height(0).bindSheet($$this.showFilesSheet, this.filesSheetBuilder(), {
+      Column().width(0).height(0).bindSheet($$this.showFilesSheet, this.filesSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp, false),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showEditor, this.editorSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showEditor, this.editorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onDisappear: () => { this.finishEditing(); },
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
@@ -2470,8 +2471,8 @@ export struct HarmonySubscriptionsPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showDeleteConfirm, this.deleteConfirmSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showDeleteConfirm, this.deleteConfirmSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -2480,8 +2481,8 @@ export struct HarmonySubscriptionsPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showForkConfirm, this.forkConfirmSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showForkConfirm, this.forkConfirmSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -2490,8 +2491,8 @@ export struct HarmonySubscriptionsPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showHistoryDeleteConfirm, this.historyDeleteConfirmSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showHistoryDeleteConfirm, this.historyDeleteConfirmSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -2500,7 +2501,7 @@ export struct HarmonySubscriptionsPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')

@@ -34,7 +34,8 @@ import {
   HarmonyFormValueRow,
   HarmonyFormSearchBar,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 interface WorkflowBoolParamItem {
@@ -1742,38 +1743,38 @@ export struct HarmonyWorkflowCanvasPage {
         }
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showWfEditorSheet, this.wfEditorSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showWfEditorSheet, this.wfEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAddNodeSheet, this.addNodeSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAddNodeSheet, this.addNodeSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showNodeEditorSheet, this.nodeEditorSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showNodeEditorSheet, this.nodeEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showLinkSheet, this.linkSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLinkSheet, this.linkSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }.width('100%').height('100%')
   }
 }
@@ -2863,15 +2864,15 @@ export struct HarmonySitesPage {
         .layoutWeight(1)
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showDetail, this.siteDetailSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showDetail, this.siteDetailSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showPolicy, this.policySheet(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showPolicy, this.policySheet(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onWillDismiss: (action: DismissSheetAction) => {
           if (!this.policyBusy) { action.dismiss(); this.dismissPolicy(); }
         },
@@ -2881,9 +2882,9 @@ export struct HarmonySitesPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
 
-      Blank().width(0).height(0).bindSheet($$this.showEditor, this.siteEditorSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showEditor, this.siteEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         onWillDismiss: (action: DismissSheetAction) => {
           if (!this.saving) { action.dismiss(); this.dismissEditor(); }
         },
@@ -2893,7 +2894,7 @@ export struct HarmonySitesPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')

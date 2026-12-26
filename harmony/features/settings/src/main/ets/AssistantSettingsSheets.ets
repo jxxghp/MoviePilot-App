@@ -20,7 +20,8 @@ import {
   HarmonyFormValueRow,
   HarmonySheetHeader,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 /** LLM 提供商交互授权弹窗（支持浏览器 OAuth 与设备码轮询）。 */
@@ -238,6 +239,7 @@ export struct LlmModelPickerSheet {
       })
 
       TextInput({ placeholder: '搜索或输入自定义模型 ID', text: this.query })
+        .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
         .onChange((v: string) => { this.query = v; })
         .height(42)
         .borderRadius(12)

@@ -15,7 +15,8 @@ import {
   HarmonySheetHeader,
   HarmonyThemeColors,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 /**
@@ -199,6 +200,7 @@ export struct TvPairingSheet {
                   placeholder: 'http://192.168.1.x:端口/pair?t=...',
                   text: this.manualInput
                 })
+                  .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
                   .width('100%')
                   .height(46)
                   .fontSize(14)

@@ -37,7 +37,8 @@ import {
   HarmonyCardGridSkeleton,
   HarmonyAgentChatSkeleton,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 /** 普通正文的只读 Markdown 展示片段，不用于保护通道。 */
@@ -1567,6 +1568,7 @@ export struct HarmonyAgentChatPage {
           })
 
           TextInput({ placeholder: '输入消息、/ 命令或添加附件…', text: this.prompt })
+            .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
             .layoutWeight(1)
             .fontSize(14)
             .fontColor(mpPrimaryText(this.isDark))
@@ -1615,30 +1617,30 @@ export struct HarmonyAgentChatPage {
         .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'bar', 26, this.accentHex, true, this.dynamicLight))
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showHistorySheet, this.historySheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showHistorySheet, this.historySheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showReplyImage, this.replyImageSheet(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showReplyImage, this.replyImageSheet(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         height: SheetSize.LARGE,
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         onDisappear: () => this.stopReplyAction(),
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Blank().width(0).height(0).bindSheet($$this.showAttachSheet, this.attachSheetBuilder(), {
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showAttachSheet, this.attachSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')

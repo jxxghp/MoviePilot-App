@@ -17,7 +17,8 @@ import {
   harmonyText,
   NativeAdaptivePill,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   HarmonyPlaybackRequest,
@@ -720,22 +721,22 @@ export struct MusicAlbumArtistSheetHost {
       Blank()
         .width(0)
         .height(0)
-        .bindSheet($$this.visible, this.sheetContentBuilder(), {
+        .bindSheet($$this.visible, this.sheetContentBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           showClose: false,
           onDisappear: () => { if (!this.visible) { this.albumGeneration++; } },
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
       Blank()
         .width(0)
         .height(0)
-        .bindSheet($$this.showSubscribeEditorSheet, this.subscribeEditorSheetBuilder(), {
+        .bindSheet($$this.showSubscribeEditorSheet, this.subscribeEditorSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
     }
     .width(0)
     .height(0)
@@ -1024,11 +1025,11 @@ export struct LibrarySeriesEpisodeSheetHost {
     Stack()
       .width(0)
       .height(0)
-      .bindSheet($$this.visible, this.sheetContentBuilder(), {
+      .bindSheet($$this.visible, this.sheetContentBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: HarmonyAdaptiveLayout.adaptiveSheetDetents(this.windowHeightVp),
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
   }
 }

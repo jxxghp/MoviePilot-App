@@ -14,6 +14,106 @@ export type HarmonyLightTier = 'harmonyos7_immersive' | 'harmonyos6_hds_light' |
 /** 表面语义角色，决定动态光感厚度与低版本回退材质。 */
 export type HarmonySurfaceRole = 'card' | 'bar' | 'overlay' | 'pill';
 
+/** 官方 5 档沉浸材质厚度语义标识（便于跨模块与纯单测校验）。 */
+export type HarmonyImmersiveStyleName = 'ultra_thin' | 'thin' | 'regular' | 'thick' | 'ultra_thick';
+
+/** 单一表面的沉浸材质解析结果（严格遵循 HarmonyOS 7 API 26 官方材质厚度与通透混色规范）。 */
+export interface HarmonyImmersiveSpec {
+  styleName: HarmonyImmersiveStyleName;
+  materialColor: string;
+  applyShadow: boolean;
+  colorInvert: boolean;
+  interactive: boolean;
+}
+
+/**
+ * 纯函数：按系统 API 版本、设备沉浸材质支持度、应用级禁用状态与 HDS 点光源能力判定光感层级。
+ */
+export function resolveHarmonyLightTier(
+  apiVersion: number,
+  immersiveSupported: boolean,
+  materialStateDisabled: boolean,
+  hdsLightSupported: boolean
+): HarmonyLightTier {
+  if (apiVersion >= 26 && immersiveSupported && !materialStateDisabled) {
+    return 'harmonyos7_immersive';
+  }
+  if (apiVersion >= 20 && hdsLightSupported) {
+    return 'harmonyos6_hds_light';
+  }
+  return 'legacy_fallback';
+}
+
+/**
+ * 纯函数：按表面语义角色生成 HarmonyOS 7 官方沉浸光感参数。
+ * - `pill`（悬浮圆钮 / 剧照上浮控键）：`ULTRA_THIN` + 轻透混色，呈现通透折射与高光流光；
+ * - `bar`（4+1 悬浮胶囊底栏 / 侧栏 / 迷你音乐条 / 输入栏）：`THIN` + 克制染色，不遮挡真实折射；
+ * - `overlay`（半模态弹窗 / 悬停播控台 / 智慧屏操作浮层）：`THICK` + 光学雾化底色，兼顾可读与立体层次；
+ * - `card`（常规内容卡片）：`REGULAR` + 通透分层微染，保留自然顶缘受光而不发闷。
+ */
+export function resolveImmersiveSpec(
+  role: HarmonySurfaceRole,
+  isDark: boolean,
+  interactive: boolean
+): HarmonyImmersiveSpec {
+  if (role === 'pill') {
+    return {
+      styleName: 'ultra_thin',
+      materialColor: isDark ? '#38121928' : '#42FFFFFF',
+      applyShadow: true,
+      colorInvert: false,
+      interactive
+    };
+  }
+  if (role === 'bar') {
+    return {
+      styleName: 'thin',
+      materialColor: isDark ? '#30101726' : '#38FFFFFF',
+      applyShadow: true,
+      colorInvert: false,
+      interactive
+    };
+  }
+  if (role === 'overlay') {
+    return {
+      styleName: 'thick',
+      materialColor: isDark ? '#54121826' : '#5CFFFFFF',
+      applyShadow: true,
+      colorInvert: false,
+      interactive
+    };
+  }
+  return {
+    styleName: 'regular',
+    materialColor: isDark ? '#5C161D2C' : '#6BFFFFFF',
+    applyShadow: false,
+    colorInvert: false,
+    interactive
+  };
+}
+
+/**
+ * 纯函数：计算输入法沉浸模式枚举值（对应 `KeyboardAppearance`：0=NONE, 2=LIGHT_IMMERSIVE, 3=DARK_IMMERSIVE）。
+ */
+export function resolveKeyboardAppearanceCode(
+  apiVersion: number,
+  isDark: boolean,
+  dynamicLightEnabled: boolean
+): number {
+  if (!dynamicLightEnabled || apiVersion < 15) {
+    return 0;
+  }
+  return isDark ? 3 : 2;
+}
+
+function toArkImmersiveStyle(styleName: HarmonyImmersiveStyleName): uiMaterial.ImmersiveStyle {
+  if (styleName === 'ultra_thin') { return uiMaterial.ImmersiveStyle.ULTRA_THIN; }
+  if (styleName === 'thin') { return uiMaterial.ImmersiveStyle.THIN; }
+  if (styleName === 'thick') { return uiMaterial.ImmersiveStyle.THICK; }
+  if (styleName === 'ultra_thick') { return uiMaterial.ImmersiveStyle.ULTRA_THICK; }
+  return uiMaterial.ImmersiveStyle.REGULAR;
+}
+
 /**
  * 鸿蒙语义动效 Token（遵循 OpenHarmony UX 公开参考时长与曲线语义）。
  */
@@ -143,6 +243,11 @@ export class HarmonyDynamicLight {
   private static cachedTier: HarmonyLightTier | null = null;
   private static cachedApi: number | null = null;
 
+  static resetCache(): void {
+    HarmonyDynamicLight.cachedTier = null;
+    HarmonyDynamicLight.cachedApi = null;
+  }
+
   static sdkApiVersion(): number {
     if (HarmonyDynamicLight.cachedApi !== null) {
       return HarmonyDynamicLight.cachedApi;
@@ -161,29 +266,38 @@ export class HarmonyDynamicLight {
       return HarmonyDynamicLight.cachedTier;
     }
     const api = HarmonyDynamicLight.sdkApiVersion();
+    let immersiveSupported = false;
+    let materialStateDisabled = false;
     if (api >= 26) {
       try {
-        if (uiMaterial.isImmersiveMaterialSupported()) {
-          HarmonyDynamicLight.cachedTier = 'harmonyos7_immersive';
-          return HarmonyDynamicLight.cachedTier;
-        }
+        immersiveSupported = uiMaterial.isImmersiveMaterialSupported();
+        const info = uiMaterial.getMaterialInfo();
+        materialStateDisabled = info !== undefined && info.state === uiMaterial.MaterialState.DISABLE;
       } catch {
-        // 运行时环境不支持 API 26 uiMaterial 时平滑回退
+        immersiveSupported = false;
       }
     }
-    if (api >= 20) {
+    let hdsLightSupported = false;
+    if (api >= 20 && (!immersiveSupported || materialStateDisabled)) {
       try {
         const probe = new hdsEffect.HdsEffectBuilder();
-        if (probe !== undefined) {
-          HarmonyDynamicLight.cachedTier = 'harmonyos6_hds_light';
-          return HarmonyDynamicLight.cachedTier;
-        }
+        hdsLightSupported = probe !== undefined;
       } catch {
-        // 运行时环境不支持 UIDesignKit 点光源时平滑回退
+        hdsLightSupported = false;
       }
     }
-    HarmonyDynamicLight.cachedTier = 'legacy_fallback';
+    HarmonyDynamicLight.cachedTier = resolveHarmonyLightTier(
+      api,
+      immersiveSupported,
+      materialStateDisabled,
+      hdsLightSupported
+    );
     return HarmonyDynamicLight.cachedTier;
+  }
+
+  static isImmersiveActive(dynamicLightEnabled?: boolean): boolean {
+    const enabled = dynamicLightEnabled ?? (AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) ?? true);
+    return enabled && HarmonyDynamicLight.currentTier() === 'harmonyos7_immersive';
   }
 
   static materialLevelLabel(): string {
@@ -203,20 +317,93 @@ export class HarmonyDynamicLight {
   static tierLabel(): string {
     const tier = HarmonyDynamicLight.currentTier();
     if (tier === 'harmonyos7_immersive') {
-      return `HarmonyOS 7 动态光感 · ${HarmonyDynamicLight.materialLevelLabel()}`;
+      return `HarmonyOS 7 沉浸光感 · ${HarmonyDynamicLight.materialLevelLabel()}`;
     }
     if (tier === 'harmonyos6_hds_light') {
       return 'HarmonyOS 6 点光源光感（自动适配）';
     }
     return `标准分层质感（API ${HarmonyDynamicLight.sdkApiVersion()} 自动回退）`;
   }
+
+  /**
+   * 输入法沉浸模式（API 15+ 支持 `DARK_IMMERSIVE` / `LIGHT_IMMERSIVE`，低版本或关闭光感时退回默认键盘）。
+   */
+  static keyboardAppearance(isDark: boolean, dynamicLightEnabled?: boolean): KeyboardAppearance {
+    const enabled = dynamicLightEnabled ?? (AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) ?? true);
+    const code = resolveKeyboardAppearanceCode(HarmonyDynamicLight.sdkApiVersion(), isDark, enabled);
+    if (code === 3) {
+      return KeyboardAppearance.DARK_IMMERSIVE;
+    }
+    if (code === 2) {
+      return KeyboardAppearance.LIGHT_IMMERSIVE;
+    }
+    return KeyboardAppearance.NONE_IMMERSIVE;
+  }
+
+  /**
+   * 构造半模态 `bindSheet` 专属沉浸材质（遵循 API 26 官方建议：`THICK` 厚度 + 轻透底色 + 系统阴影）。
+   */
+  static createSheetMaterial(
+    isDark: boolean,
+    style: uiMaterial.ImmersiveStyle = uiMaterial.ImmersiveStyle.THICK
+  ): uiMaterial.ImmersiveMaterial {
+    return new uiMaterial.ImmersiveMaterial({
+      style,
+      materialColor: isDark ? '#42111725' : '#4CFFFFFF',
+      colorInvert: false,
+      applyShadow: true,
+      interactive: false,
+      lightEffect: null
+    });
+  }
+
+  /**
+   * 统一增强 `bindSheet` 的 `SheetOptions`：
+   * - HarmonyOS 7（API 26+）且开启沉浸光感：注入 `systemMaterial` + `radiusRenderStrategy: RenderStrategy.OFFSCREEN`，
+   *   并显式移除 `backgroundColor` 与 `blurStyle`，防止实色/旧模糊覆盖沉浸光感滤镜；
+   * - 低版本系统或关闭沉浸光感：保留 `blurStyle` 与 `overlayFallback` 底色，API 26 关闭态显式写入 `Material.empty`。
+   */
+  static sheetOptions(
+    isDark: boolean,
+    options: SheetOptions,
+    dynamicLightEnabled?: boolean,
+    style: uiMaterial.ImmersiveStyle = uiMaterial.ImmersiveStyle.THICK
+  ): SheetOptions {
+    const enabled = dynamicLightEnabled ?? (AppStorage.get<boolean>(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) ?? true);
+    if (enabled && HarmonyDynamicLight.currentTier() === 'harmonyos7_immersive') {
+      try {
+        options.systemMaterial = HarmonyDynamicLight.createSheetMaterial(isDark, style);
+        options.radiusRenderStrategy = RenderStrategy.OFFSCREEN;
+        options.backgroundColor = undefined;
+        options.blurStyle = undefined;
+        return options;
+      } catch {
+        // 运行时构造异常时安全回退至传统半模态模糊
+      }
+    }
+    if (HarmonyDynamicLight.sdkApiVersion() >= 26) {
+      try {
+        options.systemMaterial = uiMaterial.Material.empty;
+      } catch {
+        options.systemMaterial = undefined;
+      }
+    }
+    if (options.blurStyle === undefined) {
+      options.blurStyle = BlurStyle.COMPONENT_REGULAR;
+    }
+    if (options.backgroundColor === undefined) {
+      options.backgroundColor = HarmonyThemeColors.overlayFallback(isDark);
+    }
+    return options;
+  }
 }
 
 /**
  * 鸿蒙多代际自适应动态光感修饰器（`AttributeModifier`）：
- * - HarmonyOS 7（API 26+）：自动应用官方 `uiMaterial.ImmersiveMaterial`（沉浸光感 + 交互形变 + 触控光效反馈）；
+ * - HarmonyOS 7（API 26+）：纯净启用官方 `uiMaterial.ImmersiveMaterial`（零 `backgroundBlurStyle`/`backgroundColor` 冲突，
+ *   按角色区分 `ULTRA_THIN`/`THIN`/`REGULAR`/`THICK` 厚度、交互形变与触控光效反馈）；
  * - HarmonyOS 6（API 20–25）：自动回退为 `hdsEffect.HdsEffectBuilder().pointLight(...)` 动态边缘受光；
- * - HarmonyOS 5 / 低版本（API 12–19）：自动回退为高对比分层表面色 + 细描边 + 轻阴影（浮栏保留 `BlurStyle.COMPONENT_THIN`）。
+ * - HarmonyOS 5 / 低版本（API 12–19）或关闭沉浸光感：显式清除 `ImmersiveMaterial` 并回退为分层底色 + `BlurStyle` + 细描边。
  */
 export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute> {
   isDark: boolean;
@@ -244,35 +431,49 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
 
   applyNormalAttribute(instance: CommonAttribute): void {
     const tier = this.dynamicLightEnabled ? HarmonyDynamicLight.currentTier() : 'legacy_fallback';
-    // 先铺设清晰可见的鸿蒙分级表面底色、毛玻璃与精致高光描边，确保模拟器与各 GPU 档位均清晰可读
-    this.applyFallbackSurface(instance);
 
     if (tier === 'harmonyos7_immersive') {
       try {
-        const immersiveStyle = this.resolveImmersiveStyle();
-        const tintColor = this.resolveImmersiveTint();
+        const spec = resolveImmersiveSpec(this.role, this.isDark, this.interactive);
         const material = new uiMaterial.ImmersiveMaterial({
-          style: immersiveStyle,
-          materialColor: tintColor,
-          colorInvert: false,
-          applyShadow: this.role === 'bar' || this.role === 'overlay',
-          interactive: this.interactive,
-          lightEffect: this.interactive ? { color: this.accentHex } : null
+          style: toArkImmersiveStyle(spec.styleName),
+          materialColor: spec.materialColor,
+          colorInvert: spec.colorInvert,
+          applyShadow: spec.applyShadow,
+          interactive: spec.interactive,
+          lightEffect: spec.interactive ? { color: this.accentHex } : null
         });
+        // 严格遵循官方 API 26 约定：启用 systemMaterial 时不叠加 backgroundBlurStyle / 实色 backgroundColor / 自定义 border
+        instance.backgroundBlurStyle(BlurStyle.NONE);
+        instance.backgroundColor(Color.Transparent);
+        instance.border({ width: 0, color: Color.Transparent, radius: this.cornerRadius });
         instance.systemMaterial(material);
         return;
       } catch {
-        // 运行时动态光感构造异常时保留上方分层质感
+        // 运行时动态光感构造异常时平滑回退至分层表面
       }
     }
 
+    // 关闭沉浸光感或非 API 26 管线时，显式清空可能残留的系统材质，防止动态切换开关后旧光感残留
+    if (HarmonyDynamicLight.sdkApiVersion() >= 26) {
+      try {
+        instance.systemMaterial(uiMaterial.Material.empty);
+      } catch {
+        // 忽略不支持空材质的低版本运行时
+      }
+    }
+
+    // 铺设 HarmonyOS 5/6 分层表面底色、毛玻璃与高光描边
+    this.applyFallbackSurface(instance);
+
     // HarmonyOS 6（API 20-25）点光源受光回退
-    if (tier === 'harmonyos6_hds_light' && (this.interactive || this.role === 'bar')) {
+    if (tier === 'harmonyos6_hds_light' &&
+      (this.interactive || this.role === 'bar' || this.role === 'overlay' || this.role === 'pill')) {
       try {
         const fx = new hdsEffect.HdsEffectBuilder()
           .pointLight({
             sourceType: hdsEffect.PointLightSourceType.SOFT,
-            illuminatedType: this.role === 'bar'
+            illuminatedType: this.role === 'bar' || this.role === 'overlay'
               ? hdsEffect.PointLightIlluminatedType.DEFAULT_FEATHERING_BORDER
               : hdsEffect.PointLightIlluminatedType.BORDER_CONTENT
           })
@@ -289,32 +490,6 @@ export class HarmonySurfaceModifier implements AttributeModifier<CommonAttribute
       instance.opacity(0.92);
       instance.lightUpEffect(1.0);
     }
-  }
-
-  private resolveImmersiveStyle(): uiMaterial.ImmersiveStyle {
-    if (this.role === 'bar') {
-      return uiMaterial.ImmersiveStyle.REGULAR;
-    }
-    if (this.role === 'overlay') {
-      return uiMaterial.ImmersiveStyle.THICK;
-    }
-    if (this.role === 'pill') {
-      return uiMaterial.ImmersiveStyle.REGULAR;
-    }
-    return uiMaterial.ImmersiveStyle.REGULAR;
-  }
-
-  private resolveImmersiveTint(): ResourceColor {
-    if (this.role === 'bar') {
-      return this.isDark ? '#96101622' : '#B8FFFFFF';
-    }
-    if (this.role === 'pill') {
-      return this.isDark ? '#CC1E2635' : '#E8FFFFFF';
-    }
-    if (this.role === 'overlay') {
-      return this.isDark ? '#E8151A24' : '#F4FFFFFF';
-    }
-    return this.isDark ? '#DB161C27' : '#F6FFFFFF';
   }
 
   private applyFallbackSurface(instance: CommonAttribute): void {

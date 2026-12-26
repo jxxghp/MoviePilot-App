@@ -16,7 +16,8 @@ import {
   HarmonyMediaZoomStore,
   PlaybackPreferencesStore,
   mpPrimaryText,
-  clearEntityLogoCache
+  clearEntityLogoCache,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
   AudioStateListener,
@@ -1938,14 +1939,14 @@ struct Index {
         })
       }
       if (this.authStage === 'main' && this.appAgentEnabled && this.agentFloatingAvailable) {
-        Row().width(0).height(0).bindSheet($$this.showAgentPetPicker, this.agentPetPickerSheetBuilder(), {
+        Row().width(0).height(0).bindSheet($$this.showAgentPetPicker, this.agentPetPickerSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
           detents: [SheetSize.LARGE],
           preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
           blurStyle: BlurStyle.COMPONENT_REGULAR,
           dragBar: true,
           showClose: false,
           backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-        })
+        }))
       }
 
       if (this.activePlayer) {
@@ -1958,22 +1959,22 @@ struct Index {
           }
         })
       }
-      Row().width(0).height(0).bindSheet($$this.showDeviceSmb, this.deviceSmbSheetBuilder(), {
+      Row().width(0).height(0).bindSheet($$this.showDeviceSmb, this.deviceSmbSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
-      Row().width(0).height(0).bindSheet($$this.showBluRay, this.bluRaySheetBuilder(), {
+      }))
+      Row().width(0).height(0).bindSheet($$this.showBluRay, this.bluRaySheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
       HarmonyPluginScannerOverlay()
     }
     .width('100%')

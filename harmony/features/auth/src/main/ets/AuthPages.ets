@@ -21,7 +21,8 @@ import {
   harmonyLocaleOption,
   harmonyText,
   mpPrimaryText,
-  mpSecondaryText
+  mpSecondaryText,
+  HarmonyDynamicLight
 } from '@moviepilot/design_system';
 
 /**
@@ -211,6 +212,7 @@ export struct HarmonyServerConnectionPage {
               .fontSize(18)
               .fontColor([mpSecondaryText(this.isDark)])
             TextInput({ placeholder: harmonyText(this.pendingLocale || this.locale, this.getUIContext(), 'MoviePilot 服务地址'), text: this.address })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .fontSize(16)
               .fontColor(mpPrimaryText(this.isDark))
               .placeholderColor(mpSecondaryText(this.isDark))
@@ -581,7 +583,7 @@ export struct HarmonyServerConnectionPage {
         .width('100%')
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.connectionLanguageSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.connectionLanguageSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -590,7 +592,7 @@ export struct HarmonyServerConnectionPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
     }
     .width('100%')
     .height('100%')
@@ -1053,6 +1055,7 @@ export struct HarmonyLoginPage {
               .fontSize(19)
               .fontColor([mpSecondaryText(this.isDark)])
             TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '用户名'), text: this.username })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .fontSize(16)
               .fontColor(mpPrimaryText(this.isDark))
               .placeholderColor(mpSecondaryText(this.isDark))
@@ -1079,6 +1082,7 @@ export struct HarmonyLoginPage {
               .fontSize(19)
               .fontColor([mpSecondaryText(this.isDark)])
             TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '密码'), text: this.password })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .type(this.showPassword ? InputType.Normal : InputType.Password)
               .showPasswordIcon(false)
               .fontSize(16)
@@ -1119,6 +1123,7 @@ export struct HarmonyLoginPage {
                 .fontSize(19)
                 .fontColor([this.accentHex])
               TextInput({ placeholder: harmonyText(this.locale, this.getUIContext(), '6 位动态验证码 (OTP)'), text: this.otpCode })
+                .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
                 .type(InputType.Number)
                 .fontSize(16)
                 .fontColor(mpPrimaryText(this.isDark))
@@ -1483,7 +1488,7 @@ export struct HarmonyLoginPage {
         .width('100%')
       }
 
-      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.languageSheetBuilder(), {
+      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.languageSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
           ? [SheetSize.LARGE]
           : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
@@ -1492,7 +1497,7 @@ export struct HarmonyLoginPage {
         dragBar: true,
         showClose: false,
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      })
+      }))
 
     }
     .width('100%')

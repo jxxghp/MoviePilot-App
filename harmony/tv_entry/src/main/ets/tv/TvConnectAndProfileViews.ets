@@ -1,4 +1,5 @@
 import { MoviePilotRepository } from '@moviepilot/core_rust_bridge';
+import { HarmonyDynamicLight } from '@moviepilot/design_system';
 import { TvColors, TvPillButton } from './TvComponents';
 import { TvLanPairingInfo, TvLanPairingResult, TvLanPairingServer } from './TvLanPairingServer';
 
@@ -192,14 +193,17 @@ export struct TvConnectView {
             Text('连接 MoviePilot 服务')
               .fontSize(20).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
             TextInput({ placeholder: 'http://192.168.1.10:3000', text: this.serverInput })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(true))
               .height(44).fontColor('#FFFFFF').placeholderColor(TvColors.TEXT_MUTED)
               .backgroundColor('#22FFFFFF').borderRadius(12)
               .onChange((v: string) => { this.serverInput = v; })
             TextInput({ placeholder: '用户名', text: this.userInput })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(true))
               .height(44).fontColor('#FFFFFF').placeholderColor(TvColors.TEXT_MUTED)
               .backgroundColor('#22FFFFFF').borderRadius(12)
               .onChange((v: string) => { this.userInput = v; })
             TextInput({ placeholder: '密码', text: this.passInput })
+              .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(true))
               .type(InputType.Password)
               .height(44).fontColor('#FFFFFF').placeholderColor(TvColors.TEXT_MUTED)
               .backgroundColor('#22FFFFFF').borderRadius(12)
