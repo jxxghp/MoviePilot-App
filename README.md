@@ -41,7 +41,7 @@ MoviePilot-App/
 ├── docs/                              # 面向插件开发者的接入文档
 │   └── design/                        # 内部设计方案与实现、回归记录
 ├── tools/                             # SSOT 同步器、Rust 跨端交叉编译、IPA/APK/HAP 打包校验工具链
-└── screenshots/                       # iOS / tvOS / Android / Android TV / HarmonyOS 手机与智慧屏实测截图图册
+└── screenshots/                       # iOS / iPadOS / tvOS / Android / Android TV / HarmonyOS 手机、折叠屏、平板与智慧屏实测截图图册
 ```
 
 ## 核心特性与三端原生设计
@@ -51,7 +51,7 @@ MoviePilot-App/
   - **Apple TV / tvOS**：面向客厅遥控器交互的独立 Target（`apple/MoviePilotTV`），复用 `MoviePilotCore / API / Session`、`GeneratedTokens`、直连路由探测与弹幕引擎；支持 iOS / Android / 鸿蒙三端 App「设置 → 连接电视端」扫一扫免密授权与局域网发现、多成员切换、影院首页与 6 列海报媒体库、剧集→单季→单集三层详情与「你可能喜欢」、精简订阅（添加/取消，不含复杂规则编辑）与追剧日历、合集收藏、分屏搜索、全屏音乐与 LRC 同步歌词、AetherEngine 4K 播放（含章节打点、Info Shelf 与片尾连播），以及 `MoviePilotTVTopShelf` 桌面推荐扩展。
   - **Android**：Material 3 Expressive 视觉与 4+1 分体式悬浮/侧栏自适应导航（发现、订阅、我的、更多 + 独立搜索）、染色顶栏与统一大胶囊分页栏（`ExpressivePillTabRow`）、Material You 动态壁纸取色与 AMOLED 纯黑模式、OpenGL ES 3D 勋章实时网格挤压与背面雕刻、MPV 音视频播放、`MediaSessionService` 锁屏播控与自动画中画、Jetpack Glance 桌面微件；手机端已精简移除所有电视专用适配逻辑，由独立 Android TV 客户端承接大屏体验。
   - **Android TV**：独立 Leanback 应用模块（`android/tv`，包名 `com.moviepilot.app.tv`），与 Apple TV 保持一致的客厅暗夜液态玻璃美学、100% 全出血实时羽化海报背景、官方 BrandMark 与无边框海报墙；支持三端手机 App 扫一扫免密配对、NSD 局域网自动发现、D-Pad 焦点缩放、剧集→单季→单集三层详情、精简订阅（零内嵌按钮卡片 + 居中玻璃操作弹窗）与 30 天追剧日历、1:1 专辑封面音乐浏览、全局搜索，以及 MPV 4K 硬件解码与全屏 LRC 歌词播放。
-  - **HarmonyOS NEXT**：HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）与 4+1 分体式悬浮导航、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 多档半模态、一多自适应侧栏、3D 透视勋章与背面凹雕、`IJK` 音视频播放、`PiPWindow` 画中画、`AVSession` 后台播控、`FormExtensionAbility` 桌面卡片。
+  - **HarmonyOS NEXT**：完整支持手机、折叠屏（含双折 / 三折）与平板（`deviceTypes: ["phone", "tablet"]`、`fullscreen/split/floating` 多窗）；搭载 HarmonyOS 动态光感材质（API 26 `ImmersiveMaterial` / 点光源自动分级回退）、4+1 分体式底栏与宽屏常驻导航轨零状态丢失动态切换、折叠屏半折叠物理折痕避让「悬停观影 / 悬停音乐」分屏播控、5 套鸿蒙色板、无遮挡渐进模糊沉浸顶栏、原生 `bindSheet` 自适应居中/底栏弹窗、3D 透视勋章与背面凹雕、`IJK` 音视频播放、`PiPWindow` 画中画、`AVSession` 后台播控、`FormExtensionAbility` 桌面卡片。
   - **HarmonyOS NEXT 智慧屏（TV）**：独立 `tv_entry` 模块（`product=tv`，`deviceTypes: ["tv"]`），与 Apple TV / Android TV 统一客厅沉浸视觉语言与功能边界；内置原生 `QRCode` 局域网免密扫码配对、方向键焦点控制、6 列无边框海报墙、剧集→单季→单集三层详情、精简订阅与居中操作弹窗、追剧日历、音乐专辑墙，以及基于 `@kit.MediaKit` `AVPlayer` + `XComponent` 的 4K 硬件解码与全屏 LRC 同步歌词播放器。
 - **Rust 共享核心（`shared/core-rust/`）**：
   - `mp-core-model`：实例地址规范化与同源边界校验、`moviepilot://` 全路由深度链接解析、音视频后缀判定、Agent Markdown AST 解析、订阅进度与 3D 勋章金属色板。

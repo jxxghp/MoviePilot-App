@@ -308,7 +308,7 @@ final class NativeV2EntryTests: XCTestCase {
       try await Task.sleep(nanoseconds: 2_200_000_000)
       capture("01-landscape-discover")
 
-      // 在发现正文滚动容器中滚动至分类浏览，进入横屏多列探索页
+      // 在发现正文滚动容器中滚动至分类浏览，进入横屏多列探索页，并直接点开首部作品采集沉浸详情
       let discoverScroll = app.scrollViews["native-discover-page"].firstMatch
       let tmdbCat = app.buttons["native-discover-category-tmdb_movies"].firstMatch
       for _ in 0..<8 where !tmdbCat.isHittable {
@@ -320,29 +320,13 @@ final class NativeV2EntryTests: XCTestCase {
         if app.scrollViews["native-explore-scroll"].waitForExistence(timeout: 15) {
           try await Task.sleep(nanoseconds: 3_500_000_000)
           capture("02-landscape-explore")
-        }
-        if app.navigationBars.buttons.firstMatch.exists {
-          app.navigationBars.buttons.firstMatch.tap()
-          try await Task.sleep(nanoseconds: 800_000_000)
-        }
-      }
-
-      // 回到「热门电影」网格并进入首部作品采集横屏沉浸详情
-      for _ in 0..<8 where !more.isHittable {
-        discoverScroll.swipeDown()
-        try await Task.sleep(nanoseconds: 450_000_000)
-      }
-      if more.waitForExistence(timeout: 6) && more.isHittable {
-        more.tap()
-        if app.scrollViews["native-discover-grid"].waitForExistence(timeout: 12) {
-          try await Task.sleep(nanoseconds: 2_500_000_000)
-          let firstPoster = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'native-discover-grid-poster-'")
+          let firstExplorePoster = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'native-explore-poster-'")
           ).firstMatch
-          if firstPoster.waitForExistence(timeout: 12) {
-            firstPoster.tap()
+          if firstExplorePoster.waitForExistence(timeout: 10) && firstExplorePoster.isHittable {
+            firstExplorePoster.tap()
             if app.staticTexts["native-media-detail-title"].waitForExistence(timeout: 15) {
-              try await Task.sleep(nanoseconds: 3_000_000_000)
+              try await Task.sleep(nanoseconds: 3_500_000_000)
               capture("03-landscape-detail")
             }
           }
