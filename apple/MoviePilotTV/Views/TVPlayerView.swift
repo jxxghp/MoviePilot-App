@@ -38,6 +38,7 @@ final class TVVideoPlayerController: ObservableObject {
   private var clockTimer: Timer?
   private var progressReportTimer: Timer?
   private var loadTask: Task<Void, Never>?
+  private var progressReportTask: Task<Void, Never>?
 
   private var currentRequest: TVPlaybackRequest?
   private var currentStreamInfo: TVStreamInfoDTO?
@@ -46,6 +47,7 @@ final class TVVideoPlayerController: ObservableObject {
   private var hasReportedStart = false
   private var didStop = false
   private var lastReportedEvent: String = ""
+  private var progressSequence = 0
   var onRequestNextEpisode: (() -> Void)?
 
   var currentChapterTitle: String? {
@@ -69,6 +71,7 @@ final class TVVideoPlayerController: ObservableObject {
     upNextSecondsLeft = nil
     hasReportedStart = false
     fallbackIndex = 0
+    progressSequence = 0
 
     loadTask = Task { await resolveAndLoad(request: request) }
   }
@@ -101,7 +104,7 @@ final class TVVideoPlayerController: ObservableObject {
     } else {
       engine.play()
       isPlaying = true
-      reportProgress(event: "playing")
+      reportProgress(event: "resumed")
     }
   }
 
@@ -464,21 +467,34 @@ final class TVVideoPlayerController: ObservableObject {
   }
 
   private func reportProgress(event: String) {
-    guard let api = TVMediaAPI.current(), let req = currentRequest else { return }
+    guard let req = currentRequest else { return }
+    guard let server = currentStreamInfo?.server ?? req.server else { return }
     guard event != lastReportedEvent || event == "playing" else { return }
     lastReportedEvent = event
-    let info = currentStreamInfo
-    Task {
+    progressSequence += 1
+    let sequence = progressSequence
+    let itemID = currentStreamInfo?.itemID ?? req.itemID
+    let sessionID = currentStreamInfo?.playSessionID
+    let mediaSourceID = currentStreamInfo?.mediaSourceID
+    let positionMs = max(0, Int(currentTimeSec * 1000))
+    let durationMs = max(0, Int(durationSec * 1000))
+    let previous = progressReportTask
+    let task = Task { @MainActor in
+      await previous?.value
+      guard let api = TVMediaAPI.current() else { return }
       await api.reportPlaybackProgress(
         event: event,
-        itemID: info?.itemID ?? req.itemID,
-        server: info?.server ?? req.server,
-        playSessionID: info?.playSessionID,
-        positionMs: Int(currentTimeSec * 1000),
-        durationMs: Int(durationSec * 1000),
-        isPaused: !isPlaying
+        itemID: itemID,
+        server: server,
+        playSessionID: sessionID,
+        mediaSourceID: mediaSourceID,
+        positionMs: positionMs,
+        durationMs: durationMs,
+        isPaused: event == "paused",
+        seq: sequence
       )
     }
+    progressReportTask = task
   }
 
   private func makeDanmakuPrefs() -> DanmakuPreferencesStore {

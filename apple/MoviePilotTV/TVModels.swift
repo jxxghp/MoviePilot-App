@@ -545,6 +545,7 @@ struct TVStreamInfoDTO: Decodable, Sendable {
   let strmURL: String?
   let lyricsURL: String?
   let playSessionID: String?
+  let mediaSourceID: String?
   let progressSyncMode: String?
   let resumePositionMs: Int?
   let positionTicks: Int64?
@@ -568,6 +569,7 @@ struct TVStreamInfoDTO: Decodable, Sendable {
     case strmURL = "strm_url"
     case lyricsURL = "lyrics_url"
     case playSessionID = "play_session_id"
+    case mediaSourceID = "media_source_id"
     case progressSyncMode = "progress_sync_mode"
     case resumePositionMs = "resume_position_ms"
     case positionTicks = "position_ticks"
@@ -579,6 +581,30 @@ struct TVStreamInfoDTO: Decodable, Sendable {
     case episodeNumber = "episode_number"
     case tmdbID = "tmdb_id"
     case fileName = "file_name"
+  }
+}
+
+/// 将 TV 播放器生命周期事件映射为 `/mediaserver/progress` 接口接受的状态与媒体服务器事件名。
+enum TVPlaybackProgressState {
+  /// 返回后端进度接口要求的播放状态。
+  static func state(for event: String) -> String {
+    switch event {
+    case "started": return "started"
+    case "paused": return "paused"
+    case "stopped": return "stopped"
+    default: return "playing"
+    }
+  }
+
+  /// 返回 Emby/Jellyfin 会话更新使用的标准事件名。
+  static func eventName(for event: String) -> String {
+    switch event {
+    case "started": return "Start"
+    case "paused": return "Pause"
+    case "stopped": return "Stop"
+    case "resumed": return "Unpause"
+    default: return "TimeUpdate"
+    }
   }
 }
 

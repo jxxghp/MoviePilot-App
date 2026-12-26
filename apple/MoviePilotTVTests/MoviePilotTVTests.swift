@@ -36,6 +36,20 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertEqual(TVFormatters.duration(seconds: 3725), "1:02:05")
   }
 
+  /// 验证 Apple TV 播放生命周期映射到后端进度接口的状态与媒体服务器事件。
+  func testPlaybackProgressEventMappingMatchesBackendContract() {
+    XCTAssertEqual(TVPlaybackProgressState.state(for: "started"), "started")
+    XCTAssertEqual(TVPlaybackProgressState.eventName(for: "started"), "Start")
+    XCTAssertEqual(TVPlaybackProgressState.state(for: "playing"), "playing")
+    XCTAssertEqual(TVPlaybackProgressState.eventName(for: "playing"), "TimeUpdate")
+    XCTAssertEqual(TVPlaybackProgressState.state(for: "resumed"), "playing")
+    XCTAssertEqual(TVPlaybackProgressState.eventName(for: "resumed"), "Unpause")
+    XCTAssertEqual(TVPlaybackProgressState.state(for: "paused"), "paused")
+    XCTAssertEqual(TVPlaybackProgressState.eventName(for: "paused"), "Pause")
+    XCTAssertEqual(TVPlaybackProgressState.state(for: "stopped"), "stopped")
+    XCTAssertEqual(TVPlaybackProgressState.eventName(for: "stopped"), "Stop")
+  }
+
   func testPairingHTMLContainsEscapedCodeAndToken() {
     let html = TVSessionManager.pairingWebPageHTML(code: "123 - 456", token: "abc123")
     XCTAssertTrue(html.contains("123 - 456"))

@@ -29,6 +29,7 @@ final class TVMusicPlayerController: ObservableObject {
   private var loopbackProxy: LoopbackAuthProxy?
   private var hasReportedStart = false
   private var lastReportedEvent = ""
+  private var progressSequence = 0
   private var streamingTask: Task<Void, Never>?
   private var playbackGeneration: UInt64 = 0
 
@@ -51,6 +52,7 @@ final class TVMusicPlayerController: ObservableObject {
     streamInfo = nil
     hasReportedStart = false
     lastReportedEvent = ""
+    progressSequence = 0
 
     streamingTask = Task { [weak self] in
       await self?.startStreaming(track, generation: generation)
@@ -66,7 +68,7 @@ final class TVMusicPlayerController: ObservableObject {
     } else {
       engine.play()
       isPlaying = true
-      reportProgress(event: "playing")
+      reportProgress(event: "resumed")
     }
   }
 
@@ -304,19 +306,24 @@ final class TVMusicPlayerController: ObservableObject {
   /// 将音乐播放事件和当前位置同步到 MoviePilot 当前播放会话。
   private func reportProgress(event: String) {
     guard let api = TVMediaAPI.current(), let info = streamInfo,
-      let itemID = info.itemID, !itemID.isEmpty
+      let itemID = info.itemID, !itemID.isEmpty,
+      let server = info.server, !server.isEmpty
     else { return }
     guard event != lastReportedEvent || event == "playing" else { return }
     lastReportedEvent = event
+    progressSequence += 1
+    let sequence = progressSequence
     Task {
       await api.reportPlaybackProgress(
         event: event,
         itemID: itemID,
-        server: info.server,
+        server: server,
         playSessionID: info.playSessionID,
+        mediaSourceID: info.mediaSourceID,
         positionMs: max(0, Int(currentTimeSec * 1000)),
         durationMs: max(0, Int(durationSec * 1000)),
-        isPaused: !isPlaying
+        isPaused: event == "paused",
+        seq: sequence
       )
     }
   }

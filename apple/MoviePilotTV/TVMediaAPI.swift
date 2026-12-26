@@ -621,20 +621,31 @@ final class TVMediaAPI {
   func reportPlaybackProgress(
     event: String,
     itemID: String,
-    server: String?,
+    server: String,
     playSessionID: String?,
+    mediaSourceID: String?,
     positionMs: Int,
     durationMs: Int,
-    isPaused: Bool
+    isPaused: Bool,
+    seq: Int
   ) async {
+    guard !server.isEmpty, !itemID.isEmpty else { return }
     var payload: [String: Any] = [
-      "event": event,
+      "state": TVPlaybackProgressState.state(for: event),
+      "event_name": TVPlaybackProgressState.eventName(for: event),
       "item_id": itemID,
+      "server": server,
       "position_ms": max(0, positionMs),
       "duration_ms": max(0, durationMs),
       "is_paused": isPaused,
+      "platform": "iOS",
+      "device_name": "Apple TV",
+      "play_method": "DirectPlay",
+      "seq": max(0, seq),
     ]
-    if let server, !server.isEmpty { payload["server"] = server }
+    if let mediaSourceID, !mediaSourceID.isEmpty {
+      payload["media_source_id"] = mediaSourceID
+    }
     if let playSessionID, !playSessionID.isEmpty { payload["play_session_id"] = playSessionID }
     guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
     _ = try? await requestData(
