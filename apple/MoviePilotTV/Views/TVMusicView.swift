@@ -75,7 +75,7 @@ final class TVMusicPlayerController: ObservableObject {
     let next = max(0, min(durationSec, currentTimeSec + delta))
     Task { await engine.seek(to: next) }
     currentTimeSec = next
-    reportProgress(event: "seek")
+    reportProgress(event: isPlaying ? "playing" : "paused")
   }
 
   func nextTrack() {
