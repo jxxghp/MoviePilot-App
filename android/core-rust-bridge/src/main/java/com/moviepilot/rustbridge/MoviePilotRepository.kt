@@ -9720,8 +9720,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             }
 
             /** 显式为当前实例准备版本 2 快照，严格核对服务端响应确认头。 */
-            override suspend fun prepareVersion2History(sessionId: String): AgentConversationHistory {
-                val body = buildJsonObject { put("session_id", sessionId) }.toString()
+            override suspend fun prepareVersion2History(sessionId: String, continueFrom: JsonObject?): AgentConversationHistory {
+                val body = buildJsonObject {
+                    put("session_id", sessionId)
+                    continueFrom?.let { put("continue_from", it) }
+                }.toString()
                 return version2HistoryRequest(
                     snapshot, listOf("sessions", "prepare"), "POST", body, emptyList(), emptyList(),
                 )
@@ -9772,7 +9775,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             snapshot, path, method, body, query,
             versioned = true,
         )
-        return AgentConversationCodec.history(agentConversationData(response), requestedTurnIds)
+        val detail = AgentConversationCodec.history(agentConversationData(response), requestedTurnIds)
+        val allowed = method == "GET" && response.headers.entries.singleOrNull {
+            it.key.equals("X-MoviePilot-Agent-Continue", ignoreCase = true)
+        }?.value == "1"
+        return detail.copy(allowsChannelContinuation = allowed)
     }
 
     /** 固定认证快照创建 v1 或明确请求版本 2 的 Agent SSE 流。 */

@@ -141,6 +141,7 @@
     <string name="mp_1955f6f3" formatted="false">Clear selection</string>
     <string name="mp_199d45f0" formatted="false">Renew</string>
     <string name="mp_19a9d20f" formatted="false">Notification server updated. Generate a new pairing code.</string>
+    <string name="mp_19baa1d2" formatted="false">Couldn’t continue this conversation. Reload it and try again.</string>
     <string name="mp_19c0b3d2" formatted="false">Passkey verification expired. Try again.</string>
     <string name="mp_19ead8f5" formatted="false">Font settings are unavailable. Try again.</string>
     <string name="mp_1_12_9f3386d4" formatted="false">e.g. 1–12</string>
@@ -754,6 +755,7 @@
     <string name="mp_878af01d" formatted="false">Bottom Fixed</string>
     <string name="mp_886237e7" formatted="false">Western</string>
     <string name="mp_88d4d7ba" formatted="false">Delete Media</string>
+    <string name="mp_88e09b51" formatted="false">Continue here</string>
     <string name="mp_88f1fef7" formatted="false">Seeding time limit</string>
     <string name="mp_88f4626a" formatted="false">Cleared the saved password for “%1$s”</string>
     <string name="mp_89121f40" formatted="false">Remove saved server</string>

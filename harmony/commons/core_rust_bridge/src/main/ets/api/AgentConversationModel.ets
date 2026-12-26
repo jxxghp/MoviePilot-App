@@ -84,6 +84,7 @@ export interface AgentConversationMessage {
 
 /** 已解码的裸会话详情，HTTP 与业务响应外层由仓库层处理。 */
 export interface AgentConversationHistory {
+  allowsChannelContinuation?: boolean;
   historyMeta?: AgentHistoryMetadata;
   session_id: string;
   messages: AgentConversationMessage[];

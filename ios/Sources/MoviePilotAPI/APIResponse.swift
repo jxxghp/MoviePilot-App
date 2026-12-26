@@ -32,6 +32,8 @@ public struct APIResult<Value: Sendable>: Sendable {
   public let value: Value
   public let statusCode: Int
   public let collection: APICollectionMetadata
+  /// 只透传已验证快照的接续标志，不保留其它 HTTP 头。
+  public internal(set) var canContinueAgentHistory = false
 }
 
 /// 普通 MoviePilot 响应的显式解码；业务失败在解码预期数据类型前传播。

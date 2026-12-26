@@ -30,6 +30,56 @@ class AgentConversationControllerTest {
         }
     }
 
+    /** 来源账号数字相同也不能直接写入；重复点击仅准备一次，追问使用新会话和新实例。 */
+    @Test fun continueChannelUsesFreshWebIdentity() = scenario {
+        service.modern = true
+        controller.openSession("telegram")
+        history(0).reply.complete(channelHistory())
+        until { !controller.state.value.loading }
+        assertTrue(controller.state.value.canContinueChannel)
+        assertFalse(controller.send(payload("不能发到来源")))
+        controller.continueChannel(); controller.continueChannel()
+        val request = history(1)
+        val seed = service.preparations.single()
+        assertEquals(obj("""{"session_id":"telegram","display_epoch":"$epoch","display_revision":"7"}"""), service.source)
+        request.reply.complete(continuedHistory(seed))
+        until { !controller.state.value.loading }
+        assertFalse(controller.state.value.readOnly)
+        assertEquals("来源正文", controller.messages.single().content)
+        assertTrue(controller.send(payload("接着问")))
+        val sent = stream(0).payload
+        assertEquals(JsonPrimitive("web-agent:42:copy"), sent["session_id"])
+        assertEquals(JsonPrimitive(serverId), sent["expected_display_epoch"])
+        assertEquals(1, service.preparations.size)
+    }
+
+    /** 未宣告接续的旧服务、错误归属和切换后才完成的请求不能接管会话。 */
+    @Test fun continueChannelRejectsIneligibleAndStaleResponses() = scenario {
+        service.modern = true
+        controller.openSession("telegram")
+        history(0).reply.complete(channelHistory().copy(allowsChannelContinuation = false))
+        until { !controller.state.value.loading }
+        controller.continueChannel()
+        assertTrue(service.preparations.isEmpty())
+        controller.openSession("telegram")
+        history(1).reply.complete(channelHistory())
+        until { !controller.state.value.loading }
+        controller.continueChannel()
+        history(2).reply.complete(continuedHistory(service.preparations.single(), "other"))
+        until { !controller.state.value.loading }
+        assertTrue(controller.state.value.readOnly)
+        assertEquals("telegram", controller.state.value.sessionId)
+        service.ignoreHistoryCancellation = true
+        controller.continueChannel()
+        val pending = history(3)
+        controller.newSession("new")
+        pending.reply.complete(continuedHistory(service.preparations.last()))
+        yield()
+        assertEquals("new", controller.state.value.sessionId)
+        assertFalse(controller.state.value.canContinueChannel)
+        assertTrue(service.streams.isEmpty())
+    }
+
     /** 离页时断流，服务端暂时只返回上一轮或空记录，回来后仍能看到本轮并接收最终答复。 */
     @Test fun returningAfterDisconnectKeepsTurnUntilHistoryCatchesUp() = scenario {
         loadCard()
@@ -181,7 +231,7 @@ class AgentConversationControllerTest {
             assertFalse(controller.state.value.loading)
             assertTrue(controller.state.value.busy)
             assertTrue(controller.state.value.backgroundStatusPending)
-            assertEquals("已保留当前会话的新消息。", controller.state.value.notice)
+            assertEquals(beforeNotice, controller.state.value.notice)
             checking.reply.complete(historyValue("s", "新A权威"))
             until { !controller.state.value.busy }
             assertEquals("新A权威", controller.messages.single().content)
@@ -1270,6 +1320,9 @@ class AgentConversationControllerTest {
         until { !controller.state.value.busy }
         assertEquals("问题", controller.messages.single().content)
         assertTrue(controller.state.value.pendingReceipts)
+        assertFalse(controller.state.value.historyRetryAvailable)
+        assertFalse(controller.state.value.notice.contains("保存"))
+        assertFalse(controller.state.value.notice.contains("重新读取"))
         controller.newSession("other")
         assertEquals(listOf("s"), controller.state.value.pendingSessions)
         controller.openSession("s")
@@ -1776,13 +1829,18 @@ class AgentConversationControllerTest {
         @Volatile var current = true
         var ignoreHistoryCancellation = false
         var modern = false
+        var source: JsonObject? = null
         val preparations = mutableListOf<String>()
         val queries = mutableListOf<List<String>>()
         /** 切换合成服务声明；默认只支持旧服务。 */
         override suspend fun historyVersion2Supported() = modern
         /** 合成首次空实例，不把准备动作算作提交。 */
-        override suspend fun prepareVersion2History(sessionId: String): AgentConversationHistory {
+        override suspend fun prepareVersion2History(sessionId: String, continueFrom: JsonObject?): AgentConversationHistory {
             preparations += sessionId
+            if (continueFrom != null) {
+                source = continueFrom
+                return history(sessionId)
+            }
             return detail(sessionId, "0")
         }
         /** 所有回执都必须由具体场景显式提供。 */
@@ -1830,6 +1888,15 @@ class AgentConversationControllerTest {
         private fun detail(sessionId: String, revision: String, receipts: List<AgentHistoryTurnReceipt> = emptyList(),
             rows: List<AgentConversationMessage> = emptyList()) = AgentConversationHistory(sessionId, rows.toMutableList(), false,
                 historyMetadata = AgentConversationHistoryMetadata(2, epoch, revision, receipts))
+
+        /** 模拟已授权的 Telegram 展示快照。 */
+        private fun channelHistory() = historyValue("telegram", "来源正文", obj("""{"user_id":"42","channel":"Telegram"}"""))
+            .copy(historyMetadata = AgentConversationHistoryMetadata(2, epoch, "7", emptyList()), allowsChannelContinuation = true)
+
+        /** 模拟来源正文已带入独立 Web 会话后的严格版本详情。 */
+        private fun continuedHistory(seed: String, owner: String = "42") = historyValue("web-agent:42:copy", "来源正文",
+            obj("""{"user_id":"$owner","channel":"WebAgent","client_session_id":"$seed"}"""))
+            .copy(historyMetadata = AgentConversationHistoryMetadata(2, serverId, "1", emptyList()))
 
         /** 读取生产分配的客户端输入身份。 */
         private fun Stream.id() = payload.getValue("client_turn_id").jsonPrimitive.content

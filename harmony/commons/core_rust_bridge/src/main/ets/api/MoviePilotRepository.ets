@@ -11114,19 +11114,25 @@ export class MoviePilotRepository {
     AgentHistoryProtocol.checkVersionTokens(response.body);
   }
 
-  /** 新会话首发前才显式准备，已有会话只查询同名重复参数，不重建缺失行。 */
-  async readAgentHistory(id: string, ids: string[], prepare: boolean = false): Promise<AgentConversationHistory> {
+  /** 仅新会话或显式接续准备新实例，已有会话只查询同名重复参数。 */
+  async readAgentHistory(id: string, ids: string[], prepare: boolean = false,
+    source?: Record<string, string>): Promise<AgentConversationHistory> {
     AgentHistoryProtocol.checkQuery(ids);
     if (!id.trim() || (prepare && ids.length > 0)) throw new Error('会话查询无效');
     const headers: Record<string, string> = { 'X-MoviePilot-Agent-History': '2' };
-    const payload: Record<string, string> = { 'session_id': id };
+    const payload: Record<string, Object> = { 'session_id': id };
+    if (source) payload['continue_from'] = source;
     const response = prepare ? await this.postJson(['message', 'agent', 'sessions', 'prepare'], JSON.stringify(payload), false, headers) :
       await this.getMultiQuery(['message', 'agent', 'sessions', id], ids.map((key: string): string[] => ['client_turn_id', key]), false, headers);
     AgentHistoryRejected.check(response.status);
     this.verifyAgentHistory(response);
     const envelope = this.agentResponseEnvelope(response);
     if (envelope['success'] !== true) throw new Error('无法读取会话记录');
-    return AgentConversationCodec.history(envelope['data'], ids);
+    const history = AgentConversationCodec.history(envelope['data'], ids);
+    const fields: Record<string, string> = response.headers ?? {};
+    const keys = Object.keys(fields).filter((key: string): boolean => key.toLowerCase() === 'x-moviepilot-agent-continue');
+    history.allowsChannelContinuation = !prepare && keys.length === 1 && fields[keys[0]] === '1';
+    return history;
   }
 
   /** 严格读取正式详情信封及完整规范历史，失败不能伪装成合法空消息。 */

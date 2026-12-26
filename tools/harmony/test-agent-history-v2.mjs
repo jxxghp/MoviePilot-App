@@ -163,6 +163,54 @@ function turn(id, wire, revision = '0', serverID = server) {
   return { ...accepted(id, serverID), display_epoch: epoch, display_revision: revision, replayed: false, input_message_id: wire }
 }
 
+for (const variant of ['ok', 'old', 'changed', 'owner', 'switch']) {
+  test('渠道接续只使用当前账号的新 Web 会话 ' + variant, async t => {
+    const h = session(t)
+    h.repo.agentAccountID = () => '42'
+    const opening = h.c.openSession('telegram')
+    await enable(h)
+    const rows = [message('m', 'user', '渠道问题')]
+    const source = { ...detail('7', rows), session_id: 'telegram', channel: 'Telegram', user_id: '42' }
+    const permission = variant === 'old' ? version : { ...version, 'X-MoviePilot-Agent-Continue': '1' }
+    await answer(request(h, 'GET', 'sessions/telegram'), source, permission)
+    await opening
+    assert.equal(h.c.readOnly, true)
+    assert.equal(await h.c.send('不能直接发送', []), false)
+    assert.equal(h.c.canContinueChannel, variant !== 'old')
+    const copying = h.c.continueChannel()
+    assert.equal(await h.c.continueChannel(), false)
+    if (variant === 'old') {
+      assert.equal(await copying, false)
+      assert.equal(h.clients.length, 2)
+      return
+    }
+    const prepare = request(h, 'POST', 'sessions/prepare')
+    const body = JSON.parse(prepare.options.extraData)
+    assert.deepEqual(body.continue_from, { session_id: 'telegram', display_epoch: epoch, display_revision: '7' })
+    const copied = { ...detail('1', rows, [], body.session_id), session_id: 'web-agent:42:copy',
+      user_id: variant === 'owner' ? '99' : '42', channel: 'WebAgent' }
+    copied.history_meta.display_epoch = other
+    if (variant === 'switch') h.c.newSession()
+    const current = h.c.sessionID
+    await answer(prepare, copied, version, variant === 'changed' ? 409 : 200)
+    assert.equal(await copying, variant === 'ok')
+    assert.equal(h.clients.length, 3)
+    if (variant !== 'ok') {
+      assert.equal(h.c.sessionID, current)
+      assert.equal(h.c.readOnly, variant !== 'switch')
+      return
+    }
+    assert.equal(h.c.canContinueChannel, false)
+    assert.equal(h.c.readOnly, false)
+    assert.equal(h.c.messages[0].content, '渠道问题')
+    assert.equal(await h.c.send('继续', []), true)
+    const payload = JSON.parse(request(h, 'POST', 'stream').options.extraData)
+    assert.equal(payload.session_id, copied.session_id)
+    assert.equal(payload.expected_display_epoch, other)
+    assert.equal(payload.original_chat_id, undefined)
+  })
+}
+
 /** 新会话使用自有种子，服务端返回规范会话身份。 */
 async function start(t, text = '问题') {
   const h = session(t), seed = h.c.sessionID
@@ -405,6 +453,8 @@ for (const mode of ['accepted', 'failure', 'stale']) test('有界复查保留输
   assert.equal(c.pendingReceipts, true)
   assert.equal(c.messages[0].content, '问题')
   assert.equal(c.unconfirmedStart, c.messages[0].uiId)
+  assert.equal(c.historyRetryAvailable, false)
+  assert.equal(c.notice, '')
   assert.equal(h.clients.filter(item => item.options.method !== 'GET').length, 2)
 })
 

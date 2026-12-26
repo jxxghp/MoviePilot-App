@@ -688,7 +688,8 @@ public final class APIClient: Sendable {
     let response = try await receive(endpoint)
     try Task.checkCancellation()
     return APIResult(
-      value: response.data, statusCode: response.statusCode, collection: response.collection)
+      value: response.data, statusCode: response.statusCode, collection: response.collection,
+      canContinueAgentHistory: response.canContinueAgentHistory)
   }
 
   /// 图片代理只读取短效资源 Cookie；主令牌只用于先前的同源 JSON 请求或固定的续签读取。
@@ -961,7 +962,10 @@ public final class APIClient: Sendable {
       if token != nil, endpoint.method == .get, let cookie = APIResourceCookie(response: http) {
         resourceCookies.capture(cookie)
       }
-      return APIHTTPResponse(data: data, statusCode: http.statusCode, collection: collection)
+      return APIHTTPResponse(
+        data: data, statusCode: http.statusCode, collection: collection,
+        canContinueAgentHistory: http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Continue")
+          == "1")
     } catch let error as APIError {
       throw error
     } catch is CancellationError {
@@ -1014,7 +1018,10 @@ public final class APIClient: Sendable {
       }
       try Task.checkCancellation()
       let collection = try APICollectionMetadata(response: http)
-      return APIHTTPResponse(data: data, statusCode: http.statusCode, collection: collection)
+      return APIHTTPResponse(
+        data: data, statusCode: http.statusCode, collection: collection,
+        canContinueAgentHistory: http.value(forHTTPHeaderField: "X-MoviePilot-Agent-Continue")
+          == "1")
     } catch let error as APIError {
       throw error
     } catch is CancellationError {
@@ -1381,6 +1388,7 @@ private struct APIHTTPResponse {
   let data: Data
   let statusCode: Int
   let collection: APICollectionMetadata
+  let canContinueAgentHistory: Bool
 }
 
 /// 通用 JSON API 不需要跟随重定向；媒体流等特例由专用客户端明确处理。

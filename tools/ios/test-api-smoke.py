@@ -121,6 +121,7 @@ def main():
             'testNativeAgentStopClosesRunningToolsAndRejectsLateTail',
             'testNativeAgentNewHistoryReceipt',
             'testNativeAgentForeignChannelHistoryIsReadOnly',
+            'testNativeAgentContinueChannel',
             'testNativeAgentRejectedInputReturnsDraft',
             'testNativeAgentHTTPRejectedInputReturnsDraft',
             'testNativeAgentExistingHistoryReceipt',

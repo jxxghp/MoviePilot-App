@@ -599,7 +599,7 @@ test('活跃请求存在时同会话历史不覆盖本地轮次和忙碌状态',
   assert.equal(c.messages.some(item => item.id === 'stale'), false)
   assert.equal(c.busy, true)
   assert.equal(c.loading, false)
-  assert.equal(c.notice, '会话仍在更新，已保留当前消息。')
+  assert.equal(c.notice, '')
   frame(stream, { type: 'done' })
   await complete(stream)
 })
@@ -619,7 +619,7 @@ test('读取历史后本地流已完成，迟到旧历史仍不得覆盖读取�
   h.histories.at(-1).resolve(history(h, 'session', [message('stale', 'assistant', 'stale')]))
   await read
   assert.deepEqual(plain(c.messages.map(item => item.content)), ['new question', 'before history read after read'])
-  assert.equal(c.notice, '已保留当前会话的新消息。')
+  assert.equal(c.notice, '')
   assert.equal(c.loading, false)
 })
 

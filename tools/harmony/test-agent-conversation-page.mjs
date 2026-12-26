@@ -844,7 +844,7 @@ test('共享真实形状回执的业务选择值独立于 callback_data，唯一
   assert.equal(h.isAgentButtonSelected(card, card.buttons[0]), true)
 })
 
-test('页面切回未列出的本地对话可重读，只有明确放弃且本次读取成功才移除本地行', async t => {
+test('切回本地对话后保留显示行，加载失败可重试且不会重发或清空', async t => {
   const h = harness(t), page = h.page, c = h.controller, session = c.sessionID
   page.prompt = '待确认'
   await page.send()
@@ -860,28 +860,18 @@ test('页面切回未列出的本地对话可重读，只有明确放弃且本�
   await page.reopenPending(session)
   assert.equal(page.messages[0].message, rows[0])
   assert.equal(page.messages[1].message, rows[1])
-  assert.equal(page.unconfirmedStart, rows[0].uiId)
-  await page.reloadHistory(false)
-  assert.equal(c.messages.length, 2)
+  assert.equal(page.historyRetryAvailable, false)
+  assert.equal(page.controllerNotice, '')
   h.state.history = async () => { throw new Error('offline') }
-  await page.reloadHistory(true)
+  await c.openSession(session)
   assert.match(page.controllerNotice, /失败/)
-  assert.equal(c.messages.length, 2)
-  const late = deferred()
-  h.state.history = () => late.promise
-  const read = page.reloadHistory(true)
-  page.aboutToDisappear()
-  page.aboutToAppear()
-  late.resolve({ session_id: session, messages: [], is_processing: false })
-  await read
-  assert.equal(c.messages.length, 2)
+  assert.equal(page.historyRetryAvailable, true)
   h.state.history = undefined
-  await page.reloadHistory(true)
-  assert.equal(page.messages.length, 0)
-  assert.equal(page.unconfirmedStart, '')
+  await page.reloadHistory()
+  assert.equal(page.historyRetryAvailable, false)
+  assert.equal(page.controllerNotice, '')
+  assert.equal(c.messages.length, 2)
   assert.equal(h.state.payloads.length, 1)
-  assert.match(source, /onTap: \(\) => this\.reloadHistory\(false\)/)
-  assert.match(source, /onTap: \(\) => this\.reloadHistory\(true\)/)
 })
 
 test('删除会话和退出账号同步释放未确认行，不能被目录重开复活', async t => {

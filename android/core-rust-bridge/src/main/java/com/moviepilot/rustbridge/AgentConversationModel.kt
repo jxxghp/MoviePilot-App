@@ -110,6 +110,7 @@ data class AgentConversationHistory(
     val sessionId: String, val messages: MutableList<AgentConversationMessage>,
     val isProcessing: Boolean, val metadata: JsonObject = JsonObject(emptyMap()),
     val historyMetadata: AgentConversationHistoryMetadata? = null,
+    val allowsChannelContinuation: Boolean = false,
 )
 
 /** 状态修改前已完成严格解码的事件嵌套值。 */

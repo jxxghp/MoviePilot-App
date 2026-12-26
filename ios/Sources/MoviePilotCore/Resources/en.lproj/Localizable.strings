@@ -363,6 +363,7 @@
 "在 App 中启用小组件，再长按选择服务和内容" = "Enable widgets in the App, then touch and hold to select a server and content";
 "在 App 中检查小组件" = "Check widgets in the App";
 "在 Safari 打开通知网页，添加到主屏幕，再从主屏幕打开并输入绑定码。通知由主屏幕网页接收，点击后可返回 App。" = "Open the notification page in Safari and add it to the Home Screen. Open it there and enter the pairing code. Tap a notification to return to the App.";
+"在此继续" = "Continue here";
 "在线搜片指定" = "Find a media match";
 "在锁屏查看下载、上传速度及只读状态。" = "View download and upload speeds and status on the Lock Screen.";
 "地址" = "Address";
@@ -929,6 +930,7 @@
 "暂无热门订阅数据" = "No popular subscriptions";
 "暂时无法开启画中画，请等待视频开始播放后重试。" = "Picture in Picture is not ready. Wait for the video to start, then try again.";
 "暂时无法打开 MoviePilot" = "Unable to open MoviePilot";
+"暂时无法接续此对话，请重新读取后重试。" = "Couldn’t continue this conversation. Reload it and try again.";
 "暂时无法检查客户端更新" = "Could not check for app updates";
 "暂时无法读取" = "Unable to load";
 "暂时无法读取下载任务" = "Couldn’t load downloads";
