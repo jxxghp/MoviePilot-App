@@ -182,6 +182,7 @@ private data class ExternalLinkChipItem(
 /** 详情页加载时预检到的蓝光信息；不依赖 MoviePilot 服务端蓝光接口。 */
 private typealias BlurayPresence = BlurayProbeResult
 
+/** 使用指定请求头读取预检所需的媒体信息，结束时释放连接。 */
 private fun httpGetJson(url: String, headers: Map<String, String>): JSONObject? {
     val conn = (URL(url).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
@@ -307,6 +308,7 @@ private fun matchExternalSubtitleId(
         ?.let { it.subtitleId.takeIf { id -> id.isNotBlank() } ?: it.title }
 }
 
+/** 将有效时长换算为详情页展示的小时和分钟。 */
 private fun formatDurationMinutes(durationMs: Long?): String? {
     val ms = durationMs ?: return null
     if (ms <= 0L) return null
@@ -320,6 +322,7 @@ private fun formatDurationMinutes(durationMs: Long?): String? {
     }
 }
 
+/** 将续播位置格式化为与播放器一致的时间码。 */
 private fun formatResumeClock(positionMs: Long): String {
     val totalSec = (positionMs / 1000L).coerceAtLeast(0L)
     val h = totalSec / 3600L
@@ -328,6 +331,7 @@ private fun formatResumeClock(positionMs: Long): String {
     return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
 }
 
+/** 按媒体文件大小选择 MB 或 GB，忽略未知大小。 */
 private fun formatBytesSize(bytes: Long?): String? {
     val b = bytes ?: return null
     if (b <= 0L) return null
@@ -391,6 +395,59 @@ private data class PendingEpisodePlayback(
 )
 
 /**
+ * 同一服务器条目的可观察状态。由详情入口按条目创建，异步任务仍只写入自己打开的那一页。
+ * 集中初始化可避免 Compose 为每个 remember 生成独立局部变量并被多层回调重复捕获。
+ */
+private class MediaServerDetailState(val server: String, val itemId: String) {
+    var detail by mutableStateOf<MediaServerItemDetailDto?>(null)
+    var partDetail by mutableStateOf<MediaServerItemDetailDto?>(null)
+    var multiRatings by mutableStateOf<List<MediaRatingBadgeDto>>(emptyList())
+    var seasons by mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList())
+    var selectedSeasonId by mutableStateOf<String?>(null)
+    var selectedSeasonNum by mutableStateOf<Int?>(null)
+    var seasonLoadRequestSeq by mutableIntStateOf(0)
+    var episodes by mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList())
+    var selectedEpisodeId by mutableStateOf<String?>(null)
+    var prePlayState by mutableStateOf(MediaServerPrePlayState())
+    var pendingEpisodePlayback by mutableStateOf<PendingEpisodePlayback?>(null)
+    var episodePlayRequestSeq by mutableIntStateOf(0)
+    var similarItems by mutableStateOf<List<MediaCardItem>>(emptyList())
+
+    var expandOverview by mutableStateOf(false)
+    var isLoading by mutableStateOf(true)
+    var isLoadingEpisodes by mutableStateOf(false)
+    var isLoadingSimilar by mutableStateOf(false)
+    var isFavorited by mutableStateOf(false)
+    var isUpdatingFavorite by mutableStateOf(false)
+    var feedback by mutableStateOf<String?>(null)
+    var feedbackIsError by mutableStateOf(false)
+    var updatingPlayedItemId by mutableStateOf<String?>(null)
+
+    var blurayPresence by mutableStateOf<BlurayPresence?>(null)
+    // 预检时顺手保存 stream-info，进蓝光菜单时把服务端续播进度与章节带过去。
+    var blurayManifest by mutableStateOf<MediaPlaybackManifestDto?>(null)
+    var blurayBdj by mutableStateOf<Boolean?>(null)
+    // 原盘路径不可访问时无法判定盘类型：保留原有蓝光入口，同时提示用户。
+    var blurayBdjUnknown by mutableStateOf(false)
+    // 蓝光预检是否结束：结束前按钮统一显示检测态，避免先闪一下「立即播放」。
+    var blurayPrechecked by mutableStateOf(false)
+    var blurayDialogOpen by mutableStateOf(false)
+
+    // 权威乐观订阅状态（跨异步加载保活，支持退订与查看订阅文件详情）
+    var libraryStatus by mutableStateOf(MediaLibraryStatusDto(inLibrary = true, server = server, itemId = itemId))
+    var subscribedMovie by mutableStateOf(false)
+    var subscribedSeasons by mutableStateOf<Set<Int>>(emptySet())
+    var userMovieOverride by mutableStateOf<Boolean?>(null)
+    val userSeasonOverrides = mutableStateMapOf<Int, Boolean>()
+    var movieSubscribeId by mutableStateOf<Int?>(null)
+    val seasonSubscribeIds = mutableStateMapOf<Int, Int>()
+    var showUnsubscribeDialog by mutableStateOf(false)
+    var activeSubscribeFilesId by mutableStateOf<Int?>(null)
+    var isMutatingSubscribe by mutableStateOf(false)
+    val subscriptionState = MediaLibrarySubscriptionState()
+}
+
+/**
  * 原生媒体服务器条目详情页（对应 `GET /api/v1/mediaserver/detail`，1:1 对齐参考界面）：
  * - 全幅响应式摄影级 Hero（紧凑横屏限高）、服务器品牌徽标、直放/续播与权威订阅切换、多版本源选择；
  * - 16:9 横版剧照横向滚动剧集列表（优先采用 `ep.thumb ?: ep.backdrop ?: detail.backdrop ?: ep.poster`）；
@@ -398,7 +455,6 @@ private data class PendingEpisodePlayback(
  * - 带链接图标的「链接」胶囊横栏（豆瓣 / IMDb / TheMovieDb / Trakt / TVDB / 播放页）；
  * - 顶对齐边框卡片式「媒体信息」轨道规格横栏（视频 / 音频 / 字幕；剧集页自动拉取首集或选中集媒体源）。
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun MediaServerDetailScreen(
     itemId: String,
@@ -426,6 +482,48 @@ fun MediaServerDetailScreen(
     /** 短超时探测原盘主机是否可达；失败则不做蓝光判定，直接按普通视频播放。 */
     probeBlurayReachable: suspend (embyPath: String) -> Boolean = { false },
 ) {
+    val state = remember(server, itemId) { MediaServerDetailState(server, itemId) }
+    state.DetailContent(
+        fallbackTitle = fallbackTitle,
+        fallbackPoster = fallbackPoster,
+        repository = repository,
+        onBack = onBack,
+        onPlayMedia = onPlayMedia,
+        onSearchResource = onSearchResource,
+        onOpenMedia = onOpenMedia,
+        onOpenServerDetail = onOpenServerDetail,
+        onOpenPerson = onOpenPerson,
+        onOpenBlurayMenu = onOpenBlurayMenu,
+        probeBlurayBdj = probeBlurayBdj,
+        probeBlurayReachable = probeBlurayReachable,
+    )
+}
+
+/** 渲染条目与弹层，事件始终使用当次组合传入的仓库和导航回调。 */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+private fun MediaServerDetailState.DetailContent(
+    fallbackTitle: String,
+    fallbackPoster: String?,
+    repository: MoviePilotRepository,
+    onBack: () -> Unit,
+    onPlayMedia: (MediaPlaybackRequest) -> Unit,
+    onSearchResource: (String) -> Unit,
+    onOpenMedia: (MediaCardItem) -> Unit,
+    onOpenServerDetail: (itemId: String, server: String, title: String, poster: String?) -> Unit,
+    onOpenPerson: (MediaPersonDto) -> Unit,
+    onOpenBlurayMenu: suspend (
+        title: String,
+        poster: String?,
+        embyPath: String?,
+        resumePositionMs: Long,
+        chapters: List<PlaybackChapterDto>,
+        embyPlaySessionId: String?,
+        embyMediaSourceId: String?,
+    ) -> Boolean,
+    probeBlurayBdj: suspend (embyPath: String) -> Boolean?,
+    probeBlurayReachable: suspend (embyPath: String) -> Boolean,
+) {
     val colors = LocalMoviePilotColors.current
     val context = LocalContext.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -449,60 +547,18 @@ fun MediaServerDetailScreen(
     val listState = rememberLazyListState()
 
     val screenKey = "$server:$itemId"
-    var detail by remember(screenKey) { mutableStateOf<MediaServerItemDetailDto?>(null) }
-    var multiRatings by remember(screenKey) { mutableStateOf<List<MediaRatingBadgeDto>>(emptyList()) }
-    var seasons by remember(screenKey) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
-    var selectedSeasonId by remember(screenKey) { mutableStateOf<String?>(null) }
-    var selectedSeasonNum by remember(screenKey) { mutableStateOf<Int?>(null) }
-    var seasonLoadRequestSeq by remember(screenKey) { mutableIntStateOf(0) }
-    var episodes by remember(screenKey) { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
-    var selectedEpisodeId by remember(screenKey) { mutableStateOf<String?>(null) }
-    var prePlayState by remember(screenKey) { mutableStateOf(MediaServerPrePlayState()) }
-    var pendingEpisodePlayback by remember(screenKey) { mutableStateOf<PendingEpisodePlayback?>(null) }
-    var episodePlayRequestSeq by remember(screenKey) { mutableIntStateOf(0) }
     var showVersionPickerSheet by remember { mutableStateOf(false) }
     var showPrePlayAudioSheet by remember { mutableStateOf(false) }
     var showPrePlaySubtitleSheet by remember { mutableStateOf(false) }
-    var similarItems by remember(screenKey) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
     val playbackPrefs = remember(context) { PlaybackPreferencesStore(context) }
     val seasonsRowState = rememberLazyListState()
     val episodesRowState = rememberLazyListState()
 
-    var expandOverview by remember(screenKey) { mutableStateOf(false) }
-    var isLoading by remember(screenKey) { mutableStateOf(true) }
-    var isLoadingEpisodes by remember(screenKey) { mutableStateOf(false) }
-    var isLoadingSimilar by remember(screenKey) { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
     var showTopMoreMenu by remember { mutableStateOf(false) }
     var showActionMoreMenu by remember { mutableStateOf(false) }
-    var isFavorited by remember(screenKey) { mutableStateOf(false) }
-    var isUpdatingFavorite by remember(screenKey) { mutableStateOf(false) }
-    var feedback by remember(screenKey) { mutableStateOf<String?>(null) }
-    var feedbackIsError by remember(screenKey) { mutableStateOf(false) }
-    var updatingPlayedItemId by remember(screenKey) { mutableStateOf<String?>(null) }
-    var blurayPresence by remember(screenKey) { mutableStateOf<BlurayPresence?>(null) }
-    // 预检时顺手保存 stream-info，进蓝光菜单时把服务端续播进度与章节带过去。
-    var blurayManifest by remember(screenKey) { mutableStateOf<MediaPlaybackManifestDto?>(null) }
-    var blurayBdj by remember(screenKey) { mutableStateOf<Boolean?>(null) }
-    // 原盘路径不可访问时无法判定盘类型：保留原有蓝光入口，同时提示用户。
-    var blurayBdjUnknown by remember(screenKey) { mutableStateOf(false) }
-    // 蓝光预检是否结束：结束前按钮统一显示检测态，避免先闪一下「立即播放」。
-    var blurayPrechecked by remember(screenKey) { mutableStateOf(false) }
-    var blurayDialogOpen by remember(screenKey) { mutableStateOf(false) }
 
-    // 权威乐观订阅状态（跨异步加载保活，支持退订与查看订阅文件详情）
-    var libraryStatus by remember(screenKey) { mutableStateOf(MediaLibraryStatusDto(inLibrary = true, server = server, itemId = itemId)) }
-    var subscribedMovie by remember(screenKey) { mutableStateOf(false) }
-    var subscribedSeasons by remember(screenKey) { mutableStateOf<Set<Int>>(emptySet()) }
-    var userMovieOverride by remember(screenKey) { mutableStateOf<Boolean?>(null) }
-    val userSeasonOverrides = remember(screenKey) { mutableStateMapOf<Int, Boolean>() }
-    var movieSubscribeId by remember(screenKey) { mutableStateOf<Int?>(null) }
-    val seasonSubscribeIds = remember(screenKey) { mutableStateMapOf<Int, Int>() }
-    var showUnsubscribeDialog by remember(screenKey) { mutableStateOf(false) }
-    var activeSubscribeFilesId by remember(screenKey) { mutableStateOf<Int?>(null) }
-    var isMutatingSubscribe by remember(screenKey) { mutableStateOf(false) }
-    val subscriptionState = remember(screenKey) { MediaLibrarySubscriptionState() }
-
+    /** 保留服务器条目标识和当前季，供评分、订阅及媒体库查询使用。 */
     fun toCardSeed(d: MediaServerItemDetailDto): MediaCardItem {
         val isTvItem = MoviePilotRepository.isTvType(d.mediaType.ifBlank { d.itemType })
         val normIdentity = MoviePilotRepository.normalizeCanonicalMediaIdentity(
@@ -589,6 +645,7 @@ fun MediaServerDetailScreen(
         }
     }
 
+    /** 刷新条目和关联内容，显式刷新时清除本地订阅覆盖值。 */
     suspend fun loadAll(clearOverrides: Boolean = false) {
         val seasonRequestSeq = ++seasonLoadRequestSeq
         if (clearOverrides) {
@@ -811,7 +868,6 @@ fun MediaServerDetailScreen(
     } ?: false
     val isTv = d?.let { !isMusicAlbum && MoviePilotRepository.isTvType(it.mediaType.ifBlank { it.itemType }) } ?: false
     val activeServerName = d?.server?.ifBlank { server } ?: server
-    var partDetail by remember(screenKey) { mutableStateOf<MediaServerItemDetailDto?>(null) }
     val partOwnerId = prePlayState.activeOwnerItemId ?: d?.itemId
     val partSourceId = prePlayState.activeSource?.id
     LaunchedEffect(d, partOwnerId, partSourceId) {
@@ -2890,6 +2946,7 @@ private fun MediaServerDetailBackdrop(
     }
 }
 
+/** 显示当前预选项，并提供打开版本或轨道列表的入口。 */
 @Composable
 private fun PrePlaySelectorRow(
     label: String,
@@ -2933,6 +2990,7 @@ private fun PrePlaySelectorRow(
     }
 }
 
+/** 在详情页主图上展示单个媒体规格标签。 */
 @Composable
 private fun HeroMetaChip(text: String) {
     val colors = LocalMoviePilotColors.current
@@ -2971,6 +3029,7 @@ private fun MediaStreamInfoCard(
 
     val rows: List<Pair<String, String>> = remember(track, sourceBitrate) {
         buildList {
+            /** 仅添加有实际值的轨道参数行。 */
             fun putIfPresent(label: String, value: String?) {
                 val clean = value?.trim()
                 if (!clean.isNullOrEmpty() && !clean.equals("null", ignoreCase = true)) {

@@ -7,9 +7,38 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.Socket
 import java.net.URI
 
+/** 通过回环连接验证电视端配对会话的有效期和连接隔离。 */
 class TvPairingServerTest {
+    /** 半截请求在服务端超时后应关闭该连接，原端口和配对会话仍能授权。 */
+    @Test
+    fun partialRequestTimeoutKeepsPairingSessionAlive() {
+        val server = TvPairingServer { _, _ -> Result.success(Unit) }
+        try {
+            val uri = URI(server.start().pairingUrl)
+            Socket("127.0.0.1", uri.port).use { client ->
+                client.soTimeout = 15_000
+                client.getOutputStream().write("GET /pair HTTP/1.1\r\n".toByteArray())
+                assertEquals(-1, client.getInputStream().read())
+            }
+
+            val token = uri.rawQuery.substringAfter("t=").substringBefore('&')
+            val request = Request.Builder()
+                .url("http://127.0.0.1:${uri.port}/pair/submit")
+                .post(
+                    """{"token":"$token","server":"https://example.invalid","access_token":"fixture"}"""
+                        .toRequestBody("application/json".toMediaType()),
+                )
+                .build()
+            OkHttpClient().newCall(request).execute().use { assertEquals(200, it.code) }
+        } finally {
+            server.close()
+        }
+    }
+
+    /** 网页回退入口可用，错误令牌及成功授权后的重放均被拒绝。 */
     @Test
     fun pairingServerAcceptsOnceAndRejectsReplay() {
         var receivedServer = ""

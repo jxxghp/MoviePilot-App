@@ -483,6 +483,7 @@ private fun guessLocalSubtitleLanguage(fileName: String): String {
     }
 }
 
+/** 从封面提取的播放器背景、文字及控件配色。 */
 @Immutable
 private data class PlayerExpressivePalette(
     val canvas: Color,
@@ -561,6 +562,7 @@ private fun rememberArtworkPlayerPalette(
     return PlayerExpressivePalette(animCanvas, animAccent, animOnAccent, animDock, animBtn)
 }
 
+/** 从有效封面像素提取主色并生成相互协调的前景色与背景色。 */
 private fun derivePaletteFromBitmap(bitmap: Bitmap): PlayerExpressivePalette? {
     val hsv = FloatArray(3)
     var bestHue = -1f
@@ -587,6 +589,7 @@ private fun derivePaletteFromBitmap(bitmap: Bitmap): PlayerExpressivePalette? {
         y += stepY
     }
     if (bestHue < 0f) return null
+    /** 将修正后的色相、饱和度和明度转为界面颜色。 */
     fun hsvColor(h: Float, s: Float, v: Float): Color =
         Color(AndroidColor.HSVToColor(floatArrayOf(h, s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))))
 
@@ -599,6 +602,7 @@ private fun derivePaletteFromBitmap(bitmap: Bitmap): PlayerExpressivePalette? {
     )
 }
 
+/** 将内核轨道与外部轨道统一为可展示和选择的条目。 */
 private data class ResolvedTrackChoice(
     val label: String,
     val language: String?,
@@ -688,6 +692,7 @@ private class PlayerUiPersistentState(
     }
 }
 
+/** 保存单次播放会话的内核、进度与轨道状态，切换会话时整体重建。 */
 @Stable
 private class PlayerSessionState(
     request: MediaPlaybackRequest,
@@ -759,6 +764,7 @@ private class PlayerSessionState(
     var mpvFallbackRoutes: ArrayDeque<PlaybackRouteDto> = buildFallbackRoutesDeque(request)
 }
 
+/** 记录本集弹幕来源、匹配结果与时间偏移量。 */
 @Stable
 private class VideoDanmakuSessionState {
     var rawJson by mutableStateOf<String?>(null)
@@ -772,6 +778,7 @@ private class VideoDanmakuSessionState {
     var totalCount by mutableIntStateOf(0)
 }
 
+/** 按清单顺序收集备用线路，兼容旧版单个代理地址。 */
 private fun buildFallbackRoutesDeque(request: MediaPlaybackRequest): ArrayDeque<PlaybackRouteDto> =
     ArrayDeque<PlaybackRouteDto>().apply {
         request.fallbackRoutes.forEach { addLast(it) }
@@ -846,6 +853,7 @@ private class PlayerRuntimeController(
     val currentSelectedSpeed: Float
         get() = speeds[speedIndex.coerceIn(0, speeds.lastIndex)]
 
+    /** 把补全后的音频元数据交回当前播放请求的持有者。 */
     fun notifyMetadataEnriched(enriched: MediaPlaybackRequest) {
         latestMetadataEnrichedState.value?.invoke(enriched)
     }
@@ -873,6 +881,7 @@ private class PlayerRuntimeController(
         }
     }
 
+    /** 暂停当前会话实际使用的播放内核。 */
     fun activePause() {
         audioPlayer?.pause() ?: session.mpvEngineHolder?.pause()
     }
@@ -891,6 +900,7 @@ private class PlayerRuntimeController(
         )
     }
 
+    /** 同步调整播放内核和弹幕的时间倍率。 */
     fun activeSetSpeed(spd: Float) {
         audioPlayer?.setPlaybackSpeed(spd) ?: session.mpvEngineHolder?.setSpeed(spd)
         ui.danmakuOverlayRef?.syncPlayback(
@@ -1031,6 +1041,7 @@ private class PlayerRuntimeController(
         session.mpvEngineHolder?.setSubtitleDelay(0f)
     }
 
+    /** 由当前视频会话判断是否需要上报，避免音频或已移交的播放重复上报。 */
     fun dispatchVideoSync(
         trigger: String,
         posOverrideMs: Long? = null,
@@ -1181,6 +1192,7 @@ private class PlayerRuntimeController(
      * 选择期间视频已暂停，结束（成功/失败/取消）后按 [resumeAfterPick] 恢复播放。
      */
     fun addLocalSubtitleFromUri(uri: Uri?, resumeAfterPick: Boolean = false) {
+        /** 仅在打开文件选择器前处于播放状态时恢复播放。 */
         fun resumeIfNeeded() {
             if (resumeAfterPick) activePlay()
         }
@@ -1363,6 +1375,7 @@ private class PlayerRuntimeController(
     }
 }
 
+/** 合并内嵌与外挂字幕并保留预取和选中状态。 */
 @OptIn(UnstableApi::class)
 private fun resolveSubtitleChoices(
     mpvEngine: MpvPlaybackEngine?,
@@ -1432,6 +1445,7 @@ private fun resolveSubtitleChoices(
     return if (blurayOnlyCurrent) list.blurayCurrentOnly() else list
 }
 
+/** 按内核顺序生成音轨选项，并补充盘内轨道说明。 */
 private fun resolveAudioChoices(
     mpvAudioTracks: List<EngineTrackItem>,
     embeddedLabels: List<String> = emptyList(),
@@ -1721,6 +1735,7 @@ fun NativeMediaPlayerOverlay(
     )
 }
 
+/** 按弹层和锁屏状态处理返回，管理续播提示及控制栏的隐藏时机。 */
 @Composable
 private fun PlayerBackAndCommonTimersEffect(
     controller: PlayerRuntimeController,
@@ -1968,6 +1983,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
     }
 }
 
+/** 随播放器生命周期维护窗口方向、画中画及媒体会话。 */
 @Composable
 private fun PlayerWindowPipAndSessionEffects(
     controller: PlayerRuntimeController,
@@ -2114,6 +2130,7 @@ private fun PlayerWindowPipAndSessionEffects(
     }
 }
 
+/** 定时读取当前内核进度并同步弹幕、断点及服务端播放状态。 */
 @Composable
 private fun PlayerProgressTickerEffect(controller: PlayerRuntimeController) {
     val request = controller.request
@@ -2151,6 +2168,7 @@ private fun PlayerProgressTickerEffect(controller: PlayerRuntimeController) {
     }
 }
 
+/** 展示续播位置，允许从头播放或收起提示。 */
 @Composable
 private fun ResumeFromHistoryBanner(
     savedMs: Long?,
@@ -2246,6 +2264,7 @@ private fun BlurayResumePrompt(
     }
 }
 
+/** 在底部弹层选择播放倍速。 */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SpeedSelectorBottomSheet(
@@ -2299,6 +2318,7 @@ private fun SpeedSelectorBottomSheet(
     }
 }
 
+/** 按可用空间编排音频播放页、歌词及队列。 */
 @Composable
 private fun NativeAudioPlayerStage(
     controller: PlayerRuntimeController,
@@ -2542,6 +2562,7 @@ private fun NativeAudioPlayerStage(
     )
 }
 
+/** 提供音频播放器的返回及附加操作入口。 */
 @Composable
 private fun AudioTopBar(
     compact: Boolean,
@@ -2648,6 +2669,7 @@ private fun AudioTopBar(
     }
 }
 
+/** 排列音频切歌、播放和循环控制按钮。 */
 @Composable
 private fun AudioTransportRow(
     compact: Boolean,
@@ -2712,6 +2734,7 @@ private fun AudioTransportRow(
     }
 }
 
+/** 在横屏下并排展示封面与音频播放控件。 */
 @Composable
 private fun AudioLandscapeBody(
     controller: PlayerRuntimeController,
@@ -2932,6 +2955,7 @@ private fun AudioLandscapeBody(
     }
 }
 
+/** 在竖屏下纵向编排音频信息与播放控件。 */
 @Composable
 private fun AudioPortraitBody(
     controller: PlayerRuntimeController,
@@ -3165,6 +3189,7 @@ private fun AudioPortraitBody(
     }
 }
 
+/** 展示同步歌词并将用户选择的歌词行映射到播放位置。 */
 @Composable
 private fun AudioLyricsListContent(
     lrcLines: List<LrcLine>,
@@ -3228,6 +3253,7 @@ private fun AudioLyricsListContent(
     }
 }
 
+/** 展示当前音频队列并按原队列顺序切换曲目。 */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AudioQueueBottomSheet(
@@ -3543,6 +3569,7 @@ private fun NativeVideoPlayerStage(
         return blurayMenuSession?.engine?.hadUserInputWithin() != true
     }
 
+    /** 将原盘菜单字幕选择映射到当前内核，保留用户的外挂字幕优先级。 */
     fun applyBdSubtitle(enabled: Boolean, stream: Int, source: String) {
         val off = !enabled || stream <= 0 || stream == 0xfff
         // 用户已在播放器里主动选了外挂字幕：正片期间不再让导航事件把 PG 字幕顶回来。
@@ -3614,7 +3641,7 @@ private fun NativeVideoPlayerStage(
     // 蓝光正片开始播放时先收起遥控，从顶部下滑即可拉出。
     val isVideoLoading = !session.videoReadyForControls && !session.playbackLoadFailed
     val audioManager = remember { controller.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
-    var dragSeekDeltaMs by remember { mutableLongStateOf(0L) }
+    var dragSeekDeltaMs by remember(controller) { mutableLongStateOf(0L) }
     var remotePreviewMs by remember(session) { mutableLongStateOf(-1L) }
     LaunchedEffect(remotePreviewMs) {
         if (remotePreviewMs >= 0) {
@@ -3731,7 +3758,8 @@ private fun NativeVideoPlayerStage(
             .fillMaxSize()
             .background(Color.Black)
             .then(remoteModifier)
-            .pointerInput(ui.isLocked, controller.speedIndex, ui.anySheetOpen) {
+            // 换集时控制器和会话一起更换，两层手势必须停止使用上一集的闭包。
+            .pointerInput(controller, ui.isLocked, controller.speedIndex, ui.anySheetOpen) {
                 // 抽屉打开时手势全部让给弹层，避免穿透触发音量/亮度/快进等播放器手势。
                 if (ui.anySheetOpen) return@pointerInput
                 detectTapGestures(
@@ -3785,7 +3813,7 @@ private fun NativeVideoPlayerStage(
             }
             .then(
                 if (!ui.isLocked && !ui.anySheetOpen) {
-                    Modifier.pointerInput(Unit) {
+                    Modifier.pointerInput(controller) {
                         var startX = 0f
                         var mode = 0
                         detectDragGestures(
@@ -4358,6 +4386,7 @@ private fun BlurayMenuVideoOverlay(
     }
 }
 
+/** 为当前视频内核绑定独立的渲染表面，换集时释放旧绑定。 */
 @OptIn(UnstableApi::class)
 @Composable
 private fun VideoSurfaceCanvas(controller: PlayerRuntimeController) {
@@ -4623,6 +4652,7 @@ private fun BlurayMenuRemotePanel(
         (screenConfig.screenHeightDp.dp.toPx() - remoteSize.height) / 2f - 48.dp.toPx()
     }.coerceAtLeast(0f)
 
+    /** 限制遥控面板的拖动范围，使其保持在可视区域内。 */
     fun clampOffset(offset: IntOffset): IntOffset = IntOffset(
         offset.x.coerceIn(-travelX.roundToInt(), 0),
         offset.y.coerceIn(-maxOffsetY.roundToInt(), maxOffsetY.roundToInt()),
@@ -5752,6 +5782,7 @@ private fun VideoQueueRightDrawer(
     }
 }
 
+/** 展示字幕选择、外挂字幕及样式调整入口。 */
 @Composable
 private fun VideoSubtitleRightDrawer(
     visible: Boolean,
@@ -6081,6 +6112,7 @@ private fun SubtitleAdjustContent(
     }
 }
 
+/** 显示字幕调整反馈，警告信息采用单独的提示色。 */
 @Composable
 private fun SubtitleAdjustHint(text: String, warning: Boolean = false) {
     Text(
@@ -6091,6 +6123,7 @@ private fun SubtitleAdjustHint(text: String, warning: Boolean = false) {
     )
 }
 
+/** 按可用状态处理字幕设置的单步增减。 */
 @Composable
 private fun SubtitleStepButton(label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
@@ -6116,6 +6149,7 @@ private fun SubtitleStepButton(label: String, enabled: Boolean, onClick: () -> U
     }
 }
 
+/** 提供按预设时间步长调整字幕延迟的按钮。 */
 @Composable
 private fun RowScope.SubtitleDelayChip(label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
@@ -6143,12 +6177,14 @@ private fun RowScope.SubtitleDelayChip(label: String, enabled: Boolean, onClick:
     }
 }
 
+/** 把字幕偏移量格式化为有方向的时间提示。 */
 private fun formatSubtitleDelay(delay: Float): String = when {
     kotlin.math.abs(delay) < 0.05f -> "同步"
     delay > 0f -> String.format(java.util.Locale.US, "延后 %.1fs", delay)
     else -> String.format(java.util.Locale.US, "提前 %.1fs", -delay)
 }
 
+/** 列出当前片源音轨并标记正在使用的轨道。 */
 @Composable
 private fun VideoAudioTrackRightDrawer(
     visible: Boolean,
@@ -6214,6 +6250,7 @@ private fun VideoAudioTrackRightDrawer(
     }
 }
 
+/** 展示视频倍速列表并更新当前会话的播放速度。 */
 @Composable
 private fun VideoSpeedRightDrawer(
     visible: Boolean,
@@ -6261,6 +6298,7 @@ private fun VideoSpeedRightDrawer(
     }
 }
 
+/** 随视频会话加载、匹配并同步弹幕。 */
 @Composable
 private fun VideoDanmakuHost(
     controller: PlayerRuntimeController,
@@ -6273,6 +6311,7 @@ private fun VideoDanmakuHost(
     val danmakuScope = rememberCoroutineScope()
     val danmakuState = remember(request.url, request.itemId) { VideoDanmakuSessionState() }
 
+    /** 在后台解析弹幕并重建播放时间轴。 */
     suspend fun rebuildTimelineOnWorker(rawJson: String) {
         val options = danmakuPrefs.toFilterOptions(danmakuState.shiftMs.toLong())
         val prepared = withContext(Dispatchers.Default) {
@@ -6291,6 +6330,7 @@ private fun VideoDanmakuHost(
         }
     }
 
+    /** 按分集加载弹幕并支持手动刷新。 */
     suspend fun loadEpisodeComments(epId: Long, forceRefresh: Boolean = false) {
         val repo = repository ?: return
         val res = withContext(Dispatchers.IO) {
@@ -6605,6 +6645,7 @@ fun FloatingMiniMusicBar(
     }
 }
 
+/** 提供当前媒体的投放选项。 */
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CastOptionsBottomSheet(

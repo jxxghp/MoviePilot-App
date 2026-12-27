@@ -61,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -372,6 +373,7 @@ fun ExpressivePillTabRow(
         colors.textSecondary
     }
 
+    /** 为紧凑和可滚动布局复用选中态及点击行为。 */
     @Composable
     fun TabItem(idx: Int, label: String, itemModifier: Modifier) {
         val selected = idx == safeIndex
@@ -518,6 +520,9 @@ fun ExpressiveWavySlider(
     inactiveColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    // 换曲后指针协程仍可能在等待下一次手势，提交进度时读取当前曲目的回调。
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    val latestOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
     val clamped = value.coerceIn(0f, 1f)
     var widthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
@@ -545,8 +550,8 @@ fun ExpressiveWavySlider(
             .progressSemantics(value = clamped, valueRange = 0f..1f)
             .semantics {
                 setProgress { target ->
-                    onValueChange(target.coerceIn(0f, 1f))
-                    onValueChangeFinished()
+                    latestOnValueChange(target.coerceIn(0f, 1f))
+                    latestOnValueChangeFinished()
                     true
                 }
             }
@@ -554,27 +559,27 @@ fun ExpressiveWavySlider(
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val ratio = (offset.x / widthPx).coerceIn(0f, 1f)
-                    onValueChange(ratio)
-                    onValueChangeFinished()
+                    latestOnValueChange(ratio)
+                    latestOnValueChangeFinished()
                 }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
                         isDragging = true
-                        onValueChange((offset.x / widthPx).coerceIn(0f, 1f))
+                        latestOnValueChange((offset.x / widthPx).coerceIn(0f, 1f))
                     },
                     onDragEnd = {
                         isDragging = false
-                        onValueChangeFinished()
+                        latestOnValueChangeFinished()
                     },
                     onDragCancel = {
                         isDragging = false
-                        onValueChangeFinished()
+                        latestOnValueChangeFinished()
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        onValueChange((change.position.x / widthPx).coerceIn(0f, 1f))
+                        latestOnValueChange((change.position.x / widthPx).coerceIn(0f, 1f))
                     },
                 )
             },
@@ -735,6 +740,7 @@ fun ExpressiveSplitIconPair(
     }
 }
 
+/** 底部操作栏中单项操作的图标、文案与交互。 */
 data class ExpressiveDockAction(
     val icon: ImageVector,
     val contentDescription: String,
@@ -808,6 +814,7 @@ fun ExpressiveMixCollageHeader(
     val compactHeight = cfg.screenHeightDp < 480
     val useSideBySide = cfg.screenWidthDp > cfg.screenHeightDp && (compactHeight || cfg.screenWidthDp >= 680)
 
+    /** 按可用高度调整拼贴封面布局。 */
     @Composable
     fun CollageGraphic(compact: Boolean, boxModifier: Modifier) {
         val stageHeight = if (compact) 144.dp else 228.dp

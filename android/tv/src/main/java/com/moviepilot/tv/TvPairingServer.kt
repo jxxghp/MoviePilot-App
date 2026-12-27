@@ -18,6 +18,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
@@ -25,6 +26,7 @@ import java.net.Socket
 import java.security.SecureRandom
 import java.util.Locale
 
+/** 电视端当前配对会话的扫码地址、短码和展示信息。 */
 data class TvPairingSessionInfo(
     val pairingUrl: String,
     val displayCode: String,
@@ -52,6 +54,7 @@ class TvPairingServer(
     @Volatile
     private var activeCompactCode: String = ""
 
+    /** 启动新一轮配对，旧二维码与监听端口同时失效。 */
     fun start(): TvPairingSessionInfo {
         stop()
         val socket = ServerSocket(0)
@@ -71,7 +74,13 @@ class TvPairingServer(
         acceptJob = scope.launch {
             while (isActive && !socket.isClosed) {
                 val client = runCatching { socket.accept() }.getOrNull() ?: break
-                launch { handleClient(client) }
+                launch {
+                    try {
+                        handleClient(client)
+                    } catch (_: IOException) {
+                        // 扫码中断或读取超时只结束该连接，不能让子协程的异常取消整个监听任务。
+                    }
+                }
             }
         }
         return TvPairingSessionInfo(
@@ -83,6 +92,7 @@ class TvPairingServer(
         )
     }
 
+    /** 停止接收连接并清空本轮配对凭据，允许稍后重新启动。 */
     fun stop() {
         activeToken = ""
         activeCompactCode = ""
@@ -92,11 +102,13 @@ class TvPairingServer(
         serverSocket = null
     }
 
+    /** 页面销毁时停止配对并释放服务协程。 */
     fun close() {
         stop()
         scope.cancel()
     }
 
+    /** 在单个连接内处理一次配对请求，退出时始终关闭套接字。 */
     private suspend fun handleClient(socket: Socket) {
         socket.use { client ->
             client.soTimeout = 10_000
@@ -172,6 +184,7 @@ class TvPairingServer(
         }
     }
 
+    /** 按请求头和声明的正文长度读取请求，超时交给连接协程处理。 */
     private fun readHttpRequest(input: BufferedInputStream): String? {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(4096)
@@ -201,6 +214,7 @@ class TvPairingServer(
         return if (out.size() == 0) null else out.toString("UTF-8")
     }
 
+    /** 按 UTF-8 字节数写入响应，连接异常交由客户端协程统一处理。 */
     private fun writeResponse(socket: Socket, status: Int, contentType: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
         val statusText = when (status) {
@@ -215,14 +229,13 @@ class TvPairingServer(
             append("Content-Length: ${bytes.size}\r\n")
             append("Connection: close\r\n\r\n")
         }
-        runCatching {
-            val out = socket.getOutputStream()
-            out.write(header.toByteArray(Charsets.US_ASCII))
-            out.write(bytes)
-            out.flush()
-        }
+        val out = socket.getOutputStream()
+        out.write(header.toByteArray(Charsets.US_ASCII))
+        out.write(bytes)
+        out.flush()
     }
 
+    /** 为系统相机扫码生成当前配对会话的网页入口。 */
     private fun buildFallbackHtml(token: String, code: String): String = """
         <!doctype html>
         <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -261,6 +274,7 @@ class TvPairingServer(
     """.trimIndent()
 
     companion object {
+        /** 优先返回手机可访问的局域网 IPv4 地址。 */
         fun resolveLanIpv4(): String {
             val interfaces = runCatching { NetworkInterface.getNetworkInterfaces().toList() }.getOrDefault(emptyList())
             val candidates = mutableListOf<String>()
@@ -278,17 +292,20 @@ class TvPairingServer(
             return candidates.firstOrNull() ?: "127.0.0.1"
         }
 
+        /** 生成当前会话的一次性随机令牌。 */
         private fun randomHex(length: Int): String {
             val bytes = ByteArray(length / 2)
             SecureRandom().nextBytes(bytes)
             return bytes.joinToString("") { "%02x".format(it) }
         }
 
+        /** 生成供手机与电视核对的六位短码。 */
         private fun randomSixDigits(): String {
             val num = SecureRandom().nextInt(900_000) + 100_000
             return num.toString()
         }
 
+        /** 生成配对二维码，图像创建失败时保留手动配对入口。 */
         fun generateQrBitmap(content: String, sizePx: Int): Bitmap? = runCatching {
             val hints = mapOf(
                 EncodeHintType.MARGIN to 1,
