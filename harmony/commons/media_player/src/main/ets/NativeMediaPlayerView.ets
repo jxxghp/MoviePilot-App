@@ -1,3 +1,4 @@
+import { HarmonyDiscMenuView } from './DiscMenuView';
 import { RemotePlaybackSource } from './RemotePlaybackSource';
 import { common, Want } from '@kit.AbilityKit';
 import { window, display } from '@kit.ArkUI';
@@ -290,6 +291,9 @@ export struct NativeMediaPlayerView {
   private preparedUrl: string = '';
   private remoteSource: RemotePlaybackSource | null = null;
   @State private remoteDiscTitles: RemoteDiscTitle[] = [];
+  @State private showDiscMenu: boolean = false;
+  private discMenuWasPlaying: boolean = false;
+  private discMenuGeneration: number = -1;
   @State private discMainId: number = -1;
   private pendingDiscSource: RemotePlaybackSource | null = null;
   private pausedMain: MainTitlePause | null = null;
@@ -688,6 +692,7 @@ export struct NativeMediaPlayerView {
   /** 页面退出后取消展示和采样，画中画仍可持有播放器。 */
   aboutToDisappear(): void {
     this.viewDisappeared = true;
+    this.showDiscMenu = false;
     this.cancelPendingDiscTitle();
     this.subtitleFontLoadGeneration++;
     this.clearPlaybackInfo();
@@ -759,6 +764,7 @@ export struct NativeMediaPlayerView {
 
   /** 释放旧播放器并移除旧片源的尺寸、缓冲和开播状态。 */
   private releaseVideoPlayerResources(keepSource: boolean = false): void {
+    this.showDiscMenu = false;
     this.cancelPendingDiscTitle();
     this.videoW = 0;
     this.videoH = 0;
@@ -995,6 +1001,7 @@ export struct NativeMediaPlayerView {
 
   /** 智慧屏返回键依次退出选项、信息及连播提示。 */
   private handleRemoteBack(): boolean {
+    if (this.showDiscMenu) { this.finishDiscMenu(-1, ''); return true; }
     if (this.showPlayerSheet) { this.showPlayerSheet = false; this.resetControlsAutoHideTimer(); return true; }
     if (this.infoMode === 'panel') { this.clearPlaybackInfo(); this.resetControlsAutoHideTimer(); return true; }
     if (this.showUpNextCard) { this.dismissUpNextCard(); return true; }
@@ -1003,6 +1010,7 @@ export struct NativeMediaPlayerView {
 
   /** 方向键在可见面板内用于焦点移动，隐藏控制栏时直接快进快退。 */
   private handleRemoteKey(event: KeyEvent): void {
+    if (this.showDiscMenu) { return; }
     if (!this.television || event.type !== KeyType.Down || this.request.isAudio || !this.videoReadyForControls) { return; }
     const code = event.keyCode;
     if (code === KeyCode.KEYCODE_MENU) {
@@ -1178,8 +1186,50 @@ export struct NativeMediaPlayerView {
     this.pendingDiscSource = null;
   }
 
+  /** 打开光盘图形时只暂停当前播放器，保留会话、断点和源读取器。 */
+  private beginDiscMenu(): void {
+    if (this.showDiscMenu || !this.remoteSource || this.discMainId < 0 || this.qualityBusy ||
+      this.pendingDiscSource || this.viewDisappeared || this.transcodeSession || this.isPipActive) { return; }
+    this.showPlayerSheet = false;
+    this.discMenuWasPlaying = this.isPlaying;
+    this.discMenuGeneration = this.videoLoadGeneration;
+    this.showDiscMenu = true;
+    if (this.isPlaying) { this.setVideoPlaying(false); }
+    this.clearControlsAutoHideTimer();
+  }
+
+  /** 菜单只能访问仍然属于本次播放的镜像。 */
+  private async loadDiscMenu(): Promise<string> {
+    if (!this.showDiscMenu || this.videoLoadGeneration !== this.discMenuGeneration || !this.remoteSource) {
+      throw new Error('原盘已退出');
+    }
+    return this.remoteSource.openDiscMenu();
+  }
+
+  /** 返回、失败或选择当前标题均留在原播放位置。切换失败也恢复之前的播放状态。 */
+  private finishDiscMenu(id: number, message: string): void {
+    if (!this.showDiscMenu) { return; }
+    this.showDiscMenu = false;
+    const generation = this.discMenuGeneration;
+    if (this.viewDisappeared || generation !== this.videoLoadGeneration) { return; }
+    const resume = this.discMenuWasPlaying;
+    this.controlsVisible = true;
+    const restore = (): void => {
+      if (!this.viewDisappeared && generation === this.videoLoadGeneration && !this.showDiscMenu && !this.isPipActive) {
+        if (resume && !this.isPlaying) { this.setVideoPlaying(true); }
+        this.resetControlsAutoHideTimer();
+      }
+    };
+    if (id >= 0 && this.remoteDiscTitles.some((title: RemoteDiscTitle) => title.id === id)) {
+      this.changeDiscTitle(id, resume).then(restore, restore);
+      return;
+    }
+    if (message || id >= 0) { this.showTransientHud('xmark', message || '原盘标题不可用'); }
+    restore();
+  }
+
   /** 只有同一张光盘内的用户选择才能复用鉴权，不能将标题编号带进另一集。 */
-  private async changeDiscTitle(id: number): Promise<void> {
+  private async changeDiscTitle(id: number, resumePlayback?: boolean): Promise<void> {
     const current = this.activeVideoReq;
     if (this.isPipActive || this.viewDisappeared || this.qualityBusy || this.transcodeSession ||
       !this.remoteDiscTitles.some((title: RemoteDiscTitle) => title.id === id)) { return; }
@@ -1222,7 +1272,7 @@ export struct NativeMediaPlayerView {
       if (main) { this.pausedMain = null; }
       this.pendingDiscSource = null;
       this.invalidateQuality();
-      await this.initVideoPlayer(req, resume, this.isPlaying || this.videoLoadFailed, true, false, { source, url });
+      await this.initVideoPlayer(req, resume, resumePlayback ?? (this.isPlaying || this.videoLoadFailed), true, false, { source, url });
     } catch {
       if (this.pendingDiscSource === source && generation === this.videoLoadGeneration &&
         epoch === this.episodeEpoch && !this.viewDisappeared && owner === repo.settingsSessionGeneration()) {
@@ -3457,6 +3507,9 @@ export struct NativeMediaPlayerView {
               }
               this.videoMoreOption($r('sys.symbol.TV_tv'), '投屏', () => this.openSheet('cast'))
             }
+            if (this.discMainId >= 0 && this.remoteDiscTitles.length > 0) {
+              this.videoMoreOption($r('sys.symbol.list_bullet'), '原盘菜单', () => this.beginDiscMenu())
+            }
             if (this.remoteDiscTitles.length > 1) {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '原盘标题 · ' + this.remoteDiscTitles.length.toString(),
                 () => this.openSheet('discTitles'))
@@ -4337,6 +4390,16 @@ export struct NativeMediaPlayerView {
     .backgroundColor('#F2151821')
   }
 
+  /** 使用系统全屏模态隔离播放器的触控手势与遥控器焦点。 */
+  @Builder
+  private discMenuBuilder() {
+    HarmonyDiscMenuView({
+      loadMenu: (): Promise<string> => this.loadDiscMenu(),
+      onExit: (id: number, message: string): void => this.finishDiscMenu(id, message)
+    })
+  }
+
+  /** 视频、音频和原盘菜单的统一入口。 */
   build() {
     Stack({ alignContent: Alignment.Center }) {
       if (this.request.isAudio) {
@@ -4861,6 +4924,13 @@ export struct NativeMediaPlayerView {
     .focusable(this.television)
     .defaultFocus(this.television)
     .onKeyEvent((event: KeyEvent) => this.handleRemoteKey(event))
+    .bindContentCover(this.showDiscMenu, this.discMenuBuilder(), {
+      modalTransition: ModalTransition.NONE,
+      onWillDismiss: (action: DismissContentCoverAction) => {
+        this.finishDiscMenu(-1, '');
+        action.dismiss();
+      }
+    })
     .bindSheet($$this.showAudioBindSheet, this.playerSheetBuilder(), HarmonyDynamicLight.sheetOptions(true, {
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],
       preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),

@@ -1,7 +1,7 @@
 import { util } from '@kit.ArkTS';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { MpPlaybackChapter, RustCoreBridge } from '@moviepilot/core_rust_bridge';
-import { decodeSubtitleBytes, formatMediaDurationMs, HarmonyPlaybackRequest, HarmonySubtitleOption } from '@moviepilot/media_player';
+import { HarmonyDiscMenuView, decodeSubtitleBytes, formatMediaDurationMs, HarmonyPlaybackRequest, HarmonySubtitleOption } from '@moviepilot/media_player';
 import {
   CinematicPanel, HarmonyAppearanceStore, HarmonyFormDivider, HarmonyFormValueRow,
   HarmonySheetHeader, harmonyText, mpSecondaryText
@@ -55,6 +55,7 @@ export struct HarmonyBluRaySheet {
   @State private selectedSubtitles: HarmonySubtitleOption[] = [];
   @State private mainPlaylistID: number = -1;
   @State private busy: boolean = false;
+  @State private showDiscMenu: boolean = false;
   @State private message: string = '';
   private generation: number = 0;
   private readonly folderPickerAvailable: boolean =
@@ -64,6 +65,7 @@ export struct HarmonyBluRaySheet {
 
   /** 退出后忽略迟到的选取与扫描结果，并在起播回调中回收租约。 */
   aboutToDisappear(): void {
+    this.showDiscMenu = false;
     this.generation++;
   }
 
@@ -268,6 +270,44 @@ export struct HarmonyBluRaySheet {
     }
   }
 
+  /** 本机菜单沿用系统授权的只读描述符。内核复制后立即归还原始句柄。 */
+  private async loadDiscMenu(): Promise<string> {
+    const source = this.source;
+    const generation = this.generation;
+    if (!source || !this.showDiscMenu) { throw new Error('光盘已退出'); }
+    const file = await fileIo.open(source.uri, fileIo.OpenMode.READ_ONLY | fileIo.OpenMode.NONBLOCK);
+    try {
+      const stat = await fileIo.stat(file.fd);
+      if (generation !== this.generation || !this.showDiscMenu ||
+        (source.isDirectory ? !stat.isDirectory() : !stat.isFile())) { throw new Error('原盘不可用'); }
+      return RustCoreBridge.openLocalDiscMenu(file.fd, source.isDirectory);
+    } finally {
+      await fileIo.close(file).catch(() => {});
+    }
+  }
+
+  /** 只允许选择先前已从本机光盘识别出的标题，失败时仍可手动选择。 */
+  private finishDiscMenu(id: number, message: string): void {
+    if (!this.showDiscMenu) { return; }
+    this.showDiscMenu = false;
+    this.generation++;
+    const title = this.playlists.find((entry: BluRayPlaylist) => entry.id === id);
+    if (title) {
+      this.play(title).catch(() => {});
+    } else {
+      this.message = message || (id >= 0 ? '原盘标题不可用' : '');
+    }
+  }
+
+  /** 与远程 ISO 共用同一套菜单图形和遥控器事件处理。 */
+  @Builder
+  private discMenuBuilder() {
+    HarmonyDiscMenuView({
+      loadMenu: (): Promise<string> => this.loadDiscMenu(),
+      onExit: (id: number, message: string): void => this.finishDiscMenu(id, message)
+    })
+  }
+
   /** 正片按光盘元数据标识，其它列表使用光盘编号。 */
   private playlistTitle(playlist: BluRayPlaylist): string {
     return playlist.id === this.mainPlaylistID
@@ -300,6 +340,11 @@ export struct HarmonyBluRaySheet {
               if (this.source) {
                 HarmonyFormDivider()
                 HarmonyFormValueRow({
+                  label: this.label('原盘菜单'), value: '', placeholder: '',
+                  onTap: () => { this.message = ''; this.showDiscMenu = true; }
+                })
+                HarmonyFormDivider()
+                HarmonyFormValueRow({
                   label: this.label('选择字幕'), placeholder: '', value: this.subtitleSummary(),
                   onTap: () => { this.selectSubtitles().catch(() => {}); }
                 })
@@ -325,5 +370,12 @@ export struct HarmonyBluRaySheet {
         }.width('100%')
       }.layoutWeight(1).scrollBar(BarState.Off)
     }.width('100%').height('100%').padding({ left: 16, right: 16, bottom: 16 })
+    .bindContentCover(this.showDiscMenu, this.discMenuBuilder(), {
+      modalTransition: ModalTransition.NONE,
+      onWillDismiss: (action: DismissContentCoverAction) => {
+        this.finishDiscMenu(-1, '');
+        action.dismiss();
+      }
+    })
   }
 }

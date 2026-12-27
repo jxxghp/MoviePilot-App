@@ -135,6 +135,15 @@ export class RemotePlaybackSource {
     }
   }
 
+  /** 仅对已解析的同一份镜像开启菜单，沿用原有区间、重定向和鉴权边界。 */
+  async openDiscMenu(): Promise<string> {
+    if (this.closed || !this.token || this.mainPlaylistId === undefined || this.total <= 0) {
+      throw new Error('当前原盘不可用');
+    }
+    return RustCoreBridge.openRemoteDiscMenu(this.total,
+      (range: string): Promise<ArrayBuffer> => this.read(this.target, range));
+  }
+
   /** 逐跳校验地址与请求头，分段请求拒绝错位、截断和长度变化。 */
   private async read(target: string, range: string, redirects: number = 0): Promise<ArrayBuffer> {
     const empty = new ArrayBuffer(0);

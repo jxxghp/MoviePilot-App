@@ -490,7 +490,13 @@ private fun TvMainShell(
                 instanceUrl = auth.serverUrl,
                 repository = repository,
                 onClose = { pendingPlayback?.cancel(); activePlayerRequest = null },
-                onSwitchRequest = ::playTarget,
+                onSwitchRequest = { next ->
+                    // 盘内菜单和点播标题已经由 VFS 完整打开，不再用主片清单覆盖。
+                    if (next.blurayMenuSessionId.isNotBlank() && next.url.isNotBlank()) {
+                        pendingPlayback?.cancel()
+                        activePlayerRequest = next
+                    } else playTarget(next)
+                },
                 onMetadataEnriched = { activePlayerRequest = it },
             )
         }

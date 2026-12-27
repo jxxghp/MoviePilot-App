@@ -1,12 +1,15 @@
 package com.moviepilot.media
 
 import org.junit.Assert.*
+import com.moviepilot.media.bluray.BlurayKey
 import org.junit.Test
 
 /** 无 Android 类加载的遥控按键契约回归。 */
 class RemotePlaybackKeysTest {
     private val hidden = RemotePlaybackKeyContext(isTelevision = true, controlsVisible = false, durationMs = 60_000L)
+    /** 合成遥控器按下事件。 */
     private fun down(key: Int, time: Long = 1L, repeat: Int = 0) = RemotePlaybackKeyEvent(key, 0, repeat, time)
+    /** 合成配对的按键释放事件。 */
     private fun up(key: Int, time: Long = 1L) = RemotePlaybackKeyEvent(key, 1, downTimeMs = time)
 
     /** 唤出控制层的确认按键只执行一次，其重复和抬起不得触发播放按钮。 */
@@ -75,5 +78,30 @@ class RemotePlaybackKeysTest {
         assertNull(keys.handle(down(85, repeat = 3), hidden).action)
         assertEquals(RemotePlaybackAction.Play, keys.handle(down(85), hidden).action)
         assertEquals(RemotePlaybackAction.Play, keys.handle(down(85, 2), hidden).action)
+    }
+
+    /** 盘内菜单独占方向键和确认键，不能快进或将按键释放传给随后打开的标题。 */
+    @Test fun discMenuConsumesKeysAndMatchingRelease() {
+        val keys = RemotePlaybackKeys()
+        val menu = hidden.copy(discNavigation = true, discMenuVisible = true)
+        for ((code, key) in mapOf(19 to BlurayKey.UP, 20 to BlurayKey.DOWN, 21 to BlurayKey.LEFT,
+            22 to BlurayKey.RIGHT, 23 to BlurayKey.ENTER, 66 to BlurayKey.ENTER, 160 to BlurayKey.ENTER)) {
+            assertEquals(RemotePlaybackAction.DiscKey(key), keys.handle(down(code), menu).action)
+            assertNull(keys.handle(down(code, repeat = 1), menu).action)
+            assertTrue(keys.handle(up(code), hidden).consumed)
+            assertFalse(keys.handle(down(code), menu.copy(menuOpen = true)).consumed)
+        }
+        assertFalse(keys.handle(down(4), menu).consumed)
+        assertNull(keys.handle(down(90), menu).action)
+    }
+
+    /** 盘内正片支持独立菜单键，普通正片和独立抽屉不抢占。 */
+    @Test fun discTitleSupportsMenuButton() {
+        val keys = RemotePlaybackKeys()
+        assertFalse(keys.handle(down(82), hidden).consumed)
+        val movie = hidden.copy(discNavigation = true)
+        assertEquals(RemotePlaybackAction.DiscKey(BlurayKey.ROOT_MENU), keys.handle(down(82), movie).action)
+        assertTrue(keys.handle(up(82), movie).consumed)
+        assertFalse(keys.handle(down(82), movie.copy(menuOpen = true)).consumed)
     }
 }

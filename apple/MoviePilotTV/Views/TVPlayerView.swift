@@ -5,6 +5,24 @@ import MoviePilotSession
 import SwiftUI
 import UIKit
 
+/// 进入标题与章节面板时优先聚焦当前标题，单标题则定位到正在播放的章节。
+enum TVDiscNavigationFocus: Hashable {
+  case title(Int)
+  case chapter(Int)
+
+  /// 空面板不抢占焦点，标题信息尚未就绪时保留第一个可用选择。
+  static func initial(
+    titles: [Int], selected: Int?, chapters: [TVPlaybackChapter], positionMs: Int
+  ) -> Self? {
+    if titles.count > 1 {
+      if let selected, titles.contains(selected) { return .title(selected) }
+      return .title(titles[0])
+    }
+    guard !chapters.isEmpty else { return nil }
+    return .chapter(chapters.lastIndex(where: { $0.startMs <= positionMs }) ?? 0)
+  }
+}
+
 /// 只累计连续播放的媒体时间。缓冲、暂停和跳转均不能算作黑屏。
 struct TVFirstFrameMonitor {
   private var previous: Double?
@@ -243,6 +261,17 @@ final class TVVideoPlayerController: ObservableObject {
     }
   }
 
+  /// 章节时间相对当前标题，直接使用播放器时钟，避免重复叠加原盘起始 PTS。
+  func seekToChapter(_ chapter: TVPlaybackChapter) {
+    guard chapters.contains(chapter) else { return }
+    seek(toSeconds: Double(chapter.startMs) / 1000)
+  }
+
+  /// 用标题原始身份区分正片、附加标题与返回入口。
+  func titleLabel(_ title: TitleInfo) -> String {
+    discSelection.titleLabel(id: title.id, name: title.name)
+  }
+
   /// 倍速不超过当前播放路径的上限。
   func setSpeed(_ rate: Float) {
     guard let engine else { return }
@@ -281,37 +310,35 @@ final class TVVideoPlayerController: ObservableObject {
 
   /// 切换原盘标题时沿用当前线路，回到初始标题时恢复断点、章节、连播和进度同步。
   func selectDiscTitle(_ id: Int) {
-    #if !AETHER_ENGINE_LEGACY
-      var selection = discSelection
-      guard !didStop, let engine, let current = engine.selectedDiscTitle?.id,
-        orderedRoutes.indices.contains(fallbackIndex),
-        engine.discTitles.contains(where: { $0.id == id }),
-        let position = Int(exactly: (engine.currentTime * 1000).rounded()),
-        let duration = Int(exactly: (engine.duration * 1000).rounded()),
-        let start = selection.select(id, from: current, positionMs: position, durationMs: duration)
-      else { return }
-      currentTimeSec = engine.currentTime
-      if hasReportedStart {
-        let local = currentStreamInfo?.server == LocalPlaybackOutbox.server
-        reportProgress(event: local ? "paused" : "stopped")
-      }
-      hasReportedStart = false
-      discSelection = selection
-      upNextSecondsLeft = nil
-      chapters = playingExtra ? [] : currentStreamInfo?.navigationChapters ?? []
-      currentTimeSec = Double(start) / 1000
-      durationSec = 0
-      pickedAudio = false
-      pickedSubtitle = false
-      secondary = nil
-      prepareForReload()
-      let routes = orderedRoutes
-      let route = routes[fallbackIndex]
-      let startSec = currentTimeSec
-      loadTask = Task {
-        await openRoute(route, startSec: startSec, allRoutes: routes, forceSoftware: softwareDecode)
-      }
-    #endif
+    var selection = discSelection
+    guard !didStop, let engine, let current = engine.selectedDiscTitle?.id,
+      orderedRoutes.indices.contains(fallbackIndex),
+      engine.discTitles.contains(where: { $0.id == id }),
+      let position = Int(exactly: (engine.currentTime * 1000).rounded()),
+      let duration = Int(exactly: (engine.duration * 1000).rounded()),
+      let start = selection.select(id, from: current, positionMs: position, durationMs: duration)
+    else { return }
+    currentTimeSec = engine.currentTime
+    if hasReportedStart {
+      let local = currentStreamInfo?.server == LocalPlaybackOutbox.server
+      reportProgress(event: local ? "paused" : "stopped")
+    }
+    hasReportedStart = false
+    discSelection = selection
+    upNextSecondsLeft = nil
+    chapters = playingExtra ? [] : currentStreamInfo?.navigationChapters ?? []
+    currentTimeSec = Double(start) / 1000
+    durationSec = 0
+    pickedAudio = false
+    pickedSubtitle = false
+    secondary = nil
+    prepareForReload()
+    let routes = orderedRoutes
+    let route = routes[fallbackIndex]
+    let startSec = currentTimeSec
+    loadTask = Task {
+      await openRoute(route, startSec: startSec, allRoutes: routes, forceSoftware: softwareDecode)
+    }
   }
 
   /// 切换引擎内的音轨。
@@ -603,11 +630,9 @@ final class TVVideoPlayerController: ObservableObject {
         url: targetForEngine, startPosition: startSec > 0 ? startSec : nil, options: options,
         discTitleID: discSelection.selectedID)
       guard !Task.isCancelled, engine === eng, !didStop else { return }
-      #if !AETHER_ENGINE_LEGACY
-        if let id = discSelection.selectedID, eng.selectedDiscTitle?.id != id {
-          throw URLError(.cannotDecodeContentData)
-        }
-      #endif
+      if let id = discSelection.selectedID, eng.selectedDiscTitle?.id != id {
+        throw URLError(.cannotDecodeContentData)
+      }
       eng.play()
       setSpeed(playbackSpeed)
       adjustDelay(audio: true, milliseconds: 0)
@@ -721,22 +746,21 @@ final class TVVideoPlayerController: ObservableObject {
       .sink { [weak self] _, _ in self?.refreshTracks() }
       .store(in: &subscriptions)
 
-    #if !AETHER_ENGINE_LEGACY
-      eng.$discChapters.combineLatest(eng.$mediaChapters)
-        .receive(on: DispatchQueue.main)
-        .sink { [weak self, weak eng] disc, media in
-          guard let self, self.engine === eng,
-            self.playingExtra || self.currentStreamInfo?.navigationChapters.isEmpty != false
-          else { return }
-          self.chapters = (disc.isEmpty ? media : disc).compactMap { chapter in
-            guard chapter.startSeconds.isFinite, (0...31_536_000).contains(chapter.startSeconds)
-            else { return nil }
-            return TVPlaybackChapter(
-              startMs: Int(chapter.startSeconds * 1000), title: chapter.name, imageUrl: nil)
-          }
+    eng.$discChapters.combineLatest(eng.$mediaChapters)
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self, weak eng] disc, media in
+        guard let self, self.engine === eng,
+          self.playingExtra || self.currentStreamInfo?.navigationChapters.isEmpty != false
+        else { return }
+        self.chapters = (disc.isEmpty ? media : disc).compactMap { chapter in
+          guard chapter.startSeconds.isFinite, (0...31_536_000).contains(chapter.startSeconds)
+          else { return nil }
+          return TVPlaybackChapter(
+            startMs: Int((chapter.startSeconds * 1000).rounded()), title: chapter.name,
+            imageUrl: nil)
         }
-        .store(in: &subscriptions)
-    #endif
+      }
+      .store(in: &subscriptions)
 
     Publishers.CombineLatest3(eng.$subtitleCues, eng.clock.$sourceTime, eng.clock.$currentTime)
       .receive(on: DispatchQueue.main)
@@ -829,7 +853,17 @@ final class TVVideoPlayerController: ObservableObject {
           return
         }
         self.currentTimeSec = eng.currentTime
-        if eng.duration > 0 { self.durationSec = eng.duration }
+        if let title = eng.selectedDiscTitle, title.durationSeconds > 0 {
+          self.durationSec = title.durationSeconds
+          if self.currentTimeSec >= self.durationSec, eng.duration > self.durationSec + 0.1,
+            self.isPlaying
+          {
+            self.currentTimeSec = self.durationSec
+            eng.pause()
+          }
+        } else if eng.duration > 0 {
+          self.durationSec = eng.duration
+        }
         self.danmakuOverlay?.syncPlayback(
           positionMs: Int(self.currentTimeSec * 1000),
           isPlaying: self.isPlaying,
@@ -965,6 +999,7 @@ struct TVPlayerView: View {
   @State private var showHUD = true
   @State private var showShelf = false
   @State private var activeShelfTab: ShelfTab = .info
+  @FocusState private var navigationFocus: TVDiscNavigationFocus?
   @State private var hudHideTask: Task<Void, Never>?
 
   @State private var diagnosticText = ""
@@ -1091,6 +1126,9 @@ struct TVPlayerView: View {
         if !showShelf { controller.seek(by: 10) }
       case .down, .up:
         if !showShelf {
+          if direction == .up, controller.engine?.selectedDiscTitle != nil {
+            activeShelfTab = .chapters
+          }
           withAnimation(.easeInOut(duration: 0.22)) { showShelf = true }
         }
       @unknown default:
@@ -1484,23 +1522,32 @@ struct TVPlayerView: View {
     }
   }
 
+  /// 标题和章节分成上下两行，左右选择、确认后收起，返回键仅关闭面板。
   private var chaptersShelf: some View {
-    VStack(alignment: .leading, spacing: 20) {
-      #if !AETHER_ENGINE_LEGACY
-        if let titles = controller.engine?.discTitles, titles.count > 1 {
-          ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
-              ForEach(titles) { title in
-                Button(
-                  "\(title.name) · \(TVFormatters.duration(seconds: Int(title.durationSeconds)))"
-                ) {
-                  controller.selectDiscTitle(title.id)
+    let titles = controller.engine?.discTitles ?? []
+    let selected = controller.engine?.selectedDiscTitle?.id
+    return VStack(alignment: .leading, spacing: 20) {
+      if titles.count > 1 {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack {
+            ForEach(titles) { title in
+              let label = controller.titleLabel(title)
+              let duration = Int(exactly: title.durationSeconds.rounded(.down)) ?? 0
+              Button {
+                if title.id != selected { controller.selectDiscTitle(title.id) }
+                closeNavigation()
+              } label: {
+                HStack {
+                  if selected == title.id { Image(systemName: "checkmark") }
+                  Text("\(label) · \(TVFormatters.duration(seconds: max(0, duration)))")
                 }
               }
+              .focused($navigationFocus, equals: .title(title.id))
             }
           }
         }
-      #endif
+        .focusSection()
+      }
       if controller.chapters.isEmpty {
         Text("当前片源没有章节")
       } else {
@@ -1509,16 +1556,29 @@ struct TVPlayerView: View {
             ForEach(Array(controller.chapters.enumerated()), id: \.offset) { index, chapter in
               let title = chapter.title.flatMap { $0.isEmpty ? nil : $0 } ?? "第 \(index + 1) 章"
               Button(title) {
-                controller.seek(toSeconds: Double(chapter.startMs) / 1000)
-                showShelf = false
-                scheduleHUDHide()
+                controller.seekToChapter(chapter)
+                closeNavigation()
               }
+              .focused($navigationFocus, equals: .chapter(index))
             }
           }
         }
+        .focusSection()
       }
     }
     .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 9))
+    .onAppear {
+      navigationFocus = TVDiscNavigationFocus.initial(
+        titles: titles.map(\.id), selected: selected, chapters: controller.chapters,
+        positionMs: Int(exactly: (controller.currentTimeSec * 1000).rounded()) ?? 0)
+    }
+  }
+
+  /// 确认选择后恢复播放画面的遥控器控制。
+  private func closeNavigation() {
+    navigationFocus = nil
+    showShelf = false
+    scheduleHUDHide()
   }
 
   /// 切集保留画质偏好，不复用上一集的断点。

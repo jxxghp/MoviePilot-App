@@ -80,7 +80,10 @@ class BlurayMenuEngine(
 
     private val pumpStartedAt = System.currentTimeMillis()
     private var pollJob: Job? = null
-    private var menuPlaylistId = -1
+    /** 从 libbluray 播放列表事件取得的实际菜单背景标题编号。 */
+    @Volatile
+    internal var menuPlaylistId = -1
+        private set
 
     private val _presentationGraphics = MutableStateFlow<Bitmap?>(null)
     val presentationGraphics: StateFlow<Bitmap?> = _presentationGraphics.asStateFlow()
@@ -326,6 +329,7 @@ class BlurayMenuEngine(
         return null
     }
 
+    /** 忽略完全透明的图层，同时保留仅含小型焦点标志的菜单。 */
     private fun igOpaquePermilleOf(pixels: IntArray): Int {
         var opaque = 0
         var sampled = 0
@@ -335,9 +339,10 @@ class BlurayMenuEngine(
             sampled++
             index += 37
         }
-        return if (sampled > 0) opaque * 1000 / sampled else 0
+        return if (opaque > 0) (opaque * 1000 / sampled).coerceAtLeast(1) else 0
     }
 
+    /** 发布不包含媒体地址或账号的叠层尺寸与状态。 */
     private fun publishDebug(width: Int, height: Int, permille: Int) {
         val current = _debugInfo.value
         _debugInfo.value = current.copy(
@@ -350,7 +355,12 @@ class BlurayMenuEngine(
     }
 
     /** 打开光盘动态菜单；返回 false 表示该盘没有可用菜单，需要走标题列表。 */
-    fun startMenu(): Boolean {
+    suspend fun startMenu(): Boolean = withContext(Dispatchers.IO) {
+        openLock.withLock { startMenuLocked() }
+    }
+
+    /** 读取、遥控按键、重新进入菜单与关闭句柄不能并发访问同一个光盘对象。 */
+    private fun startMenuLocked(): Boolean {
         if (!opened) return false
         pumpPaused = false
         val startedAt = System.currentTimeMillis()
@@ -371,7 +381,12 @@ class BlurayMenuEngine(
 
     /** 枚举全部标题；只在动态菜单不可用或用户主动打开标题列表时调用，避免拖慢进菜单。 */
     suspend fun ensureTitlesLoaded() = withContext(Dispatchers.IO) {
-        if (titlesLoaded || !opened) return@withContext
+        openLock.withLock { loadDiscTitles() }
+    }
+
+    /** 锁内读取标题，避免退出时与原生句柄关闭并发。 */
+    private fun loadDiscTitles() {
+        if (titlesLoaded || !opened) return
         val startedAt = System.currentTimeMillis()
         // MP 本地存储逐个读 MPLS 很慢，先并行预取再枚举。
         runCatching { vfs.prefetchSmallFiles("BDMV/PLAYLIST") }
@@ -408,7 +423,7 @@ class BlurayMenuEngine(
                 "raw titles=${rawTitles.size} took ${System.currentTimeMillis() - startedAt}ms " +
                     rawTitles.take(10).joinToString { "${it.clipName}=${it.durationMs / 1000}s" },
             )
-            return@withContext
+            return
         }
         loadTitles()
         titlesLoaded = true
@@ -432,11 +447,12 @@ class BlurayMenuEngine(
      * 再用盘内实际 BDJO 或 JAR 文件兜底。
      */
     suspend fun isBdjDisc(): Boolean = withContext(Dispatchers.IO) {
-        val mask = runCatching { BlurayNative.discBdjMask(handle) }.getOrDefault(0)
-        if ((mask and 0x0F) != 0) return@withContext true
-        val structured = runCatching { hasBdjFiles(vfs) }.getOrDefault(false)
-        android.util.Log.i("BlurayMenu", "bdj detect mask=$mask structured=$structured")
-        structured
+        openLock.withLock {
+            if (!opened || handle == 0L) return@withLock true
+            val mask = runCatching { BlurayNative.discBdjMask(handle) }.getOrElse { return@withLock true }
+            if ((mask and 0x0F) != 0) return@withLock true
+            runCatching { hasBdjFiles(vfs) }.getOrDefault(true)
+        }
     }
 
     /** 等待菜单背景片段解析完成；超时或没有菜单时返回 null。 */
@@ -470,13 +486,18 @@ class BlurayMenuEngine(
             true
         } ?: false
 
+    /** 串行传递盘内遥控键，离开播放后丢弃未执行的输入。 */
     fun sendKey(key: Int) {
         val current = handle
         if (!opened || current == 0L) return
         // 顶层菜单需要重新读菜单播放列表才能解出 IG，先恢复 pump。
         if (key == BlurayKey.ROOT_MENU || key == BlurayKey.POPUP) pumpPaused = false
         lastInputAt = System.currentTimeMillis()
-        ioScope.launch { BlurayNative.sendKey(current, key) }
+        ioScope.launch {
+            openLock.withLock {
+                if (opened && handle == current) BlurayNative.sendKey(current, key)
+            }
+        }
     }
 
     /**
@@ -490,10 +511,12 @@ class BlurayMenuEngine(
         pumpPaused = false
         lastInputAt = System.currentTimeMillis()
         ioScope.launch {
-            val seekTo = (positionMs.coerceAtLeast(0L)) * 90L
-            runCatching { BlurayNative.seek(current, seekTo) }
-                .onSuccess { android.util.Log.i("BlurayMenu", "popup seek ${positionMs}ms -> $it") }
-            BlurayNative.sendKey(current, BlurayKey.POPUP)
+            openLock.withLock {
+                if (!opened || handle != current) return@withLock
+                val seekTo = positionMs.coerceIn(0L, Long.MAX_VALUE / 90L) * 90L
+                BlurayNative.seek(current, seekTo)
+                BlurayNative.sendKey(current, BlurayKey.POPUP)
+            }
         }
     }
 
@@ -501,10 +524,12 @@ class BlurayMenuEngine(
     fun hadUserInputWithin(windowMs: Long = 15_000L): Boolean =
         lastInputAt > 0L && System.currentTimeMillis() - lastInputAt <= windowMs
 
+    /** 转交用户手动选取的盘内标题。 */
     fun playTitle(title: Title) {
         _selected.tryEmit(title)
     }
 
+    /** 原生菜单按需推进事件，关闭时先等待本次读取退出。 */
     private fun startPump() {
         pollJob?.cancel()
         pollJob = ioScope.launch {
@@ -515,7 +540,10 @@ class BlurayMenuEngine(
                     delay(400L)
                     continue
                 }
-                val read = BlurayNative.pump(handle)
+                val read = openLock.withLock {
+                    if (!opened || handle == 0L) return@launch
+                    BlurayNative.pump(handle)
+                }
                 // 播放列表切换/网络抖动时 bd_read_ext 可能返回 -1，不能直接停掉 pump，
                 // 否则之后按键虽然生效，但 IG 再也不会被解码出来。
                 if (read < 0) {
@@ -529,6 +557,8 @@ class BlurayMenuEngine(
                 errors = 0
                 val now = System.currentTimeMillis()
                 when {
+                    // 静止菜单或读到标题末尾时不会再产生传输包，禁止空转与反复读取。
+                    read == 0 -> delay(if (now - lastInputAt < INPUT_BOOST_WINDOW_MS) 16L else 80L)
                     // 菜单首帧出现前全速预读，尽快把 IG 菜单从码流里解出来。
                     !overlayVisible && now - pumpStartedAt < MENU_PRELOAD_WINDOW_MS -> {
                         if (++spin % 128 == 0) yield()
@@ -561,6 +591,7 @@ class BlurayMenuEngine(
             .sortedByDescending { it.durationMs }
     }
 
+    /** 分发当前光盘菜单、音轨与播放列表变化。 */
     private fun onNativeEvent(event: Int, param: Int) {
         when (event) {
             BlurayEvent.AUDIO_STREAM -> {
@@ -605,7 +636,7 @@ class BlurayMenuEngine(
             else -> {
                 // 关键诊断：标题结束、停止、Popup 等事件目前不拦截，先记录以便对齐真实蓝光机行为。
                 // 25=STILL、26=STILL_TIME、23=DISCONTINUITY、24=SEEK 会高频重复，跳过避免刷屏。
-                if (event != 23 && event != 24 && event != 25 && event != 26) {
+                if (event != BlurayEvent.END_OF_TITLE && event != 23 && event != 24 && event != 25 && event != 26) {
                     android.util.Log.i(
                         "BlurayMenu",
                         "BD event=$event param=$param inMovie=$inMovieMode menu=$menuPlaylistId",

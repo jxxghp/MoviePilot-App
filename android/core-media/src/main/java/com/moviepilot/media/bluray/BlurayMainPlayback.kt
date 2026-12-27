@@ -29,6 +29,8 @@ class BlurayMainPlayback private constructor(
     val chapters: List<PlaybackChapterDto>,
     private val size: Long,
 ) : Closeable {
+    /** 仅远程 ISO 持有原有鉴权来源，用户进入菜单时再创建独立读取器。 */
+    internal var menuSource: RemoteDiscSource? = null
     private val closed = AtomicBoolean(false)
     private val discLock = Any()
     private val audioJoins = Ac3Joins(BlurayNative.audioJoins(handle, playlist), size)
@@ -55,6 +57,7 @@ class BlurayMainPlayback private constructor(
     /** 终止本地流连接，在后台等正在执行的光盘读取结束后回收光盘。 */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        menuSource = null
         proxy.close()
         Dispatchers.IO.dispatch(EmptyCoroutineContext) {
             synchronized(discLock) {

@@ -545,6 +545,7 @@ mod napi_exports {
         url: Option<String>,
         local_hls: bool,
         playlist: Option<u32>,
+        menu: bool,
     }
 
     impl Task for RemoteMediaTask {
@@ -557,7 +558,11 @@ mod napi_exports {
                 .reader
                 .take()
                 .ok_or_else(|| napi_ohos::Error::from_reason("missing reader"))?;
-            let timeout = super::remote_read_timeout(self.size, self.local_hls);
+            let timeout = if self.menu {
+                std::time::Duration::from_secs(6)
+            } else {
+                super::remote_read_timeout(self.size, self.local_hls)
+            };
             let read = move |key: String| {
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let status = fetch.call_with_return_value(
@@ -576,6 +581,12 @@ mod napi_exports {
                 }
                 rx.recv_timeout(timeout).unwrap_or_default()
             };
+            if self.menu {
+                return Ok(mp_device_smb::remote_disc_menu(
+                    self.size,
+                    move |pos, length| read(format!("{}-{}", pos, pos + length as u64 - 1)),
+                ));
+            }
             Ok(match self.url.take() {
                 None => mp_device_smb::remote_bluray_title_json(
                     self.size,
@@ -607,6 +618,7 @@ mod napi_exports {
             url: None,
             local_hls: false,
             playlist,
+            menu: false,
         }))
     }
 
@@ -624,7 +636,74 @@ mod napi_exports {
             url: Some(url),
             local_hls: local_hls.unwrap_or(false),
             playlist: None,
+            menu: false,
         })
+    }
+
+    /// 通过远程回调独立打开菜单，不改变正在播放的流。
+    #[napi]
+    pub fn open_remote_disc_menu(
+        size: f64,
+        reader: ReadRange,
+    ) -> Result<AsyncTask<RemoteMediaTask>> {
+        let (size, _) = super::disc_request(size, None)
+            .ok_or_else(|| napi_ohos::Error::from_reason("invalid disc size"))?;
+        Ok(AsyncTask::new(RemoteMediaTask {
+            size,
+            reader: Some(reader),
+            url: None,
+            local_hls: false,
+            playlist: None,
+            menu: true,
+        }))
+    }
+
+    /// 文件授权续存与按键均在工作线程处理。
+    pub enum NavigationTask {
+        Local(Option<OwnedFd>, bool),
+        Input(String, String, i32, i32),
+    }
+
+    impl Task for NavigationTask {
+        type Output = String;
+        type JsValue = String;
+
+        /// 将耗时的镜像解析和图层编码与 UI 隔离。
+        fn compute(&mut self) -> Result<String> {
+            Ok(match self {
+                Self::Local(file, directory) => {
+                    mp_device_smb::local_disc_menu(file.take(), *directory)
+                }
+                Self::Input(session, key, x, y) => {
+                    mp_device_smb::disc_menu_key(session, key, *x, *y)
+                }
+            })
+        }
+
+        /// 返回序列化的受限图层或导航结果。
+        fn resolve(&mut self, _env: Env, value: String) -> Result<String> {
+            Ok(value)
+        }
+    }
+
+    /// 保存调用时的授权对象，避免选择器关闭文件导致后台访问错误。
+    #[napi]
+    pub fn open_local_disc_menu(fd: i32, is_directory: bool) -> AsyncTask<NavigationTask> {
+        AsyncTask::new(NavigationTask::Local(
+            mp_device_smb::duplicate_bluray_source(fd, is_directory),
+            is_directory,
+        ))
+    }
+
+    /// 仅将有限按键、原图坐标和当前会话传入独立光盘实例。
+    #[napi]
+    pub fn disc_menu_key(
+        session: String,
+        key: String,
+        x: i32,
+        y: i32,
+    ) -> AsyncTask<NavigationTask> {
+        AsyncTask::new(NavigationTask::Input(session, key, x, y))
     }
 
     /// 在系统选择器授权的描述符上执行扫描或启动光盘播放。

@@ -31,6 +31,8 @@ internal class HttpIsoReader(private val client: OkHttpClient, private val url: 
     /** UDF 元数据与视频数据交替读取，避免单个窗口不断被另一类数据挤出。 */
     private data class Window(val offset: Long, val bytes: ByteArray)
     private val windows = ArrayDeque<Window>()
+    /** 仅菜单初始化期间限制跨多个区间的总等待时间，正常播放不设总时限。 */
+    var openingDeadlineNs: Long? = null
 
     /** 读取初始描述符，确认真实长度及 Range 语义。 */
     fun probe(): Boolean = fetch(0, 65536) && hasUdfVolume(windows.first().bytes)
@@ -41,7 +43,12 @@ internal class HttpIsoReader(private val client: OkHttpClient, private val url: 
         val request = Request.Builder().url(url).header("Range", "bytes=$offset-$end")
             .header("Accept-Encoding", "identity").build()
         return try {
-            client.newCall(request).execute().use { response ->
+            val call = client.newCall(request)
+            openingDeadlineNs?.let { deadline ->
+                if (deadline - System.nanoTime() <= 0) return false
+                call.timeout().deadlineNanoTime(deadline)
+            }
+            call.execute().use { response ->
                 if (response.code != 206) return false
                 val range = response.header("Content-Range").orEmpty()
                 val size = range.substringAfterLast('/').toLongOrNull() ?: return false
@@ -116,7 +123,9 @@ suspend fun MediaPlaybackRequest.resolveRemoteDisc(): MediaPlaybackRequest? {
                 if (reader.sizeBytes == 0L) continue
                 discDetected = true
                 val vfs = IsoBlurayVfs.open(reader) ?: continue
-                acquired = BlurayMainPlayback.open(vfs, discPlaylist) ?: continue
+                acquired = BlurayMainPlayback.open(vfs, discPlaylist)?.also {
+                    it.menuSource = RemoteDiscSource(client, route, reader.sizeBytes)
+                } ?: continue
                 break
             }
         }

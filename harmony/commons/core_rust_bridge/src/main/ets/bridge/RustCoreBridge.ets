@@ -9,6 +9,12 @@ export interface NativeCoreModule {
   coreVersion(): string;
   /** 在原生后台执行设备共享操作。 */
   deviceSmbJson?(inputJson: string): Promise<string>;
+  /** 按授权区间读取远程镜像中的 HDMV 图形菜单。 */
+  openRemoteDiscMenu?(size: number, reader: (range: string) => Promise<ArrayBuffer>): Promise<string>;
+  /** 从系统授权文件描述符读取 HDMV 图形菜单。 */
+  openLocalDiscMenu?(fd: number, isDirectory: boolean): Promise<string>;
+  /** 提交菜单导航、坐标点击、复位或关闭指令。 */
+  discMenuKey?(session: string, key: string, x: number, y: number): Promise<string>;
   /** 从已授权的 HTTP 区间读取镜像。 */
   remoteBluRayJson?(size: number, reader: (range: string) => Promise<ArrayBuffer>, playlist?: number): Promise<string>;
   /** 在环回地址提供媒体文件或 HLS。 */
@@ -325,6 +331,27 @@ export class RustCoreBridge {
     if (disc && lib?.remoteBluRayJson) { return lib.remoteBluRayJson(size, reader, playlist); }
     if (!disc && lib?.remoteMediaJson) { return lib.remoteMediaJson(url, size, reader, localHls); }
     throw new Error('无法打开本机媒体流');
+  }
+
+  /** 只将镜像大小和受限的区间读取回调提供给原生菜单解析器。 */
+  static async openRemoteDiscMenu(size: number, reader: (range: string) => Promise<ArrayBuffer>): Promise<string> {
+    const lib = RustCoreBridge.nativeLib;
+    if (!lib?.openRemoteDiscMenu || !lib.discMenuKey) { throw new Error('原盘菜单不可用'); }
+    return lib.openRemoteDiscMenu(size, reader);
+  }
+
+  /** 原生层在异步任务返回前复制描述符，调用端保留关闭原始文件的责任。 */
+  static async openLocalDiscMenu(fd: number, isDirectory: boolean): Promise<string> {
+    const lib = RustCoreBridge.nativeLib;
+    if (!lib?.openLocalDiscMenu || !lib.discMenuKey) { throw new Error('原盘菜单不可用'); }
+    return lib.openLocalDiscMenu(fd, isDirectory);
+  }
+
+  /** 将用户输入转发至当前光盘的交互图形会话。 */
+  static async discMenuKey(session: string, key: string, x: number, y: number): Promise<string> {
+    const lib = RustCoreBridge.nativeLib;
+    if (!lib?.discMenuKey) { throw new Error('原盘菜单不可用'); }
+    return lib.discMenuKey(session, key, x, y);
   }
 
   /** 解析光盘结构，或为已选择的播放列表打开独立的本机媒体流。 */

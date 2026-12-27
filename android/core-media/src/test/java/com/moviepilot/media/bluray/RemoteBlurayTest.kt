@@ -18,6 +18,34 @@ import org.junit.Test
 
 /** 验证嵌套 STRM 保留真实文件类型，探测只取必要的区间。 */
 class RemoteBlurayTest {
+    /** 真实菜单背景独立于正片，不承接进度、字幕和分集队列。 */
+    @Test
+    fun menuBackgroundDoesNotReportOrAdvanceMovie() {
+        val movie = MediaPlaybackRequest(url = "http://127.0.0.1/disc", title = "合成盘",
+            server = "MoviePilot Local", itemId = "movie", mediaSourceId = "cut", playSessionId = "session",
+            isBlurayDisc = true, blurayMainFeature = true, resumePositionMs = 7000L)
+        val menu = movie.copy(queue = listOf(movie)).asMenuBackground()
+        assertTrue(menu.blurayMenuMode)
+        assertTrue(menu.isSupplementalDiscTitle)
+        assertFalse(menu.canAdvanceEpisodes)
+        assertTrue(menu.itemId.isEmpty())
+        assertTrue(menu.queue.isEmpty())
+        assertNull(menu.playSessionId)
+        assertEquals(0L, menu.initialPositionMsOverride)
+    }
+
+    /** 总时限已过的菜单初始化不应再启动网络请求。 */
+    @Test
+    fun expiredMenuReaderSkipsNetwork() {
+        MockWebServer().use { site ->
+            val reader = HttpIsoReader(OkHttpClient(), site.url("/disc.iso").toString())
+            reader.openingDeadlineNs = System.nanoTime() - 1
+            assertFalse(reader.probe())
+            assertEquals(0, site.requestCount)
+            reader.close()
+        }
+    }
+
     /** 文件名大小写、转义路径和签名参数分别处理。 */
     @Test
     fun discPathExcludesQuery() {

@@ -2675,7 +2675,12 @@ fun MoviePilotRootShell(
                     } else {
                         null
                     },
-                    onSwitchRequest = { next -> executeStartPlayback(next, expandOverlay = true) },
+                    onSwitchRequest = { next ->
+                        // 已打开的盘内流由当前播放器接管，不重新解析媒体版本或交给外部播放器。
+                        if (next.blurayMenuSessionId.isNotBlank() && next.blurayMainPlayback != null) {
+                            activePlayerRequest = next
+                        } else executeStartPlayback(next, expandOverlay = true)
+                    },
                     onMetadataEnriched = { enriched -> syncEnrichedAudioMetadata(enriched) },
                     repository = repository,
                 )

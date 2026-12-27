@@ -12,6 +12,10 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::Path;
 use std::ptr::NonNull;
 
+#[path = "disc_menu.rs"]
+mod menu;
+pub use menu::{disc_menu_key, local_disc_menu, remote_disc_menu};
+
 const MAX_TITLES: u32 = 1024;
 const MAX_CHAPTERS: usize = 4096;
 const MAX_SUBTITLES: usize = 12;
@@ -86,6 +90,7 @@ struct RemoteReader {
     read: Box<dyn Fn(u64, usize) -> Vec<u8> + Send>,
     size: u64,
     windows: VecDeque<(u64, Vec<u8>)>,
+    deadline: Option<std::time::Instant>,
 }
 
 impl RemoteReader {
@@ -104,6 +109,12 @@ impl RemoteReader {
             if let Some(index) = cached {
                 self.windows.make_contiguous()[..=index].rotate_right(1);
             } else {
+                if self
+                    .deadline
+                    .is_some_and(|limit| std::time::Instant::now() >= limit)
+                {
+                    return false;
+                }
                 let chunk = if output.len() <= 4096 {
                     65536
                 } else {
@@ -155,7 +166,7 @@ pub(super) struct DiscStream {
     handle: NonNull<c_void>,
     _callback_fd: Option<Box<RawFd>>,
     file: Option<OwnedFd>,
-    _remote: Option<Box<RemoteReader>>,
+    remote_reader: Option<Box<RemoteReader>>,
 }
 
 // 光盘对象由一个 Rust 值独占，HTTP 读取通过同一个 Mutex 串行。
@@ -184,7 +195,35 @@ impl DiscStream {
             handle,
             _callback_fd: Some(callback_fd),
             file: Some(file),
-            _remote: None,
+            remote_reader: None,
+        })
+    }
+
+    /// 独立打开远程镜像，普通流和菜单共用保护状态与扇区范围检查。
+    fn remote(
+        size: u64,
+        deadline: Option<std::time::Instant>,
+        read: impl Fn(u64, usize) -> Vec<u8> + Send + 'static,
+    ) -> Result<Self, &'static str> {
+        let mut source = Box::new(RemoteReader {
+            size,
+            read: Box::new(read),
+            windows: VecDeque::new(),
+            deadline,
+        });
+        let mut error = 0;
+        let ptr = (&mut *source as *mut RemoteReader).cast();
+        // SAFETY: 堆上回调对象的所有权随成功打开的光盘转移；失败时 C 层已完成关闭。
+        let handle = unsafe { mp_bluray_open_remote(ptr, remote_blocks, &mut error) };
+        Ok(Self {
+            handle: NonNull::new(handle).ok_or(if error == 2 {
+                "protected"
+            } else {
+                "unreadable"
+            })?,
+            _callback_fd: None,
+            file: None,
+            remote_reader: Some(source),
         })
     }
 
@@ -435,25 +474,7 @@ pub fn remote_bluray_title_json(
         return r#"{"status":"failed","code":"invalid_title"}"#.to_owned();
     }
     let open = || -> Result<String, &'static str> {
-        let mut source = Box::new(RemoteReader {
-            size,
-            read: Box::new(read),
-            windows: VecDeque::new(),
-        });
-        let mut error = 0;
-        let ptr = (&mut *source as *mut RemoteReader).cast();
-        // SAFETY: 堆上回调对象的所有权随成功打开的光盘转移；失败时 C 层已完成关闭。
-        let handle = unsafe { mp_bluray_open_remote(ptr, remote_blocks, &mut error) };
-        let mut disc = DiscStream {
-            handle: NonNull::new(handle).ok_or(if error == 2 {
-                "protected"
-            } else {
-                "unreadable"
-            })?,
-            _callback_fd: None,
-            file: None,
-            _remote: Some(source),
-        };
+        let mut disc = DiscStream::remote(size, None, read)?;
         let DiscReply::Listed {
             playlists,
             main_playlist_id,
@@ -497,6 +518,7 @@ mod tests {
                 vec![(offset >> 32) as u8; length]
             }),
             windows: VecDeque::new(),
+            deadline: None,
         };
         let mut bytes = [0; 2048];
         for offset in [0, 1_u64 << 33, 2048, (1_u64 << 33) + 2048] {

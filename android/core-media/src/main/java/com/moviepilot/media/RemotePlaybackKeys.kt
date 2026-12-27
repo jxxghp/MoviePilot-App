@@ -1,5 +1,7 @@
 package com.moviepilot.media
 
+import com.moviepilot.media.bluray.BlurayKey
+
 /** 与 Android 无关的遥控器事件；整数取值沿用 KeyEvent，便于纯 JVM 验证。 */
 internal data class RemotePlaybackKeyEvent(
     val keyCode: Int,
@@ -21,6 +23,8 @@ internal data class RemotePlaybackKeyContext(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val canSeek: Boolean = true,
+    val discMenuVisible: Boolean = false,
+    val discNavigation: Boolean = false,
 )
 
 /** 仅描述操作，不依赖 Media3、MPV 或 Android 平台类。 */
@@ -33,6 +37,8 @@ internal sealed interface RemotePlaybackAction {
     data object Pause : RemotePlaybackAction
     /** 跳转到已经过时长及溢出边界检查的位置。 */
     data class SeekTo(val positionMs: Long) : RemotePlaybackAction
+    /** 盘内交互由真实 HDMV 状态机处理，播放器不推算按钮位置。 */
+    data class DiscKey(val key: Int) : RemotePlaybackAction
 }
 
 /** consumed 决定事件归属；interaction 用于延后控制层自动隐藏。 */
@@ -76,6 +82,23 @@ internal class RemotePlaybackKeys {
         if (event.repeatCount > 0 || event.canceled) return RemotePlaybackKeyResult(interaction = interaction)
         handledDownTimes.remove(press)
 
+        // 真实菜单优先于普通播放器按键，应用抽屉打开时仍由抽屉接收焦点。
+        if (!context.menuOpen && !context.isLocked) {
+            if (context.discMenuVisible) {
+                val key = when (event.keyCode) {
+                    KEY_UP -> BlurayKey.UP
+                    KEY_DOWN -> BlurayKey.DOWN
+                    KEY_LEFT -> BlurayKey.LEFT
+                    KEY_RIGHT -> BlurayKey.RIGHT
+                    in CONFIRM_KEYS -> BlurayKey.ENTER
+                    else -> null
+                }
+                if (key != null) return consume(press, event, RemotePlaybackAction.DiscKey(key))
+                if (media || event.keyCode == KEY_MENU) return consume(press, event, null)
+            } else if (context.discNavigation && event.keyCode == KEY_MENU) {
+                return consume(press, event, RemotePlaybackAction.DiscKey(BlurayKey.ROOT_MENU))
+            }
+        }
         val action = when (event.keyCode) {
             KEY_MEDIA_PLAY -> RemotePlaybackAction.Play
             KEY_MEDIA_PAUSE -> RemotePlaybackAction.Pause
@@ -108,6 +131,7 @@ internal class RemotePlaybackKeys {
         return RemotePlaybackKeyResult(interaction = interaction)
     }
 
+    /** 消费首次按下及配对的释放，防止同一按键触发新的焦点。 */
     private fun consume(press: Press, event: RemotePlaybackKeyEvent, action: RemotePlaybackAction?): RemotePlaybackKeyResult {
         handledDownTimes[press] = event.downTimeMs
         return RemotePlaybackKeyResult(consumed = true, action = action, interaction = true)
@@ -127,6 +151,7 @@ internal class RemotePlaybackKeys {
         const val KEY_MEDIA_PLAY_PAUSE = 85
         const val KEY_MEDIA_REWIND = 89
         const val KEY_MEDIA_FAST_FORWARD = 90
+        const val KEY_MENU = 82
         const val KEY_MEDIA_PLAY = 126
         const val KEY_MEDIA_PAUSE = 127
         const val SEEK_STEP_MS = 10_000L

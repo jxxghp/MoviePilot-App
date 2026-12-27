@@ -2453,39 +2453,37 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     return UIMenu(title: L10n.text("音轨"), children: [dynamicElement])
   }
 
-  #if !AETHER_ENGINE_LEGACY
-    /// 使用当前授权线路重新载入标题，重试和软解回退也要沿用该标题与断点。
-    private func selectDiscTitle(_ id: Int) {
-      var selection = discSelection
-      guard !closed, trackSwitchTask == nil, let engine, engine.isReady,
-        let current = engine.selectedDiscTitleID, UInt32(exactly: id) != nil,
-        engine.discTitles.contains(where: { $0.id == id }), let source = currentLoadedSource,
-        let position = selection.select(
-          id, from: current, positionMs: engine.currentTimeMs, durationMs: engine.durationMs)
-      else { return }
-      reportPlaybackEvent(manifest.server == LocalPlaybackOutbox.server ? .pause : .stop)
-      discSelection = selection
-      cancelUpNextCountdown(markDismissed: false)
-      previewTask?.cancel()
-      previewImage.isHidden = true
-      cleanupTemporarySubtitles()
-      activeExternalSubtitleID = nil
-      pendingTrackSelection = nil
-      pickedAudio = false
-      pickedSubtitle = false
-      appliedSubtitleSelection = false
-      appliedAudioSelection = false
-      hasPlayedCurrentItem = false
-      lastObservedPositionMs = position
-      initialPlaybackPositionMs = position
-      lastObservedDurationMs = 0
-      do {
-        try activateEngine(source: source, startPositionMs: position, autoPlay: !userPausedPlayback)
-      } catch {
-        finalizePlaybackLoadFailure()
-      }
+  /// 使用当前授权线路重新载入标题，重试和软解回退也要沿用该标题与断点。
+  private func selectDiscTitle(_ id: Int) {
+    var selection = discSelection
+    guard !closed, trackSwitchTask == nil, let engine, engine.isReady,
+      let current = engine.selectedDiscTitleID, UInt32(exactly: id) != nil,
+      engine.discTitles.contains(where: { $0.id == id }), let source = currentLoadedSource,
+      let position = selection.select(
+        id, from: current, positionMs: engine.currentTimeMs, durationMs: engine.durationMs)
+    else { return }
+    reportPlaybackEvent(manifest.server == LocalPlaybackOutbox.server ? .pause : .stop)
+    discSelection = selection
+    cancelUpNextCountdown(markDismissed: false)
+    previewTask?.cancel()
+    previewImage.isHidden = true
+    cleanupTemporarySubtitles()
+    activeExternalSubtitleID = nil
+    pendingTrackSelection = nil
+    pickedAudio = false
+    pickedSubtitle = false
+    appliedSubtitleSelection = false
+    appliedAudioSelection = false
+    hasPlayedCurrentItem = false
+    lastObservedPositionMs = position
+    initialPlaybackPositionMs = position
+    lastObservedDurationMs = 0
+    do {
+      try activateEngine(source: source, startPositionMs: position, autoPlay: !userPausedPlayback)
+    } catch {
+      finalizePlaybackLoadFailure()
     }
-  #endif
+  }
 
   /// 将章节、音轨、弹幕和内核等次要功能折叠至右上角实时菜单。
   private func makePlaybackMenu() -> UIMenu {
@@ -2679,18 +2677,21 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         }
         if second.count > 1 { elements.append(UIMenu(title: "第二字幕", children: second)) }
       }
-      if let engine, engine.discTitles.count > 1 {
-        let choices = engine.discTitles.map { title in
-          UIAction(
-            title: "\(title.name) · \(Int(title.durationSeconds / 60)) 分钟",
-            state: engine.selectedDiscTitleID == title.id ? .on : .off
-          ) { [weak self] _ in
-            self?.selectDiscTitle(title.id)
-          }
-        }
-        elements.append(UIMenu(title: "原盘标题", children: choices))
-      }
     #endif
+    if let engine, engine.discTitles.count > 1 {
+      let choices = engine.discTitles.map { title in
+        let label = discSelection.titleLabel(id: title.id, name: title.name)
+        let duration = Int(exactly: (title.durationSeconds * 1000).rounded()) ?? 0
+        return UIAction(
+          title: "\(label) · \(Self.format(milliseconds: max(0, duration)))",
+          state: engine.selectedDiscTitleID == title.id ? .on : .off
+        ) { [weak self, weak engine] _ in
+          guard let self, self.engine === engine else { return }
+          self.selectDiscTitle(title.id)
+        }
+      }
+      elements.append(UIMenu(title: "原盘标题", children: choices))
+    }
     elements.append(speedMenu)
     elements.append(contentsOf: [subtitleElement, audioElement])
     if manifest.danmakuEnabled {

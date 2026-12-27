@@ -714,6 +714,7 @@ private class PlayerSessionState(
     var decodedSize by mutableStateOf("")
     var qualityError by mutableStateOf("")
     var qualitySwitchJob: Job? = null
+    var discMenuJob: Job? = null
     var directUrl = request.url
     var directHeaders = request.streamHeaders
     var encodingUsed = false
@@ -1124,7 +1125,28 @@ private class PlayerRuntimeController(
 
     /** 蓝光菜单选中电影后切换到正片流；菜单背景播放不计入条目进度。 */
     fun switchToRequest(next: MediaPlaybackRequest) {
-        latestSwitchRequestState.value?.invoke(next)
+        val switch = latestSwitchRequestState.value
+        if (switch == null) {
+            next.blurayMainPlayback?.close()
+            if (request.blurayMenuSessionId != next.blurayMenuSessionId) BlurayPlaybackSessions.close(next.blurayMenuSessionId)
+        } else switch(next)
+    }
+
+    /** 原盘菜单按需读取，失败时保留当前播放位置和已打开的正片。 */
+    fun openDiscMenu() {
+        if (session.discMenuJob?.isActive == true) return
+        val source = request.blurayMainPlayback?.menuSource ?: return
+        session.discMenuJob = playerScope.launch {
+            ui.hudMessage = "正在读取蓝光菜单…"
+            val menu = source.openMenu(request, repository)
+            if (menu == null) {
+                ui.hudMessage = "未能打开 HDMV 菜单，可从原盘标题选片"
+                ui.bumpInteraction()
+            } else {
+                ui.hudMessage = null
+                switchToRequest(menu)
+            }
+        }
     }
 
     /** 挂载已预取的本地字幕，保留时间轴和用户选择。 */
@@ -1565,6 +1587,9 @@ fun NativeMediaPlayerOverlay(
             initialExternalSubKey = initialExternalSub?.let { SubtitlePrefetcher.subtitleKey(it) },
             blurayResumePromptMs = blurayResumePromptMs,
         )
+    }
+    DisposableEffect(session) {
+        onDispose { session.discMenuJob?.cancel() }
     }
     LaunchedEffect(session, session.videoReadyForControls, repository) {
         if (!ownsPlayer || repository == null || !session.videoReadyForControls || session.videoQueue.size > request.queue.size) {
@@ -3302,6 +3327,7 @@ private fun NativeVideoPlayerStage(
     val blurayMenuSession = remember(request.blurayMenuSessionId) {
         BlurayPlaybackSessions.get(request.blurayMenuSessionId)
     }
+    val isTelevision = rememberIsTelevision()
     var blurayRemoteCollapsed by remember(request.blurayMenuSessionId) { mutableStateOf(false) }
     // 正片里按“菜单”时，libbluray 会解码出菜单 IG 层；界面把它叠在正在播放的正片上，视频继续播放。
     val blurayMenuGraphics = if (blurayMenuSession != null) {
@@ -3330,6 +3356,25 @@ private fun NativeVideoPlayerStage(
     val blurayMenuShowing =
         request.blurayMenuMode ||
             (blurayMenuGraphics != null && !blurayMenuHidden && (!blurayInMovie || blurayPopupVisible))
+
+    // 选中标题时 IG 会先被光盘关闭，事件收集必须独立于叠层可见性。
+    LaunchedEffect(blurayMenuSession, request.url) {
+        val navigation = blurayMenuSession ?: return@LaunchedEffect
+        navigation.engine.selected.collect { title ->
+            if (title == null || title.playlistId == navigation.moviePlaylistId) return@collect
+            val next = navigation.buildMovieRequest(title.clipName, title.playlistId)
+            if (next == null) {
+                ui.hudMessage = "无法打开所选蓝光标题"
+                navigation.engine.sendKey(BlurayKey.ROOT_MENU)
+                return@collect
+            }
+            navigation.moviePlaylistId = title.playlistId
+            controller.switchToRequest(next.copy(
+                blurayMenuSessionId = request.blurayMenuSessionId,
+                blurayMenuMode = false,
+            ))
+        }
+    }
 
     // 盘内请求回菜单（菜单键或正片结束自动导航）：不依赖菜单层是否显示，否则会停在黑屏。
     LaunchedEffect(blurayMenuSession) {
@@ -3395,10 +3440,9 @@ private fun NativeVideoPlayerStage(
         blurayRemoteCollapsed = !request.blurayMenuMode
     }
     // 进入蓝光菜单时直接展开精简遥控，避免用户找不到方向键。
-    LaunchedEffect(request.blurayMenuSessionId) {
-        if (request.blurayMenuSessionId.isNotBlank()) {
-            ui.showBlurayRemote = true
-        }
+    LaunchedEffect(request.blurayMenuSessionId, isTelevision, request.blurayMenuMode) {
+        ui.showBlurayRemote = !isTelevision && request.blurayMenuSessionId.isNotBlank()
+        if (request.blurayMenuMode) ui.controlsVisible = false
     }
     // 蓝光正片续播提示：画面就绪后 15 秒内不操作则默认从头继续，不再打扰。
     LaunchedEffect(session.blurayResumePromptMs, session.videoReadyForControls) {
@@ -3410,15 +3454,13 @@ private fun NativeVideoPlayerStage(
     val trackSwitchScope = rememberCoroutineScope()
     var trackSwitchJob by remember(request.blurayMenuSessionId) { mutableStateOf<Job?>(null) }
 
-    // 菜单打开时拦截系统返回：先交给盘内做菜单回退。
-    // 菜单画面本身就是碟片导航页，返回只发 POPUP 给盘内，绝不退出播放、也不隐藏菜单。
+    // 顶层导航允许退出；播放中打开的弹出菜单先交给盘内处理。
     BackHandler(
         enabled = !ui.isLocked &&
             (request.blurayMenuMode || (blurayMenuShowing && blurayMenuSession != null)),
     ) {
         if (request.blurayMenuMode) {
-            blurayMenuSession?.engine?.sendKey(BlurayKey.POPUP)
-            ui.bumpInteraction()
+            controller.closeVideoCleanly()
             return@BackHandler
         }
         val engine = blurayMenuSession?.engine ?: return@BackHandler
@@ -3573,7 +3615,6 @@ private fun NativeVideoPlayerStage(
     val isVideoLoading = !session.videoReadyForControls && !session.playbackLoadFailed
     val audioManager = remember { controller.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     var dragSeekDeltaMs by remember { mutableLongStateOf(0L) }
-    val isTelevision = rememberIsTelevision()
     var remotePreviewMs by remember(session) { mutableLongStateOf(-1L) }
     LaunchedEffect(remotePreviewMs) {
         if (remotePreviewMs >= 0) {
@@ -3586,12 +3627,12 @@ private fun NativeVideoPlayerStage(
     val playFocus = remember { FocusRequester() }
     val unlockFocus = remember { FocusRequester() }
 
-    LaunchedEffect(isTelevision, ui.controlsVisible, ui.anySheetOpen, ui.isLocked, ui.isInPipMode, isVideoLoading) {
+    LaunchedEffect(isTelevision, ui.controlsVisible, ui.anySheetOpen, ui.isLocked, ui.isInPipMode, isVideoLoading, blurayMenuShowing, session) {
         if (!isTelevision || ui.isInPipMode || ui.anySheetOpen) return@LaunchedEffect
         // 等控件挂载/移除后再定向归还焦点，避免自动隐藏后落到顶部“返回”。
         androidx.compose.runtime.withFrameNanos { }
         val target = when {
-            !ui.controlsVisible || isVideoLoading -> videoFocus
+            blurayMenuShowing || !ui.controlsVisible || isVideoLoading -> videoFocus
             ui.isLocked -> unlockFocus
             else -> playFocus
         }
@@ -3613,10 +3654,13 @@ private fun NativeVideoPlayerStage(
                 positionMs = controller.activeCurrentPositionMs(),
                 durationMs = controller.activeDurationMs(),
                 canSeek = true,
+                discMenuVisible = blurayMenuShowing,
+                discNavigation = bluraySessionActive,
             ),
         )
         if (result.interaction) ui.bumpInteraction()
         when (val action = result.action) {
+            is RemotePlaybackAction.DiscKey -> blurayMenuSession?.engine?.sendKey(action.key)
             RemotePlaybackAction.ShowControls -> ui.controlsVisible = true
             RemotePlaybackAction.Play -> controller.activePlay()
             RemotePlaybackAction.Pause -> controller.activePause()
@@ -3814,18 +3858,13 @@ private fun NativeVideoPlayerStage(
         // 独立的画面焦点落点只在隐藏/加载时可聚焦；可见控件始终使用各自的节点。
         Box(Modifier.fillMaxSize().then(if (isTelevision) Modifier
             .focusRequester(videoFocus)
-            .focusProperties { canFocus = (!ui.controlsVisible || isVideoLoading) && !ui.anySheetOpen && !ui.isInPipMode }
+            .focusProperties { canFocus = (blurayMenuShowing || !ui.controlsVisible || isVideoLoading) && !ui.anySheetOpen && !ui.isInPipMode }
             .focusable() else Modifier))
         VideoSurfaceCanvas(controller = controller)
 
         // 蓝光菜单 IG/PG 层叠加在播放器解码的视频之上：菜单画面来自磁盘，正片播放时菜单浮在正片上。
         if (blurayMenuSession != null && blurayMenuShowing) {
-            BlurayMenuVideoOverlay(
-                session = blurayMenuSession,
-                sessionId = request.blurayMenuSessionId,
-                resizeModeIndex = ui.resizeModeIndex,
-                onSwitchRequest = controller::switchToRequest,
-            )
+            BlurayMenuVideoOverlay(blurayMenuSession, ui.resizeModeIndex)
         }
 
         if (request.danmakuEnabled && !ui.isInPipMode) {
@@ -4287,9 +4326,7 @@ private fun NativeVideoPlayerStage(
 @Composable
 private fun BlurayMenuVideoOverlay(
     session: BlurayPlaybackSession,
-    sessionId: String,
     resizeModeIndex: Int,
-    onSwitchRequest: (MediaPlaybackRequest) -> Unit,
 ) {
     val pg by session.engine.presentationGraphics.collectAsState()
     val ig by session.engine.interactiveGraphics.collectAsState()
@@ -4316,24 +4353,6 @@ private fun BlurayMenuVideoOverlay(
                 contentDescription = "蓝光菜单层",
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-
-    LaunchedEffect(session) {
-        // 菜单里选中电影：保留引擎会话，正片里还能“返回菜单”。
-        // null 是“返回菜单”时清掉 replay 缓存的哨兵，必须忽略。
-        session.engine.selected.collect { title ->
-            if (title == null) return@collect
-            // 正片播放中呼出的菜单选了当前这部正片：只关闭菜单层，视频继续播放，不重新加载。
-            if (title.playlistId == session.moviePlaylistId) return@collect
-            val next = session.buildMovieRequest(title.clipName, title.playlistId) ?: return@collect
-            session.moviePlaylistId = title.playlistId
-            onSwitchRequest(
-                next.copy(
-                    blurayMenuSessionId = sessionId,
-                    blurayMenuMode = false,
-                ),
             )
         }
     }
@@ -4803,6 +4822,20 @@ private fun VideoTopBarOverlay(
                     ui.showTopMoreMenu = false; ui.bumpInteraction()
                 }) {
                     val disc = request.blurayMainPlayback
+                    if (disc?.menuSource != null && !pickingDisc && !pickingOutput && !pickingQuality) {
+                        VideoMoreItem("蓝光菜单", Icons.Rounded.Menu) {
+                            ui.showTopMoreMenu = false
+                            ui.bumpInteraction()
+                            controller.openDiscMenu()
+                        }
+                    } else if (request.blurayMenuSessionId.isNotBlank() && !request.blurayMenuMode &&
+                        !pickingDisc && !pickingOutput && !pickingQuality) {
+                        VideoMoreItem("返回蓝光菜单", Icons.Rounded.Menu) {
+                            ui.showTopMoreMenu = false
+                            ui.bumpInteraction()
+                            BlurayPlaybackSessions.get(request.blurayMenuSessionId)?.engine?.sendKey(BlurayKey.ROOT_MENU)
+                        }
+                    }
                     if (disc != null && request.isSessionBound && request.server.isNotEmpty() && request.itemId.isNotEmpty()) {
                         if (pickingDisc) {
                             var choices by remember(disc) { mutableStateOf<List<Pair<Int, Long>>?>(null) }

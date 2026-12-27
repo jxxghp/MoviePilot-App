@@ -229,3 +229,5 @@ int mp_bluray_title(BLURAY *disc, unsigned index, uint32_t *playlist,
 unsigned mp_bluray_list_titles(BLURAY *disc) {
     return bd_get_titles(disc, TITLES_FILTER_DUP_TITLE, 0);
 }
+
+#include "disc_menu.h"

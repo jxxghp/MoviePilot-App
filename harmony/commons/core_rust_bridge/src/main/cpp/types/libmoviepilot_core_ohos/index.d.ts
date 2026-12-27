@@ -51,3 +51,10 @@ export declare function remoteBluRayJson(size: number, reader: (range: string) =
 export declare function remoteMediaJson(url: string, size: number, reader: (key: string) => Promise<ArrayBuffer>, localHls?: boolean): Promise<string>;
 /** 只读取各媒体轨道的类型、下标、标题和语言。 */
 export declare function playbackTracksJson(url: string): Promise<string>;
+
+/** 按授权区间读取远程镜像中的 HDMV 图形菜单。 */
+export declare function openRemoteDiscMenu(size: number, reader: (range: string) => Promise<ArrayBuffer>): Promise<string>;
+/** 从系统授权文件描述符读取 HDMV 图形菜单。 */
+export declare function openLocalDiscMenu(fd: number, isDirectory: boolean): Promise<string>;
+/** 提交菜单导航、坐标点击、复位或关闭指令。 */
+export declare function discMenuKey(session: string, key: string, x: number, y: number): Promise<string>;

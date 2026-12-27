@@ -54,7 +54,8 @@ final class AetherPlaybackEngine {
   var nativePlayerLayer: AVPlayerLayer? { surface == nil ? nil : player.nativePlayerLayer }
   var softwarePiPSource: SoftwarePiPSource? { surface == nil ? nil : player.softwarePiPSource }
   var isPlaying: Bool { player.state == .playing }
-  var isEnded: Bool { player.state == .ended }
+  var isEnded: Bool { player.state == .ended || reachedDiscEnd }
+  private var reachedDiscEnd = false
   /// 6.x 通过有限的媒体时长区分可定位内容与直播。
   var isSeekable: Bool {
     #if AETHER_ENGINE_LEGACY
@@ -64,16 +65,21 @@ final class AetherPlaybackEngine {
     #endif
   }
   var currentTimeMs: Int { Self.milliseconds(player.currentTime) }
-  var durationMs: Int { discDurationMs ?? Self.milliseconds(player.duration) }
+  /// 兼容引擎可能上报完整容器时长，标题自身声明的出点优先。
+  var durationMs: Int {
+    if let discDurationMs, discDurationMs > 0 { return discDurationMs }
+    if let title = player.selectedDiscTitle, title.durationSeconds > 0 {
+      return Self.milliseconds(title.durationSeconds)
+    }
+    return Self.milliseconds(player.duration)
+  }
   var maxRate: Float { player.maxSupportedRate }
   var hasRenderedFrame: Bool { player.hasFirstFrameReadyForDisplay }
 
   /// 目录原盘的其他标题在实际载入时才取得章节。
   var discChapters: [PlaybackChapter] {
     var markers = player.discChapters
-    #if !AETHER_ENGINE_LEGACY
-      if markers.isEmpty { markers = player.mediaChapters }
-    #endif
+    if markers.isEmpty { markers = player.mediaChapters }
     return markers.map {
       PlaybackChapter(startMs: Self.milliseconds($0.startSeconds), title: $0.name, imageUrl: nil)
     }
@@ -140,10 +146,10 @@ final class AetherPlaybackEngine {
         player.clearSecondarySubtitle()
       }
     }
-
-    var discTitles: [TitleInfo] { player.discTitles }
-    var selectedDiscTitleID: Int? { player.selectedDiscTitle?.id }
   #endif
+
+  var discTitles: [TitleInfo] { player.discTitles }
+  var selectedDiscTitleID: Int? { player.selectedDiscTitle?.id }
 
   /// 把引擎的渲染表面挂在原有的控件与弹幕下方。
   func attachVideoContainer(_ container: UIView) {
@@ -173,6 +179,7 @@ final class AetherPlaybackEngine {
   ) {
     wantsPlayback = autoPlay
     pendingSubtitle = subtitle
+    reachedDiscEnd = false
     discDurationMs = source.bluRayDurationMs
     currentRate = rate
     hasFailed = false
@@ -280,11 +287,9 @@ final class AetherPlaybackEngine {
         url: context.playableURL, startPosition: start, options: options, discTitleID: title)
     #endif
     try Task.checkCancellation()
-    #if !AETHER_ENGINE_LEGACY
-      if let title, player.selectedDiscTitle?.id != title {
-        throw URLError(.cannotDecodeContentData)
-      }
-    #endif
+    if let title, player.selectedDiscTitle?.id != title {
+      throw URLError(.cannotDecodeContentData)
+    }
     if let initialSubtitle,
       let track = player.subtitleTracks.first(where: \.isExternal)
     {
@@ -337,7 +342,7 @@ final class AetherPlaybackEngine {
     player.pause()
   }
 
-  /// 跳转到媒体轴上的毫秒位置。
+  /// 按播放时间轴跳转，原盘章节也是相对时间，不能再叠加容器起始 PTS。
   func seek(toMs position: Int) {
     seekTask?.cancel()
     let seconds = Double(max(0, position)) / 1_000
@@ -466,6 +471,19 @@ final class AetherPlaybackEngine {
 
   /// 合并引擎事件，并在 Combine 属性写入完成后读取快照。
   private func bindEvents() {
+    player.clock.$currentTime
+      .receive(on: DispatchQueue.main)
+      .sink { [weak self] time in
+        guard let self, self.isReady, self.isPlaying, !self.reachedDiscEnd,
+          let title = self.player.selectedDiscTitle, title.durationSeconds > 0,
+          self.player.duration > title.durationSeconds + 0.1,
+          time >= title.durationSeconds
+        else { return }
+        self.reachedDiscEnd = true
+        self.pause()
+        self.onStateChanged?(.ended)
+      }
+      .store(in: &subscriptions)
     player.$state.removeDuplicates()
       .receive(on: DispatchQueue.main)
       .sink { [weak self] _ in self?.publishState() }

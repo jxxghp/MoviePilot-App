@@ -37,6 +37,25 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertNil(UserDefaults.standard.data(forKey: key))
   }
 
+  /// 方向键打开面板时聚焦当前标题或章节，空数据不截获遥控器按键。
+  func testDiscNavigationFocus() {
+    let chapters = [0, 4000, 8000].map {
+      TVPlaybackChapter(startMs: $0, title: nil, imageUrl: nil)
+    }
+    XCTAssertEqual(
+      TVDiscNavigationFocus.initial(
+        titles: [0, 1], selected: 1, chapters: chapters, positionMs: 7000), .title(1))
+    XCTAssertEqual(
+      TVDiscNavigationFocus.initial(
+        titles: [0, 1], selected: nil, chapters: [], positionMs: 0), .title(0))
+    XCTAssertEqual(
+      TVDiscNavigationFocus.initial(
+        titles: [0], selected: 0, chapters: chapters, positionMs: 7000), .chapter(1))
+    XCTAssertNil(
+      TVDiscNavigationFocus.initial(
+        titles: [], selected: nil, chapters: [], positionMs: 0))
+  }
+
   /// 连续播放两秒仍无帧时只触发一次，跳转、暂停或已出画时不得误判。
   func testFirstFrameRecovery() {
     var monitor = TVFirstFrameMonitor()

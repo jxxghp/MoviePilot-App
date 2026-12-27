@@ -230,6 +230,14 @@ public struct PlaybackDiscSelection: Sendable {
   private var resumeMs = 0
   public private(set) var selectedID: Int?
   public var isExtra: Bool { selectedID != initialID }
+  /// 只在播放附加标题时提供返回入口，初始标题可能由用户手动选择。
+  public var returnTitleID: Int? { isExtra ? initialID : nil }
+
+  /// 区分正片与用户手动指定的初始标题，两个播放器共用返回提示。
+  public func titleLabel(id: Int, name: String) -> String {
+    if id == returnTitleID { return id == 0 ? "返回正片" : "返回起始标题" }
+    return id == 0 ? "正片" : name
+  }
 
   /// 每次切换媒体条目都重新建立原盘状态。
   public init() {}

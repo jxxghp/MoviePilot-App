@@ -68,3 +68,5 @@ export { HarmonyEnhancedPlayerController } from './src/main/ets/engine/HarmonyEn
 export {
   markSeasonTail, editionSignature, recommendedEdition, supportsHdr, playbackEditionLabel
 } from './src/main/ets/PlaybackContinuity';
+
+export { HarmonyDiscMenuView } from './src/main/ets/DiscMenuView';
