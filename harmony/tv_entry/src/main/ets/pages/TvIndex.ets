@@ -3,11 +3,14 @@ import {
   MpCalendarEpisodeItem,
   MpMediaItem,
   MpMediaServerLibrary,
+  MpMediaServerEpisode,
+  MpMusicTrackItem,
   MpMusicAlbum,
   MpRemoteImage,
   MpSubscribeItem
 } from '@moviepilot/core_rust_bridge';
 import {
+  HarmonyAudioSession,
   HarmonyPlaybackRequest,
   HarmonyQueueItem,
   NativeMediaPlayerView,
@@ -102,9 +105,16 @@ struct TvIndex {
     this.bootstrap().catch(() => {});
   }
 
+  /** 电视没有后台音乐入口，返回时立即停止队列并释放音频会话。 */
+  private closePlayer(): void {
+    if (this.playerRequest?.isAudio) { HarmonyAudioSession.shared().stopIfSessionBound(); }
+    this.playerRequest = null;
+  }
+
+  /** 优先关闭播放器，再返回当前详情或主导航。 */
   onBackPress(): boolean {
     if (this.playerRequest) {
-      this.playerRequest = null;
+      this.closePlayer();
       return true;
     }
     if (this.pendingSubModal) {
@@ -198,7 +208,7 @@ struct TvIndex {
     this.favoriteItems = results[2];
     this.subscriptions = results[3];
     const allLibs = results[4];
-    this.libraries = allLibs.filter((l: MpMediaServerLibrary) => l.type.toLowerCase() !== 'music');
+    this.libraries = allLibs.filter((l: MpMediaServerLibrary) => !['music', '音乐'].includes(l.type.toLowerCase()));
     this.musicAlbums = results[5];
 
     const firstHero = this.latestItems.length > 0 ? this.latestItems[0]
@@ -216,7 +226,7 @@ struct TvIndex {
       await this.loadLibraryPage(this.libraries[0].serverName, this.libraries[0].id);
     }
 
-    const musicLib = allLibs.find((l: MpMediaServerLibrary) => l.type.toLowerCase() === 'music');
+    const musicLib = allLibs.find((l: MpMediaServerLibrary) => ['music', '音乐'].includes(l.type.toLowerCase()));
     if (musicLib) {
       this.musicLibraryItems = await repo.browseMediaServerLibrary(musicLib.serverName, musicLib.id, 0, 36)
         .catch((): MpMediaItem[] => []);
@@ -269,19 +279,51 @@ struct TvIndex {
     }
   }
 
-  private async playMusic(title: string, artist: string, album: string, cover: string): Promise<void> {
+  /** 从媒体库专辑取单曲；推荐专辑沿用手机端的真实入库曲目匹配。 */
+  private async playMusicAlbum(local: MpMediaItem | null, album?: MpMusicAlbum): Promise<void> {
     const repo = MoviePilotRepository.shared();
-    const stream = await repo.fetchMusicStreamInfo(title, artist, album);
-    if (!stream || !stream.contentUrl) { return; }
-    let lrc = '';
-    if (stream.lyricsUrl && stream.lyricsUrl.length > 0) {
-      lrc = await repo.fetchSubtitleOrLyricsText(stream.lyricsUrl, true).catch((): string => '');
+    const owner = repo.settingsSessionGeneration();
+    const current = (): boolean => owner === repo.settingsSessionGeneration() && this.activeTab === 'music';
+    let queue: HarmonyQueueItem[] = [];
+    try {
+      if (local) {
+        const tracks = await repo.fetchMediaServerAlbumTracks(local.serverName, local.serverItemId || local.id);
+        queue = tracks.filter((track: MpMediaServerEpisode): boolean => track.itemType.toLowerCase() === 'audio')
+          .map((track: MpMediaServerEpisode): HarmonyQueueItem => ({
+            itemId: track.itemId, server: track.server || local.serverName, title: track.title,
+            subtitle: track.subtitle, album: local.title, artworkUrl: track.posterUrl || local.posterUrl
+          }));
+      } else if (album) {
+        const detail = await repo.fetchMusicAlbumDetail(album.albumId || album.mediaId || album.id,
+          album.mediaSource || album.source, album.releaseId ?? '');
+        if (detail && current()) {
+          const matches = await repo.fetchMusicAlbumMatches(detail, current);
+          detail.tracks.forEach((track: MpMusicTrackItem, index: number) => {
+            const item = matches.get(index);
+            if (item && item.serverItemId) {
+              const queued: HarmonyQueueItem = {
+                itemId: item.serverItemId, server: item.serverName, title: track.title,
+                artist: track.artist, album: detail.title, artworkUrl: album.coverUrl
+              };
+              queue.push(queued);
+            }
+          });
+        }
+      }
+      if (!current()) { return; }
+      const first = queue[0];
+      const stream = first ? await repo.fetchVideoStreamInfo(first.itemId, first.server ?? '') : null;
+      if (!current()) { return; }
+      if (!stream || stream.mediaType !== 'audio' || stream.contentUrl.length === 0) {
+        this.getUIContext().getPromptAction().showToast({ message: '该专辑没有可播放的音源' });
+        return;
+      }
+      this.playerRequest = buildPlaybackRequestFromStreamInfo(stream, first.title, first.subtitle ?? '', {
+        overrideArtworkUrl: first.artworkUrl, queue: queue, queueIndex: 0
+      });
+    } catch {
+      if (current()) { this.getUIContext().getPromptAction().showToast({ message: '音频加载失败，请重试' }); }
     }
-    const request = buildPlaybackRequestFromStreamInfo(stream, title, artist, {
-      overrideArtworkUrl: cover
-    });
-    request.lyricsLrc = lrc;
-    this.playerRequest = request;
   }
 
   private async runSearch(keyword: string): Promise<void> {
@@ -965,7 +1007,7 @@ struct TvIndex {
                 cardWidth: 0,
                 aspectRatioVal: 1.0,
                 onCardFocus: () => { this.backdropUrl = item.posterUrl || item.backdropUrl; },
-                onTap: () => { this.playMusic(item.title, item.subtitle, item.title, item.posterUrl).catch(() => {}); }
+                onTap: () => { this.playMusicAlbum(item); }
               })
             }
           }, (item: MpMediaItem) => `mlib_${item.id}`)
@@ -987,7 +1029,7 @@ struct TvIndex {
                 cardWidth: 0,
                 aspectRatioVal: 1.0,
                 onCardFocus: () => { this.backdropUrl = album.coverUrl; },
-                onTap: () => { this.playMusic(album.title, album.artist, album.title, album.coverUrl).catch(() => {}); }
+                onTap: () => { this.playMusicAlbum(null, album); }
               })
             }
           }, (album: MpMusicAlbum) => `malb_${album.id}_${album.title}`)
@@ -1171,7 +1213,9 @@ struct TvIndex {
         // TV 仅复用增强播放器的必要能力，交互仍由遥控器可达的全屏播放界面承载。
         NativeMediaPlayerView({
           request: this.playerRequest,
-          isLandscape: true
+          isLandscape: true,
+          onClose: () => { this.closePlayer(); },
+          onMinimizeToMiniBar: () => { this.closePlayer(); }
         })
       }
     }

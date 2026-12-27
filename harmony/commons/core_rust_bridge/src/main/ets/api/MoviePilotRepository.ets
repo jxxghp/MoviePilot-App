@@ -8165,6 +8165,25 @@ export class MoviePilotRepository {
     }
   }
 
+  /** 读取媒体库专辑下的实际音频条目，保留服务与曲目身份。 */
+  async fetchMediaServerAlbumTracks(server: string, albumId: string): Promise<MpMediaServerEpisode[]> {
+    const response = await this.get(['mediaserver', 'browse'], {
+      'server': server, 'parent_id': albumId, 'item_type': 'Audio',
+      'sort_by': 'name', 'sort_order': 'asc', 'limit': '100'
+    });
+    const body = parseJsonSafe(response.body);
+    if (response.status !== 200 || asRec(body)?.['success'] === false) { throw new Error('曲目加载失败'); }
+    const tracks: MpMediaServerEpisode[] = [];
+    for (const raw of unwrapArray(body)) {
+      const row = asRec(raw);
+      if (row && strVal(row, 'item_type').toLowerCase() === 'audio') {
+        const track = this.parseMediaServerEpisodeCard(row, server);
+        if (track) { tracks.push(track); }
+      }
+    }
+    return tracks;
+  }
+
   /** 完整分页浏览媒体库，首屏与续页均显式传递库类型、排序、搜索和风格。 */
   async fetchMediaServerLibraryPage(
     serverName: string,
