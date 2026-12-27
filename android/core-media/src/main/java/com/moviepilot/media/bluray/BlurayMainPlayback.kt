@@ -31,6 +31,7 @@ class BlurayMainPlayback private constructor(
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     private val discLock = Any()
+    private val audioJoins = Ac3Joins(BlurayNative.audioJoins(handle, playlist), size)
     private val client = OkHttpClient.Builder().addInterceptor { respond(it.request()) }.build()
     private val proxy = LoopbackAuthProxy(client, "http://127.0.0.1/disc")
     val url: String get() = proxy.streamUrl
@@ -100,7 +101,7 @@ class BlurayMainPlayback private constructor(
                 val requested = minOf(byteCount, endExclusive - position, buffer.size.toLong()).toInt()
                 val count = synchronized(discLock) {
                     if (closed.get()) throw IOException("disc stream closed")
-                    BlurayNative.readPlaylistAt(handle, position, buffer, requested)
+                    audioJoins.read(handle, position, buffer, requested)
                 }
                 if (count !in 1..requested) throw IOException("could not read Blu-ray playlist")
                 sink.write(buffer, 0, count)

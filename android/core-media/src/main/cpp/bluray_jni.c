@@ -903,6 +903,59 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativeSelectMainPlaylist(
     return result;
 }
 
+/* 只接受时间有效且仅含一条原生 48 kHz AC-3 的片段，不使用增强音轨的兼容核心。 */
+static uint16_t single_ac3_pid(const BLURAY_CLIP_INFO *clip) {
+    if (!clip->pkt_count || clip->in_time >= clip->out_time || clip->out_time >= (UINT64_C(1) << 33) ||
+        clip->audio_stream_count != 1 || clip->sec_audio_stream_count || !clip->audio_streams) {
+        return 0;
+    }
+    const BLURAY_STREAM_INFO *audio = clip->audio_streams;
+    if (audio->coding_type != BLURAY_STREAM_TYPE_AUDIO_AC3 || audio->rate != BLURAY_AUDIO_RATE_48 ||
+        audio->pid < 0x20 || audio->pid >= 0x1fff) {
+        return 0;
+    }
+    return audio->pid;
+}
+
+/* 提取主角度相邻片段的候选拼接点，按字节偏移、原始 90 kHz PTS、PID 依次返回。 */
+JNIEXPORT jlongArray JNICALL
+Java_com_moviepilot_media_bluray_BlurayNative_nativeAudioJoins(
+        JNIEnv *env, jobject thiz, jlong handle, jint playlist) {
+    (void) thiz;
+    Engine *engine = (Engine *) (intptr_t) handle;
+    if (!engine || !engine->bd || playlist < 0 || playlist > 99999) return NULL;
+    BLURAY_TITLE_INFO *info = bd_get_playlist_info(engine->bd, (uint32_t) playlist, 0);
+    if (!info) return NULL;
+    jlongArray result = NULL;
+    if (info->playlist == (uint32_t) playlist && info->duration && info->clips &&
+        info->clip_count >= 2 && info->clip_count <= 4096) {
+        jlong *joins = calloc((size_t) (info->clip_count - 1) * 3, sizeof(*joins));
+        if (joins) {
+            jsize count = 0;
+            uint64_t offset = 0;
+            uint16_t previous_pid = single_ac3_pid(&info->clips[0]);
+            for (uint32_t i = 1; i < info->clip_count; ++i) {
+                const BLURAY_CLIP_INFO *previous = &info->clips[i - 1];
+                const BLURAY_CLIP_INFO *current = &info->clips[i];
+                // 未命中的片段也占用输出字节。先扩展到 64 位，防止长片的包数乘法溢出。
+                offset += (uint64_t) previous->pkt_count * 192u;
+                uint16_t pid = single_ac3_pid(current);
+                if (pid && pid == previous_pid && previous->out_time == current->in_time) {
+                    joins[count++] = (jlong) offset;
+                    joins[count++] = (jlong) current->in_time;
+                    joins[count++] = (jlong) pid;
+                }
+                previous_pid = pid;
+            }
+            result = (*env)->NewLongArray(env, count);
+            if (result && count) (*env)->SetLongArrayRegion(env, result, 0, count, joins);
+            free(joins);
+        }
+    }
+    bd_free_title_info(info);
+    return result;
+}
+
 /* 读取完整列表的一段。libbluray seek 到访问点后，跳过此前的原始传输包。 */
 JNIEXPORT jint JNICALL
 Java_com_moviepilot_media_bluray_BlurayNative_nativeReadPlaylistAt(

@@ -159,6 +159,10 @@ object BlurayNative {
     internal fun selectMainPlaylist(handle: Long, playlist: Int?): LongArray? =
         nativeSelectMainPlaylist(handle, playlist ?: -1)
 
+    /** 相邻单轨 AC-3 的候选拼接点，每三个值依次为字节偏移、90 kHz PTS 和音轨 PID。 */
+    fun audioJoins(handle: Long, playlist: Int): LongArray =
+        if (available) nativeAudioJoins(handle, playlist) ?: longArrayOf() else longArrayOf()
+
     /** 从所选正片列表的连续字节位置读取，保留各片段的播放顺序。 */
     internal fun readPlaylistAt(handle: Long, offset: Long, buffer: ByteArray, length: Int): Int =
         nativeReadPlaylistAt(handle, offset, buffer, length)
@@ -202,6 +206,8 @@ object BlurayNative {
     private external fun nativePlaylistDurationMs(handle: Long, playlist: Int): Long
     /** 按指定的列表编号选择标题，传入 -1 时选取正片。 */
     private external fun nativeSelectMainPlaylist(handle: Long, playlist: Int): LongArray?
+    /** 读取主角度的音频衔接信息，无有效列表时返回空。 */
+    private external fun nativeAudioJoins(handle: Long, playlist: Int): LongArray?
     private external fun nativeReadPlaylistAt(handle: Long, offset: Long, output: ByteArray, length: Int): Int
     private external fun nativePlaylistChapters(handle: Long, playlist: Int): Array<String>?
     private external fun nativeStartMenu(handle: Long): Int
