@@ -77,6 +77,7 @@ struct TvIndex {
   @State private backdropUrl: string = '';
   @State private showProfile: boolean = false;
   @State private detailRoute: TvDetailRoute | null = null;
+  @State private detailStack: TvDetailRoute[] = [];
   private playbackEpoch: number = 0;
   private pendingVideo?: TvVideoIntent;
   private playerBack?: () => boolean;
@@ -168,7 +169,7 @@ struct TvIndex {
     }
     if (this.selectedSeason) { this.selectedSeason = null; return true; }
     if (this.detailRoute) {
-      this.detailRoute = null;
+      this.popDetailRoute();
       return true;
     }
     if (this.showProfile) {
@@ -180,6 +181,27 @@ struct TvIndex {
       return true;
     }
     return false;
+  }
+
+  /** 将当前详情压入历史栈并切换至关联影片或合集项，确保返回键逐层回退。 */
+  private pushDetailRoute(next: TvDetailRoute): void {
+    if (this.detailRoute) {
+      this.detailStack = this.detailStack.concat([this.detailRoute]);
+    }
+    this.selectedSeason = null;
+    this.detailRoute = next;
+  }
+
+  /** 优先回退至上一详情页，栈空时退出详情回到主导航。 */
+  private popDetailRoute(): void {
+    this.selectedSeason = null;
+    if (this.detailStack.length > 0) {
+      const prev = this.detailStack[this.detailStack.length - 1];
+      this.detailStack = this.detailStack.slice(0, this.detailStack.length - 1);
+      this.detailRoute = prev;
+      return;
+    }
+    this.detailRoute = null;
   }
 
   private formatIso(d: Date): string {
@@ -768,8 +790,9 @@ struct TvIndex {
               .listDirection(Axis.Horizontal)
               .contentStartOffset(48)
               .contentEndOffset(48)
+              .padding({ top: 10, bottom: 10 })
               .width('100%')
-              .height(176)
+              .height(196)
             }.alignItems(HorizontalAlign.Start)
           }
 
@@ -798,8 +821,9 @@ struct TvIndex {
               .listDirection(Axis.Horizontal)
               .contentStartOffset(48)
               .contentEndOffset(48)
+              .padding({ top: 10, bottom: 10 })
               .width('100%')
-              .height(248)
+              .height(268)
             }.alignItems(HorizontalAlign.Start)
           }
 
@@ -824,8 +848,9 @@ struct TvIndex {
               .listDirection(Axis.Horizontal)
               .contentStartOffset(48)
               .contentEndOffset(48)
+              .padding({ top: 10, bottom: 10 })
               .width('100%')
-              .height(248)
+              .height(268)
             }.alignItems(HorizontalAlign.Start)
           }
 
@@ -852,8 +877,9 @@ struct TvIndex {
               .listDirection(Axis.Horizontal)
               .contentStartOffset(48)
               .contentEndOffset(48)
+              .padding({ top: 10, bottom: 10 })
               .width('100%')
-              .height(248)
+              .height(268)
             }.alignItems(HorizontalAlign.Start)
           }
         }
@@ -1345,27 +1371,29 @@ struct TvIndex {
           }
         })
       } else if (this.detailRoute) {
-        TvMediaDetailView({
-          selectedSeason: $selectedSeason,
-          itemId: this.detailRoute.itemId,
-          server: this.detailRoute.server,
-          autoOpenFirstSeason: this.detailRoute.autoOpenFirstSeason === true,
-          fallbackMedia: this.detailRoute.fallbackMedia,
-          onBackdropChanged: (url: string) => { this.backdropUrl = url; },
-          onBack: () => { this.detailRoute = null; },
-          onOpenServerItem: (id: string, srv: string, title: string, poster: string) => {
-            this.detailRoute = { itemId: id, server: srv, fallbackMedia: null };
-            if (poster.length > 0) { this.backdropUrl = poster; }
-          },
-          onOpenMedia: (m: MpMediaItem) => {
-            this.detailRoute = { itemId: m.inLibrary ? m.id : '', server: m.serverName, fallbackMedia: m };
-          },
-          onPlayServerItem: (
-            id: string, srv: string, title: string, poster: string, queue?: HarmonyQueueItem[], queueIndex?: number
-          ) => {
-            this.playServerVideo(id, srv, title, poster, queue, queueIndex ?? 0).catch(() => {});
-          }
-        })
+        ForEach([this.detailRoute], (route: TvDetailRoute) => {
+          TvMediaDetailView({
+            selectedSeason: $selectedSeason,
+            itemId: route.itemId,
+            server: route.server,
+            autoOpenFirstSeason: route.autoOpenFirstSeason === true,
+            fallbackMedia: route.fallbackMedia,
+            onBackdropChanged: (url: string) => { this.backdropUrl = url; },
+            onBack: () => { this.popDetailRoute(); },
+            onOpenServerItem: (id: string, srv: string, title: string, poster: string) => {
+              this.pushDetailRoute({ itemId: id, server: srv, fallbackMedia: null });
+              if (poster.length > 0) { this.backdropUrl = poster; }
+            },
+            onOpenMedia: (m: MpMediaItem) => {
+              this.pushDetailRoute({ itemId: m.inLibrary ? m.id : '', server: m.serverName, fallbackMedia: m });
+            },
+            onPlayServerItem: (
+              id: string, srv: string, title: string, poster: string, queue?: HarmonyQueueItem[], queueIndex?: number
+            ) => {
+              this.playServerVideo(id, srv, title, poster, queue, queueIndex ?? 0).catch(() => {});
+            }
+          })
+        }, (route: TvDetailRoute) => `${this.detailStack.length}_${route.itemId}_${route.server}_${route.fallbackMedia?.id ?? route.fallbackMedia?.title ?? ''}`)
       } else if (this.showProfile) {
         TvProfileView({
           userName: this.userName,

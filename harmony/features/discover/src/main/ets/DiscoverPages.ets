@@ -1081,6 +1081,7 @@ export struct HarmonyDiscoverPage {
                       .fontColor([idx > 0 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
                   }
                   .width(32).height(32)
+                  .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .enabled(idx > 0)
                   .opacity(idx > 0 ? 1 : 0.35)
@@ -1093,6 +1094,7 @@ export struct HarmonyDiscoverPage {
                       .fontColor([idx < this.modules.length - 1 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
                   }
                   .width(32).height(32)
+                  .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .enabled(idx < this.modules.length - 1)
                   .opacity(idx < this.modules.length - 1 ? 1 : 0.35)

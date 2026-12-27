@@ -232,6 +232,7 @@ export struct HarmonyMoreHubPage {
     Column() {
       HarmonyPageHeader({
         title: this.t('更多'),
+        contentMaxWidth: HarmonyAdaptiveLayout.HUB_MAX_WIDTH_VP,
         primarySymbol: 'sys.symbol.gearshape',
         primaryAccessibility: this.t('设置'),
         onPrimaryClick: () => this.onSelectRoute('settings')

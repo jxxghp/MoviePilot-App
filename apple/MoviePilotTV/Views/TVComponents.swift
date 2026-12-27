@@ -82,16 +82,16 @@ struct TVPosterCardView: View {
                   }
               } else if card.isPlayed || card.isFavorite {
                 Image(systemName: card.isFavorite ? "heart.fill" : "checkmark")
-                  .font(.system(size: 14, weight: .bold))
+                  .font(.system(size: 16, weight: .bold))
                   .foregroundStyle(card.isFavorite ? Color(hex: 0xF58FBD) : Color(hex: 0x8CF0B4))
-                  .frame(width: 30, height: 30)
+                  .frame(width: 32, height: 32)
                   .background(Circle().fill(Color.black.opacity(0.60)))
               }
               Spacer()
               if let score = TVFormatters.rating(card.rating) {
                 HStack(spacing: 4) {
                   Image(systemName: "star.fill")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(Color(hex: 0xFFD98A))
                   Text(score)
                     .font(.system(size: 16, weight: .bold))

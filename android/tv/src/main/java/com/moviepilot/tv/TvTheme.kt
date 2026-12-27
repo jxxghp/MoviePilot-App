@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -881,7 +882,7 @@ fun TvActionSheetDialog(
                         TvSheetRowButton(
                             modifier = if (actions.isEmpty()) Modifier.focusRequester(initialFocus) else Modifier,
                             label = "关闭",
-                            icon = null,
+                            icon = Icons.Rounded.Close,
                             destructive = false,
                             onClick = onDismiss,
                         )

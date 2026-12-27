@@ -882,6 +882,7 @@ struct StyledPluginNodeView {
                   .fontColor(mpPrimaryText(this.isDark))
                   .width(cIdx === 0 ? 120 : 88)
                   .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
               }, (cell: string, cIdx: number) => `${this.node.id}_td_${rIdx}_${cIdx}`)
             }
             .padding({ left: 10, right: 10, top: 7, bottom: 7 })
@@ -890,6 +891,7 @@ struct StyledPluginNodeView {
         }
       }
       .scrollable(ScrollDirection.Horizontal)
+      .align(Alignment.Start)
       .scrollBar(BarState.Off)
       .width('100%')
       .borderRadius(10)

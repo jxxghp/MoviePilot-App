@@ -103,8 +103,8 @@ fun TvHomeScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 58.dp, bottom = 56.dp),
-        verticalArrangement = Arrangement.spacedBy(26.dp),
+        contentPadding = PaddingValues(top = 20.dp, bottom = 56.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
         // 顶部沉浸 Hero 焦点展区（留足上部呼吸空间让高清剧照尽情展现）
         val hero = heroMedia

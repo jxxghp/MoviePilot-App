@@ -2041,6 +2041,7 @@ export struct HarmonySubscriptionsPage {
                         }
                         .width(34)
                         .height(34)
+                        .responseRegion({ x: -5, y: -5, width: 44, height: 44 })
                         .backgroundColor(HarmonyAppearanceStore.withAlpha('#FF453A', this.isDark ? '26' : '16'))
                         .accessibilityText(`删除订阅历史 ${sub.name}`)
                         .onClick(() => {

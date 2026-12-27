@@ -1568,6 +1568,7 @@ export struct HarmonyMediaServerDetailPage {
                     .fontSize(12)
                     .fontColor(mpMutedText(this.isDark))
                     .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .width(118)
                 }
               }
@@ -1969,7 +1970,10 @@ export struct HarmonyMediaServerDetailPage {
                 ForEach(this.selectedParts(), (part: MpMediaServerPart, index: number) => {
                   Button() {
                     Row({ space: 8 }) {
-                      Text(`第 ${index + 1} 段 · ${part.name}`).layoutWeight(1).maxLines(1)
+                      Text(`第 ${index + 1} 段 · ${part.name}`)
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
                       if ((part.durationMs ?? 0) > 0) { Text(formatMediaDurationMs(part.durationMs ?? 0)).fontSize(12) }
                     }
                   }

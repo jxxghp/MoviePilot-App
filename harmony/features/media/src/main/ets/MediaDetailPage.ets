@@ -1182,6 +1182,7 @@ export struct HarmonyMediaDetailPage {
                           .fontWeight(FontWeight.Medium)
                           .fontColor(mpPrimaryText(this.isDark))
                           .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
                           .width(74)
                           .textAlign(TextAlign.Center)
                         if (c.character.length > 0) {
@@ -1189,6 +1190,7 @@ export struct HarmonyMediaDetailPage {
                             .fontSize(10)
                             .fontColor(mpSecondaryText(this.isDark))
                             .maxLines(1)
+                            .textOverflow({ overflow: TextOverflow.Ellipsis })
                             .width(74)
                             .textAlign(TextAlign.Center)
                         }

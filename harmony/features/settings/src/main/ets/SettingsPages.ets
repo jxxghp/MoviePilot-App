@@ -794,6 +794,7 @@ struct HarmonyPluginCard {
             }
             .width(30)
             .height(30)
+            .responseRegion({ x: -7, y: -7, width: 44, height: 44 })
             .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
             .accessibilityText(`更多操作 ${this.plugin.pluginName}`)
             .onClick(() => { this.onMoreTap(); })
@@ -5520,9 +5521,10 @@ export struct HarmonySettingsHubPage {
           }
 
           Text('鸿蒙主题色板').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
-            ForEach(HARMONY_PALETTES, (p: HarmonyPalettePreset, idx: number) => {
-              Row({ space: 10 }) {
+          Grid() {
+            ForEach(HARMONY_PALETTES, (p: HarmonyPalettePreset) => {
+              GridItem() {
+                Row({ space: 10 }) {
                   Stack() {
                     if (this.paletteId === p.id) {
                       SymbolGlyph($r('sys.symbol.checkmark')).fontSize(15).fontColor([Color.White])
@@ -5532,12 +5534,20 @@ export struct HarmonySettingsHubPage {
                   .backgroundColor(this.isDark ? p.accentDark : p.accentLight)
 
                   Column({ space: 2 }) {
-                    Text(p.titleZh).fontSize(14).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
-                    Text(p.subtitleZh).fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
+                    Text(p.titleZh)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(mpPrimaryText(this.isDark))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(p.subtitleZh)
+                      .fontSize(11.5)
+                      .fontColor(mpSecondaryText(this.isDark))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
                   }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                 }
-                .width(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp) >= 680 ? '32%' : '49%')
-                .margin({ bottom: 10 })
+                .width('100%')
                 .padding(12)
                 .borderRadius(16)
                 .backgroundColor(this.paletteId === p.id
@@ -5552,8 +5562,13 @@ export struct HarmonySettingsHubPage {
                   HarmonyAppearanceStore.applyPalette(p.id, this.isDark);
                   this.persistAppearanceToDisk();
                 })
+              }
             }, (p: HarmonyPalettePreset) => p.id)
-          }.width('100%')
+          }
+          .columnsTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp) >= 680 ? '1fr 1fr 1fr' : '1fr 1fr')
+          .columnsGap(10)
+          .rowsGap(10)
+          .width('100%')
         }.width('100%').padding({ bottom: 28 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
       Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
@@ -9574,9 +9589,10 @@ export struct HarmonySettingsHubPage {
               .fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 22 }) {
               Column() {
-                HarmonyFormValueRow({
-                  label: this.settingsText('业务通知'),
-                  placeholder: '',
+                HarmonySettingsRow({
+                  title: this.settingsText('业务通知'),
+                  sub: '',
+                  symbolName: 'sys.symbol.bell',
                   onTap: () => { this.openBusinessNotificationSheet(); }
                 })
                 if (this.isSuperuser) {
@@ -9585,7 +9601,7 @@ export struct HarmonySettingsHubPage {
                     title: this.settingsText('通知渠道'),
                     sub: this.settingsText('%d 个渠道', this.channelCount),
                     loadingSub: this.loadingSummary,
-                    symbolName: 'sys.symbol.bell',
+                    symbolName: 'sys.symbol.message',
                     onTap: () => { this.openNotifications(); }
                   })
                 }
@@ -9623,16 +9639,18 @@ export struct HarmonySettingsHubPage {
                     onTap: () => { this.openAssistantSettingsSheet(); }
                   })
                 }
-                HarmonyFormDivider()
-                HarmonyFormValueRow({
-                  label: this.settingsText('小组件'),
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                HarmonySettingsRow({
+                  title: this.settingsText('小组件'),
+                  sub: '',
+                  symbolName: 'sys.symbol.square_grid_2x2',
                   onTap: () => { this.showWidgetBackgroundSheet = true; }
                 })
-                HarmonyFormDivider()
-                HarmonyFormValueRow({
-                  label: this.settingsText('语言'),
-                  value: harmonyLocaleOption(this.locale).label,
-                  isPicker: true,
+                Divider().color(HarmonyThemeColors.divider(this.isDark))
+                HarmonySettingsRow({
+                  title: this.settingsText('语言'),
+                  sub: harmonyLocaleOption(this.locale).label,
+                  symbolName: 'sys.symbol.worldclock',
                   onTap: () => { this.showLanguageSheet = true; }
                 })
               }

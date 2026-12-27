@@ -2528,7 +2528,7 @@ export struct NativeMediaPlayerView {
       } else {
         SymbolGlyph($r('sys.symbol.music'))
           .fontSize(Math.max(12, Math.round(sizeVp * 0.34)))
-          .fontColor(['#317AF7'])
+          .fontColor([this.accentHex])
       }
     }
     .width(sizeVp)
@@ -2685,7 +2685,7 @@ export struct NativeMediaPlayerView {
             Stack() {
               SymbolGlyph($r('sys.symbol.lyrics_square'))
                 .fontSize(20)
-                .fontColor([this.showLyricsStage ? '#317AF7' : Color.White])
+                .fontColor([this.showLyricsStage ? this.accentHex : Color.White])
             }
             .width(38)
             .height(38)
@@ -2901,7 +2901,7 @@ export struct NativeMediaPlayerView {
         Column({ space: this.isShortLandscape() ? 4 : 10 }) {
           Column({ space: 2 }) {
             Slider({ value: this.progress, min: 0, max: 100 })
-              .selectedColor('#317AF7')
+              .selectedColor(this.accentHex)
               .trackColor('#38FFFFFF')
               .onChange((val: number, mode: SliderChangeMode) => this.handleSliderChange(val, mode))
             Row() {
@@ -2924,7 +2924,7 @@ export struct NativeMediaPlayerView {
             Stack() {
               SymbolGlyph(this.repeatModeSymbol())
                 .fontSize(21)
-                .fontColor([this.audioRepeatMode === 'sequence' ? '#CCFFFFFF' : '#317AF7'])
+                .fontColor([this.audioRepeatMode === 'sequence' ? '#CCFFFFFF' : this.accentHex])
             }
             .width(42)
             .height(42)
@@ -2969,7 +2969,7 @@ export struct NativeMediaPlayerView {
             .width(66)
             .height(66)
             .borderRadius(33)
-            .backgroundColor('#317AF7')
+            .backgroundColor(this.accentHex)
             .shadow({ radius: 18, color: '#66317AF7', offsetX: 0, offsetY: 6 })
             .accessibilityText(this.isPlaying ? '暂停' : '播放')
             .onClick(() => this.handleTogglePlay())
@@ -3466,12 +3466,12 @@ export struct NativeMediaPlayerView {
               Text('关闭字幕')
                 .fontSize(15)
                 .fontWeight(this.selectedSubId === 'off' ? FontWeight.Bold : FontWeight.Regular)
-                .fontColor(this.selectedSubId === 'off' ? '#317AF7' : Color.White)
+                .fontColor(this.selectedSubId === 'off' ? this.accentHex : Color.White)
               Blank()
               if (this.selectedSubId === 'off') {
                 SymbolGlyph($r('sys.symbol.checkmark'))
                   .fontSize(18)
-                  .fontColor(['#317AF7'])
+                  .fontColor([this.accentHex])
               }
             }
             .width('100%')
@@ -3494,13 +3494,13 @@ export struct NativeMediaPlayerView {
                   Text(opt.label)
                     .fontSize(14.5)
                     .fontWeight(this.selectedSubId === opt.id ? FontWeight.Bold : FontWeight.Regular)
-                    .fontColor(this.selectedSubId === opt.id ? '#317AF7' : Color.White)
+                    .fontColor(this.selectedSubId === opt.id ? this.accentHex : Color.White)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   if (this.isSubtitleLoading && this.selectedSubId === opt.id) {
                     Text('正在加载字幕…')
                       .fontSize(11.5)
-                      .fontColor('#317AF7')
+                      .fontColor(this.accentHex)
                   } else if (this.failedSubId === opt.id) {
                     Text('加载失败 · 点击重试')
                       .fontSize(11.5)
@@ -3517,7 +3517,7 @@ export struct NativeMediaPlayerView {
                 if (this.selectedSubId === opt.id) {
                   SymbolGlyph($r('sys.symbol.checkmark'))
                     .fontSize(18)
-                    .fontColor(['#317AF7'])
+                    .fontColor([this.accentHex])
                 }
               }
               .width('100%')
@@ -3558,14 +3558,14 @@ export struct NativeMediaPlayerView {
                   Text(opt.label)
                     .fontSize(14.5)
                     .fontWeight(this.selectedAudioTrackIndex === opt.trackIndex ? FontWeight.Bold : FontWeight.Regular)
-                    .fontColor(this.selectedAudioTrackIndex === opt.trackIndex ? '#317AF7' : Color.White)
+                    .fontColor(this.selectedAudioTrackIndex === opt.trackIndex ? this.accentHex : Color.White)
                     .layoutWeight(1)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   if (this.selectedAudioTrackIndex === opt.trackIndex) {
                     SymbolGlyph($r('sys.symbol.checkmark'))
                       .fontSize(18)
-                      .fontColor(['#317AF7'])
+                      .fontColor([this.accentHex])
                   }
                 }
                 .width('100%')
@@ -3594,12 +3594,12 @@ export struct NativeMediaPlayerView {
                 Text(lbl === '1.0x' ? '1.0x（标准倍速）' : lbl)
                   .fontSize(15)
                   .fontWeight(this.speedIndex === idx ? FontWeight.Bold : FontWeight.Regular)
-                  .fontColor(this.speedIndex === idx ? '#317AF7' : Color.White)
+                  .fontColor(this.speedIndex === idx ? this.accentHex : Color.White)
                 Blank()
                 if (this.speedIndex === idx) {
                   SymbolGlyph($r('sys.symbol.checkmark'))
                     .fontSize(18)
-                    .fontColor(['#317AF7'])
+                    .fontColor([this.accentHex])
                 }
               }
               .width('100%')
@@ -3630,7 +3630,7 @@ export struct NativeMediaPlayerView {
                     .fontWeight(FontWeight.Bold)
                     .fontColor(
                       (this.request.isAudio ? this.audioQueueIdx : this.videoQueueIdx) === idx
-                        ? '#317AF7'
+                        ? this.accentHex
                         : '#88FFFFFF'
                     )
                     .width(26)
@@ -3645,7 +3645,7 @@ export struct NativeMediaPlayerView {
                       )
                       .fontColor(
                         (this.request.isAudio ? this.audioQueueIdx : this.videoQueueIdx) === idx
-                          ? '#317AF7'
+                          ? this.accentHex
                           : Color.White
                       )
                       .maxLines(1)
@@ -3664,7 +3664,7 @@ export struct NativeMediaPlayerView {
                   if ((this.request.isAudio ? this.audioQueueIdx : this.videoQueueIdx) === idx) {
                     SymbolGlyph($r('sys.symbol.waveform'))
                       .fontSize(18)
-                      .fontColor(['#317AF7'])
+                      .fontColor([this.accentHex])
                   }
                 }
                 .width('100%')
@@ -3710,7 +3710,7 @@ export struct NativeMediaPlayerView {
                 .fontSize(12)
                 .fontColor('#99FFFFFF')
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(18).fontColor(['#317AF7'])
+            SymbolGlyph($r('sys.symbol.TV_tv')).fontSize(18).fontColor([this.accentHex])
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 13, bottom: 13 })
@@ -3734,7 +3734,7 @@ export struct NativeMediaPlayerView {
                 .fontSize(12)
                 .fontColor('#99FFFFFF')
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-            SymbolGlyph($r('sys.symbol.speaker_wave_2_fill')).fontSize(18).fontColor(['#317AF7'])
+            SymbolGlyph($r('sys.symbol.speaker_wave_2_fill')).fontSize(18).fontColor([this.accentHex])
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 13, bottom: 13 })
@@ -3775,7 +3775,7 @@ export struct NativeMediaPlayerView {
                   .fontColor(Color.White)
                   .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                   .borderRadius(14)
-                  .backgroundColor('#317AF7')
+                  .backgroundColor(this.accentHex)
                   .onClick(() => this.openDanmakuManualMatch())
                 if (this.danmakuEpisodeId > 0) {
                   Text('强制刷新')
@@ -3805,7 +3805,7 @@ export struct NativeMediaPlayerView {
             // 开关与透明度/字号/速度滑块
             Row() {
               Text('显示弹幕').fontSize(14.5).fontColor(Color.White).layoutWeight(1)
-              Toggle({ type: ToggleType.Switch, isOn: this.danmakuVisible }).selectedColor('#317AF7')
+              Toggle({ type: ToggleType.Switch, isOn: this.danmakuVisible }).selectedColor(this.accentHex)
                 .onChange((v: boolean) => {
                   DanmakuPreferencesStore.setEnabled(v);
                   this.danmakuVisible = v;
@@ -3819,7 +3819,7 @@ export struct NativeMediaPlayerView {
                 Text(`${Math.round(this.danmakuOpacity * 100)}%`).fontSize(12.5).fontColor('#99FFFFFF')
               }.width('100%')
               Slider({ value: Math.round(this.danmakuOpacity * 100), min: 20, max: 100 })
-                .selectedColor('#317AF7')
+                .selectedColor(this.accentHex)
                 .onChange((v: number) => {
                   const next = v / 100;
                   DanmakuPreferencesStore.setOpacity(next);
@@ -3834,7 +3834,7 @@ export struct NativeMediaPlayerView {
                 Text(`${Math.round(this.danmakuFontScale * 100)}%`).fontSize(12.5).fontColor('#99FFFFFF')
               }.width('100%')
               Slider({ value: Math.round(this.danmakuFontScale * 100), min: 75, max: 150 })
-                .selectedColor('#317AF7')
+                .selectedColor(this.accentHex)
                 .onChange((v: number) => {
                   DanmakuPreferencesStore.setFontScale(v / 100);
                   this.danmakuFontScale = DanmakuPreferencesStore.getFontScale();
@@ -3848,7 +3848,7 @@ export struct NativeMediaPlayerView {
                 Text(`${this.danmakuSpeed.toFixed(1)}x`).fontSize(12.5).fontColor('#99FFFFFF')
               }.width('100%')
               Slider({ value: Math.round(this.danmakuSpeed * 100), min: 60, max: 160 })
-                .selectedColor('#317AF7')
+                .selectedColor(this.accentHex)
                 .onChange((v: number) => {
                   DanmakuPreferencesStore.setSpeed(v / 100);
                   this.danmakuSpeed = DanmakuPreferencesStore.getSpeed();
@@ -3865,7 +3865,7 @@ export struct NativeMediaPlayerView {
                   .fontColor(Math.abs(this.danmakuAreaRatio - ratio) < 0.05 ? Color.White : '#B3FFFFFF')
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(12)
-                  .backgroundColor(Math.abs(this.danmakuAreaRatio - ratio) < 0.05 ? '#317AF7' : '#22FFFFFF')
+                  .backgroundColor(Math.abs(this.danmakuAreaRatio - ratio) < 0.05 ? this.accentHex : '#22FFFFFF')
                   .onClick(() => {
                     DanmakuPreferencesStore.setAreaRatio(ratio);
                     this.danmakuAreaRatio = ratio;
@@ -3882,7 +3882,7 @@ export struct NativeMediaPlayerView {
                   .fontColor(this.danmakuMaxOnScreen === cap ? Color.White : '#B3FFFFFF')
                   .padding({ left: 10, right: 10, top: 6, bottom: 6 })
                   .borderRadius(12)
-                  .backgroundColor(this.danmakuMaxOnScreen === cap ? '#317AF7' : '#22FFFFFF')
+                  .backgroundColor(this.danmakuMaxOnScreen === cap ? this.accentHex : '#22FFFFFF')
                   .onClick(() => {
                     DanmakuPreferencesStore.setMaxOnScreen(cap);
                     this.danmakuMaxOnScreen = cap;
@@ -3895,7 +3895,7 @@ export struct NativeMediaPlayerView {
             Row({ space: 8 }) {
               Text('滚动').fontSize(12).fontColor(this.danmakuAllowScroll ? Color.White : '#88FFFFFF')
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowScroll ? '#317AF7' : '#22FFFFFF')
+                .backgroundColor(this.danmakuAllowScroll ? this.accentHex : '#22FFFFFF')
                 .onClick(() => {
                   this.danmakuAllowScroll = !this.danmakuAllowScroll;
                   DanmakuPreferencesStore.setAllowScroll(this.danmakuAllowScroll);
@@ -3903,7 +3903,7 @@ export struct NativeMediaPlayerView {
                 })
               Text('顶部').fontSize(12).fontColor(this.danmakuAllowTop ? Color.White : '#88FFFFFF')
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowTop ? '#317AF7' : '#22FFFFFF')
+                .backgroundColor(this.danmakuAllowTop ? this.accentHex : '#22FFFFFF')
                 .onClick(() => {
                   this.danmakuAllowTop = !this.danmakuAllowTop;
                   DanmakuPreferencesStore.setAllowTop(this.danmakuAllowTop);
@@ -3911,7 +3911,7 @@ export struct NativeMediaPlayerView {
                 })
               Text('底部').fontSize(12).fontColor(this.danmakuAllowBottom ? Color.White : '#88FFFFFF')
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowBottom ? '#317AF7' : '#22FFFFFF')
+                .backgroundColor(this.danmakuAllowBottom ? this.accentHex : '#22FFFFFF')
                 .onClick(() => {
                   this.danmakuAllowBottom = !this.danmakuAllowBottom;
                   DanmakuPreferencesStore.setAllowBottom(this.danmakuAllowBottom);
@@ -3919,7 +3919,7 @@ export struct NativeMediaPlayerView {
                 })
               Text('彩色').fontSize(12).fontColor(this.danmakuAllowColor ? Color.White : '#88FFFFFF')
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuAllowColor ? '#317AF7' : '#22FFFFFF')
+                .backgroundColor(this.danmakuAllowColor ? this.accentHex : '#22FFFFFF')
                 .onClick(() => {
                   this.danmakuAllowColor = !this.danmakuAllowColor;
                   DanmakuPreferencesStore.setAllowColor(this.danmakuAllowColor);
@@ -3927,7 +3927,7 @@ export struct NativeMediaPlayerView {
                 })
               Text('去重').fontSize(12).fontColor(this.danmakuMergeDup ? Color.White : '#88FFFFFF')
                 .padding({ left: 10, right: 10, top: 6, bottom: 6 }).borderRadius(12)
-                .backgroundColor(this.danmakuMergeDup ? '#317AF7' : '#22FFFFFF')
+                .backgroundColor(this.danmakuMergeDup ? this.accentHex : '#22FFFFFF')
                 .onClick(() => {
                   this.danmakuMergeDup = !this.danmakuMergeDup;
                   DanmakuPreferencesStore.setMergeDuplicates(this.danmakuMergeDup);
@@ -3941,7 +3941,7 @@ export struct NativeMediaPlayerView {
                 .fontSize(13).fontColor('#CCFFFFFF').layoutWeight(1)
               if (this.danmakuEpisodeId > 0) {
                 Text('保存偏移到服务端')
-                  .fontSize(12).fontColor('#317AF7').fontWeight(FontWeight.Bold)
+                  .fontSize(12).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
                   .onClick(() => {
                     MoviePilotRepository.shared().saveDanmakuBinding({
                       server: this.activeVideoReq.server,
@@ -3997,7 +3997,7 @@ export struct NativeMediaPlayerView {
               Text('添加')
                 .fontSize(12.5).fontWeight(FontWeight.Bold).fontColor(Color.White)
                 .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-                .borderRadius(12).backgroundColor('#317AF7')
+                .borderRadius(12).backgroundColor(this.accentHex)
                 .onClick(() => {
                   const next = DanmakuPreferencesStore.addBlockKeyword(this.danmakuKeywordDraft);
                   this.danmakuBlockKeywords = next;
@@ -4061,7 +4061,7 @@ export struct NativeMediaPlayerView {
             Text('搜索')
               .fontSize(12.5).fontWeight(FontWeight.Bold).fontColor(Color.White)
               .padding({ left: 12, right: 12, top: 7, bottom: 7 })
-              .borderRadius(12).backgroundColor('#317AF7')
+              .borderRadius(12).backgroundColor(this.accentHex)
               .onClick(() => this.triggerDanmakuSearch())
           }
           .width('100%')
@@ -4093,7 +4093,7 @@ export struct NativeMediaPlayerView {
 
           if (this.danmakuSearchLoading) {
             Row({ space: 8 }) {
-              LoadingProgress().width(18).height(18).color('#317AF7')
+              LoadingProgress().width(18).height(18).color(this.accentHex)
               Text('正在搜索弹幕库…').fontSize(13).fontColor('#99FFFFFF')
             }.width('100%').padding({ top: 12 })
           } else if (this.danmakuSearchError.length > 0) {
@@ -4103,7 +4103,7 @@ export struct NativeMediaPlayerView {
           if (this.danmakuActiveBangumi) {
             Row({ space: 8 }) {
               Text('← 返回作品列表')
-                .fontSize(12.5).fontColor('#317AF7').fontWeight(FontWeight.Bold)
+                .fontSize(12.5).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
                 .onClick(() => { this.danmakuActiveBangumi = null; })
               Text(this.danmakuActiveBangumi.animeTitle)
                 .fontSize(13.5).fontColor(Color.White).fontWeight(FontWeight.Bold)
@@ -4117,7 +4117,7 @@ export struct NativeMediaPlayerView {
                     Text(ep.episodeTitle || `第 ${ep.episodeNumber ?? ep.episodeId} 集`)
                       .fontSize(14).fontColor(Color.White).layoutWeight(1)
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text('选用').fontSize(12).fontColor('#317AF7').fontWeight(FontWeight.Bold)
+                    Text('选用').fontSize(12).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
                   }
                   .width('100%')
                   .padding({ left: 14, right: 14, top: 12, bottom: 12 })
@@ -4324,7 +4324,7 @@ export struct NativeMediaPlayerView {
             LoadingProgress()
               .width(15)
               .height(15)
-              .color('#317AF7')
+              .color(this.accentHex)
             Text('正在加载字幕…')
               .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
@@ -4344,7 +4344,7 @@ export struct NativeMediaPlayerView {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.fast_forward'))
               .fontSize(15)
-              .fontColor(['#317AF7'])
+              .fontColor([this.accentHex])
             Text('2.0x 倍速播放中')
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
@@ -4368,7 +4368,7 @@ export struct NativeMediaPlayerView {
             Text('从头开始')
               .fontSize(12.5)
               .fontWeight(FontWeight.Bold)
-              .fontColor('#317AF7')
+              .fontColor(this.accentHex)
               .onClick(() => this.handleRestartFromBeginning())
           }
           .padding({ left: 14, right: 14, top: 8, bottom: 8 })
@@ -4426,7 +4426,7 @@ export struct NativeMediaPlayerView {
                 .fontColor(Color.White)
                 .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                 .borderRadius(12)
-                .backgroundColor('#317AF7')
+                .backgroundColor(this.accentHex)
                 .onClick(() => {
                   this.showUpNextCard = false;
                   this.playNextVideoEpisode();

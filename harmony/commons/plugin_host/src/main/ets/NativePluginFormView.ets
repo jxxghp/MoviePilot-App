@@ -1206,6 +1206,7 @@ export struct NativePluginDataBlocksView {
               }.alignItems(HorizontalAlign.Start)
             }
             .scrollable(ScrollDirection.Horizontal)
+            .align(Alignment.Start)
             .scrollBar(BarState.Off)
             .width('100%')
           }
