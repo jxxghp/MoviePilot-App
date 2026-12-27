@@ -444,6 +444,18 @@ pub mod bridge {
     }
 }
 
+/// 限制 ArkTS 数值在精确整数范围，允许播放列表编号零。
+#[cfg(any(test, target_env = "ohos"))]
+fn disc_request(size: f64, playlist: Option<f64>) -> Option<(u64, Option<u32>)> {
+    if !(1.0..=9_007_199_254_740_991.0).contains(&size) || size.fract() != 0.0 {
+        return None;
+    }
+    if playlist.is_some_and(|id| !(0.0..=99_999.0).contains(&id) || id.fract() != 0.0) {
+        return None;
+    }
+    Some((size as u64, playlist.map(|id| id as u32)))
+}
+
 /// 本地按需转换的单片可能等待关键帧探测和转码，略长于 ArkTS 的 90 秒网络上限。
 #[cfg(any(test, target_env = "ohos"))]
 fn remote_read_timeout(size: u64, local_hls: bool) -> std::time::Duration {
@@ -527,7 +539,13 @@ mod napi_exports {
     }
 
     /// 后台任务持有读取方法直到本机流接管。
-    pub struct RemoteMediaTask(u64, Option<ReadRange>, Option<String>, bool);
+    pub struct RemoteMediaTask {
+        size: u64,
+        reader: Option<ReadRange>,
+        url: Option<String>,
+        local_hls: bool,
+        playlist: Option<u32>,
+    }
 
     impl Task for RemoteMediaTask {
         type Output = String;
@@ -536,10 +554,10 @@ mod napi_exports {
         /// libbluray 是同步接口，仅在原生工作线程等待，避免阻塞 ArkUI 事件循环。
         fn compute(&mut self) -> Result<String> {
             let fetch = self
-                .1
+                .reader
                 .take()
                 .ok_or_else(|| napi_ohos::Error::from_reason("missing reader"))?;
-            let timeout = super::remote_read_timeout(self.0, self.3);
+            let timeout = super::remote_read_timeout(self.size, self.local_hls);
             let read = move |key: String| {
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let status = fetch.call_with_return_value(
@@ -558,24 +576,38 @@ mod napi_exports {
                 }
                 rx.recv_timeout(timeout).unwrap_or_default()
             };
-            Ok(match self.2.take() {
-                None => mp_device_smb::remote_bluray_json(self.0, move |pos, length| {
-                    read(format!("{}-{}", pos, pos + length as u64 - 1))
-                }),
-                Some(url) => mp_device_smb::remote_media_json(url, self.0, read),
+            Ok(match self.url.take() {
+                None => mp_device_smb::remote_bluray_title_json(
+                    self.size,
+                    self.playlist,
+                    move |pos, length| read(format!("{}-{}", pos, pos + length as u64 - 1)),
+                ),
+                Some(url) => mp_device_smb::remote_media_json(url, self.size, read),
             })
         }
 
-        /// 只回传本机流令牌及正片信息。
+        /// 只回传本机流信息及可选标题，不传输上游凭据。
         fn resolve(&mut self, _env: Env, value: String) -> Result<String> {
             Ok(value)
         }
     }
 
-    /// 只接受可无损转换的镜像长度，读取函数由当前客户端会话提供。
+    /// 未指定标题时播放正片。大小和编号必须可无损转换，避免负数或小数误选编号零。
     #[napi]
-    pub fn remote_blu_ray_json(size: f64, reader: ReadRange) -> AsyncTask<RemoteMediaTask> {
-        AsyncTask::new(RemoteMediaTask(size as u64, Some(reader), None, false))
+    pub fn remote_blu_ray_json(
+        size: f64,
+        reader: ReadRange,
+        playlist: Option<f64>,
+    ) -> Result<AsyncTask<RemoteMediaTask>> {
+        let (size, playlist) = super::disc_request(size, playlist)
+            .ok_or_else(|| napi_ohos::Error::from_reason("invalid disc size or playlist"))?;
+        Ok(AsyncTask::new(RemoteMediaTask {
+            size,
+            reader: Some(reader),
+            url: None,
+            local_hls: false,
+            playlist,
+        }))
     }
 
     /// 原画按区间读取，转码只允许访问同源分片。
@@ -586,12 +618,13 @@ mod napi_exports {
         reader: ReadRange,
         local_hls: Option<bool>,
     ) -> AsyncTask<RemoteMediaTask> {
-        AsyncTask::new(RemoteMediaTask(
-            size as u64,
-            Some(reader),
-            Some(url),
-            local_hls.unwrap_or(false),
-        ))
+        AsyncTask::new(RemoteMediaTask {
+            size: size as u64,
+            reader: Some(reader),
+            url: Some(url),
+            local_hls: local_hls.unwrap_or(false),
+            playlist: None,
+        })
     }
 
     /// 在系统选择器授权的描述符上执行扫描或启动光盘播放。
@@ -973,6 +1006,26 @@ mod napi_exports {
 #[cfg(test)]
 mod tests {
     use super::bridge;
+
+    /// 校验真实大文件长度、默认正片和手选零号标题，拒绝不能无损表达的参数。
+    #[test]
+    fn validate_remote_disc_arguments() {
+        let size = 97_123_456_789.0;
+        assert_eq!(
+            super::disc_request(size, None),
+            Some((97_123_456_789, None))
+        );
+        assert_eq!(
+            super::disc_request(size, Some(0.0)),
+            Some((97_123_456_789, Some(0)))
+        );
+        for invalid in [f64::NAN, f64::INFINITY, -1.0, 1.5, 100_000.0] {
+            assert!(super::disc_request(size, Some(invalid)).is_none());
+        }
+        for invalid in [f64::NAN, f64::INFINITY, 0.0, 0.1, 9_007_199_254_740_992.0] {
+            assert!(super::disc_request(invalid, None).is_none());
+        }
+    }
 
     /// 只有显式声明的本地 HLS 能延长等待，不影响普通线路及原盘。
     #[test]

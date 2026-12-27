@@ -10,7 +10,7 @@ export interface NativeCoreModule {
   /** 在原生后台执行设备共享操作。 */
   deviceSmbJson?(inputJson: string): Promise<string>;
   /** 从已授权的 HTTP 区间读取镜像。 */
-  remoteBluRayJson?(size: number, reader: (range: string) => Promise<ArrayBuffer>): Promise<string>;
+  remoteBluRayJson?(size: number, reader: (range: string) => Promise<ArrayBuffer>, playlist?: number): Promise<string>;
   /** 在环回地址提供媒体文件或 HLS。 */
   playbackTracksJson?(url: string): Promise<string>;
   /** 同源本地库转换单独启用较长的分片等待。 */
@@ -317,9 +317,12 @@ export class RustCoreBridge {
 
   /** 原生线程不接触认证头，通过本次播放授权的回调按需请求媒体。 */
   static async openRemoteMedia(url: string, size: number, disc: boolean,
-    reader: (key: string) => Promise<ArrayBuffer>, localHls: boolean = false): Promise<string> {
+    reader: (key: string) => Promise<ArrayBuffer>, localHls: boolean = false, playlist?: number): Promise<string> {
     const lib = RustCoreBridge.nativeLib;
-    if (disc && lib?.remoteBluRayJson) { return lib.remoteBluRayJson(size, reader); }
+    if (playlist !== undefined && (!disc || !Number.isInteger(playlist) || playlist < 0 || playlist > 99999)) {
+      throw new Error('原盘标题编号无效');
+    }
+    if (disc && lib?.remoteBluRayJson) { return lib.remoteBluRayJson(size, reader, playlist); }
     if (!disc && lib?.remoteMediaJson) { return lib.remoteMediaJson(url, size, reader, localHls); }
     throw new Error('无法打开本机媒体流');
   }

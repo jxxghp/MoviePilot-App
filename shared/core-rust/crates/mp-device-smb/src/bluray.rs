@@ -400,11 +400,40 @@ pub fn handle_bluray_json(
     })
 }
 
-/// 在后台为网络镜像选择正片，只将授权本机地址、章节和时长交给播放器。
+/// 兼容默认播放正片的调用方。
 pub fn remote_bluray_json(
     size: u64,
     read: impl Fn(u64, usize) -> Vec<u8> + Send + 'static,
 ) -> String {
+    remote_bluray_title_json(size, None, read)
+}
+
+/// 校验镜像中的播放列表编号。指定的标题消失时不能静默播放另一个标题。
+fn selected_title(
+    titles: &[Playlist],
+    main: u32,
+    selected: Option<u32>,
+) -> Result<&Playlist, &'static str> {
+    let id = selected.unwrap_or(main);
+    titles
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or(if selected.is_some() {
+            "invalid_title"
+        } else {
+            "no_titles"
+        })
+}
+
+/// 为已授权的远程镜像打开原生流，选择前验证标题归属，只返回当前标题的章节和其余标题摘要。
+pub fn remote_bluray_title_json(
+    size: u64,
+    playlist: Option<u32>,
+    read: impl Fn(u64, usize) -> Vec<u8> + Send + 'static,
+) -> String {
+    if playlist.is_some_and(|id| id > 99_999) {
+        return r#"{"status":"failed","code":"invalid_title"}"#.to_owned();
+    }
     let open = || -> Result<String, &'static str> {
         let mut source = Box::new(RemoteReader {
             size,
@@ -433,16 +462,19 @@ pub fn remote_bluray_json(
         else {
             return Err("no_titles");
         };
-        let main = playlists
+        let selected = selected_title(&playlists, main_playlist_id, playlist)?;
+        let length = disc.select(selected.id)?;
+        let titles: Vec<_> = playlists
             .iter()
-            .find(|p| p.id == main_playlist_id)
-            .ok_or("no_titles")?;
-        let length = disc.select(main.id)?;
+            .map(|item| serde_json::json!({"id": item.id, "durationMs": item.duration_ms}))
+            .collect();
         let runtime = playback_runtime().as_ref().map_err(|_| "unavailable")?;
         let stream = runtime
             .block_on(stream::open_bluray(disc, length))
             .map_err(|_| "unavailable")?;
-        Ok(serde_json::json!({"stream":stream,"playlist":main}).to_string())
+        Ok(serde_json::json!({
+            "stream": stream, "playlist": selected, "mainPlaylistID": main_playlist_id, "playlists": titles,
+        }).to_string())
     };
     open().unwrap_or_else(|code| serde_json::json!({"status":"failed","code":code}).to_string())
 }

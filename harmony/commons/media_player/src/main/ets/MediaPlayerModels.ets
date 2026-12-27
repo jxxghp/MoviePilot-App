@@ -49,6 +49,12 @@ export interface HarmonyQueueItem {
 /** 音频队列循环模式：顺序播放 / 列表循环 / 单曲循环 / 随机播放。 */
 export type HarmonyRepeatMode = 'sequence' | 'all' | 'one' | 'shuffle';
 
+/** 远程原盘的可播放列表。不透传光盘路径、网络地址或授权信息。 */
+export interface RemoteDiscTitle {
+  id: number;
+  durationMs: number;
+}
+
 /** 鸿蒙原生音视频统一播放请求模型（向后兼容旧版四字段调用，同时覆盖鉴权头、字幕、音轨、断点与队列）。 */
 export interface HarmonyPlaybackRequest {
   url: string;
@@ -60,6 +66,8 @@ export interface HarmonyPlaybackRequest {
   probeDisc?: boolean;
   /** 原盘列表时长，增强内核按此使用连续时间轴。 */
   bluRayDurationMs?: number;
+  /** 只在本次选择非正片标题时指定。正片始终使用原会话进度与默认播放策略。 */
+  remotePlaylistId?: number;
   fdPath?: string;
   cleanupTempOnClose?: boolean;
   headers?: Record<string, string>;
@@ -181,6 +189,13 @@ export function formatSignedDeltaSec(deltaSec: number): string {
 
 /** 为给定播放请求生成稳定的本地断点持久化键。 */
 export function buildPlaybackResumeKey(req: HarmonyPlaybackRequest): string {
+  const media = mediaResumeKey(req);
+  if (!media || req.remotePlaylistId === undefined) { return media; }
+  return JSON.stringify(['disc-title', media, req.remotePlaylistId]);
+}
+
+/** 各版本沿用已有正片续播键，未授权的用户切换不再生成本地断点。 */
+function mediaResumeKey(req: HarmonyPlaybackRequest): string {
   const itemId = (req.itemId ?? '').trim();
   const srv = (req.server ?? '').trim();
   if (itemId.length > 0 && !itemId.startsWith('file.')) {

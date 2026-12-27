@@ -11,7 +11,9 @@ mod apple;
 mod bluray;
 
 #[cfg(feature = "bluray")]
-pub use bluray::{duplicate_bluray_source, handle_bluray_json, remote_bluray_json};
+pub use bluray::{
+    duplicate_bluray_source, handle_bluray_json, remote_bluray_json, remote_bluray_title_json,
+};
 
 use serde::{Deserialize, Serialize};
 use smb2::{ClientConfig, ErrorKind, SmbClient, Tree};

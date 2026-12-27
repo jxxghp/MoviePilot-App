@@ -45,8 +45,8 @@ export declare function buildOauthAuthorizeUrl(
 export declare function parseOauthCallbackUrlJson(callbackUrl: string, expectedState: string): string;
 export declare function mergeCfAccessCookie(existingCookieHeader: string, cfToken: string): string;
 export declare function parseAudioEmbeddedMetadataJson(headBase64: string, tailBase64: string): string;
-/** 按字节区间读取远程原盘，返回正片和章节信息。 */
-export declare function remoteBluRayJson(size: number, reader: (range: string) => Promise<ArrayBuffer>): Promise<string>;
+/** 按区间读取远程原盘，返回选中标题的章节及标题列表。省略编号时播放正片。 */
+export declare function remoteBluRayJson(size: number, reader: (range: string) => Promise<ArrayBuffer>, playlist?: number): Promise<string>;
 /** 仅本地库按需转换使用较长的分片等待，鉴权留在 ArkTS。 */
 export declare function remoteMediaJson(url: string, size: number, reader: (key: string) => Promise<ArrayBuffer>, localHls?: boolean): Promise<string>;
 /** 只读取各媒体轨道的类型、下标、标题和语言。 */

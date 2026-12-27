@@ -40,6 +40,7 @@ import {
   HarmonyQueueItem,
   HarmonyRepeatMode,
   HarmonyPlaybackRequest,
+  RemoteDiscTitle,
   MultipartPlaybackTimeline,
   expandMultipartPlayback,
   buildPlaybackRequestFromStreamInfo,
@@ -86,7 +87,19 @@ export {
   AudioStateListener
 };
 
-type PlayerSheetKind = 'none' | 'subtitles' | 'audioTracks' | 'speed' | 'queue' | 'cast' | 'danmakuSettings' | 'danmakuMatch' | 'more' | 'chapters' | 'quality' | 'secondary' | 'editions';
+type PlayerSheetKind = 'none' | 'subtitles' | 'audioTracks' | 'speed' | 'queue' | 'cast' | 'danmakuSettings' | 'danmakuMatch' | 'more' | 'chapters' | 'quality' | 'secondary' | 'editions' | 'discTitles';
+
+/** 打开新标题后再交给播放器，失败时不销毁正在播放的标题。 */
+interface PreparedDiscTitle {
+  source: RemotePlaybackSource;
+  url: string;
+}
+
+/** 花絮不占用正片的上报时钟，退出整张光盘时用暂停时的正片进度收尾。 */
+interface MainTitlePause {
+  positionMs: number;
+  durationMs: number;
+}
 type PanGestureAxisMode = 'undecided' | 'scrub' | 'brightness' | 'volume';
 
 /**
@@ -276,6 +289,10 @@ export struct NativeMediaPlayerView {
   private xComponentController: XComponentController = new XComponentController();
   private preparedUrl: string = '';
   private remoteSource: RemotePlaybackSource | null = null;
+  @State private remoteDiscTitles: RemoteDiscTitle[] = [];
+  @State private discMainId: number = -1;
+  private pendingDiscSource: RemotePlaybackSource | null = null;
+  private pausedMain: MainTitlePause | null = null;
   private openedVideoFd: OpenedLocalMediaFd | null = null;
   private videoLoadGeneration: number = 0;
   @State private quality: EmbyQuality = EMBY_LEVELS[0];
@@ -671,6 +688,7 @@ export struct NativeMediaPlayerView {
   /** 页面退出后取消展示和采样，画中画仍可持有播放器。 */
   aboutToDisappear(): void {
     this.viewDisappeared = true;
+    this.cancelPendingDiscTitle();
     this.subtitleFontLoadGeneration++;
     this.clearPlaybackInfo();
     this.clearControlsAutoHideTimer();
@@ -741,6 +759,7 @@ export struct NativeMediaPlayerView {
 
   /** 释放旧播放器并移除旧片源的尺寸、缓冲和开播状态。 */
   private releaseVideoPlayerResources(keepSource: boolean = false): void {
+    this.cancelPendingDiscTitle();
     this.videoW = 0;
     this.videoH = 0;
     this.infoSplashStarted = false;
@@ -788,6 +807,7 @@ export struct NativeMediaPlayerView {
     }
   }
 
+  /** 外挂、内封和关闭字幕分别映射为上报轨道号。 */
   private resolveCurrentSubtitleStreamIndex(): number | null {
     if (this.selectedSubId === 'off') {
       return -1;
@@ -815,14 +835,20 @@ export struct NativeMediaPlayerView {
         PlaybackPreferencesStore.saveLocalResumeMs(resumeKey, pos, this.durationMs);
       }
     }
+    const extra = req.remotePlaylistId !== undefined;
+    const main = extra ? this.pausedMain : null;
+    if (extra && (trigger !== 'stop' || !main)) { return; }
+    const reportPosition = main?.positionMs ?? pos;
+    const reportDuration = main?.durationMs ?? this.durationMs;
     const itemId = (req.itemId ?? '').trim();
     const server = (req.server ?? '').trim();
     if (itemId.length === 0 || server.length === 0 || itemId.startsWith('file.') || itemId.startsWith('file:')) {
       return;
     }
-    const audioIdx = this.selectedAudioTrackIndex >= 0 ? this.selectedAudioTrackIndex : null;
-    const subIdx = this.resolveCurrentSubtitleStreamIndex();
-    const decision = this.videoSyncTracker.step(trigger, pos, this.durationMs, isPaused, audioIdx, subIdx);
+    const audioIdx = !extra && this.selectedAudioTrackIndex >= 0 ? this.selectedAudioTrackIndex : null;
+    const subIdx = extra ? null : this.resolveCurrentSubtitleStreamIndex();
+    const decision = this.videoSyncTracker.step(trigger, reportPosition, reportDuration, isPaused, audioIdx, subIdx);
+    if (main) { this.pausedMain = null; }
     if (decision.state === 'started') {
       this.videoStartedSent = true;
     }
@@ -833,7 +859,7 @@ export struct NativeMediaPlayerView {
       req.mediaSourceId ?? '',
       decision,
       req.playSessionId ?? this.videoSyncTracker.getPlaySessionId(),
-      this.durationMs,
+      reportDuration,
       audioIdx,
       subIdx,
       this.transcodeSession ? 'Transcode' : 'DirectPlay'
@@ -871,7 +897,8 @@ export struct NativeMediaPlayerView {
   /** 倒计时跟随真实播放时钟，暂停、缓冲或拖动不会提前截断正片。 */
   private checkUpNextTrigger(): void {
     const remaining = this.durationMs - this.positionMs;
-    this.showUpNextCard = !this.request.isAudio && !this.upNextDismissedForCurrent && this.durationMs >= 20000 &&
+    this.showUpNextCard = !this.request.isAudio && this.activeVideoReq?.remotePlaylistId === undefined &&
+      !this.upNextDismissedForCurrent && this.durationMs >= 20000 &&
       this.videoQueueIdx + 1 < this.videoQueue.length && remaining > 0 && remaining <= 5000;
     if (this.showUpNextCard) { this.upNextCountdownSec = Math.ceil(remaining / 1000); }
   }
@@ -903,7 +930,7 @@ export struct NativeMediaPlayerView {
 
   /** 在原画和各档转码间切换，保留播放意图，重复使用过的会话必须重新协商。 */
   private async changeQuality(level: EmbyQuality): Promise<void> {
-    if (this.qualityBusy || this.quality.height === level.height || this.viewDisappeared || this.isPipActive) { return; }
+    if (this.activeVideoReq.remotePlaylistId !== undefined || this.qualityBusy || this.quality.height === level.height || this.viewDisappeared || this.isPipActive) { return; }
     const previous = EmbyDirectSession.from(this.activeVideoReq);
     if (!previous) { return; }
     const epoch = ++this.qualityEpoch;
@@ -1071,61 +1098,11 @@ export struct NativeMediaPlayerView {
         : nextRoute.headers;
       this.didFallbackToProxy = nextRoute.kind === 'mp_proxy';
       this.recoveryStage = '线路回退';
-      const fallbackReq: HarmonyPlaybackRequest = {
-        url: nextRoute.url,
-        headers: nextHeaders,
-        isoHint: req.isoHint || isIsoTarget(req.url),
-        probeDisc: req.probeDisc || req.activeRouteKind === 'strm_direct',
-        // 自动切换线路只改变传输信息，保留当前剧集和文件指纹用于重新匹配弹幕。
-        danmakuEnabled: req.danmakuEnabled,
-        seriesName: req.seriesName,
-        seasonNumber: req.seasonNumber,
-        episodeNumber: req.episodeNumber,
-        year: req.year,
-        tmdbId: req.tmdbId,
-        fileName: req.fileName,
-        fileSize: req.fileSize,
-        chapters: req.chapters,
-        playbackOwner: req.playbackOwner,
-        editionProfile: req.editionProfile,
-        sourceContainer: req.sourceContainer,
-        editionOptions: req.editionOptions,
-        preferredEmbeddedSubIndex: req.preferredEmbeddedSubIndex,
-        editionLabel: req.editionLabel,
-        manualAudio: req.manualAudio,
-        manualSubtitle: req.manualSubtitle,
-        proxyFallbackUrl: req.proxyFallbackUrl,
-        proxyFallbackHeaders: req.proxyFallbackHeaders,
-        activeRouteKind: nextRoute.kind,
-        fallbackRoutes: fallbacks,
-        title: req.title,
-        subtitle: req.subtitle,
-        artist: req.artist,
-        album: req.album,
-        artworkUrl: req.artworkUrl,
-        isAudio: req.isAudio,
-        lyricsLrc: req.lyricsLrc,
-        lyricsUrl: req.lyricsUrl,
-        itemId: req.itemId,
-        server: req.server,
-        serverType: req.serverType,
-        mediaSourceId: req.mediaSourceId,
-        playSessionId: req.playSessionId,
-        progressSyncMode: req.progressSyncMode,
-        resumePositionMs: req.resumePositionMs,
-        subtitles: req.subtitles,
-        preferredAudioLang: req.preferredAudioLang,
-        preferredAudioIndex: req.preferredAudioIndex,
-        preferredSubLang: req.preferredSubLang,
-        preferredExternalSubUrl: req.preferredExternalSubUrl,
-        disableSubtitles: req.disableSubtitles,
-        isSessionBound: req.isSessionBound,
-        queue: req.queue,
-        queueIndex: req.queueIndex,
-        partGroupId: req.partGroupId,
-        requestedPartItemId: req.requestedPartItemId,
-        initialPositionMsOverride: req.initialPositionMsOverride
-      };
+      const fallbackReq = this.copyRouteRequest(req);
+      fallbackReq.url = nextRoute.url;
+      fallbackReq.headers = nextHeaders;
+      fallbackReq.activeRouteKind = nextRoute.kind;
+      fallbackReq.fallbackRoutes = fallbacks;
       // 沿用本次会话的断点和进度序列，避免从片头重新上报 start。
       this.preservePlaybackSession = true;
       this.initVideoPlayer(fallbackReq, this.positionMs || req.resumePositionMs, true, true).catch(() => {});
@@ -1134,13 +1111,144 @@ export struct NativeMediaPlayerView {
     return false;
   }
 
+  /** 线路回退与原盘选题都只产生新请求，不改变旧播放器回调捕获的状态。 */
+  private copyRouteRequest(req: HarmonyPlaybackRequest): HarmonyPlaybackRequest {
+    return {
+      url: req.url,
+      headers: req.headers,
+      isoHint: req.isoHint || isIsoTarget(req.url),
+      probeDisc: req.probeDisc || req.activeRouteKind === 'strm_direct',
+      remotePlaylistId: req.remotePlaylistId,
+      bluRayDurationMs: req.bluRayDurationMs,
+      danmakuEnabled: req.danmakuEnabled,
+      seriesName: req.seriesName,
+      seasonNumber: req.seasonNumber,
+      episodeNumber: req.episodeNumber,
+      year: req.year,
+      tmdbId: req.tmdbId,
+      fileName: req.fileName,
+      fileSize: req.fileSize,
+      chapters: req.chapters,
+      playbackOwner: req.playbackOwner,
+      editionProfile: req.editionProfile,
+      sourceContainer: req.sourceContainer,
+      editionOptions: req.editionOptions,
+      editionDetail: req.editionDetail,
+      preferredEmbeddedSubIndex: req.preferredEmbeddedSubIndex,
+      editionLabel: req.editionLabel,
+      manualAudio: req.manualAudio,
+      manualSubtitle: req.manualSubtitle,
+      proxyFallbackUrl: req.proxyFallbackUrl,
+      proxyFallbackHeaders: req.proxyFallbackHeaders,
+      activeRouteKind: req.activeRouteKind,
+      fallbackRoutes: req.fallbackRoutes,
+      title: req.title,
+      subtitle: req.subtitle,
+      artist: req.artist,
+      album: req.album,
+      artworkUrl: req.artworkUrl,
+      isAudio: req.isAudio,
+      lyricsLrc: req.lyricsLrc,
+      lyricsUrl: req.lyricsUrl,
+      itemId: req.itemId,
+      server: req.server,
+      serverType: req.serverType,
+      mediaSourceId: req.mediaSourceId,
+      playSessionId: req.playSessionId,
+      progressSyncMode: req.progressSyncMode,
+      resumePositionMs: req.resumePositionMs,
+      subtitles: req.subtitles,
+      preferredAudioLang: req.preferredAudioLang,
+      preferredAudioIndex: req.preferredAudioIndex,
+      preferredSubLang: req.preferredSubLang,
+      preferredExternalSubUrl: req.preferredExternalSubUrl,
+      disableSubtitles: req.disableSubtitles,
+      isSessionBound: req.isSessionBound,
+      queue: req.queue,
+      queueIndex: req.queueIndex,
+      partGroupId: req.partGroupId,
+      requestedPartItemId: req.requestedPartItemId,
+      initialPositionMsOverride: req.initialPositionMsOverride
+    };
+  }
+
+  /** 释放候选标题占用的网络请求和本地流租约，不影响正在播放的标题。 */
+  private cancelPendingDiscTitle(): void {
+    this.pendingDiscSource?.close();
+    this.pendingDiscSource = null;
+  }
+
+  /** 只有同一张光盘内的用户选择才能复用鉴权，不能将标题编号带进另一集。 */
+  private async changeDiscTitle(id: number): Promise<void> {
+    const current = this.activeVideoReq;
+    if (this.isPipActive || this.viewDisappeared || this.qualityBusy || this.transcodeSession ||
+      !this.remoteDiscTitles.some((title: RemoteDiscTitle) => title.id === id)) { return; }
+    this.showPlayerSheet = false;
+    this.resetControlsAutoHideTimer();
+    this.cancelPendingDiscTitle();
+    if ((current.remotePlaylistId ?? this.discMainId) === id && !this.videoLoadFailed) { return; }
+    const repo = MoviePilotRepository.shared();
+    const owner = repo.settingsSessionGeneration();
+    if (current.playbackOwner !== undefined && current.playbackOwner !== owner) { return; }
+    const generation = this.videoLoadGeneration;
+    const epoch = ++this.episodeEpoch;
+    const req = this.copyRouteRequest(current);
+    req.remotePlaylistId = id;
+    req.isoHint = true;
+    const source = new RemotePlaybackSource(req.url, req.headers ?? {});
+    this.pendingDiscSource = source;
+    this.showTransientHud('waveform', '正在读取原盘标题');
+    try {
+      const url = await source.open(req);
+      if (generation !== this.videoLoadGeneration || epoch !== this.episodeEpoch || this.viewDisappeared ||
+        this.pendingDiscSource !== source || owner !== repo.settingsSessionGeneration() || this.isPipActive) { return; }
+      if (source.selectedPlaylistId !== id || source.mainPlaylistId !== this.discMainId) {
+        throw new Error('原盘标题不匹配');
+      }
+      const main = id === this.discMainId;
+      if (current.remotePlaylistId === undefined) {
+        this.pausedMain = { positionMs: this.positionMs, durationMs: this.durationMs };
+      }
+      this.dispatchVideoSync('pause', true);
+      req.remotePlaylistId = main ? undefined : id;
+      const resume = main ? this.pausedMain?.positionMs ?? 0 :
+        PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
+      req.resumePositionMs = resume;
+      req.initialPositionMsOverride = undefined;
+      req.preferredAudioIndex = undefined;
+      req.preferredEmbeddedSubIndex = undefined;
+      req.manualAudio = false;
+      req.manualSubtitle = false;
+      if (main) { this.pausedMain = null; }
+      this.pendingDiscSource = null;
+      this.invalidateQuality();
+      await this.initVideoPlayer(req, resume, this.isPlaying || this.videoLoadFailed, true, false, { source, url });
+    } catch {
+      if (this.pendingDiscSource === source && generation === this.videoLoadGeneration &&
+        epoch === this.episodeEpoch && !this.viewDisappeared && owner === repo.settingsSessionGeneration()) {
+        this.showTransientHud('xmark', '所选原盘标题不可用，已保留当前标题');
+      }
+    } finally {
+      if (this.pendingDiscSource === source) { this.cancelPendingDiscTitle(); }
+    }
+  }
+
+  /** 先展示正片，其余标题按光盘解析器的时长顺序排列。 */
+  private discTitleLabel(title: RemoteDiscTitle): string {
+    const selected = (this.activeVideoReq.remotePlaylistId ?? this.discMainId) === title.id;
+    const label = title.id === this.discMainId ? '正片' : '其他标题';
+    return (selected ? '✓ ' : '') + label + ' · ' + title.id.toString().padStart(5, '0') +
+      ' · ' + formatMediaDurationMs(title.durationMs);
+  }
+
   /** 初始化当前播放线路，换画质或软解重试时沿用播放进度。 */
   private async initVideoPlayer(
     incoming: HarmonyPlaybackRequest,
     startPosOverrideMs?: number,
     autoPlay: boolean = true,
     keepSession: boolean = false,
-    softwareDecodeRetry: boolean = false
+    softwareDecodeRetry: boolean = false,
+    preparedDisc?: PreparedDiscTitle
   ): Promise<void> {
     if (!keepSession) {
       this.invalidateQuality();
@@ -1170,7 +1278,10 @@ export struct NativeMediaPlayerView {
     const keepSource = softwareDecodeRetry && this.preparedUrl.length > 0 && this.activeVideoReq === req;
     this.releaseVideoPlayerResources(keepSource);
     this.preservePlaybackSession = false;
-    if (!isHotSwitch) {
+    if (!isHotSwitch && !preparedDisc) {
+      this.pausedMain = null;
+      this.remoteDiscTitles = [];
+      this.discMainId = -1;
       this.recoveryStage = '首次加载';
       this.videoSyncTracker.reset(req.playSessionId ?? '');
       this.videoStartedSent = false;
@@ -1181,7 +1292,8 @@ export struct NativeMediaPlayerView {
     this.activeRouteKind = req.activeRouteKind ?? '';
     this.activeRouteServer = req.server ?? '';
     this.displayTitle = req.title;
-    this.displaySubtitle = req.subtitle;
+    this.displaySubtitle = req.remotePlaylistId === undefined ? req.subtitle :
+      '原盘标题 ' + req.remotePlaylistId.toString().padStart(5, '0');
     this.displayArtworkUrl = req.artworkUrl ?? '';
     const carriedStartMs = startPosOverrideMs !== undefined ? Math.max(0, startPosOverrideMs) : 0;
     this.previewPositionMs = -1;
@@ -1209,12 +1321,12 @@ export struct NativeMediaPlayerView {
       this.selectedSubId = 'off';
       this.audioTrackOptions = [];
       this.selectedAudioTrackIndex = -1;
-      this.subtitleOptions = req.subtitles ? req.subtitles.slice() : [];
+      this.subtitleOptions = req.remotePlaylistId === undefined && req.subtitles ? req.subtitles.slice() : [];
       this.showUpNextCard = false;
       this.upNextDismissedForCurrent = false;
       this.resumeBannerText = '';
       this.clearResumeBannerTimer();
-      this.loadDanmakuForRequest(req, gen).catch(() => {});
+      if (req.remotePlaylistId === undefined) { this.loadDanmakuForRequest(req, gen).catch(() => {}); }
     }
     this.isBuffering = true;
     this.isPlaying = autoPlay;
@@ -1250,14 +1362,25 @@ export struct NativeMediaPlayerView {
             targetUrl = '/proc/self/fd/' + this.openedVideoFd.fd.toString();
           }
         }
-        const source = new RemotePlaybackSource(targetUrl, headers);
+        const source = preparedDisc?.source ?? new RemotePlaybackSource(targetUrl, headers);
         this.remoteSource = source;
-        targetUrl = await source.open(req, this.transcodeSession !== null);
+        targetUrl = preparedDisc?.url ?? await source.open(req, this.transcodeSession !== null);
         if (gen !== this.videoLoadGeneration || source !== this.remoteSource) { source.close(); return; }
+        if (req.remotePlaylistId !== undefined && source.selectedPlaylistId !== req.remotePlaylistId) {
+          source.close();
+          throw new Error('所选原盘标题无法在当前线路播放');
+        }
+        this.discMainId = source.mainPlaylistId ?? -1;
+        this.remoteDiscTitles = (source.discTitles ?? []).slice().sort((a: RemoteDiscTitle, b: RemoteDiscTitle) =>
+          Number(b.id === this.discMainId) - Number(a.id === this.discMainId));
         if (source.durationMs !== undefined) {
           req.bluRayDurationMs = source.durationMs;
           this.durationMs = source.durationMs;
-          if (source.chapters.length > 0) { req.chapters = source.chapters; }
+          req.chapters = source.chapters;
+        } else if (req.bluRayDurationMs !== undefined && !req.localStreamToken) {
+          req.bluRayDurationMs = undefined;
+          req.chapters = [];
+          this.durationMs = 0;
         }
         this.preparedUrl = targetUrl;
       }
@@ -1367,7 +1490,8 @@ export struct NativeMediaPlayerView {
           PlaybackPreferencesStore.clearLocalResumeMs(resumeKey);
         }
         this.dispatchVideoSync('finish', true, this.durationMs > 0 ? this.durationMs : this.positionMs);
-        if (!this.upNextDismissedForCurrent && this.videoQueueIdx + 1 < this.videoQueue.length) {
+        if (req.remotePlaylistId === undefined && !this.upNextDismissedForCurrent &&
+          this.videoQueueIdx + 1 < this.videoQueue.length) {
           this.showUpNextCard = false;
           this.playNextVideoEpisode();
         } else {
@@ -1468,7 +1592,7 @@ export struct NativeMediaPlayerView {
     if (this.videoQueueIdx === this.videoQueue.length - 1 && this.videoQueue[this.videoQueueIdx]?.remainingSeasons) {
       this.appendNextSeason(gen).catch(() => {});
     }
-    const version = req.editionOptions?.find((source: MpMediaServerSource) => source.id === req.mediaSourceId);
+    const version = req.remotePlaylistId === undefined ? req.editionOptions?.find((source: MpMediaServerSource) => source.id === req.mediaSourceId) : undefined;
     const player = this.enhancedPlayer;
     const audioList: HarmonyAudioTrackOption[] = [];
     const embeddedSubs: HarmonySubtitleOption[] = [];
@@ -1551,7 +1675,7 @@ export struct NativeMediaPlayerView {
       }
     }
 
-    const externalSubs = req.subtitles ? req.subtitles.slice() : [];
+    const externalSubs = req.remotePlaylistId === undefined && req.subtitles ? req.subtitles.slice() : [];
     externalSubs.forEach((sub: HarmonySubtitleOption) => {
       const hint = version?.subtitleTracks.find((track: MpMediaTrackOption) =>
         track.isExternal && !!track.subtitleId && sub.id.startsWith('ext_' + track.subtitleId + '_'));
@@ -1807,7 +1931,7 @@ export struct NativeMediaPlayerView {
     request.sourceContainer = source.container;
     request.editionLabel = playbackEditionLabel(source);
     request.editionDetail = original.editionDetail;
-    const sameCut = this.durationMs > 0 && source.durationMs > 0 && Math.abs(source.durationMs - this.durationMs) <= 30000;
+    const sameCut = original.remotePlaylistId === undefined && this.durationMs > 0 && source.durationMs > 0 && Math.abs(source.durationMs - this.durationMs) <= 30000;
     const target = sameCut ? this.positionMs : undefined;
     const play = this.isPlaying || this.videoLoadFailed;
     this.dispatchVideoSync('stop', true);
@@ -2487,7 +2611,7 @@ export struct NativeMediaPlayerView {
 
   /** 当前段对应的累计展示时间轴，未知时长保持段内显示。 */
   private multipartTimeline(): MultipartPlaybackTimeline | null {
-    return this.request.isAudio ? null : MultipartPlaybackTimeline.from(this.activeVideoReq, this.durationMs);
+    return this.request.isAudio || this.activeVideoReq.remotePlaylistId !== undefined ? null : MultipartPlaybackTimeline.from(this.activeVideoReq, this.durationMs);
   }
 
   /** 播放控件使用累计已播时间，播放心跳继续使用 positionMs。 */
@@ -3273,6 +3397,7 @@ export struct NativeMediaPlayerView {
       Row() {
         Text(
           this.activeSheetKind === 'more' ? '更多播放选项' :
+          this.activeSheetKind === 'discTitles' ? '原盘标题' :
           this.activeSheetKind === 'editions' ? '切换播放版本' :
           this.activeSheetKind === 'secondary' ? '第二字幕' :
           this.activeSheetKind === 'quality' ? 'Emby 画质' :
@@ -3330,7 +3455,11 @@ export struct NativeMediaPlayerView {
               }
               this.videoMoreOption($r('sys.symbol.TV_tv'), '投屏', () => this.openSheet('cast'))
             }
-            if (EmbyDirectSession.from(this.activeVideoReq)) {
+            if (this.remoteDiscTitles.length > 1) {
+              this.videoMoreOption($r('sys.symbol.list_bullet'), '原盘标题 · ' + this.remoteDiscTitles.length.toString(),
+                () => this.openSheet('discTitles'))
+            }
+            if (this.activeVideoReq.remotePlaylistId === undefined && EmbyDirectSession.from(this.activeVideoReq)) {
               this.videoMoreOption($r('sys.symbol.TV_tv'), 'Emby 画质 · ' + this.quality.label, () => this.openSheet('quality'))
             }
             if (new PlaybackInfoOptions(this.infoSettings).enabled('menu') && !this.videoLoadFailed) {
@@ -3351,7 +3480,7 @@ export struct NativeMediaPlayerView {
               this.videoMoreOption($r('sys.symbol.list_bullet'), '章节', () => this.openSheet('chapters'))
             }
             this.videoMoreOption($r('sys.symbol.timer'), `倍速 · ${HARMONY_SPEED_LABELS[this.speedIndex] ?? '1.0x'}`, () => this.openSheet('speed'))
-            if (this.activeVideoReq.danmakuEnabled) {
+            if (this.activeVideoReq.remotePlaylistId === undefined && this.activeVideoReq.danmakuEnabled) {
               this.videoMoreOption($r('sys.symbol.message_on_message'), this.danmakuVisible ? '关闭弹幕' : '开启弹幕', () => {
                 this.danmakuVisible = !this.danmakuVisible;
                 DanmakuPreferencesStore.setEnabled(this.danmakuVisible);
@@ -3415,6 +3544,16 @@ export struct NativeMediaPlayerView {
                 .onClick(() => { this.jumpToChapter(chapter); this.showPlayerSheet = false; })
             }
           }, (chapter: MpPlaybackChapter) => `chapter_row_${chapter.startMs}`)
+        }.width('100%').layoutWeight(1).padding({ left: 16, right: 16, bottom: 20 })
+      } else if (this.activeSheetKind === 'discTitles') {
+        List({ space: 8 }) {
+          ForEach(this.remoteDiscTitles, (title: RemoteDiscTitle) => {
+            ListItem() {
+              this.videoMoreOption($r('sys.symbol.list_bullet'), this.discTitleLabel(title), () => {
+                this.changeDiscTitle(title.id).catch(() => {});
+              })
+            }
+          }, (title: RemoteDiscTitle) => 'playlist_' + title.id.toString())
         }.width('100%').layoutWeight(1).padding({ left: 16, right: 16, bottom: 20 })
       } else if (this.activeSheetKind === 'editions') {
         List({ space: 8 }) {
@@ -4227,7 +4366,8 @@ export struct NativeMediaPlayerView {
         })
 
         // 原生透明弹幕叠加层（置于视频渲染层之上、手势与控制栏之下，完全穿透触摸）
-        if (this.videoReadyForControls && this.activeVideoReq.danmakuEnabled && !this.isPipActive) {
+        if (this.videoReadyForControls && this.activeVideoReq.remotePlaylistId === undefined &&
+          this.activeVideoReq.danmakuEnabled && !this.isPipActive) {
           HarmonyDanmakuOverlay({
             controller: this.danmakuController,
             danmakuActive: this.danmakuVisible,

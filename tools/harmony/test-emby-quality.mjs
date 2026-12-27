@@ -42,14 +42,14 @@ function direct(id = 'one') {
 /** 仅替换系统资源请求、远程清单和解码器，保留真实的异步换流顺序。 */
 function setup() {
   const exports = {}
-  const requests = [], switches = [], stops = []
+  const requests = [], switches = [], stops = [], releases = []
   const service = {
     transport: { isSameOriginUrl: () => false, isAllowSelfSigned: () => false },
     fetchVideoStreamInfo: async () => direct('two'),
     fetch: async () => ({ statusCode: 200, body: Uint8Array.of(1, 2, 3, 4).buffer, headers: { 'Set-Cookie': 'synthetic', 'Content-Type': 'video/mp2t' } }),
   }
   vm.runInNewContext(compiled.outputText, {
-    exports, ArrayBuffer, url: { URL }, RustCoreBridge: { openRemoteMedia: (...args) => service.open(...args), deviceSmbJson: async () => {}, isSameHttpOrigin: (a, b) => new URL(a).origin === new URL(b).origin },
+    exports, ArrayBuffer, url: { URL }, RustCoreBridge: { openRemoteMedia: (...args) => service.open(...args), deviceSmbJson: async raw => { releases.push(JSON.parse(raw).token) }, isSameHttpOrigin: (a, b) => new URL(a).origin === new URL(b).origin },
     rcp: {
       /** 记录实际提交给系统的请求。 */
       Request: class {
@@ -68,7 +68,7 @@ function setup() {
     dispatchVideoSync(...args) { stops.push(args) },
     async initVideoPlayer(req, ...args) { this.activeVideoReq = req; switches.push(args); this.videoLoadGeneration++ },
   })
-  return { ...exports, host, service, requests, switches, stops }
+  return { ...exports, host, service, requests, switches, stops, releases }
 }
 
 test('只对已绑定的同服直连开放画质，重建参数和结束范围，拒绝重复会话与错版', async () => {
@@ -160,6 +160,74 @@ test('STRM 原盘识别保留大文件长度和章节，普通视频不误判', 
   assert.equal(probe.chapters[1].startMs, 6000)
   service.fetch = async () => ({ statusCode: 206, headers: { 'Content-Range': 'bytes 1-65536/97123456789' } })
   await assert.rejects(new RemotePlaybackSource(target, {}).open({ ...req, isoHint: true }))
+})
+
+/** 构造能以真实 Range 语义读取探测头的远程蓝光测试源。 */
+function discSetup() {
+  const { RemotePlaybackSource, service, releases } = setup()
+  const target = 'https://media.test/feature.iso'
+  service.fetch = async request => {
+    request.destination(new ArrayBuffer(65536))
+    return { statusCode: 206, headers: { 'Content-Range': 'bytes 0-65535/97123456789' } }
+  }
+  const titles = [{ id: 2, durationMs: 24000 }, { id: 0, durationMs: 8000 }]
+  service.open = async (url, size, disc, read, hls, requested) => {
+    assert.equal(url, target)
+    assert.equal(size, 97123456789)
+    assert.equal(disc, true)
+    assert.equal(hls, false)
+    const item = titles.find(value => value.id === (requested ?? 2))
+    if (!item) return JSON.stringify({ status: 'failed', code: 'invalid_title' })
+    return JSON.stringify({ stream: { url: 'local/' + item.id, token: 'stream-' + item.id },
+      playlist: { ...item, chapterPositionsMs: [0, 2500, 2500, 2000, 9000, 24000] },
+      mainPlaylistID: 2, playlists: [...titles, { id: 2, durationMs: 1000 }, { id: -1, durationMs: 150 }] })
+  }
+  return { create: () => new RemotePlaybackSource(target, {}), service, releases }
+}
+
+test('远程原盘默认正片，零号标题可独立选播，按本标题截取章节与时长', async () => {
+  const { create, releases } = discSetup()
+  const movie = create(), extra = create()
+  assert.equal(await movie.open({}), 'local/2')
+  assert.equal(movie.selectedPlaylistId, 2)
+  assert.equal(movie.mainPlaylistId, 2)
+  assert.equal(movie.discTitles.length, 2)
+  assert.equal(movie.durationMs, 24000)
+  assert.equal(movie.chapters.length, 3)
+  assert.equal(await extra.open({ remotePlaylistId: 0 }), 'local/0')
+  assert.equal(extra.selectedPlaylistId, 0)
+  assert.equal(extra.mainPlaylistId, 2)
+  assert.equal(extra.durationMs, 8000)
+  assert.deepEqual(Array.from(extra.chapters, c => c.startMs), [0, 2500])
+  extra.close()
+  extra.close()
+  assert.deepEqual(releases, ['stream-0'])
+  movie.close()
+  assert.deepEqual(releases, ['stream-0', 'stream-2'])
+})
+
+test('无效或受保护的远程原盘拒绝播放，选择失效时不能静默切回正片', async () => {
+  const { create, service, releases } = discSetup()
+  await assert.rejects(create().open({ remotePlaylistId: 1 }), /原盘标题不可用/)
+  service.open = async () => JSON.stringify({ status: 'failed', code: 'protected' })
+  await assert.rejects(create().open({}), /受保护/)
+  service.open = async () => JSON.stringify({ stream: { url: 'local/2', token: 'stale' },
+    playlist: { id: 2, durationMs: 24000, chapterPositionsMs: [] } })
+  await assert.rejects(create().open({ remotePlaylistId: 0 }), /原盘标题不可用/)
+  assert.deepEqual(releases, ['stale'])
+})
+
+test('停播后晚到的原盘解析结果只释放自己的令牌', async () => {
+  const { create, service, releases } = discSetup()
+  const wait = Promise.withResolvers(), started = Promise.withResolvers()
+  service.open = () => { started.resolve(); return wait.promise }
+  const source = create()
+  const pending = source.open({ remotePlaylistId: 0 })
+  await started.promise
+  source.close()
+  wait.resolve(JSON.stringify({ stream: { token: 'late', url: 'local/0' } }))
+  await assert.rejects(pending, /已停止播放/)
+  assert.deepEqual(releases, ['late'])
 })
 
 test('暂停时换流保留断点，新清单切换后只结束旧会话，失败仅回退一次', async () => {
