@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.Surface
 import android.view.SurfaceHolder
 import androidx.annotation.OptIn
@@ -116,6 +117,10 @@ class MpvPlaybackEngine(
     @Volatile private var eofObserved: Boolean = false
     private val recovery = VideoDecodeRecovery(!request.isAudio && !isForceSw)
     private var playbackRestarted = false
+    private val seekFrames = SeekFrameMonitor()
+    private var simplifiedAfterSeek = false
+    @Volatile private var droppedFrames = 0L
+    @Volatile private var positionGeneration = 0L
 
     private var externalSubtitlesQueued: Boolean = false
     private var initialAudioApplied: Boolean = false
@@ -210,6 +215,7 @@ class MpvPlaybackEngine(
     private val observer = object : MPVLib.EventObserver {
         /** 切回主线程处理当前实例的加载、换源、首帧和结束事件。 */
         override fun event(eventId: Int) {
+            val generation = positionGeneration
             mainHandler.post {
                 if (released.get()) return@post
                 when (eventId) {
@@ -261,7 +267,9 @@ class MpvPlaybackEngine(
                         }
                     }
                     MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        if (generation != positionGeneration) return@post
                         playbackRestarted = true
+                        seekFrames.restart(SystemClock.elapsedRealtime(), droppedFrames)
                         onSeekComplete()
                         enginePlaybackState = Player.STATE_READY
                         notifySessionAndUi()
@@ -273,19 +281,25 @@ class MpvPlaybackEngine(
         /** 忽略没有值的属性通知，保留最近一次有效状态。 */
         override fun eventProperty(property: String) = Unit
 
-        /** 当前仅订阅浮点时间和布尔状态，不消费整数通知。 */
-        override fun eventProperty(property: String, value: Long) = Unit
+        /** 在原生事件线程只保留最新的输出丢帧数，避免每丢一帧就在主线程排队。 */
+        override fun eventProperty(property: String, value: Long) {
+            if (property == "frame-drop-count") droppedFrames = value
+        }
 
         /** 将播放时钟与时长转换为系统会话使用的毫秒数。 */
         override fun eventProperty(property: String, value: Double) {
+            val generation = positionGeneration
             mainHandler.post {
                 if (released.get()) return@post
                 when (property) {
                     "time-pos" -> {
+                        // 旧时钟回调可能在松手后才到达，不能将进度条和弹幕拖回跳转前。
+                        if (generation != positionGeneration) return@post
                         if (value.isFinite() && value >= 0.0) {
                             currentPositionMs = (value * 1000.0).roundToLong()
                             onStateSnapshot(currentPlaying, currentPositionMs, currentDurationMs)
                             checkVideoOutputOrFallback()
+                            adaptRenderingAfterSeek()
                         }
                     }
                     "duration" -> {
@@ -304,11 +318,13 @@ class MpvPlaybackEngine(
                 if (released.get()) return@post
                 when (property) {
                     "pause" -> {
+                        if (value) seekFrames.cancel()
                         currentPaused = value
                         currentPlaying = !value && enginePlaybackState != Player.STATE_ENDED
                         notifySessionAndUi()
                     }
                     "paused-for-cache" -> {
+                        if (value) seekFrames.buffering()
                         onBuffering(value)
                         if (value && enginePlaybackState == Player.STATE_READY) {
                             enginePlaybackState = Player.STATE_BUFFERING
@@ -373,6 +389,9 @@ class MpvPlaybackEngine(
                 mpvInitialized = true
                 mpv.addObserver(observer)
                 mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+                if (!request.isAudio) {
+                    mpv.observeProperty("frame-drop-count", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+                }
                 mpv.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                 mpv.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                 mpv.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
@@ -473,6 +492,20 @@ class MpvPlaybackEngine(
         }
     }
 
+    /** 仅简化当前视频的 GPU 渲染，不重开流，不更换音轨，也不改变解码模式或用户偏好。 */
+    private fun adaptRenderingAfterSeek() {
+        if (request.isAudio || simplifiedAfterSeek || !playbackRestarted || !currentPlaying ||
+            currentPaused || attachedSurface?.isValid != true || enginePlaybackState != Player.STATE_READY
+        ) return
+        if (!seekFrames.needsSimplerRendering(SystemClock.elapsedRealtime(), droppedFrames)) return
+        simplifiedAfterSeek = true
+        runWithActiveMpv {
+            if (mpv.getPropertyString("gpu-dumb-mode") != "yes") {
+                mpv.setPropertyString("gpu-dumb-mode", "yes")
+            }
+        }
+    }
+
     /** 在同一条线路、同一个进度会话内切换软解，不重复创建播放记录。 */
     private fun triggerAutoSoftwareFallback(): Boolean {
         if (released.get() || !recovery.claimRetry()) return false
@@ -512,6 +545,8 @@ class MpvPlaybackEngine(
             else -> targetUrl
         }
         loadingNewTarget = true
+        positionGeneration++
+        seekFrames.cancel()
         playbackRestarted = false
         recovery.resetClock()
         enginePlaybackState = Player.STATE_BUFFERING
@@ -724,6 +759,7 @@ class MpvPlaybackEngine(
     fun reloadWithRoute(url: String, headers: Map<String, String>, positionMs: Long = currentPositionMs) {
         if (released.get()) return
         recovery.changeRoute()
+        simplifiedAfterSeek = false
         if (!request.isAudio && !isForceSw) {
             runWithActiveMpv {
                 mpv.setPropertyString("gpu-dumb-mode", "auto")
@@ -786,6 +822,7 @@ class MpvPlaybackEngine(
             runWithActiveMpv {
                 if (attachedSurface !== holder.surface) return@runWithActiveMpv
                 attachedSurface = null
+                seekFrames.cancel()
                 recovery.resetClock()
                 mpv.setPropertyString("vid", "no")
                 mpv.setPropertyString("vo", "null")
@@ -837,6 +874,12 @@ class MpvPlaybackEngine(
         if (released.get()) return
         val clamped = targetMs.coerceAtLeast(0L)
         recovery.resetClock()
+        positionGeneration++
+        if (!request.isAudio && !simplifiedAfterSeek && currentPlaying && !currentPaused) {
+            seekFrames.seek()
+        } else {
+            seekFrames.cancel()
+        }
         currentPositionMs = clamped
         onSeek(clamped)
         // 直接写 time-pos 属性触发绝对跳转，避免 seek 命令参数解析差异导致静默失败。
