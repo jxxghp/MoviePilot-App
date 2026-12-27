@@ -1,6 +1,7 @@
 import AetherEngine
 import Foundation
 import MoviePilotCore
+import Network
 import UIKit
 import XCTest
 import zlib
@@ -11,10 +12,12 @@ import zlib
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
   /// 使用独立的本机测试源验证无扩展名自适应与烧录 HLS 清单经授权代理实际出画。
-  func testLocalHLSWhenEnabled() async throws {
-    guard let raw = ProcessInfo.processInfo.environment["MP_APPLE_HLS_SAMPLE_URL"],
-      let root = URL(string: raw), root.host == "127.0.0.1"
-    else { throw XCTSkip("未配置本机合成 HLS 服务") }
+  func testLocalAdaptiveAndBurnedHLSPlayback() async throws {
+    let disc = try unpackDisc()
+    defer { try? FileManager.default.removeItem(at: disc) }
+    let segment = try NativeHLSFixture.transportStream(from: disc)
+    let (listener, root) = try await NativeHLSFixture.start(segment: segment)
+    defer { listener.cancel() }
     let id = String(repeating: "d", count: 32)
     for profile in ["auto", "burn0123456789ab"] {
       let url = try XCTUnwrap(
@@ -399,5 +402,110 @@ final class NativeBluRayPlaybackTests: XCTestCase {
       .appendingPathExtension("iso")
     try data.write(to: file, options: .atomic)
     return file
+  }
+}
+
+/// 仅监听 IPv4 环回，模拟自有库鉴权后的无扩展名主清单、子清单和媒体分片。
+private enum NativeHLSFixture {
+  /// 复用测试光盘的合成画面和音频，剥离每个 M2TS 包的四字节到达时间戳。
+  static func transportStream(from disc: URL) throws -> Data {
+    let data = try Data(contentsOf: disc)
+    let first = try XCTUnwrap(data.range(of: Data([0x47, 0x40, 0x00, 0x10]))?.lowerBound)
+    var segment = Data()
+    for start in stride(from: first, through: data.count - 188, by: 192) {
+      guard data[start] == 0x47 else { break }
+      segment.append(data[start..<(start + 188)])
+    }
+    guard !segment.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+    return segment
+  }
+
+  /// 绑定随机端口，测试结束由调用方注销监听。
+  static func start(segment: Data) async throws -> (NWListener, URL) {
+    let parameters = NWParameters.tcp
+    parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+    let listener = try NWListener(using: parameters)
+    let queue = DispatchQueue(label: "MoviePilotTests.LocalHLS")
+    listener.newConnectionHandler = { connection in
+      connection.start(queue: queue)
+      receive(connection, buffer: Data(), segment: segment)
+    }
+    listener.start(queue: queue)
+    let deadline = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < deadline {
+      if let port = listener.port, port.rawValue != 0,
+        let root = URL(string: "http://127.0.0.1:\(port.rawValue)/api/v1/mediaserver/")
+      {
+        return (listener, root)
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    listener.cancel()
+    throw URLError(.cannotConnectToHost)
+  }
+
+  /// 逐次接收不超过 16 KiB 的请求头，拒绝任何遗漏会话测试标记的请求。
+  private static func receive(_ connection: NWConnection, buffer: Data, segment: Data) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { data, _, done, error in
+      guard let data, !data.isEmpty, error == nil, buffer.count + data.count <= 16_384 else {
+        connection.cancel()
+        return
+      }
+      let received = buffer + data
+      let header = String(decoding: received, as: UTF8.self)
+      guard header.contains("\r\n\r\n") else {
+        if done {
+          connection.cancel()
+        } else {
+          receive(connection, buffer: received, segment: segment)
+        }
+        return
+      }
+      let lines = header.components(separatedBy: "\r\n")
+      let request = lines[0].split(separator: " ")
+      guard request.count == 3, ["GET", "HEAD"].contains(String(request[0])),
+        lines.contains(where: { $0.lowercased() == "x-mp-sample: 1" }),
+        let uri = URLComponents(string: String(request[1])),
+        uri.path == "/api/v1/mediaserver/stream", let query = uri.percentEncodedQuery
+      else {
+        connection.cancel()
+        return
+      }
+      let (contentType, body) = response(query: query, segment: segment)
+      let headers =
+        "HTTP/1.1 200 OK\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+      let response = Data(headers.utf8) + (request[0] == "HEAD" ? Data() : body)
+      connection.send(
+        content: response, completion: .contentProcessed { _ in connection.cancel() })
+    }
+  }
+
+  /// 保持真实服务端的相对 URI 结构，两个码率档共用同一个授权合成分片。
+  private static func response(query: String, segment: Data) -> (String, Data) {
+    if query.hasSuffix("&segment=0.ts") { return ("video/mp2t", segment) }
+    let body: String
+    if query.hasSuffix("_auto") {
+      body = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-STREAM-INF:BANDWIDTH=4800000
+        stream?\(query)&quality=720.m3u8
+        #EXT-X-STREAM-INF:BANDWIDTH=1900000
+        stream?\(query)&quality=480.m3u8
+
+        """
+    } else {
+      body = """
+        #EXTM3U
+        #EXT-X-VERSION:3
+        #EXT-X-TARGETDURATION:12
+        #EXT-X-PLAYLIST-TYPE:VOD
+        #EXTINF:12,
+        stream?\(query)&segment=0.ts
+        #EXT-X-ENDLIST
+
+        """
+    }
+    return ("application/vnd.apple.mpegurl", Data(body.utf8))
   }
 }
