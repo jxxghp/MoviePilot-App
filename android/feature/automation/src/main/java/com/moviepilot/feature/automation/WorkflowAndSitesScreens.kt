@@ -547,7 +547,7 @@ fun WorkflowsScreen(
                                                 Text(
                                                     text = "最近结果：${wf.result}",
                                                     color = if (wf.state.equals("F", ignoreCase = true)) colors.danger else colors.textMuted,
-                                                    fontSize = 11.5.sp,
+                                                    fontSize = 12.sp,
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis,
                                                 )
@@ -1226,7 +1226,7 @@ fun WorkflowCanvasScreen(
                                 Text(
                                     "点击右上角「+」添加动作节点并自动编排连线，拖动节点即可调整布局。",
                                     color = colors.textSecondary,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                     textAlign = TextAlign.Center,
                                 )
                                 if (canEdit && catalogLoaded) {
@@ -1328,7 +1328,7 @@ fun WorkflowCanvasScreen(
                         }
                     }
                     if (selectedNode.description.isNotBlank()) {
-                        Text(selectedNode.description, color = colors.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(selectedNode.description, color = colors.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1501,9 +1501,9 @@ private fun WorkflowAddNodeSheet(
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(def.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Text(def.type, color = colors.accent, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                Text(def.type, color = colors.accent, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                                 if (def.description.isNotBlank()) {
-                                    Text(def.description, color = colors.textSecondary, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(def.description, color = colors.textSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -1689,7 +1689,7 @@ private fun WorkflowNodeLinkSheet(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("连线管理", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("从「${sourceNode.name}」指向下游节点", color = colors.textSecondary, fontSize = 12.5.sp)
+                    Text("从「${sourceNode.name}」指向下游节点", color = colors.textSecondary, fontSize = 12.sp)
                 }
                 TextButton(onClick = onDismiss) { Text("完成") }
             }
@@ -1709,8 +1709,8 @@ private fun WorkflowNodeLinkSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(target.name, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(target.type, color = colors.textSecondary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                                    Text(target.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(target.type, color = colors.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                                 }
                                 Switch(
                                     checked = connected,
@@ -2332,7 +2332,7 @@ private fun SiteDataDetailSheet(
                 Text(
                     "站点数据",
                     color = colors.textPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
                     textAlign = TextAlign.Center,
@@ -2351,7 +2351,7 @@ private fun SiteDataDetailSheet(
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(site.name, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(site.name, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(site.url.ifBlank { "https://${site.domain}/" }, color = colors.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -2566,7 +2566,7 @@ private fun SiteMetricBox(label: String, value: String, valueColor: Color, modif
     CinematicPanel(padding = 14.dp, cornerRadius = 18.dp, modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, color = colors.textSecondary, fontSize = 12.sp)
-            Text(value, color = valueColor, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, color = valueColor, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

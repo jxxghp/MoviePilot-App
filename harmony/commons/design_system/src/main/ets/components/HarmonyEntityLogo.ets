@@ -1,4 +1,5 @@
 import { image } from '@kit.ImageKit';
+import { GeneratedDesignTokens } from '../tokens/GeneratedTokens';
 import { HarmonyAppearanceStore } from '../store/AppearanceStore';
 import { HarmonyMotionTokens, HarmonyThemeColors } from './HarmonyDynamicLight';
 
@@ -277,15 +278,21 @@ export struct HarmonyEntityLogoPill {
         })
       }
       Text(this.title)
-        .fontSize(13)
+        .fontSize(GeneratedDesignTokens.FILTER_CHIP_FONT_FP)
+        .lineHeight(GeneratedDesignTokens.FILTER_CHIP_LINE_HEIGHT_FP)
         .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.selected ? Color.White : HarmonyThemeColors.primaryText(this.isDark))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
-    .constraintSize({ minHeight: 34 })
-    .padding({ left: 11, right: 13, top: 7, bottom: 7 })
-    .borderRadius(16)
+    .constraintSize({ minHeight: GeneratedDesignTokens.FILTER_CHIP_MIN_HEIGHT_VP })
+    .padding({
+      left: 10,
+      right: GeneratedDesignTokens.FILTER_CHIP_PAD_H_VP,
+      top: GeneratedDesignTokens.FILTER_CHIP_PAD_V_VP,
+      bottom: GeneratedDesignTokens.FILTER_CHIP_PAD_V_VP
+    })
+    .borderRadius(GeneratedDesignTokens.FILTER_CHIP_RADIUS_VP)
     .backgroundColor(this.selected ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
     .border({
       width: this.selected ? 0 : 0.6,
@@ -391,7 +398,7 @@ export struct HarmonyMultiRatingsRow {
               .backgroundColor('#02A9FF')
             } else if (b.source === 'community') {
               Text('★')
-                .fontSize(this.compact ? 12 : 12.5)
+                .fontSize(this.compact ? 11 : 12)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#FFE27A')
             } else {
@@ -404,7 +411,7 @@ export struct HarmonyMultiRatingsRow {
             }
 
             Text(b.label)
-              .fontSize(this.compact ? 11.5 : 12.5)
+              .fontSize(this.compact ? 11 : 12)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.resolvedTextColor())
               .maxLines(1)

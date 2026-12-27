@@ -449,7 +449,7 @@ fun DanmakuManualMatchBottomSheet(
             }
 
             if (!errorMsg.isNullOrBlank()) {
-                Text(errorMsg.orEmpty(), color = colors.danger, fontSize = 12.5.sp)
+                Text(errorMsg.orEmpty(), color = colors.danger, fontSize = 12.sp)
             }
 
             val bangumi = activeBangumi
@@ -464,7 +464,7 @@ fun DanmakuManualMatchBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回作品列表", tint = colors.accent, modifier = Modifier.size(18.dp))
-                    Text(bangumi.animeTitle, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(bangumi.animeTitle, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -512,7 +512,7 @@ fun DanmakuManualMatchBottomSheet(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text(anime.animeTitle, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(anime.animeTitle, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             val meta = listOfNotNull(anime.animeType, anime.episodeCount?.let { "共 $it 集" }).joinToString(" · ")
                             if (meta.isNotBlank()) {
                                 Text(meta, color = colors.textMuted, fontSize = 12.sp)
@@ -604,7 +604,7 @@ private fun DanmakuChip(
         Text(
             text = label,
             color = if (selected) colors.primaryButtonFg else colors.textPrimary,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )

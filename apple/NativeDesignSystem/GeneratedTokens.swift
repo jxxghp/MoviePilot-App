@@ -281,6 +281,24 @@ enum GeneratedDesignTokens {
     static let ambientFps: Double = 15
   }
 
+  /// 跨端统一排版字号阶梯（pt）。
+  enum Typography {
+    static let display: CGFloat = 32
+    static let pageTitle: CGFloat = 26
+    static let pageTitleCompact: CGFloat = 20
+    static let metricTitle: CGFloat = 22
+    static let subpageTitle: CGFloat = 20
+    static let subpageTitleCompact: CGFloat = 18
+    static let sheetTitle: CGFloat = 18
+    static let sectionTitle: CGFloat = 16
+    static let cardTitle: CGFloat = 15
+    static let body: CGFloat = 14
+    static let subhead: CGFloat = 13
+    static let caption: CGFloat = 12
+    static let badge: CGFloat = 11
+    static let micro: CGFloat = 10
+  }
+
   /// 跨端语义图标映射（SF Symbols）。
   static let sfSymbols: [String: String] = [
     "tab_discover": "sparkles",

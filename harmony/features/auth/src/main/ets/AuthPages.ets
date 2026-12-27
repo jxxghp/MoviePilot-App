@@ -85,7 +85,7 @@ export struct HarmonyServerConnectionPage {
           .fontSize(15)
           .fontColor([mpSecondaryText(this.isDark)])
         Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '设备 SMB'))
-          .fontSize(13.5)
+          .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(mpPrimaryText(this.isDark))
         SymbolGlyph($r('sys.symbol.chevron_forward'))
@@ -126,7 +126,7 @@ export struct HarmonyServerConnectionPage {
             ])
         }
         Text('Cloudflare')
-          .fontSize(12.5)
+          .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(!this.cfBusy ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
           .maxLines(1)
@@ -177,7 +177,7 @@ export struct HarmonyServerConnectionPage {
             this.getUIContext(),
             this.errorText || this.cfStatusText
           ))
-            .fontSize(12.5)
+            .fontSize(12)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
         }
@@ -274,7 +274,7 @@ export struct HarmonyServerConnectionPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(mpPrimaryText(this.isDark))
               Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '局域网 NAS 自签证书无法通过系统校验时开启'))
-                .fontSize(11.5)
+                .fontSize(12)
                 .fontColor(mpSecondaryText(this.isDark))
             }
             .alignItems(HorizontalAlign.Start)
@@ -315,14 +315,14 @@ export struct HarmonyServerConnectionPage {
                 .fontSize(16)
                 .fontColor([GeneratedDesignTokens.semanticColor('success', this.isDark)])
               Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), 'Cloudflare Access 已授权'))
-                .fontSize(12.5)
+                .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(GeneratedDesignTokens.semanticColor('success', this.isDark))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .layoutWeight(1)
               Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '清除'))
-                .fontSize(12.5)
+                .fontSize(12)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(GeneratedDesignTokens.semanticColor('danger', this.isDark))
                 .padding({ left: 8, right: 4, top: 4, bottom: 4 })
@@ -350,7 +350,7 @@ export struct HarmonyServerConnectionPage {
         Column({ space: 10 }) {
           Row({ space: 8 }) {
             Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '已保存的服务'))
-              .fontSize(13.5)
+              .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(mpSecondaryText(this.isDark))
             Text(`${this.savedServers.length}`)
@@ -379,7 +379,7 @@ export struct HarmonyServerConnectionPage {
 
                 Column({ space: 2 }) {
                   Text(entry.name)
-                    .fontSize(14.5)
+                    .fontSize(15)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                     .maxLines(1)
@@ -460,7 +460,7 @@ export struct HarmonyServerConnectionPage {
 
         if (this.isShortLandscape()) {
           Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '连接服务'))
-            .fontSize(17)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -504,7 +504,7 @@ export struct HarmonyServerConnectionPage {
               .fontWeight(FontWeight.Bold)
               .fontColor(mpPrimaryText(this.isDark))
             Text(harmonyText(this.pendingLocale || this.locale, this.getUIContext(), '你的媒体世界，随时连接。'))
-              .fontSize(12.5)
+              .fontSize(12)
               .fontColor(mpSecondaryText(this.isDark))
               .textAlign(TextAlign.Center)
           }
@@ -544,7 +544,7 @@ export struct HarmonyServerConnectionPage {
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                   Text('MoviePilot')
-                    .fontSize(13.5)
+                    .fontSize(14)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(mpSecondaryText(this.isDark))
                 }
@@ -834,7 +834,7 @@ export struct HarmonyLoginPage {
       Circle({ width: 7, height: 7 })
         .fill(GeneratedDesignTokens.semanticColor('success', this.isDark))
       Text(this.serverUrl)
-        .fontSize(12.5)
+        .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor(mpSecondaryText(this.isDark))
         .maxLines(1)
@@ -966,7 +966,7 @@ export struct HarmonyLoginPage {
           ? '正在进行 Cloudflare Access 认证…'
           : (this.cfAuthorized ? 'Cloudflare Access 已授权' : '当前服务要求 Cloudflare Access 授权')
       ))
-        .fontSize(12.5)
+        .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor(
           this.cfAuthorized
@@ -979,7 +979,7 @@ export struct HarmonyLoginPage {
 
       if (this.cfAuthorized && !this.cfBusy) {
         Text(harmonyText(this.locale, this.getUIContext(), '清除'))
-          .fontSize(12.5)
+          .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(GeneratedDesignTokens.semanticColor('danger', this.isDark))
           .padding({ left: 8, right: 4, top: 4, bottom: 4 })
@@ -1002,7 +1002,7 @@ export struct HarmonyLoginPage {
           .fontSize(15)
           .fontColor([mpSecondaryText(this.isDark)])
         Text(harmonyText(this.locale, this.getUIContext(), '设备 SMB'))
-          .fontSize(13.5)
+          .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(mpPrimaryText(this.isDark))
         SymbolGlyph($r('sys.symbol.chevron_forward'))
@@ -1032,7 +1032,7 @@ export struct HarmonyLoginPage {
             .fontSize(15)
             .fontColor([this.activeNoticeTint()])
           Text(this.activeNoticeText())
-            .fontSize(12.5)
+            .fontSize(12)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
         }
@@ -1233,7 +1233,7 @@ export struct HarmonyLoginPage {
             .fontColor([(!this.loading && !this.cfBusy) ? this.accentHex : mpSecondaryText(this.isDark)])
         }
         Text(harmonyText(this.locale, this.getUIContext(), '通行密钥'))
-          .fontSize(12.5)
+          .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor((!this.loading && !this.cfBusy) ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
           .maxLines(1)
@@ -1272,7 +1272,7 @@ export struct HarmonyLoginPage {
             ])
         }
         Text('Cloudflare')
-          .fontSize(12.5)
+          .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor((!this.loading && !this.passkeyLoading && !this.cfBusy) ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
           .maxLines(1)
@@ -1373,7 +1373,7 @@ export struct HarmonyLoginPage {
 
         if (this.isShortLandscape()) {
           Text(harmonyText(this.locale, this.getUIContext(), '登录'))
-            .fontSize(17)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -1456,7 +1456,7 @@ export struct HarmonyLoginPage {
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                   Text('MoviePilot')
-                    .fontSize(13.5)
+                    .fontSize(14)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(mpSecondaryText(this.isDark))
                 }

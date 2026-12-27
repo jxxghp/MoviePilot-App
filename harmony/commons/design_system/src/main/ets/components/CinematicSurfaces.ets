@@ -304,14 +304,16 @@ export struct NativeBackHeader {
 
       Column({ space: 1 }) {
         Text(this.title)
-          .fontSize(this.isCompact() ? 18 : 20)
+          .fontSize(this.isCompact()
+            ? GeneratedDesignTokens.FONT_SUBPAGE_TITLE_COMPACT_FP
+            : GeneratedDesignTokens.FONT_SUBPAGE_TITLE_FP)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         if (this.subtitle.length > 0) {
           Text(this.subtitle)
-            .fontSize(11)
+            .fontSize(GeneratedDesignTokens.FONT_CAPTION_FP)
             .fontColor(mpSecondaryText(this.isDark))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -486,14 +488,16 @@ export struct HarmonyPageHeader {
 
           Column({ space: 2 }) {
             Text(this.title)
-              .fontSize(this.isCompact() ? 18 : 20)
+              .fontSize(this.isCompact()
+                ? GeneratedDesignTokens.FONT_SUBPAGE_TITLE_COMPACT_FP
+                : GeneratedDesignTokens.FONT_SUBPAGE_TITLE_FP)
               .fontWeight(FontWeight.Bold)
               .fontColor(mpPrimaryText(this.isDark))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             if (this.subtitle.length > 0 && !this.isCompact()) {
               Text(this.subtitle)
-                .fontSize(11.5)
+                .fontSize(GeneratedDesignTokens.FONT_CAPTION_FP)
                 .fontColor(mpSecondaryText(this.isDark))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -523,14 +527,16 @@ export struct HarmonyPageHeader {
 
           Column({ space: 2 }) {
             Text(this.title)
-              .fontSize(this.isCompact() ? 22 : 28)
+              .fontSize(this.isCompact()
+                ? GeneratedDesignTokens.FONT_PAGE_TITLE_COMPACT_FP
+                : GeneratedDesignTokens.FONT_PAGE_TITLE_FP)
               .fontWeight(FontWeight.Bold)
               .fontColor(mpPrimaryText(this.isDark))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             if (this.subtitle.length > 0) {
               Text(this.subtitle)
-                .fontSize(12)
+                .fontSize(GeneratedDesignTokens.FONT_CAPTION_FP)
                 .fontColor(mpSecondaryText(this.isDark))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -604,22 +610,27 @@ export struct HarmonyPillTabBar {
     Column({ space: 5 }) {
       Row() {
         Text(label)
-          .fontSize(equalWidth && this.tabs.length >= 3 ? 13.5 : 14)
+          .fontSize(GeneratedDesignTokens.PILL_TAB_FONT_FP)
           .fontWeight(this.selectedIndex === idx ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(this.selectedIndex === idx ? Color.White : mpSecondaryText(this.isDark))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width(equalWidth ? '100%' : undefined)
-      .constraintSize({ minHeight: 42 })
-      .padding({ left: equalWidth ? 8 : 18, right: equalWidth ? 8 : 18, top: 8, bottom: 8 })
+      .constraintSize({ minHeight: GeneratedDesignTokens.PILL_TAB_MIN_HEIGHT_VP })
+      .padding({
+        left: equalWidth ? 8 : GeneratedDesignTokens.PILL_TAB_PAD_H_VP,
+        right: equalWidth ? 8 : GeneratedDesignTokens.PILL_TAB_PAD_H_VP,
+        top: GeneratedDesignTokens.PILL_TAB_PAD_V_VP,
+        bottom: GeneratedDesignTokens.PILL_TAB_PAD_V_VP
+      })
       .justifyContent(FlexAlign.Center)
-      .borderRadius(21)
+      .borderRadius(GeneratedDesignTokens.PILL_TAB_RADIUS_VP)
       .backgroundColor(this.selectedIndex === idx ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
       .border({
         width: this.selectedIndex === idx ? 0 : 0.65,
         color: this.selectedIndex === idx ? Color.Transparent : HarmonyThemeColors.borderSubtle(this.isDark),
-        radius: 21
+        radius: GeneratedDesignTokens.PILL_TAB_RADIUS_VP
       })
       .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
       .hoverEffect(HoverEffect.Highlight)
@@ -683,17 +694,17 @@ export struct HarmonySegmentedSwitch {
       ForEach(this.options, (label: string, idx: number) => {
         Row() {
           Text(label)
-            .fontSize(13)
+            .fontSize(GeneratedDesignTokens.SEGMENTED_FONT_FP)
             .fontWeight(this.selectedIndex === idx ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(this.selectedIndex === idx ? Color.White : mpSecondaryText(this.isDark))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .layoutWeight(1)
-        .constraintSize({ minHeight: 38 })
-        .padding({ left: 6, right: 6, top: 6, bottom: 6 })
+        .constraintSize({ minHeight: GeneratedDesignTokens.SEGMENTED_MIN_HEIGHT_VP })
+        .padding({ left: 6, right: 6, top: 5, bottom: 5 })
         .justifyContent(FlexAlign.Center)
-        .borderRadius(19)
+        .borderRadius(18)
         .backgroundColor(this.selectedIndex === idx ? this.accentHex : Color.Transparent)
         .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
         .hoverEffect(HoverEffect.Highlight)
@@ -750,7 +761,7 @@ export struct HarmonySheetHeader {
         .onClick(() => this.onCancel())
       }
       Text(this.title)
-        .fontSize(17)
+        .fontSize(GeneratedDesignTokens.FONT_SHEET_TITLE_FP)
         .fontWeight(FontWeight.Bold)
         .fontColor(mpPrimaryText(this.isDark))
         .textAlign(this.cancelText.length > 0 ? TextAlign.Center : TextAlign.Start)
@@ -759,10 +770,10 @@ export struct HarmonySheetHeader {
         .layoutWeight(1)
       if (this.actionText.length > 0) {
         Button(this.actionText)
-          .constraintSize({ minHeight: 36 })
+          .constraintSize({ minHeight: 34 })
           .padding({ left: 14, right: 14, top: 6, bottom: 6 })
-          .borderRadius(18)
-          .fontSize(13)
+          .borderRadius(17)
+          .fontSize(GeneratedDesignTokens.FONT_SUBHEAD_FP)
           .fontWeight(this.actionSecondary ? FontWeight.Medium : FontWeight.Bold)
           .fontColor(this.actionSecondary
             ? mpPrimaryText(this.isDark)
@@ -974,7 +985,7 @@ export struct HarmonyBottomNavBar {
               Column({ space: 2 }) {
                 this.tabIconBuilder(tab, this.selectedTab === tab)
                 Text(harmonyMainTabLabel(tab, this.locale, this.getUIContext()))
-                  .fontSize(10.5)
+                  .fontSize(GeneratedDesignTokens.NAV_LABEL_FONT_FP)
                   .fontWeight(this.selectedTab === tab ? FontWeight.Bold : FontWeight.Medium)
                   .fontColor(this.selectedTab === tab ? this.accentHex : (this.isDark ? '#CCFFFFFF' : '#C4111827'))
               }
@@ -1989,11 +2000,17 @@ export struct NativeAdaptiveBadge {
 
   build() {
     Text(this.text)
-      .fontSize(11)
+      .fontSize(GeneratedDesignTokens.BADGE_FONT_FP)
+      .lineHeight(GeneratedDesignTokens.BADGE_LINE_HEIGHT_FP)
       .fontWeight(FontWeight.Medium)
       .fontColor(this.filled ? Color.White : this.resolvedSoftTextColor())
-      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-      .borderRadius(10)
+      .padding({
+        left: GeneratedDesignTokens.BADGE_PAD_H_VP,
+        right: GeneratedDesignTokens.BADGE_PAD_H_VP,
+        top: GeneratedDesignTokens.BADGE_PAD_V_VP,
+        bottom: GeneratedDesignTokens.BADGE_PAD_V_VP
+      })
+      .borderRadius(GeneratedDesignTokens.BADGE_RADIUS_VP)
       .backgroundColor(this.filled
         ? this.resolvedTint()
         : HarmonyAppearanceStore.withAlpha(this.resolvedTint(), this.isDark ? '29' : '18'))
@@ -2002,13 +2019,13 @@ export struct NativeAdaptiveBadge {
         : {
           width: 0.6,
           color: HarmonyAppearanceStore.withAlpha(this.resolvedTint(), this.isDark ? '42' : '28'),
-          radius: 10
+          radius: GeneratedDesignTokens.BADGE_RADIUS_VP
         })
   }
 }
 
 /**
- * 鸿蒙多维筛选芯片（支持按压即时反馈、键鼠悬停与无障碍选中语义）。
+ * 鸿蒙多维筛选芯片（对齐 shared/design-tokens/typography.json 统一紧凑筛选胶囊尺寸，支持按压反馈、键鼠悬停与无障碍语义）。
  */
 @Component
 export struct NativeAdaptivePill {
@@ -2016,13 +2033,20 @@ export struct NativeAdaptivePill {
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @Prop title: string = '';
   @Prop selected: boolean = false;
+  @Prop leadingSymbol: string = '';
   @Prop trailingSymbol: string = '';
   onTap: () => void = () => {};
 
   build() {
-    Row({ space: 4 }) {
+    Row({ space: 5 }) {
+      if (this.leadingSymbol.length > 0) {
+        SymbolGlyph($r(this.leadingSymbol))
+          .fontSize(14)
+          .fontColor([this.selected ? Color.White : mpPrimaryText(this.isDark)])
+      }
       Text(this.title)
-        .fontSize(13)
+        .fontSize(GeneratedDesignTokens.FILTER_CHIP_FONT_FP)
+        .lineHeight(GeneratedDesignTokens.FILTER_CHIP_LINE_HEIGHT_FP)
         .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
         .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
         .maxLines(1)
@@ -2033,9 +2057,14 @@ export struct NativeAdaptivePill {
           .fontColor([this.selected ? Color.White : mpPrimaryText(this.isDark)])
       }
     }
-      .constraintSize({ minHeight: 34 })
-      .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-      .borderRadius(16)
+      .constraintSize({ minHeight: GeneratedDesignTokens.FILTER_CHIP_MIN_HEIGHT_VP })
+      .padding({
+        left: GeneratedDesignTokens.FILTER_CHIP_PAD_H_VP,
+        right: GeneratedDesignTokens.FILTER_CHIP_PAD_H_VP,
+        top: GeneratedDesignTokens.FILTER_CHIP_PAD_V_VP,
+        bottom: GeneratedDesignTokens.FILTER_CHIP_PAD_V_VP
+      })
+      .borderRadius(GeneratedDesignTokens.FILTER_CHIP_RADIUS_VP)
       .backgroundColor(this.selected ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
       .animation({ duration: HarmonyMotionTokens.DURATION_INSTANT, curve: HarmonyMotionTokens.CURVE_STANDARD })
       .hoverEffect(HoverEffect.Highlight)
@@ -2045,7 +2074,7 @@ export struct NativeAdaptivePill {
           .outline({ width: 0, color: Color.Transparent })
         },
         focused: {
-          .outline({ width: 2, color: this.accentHex, radius: 16 })
+          .outline({ width: 2, color: this.accentHex, radius: GeneratedDesignTokens.FILTER_CHIP_RADIUS_VP })
         }
       })
       .accessibilitySelected(this.selected)

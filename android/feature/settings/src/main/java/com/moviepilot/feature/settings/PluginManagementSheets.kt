@@ -106,7 +106,7 @@ private fun PluginAboutSheet(
     NativeGlassSheet(onDismissRequest = { if (!sourceBusy) onDismiss() }) {
         LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
-                Text(if (historyOnly) "版本历史 · ${plugin.name}" else "关于 · ${plugin.name}", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                Text(if (historyOnly) "版本历史 · ${plugin.name}" else "关于 · ${plugin.name}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
             }
             if (!historyOnly) {
                 item {
@@ -220,7 +220,7 @@ private fun PluginCloneSheet(
     LaunchedEffect(plugin.id) { if (!isClone) loadRestorable() }
     NativeGlassSheet(onDismissRequest = { if (!busy) onDismiss() }) {
         LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { Text("分身 · ${plugin.name}", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary) }
+            item { Text("分身 · ${plugin.name}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary) }
             if (isClone) {
                 item { Text("分身不能再次创建分身，请回到源插件「${pluginManagementSourceId(plugin)}」操作。", color = colors.warning) }
             } else if (completed != null) {

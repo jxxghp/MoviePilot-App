@@ -282,12 +282,12 @@ export struct PluginAboutSheet {
       Column({ space: 2 }) {
         if (title.length > 0) {
           Text(title)
-            .fontSize(12.5)
+            .fontSize(12)
             .fontWeight(FontWeight.Bold)
             .fontColor(tintHex)
         }
         Text(message)
-          .fontSize(12.5)
+          .fontSize(12)
           .lineHeight(18)
           .fontColor(title.length > 0 ? mpSecondaryText(this.isDark) : mpPrimaryText(this.isDark))
       }
@@ -296,7 +296,7 @@ export struct PluginAboutSheet {
 
       if (actionLabel.length > 0) {
         Text(actionLabel)
-          .fontSize(12.5)
+          .fontSize(12)
           .fontWeight(FontWeight.Bold)
           .fontColor(tintHex)
           .padding({ left: 8, right: 4, top: 4, bottom: 4 })
@@ -316,7 +316,7 @@ export struct PluginAboutSheet {
   private metadataRow(label: string, badgeText: string, badgeTint: string, valueText: string, mono: boolean = false) {
     Row({ space: 8 }) {
       Text(label)
-        .fontSize(12.5)
+        .fontSize(12)
         .fontColor(mpSecondaryText(this.isDark))
       Blank().layoutWeight(1)
       if (badgeText.length > 0) {
@@ -345,7 +345,7 @@ export struct PluginAboutSheet {
       Column({ space: 3 }) {
         Row({ space: 6 }) {
           Text(pluginSourceKeyLabel(candidate.sourceKey))
-            .fontSize(13.5)
+            .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor(mpPrimaryText(this.isDark))
             .maxLines(1)
@@ -496,7 +496,7 @@ export struct PluginAboutSheet {
                   ? '插件只会从已绑定仓库接收更新。'
                   : '当前插件尚未绑定在线仓库，请从下方选择后确认绑定。')
             )
-              .fontSize(12.5)
+              .fontSize(12)
               .lineHeight(18)
               .fontColor(mpSecondaryText(this.isDark))
               .width('100%')
@@ -541,7 +541,7 @@ export struct PluginAboutSheet {
                 )
               } else if (this.actionCandidates().length === 0) {
                 Text(this.isBound() ? '暂无其他可用在线仓库' : '当前没有可用于绑定的在线仓库')
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontColor(mpSecondaryText(this.isDark))
                   .width('100%')
               } else if (!this.choicesOpen) {
@@ -549,7 +549,7 @@ export struct PluginAboutSheet {
                   .width('100%')
                   .height(44)
                   .borderRadius(22)
-                  .fontSize(14.5)
+                  .fontSize(15)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.accentHex)
                   .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, '1F'))
@@ -561,7 +561,7 @@ export struct PluginAboutSheet {
               } else {
                 Column({ space: 8 }) {
                   Text('选择目标在线仓库')
-                    .fontSize(12.5)
+                    .fontSize(12)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpSecondaryText(this.isDark))
                     .width('100%')

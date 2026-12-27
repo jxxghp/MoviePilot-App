@@ -1040,7 +1040,7 @@ export struct HarmonySubscriptionsPage {
         .fontColor(tintHex)
         .maxLines(1)
       Text(label)
-        .fontSize(11.5)
+        .fontSize(12)
         .fontColor(mpSecondaryText(this.isDark))
         .maxLines(1)
       if (progressPct >= 0) {
@@ -1090,7 +1090,7 @@ export struct HarmonySubscriptionsPage {
               cornerRadius: 4
             })
             Text(dl.downloader)
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor(mpSecondaryText(this.isDark))
               .maxLines(1)
           }
@@ -1120,7 +1120,7 @@ export struct HarmonySubscriptionsPage {
       if (dl.filePath.length > 0) {
         Column({ space: 6 }) {
           Text(dl.filePath)
-            .fontSize(11.5)
+            .fontSize(12)
             .lineHeight(16)
             .fontColor(mpSecondaryText(this.isDark))
             .width('100%')
@@ -1130,7 +1130,7 @@ export struct HarmonySubscriptionsPage {
               .fontSize(12)
               .fontColor([this.accentHex])
             Text('复制路径')
-              .fontSize(11.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.accentHex)
           }
@@ -1192,7 +1192,7 @@ export struct HarmonySubscriptionsPage {
               .fontSize(12)
               .fontColor([mpPrimaryText(this.isDark)])
             Text('复制路径')
-              .fontSize(11.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(mpPrimaryText(this.isDark))
           }
@@ -1208,7 +1208,7 @@ export struct HarmonySubscriptionsPage {
               .fontSize(12)
               .fontColor([Color.White])
             Text('立即播放')
-              .fontSize(11.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Bold)
               .fontColor(Color.White)
           }
@@ -1225,7 +1225,7 @@ export struct HarmonySubscriptionsPage {
               .fontSize(12)
               .fontColor([this.accentHex])
             Text('媒体库详情')
-              .fontSize(11.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.accentHex)
           }
@@ -1239,7 +1239,7 @@ export struct HarmonySubscriptionsPage {
               .fontSize(12)
               .fontColor([Color.White])
             Text('立即播放')
-              .fontSize(11.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Bold)
               .fontColor(Color.White)
           }
@@ -1452,7 +1452,7 @@ export struct HarmonySubscriptionsPage {
                 .fontSize(34)
                 .fontColor([mpSecondaryText(this.isDark)])
               Text('暂无符合筛选条件的关联文件记录')
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontColor(mpSecondaryText(this.isDark))
             }
             .width('100%')
@@ -1480,7 +1480,7 @@ export struct HarmonySubscriptionsPage {
                           filled: true
                         })
                         Text(ep.title || (ep.episodeKey === '0' ? '电影正片' : `第 ${ep.episodeNumber} 集`))
-                          .fontSize(14.5)
+                          .fontSize(15)
                           .fontWeight(FontWeight.Bold)
                           .fontColor(mpPrimaryText(this.isDark))
                           .maxLines(1)
@@ -1495,7 +1495,7 @@ export struct HarmonySubscriptionsPage {
 
                       if (ep.description.length > 0) {
                         Text(ep.description)
-                          .fontSize(11.5)
+                          .fontSize(12)
                           .lineHeight(16)
                           .fontColor(mpSecondaryText(this.isDark))
                           .maxLines(2)
@@ -1812,7 +1812,7 @@ export struct HarmonySubscriptionsPage {
               }
               if (item.media.vote > 0) {
                 Text(item.media.vote.toFixed(1))
-                  .fontSize(10.5)
+                  .fontSize(10)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Color.White)
                   .padding({ left: 6, right: 6, top: 2, bottom: 2 })
@@ -1902,7 +1902,7 @@ export struct HarmonySubscriptionsPage {
             Column({ space: 10 }) {
               SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
               Text('暂时无法载入订阅历史').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-              Text('请检查网络连接或点击重试').fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
+              Text('请检查网络连接或点击重试').fontSize(12).fontColor(mpSecondaryText(this.isDark))
               NativeAdaptivePill({
                 title: '重试',
                 selected: true,
@@ -1929,7 +1929,7 @@ export struct HarmonySubscriptionsPage {
             Column({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.clock')).fontSize(38).fontColor([mpSecondaryText(this.isDark)])
               Text('没有已完成的订阅').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
-              Text('完成的订阅会显示在这里').fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
+              Text('完成的订阅会显示在这里').fontSize(12).fontColor(mpSecondaryText(this.isDark))
             }
             .width('100%')
             .constraintSize({ minHeight: '100%' })
@@ -1974,7 +1974,7 @@ export struct HarmonySubscriptionsPage {
                     Column({ space: 6 }) {
                       Row({ space: 8 }) {
                         Text(sub.name)
-                          .fontSize(15.5)
+                          .fontSize(16)
                           .fontWeight(FontWeight.Bold)
                           .fontColor(mpPrimaryText(this.isDark))
                           .maxLines(2)
@@ -2366,7 +2366,7 @@ export struct HarmonySubscriptionsPage {
                         Column({ space: 6 }) {
                           Row({ space: 6 }) {
                             Text(sh.shareTitle || sh.name)
-                              .fontSize(14.5)
+                              .fontSize(15)
                               .fontWeight(FontWeight.Bold)
                               .fontColor(mpPrimaryText(this.isDark))
                               .maxLines(1)
@@ -2820,7 +2820,7 @@ struct HarmonySubscribeRowCard {
         Column({ space: 6 }) {
           Row({ space: 8 }) {
             Text(`${this.sub.name}${this.sub.type === '电视剧' && this.sub.hasSeason !== false && this.sub.season >= 0 ? ' S' + String(this.sub.season).padStart(2, '0') : ''}`)
-              .fontSize(15.5)
+              .fontSize(16)
               .fontWeight(FontWeight.Bold)
               .fontColor('#F8FAFC')
               .textShadow({ radius: 4, color: '#8C000000', offsetX: 0, offsetY: 1 })
@@ -2866,7 +2866,7 @@ struct HarmonySubscribeRowCard {
 
           if (this.sub.totalEpisode > 0) {
             Text(`已更新 ${RustCoreBridge.computeSubscribeProgress(this.sub.totalEpisode, this.sub.lackEpisode).label}`)
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor('#DBF8FAFC')
               .textShadow({ radius: 3, color: '#73000000', offsetX: 0, offsetY: 1 })
               .width('100%')

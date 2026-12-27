@@ -408,7 +408,7 @@ internal fun PluginSourceBindingContent(
                                 )
                                 Text(
                                     text = localCandidate.localDisplayPath ?: "已配置本地来源",
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = colors.textSecondary,
                                     maxLines = 1,
@@ -424,7 +424,7 @@ internal fun PluginSourceBindingContent(
                             bound -> "插件只会从已绑定仓库接收更新。"
                             else -> "当前插件尚未绑定在线仓库，请从下方选择后确认绑定。"
                         },
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = colors.textSecondary,
                     )
@@ -473,7 +473,7 @@ internal fun PluginSourceBindingContent(
                         } else if (candidates.isEmpty()) {
                             Text(
                                 text = if (bound) "暂无其他可用在线仓库" else "当前没有可用于绑定的在线仓库",
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 color = colors.textMuted,
                             )
                         } else if (!choicesOpen) {
@@ -507,7 +507,7 @@ internal fun PluginSourceBindingContent(
                             ) {
                                 Text(
                                     text = "选择目标在线仓库",
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = colors.textSecondary,
                                 )
@@ -558,7 +558,7 @@ internal fun PluginSourceBindingContent(
                                             ) {
                                                 Text(
                                                     text = pluginSourceKeyLabel(candidate.sourceKey),
-                                                    fontSize = 13.5.sp,
+                                                    fontSize = 14.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = colors.textPrimary,
                                                     maxLines = 1,
@@ -633,7 +633,7 @@ private fun SourceMetadataRow(
     ) {
         Text(
             text = label,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             color = colors.textSecondary,
         )
         Spacer(Modifier.weight(1f))
@@ -682,14 +682,14 @@ private fun SourceStatusCallout(
             if (!title.isNullOrBlank()) {
                 Text(
                     text = title,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = tint,
                 )
             }
             Text(
                 text = message,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 lineHeight = 18.sp,
                 color = if (title.isNullOrBlank()) colors.textPrimary else colors.textSecondary,
             )
@@ -700,7 +700,7 @@ private fun SourceStatusCallout(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 modifier = Modifier.heightIn(min = 32.dp),
             ) {
-                Text(actionLabel, color = tint, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(actionLabel, color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

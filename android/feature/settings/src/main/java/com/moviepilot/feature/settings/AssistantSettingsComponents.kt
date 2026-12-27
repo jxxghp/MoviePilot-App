@@ -135,7 +135,7 @@ internal fun LlmProviderAuthSheet(
         ) {
             Text("$providerName 授权", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             session.instructions?.takeIf { it.isNotBlank() }?.let {
-                Text(it, color = colors.textSecondary, fontSize = 13.5.sp)
+                Text(it, color = colors.textSecondary, fontSize = 14.sp)
             }
             if (openFailed) {
                 Text("无法自动打开授权页面，请手动点击下方按钮重试。", color = colors.danger, fontSize = 13.sp)
@@ -270,7 +270,7 @@ internal fun LlmModelPickerSheet(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(item.name, color = colors.textPrimary, fontSize = 14.5.sp)
+                                Text(item.name, color = colors.textPrimary, fontSize = 15.sp)
                                 val meta = buildString {
                                     append(item.id)
                                     item.contextTokensK?.let { append(" · ${it}K") }
@@ -278,7 +278,7 @@ internal fun LlmModelPickerSheet(
                                 Text(meta, color = colors.textSecondary, fontSize = 12.sp)
                             }
                             if (item.id == selectedId) {
-                                Text("已选", color = colors.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("已选", color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -359,7 +359,7 @@ internal fun AgentMcpSettingsSheet(
             }
             if (errorMessage.isNotEmpty()) Text(errorMessage, color = colors.danger, fontSize = 13.sp)
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Text("配置外部 MCP 服务器并测试工具", color = colors.textSecondary, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                Text("配置外部 MCP 服务器并测试工具", color = colors.textSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 OutlinedButton(onClick = { entries = entries + EditableMcpEntry(AgentMcpServerConfig()) }) {
                     Text("添加")
                 }
@@ -431,9 +431,9 @@ internal fun AgentMcpSettingsSheet(
                         testStates[id]?.takeIf { it.message.isNotEmpty() }?.let { feedback ->
                             NativeFormDivider()
                             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(feedback.message, color = if (feedback.success) colors.success else colors.danger, fontSize = 12.5.sp)
+                                Text(feedback.message, color = if (feedback.success) colors.success else colors.danger, fontSize = 12.sp)
                                 if (feedback.tools.isNotEmpty()) {
-                                    Text("工具：" + feedback.tools.joinToString("、") { it.agentToolName }, color = colors.textSecondary, fontSize = 11.5.sp)
+                                    Text("工具：" + feedback.tools.joinToString("、") { it.agentToolName }, color = colors.textSecondary, fontSize = 12.sp)
                                 }
                             }
                         }

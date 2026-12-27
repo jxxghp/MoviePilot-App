@@ -240,7 +240,7 @@ export struct HarmonySubscribeCalendar {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (item.episodeTitle.length > 0) {
             Text(item.episodeTitle)
-              .fontSize(12.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(mpSecondaryText(this.isDark))
               .maxLines(1)
@@ -248,7 +248,7 @@ export struct HarmonySubscribeCalendar {
           }
           if (item.subscription.description.length > 0) {
             Text(item.subscription.description)
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor(mpSecondaryText(this.isDark))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })

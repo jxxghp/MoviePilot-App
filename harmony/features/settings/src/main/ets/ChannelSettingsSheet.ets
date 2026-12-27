@@ -1236,7 +1236,7 @@ export struct ChannelSettingsSheet {
 
       if (this.feedback.length > 0) {
         Text(this.feedback)
-          .fontSize(12.5)
+          .fontSize(12)
           .fontColor(this.feedbackErr ? '#E84855' : '#34C759')
           .width('100%')
       }
@@ -1489,7 +1489,7 @@ export struct ChannelSettingsSheet {
       if (this.currentConnection()!.credentialStatus === 'verification_required') {
         CinematicPanel({ panelPadding: 12, cornerRadius: 14 }) {
           Text('警告：平台凭据身份待核验，该连接已暂停实际收发。请使用下方「凭据核验与轮换」重新提交有效凭据。')
-            .fontSize(12.5).fontColor('#E84855').lineHeight(18).width('100%')
+            .fontSize(12).fontColor('#E84855').lineHeight(18).width('100%')
         }
       }
 
@@ -1513,7 +1513,7 @@ export struct ChannelSettingsSheet {
       if (this.connLoading) {
         Row({ space: 8 }) {
           LoadingProgress().width(18).height(18).color(this.accentHex)
-          Text('正在读取平台连接配置…').fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
+          Text('正在读取平台连接配置…').fontSize(12).fontColor(mpSecondaryText(this.isDark))
         }.width('100%')
       } else {
         if (providerConnectionFields(this.currentConnection()!.provider, this.connWechatMode).length > 0) {
@@ -1671,7 +1671,7 @@ export struct ChannelSettingsSheet {
       } else if (this.notifRules.length === 0) {
         CinematicPanel({ panelPadding: 16, cornerRadius: 16 }) {
           Text('暂无投递规则，点击右上角「+ 新增规则」添加。')
-            .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%').textAlign(TextAlign.Center)
+            .fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%').textAlign(TextAlign.Center)
         }
       } else {
         ForEach(this.notifRules, (rule: MpNotificationRule, rIdx: number) => {
@@ -1680,7 +1680,7 @@ export struct ChannelSettingsSheet {
               Column({ space: 4 }) {
                 Row({ space: 6 }) {
                   Text(rule.name || `规则 ${rIdx + 1}`)
-                    .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                    .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                   NativeAdaptiveBadge({
                     text: rule.enabled ? notificationTargetKindLabel(rule.kind) : '已停用',
                     tintHex: rule.enabled ? '#34C759' : '#8E8E93'
@@ -1710,7 +1710,7 @@ export struct ChannelSettingsSheet {
         HarmonyFormSectionHeader({ title: `启用消息类型（已选 ${visibleChannelMessages(this.notifMessageTypes, this.resourceSearchEnable, this.appAgentEnabled).length} 项）` })
         Blank()
         Text(this.allMessagesSelected() ? '清空' : '全选')
-          .fontSize(12.5).fontColor(this.accentHex)
+          .fontSize(12).fontColor(this.accentHex)
           .onClick(() => {
             const avail = visibleChannelMessages(CHANNEL_MESSAGE_TYPES, this.resourceSearchEnable, this.appAgentEnabled);
             this.notifMessageTypes = toggleVisibleMessages(this.notifMessageTypes, avail);
@@ -1736,7 +1736,7 @@ export struct ChannelSettingsSheet {
     CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
       Column({ space: 12 }) {
         Text(this.notifRuleEditIdx >= 0 ? '编辑投递规则' : '新增投递规则')
-          .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
+          .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         HarmonyFormInputRow({
           label: '规则名称',
           value: this.draftRuleName,
@@ -1749,7 +1749,7 @@ export struct ChannelSettingsSheet {
           onChange: (v: boolean) => { this.draftRuleEnabled = v; }
         })
 
-        Text('接收对象类型').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        Text('接收对象类型').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
         Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
           ForEach(this.allowedTargetKinds(), (kind: string) => {
             NativeAdaptivePill({
@@ -1767,7 +1767,7 @@ export struct ChannelSettingsSheet {
 
         if (notificationTargetNeedsAddress(this.draftRuleKind)) {
           if (this.draftRuleKind === 'account' && this.ruleAccounts.length > 0) {
-            Text('选择目标账号').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+            Text('选择目标账号').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
             Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
               ForEach(this.ruleAccounts, (acc: MpNotificationRuleAccount) => {
                 NativeAdaptivePill({
@@ -1796,7 +1796,7 @@ export struct ChannelSettingsSheet {
           })
         }
 
-        Text('通知范围（空选表示跟随全局范围）').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        Text('通知范围（空选表示跟随全局范围）').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
         Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
           ForEach(allowedAudiencesForTargetKind(this.draftRuleKind), (aud: string) => {
             NativeAdaptivePill({
@@ -1809,7 +1809,7 @@ export struct ChannelSettingsSheet {
           }, (aud: string) => `raud_${this.draftRuleKind}_${aud}`)
         }.width('100%')
 
-        Text('消息类型（至少选 1 项）').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        Text('消息类型（至少选 1 项）').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
         Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
           ForEach(visibleChannelMessages(CHANNEL_MESSAGE_TYPES, this.resourceSearchEnable, this.appAgentEnabled), (mt: string) => {
             NativeAdaptivePill({
@@ -1991,7 +1991,7 @@ export struct ChannelSettingsSheet {
           placeholder: '选填',
           onChange: (v: string) => { this.draftInterName = v; }
         })
-        Text('匹配条件类型').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+        Text('匹配条件类型').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
         Row({ space: 8 }) {
           ForEach(this.allowedInteractionRuleKinds(), (k: string) => {
             NativeAdaptivePill({
@@ -2013,7 +2013,7 @@ export struct ChannelSettingsSheet {
           })
         }
         if (this.interRuleEditorMode === 'admission') {
-          Text('授予能力范围').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          Text('授予能力范围').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
             ForEach(CHANNEL_SCOPE_OPTIONS.filter((opt: ChannelLabeledOption) => visibleChannelScopes([opt.value], this.resourceSearchEnable).length > 0), (sc: ChannelLabeledOption) => {
               NativeAdaptivePill({
@@ -2085,7 +2085,7 @@ export struct ChannelSettingsSheet {
           if (visibleChannelMessages([sw.type], this.resourceSearchEnable, this.appAgentEnabled).length > 0) {
           CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
             Column({ space: 8 }) {
-              Text(sw.type).fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
+              Text(sw.type).fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
               Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
                 ForEach(GLOBAL_SWITCH_ACTION_OPTIONS, (opt: ChannelLabeledOption) => {
                   NativeAdaptivePill({

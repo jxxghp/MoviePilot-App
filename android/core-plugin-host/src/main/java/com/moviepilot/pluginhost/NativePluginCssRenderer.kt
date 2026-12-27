@@ -166,7 +166,7 @@ private fun RenderStyledNode(
                         enabled = isEnabled,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     ) {
-                        Text(label, color = tint, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        Text(label, color = tint, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     }
                 } else {
                     Button(
@@ -184,7 +184,7 @@ private fun RenderStyledNode(
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(5.dp))
                         }
-                        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
@@ -470,7 +470,7 @@ private fun StyledDetailsDisclosure(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(summaryText, color = colors.accent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            Text(summaryText, color = colors.accent, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.width(3.dp))
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,

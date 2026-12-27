@@ -488,13 +488,13 @@ fun SubscriptionsScreen(
                     Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                     Box(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
                         if (filterKeyword.isEmpty()) {
-                            Text("按片名、年份或订阅者过滤…", color = colors.textMuted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("按片名、年份或订阅者过滤…", color = colors.textMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         BasicTextField(
                             value = filterKeyword,
                             onValueChange = { filterKeyword = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
                             cursorBrush = SolidColor(colors.accent),
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -546,7 +546,7 @@ fun SubscriptionsScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
-                                    Text("当前分类暂无订阅条目", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("当前分类暂无订阅条目", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                     Text("可点击底栏「搜索」添加影视剧，或点击左上角「订阅广场」发现热门分享。", color = colors.textSecondary, fontSize = 13.sp, textAlign = TextAlign.Center)
                                 }
                             }
@@ -787,11 +787,11 @@ fun SubscriptionsScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(target.name, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(target.name, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
                     listOfNotNull(target.year.takeIf(String::isNotBlank), target.type, if (target.state == "S") "已暂停" else "订阅中").joinToString(" · "),
                     color = colors.textSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(4.dp))
                 CinematicPanel(padding = 4.dp, showsShadow = false) {
@@ -1879,7 +1879,7 @@ fun CalendarScreen(
                 Text(
                     text = "${selectedDate.format(dateFmt)} 播出",
                     color = colors.textPrimary,
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 if (dayItems.isNotEmpty()) {
@@ -1918,7 +1918,7 @@ fun CalendarScreen(
                                 ) {
                                     Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(34.dp))
                                     Text("当日暂无订阅剧集更新", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("可切换上方带圆点的日期查看近期排播单集", color = colors.textMuted, fontSize = 12.5.sp)
+                                    Text("可切换上方带圆点的日期查看近期排播单集", color = colors.textMuted, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -2848,7 +2848,7 @@ fun SubscribeFilesSheet(
                                 Text(
                                     text = sub?.name?.ifBlank { "订阅 #$subscribeId" } ?: "订阅 #$subscribeId",
                                     color = colors.textPrimary,
-                                    fontSize = 17.sp,
+                                    fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
@@ -2904,7 +2904,7 @@ fun SubscribeFilesSheet(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(statLabel, color = colors.textMuted, fontSize = 11.5.sp)
+                                            Text(statLabel, color = colors.textMuted, fontSize = 12.sp)
                                             NativeSkeletonBlock(
                                                 cornerRadius = 4.dp,
                                                 role = SkeletonSurfaceRole.Bar,
@@ -3074,7 +3074,7 @@ fun SubscribeFilesSheet(
                                             "暂无下载任务文件"
                                         },
                                         color = colors.textMuted,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 12.sp,
                                     )
                                 } else {
                                     group.download.forEachIndexed { idx, dl ->
@@ -3094,7 +3094,7 @@ fun SubscribeFilesSheet(
                                             "暂未入库媒体文件"
                                         },
                                         color = colors.textMuted,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 12.sp,
                                     )
                                 } else {
                                     group.library.forEachIndexed { idx, lib ->
@@ -3156,8 +3156,8 @@ private fun SubscribeProgressStatCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, color = colors.textMuted, fontSize = 11.5.sp)
-            Text(valueText, color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = colors.textMuted, fontSize = 12.sp)
+            Text(valueText, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         Box(
             modifier = Modifier
@@ -3255,7 +3255,7 @@ private fun DownloadFileEntryCard(
                 Text(
                     text = dl.filePath,
                     color = colors.textSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     lineHeight = 16.sp,
                 )
@@ -3336,7 +3336,7 @@ private fun LibraryFileEntryCard(
                 Text(
                     text = lib.filePath,
                     color = colors.textSecondary,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     lineHeight = 16.sp,
                 )
@@ -3696,7 +3696,7 @@ fun SubscribeHistoryScreen(
                                         .padding(vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Text("正在加载更多…", color = colors.textSecondary, fontSize = 12.5.sp)
+                                    Text("正在加载更多…", color = colors.textSecondary, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -3853,7 +3853,7 @@ private fun SubscribeHistoryItemCard(
                     Text(
                         text = item.name,
                         color = colors.textPrimary,
-                        fontSize = 15.5.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -3896,7 +3896,7 @@ private fun SubscribeHistoryItemCard(
                                 Text(
                                     text = " ${String.format("%.1f", item.vote)}",
                                     color = colors.warning,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -3908,7 +3908,7 @@ private fun SubscribeHistoryItemCard(
                     Text(
                         text = item.description,
                         color = colors.textSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )

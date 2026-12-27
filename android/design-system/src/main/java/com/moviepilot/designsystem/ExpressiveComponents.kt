@@ -55,7 +55,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,18 +104,24 @@ fun ExpressiveHeaderActionButton(
     onClick: () -> Unit,
     containerColor: Color = LocalMoviePilotColors.current.headerButtonBg,
     contentColor: Color = LocalMoviePilotColors.current.headerButtonFg,
-    size: Dp = if (AdaptiveDeviceLayout.isCompactHeight()) 38.dp else 44.dp,
+    size: Dp = if (AdaptiveDeviceLayout.isCompactHeight()) {
+        GeneratedDesignTokens.Controls.HEADER_BTN_COMPACT_SIZE_DP.dp
+    } else {
+        GeneratedDesignTokens.Controls.HEADER_BTN_SIZE_DP.dp
+    },
     modifier: Modifier = Modifier,
 ) {
-    val iconSz = if (size <= 38.dp) 20.dp else 22.dp
+    val iconSz = if (size <= GeneratedDesignTokens.Controls.HEADER_BTN_COMPACT_SIZE_DP.dp) {
+        GeneratedDesignTokens.Controls.HEADER_ICON_COMPACT_SIZE_DP.dp
+    } else {
+        GeneratedDesignTokens.Controls.HEADER_ICON_SIZE_DP.dp
+    }
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .size(size),
+        modifier = modifier.size(size),
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
             Icon(
@@ -266,7 +271,11 @@ fun ExpressiveTintedScaffold(
                             Text(
                                 text = title,
                                 color = colors.headerTitle,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = if (onBack == null) {
+                                    MaterialTheme.typography.headlineMedium
+                                } else {
+                                    MaterialTheme.typography.titleLarge
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
@@ -382,8 +391,13 @@ fun ExpressivePillTabRow(
         Box(
             modifier = itemModifier
                 .then(if (scrollable) Modifier else Modifier.fillMaxWidth())
-                .minimumInteractiveComponentSize()
-                .heightIn(min = if (compactHeight) 36.dp else 42.dp)
+                .heightIn(
+                    min = if (compactHeight) {
+                        GeneratedDesignTokens.Controls.PILL_TAB_COMPACT_HEIGHT_DP.dp
+                    } else {
+                        GeneratedDesignTokens.Controls.PILL_TAB_MIN_HEIGHT_DP.dp
+                    },
+                )
                 .clip(CircleShape)
                 .background(bg, CircleShape)
                 .then(
@@ -400,25 +414,25 @@ fun ExpressivePillTabRow(
                 )
                 .padding(
                     horizontal = when {
-                        denseEqualRow -> 10.dp
-                        compactHeight -> if (customIcon != null) 14.dp else 16.dp
-                        else -> if (customIcon != null) 16.dp else 18.dp
+                        denseEqualRow -> 8.dp
+                        compactHeight -> 12.dp
+                        else -> GeneratedDesignTokens.Controls.PILL_TAB_PAD_H_DP.dp
                     },
-                    vertical = if (compactHeight) 5.dp else 9.dp,
+                    vertical = if (compactHeight) 5.dp else GeneratedDesignTokens.Controls.PILL_TAB_PAD_V_DP.dp,
                 ),
             contentAlignment = Alignment.Center,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (compactHeight || denseEqualRow) 5.dp else 7.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compactHeight || denseEqualRow) 5.dp else 6.dp),
             ) {
                 customIcon?.invoke()
                 Text(
                     text = label,
                     color = fg,
                     style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = if (compactHeight || denseEqualRow) 13.sp else 14.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = GeneratedDesignTokens.Controls.PILL_TAB_FONT_SP.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     ),
                     maxLines = 1,
                     softWrap = false,
@@ -476,14 +490,14 @@ fun ExpressiveActionPill(
         shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
-        modifier = modifier.heightIn(min = 42.dp),
+        modifier = modifier.heightIn(min = GeneratedDesignTokens.Controls.PILL_TAB_MIN_HEIGHT_DP.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(18.dp))
+            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(16.dp))
             Text(label, color = contentColor, style = MaterialTheme.typography.labelLarge)
         }
     }

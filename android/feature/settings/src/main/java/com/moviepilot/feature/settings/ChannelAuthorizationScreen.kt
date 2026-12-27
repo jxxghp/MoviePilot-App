@@ -311,7 +311,7 @@ fun ChannelAuthorizationScreen(
                         }
 
                         codeError?.let { err ->
-                            Text(err, color = colors.warning, fontSize = 12.5.sp)
+                            Text(err, color = colors.warning, fontSize = 12.sp)
                         }
 
                         Button(
@@ -729,7 +729,7 @@ fun ChannelAuthorizationScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("将在同一事务中对已选中的 ${targets.size} 条渠道记录执行「$actionTitle」操作。")
                     if (action == "approve") {
-                        Text("批量通过授予普通成员权限：", fontSize = 12.5.sp, color = colors.textSecondary)
+                        Text("批量通过授予普通成员权限：", fontSize = 12.sp, color = colors.textSecondary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             CHANNEL_INTERACTION_SCOPES.forEach { (sc, label) ->
                                 val sel = sc in approveScopes
@@ -847,10 +847,10 @@ private fun ChannelMemberEditorSheet(
             )
 
             if (existing == null) {
-                Text("选择目标交互渠道", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("选择目标交互渠道", color = colors.textSecondary, fontSize = 12.sp)
                 if (enabledChannels.isEmpty()) {
                     CinematicPanel(padding = 12.dp, showsShadow = false) {
-                        Text("暂无已开启机器人交互的通知渠道，请先在「通知渠道」中启用至少一个支持交互的连接。", color = colors.warning, fontSize = 12.5.sp)
+                        Text("暂无已开启机器人交互的通知渠道，请先在「通知渠道」中启用至少一个支持交互的连接。", color = colors.warning, fontSize = 12.sp)
                     }
                 } else {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -894,7 +894,7 @@ private fun ChannelMemberEditorSheet(
                         )
                     }
                 }
-                Text("授权状态", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("授权状态", color = colors.textSecondary, fontSize = 12.sp)
                 NativeSegmentedControl(
                     options = listOf("已授权", "已停用", "已拒绝"),
                     selectedIndex = when (status) {
@@ -912,7 +912,7 @@ private fun ChannelMemberEditorSheet(
                 )
             }
 
-            Text("成员角色", color = colors.textSecondary, fontSize = 12.5.sp)
+            Text("成员角色", color = colors.textSecondary, fontSize = 12.sp)
             NativeSegmentedControl(
                 options = listOf("普通成员", "渠道管理员"),
                 selectedIndex = if (role == "admin") 1 else 0,
@@ -934,7 +934,7 @@ private fun ChannelMemberEditorSheet(
             }
 
             if (role != "admin") {
-                Text("允许操作范围（至少选 1 项）", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("允许操作范围（至少选 1 项）", color = colors.textSecondary, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CHANNEL_INTERACTION_SCOPES.forEach { (sc, label) ->
                         val sel = sc in scopes

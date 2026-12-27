@@ -178,7 +178,7 @@ fun ServerConnectionScreen(
                     Text(
                         text = statusText,
                         color = colors.textPrimary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         lineHeight = 17.sp,
                         modifier = Modifier.weight(1f),
                     )
@@ -258,7 +258,7 @@ fun ServerConnectionScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(moviePilotText("允许自签名 HTTPS 证书"), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(moviePilotText("内网 NAS 或私有证书环境可开启"), color = colors.textMuted, fontSize = 11.5.sp)
+                            Text(moviePilotText("内网 NAS 或私有证书环境可开启"), color = colors.textMuted, fontSize = 12.sp)
                         }
                         Switch(
                             checked = allowSelfSignedTls,
@@ -349,7 +349,7 @@ fun ServerConnectionScreen(
                     Text(
                         text = moviePilotText("已保存的服务"),
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Box(
@@ -402,7 +402,7 @@ fun ServerConnectionScreen(
                                         Text(
                                             text = entry.name,
                                             color = colors.textPrimary,
-                                            fontSize = 14.5.sp,
+                                            fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -563,7 +563,7 @@ fun ServerConnectionScreen(
                             Text(
                                 text = "MoviePilot",
                                 color = colors.textMuted,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -677,7 +677,7 @@ fun LoginScreen(
             Text(
                 text = serverUrl,
                 color = colors.textSecondary,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -725,7 +725,7 @@ fun LoginScreen(
                     Text(
                         text = statusMessage,
                         color = colors.textPrimary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         lineHeight = 17.sp,
                         modifier = Modifier.weight(1f),
                     )
@@ -800,7 +800,7 @@ fun LoginScreen(
                         ) {
                             Icon(Icons.Outlined.Shield, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
                             Box(modifier = Modifier.weight(1f)) {
-                                if (otpCode.isEmpty()) Text(moviePilotText("6 位动态验证码 (OTP)"), color = colors.textMuted, fontSize = 15.5.sp)
+                                if (otpCode.isEmpty()) Text(moviePilotText("6 位动态验证码 (OTP)"), color = colors.textMuted, fontSize = 16.sp)
                                 BasicTextField(
                                     value = otpCode,
                                     onValueChange = { cancelAuthentication(); otpCode = it },
@@ -1094,7 +1094,7 @@ fun LoginScreen(
                             Text(
                                 text = "MoviePilot",
                                 color = colors.textMuted,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
@@ -1151,7 +1151,7 @@ private fun CompactLoginCheckItem(
         Text(
             text = label,
             color = colors.textPrimary.copy(alpha = 0.88f),
-            fontSize = 13.5.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
         )
@@ -1201,7 +1201,7 @@ private fun CompactCloudflareStatusStrip(
         Text(
             text = statusText,
             color = if (hasSession) colors.success else colors.textSecondary,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1211,7 +1211,7 @@ private fun CompactCloudflareStatusStrip(
             Text(
                 text = moviePilotText("清除"),
                 color = colors.danger,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
                     .clip(CircleShape)
@@ -1239,7 +1239,7 @@ private fun BrandHeaderBlock(compact: Boolean = false) {
     Text(
         text = "MoviePilot",
         color = colors.textPrimary,
-        fontSize = if (compact) 23.sp else 28.sp,
+        fontSize = if (compact) 22.sp else 26.sp,
         fontWeight = FontWeight.Bold,
     )
     Spacer(Modifier.height(4.dp))
@@ -1369,7 +1369,7 @@ private fun SecondaryAuthPillButton(
             Text(
                 text = title,
                 color = if (enabled) colors.textPrimary else colors.textMuted,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

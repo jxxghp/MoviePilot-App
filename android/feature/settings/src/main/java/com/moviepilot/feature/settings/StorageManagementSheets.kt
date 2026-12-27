@@ -235,7 +235,7 @@ internal fun StorageAddSheet(
                 Text(
                     "选择存储类型后将自动创建实例；远程网盘与挂载存储创建后可直接进入配置与授权。",
                     color = colors.textSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     availableCatalog.forEach { opt ->
@@ -278,7 +278,7 @@ internal fun StorageAddSheet(
                 Text(
                     "用于对接插件提供的自定义存储类型；类型标识仅在创建时可编辑，创建后将固定为不可变标识。",
                     color = colors.textSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                 )
                 NativeFormSection(title = "自定义存储信息") {
                     NativeFormInputRow(
@@ -797,7 +797,7 @@ private fun RcloneStorageConfigContent(
             maxLines = 14,
         )
     }
-    errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+    errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(
@@ -880,7 +880,7 @@ private fun AlistStorageConfigContent(
             monospace = true,
         )
     }
-    Text("登录方式", color = colors.textSecondary, fontSize = 12.5.sp)
+    Text("登录方式", color = colors.textSecondary, fontSize = 12.sp)
     NativeSegmentedControl(
         options = listOf("账号密码", "令牌", "访客"),
         selectedIndex = loginModeIndex,
@@ -901,11 +901,11 @@ private fun AlistStorageConfigContent(
         }
         else -> {
             CinematicPanel(padding = 12.dp, showsShadow = false) {
-                Text("访客模式不携带账号或令牌，将仅访问 $title 公开目录。", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("访客模式不携带账号或令牌，将仅访问 $title 公开目录。", color = colors.textSecondary, fontSize = 12.sp)
             }
         }
     }
-    errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+    errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(
@@ -1037,7 +1037,7 @@ private fun SmbStorageConfigContent(
         NativeFormDivider()
         NativeFormInputRow(label = "工作组 / 域", value = domain, onValueChange = { domain = it }, placeholder = "WORKGROUP")
     }
-    errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+    errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedButton(
@@ -1112,7 +1112,7 @@ private fun CustomStorageConfigContent(
         Text(
             "自定义存储的连接参数由对应插件维护，此处可修改存储显示名称。",
             color = colors.textSecondary,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
         )
     }
     NativeFormSection(title = "存储信息") {

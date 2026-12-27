@@ -526,18 +526,25 @@ fun ResourceSearchScreen(
                         )
                     }
                     if (keyword.isNotEmpty()) {
-                        IconButton(onClick = { keyword = "" }) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { keyword = "" },
+                            contentAlignment = Alignment.Center,
+                        ) {
                             Icon(Icons.Rounded.Close, contentDescription = "清空关键词", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                         }
                     }
                     Box {
                         Row(
                             modifier = Modifier
+                                .heightIn(min = 30.dp)
                                 .clip(CircleShape)
                                 .background(if (hasNonDefaultSiteScope) colors.activeIndicator else colors.chipFill)
                                 .border(0.7.dp, if (hasNonDefaultSiteScope) colors.accent else colors.borderSubtle.copy(alpha = 0.55f), CircleShape)
                                 .clickable { showSiteMenu = true }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
@@ -546,11 +553,11 @@ fun ResourceSearchScreen(
                                 imageUrl = singleSiteId?.let { siteIcons[it] },
                                 kind = "site",
                                 value = browseSiteLabel,
-                                size = 15.dp,
+                                size = 14.dp,
                                 cornerRadius = 4.dp,
                             )
                             Text(browseSiteLabel, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "选择站点", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "选择站点", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
                         }
                         DropdownMenu(
                             expanded = showSiteMenu,
@@ -639,12 +646,14 @@ fun ResourceSearchScreen(
                     }
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 32.dp)
                             .clip(CircleShape)
                             .background(colors.accent)
                             .clickable { triggerSearch() }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(if (keyword.isBlank()) "浏览" else "搜索", color = colors.primaryButtonFg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(if (keyword.isBlank()) "浏览" else "搜索", color = colors.primaryButtonFg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -933,26 +942,20 @@ fun ResourceSearchScreen(
                                     }
                                 }
 
-                                // 首部胶囊限制最多 4 枚，避免标签堆砌；次要规格折叠到标题下方单行摘要
+                                // 首部微标限制最多 4 枚，统一走 NativeAdaptiveBadge 紧凑尺寸；次要规格折叠到标题下方单行摘要
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(colors.chipFill)
-                                            .border(0.7.dp, colors.borderSubtle, CircleShape)
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        NativeNetworkEntityLogo(
-                                            imageUrl = siteIconsByName[item.siteName],
-                                            kind = "site",
-                                            value = item.siteName,
-                                            size = 14.dp,
-                                            cornerRadius = 3.dp,
-                                        )
-                                        Text(item.siteName, color = colors.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
+                                    NativeAdaptiveBadge(
+                                        text = item.siteName,
+                                        leadingContent = {
+                                            NativeNetworkEntityLogo(
+                                                imageUrl = siteIconsByName[item.siteName],
+                                                kind = "site",
+                                                value = item.siteName,
+                                                size = 13.dp,
+                                                cornerRadius = 3.dp,
+                                            )
+                                        },
+                                    )
                                     var extraBadgeCount = 0
                                     if (item.resourcePix.isNotBlank() && extraBadgeCount < 3) {
                                         NativeAdaptiveBadge(item.resourcePix, tint = colors.info)
@@ -994,7 +997,7 @@ fun ResourceSearchScreen(
                                     Text(
                                         text = compactMeta,
                                         color = colors.textMuted,
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1134,7 +1137,7 @@ fun ResourceSearchScreen(
                         Text(
                             "选择同规格站点源（已选 ${selectedVariants.size}/${variants.size}）",
                             color = colors.textSecondary,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         NativeAdaptivePill(
@@ -1183,14 +1186,14 @@ fun ResourceSearchScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(variant.siteName, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(variant.siteName, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                         if (variant.downloadvolumefactor == 0.0) {
                                             NativeAdaptiveBadge("免费", tint = colors.success)
                                         }
                                         Text("↑ ${variant.seeders}", color = colors.success, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         Text(formatBytes(variant.size.toDouble()), color = colors.textSecondary, fontSize = 12.sp)
                                     }
-                                    Text(variant.title, color = colors.textMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(variant.title, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (isSelected) {
                                     Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
@@ -1200,7 +1203,7 @@ fun ResourceSearchScreen(
                     }
                 }
 
-                Text("选择下载器", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("选择下载器", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 if (isLoadingOptions && configuredDownloaders.isEmpty()) {
                     NativeInlineChipRowSkeleton(
                         widths = listOf(96.dp, 88.dp, 82.dp),
@@ -1231,14 +1234,14 @@ fun ResourceSearchScreen(
                 }
 
                 if (isLoadingOptions && configuredDirs.isEmpty()) {
-                    Text("常用下载目录预设", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("常用下载目录预设", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     NativeInlineChipRowSkeleton(
                         widths = listOf(104.dp, 132.dp, 112.dp),
                         height = 34.dp,
                         role = SkeletonSurfaceRole.Bar,
                     )
                 } else if (configuredDirs.any { it.downloadPath.isNotBlank() }) {
-                    Text("常用下载目录预设", color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("常用下载目录预设", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         NativeAdaptivePill(
                             title = "自动匹配目录",
@@ -1339,7 +1342,7 @@ fun ResourceSearchScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column {
-                        Text("选择搜索站点（支持多选）", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text("选择搜索站点（支持多选）", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(
                             when (siteScopeMode) {
                                 "all" -> "当前：全部站点（覆盖系统默认搜索范围）"
@@ -1818,11 +1821,11 @@ fun DownloadsScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(displayTitle, color = colors.textPrimary, fontSize = 16.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(displayTitle, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOfNotNull(target.downloader.takeIf(String::isNotBlank), formatBytes(target.size), "${String.format("%.1f", target.progress)}%").joinToString(" · "),
                     color = colors.textSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                 )
                 Spacer(Modifier.height(4.dp))
                 CinematicPanel(padding = 4.dp, showsShadow = false) {

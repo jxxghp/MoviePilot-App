@@ -48,13 +48,13 @@ export struct PlaybackInfoSheet {
         ForEach(this.choices(start, end), (item: PlaybackInfoChoice) => {
           if (item.values.length === 0) {
             Row() {
-              Text(item.title).fontSize(14.5).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
+              Text(item.title).fontSize(15).fontColor(mpPrimaryText(this.isDark)).layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: new PlaybackInfoOptions(this.raw).value(item.key) === 'on' })
                 .selectedColor(this.accentHex).accessibilityText(item.title)
                 .onChange((value: boolean) => this.write(item.key, value ? 'on' : 'off'))
             }.width('100%').height(44).enabled(this.available(item.key)).opacity(this.available(item.key) ? 1 : 0.5)
           } else {
-            Text(item.title).fontSize(14.5).fontColor(mpPrimaryText(this.isDark)).width('100%')
+            Text(item.title).fontSize(15).fontColor(mpPrimaryText(this.isDark)).width('100%')
             HarmonySegmentedSwitch({ options: item.labels,
               selectedIndex: item.values.indexOf(new PlaybackInfoOptions(this.raw).value(item.key)),
               onSelect: (index: number) => this.write(item.key, item.values[index]) })

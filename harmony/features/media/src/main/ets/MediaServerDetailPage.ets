@@ -1117,7 +1117,7 @@ export struct HarmonyMediaServerDetailPage {
           ForEach(this.pendingVersionSources, (src: MpMediaServerSource, idx: number) => {
             Row({ space: 10 }) {
               Text(`${src.name || ('版本 ' + (idx + 1))}${src.sizeBytes > 0 ? ' · ' + formatByteSize(src.sizeBytes) : ''}`)
-                .fontSize(14.5)
+                .fontSize(15)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(mpPrimaryText(this.isDark))
                 .layoutWeight(1)
@@ -1175,7 +1175,7 @@ export struct HarmonyMediaServerDetailPage {
                 .width('100%')
               if (this.subscribeSeason !== undefined) {
                 Text(`第 ${this.subscribeSeason} 季`)
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontColor(mpSecondaryText(this.isDark))
                   .width('100%')
               }
@@ -1274,14 +1274,14 @@ export struct HarmonyMediaServerDetailPage {
 
               Column({ space: 2 }) {
                 Text(tr.title)
-                  .fontSize(14.5)
+                  .fontSize(15)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                 if (tr.subtitle.length > 0) {
                   Text(tr.subtitle)
-                    .fontSize(11.5)
+                    .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1292,7 +1292,7 @@ export struct HarmonyMediaServerDetailPage {
 
               if (tr.durationMs > 0) {
                 Text(formatMediaDurationMs(tr.durationMs))
-                  .fontSize(11.5)
+                  .fontSize(12)
                   .fontColor(mpSecondaryText(this.isDark))
               }
 
@@ -1418,7 +1418,7 @@ export struct HarmonyMediaServerDetailPage {
                     Column({ space: 5 }) {
                       Row() {
                         Text(ep.episodeNumber > 0 ? `E${String(ep.episodeNumber).padStart(2, '0')}` : '单集')
-                          .fontSize(10.5)
+                          .fontSize(10)
                           .fontWeight(FontWeight.Bold)
                           .fontColor(Color.White)
                           .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -1427,7 +1427,7 @@ export struct HarmonyMediaServerDetailPage {
                         Blank()
                         if (ep.durationMs > 0) {
                           Text(formatRuntimeMinutes(ep.durationMs))
-                            .fontSize(10.5)
+                            .fontSize(10)
                             .fontColor('#E6FFFFFF')
                             .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                             .borderRadius(8)
@@ -1462,7 +1462,7 @@ export struct HarmonyMediaServerDetailPage {
                   .shadow({ radius: 10, color: this.isDark ? '#32000000' : '#14000000', offsetY: 4 })
 
                   Text(ep.title.length > 0 ? ep.title : (ep.episodeNumber > 0 ? `第 ${ep.episodeNumber} 集` : '单集'))
-                    .fontSize(13.5)
+                    .fontSize(14)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                     .maxLines(1)
@@ -1480,7 +1480,7 @@ export struct HarmonyMediaServerDetailPage {
 
                   if (ep.overview.length > 0 || ep.premiereDate.length > 0) {
                     Text(ep.overview.length > 0 ? ep.overview : ep.premiereDate)
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor(mpSecondaryText(this.isDark))
                       .lineHeight(16.5)
                       .maxLines(2)
@@ -1556,7 +1556,7 @@ export struct HarmonyMediaServerDetailPage {
                 .shadow({ radius: 10, color: this.isDark ? '#34000000' : '#14000000', offsetY: 4 })
 
                 Text(sim.title)
-                  .fontSize(13.5)
+                  .fontSize(14)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(1)
@@ -1611,7 +1611,7 @@ export struct HarmonyMediaServerDetailPage {
                   .fontSize(14)
                   .fontColor([mpSecondaryText(this.isDark)])
                 Text(lnk.label)
-                  .fontSize(13.5)
+                  .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(mpPrimaryText(this.isDark))
               }
@@ -1647,7 +1647,7 @@ export struct HarmonyMediaServerDetailPage {
           .fontSize(17)
           .fontColor([mpPrimaryText(this.isDark)])
         Text('视频')
-          .fontSize(15.5)
+          .fontSize(16)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
       } else if (st.type === 'audio') {
@@ -1655,7 +1655,7 @@ export struct HarmonyMediaServerDetailPage {
           .fontSize(17)
           .fontColor([mpPrimaryText(this.isDark)])
         Text('音频')
-          .fontSize(15.5)
+          .fontSize(16)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
         if (st.isDefault) {
@@ -1668,7 +1668,7 @@ export struct HarmonyMediaServerDetailPage {
           .fontSize(17)
           .fontColor([mpPrimaryText(this.isDark)])
         Text('字幕')
-          .fontSize(15.5)
+          .fontSize(16)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
         if (st.isDefault) {
@@ -1711,10 +1711,10 @@ export struct HarmonyMediaServerDetailPage {
                   ForEach(this.buildStreamFieldRows(st), (row: StreamFieldRow) => {
                     Row({ space: 8 }) {
                       Text(row.label)
-                        .fontSize(12.5)
+                        .fontSize(12)
                         .fontColor(mpMutedText(this.isDark))
                       Text(row.value)
-                        .fontSize(12.5)
+                        .fontSize(12)
                         .fontColor(mpSecondaryText(this.isDark))
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1841,7 +1841,7 @@ export struct HarmonyMediaServerDetailPage {
 
             Column({ space: this.isShortLandscape() ? 5 : 8 }) {
               Text(this.detail ? this.detail.title : this.item.title)
-                .fontSize(this.isShortLandscape() ? 21 : 26)
+                .fontSize(this.isShortLandscape() ? 20 : 26)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Color.White)
                 .textAlign(TextAlign.Start)
@@ -1850,7 +1850,7 @@ export struct HarmonyMediaServerDetailPage {
 
               if (this.detail && this.detail.tagline.length > 0 && !this.isShortLandscape()) {
                 Text(this.detail.tagline)
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontColor('#D9FFFFFF')
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -2067,7 +2067,7 @@ export struct HarmonyMediaServerDetailPage {
                       .fontSize(16)
                       .fontColor([Color.White])
                     Text('已订阅')
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(Color.White)
                   }
@@ -2085,7 +2085,7 @@ export struct HarmonyMediaServerDetailPage {
                       .fontSize(16)
                       .fontColor([mpPrimaryText(this.isDark)])
                     Text(this.mutatingSubscribe ? '处理中…' : (this.resourceSearchEnable && this.libraryComplete === true ? '洗版' : '添加订阅'))
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(mpPrimaryText(this.isDark))
                   }
@@ -2105,7 +2105,7 @@ export struct HarmonyMediaServerDetailPage {
                       .fontSize(16)
                       .fontColor([mpPrimaryText(this.isDark)])
                     Text('搜索资源')
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(mpPrimaryText(this.isDark))
                   }
@@ -2153,7 +2153,7 @@ export struct HarmonyMediaServerDetailPage {
                     .layoutWeight(1)
                   if (((this.detail ? this.detail.overview : this.item.overview) || '').length > 68) {
                     Text(this.overviewExpanded ? '收起' : '展开全部')
-                      .fontSize(12.5)
+                      .fontSize(12)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(this.accentHex)
                       .onClick(() => { this.overviewExpanded = !this.overviewExpanded; })
@@ -2234,7 +2234,7 @@ export struct HarmonyMediaServerDetailPage {
                           .textAlign(TextAlign.Center)
                         if (p.role.length > 0) {
                           Text(p.role)
-                            .fontSize(10.5)
+                            .fontSize(10)
                             .fontColor(mpSecondaryText(this.isDark))
                             .maxLines(1)
                             .textOverflow({ overflow: TextOverflow.Ellipsis })

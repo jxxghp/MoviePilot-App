@@ -552,7 +552,7 @@ export struct HarmonyMediaDetailPage {
             .fontSize(16)
             .fontColor([Color.White])
           Text(this.primarySubscribedLabel())
-            .fontSize(14.5)
+            .fontSize(15)
             .fontWeight(FontWeight.Bold)
             .fontColor(Color.White)
             .maxLines(1)
@@ -574,7 +574,7 @@ export struct HarmonyMediaDetailPage {
             .fontSize(16)
             .fontColor([!this.activeMedia().inLibrary ? Color.White : mpPrimaryText(this.isDark)])
           Text(this.mutatingSubscribe ? '处理中…' : this.primarySubscribeLabel())
-            .fontSize(14.5)
+            .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor(!this.activeMedia().inLibrary ? Color.White : mpPrimaryText(this.isDark))
             .maxLines(1)
@@ -705,7 +705,7 @@ export struct HarmonyMediaDetailPage {
                     .fontSize(12)
                     .fontColor([Color.White])
                   Text('已订阅')
-                    .fontSize(11.5)
+                    .fontSize(12)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(Color.White)
                 }
@@ -721,7 +721,7 @@ export struct HarmonyMediaDetailPage {
                     .fontSize(12)
                     .fontColor([this.accentHex])
                   Text('订阅本季')
-                    .fontSize(11.5)
+                    .fontSize(12)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.accentHex)
                 }
@@ -783,7 +783,7 @@ export struct HarmonyMediaDetailPage {
 
                     Row() {
                       Text(`E${String(ep.episodeNumber).padStart(2, '0')}`)
-                        .fontSize(10.5)
+                        .fontSize(10)
                         .fontWeight(FontWeight.Bold)
                         .fontColor(Color.White)
                         .padding({ left: 7, right: 7, top: 2, bottom: 2 })
@@ -810,7 +810,7 @@ export struct HarmonyMediaDetailPage {
                       }
                       if (ep.runtimeMinutes > 0) {
                         Text(`${ep.runtimeMinutes} 分钟`)
-                          .fontSize(10.5)
+                          .fontSize(10)
                           .fontColor('#E6FFFFFF')
                           .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                           .borderRadius(8)
@@ -832,7 +832,7 @@ export struct HarmonyMediaDetailPage {
                   })
 
                   Text(`${ep.episodeNumber}. ${ep.title}`)
-                    .fontSize(13.5)
+                    .fontSize(14)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                     .maxLines(1)
@@ -841,7 +841,7 @@ export struct HarmonyMediaDetailPage {
 
                   if (ep.overview.length > 0 || ep.airDate.length > 0) {
                     Text(ep.overview.length > 0 ? ep.overview : ep.airDate)
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor(mpSecondaryText(this.isDark))
                       .lineHeight(16.5)
                       .maxLines(2)
@@ -925,7 +925,7 @@ export struct HarmonyMediaDetailPage {
                 })
               } else {
                 Text(this.activeMedia().title)
-                  .fontSize(this.isShortLandscape() ? 21 : 26)
+                  .fontSize(this.isShortLandscape() ? 20 : 26)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Color.White)
                   .textAlign(TextAlign.Start)
@@ -956,7 +956,7 @@ export struct HarmonyMediaDetailPage {
                     })
                   } else if (this.activeMedia().vote > 0) {
                     Text(`★ ${this.activeMedia().vote.toFixed(1)}`)
-                      .fontSize(12.5)
+                      .fontSize(12)
                       .fontWeight(FontWeight.Bold)
                       .fontColor('#FFCC6B')
                   }
@@ -1071,7 +1071,7 @@ export struct HarmonyMediaDetailPage {
                       .fontSize(16)
                       .fontColor([mpPrimaryText(this.isDark)])
                     Text('搜索资源')
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(mpPrimaryText(this.isDark))
                   }
@@ -1115,7 +1115,7 @@ export struct HarmonyMediaDetailPage {
                   .layoutWeight(1)
                 if ((this.activeMedia().overview || '').length > 68) {
                   Text(this.overviewExpanded ? '收起' : '展开全部')
-                    .fontSize(12.5)
+                    .fontSize(12)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.accentHex)
                     .onClick(() => { this.overviewExpanded = !this.overviewExpanded; })
@@ -1423,7 +1423,7 @@ export struct HarmonyPersonDetailPage {
           }
 
           Text(this.loading ? '参演作品' : `参演作品 (${this.credits.length})`)
-            .fontSize(17)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .width('100%')
@@ -1827,7 +1827,7 @@ export struct HarmonyMediaSeasonDetailPage {
                   .width('100%')
 
                 Text(this.seasonDisplayTitle())
-                  .fontSize(19)
+                  .fontSize(18)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(2)
@@ -1884,7 +1884,7 @@ export struct HarmonyMediaSeasonDetailPage {
                       ? '准备播放…'
                       : `播放第 ${this.firstPlayableEpisodeNum()} 集${this.resolvedServer ? ' · ' + this.resolvedServer : ''}`
                   )
-                    .fontSize(14.5)
+                    .fontSize(15)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(Color.White)
                     .maxLines(1)
@@ -1966,7 +1966,7 @@ export struct HarmonyMediaSeasonDetailPage {
               Column({ space: 8 }) {
                 Row() {
                   Text('本季简介')
-                    .fontSize(15.5)
+                    .fontSize(16)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                     .layoutWeight(1)
@@ -1980,7 +1980,7 @@ export struct HarmonyMediaSeasonDetailPage {
                 .width('100%')
 
                 Text(this.seasonInfo.overview || this.seriesItem.overview)
-                  .fontSize(13.5)
+                  .fontSize(14)
                   .fontColor(mpSecondaryText(this.isDark))
                   .lineHeight(21)
                   .maxLines(this.overviewExpanded ? 99 : 4)
@@ -1995,7 +1995,7 @@ export struct HarmonyMediaSeasonDetailPage {
           // 4. 本季分集列表
           Row() {
             Text('本季剧集')
-              .fontSize(17.5)
+              .fontSize(18)
               .fontWeight(FontWeight.Bold)
               .fontColor(mpPrimaryText(this.isDark))
               .layoutWeight(1)
@@ -2021,11 +2021,11 @@ export struct HarmonyMediaSeasonDetailPage {
             CinematicPanel({ panelPadding: 22, cornerRadius: 18 }) {
               Column({ space: 6 }) {
                 Text('暂无本季分集明细')
-                  .fontSize(14.5)
+                  .fontSize(15)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(mpPrimaryText(this.isDark))
                 Text('数据源尚未提供该季的分集列表。')
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontColor(mpSecondaryText(this.isDark))
               }
               .width('100%')
@@ -2085,7 +2085,7 @@ export struct HarmonyMediaSeasonDetailPage {
                           Column({ space: 5 }) {
                             Row({ space: 6 }) {
                               Text(`${ep.episodeNumber}. ${ep.title}`)
-                                .fontSize(14.5)
+                                .fontSize(15)
                                 .fontWeight(FontWeight.Bold)
                                 .fontColor(mpPrimaryText(this.isDark))
                                 .maxLines(2)
@@ -2105,17 +2105,17 @@ export struct HarmonyMediaSeasonDetailPage {
                             Row({ space: 8 }) {
                               if (ep.airDate.length > 0) {
                                 Text(ep.airDate)
-                                  .fontSize(11.5)
+                                  .fontSize(12)
                                   .fontColor(mpSecondaryText(this.isDark))
                               }
                               if (ep.runtimeMinutes > 0) {
                                 Text(`${ep.runtimeMinutes} 分钟`)
-                                  .fontSize(11.5)
+                                  .fontSize(12)
                                   .fontColor(mpSecondaryText(this.isDark))
                               }
                               if (ep.vote > 0) {
                                 Text(`★ ${ep.vote.toFixed(1)}`)
-                                  .fontSize(11.5)
+                                  .fontSize(12)
                                   .fontWeight(FontWeight.Medium)
                                   .fontColor('#F2B830')
                               }

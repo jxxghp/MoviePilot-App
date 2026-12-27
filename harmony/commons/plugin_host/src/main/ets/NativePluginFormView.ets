@@ -1117,7 +1117,7 @@ export struct NativePluginDataBlocksView {
                 CinematicPanel({ panelPadding: 13, cornerRadius: 16 }) {
                   Column({ space: 4 }) {
                     Text(st.label)
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor(mpSecondaryText(this.isDark))
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1131,7 +1131,7 @@ export struct NativePluginDataBlocksView {
                       .width('100%')
                     if (st.sub.length > 0) {
                       Text(st.sub)
-                        .fontSize(10.5)
+                        .fontSize(10)
                         .fontColor(this.accentHex)
                         .maxLines(1)
                         .width('100%')

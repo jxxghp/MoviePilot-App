@@ -160,7 +160,7 @@ export struct TvPairingSheet {
                 .fontColor(mpPrimaryText(this.isDark))
 
               Text('打开 Apple TV / Android TV / 鸿蒙智慧屏连接页，扫描屏幕二维码并确认后，即可将当前账号免密同步至电视端。')
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontColor(mpSecondaryText(this.isDark))
                 .textAlign(TextAlign.Center)
             }
@@ -191,7 +191,7 @@ export struct TvPairingSheet {
               .type(ButtonType.Normal)
               .backgroundColor(Color.Transparent)
               .fontColor(this.accentHex)
-              .fontSize(13.5)
+              .fontSize(14)
               .onClick(() => { this.showManualInput = !this.showManualInput; })
 
             if (this.showManualInput) {
@@ -296,7 +296,7 @@ export struct TvPairingSheet {
                 .fontColor(mpPrimaryText(this.isDark))
 
               Text(`Apple TV（${this.target.displayEndpoint}）将在数秒内自动进入影院首页。`)
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontColor(mpSecondaryText(this.isDark))
                 .textAlign(TextAlign.Center)
             }

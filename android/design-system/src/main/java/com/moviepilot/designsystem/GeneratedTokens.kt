@@ -98,6 +98,75 @@ object GeneratedDesignTokens {
         val roseGlow = AdaptiveColorToken(light = Color(0x1AB36396), dark = Color(0x1AB36396))
     }
 
+    /** 跨端统一字号阶梯（sp）。 */
+    object Typography {
+        const val DISPLAY_SP: Float = 32f
+        const val DISPLAY_LINE_HEIGHT_SP: Float = 38f
+        const val PAGETITLE_SP: Float = 26f
+        const val PAGETITLE_LINE_HEIGHT_SP: Float = 32f
+        const val PAGETITLE_COMPACT_SP: Float = 20f
+        const val METRICTITLE_SP: Float = 22f
+        const val METRICTITLE_LINE_HEIGHT_SP: Float = 28f
+        const val SUBPAGETITLE_SP: Float = 20f
+        const val SUBPAGETITLE_LINE_HEIGHT_SP: Float = 26f
+        const val SUBPAGETITLE_COMPACT_SP: Float = 18f
+        const val SHEETTITLE_SP: Float = 18f
+        const val SHEETTITLE_LINE_HEIGHT_SP: Float = 24f
+        const val SECTIONTITLE_SP: Float = 16f
+        const val SECTIONTITLE_LINE_HEIGHT_SP: Float = 22f
+        const val CARDTITLE_SP: Float = 15f
+        const val CARDTITLE_LINE_HEIGHT_SP: Float = 20f
+        const val BODY_SP: Float = 14f
+        const val BODY_LINE_HEIGHT_SP: Float = 20f
+        const val SUBHEAD_SP: Float = 13f
+        const val SUBHEAD_LINE_HEIGHT_SP: Float = 18f
+        const val CAPTION_SP: Float = 12f
+        const val CAPTION_LINE_HEIGHT_SP: Float = 16f
+        const val BADGE_SP: Float = 11f
+        const val BADGE_LINE_HEIGHT_SP: Float = 14f
+        const val MICRO_SP: Float = 10f
+        const val MICRO_LINE_HEIGHT_SP: Float = 13f
+    }
+
+    /** 跨端统一核心控件尺寸与内边距（dp/sp）。 */
+    object Controls {
+        const val BADGE_FONT_SP: Float = 11f
+        const val BADGE_LINE_HEIGHT_SP: Float = 14f
+        const val BADGE_PAD_H_DP: Float = 7f
+        const val BADGE_PAD_V_DP: Float = 2.5f
+        const val BADGE_RADIUS_DP: Float = 8f
+        const val BADGE_ICON_DP: Float = 13f
+        const val FILTER_CHIP_FONT_SP: Float = 12f
+        const val FILTER_CHIP_LINE_HEIGHT_SP: Float = 16f
+        const val FILTER_CHIP_MIN_HEIGHT_DP: Float = 32f
+        const val FILTER_CHIP_PAD_H_DP: Float = 11f
+        const val FILTER_CHIP_PAD_V_DP: Float = 5f
+        const val FILTER_CHIP_RADIUS_DP: Float = 16f
+        const val FILTER_CHIP_ICON_DP: Float = 14f
+        const val PILL_TAB_FONT_SP: Float = 13f
+        const val PILL_TAB_MIN_HEIGHT_DP: Float = 38f
+        const val PILL_TAB_COMPACT_HEIGHT_DP: Float = 34f
+        const val PILL_TAB_PAD_H_DP: Float = 14f
+        const val PILL_TAB_PAD_V_DP: Float = 7f
+        const val SEGMENTED_FONT_SP: Float = 13f
+        const val SEARCH_INPUT_FONT_SP: Float = 14f
+        const val SEARCH_ACTION_FONT_SP: Float = 13f
+        const val SEARCH_SCOPE_FONT_SP: Float = 12f
+        const val SEARCH_ACTION_HEIGHT_DP: Float = 32f
+        const val SEARCH_ICON_DP: Float = 16f
+        const val NAV_LABEL_FONT_SP: Float = 11f
+        const val NAV_COMPACT_LABEL_FONT_SP: Float = 10f
+        const val HEADER_BTN_SIZE_DP: Float = 40f
+        const val HEADER_BTN_COMPACT_SIZE_DP: Float = 36f
+        const val HEADER_ICON_SIZE_DP: Float = 20f
+        const val HEADER_ICON_COMPACT_SIZE_DP: Float = 18f
+        const val FORM_SECTION_TITLE_SP: Float = 13f
+        const val FORM_LABEL_SP: Float = 15f
+        const val FORM_VALUE_SP: Float = 14f
+        const val FORM_SUBTITLE_SP: Float = 12f
+        const val FORM_FOOTER_SP: Float = 12f
+    }
+
     val materialIcons: Map<String, String> = mapOf(
         "tab_discover" to "AutoAwesome",
         "tab_subscribe" to "Bookmark",

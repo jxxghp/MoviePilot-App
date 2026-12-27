@@ -1,0 +1,74 @@
+{
+  "version": "1.0.0",
+  "scale": {
+    "display": { "size": 32, "lineHeight": 38, "weight": "extrabold" },
+    "pageTitle": { "size": 26, "compactSize": 20, "lineHeight": 32, "weight": "bold" },
+    "metricTitle": { "size": 22, "lineHeight": 28, "weight": "bold" },
+    "subpageTitle": { "size": 20, "compactSize": 18, "lineHeight": 26, "weight": "bold" },
+    "sheetTitle": { "size": 18, "lineHeight": 24, "weight": "bold" },
+    "sectionTitle": { "size": 16, "lineHeight": 22, "weight": "bold" },
+    "cardTitle": { "size": 15, "lineHeight": 20, "weight": "semibold" },
+    "body": { "size": 14, "lineHeight": 20, "weight": "regular" },
+    "subhead": { "size": 13, "lineHeight": 18, "weight": "medium" },
+    "caption": { "size": 12, "lineHeight": 16, "weight": "regular" },
+    "badge": { "size": 11, "lineHeight": 14, "weight": "semibold" },
+    "micro": { "size": 10, "lineHeight": 13, "weight": "medium" }
+  },
+  "controls": {
+    "badge": {
+      "fontSize": 11,
+      "lineHeight": 14,
+      "paddingHorizontal": 7,
+      "paddingVertical": 2.5,
+      "cornerRadius": 8,
+      "iconSize": 13
+    },
+    "filterChip": {
+      "fontSize": 12,
+      "lineHeight": 16,
+      "minHeight": 32,
+      "paddingHorizontal": 11,
+      "paddingVertical": 5,
+      "cornerRadius": 16,
+      "iconSize": 14
+    },
+    "pillTab": {
+      "fontSize": 13,
+      "lineHeight": 18,
+      "minHeight": 38,
+      "compactMinHeight": 34,
+      "paddingHorizontal": 14,
+      "paddingVertical": 7,
+      "cornerRadius": 19
+    },
+    "segmentedControl": {
+      "fontSize": 13,
+      "minHeight": 36
+    },
+    "searchBar": {
+      "inputFontSize": 14,
+      "actionFontSize": 13,
+      "scopeFontSize": 12,
+      "actionMinHeight": 32,
+      "iconSize": 16
+    },
+    "navBar": {
+      "labelFontSize": 11,
+      "compactLabelFontSize": 10,
+      "iconSize": 20
+    },
+    "header": {
+      "actionButtonSize": 40,
+      "compactActionButtonSize": 36,
+      "actionIconSize": 20,
+      "compactActionIconSize": 18
+    },
+    "form": {
+      "sectionTitleFontSize": 13,
+      "labelFontSize": 15,
+      "valueFontSize": 14,
+      "subtitleFontSize": 12,
+      "footerFontSize": 12
+    }
+  }
+}

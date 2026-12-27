@@ -118,7 +118,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                     Text(
                         "预览",
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
@@ -224,7 +224,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                     Text(
                         "面板外观",
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
@@ -285,7 +285,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                     Text(
                         "显示内容",
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
@@ -350,7 +350,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                     Text(
                         "开播徽章",
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
@@ -406,7 +406,7 @@ fun PlaybackInfoPreferencesScreen(onBack: () -> Unit) {
                     Text(
                         "行为",
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
@@ -515,7 +515,7 @@ private fun SectionToggle(
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = colors.textMuted, fontSize = 11.5.sp)
+            Text(subtitle, color = colors.textMuted, fontSize = 12.sp)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }

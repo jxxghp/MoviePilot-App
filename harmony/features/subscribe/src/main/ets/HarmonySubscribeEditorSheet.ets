@@ -433,7 +433,7 @@ export struct HarmonySubscribeEditorSheet {
 
       if (this.errorTip.length > 0) {
         Text(this.errorTip)
-          .fontSize(12.5)
+          .fontSize(12)
           .fontColor('#E84855')
           .width('100%')
       }
@@ -449,12 +449,12 @@ export struct HarmonySubscribeEditorSheet {
                     .fontColor([this.accentHex])
                   Column({ space: 2 }) {
                     Text('查看订阅文件详情')
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(mpPrimaryText(this.isDark))
                     if (this.resourceSearchEnable) {
                       Text('查看各集已下载种子文件、媒体库入库路径与一键播放')
-                        .fontSize(11.5)
+                        .fontSize(12)
                         .fontColor(mpSecondaryText(this.isDark))
                     }
                   }

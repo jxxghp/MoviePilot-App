@@ -135,7 +135,7 @@ export struct LlmProviderAuthSheet {
           if (this.session && this.session.instructions.length > 0) {
             CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
               Text(this.session.instructions)
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontColor(mpPrimaryText(this.isDark))
                 .width('100%')
             }
@@ -264,7 +264,7 @@ export struct LlmModelPickerSheet {
           }
           if (this.filteredModels().length === 0) {
             Text('暂无可用模型')
-              .fontSize(13.5)
+              .fontSize(14)
               .fontColor(mpSecondaryText(this.isDark))
               .padding({ top: 20, bottom: 20 })
               .width('100%')
@@ -274,14 +274,14 @@ export struct LlmModelPickerSheet {
               Row({ space: 8 }) {
                 Column({ space: 2 }) {
                   Text(item.name)
-                    .fontSize(14.5)
+                    .fontSize(15)
                     .fontColor(mpPrimaryText(this.isDark))
                   Text(item.contextTokensK !== null ? `${item.id} · ${item.contextTokensK}K` : item.id)
                     .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
                 }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                 if (item.id === this.selectedId) {
-                  Text('已选').fontSize(12.5).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+                  Text('已选').fontSize(12).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
                 }
               }
               .width('100%')
@@ -498,13 +498,13 @@ export struct AgentMcpSettingsSheet {
       })
 
       if (this.errorMsg.length > 0) {
-        Text(this.errorMsg).fontSize(12.5).fontColor('#E84855').width('100%')
+        Text(this.errorMsg).fontSize(12).fontColor('#E84855').width('100%')
       }
 
       Row({ space: 8 }) {
-        Text('配置外部 MCP 服务器并测试工具').fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+        Text('配置外部 MCP 服务器并测试工具').fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
         Button('添加')
-          .fontSize(12.5)
+          .fontSize(12)
           .backgroundColor(this.accentHex)
           .onClick(() => {
             const copy = this.rows.slice();
@@ -516,7 +516,7 @@ export struct AgentMcpSettingsSheet {
       Scroll() {
         Column({ space: 14 }) {
           if (this.rows.length === 0) {
-            Text('尚未配置 MCP 服务器。').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+            Text('尚未配置 MCP 服务器。').fontSize(14).fontColor(mpSecondaryText(this.isDark))
               .padding({ top: 18, bottom: 18 }).width('100%')
           }
           ForEach(this.rows, (row: EditableMcpRow, index: number) => {
@@ -598,7 +598,7 @@ export struct AgentMcpSettingsSheet {
                       .fontColor(this.testStates[row.config.id].success ? '#34C759' : '#E84855')
                     if (this.testStates[row.config.id].toolsText.length > 0) {
                       Text(`工具：${this.testStates[row.config.id].toolsText}`)
-                        .fontSize(11.5)
+                        .fontSize(12)
                         .fontColor(mpSecondaryText(this.isDark))
                     }
                   }.alignItems(HorizontalAlign.Start).width('100%').padding({ left: 16, right: 16, top: 8, bottom: 8 })
@@ -606,14 +606,14 @@ export struct AgentMcpSettingsSheet {
                 HarmonyFormDivider()
                 Row({ space: 10 }) {
                   Button(this.testStates[row.config.id]?.loading ? '测试中…' : '测试连接')
-                    .fontSize(12.5)
+                    .fontSize(12)
                     .backgroundColor(this.isDark ? '#2C2C2E' : '#E5E5EA')
                     .fontColor(mpPrimaryText(this.isDark))
                     .enabled(!this.testStates[row.config.id]?.loading)
                     .onClick(() => { this.testServer(row); })
                   Blank()
                   Button('删除')
-                    .fontSize(12.5)
+                    .fontSize(12)
                     .backgroundColor('#00000000')
                     .fontColor('#E84855')
                     .onClick(() => {

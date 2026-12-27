@@ -112,9 +112,9 @@ internal fun DownloadTaskCard(
                             ) {
                                 Text(
                                     info.title, modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
-                                    color = palette.foreground, fontSize = if (compact) 15.2.sp else 16.sp,
+                                    color = palette.foreground, fontSize = if (compact) 15.sp else 16.sp,
                                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    style = downloadTaskTextStyle(if (compact) 19.76f else 20.8f),
+                                    style = downloadTaskTextStyle(if (compact) 20f else 22f),
                                 )
                                 if (info.titleMeta.isNotEmpty()) Text(
                                     info.titleMeta, modifier = Modifier.alignByBaseline(), color = palette.mutedForeground,

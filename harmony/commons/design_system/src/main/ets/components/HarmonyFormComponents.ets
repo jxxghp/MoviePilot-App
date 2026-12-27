@@ -1,3 +1,4 @@
+import { GeneratedDesignTokens } from '../tokens/GeneratedTokens';
 import { HarmonyAppearanceStore } from '../store/AppearanceStore';
 import { HarmonyDynamicLight, HarmonyThemeColors } from './HarmonyDynamicLight';
 import { mpMutedText, mpPrimaryText, mpSecondaryText } from './CinematicSurfaces';
@@ -25,7 +26,7 @@ export struct HarmonyFormSectionHeader {
   build() {
     if (this.title.length > 0) {
       Text(this.title)
-        .fontSize(13)
+        .fontSize(GeneratedDesignTokens.FORM_SECTION_TITLE_FP)
         .fontWeight(FontWeight.Medium)
         .fontColor(mpSecondaryText(this.isDark))
         .width('100%')
@@ -43,7 +44,7 @@ export struct HarmonyFormSectionFooter {
   build() {
     if (this.text.length > 0) {
       Text(this.text)
-        .fontSize(12)
+        .fontSize(GeneratedDesignTokens.FORM_FOOTER_FP)
         .lineHeight(17)
         .fontColor(mpMutedText(this.isDark))
         .width('100%')
@@ -80,13 +81,13 @@ export struct HarmonyFormInputRow {
       Row({ space: 10 }) {
         Column({ space: 2 }) {
           Text(this.label)
-            .fontSize(15)
+            .fontSize(GeneratedDesignTokens.FORM_LABEL_FP)
             .fontColor(this.errorText.length > 0 ? '#FF453A' : mpPrimaryText(this.isDark))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           if (this.subtitle.length > 0) {
             Text(this.subtitle)
-              .fontSize(11.5)
+              .fontSize(GeneratedDesignTokens.FORM_SUBTITLE_FP)
               .fontColor(mpMutedText(this.isDark))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -100,7 +101,7 @@ export struct HarmonyFormInputRow {
           .showPasswordIcon(false)
           .enabled(this.enabledInput)
           .textAlign(TextAlign.End)
-          .fontSize(14)
+          .fontSize(GeneratedDesignTokens.FORM_VALUE_FP)
           .fontColor(this.enabledInput ? mpPrimaryText(this.isDark) : mpMutedText(this.isDark))
           .placeholderColor(mpMutedText(this.isDark))
           .caretColor(this.accentHex)
@@ -178,11 +179,11 @@ export struct HarmonyFormMultilineRow {
       Row() {
         Column({ space: 2 }) {
           Text(this.label)
-            .fontSize(15)
+            .fontSize(GeneratedDesignTokens.FORM_LABEL_FP)
             .fontColor(mpPrimaryText(this.isDark))
           if (this.subtitle.length > 0) {
             Text(this.subtitle)
-              .fontSize(11.5)
+              .fontSize(GeneratedDesignTokens.FORM_SUBTITLE_FP)
               .fontColor(mpMutedText(this.isDark))
           }
         }
@@ -206,7 +207,7 @@ export struct HarmonyFormMultilineRow {
 
       TextArea({ text: this.value, placeholder: this.placeholder })
         .enabled(this.enabledInput)
-        .fontSize(13.5)
+        .fontSize(GeneratedDesignTokens.FORM_VALUE_FP)
         .fontColor(this.enabledInput ? mpPrimaryText(this.isDark) : mpMutedText(this.isDark))
         .placeholderColor(mpMutedText(this.isDark))
         .caretColor(this.accentHex)
@@ -238,11 +239,11 @@ export struct HarmonyFormToggleRow {
     Row({ space: 12 }) {
       Column({ space: 2 }) {
         Text(this.label)
-          .fontSize(15)
+          .fontSize(GeneratedDesignTokens.FORM_LABEL_FP)
           .fontColor(mpPrimaryText(this.isDark))
         if (this.subtitle.length > 0) {
           Text(this.subtitle)
-            .fontSize(12)
+            .fontSize(GeneratedDesignTokens.FORM_SUBTITLE_FP)
             .fontColor(mpSecondaryText(this.isDark))
         }
       }
@@ -277,13 +278,13 @@ export struct HarmonyFormValueRow {
   build() {
     Row({ space: 10 }) {
       Text(this.label)
-        .fontSize(15)
+        .fontSize(GeneratedDesignTokens.FORM_LABEL_FP)
         .fontColor(mpPrimaryText(this.isDark))
         .maxLines(1)
         .flexShrink(0)
 
       Text(this.value.length > 0 ? this.value : this.placeholder)
-        .fontSize(14)
+        .fontSize(GeneratedDesignTokens.FORM_VALUE_FP)
         .fontColor(this.valueColor.length > 0 ? this.valueColor : (this.value.length > 0 ? mpSecondaryText(this.isDark) : mpMutedText(this.isDark)))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })

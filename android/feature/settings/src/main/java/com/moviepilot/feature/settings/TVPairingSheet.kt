@@ -371,7 +371,7 @@ private fun PairingInfoRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = colors.textSecondary, fontSize = 13.5.sp)
+        Text(title, color = colors.textSecondary, fontSize = 14.sp)
         Spacer(Modifier.width(12.dp))
         Text(
             text = value,

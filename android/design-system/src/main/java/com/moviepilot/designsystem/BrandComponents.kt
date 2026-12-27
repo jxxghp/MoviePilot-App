@@ -163,13 +163,14 @@ fun NativeUnplayedCountBadge(
     }
 }
 
-/** 自适应高对比小角标（依据 Material 3 Expressive 亮度自动计算前景字色，浅粉彩自动配深墨字）。 */
+/** 自适应高对比状态小标签（遵循 shared/design-tokens/typography.json 统一圆角微标尺寸，与筛选胶囊明确区分）。 */
 @Composable
 fun NativeAdaptiveBadge(
     text: String,
     tint: Color? = null,
     filled: Boolean = false,
     modifier: Modifier = Modifier,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalMoviePilotColors.current
     val resolvedTint = tint ?: MaterialTheme.colorScheme.primary
@@ -183,20 +184,44 @@ fun NativeAdaptiveBadge(
         tint != null -> tint.copy(alpha = if (colors.isDark) 0.18f else 0.14f)
         else -> colors.chipFill
     }
+    val shape = RoundedCornerShape(GeneratedDesignTokens.Controls.BADGE_RADIUS_DP.dp)
+    val startPad = if (leadingContent != null) 5.dp else GeneratedDesignTokens.Controls.BADGE_PAD_H_DP.dp
 
-    Box(
+    Row(
         modifier = modifier
-            .clip(CircleShape)
-            .background(bg)
-            .padding(horizontal = 10.dp, vertical = 3.5.dp),
-        contentAlignment = Alignment.Center,
+            .clip(shape)
+            .background(bg, shape)
+            .then(
+                if (!filled) {
+                    Modifier.border(
+                        width = 0.6.dp,
+                        color = if (tint != null) tint.copy(alpha = if (colors.isDark) 0.28f else 0.22f) else colors.borderSubtle,
+                        shape = shape,
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .padding(
+                start = startPad,
+                end = GeneratedDesignTokens.Controls.BADGE_PAD_H_DP.dp,
+                top = GeneratedDesignTokens.Controls.BADGE_PAD_V_DP.dp,
+                bottom = GeneratedDesignTokens.Controls.BADGE_PAD_V_DP.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        leadingContent?.invoke()
         Text(
             text = text,
             color = fg,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = GeneratedDesignTokens.Controls.BADGE_FONT_SP.sp,
+                lineHeight = GeneratedDesignTokens.Controls.BADGE_LINE_HEIGHT_SP.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -307,7 +332,7 @@ fun MultiSourceRatingsRow(
                         Text(
                             text = "★",
                             color = Color(0xFFFFC845),
-                            fontSize = if (compact) 11.sp else 12.5.sp,
+                            fontSize = if (compact) 11.sp else 12.sp,
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -323,7 +348,7 @@ fun MultiSourceRatingsRow(
                 Text(
                     text = scoreText,
                     color = textColor,
-                    fontSize = if (compact) 11.5.sp else 12.5.sp,
+                    fontSize = if (compact) 11.sp else 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -426,7 +451,9 @@ fun NativeSegmentedControl(
                 label = {
                     Text(
                         text = label,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = GeneratedDesignTokens.Controls.SEGMENTED_FONT_SP.sp,
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -477,15 +504,17 @@ fun NativeAdaptivePill(
 
     Row(
         modifier = modifier
-            .minimumInteractiveComponentSize()
-            .heightIn(min = 38.dp)
+            .heightIn(min = GeneratedDesignTokens.Controls.FILTER_CHIP_MIN_HEIGHT_DP.dp)
             .clip(CircleShape)
             .background(bgColor, CircleShape)
             .border(0.8.dp, borderColor, CircleShape)
             .selectable(selected = selected, enabled = enabled, onClick = onClick)
-            .padding(horizontal = 15.dp, vertical = 8.dp),
+            .padding(
+                horizontal = GeneratedDesignTokens.Controls.FILTER_CHIP_PAD_H_DP.dp,
+                vertical = GeneratedDesignTokens.Controls.FILTER_CHIP_PAD_V_DP.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (leadingContent != null) {
             leadingContent()
@@ -494,20 +523,24 @@ fun NativeAdaptivePill(
                 imageVector = icon,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(GeneratedDesignTokens.Controls.FILTER_CHIP_ICON_DP.dp),
             )
         } else if (selected) {
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(15.dp),
+                modifier = Modifier.size(GeneratedDesignTokens.Controls.FILTER_CHIP_ICON_DP.dp),
             )
         }
         Text(
             text = title,
             color = fgColor,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = GeneratedDesignTokens.Controls.FILTER_CHIP_FONT_SP.sp,
+                lineHeight = GeneratedDesignTokens.Controls.FILTER_CHIP_LINE_HEIGHT_SP.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -599,10 +632,10 @@ fun NativeGlassTopBar(
                 Text(
                     text = title,
                     color = if (showTopBlur) colors.headerTitle else colors.textPrimary,
-                    style = if (centerTitle) {
-                        MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    style = if (centerTitle || onBack != null) {
+                        MaterialTheme.typography.headlineMedium
                     } else {
-                        MaterialTheme.typography.headlineMedium.copy(fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                        MaterialTheme.typography.headlineLarge
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -701,7 +734,7 @@ fun NativeSectionHeader(
             Text(
                 text = title,
                 color = colors.textPrimary,
-                style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+                style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -724,7 +757,7 @@ fun NativeSectionHeader(
                     Text(
                         text = moviePilotText("全部"),
                         color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
                 Icon(

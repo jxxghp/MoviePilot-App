@@ -48,6 +48,61 @@ export class GeneratedDesignTokens {
   static readonly BREAKPOINT_EXPANDED_VP: number = 960;
   static readonly AMBIENT_FPS: number = 15;
 
+  /** 跨端统一字号阶梯（fp）。 */
+  static readonly FONT_DISPLAY_FP: number = 32;
+  static readonly FONT_PAGE_TITLE_FP: number = 26;
+  static readonly FONT_PAGE_TITLE_COMPACT_FP: number = 20;
+  static readonly FONT_METRIC_TITLE_FP: number = 22;
+  static readonly FONT_SUBPAGE_TITLE_FP: number = 20;
+  static readonly FONT_SUBPAGE_TITLE_COMPACT_FP: number = 18;
+  static readonly FONT_SHEET_TITLE_FP: number = 18;
+  static readonly FONT_SECTION_TITLE_FP: number = 16;
+  static readonly FONT_CARD_TITLE_FP: number = 15;
+  static readonly FONT_BODY_FP: number = 14;
+  static readonly FONT_SUBHEAD_FP: number = 13;
+  static readonly FONT_CAPTION_FP: number = 12;
+  static readonly FONT_BADGE_FP: number = 11;
+  static readonly FONT_MICRO_FP: number = 10;
+
+  /** 跨端统一核心控件尺寸与内边距（vp/fp）。 */
+  static readonly BADGE_FONT_FP: number = 11;
+  static readonly BADGE_LINE_HEIGHT_FP: number = 14;
+  static readonly BADGE_PAD_H_VP: number = 7;
+  static readonly BADGE_PAD_V_VP: number = 2.5;
+  static readonly BADGE_RADIUS_VP: number = 8;
+  static readonly BADGE_ICON_VP: number = 13;
+  static readonly FILTER_CHIP_FONT_FP: number = 12;
+  static readonly FILTER_CHIP_LINE_HEIGHT_FP: number = 16;
+  static readonly FILTER_CHIP_MIN_HEIGHT_VP: number = 32;
+  static readonly FILTER_CHIP_PAD_H_VP: number = 11;
+  static readonly FILTER_CHIP_PAD_V_VP: number = 5;
+  static readonly FILTER_CHIP_RADIUS_VP: number = 16;
+  static readonly FILTER_CHIP_ICON_VP: number = 14;
+  static readonly PILL_TAB_FONT_FP: number = 13;
+  static readonly PILL_TAB_MIN_HEIGHT_VP: number = 38;
+  static readonly PILL_TAB_COMPACT_HEIGHT_VP: number = 34;
+  static readonly PILL_TAB_PAD_H_VP: number = 14;
+  static readonly PILL_TAB_PAD_V_VP: number = 7;
+  static readonly PILL_TAB_RADIUS_VP: number = 19;
+  static readonly SEGMENTED_FONT_FP: number = 13;
+  static readonly SEGMENTED_MIN_HEIGHT_VP: number = 36;
+  static readonly SEARCH_INPUT_FONT_FP: number = 14;
+  static readonly SEARCH_ACTION_FONT_FP: number = 13;
+  static readonly SEARCH_SCOPE_FONT_FP: number = 12;
+  static readonly SEARCH_ACTION_HEIGHT_VP: number = 32;
+  static readonly SEARCH_ICON_VP: number = 16;
+  static readonly NAV_LABEL_FONT_FP: number = 11;
+  static readonly NAV_COMPACT_LABEL_FONT_FP: number = 10;
+  static readonly HEADER_BTN_SIZE_VP: number = 40;
+  static readonly HEADER_BTN_COMPACT_SIZE_VP: number = 36;
+  static readonly HEADER_ICON_SIZE_VP: number = 20;
+  static readonly HEADER_ICON_COMPACT_SIZE_VP: number = 18;
+  static readonly FORM_SECTION_TITLE_FP: number = 13;
+  static readonly FORM_LABEL_FP: number = 15;
+  static readonly FORM_VALUE_FP: number = 14;
+  static readonly FORM_SUBTITLE_FP: number = 12;
+  static readonly FORM_FOOTER_FP: number = 12;
+
   static readonly BACKGROUND_PRESETS: BackgroundPresetToken[] = [
     { id: 'cinematic', titleZh: '星夜紫玫', titleEn: 'Starlit Violet', darkStops: ['#30334A', '#4A3B57', '#57384A', '#242E40'], lightStops: ['#F0EDFC', '#F5EBF7', '#FAEDF2', '#EBF0FC'] },
     { id: 'ocean', titleZh: '深海极光', titleEn: 'Ocean Aurora', darkStops: ['#142947', '#1A3D57', '#1F4757', '#122138'], lightStops: ['#E6F2FC', '#E8F7FA', '#EDF5FC', '#E3F0FA'] },

@@ -556,7 +556,7 @@ fun MediaDetailScreen(
                                         Text(
                                             text = detail.title,
                                             color = if (colors.isDark) Color.White else colors.textPrimary,
-                                            fontSize = if (isCompactLandscape) 22.sp else 28.sp,
+                                            fontSize = if (isCompactLandscape) 22.sp else 26.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             textAlign = TextAlign.Center,
                                             maxLines = if (isCompactLandscape) 1 else 2,
@@ -1037,7 +1037,7 @@ fun MediaDetailScreen(
                                                         fontSize = 12.sp,
                                                     )
                                                     if (season.overview.isNotBlank()) {
-                                                        Text(season.overview, color = colors.textMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 17.sp)
+                                                        Text(season.overview, color = colors.textMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 18.sp)
                                                     }
                                                     Spacer(Modifier.height(2.dp))
                                                     Box(
@@ -1164,7 +1164,7 @@ fun MediaDetailScreen(
                                                                 Text(
                                                                     text = "${ep.episodeNumber}. ${ep.name.ifBlank { "第 ${ep.episodeNumber} 集" }}",
                                                                     color = colors.textPrimary,
-                                                                    fontSize = 13.5.sp,
+                                                                    fontSize = 14.sp,
                                                                     fontWeight = FontWeight.Bold,
                                                                     maxLines = 1,
                                                                     overflow = TextOverflow.Ellipsis,
@@ -1569,7 +1569,7 @@ fun PersonDetailScreen(
                             Text(
                                 text = person.name,
                                 color = colors.textPrimary,
-                                fontSize = 19.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1618,7 +1618,7 @@ fun PersonDetailScreen(
                         Text(
                             text = person.name,
                             color = colors.textPrimary,
-                            fontSize = 23.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.ExtraBold,
                             textAlign = TextAlign.Center,
                         )
@@ -2077,7 +2077,7 @@ fun MediaSeasonDetailScreen(
                                     "共 ${episodes.size} 集"
                                 },
                                 color = colors.textMuted,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                             )
                         }
                     }
@@ -2285,7 +2285,7 @@ private fun SeasonDetailHeroCard(
                 Text(
                     text = seriesItem.title,
                     color = colors.textSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -2293,7 +2293,7 @@ private fun SeasonDetailHeroCard(
                 Text(
                     text = season.name.ifBlank { if (season.seasonNumber == 0) "特别篇" else "第 ${season.seasonNumber} 季" },
                     color = colors.textPrimary,
-                    fontSize = 19.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -2308,12 +2308,12 @@ private fun SeasonDetailHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (metaText.isNotBlank()) {
-                        Text(metaText, color = colors.textSecondary, fontSize = 12.5.sp)
+                        Text(metaText, color = colors.textSecondary, fontSize = 12.sp)
                     }
                     if (rating > 0.0) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFFC845), modifier = Modifier.size(13.dp))
-                            Text(" ${String.format("%.1f", rating)}", color = colors.warning, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            Text(" ${String.format("%.1f", rating)}", color = colors.warning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -2541,7 +2541,7 @@ private fun SeasonDetailEpisodeCard(
                         Text(
                             text = "E%02d".format(episode.episodeNumber),
                             color = Color.White,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -2554,7 +2554,7 @@ private fun SeasonDetailEpisodeCard(
                                 .background(Color.Black.copy(alpha = 0.66f))
                                 .padding(horizontal = 5.5.dp, vertical = 1.5.dp),
                         ) {
-                            Text("${episode.runtime}分钟", color = Color.White, fontSize = 9.5.sp)
+                            Text("${episode.runtime}分钟", color = Color.White, fontSize = 10.sp)
                         }
                     }
                     if (isPlayable) {
@@ -2587,7 +2587,7 @@ private fun SeasonDetailEpisodeCard(
                         Text(
                             text = episode.name.ifBlank { "第 ${episode.episodeNumber} 集" },
                             color = colors.textPrimary,
-                            fontSize = 14.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -2611,7 +2611,7 @@ private fun SeasonDetailEpisodeCard(
                             if (episode.voteAverage > 0.0) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFFC845), modifier = Modifier.size(12.dp))
-                                    Text(" ${String.format("%.1f", episode.voteAverage)}", color = colors.warning, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(" ${String.format("%.1f", episode.voteAverage)}", color = colors.warning, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }

@@ -401,7 +401,7 @@ export struct ChannelAuthorizationSheet {
 
       if (this.feedback.length > 0) {
         Text(this.feedback)
-          .fontSize(12.5)
+          .fontSize(12)
           .fontColor(this.feedbackErr ? '#E84855' : '#34C759')
           .width('100%')
       }
@@ -456,7 +456,7 @@ export struct ChannelAuthorizationSheet {
     CinematicPanel({ panelPadding: 14, cornerRadius: 18 }) {
       Column({ space: 10 }) {
         Text('外部机器人 / 渠道会话绑定')
-          .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
+          .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
         Text('生成 5 分钟一次性关联码后，在本人渠道私聊中发送「绑定账号 关联码」即可完成身份关联。')
           .fontSize(12).fontColor(mpSecondaryText(this.isDark)).lineHeight(18).width('100%')
 
@@ -465,14 +465,14 @@ export struct ChannelAuthorizationSheet {
             Column({ space: 2 }) {
               Text('发送命令').fontSize(11).fontColor(mpSecondaryText(this.isDark))
               Text(formatBindingCommand(this.bindingCode))
-                .fontSize(17)
+                .fontSize(18)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.accentHex)
                 .maxLines(1)
             }.alignItems(HorizontalAlign.Start).layoutWeight(1)
             Button('复制命令')
               .height(34).padding({ left: 14, right: 14 }).borderRadius(17)
-              .fontSize(12.5).fontWeight(FontWeight.Bold)
+              .fontSize(12).fontWeight(FontWeight.Bold)
               .backgroundColor(this.accentHex).fontColor(Color.White)
               .onClick(() => { this.copyBindingCommand(); })
           }
@@ -497,11 +497,11 @@ export struct ChannelAuthorizationSheet {
   private buildMembersSection() {
     Row({ space: 8 }) {
       Button('+ 直接授权')
-        .layoutWeight(1).height(36).borderRadius(18).fontSize(12.5).fontWeight(FontWeight.Medium)
+        .layoutWeight(1).height(36).borderRadius(18).fontSize(12).fontWeight(FontWeight.Medium)
         .backgroundColor(this.accentHex).fontColor(Color.White)
         .onClick(() => { this.openCreateMember(); })
       Button(this.batchMode ? `退出批量 (${this.selectedIds.length})` : '批量管理')
-        .layoutWeight(1).height(36).borderRadius(18).fontSize(12.5).fontWeight(FontWeight.Medium)
+        .layoutWeight(1).height(36).borderRadius(18).fontSize(12).fontWeight(FontWeight.Medium)
         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark)).fontColor(mpPrimaryText(this.isDark))
         .onClick(() => {
           this.batchMode = !this.batchMode;
@@ -562,16 +562,16 @@ export struct ChannelAuthorizationSheet {
               })
               Column({ space: 3 }) {
                 Row({ space: 6 }) {
-                  Text(auth.name).fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
+                  Text(auth.name).fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
                   NativeAdaptiveBadge({ text: this.statusBadgeText(auth.status), tintHex: this.statusBadgeColor(auth.status) })
                   if (auth.role === 'admin') {
                     NativeAdaptiveBadge({ text: '管理员', tintHex: '#AF52DE' })
                   }
                 }
                 Text(`${auth.source || auth.channel}${auth.senderId ? ' · ' + auth.senderId : ''}`)
-                  .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
+                  .fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
                 if (auth.linkedUsername && auth.linkedUsername.length > 0) {
-                  Text(`已关联账号：${auth.linkedUsername}`).fontSize(11.5).fontColor('#34C759')
+                  Text(`已关联账号：${auth.linkedUsername}`).fontSize(12).fontColor('#34C759')
                 }
               }
               .alignItems(HorizontalAlign.Start)
@@ -589,7 +589,7 @@ export struct ChannelAuthorizationSheet {
               Row({ space: 8 }) {
                 if (auth.scopes && auth.scopes.length > 0) {
                   Text(visibleChannelScopes(auth.scopes, this.resourceSearchEnable).map((s: string) => scopeDisplayLabel(s)).join(' · '))
-                    .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1).maxLines(1)
+                    .fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1).maxLines(1)
                 } else {
                   Blank()
                 }
@@ -641,7 +641,7 @@ export struct ChannelAuthorizationSheet {
       if (this.channels.length === 0) {
         CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
           Text('当前没有可用的交互通知实例，请先在通知渠道中启用交互功能。')
-            .fontSize(12.5).fontColor(mpSecondaryText(this.isDark))
+            .fontSize(12).fontColor(mpSecondaryText(this.isDark))
         }
       } else {
         Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {

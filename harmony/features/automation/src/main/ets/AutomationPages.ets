@@ -1010,8 +1010,8 @@ export struct HarmonyWorkflowCanvasPage {
               Column() {
                 CinematicPanel({ panelPadding: 14, cornerRadius: 14, interactive: true }) {
                   Column({ space: 3 }) {
-                    Text(def.name).fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
-                    Text(def.type).fontSize(11.5).fontColor(this.accentHex).width('100%')
+                    Text(def.name).fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark)).width('100%')
+                    Text(def.type).fontSize(12).fontColor(this.accentHex).width('100%')
                     if (def.description.length > 0) {
                       Text(def.description).fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(2).width('100%')
                     }
@@ -1166,7 +1166,7 @@ export struct HarmonyWorkflowCanvasPage {
         onCancel: () => { this.showLinkSheet = false; }
       })
       Text(`从「${this.selectedNodeObj()?.name ?? ''}」指向下游节点`)
-        .fontSize(12.5)
+        .fontSize(12)
         .fontColor(mpSecondaryText(this.isDark))
         .width('100%')
 
@@ -1182,8 +1182,8 @@ export struct HarmonyWorkflowCanvasPage {
               CinematicPanel({ panelPadding: 14, cornerRadius: 14 }) {
                 Row() {
                   Column({ space: 2 }) {
-                    Text(target.name).fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                    Text(target.type).fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                    Text(target.name).fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                    Text(target.type).fontSize(12).fontColor(mpSecondaryText(this.isDark))
                   }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                   Toggle({
                     type: ToggleType.Switch,
@@ -1309,7 +1309,7 @@ export struct HarmonyWorkflowCanvasPage {
             Column({ space: 10 }) {
               Text('当前工作流还没有节点').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
               Text('点击右上角「+」添加动作节点并自动编排连线，拖动节点即可调整位置。')
-                .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
+                .fontSize(12).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
               Button('添加动作节点')
                 .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
                 .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
@@ -1331,7 +1331,7 @@ export struct HarmonyWorkflowCanvasPage {
                     .width(7).height(7).borderRadius(3.5)
                     .backgroundColor(this.selectedNodeId === nd.id ? this.accentHex : '#34C759')
                   Text(nd.name)
-                    .fontSize(12.5)
+                    .fontSize(12)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                     .maxLines(1)
@@ -1346,7 +1346,7 @@ export struct HarmonyWorkflowCanvasPage {
                   .width('100%')
                 if ((nd.description ?? '').length > 0) {
                   Text(nd.description ?? '')
-                    .fontSize(10.5)
+                    .fontSize(10)
                     .fontColor(mpSecondaryText(this.isDark))
                     .maxLines(2)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1453,7 +1453,7 @@ export struct HarmonyWorkflowCanvasPage {
                       .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(`${this.selectedNodeObj()!.type} · 参数 ${countNodeParams(this.selectedNodeObj()!.dataJson)} 项`)
-                      .fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                      .fontSize(12).fontColor(mpSecondaryText(this.isDark))
                   }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([mpSecondaryText(this.isDark)])
@@ -1559,7 +1559,7 @@ export struct HarmonyWorkflowCanvasPage {
                     } else {
                       Text('暂无已配置工作流').fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                       Text('点击右上角「新增」创建自动化工作流，或切至「工作流广场」一键复用社区模板。')
-                        .fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
+                        .fontSize(12).fontColor(mpSecondaryText(this.isDark)).textAlign(TextAlign.Center)
                       Button('新建工作流')
                         .height(38).padding({ left: 18, right: 18 }).borderRadius(19)
                         .backgroundColor(this.accentHex).fontColor(Color.White).fontSize(13).fontWeight(FontWeight.Bold)
@@ -1594,19 +1594,19 @@ export struct HarmonyWorkflowCanvasPage {
                             }
                             if ((wf.result ?? '').length > 0) {
                               Text(`最近结果：${wf.result}`)
-                                .fontSize(11.5)
+                                .fontSize(12)
                                 .fontColor((wf.state || '').toUpperCase() === 'F' ? '#E84855' : mpSecondaryText(this.isDark))
                                 .maxLines(2)
                                 .width('100%')
                             }
                             Row({ space: 8 }) {
                               Text(this.triggerSummary(wf))
-                                .fontSize(11.5)
+                                .fontSize(12)
                                 .fontColor(this.accentHex)
                                 .maxLines(1)
                                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                                 .layoutWeight(1)
-                              Text(`已执行 ${wf.runCount} 次`).fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                              Text(`已执行 ${wf.runCount} 次`).fontSize(12).fontColor(mpSecondaryText(this.isDark))
                             }.width('100%')
 
                             Row() {
@@ -1703,7 +1703,7 @@ export struct HarmonyWorkflowCanvasPage {
 
                       Row({ space: 8 }) {
                         Text(`分享者：${sh.shareUser || '社区用户'}`)
-                          .fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
+                          .fontSize(12).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
                         Button(this.forkingId === sh.id ? '复用中…' : '复用工作流')
                           .height(30).padding({ left: 12, right: 12 }).borderRadius(15)
                           .fontSize(12).fontWeight(FontWeight.Bold)
@@ -2340,7 +2340,7 @@ export struct HarmonySitesPage {
                   Column({ space: 3 }) {
                     Text('做种数 / 体积').fontSize(11).fontColor(mpSecondaryText(this.isDark))
                     Text(`${this.selectedSite.seeding} · ${formatByteSize(this.selectedSite.seedingSizeBytes)}`)
-                      .fontSize(13.5).fontWeight(FontWeight.Bold).fontColor(this.accentHex)
+                      .fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.accentHex)
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
                   }.alignItems(HorizontalAlign.Start).width('100%')
                 }
@@ -2429,7 +2429,7 @@ export struct HarmonySitesPage {
             } else if (this.siteHistory.length === 0) {
               CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
                 Text('暂无站点历史统计数据，下拉可立即抓取。')
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontColor(mpSecondaryText(this.isDark))
                   .width('100%')
               }
@@ -2443,20 +2443,20 @@ export struct HarmonySitesPage {
                       }
                       Row({ space: 8 }) {
                         Text(rec.updatedDay || '--')
-                          .fontSize(12.5)
+                          .fontSize(12)
                           .fontWeight(FontWeight.Medium)
                           .fontColor(mpPrimaryText(this.isDark))
                           .width(86)
                         Text(`↑ ${formatByteSize(rec.upload)}`)
-                          .fontSize(11.5)
+                          .fontSize(12)
                           .fontColor('#34C759')
                           .layoutWeight(1)
                         Text(`↓ ${formatByteSize(rec.download)}`)
-                          .fontSize(11.5)
+                          .fontSize(12)
                           .fontColor('#EE6896')
                           .layoutWeight(1)
                         Text(`种 ${rec.seeding}`)
-                          .fontSize(11.5)
+                          .fontSize(12)
                           .fontColor(mpSecondaryText(this.isDark))
                       }
                       .width('100%')

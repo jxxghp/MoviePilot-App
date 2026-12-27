@@ -1521,7 +1521,7 @@ private fun RenderVuetifyNode(
                             Text(title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                         if (alertText.isNotBlank()) {
-                            Text(alertText, color = colors.info, fontSize = 13.sp, lineHeight = 19.sp)
+                            Text(alertText, color = colors.info, fontSize = 13.sp, lineHeight = 18.sp)
                         }
                         children.forEach { RenderVuetifyNode(it, resolveImageUrl, onInvokeApi) }
                     }

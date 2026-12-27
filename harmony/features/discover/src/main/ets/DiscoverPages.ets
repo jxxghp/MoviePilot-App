@@ -217,7 +217,7 @@ struct DiscoverMediaShelf {
       Column({ space: 12 }) {
         Row() {
           Text(this.title)
-            .fontSize(19)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -539,7 +539,7 @@ struct PosterCard {
           .accessibilityText(this.label(this.showWatchState ? '已看完' : '已入库'))
         } else if (!this.showWatchState && this.item.vote > 0) {
           Text(this.item.vote.toFixed(1))
-            .fontSize(10.5)
+            .fontSize(10)
             .fontWeight(FontWeight.Bold)
             .fontColor(Color.White)
             .padding({ left: 7, right: 7, top: 3, bottom: 3 })
@@ -1128,7 +1128,7 @@ export struct HarmonyDiscoverPage {
       Column({ space: 12 }) {
         Row() {
           Text(title)
-            .fontSize(19)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -1171,7 +1171,7 @@ export struct HarmonyDiscoverPage {
       Column({ space: 12 }) {
         Row() {
           Text(this.label('本周趋势'))
-            .fontSize(19)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -1198,7 +1198,7 @@ export struct HarmonyDiscoverPage {
                   })
                   if (it.vote > 0) {
                     Text(it.vote.toFixed(1))
-                      .fontSize(10.5)
+                      .fontSize(10)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(Color.White)
                       .padding({ left: 7, right: 7, top: 3, bottom: 3 })
@@ -1217,7 +1217,7 @@ export struct HarmonyDiscoverPage {
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .width(this.landscapeCardWidth())
                 Text(`${it.year ? it.year + ' · ' : ''}${it.type}`)
-                  .fontSize(11.5)
+                  .fontSize(12)
                   .fontColor(mpSecondaryText(this.isDark))
                   .width(this.landscapeCardWidth())
               }
@@ -1242,7 +1242,7 @@ export struct HarmonyDiscoverPage {
       Column({ space: 12 }) {
         Row() {
           Text(this.label('热门音乐'))
-            .fontSize(19)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -1309,7 +1309,7 @@ export struct HarmonyDiscoverPage {
       Column({ space: 12 }) {
         Row() {
           Text(this.label('我的媒体库'))
-            .fontSize(19)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -1408,7 +1408,7 @@ export struct HarmonyDiscoverPage {
     Column({ space: 12 }) {
       Row() {
         Text(this.label('分类浏览'))
-          .fontSize(19)
+          .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
           .layoutWeight(1)
@@ -1452,7 +1452,7 @@ export struct HarmonyDiscoverPage {
                     }
                   }
                   Text(this.label(cat.title))
-                    .fontSize(13.5)
+                    .fontSize(14)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                     .maxLines(1)
@@ -1609,7 +1609,7 @@ export struct HarmonyDiscoverPage {
     if (modId === 'continue' && this.continueItems.length > 0) {
       Column({ space: 12 }) {
         Text(this.label('继续观看'))
-          .fontSize(19)
+          .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(mpPrimaryText(this.isDark))
           .width('100%')
@@ -1692,7 +1692,7 @@ export struct HarmonyDiscoverPage {
                   .width('100%')
                 if (entry.subtitle.length > 0) {
                   Text(entry.subtitle)
-                    .fontSize(11.5)
+                    .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1956,7 +1956,7 @@ export struct HarmonyDiscoverPage {
                 .fontSize(16)
                 .fontColor([mpPrimaryText(this.isDark)])
               Text(this.label('自定义发现模块'))
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(mpPrimaryText(this.isDark))
             }
@@ -2594,7 +2594,7 @@ export struct HarmonyMediaServerLibraryPage {
             GridItem() {
               Column({ space: 8 }) {
                 SymbolGlyph($r('sys.symbol.film')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
-                Text('暂无符合条件的媒体条目').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+                Text('暂无符合条件的媒体条目').fontSize(14).fontColor(mpSecondaryText(this.isDark))
               }
               .width('100%')
               .padding({ top: 36, bottom: 36 })
@@ -3107,7 +3107,7 @@ export struct HarmonyExplorePage {
           Scroll() {
             Column({ space: 8 }) {
               SymbolGlyph($r('sys.symbol.music')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
-              Text('当前榜单暂无音乐专辑').fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+              Text('当前榜单暂无音乐专辑').fontSize(14).fontColor(mpSecondaryText(this.isDark))
             }
             .width('100%')
             .constraintSize({ minHeight: '100%' })
@@ -3142,14 +3142,14 @@ export struct HarmonyExplorePage {
                     .width('100%').aspectRatio(1).borderRadius(16).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   }
                   Text(al.title)
-                    .fontSize(13.5)
+                    .fontSize(14)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                     .width('100%')
                   Text(`${al.artist || '音乐专辑'}${al.year ? ' · ' + al.year : ''}`)
-                    .fontSize(11.5)
+                    .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
                     .maxLines(1)
                     .width('100%')
@@ -3182,7 +3182,7 @@ export struct HarmonyExplorePage {
               SymbolGlyph($r('sys.symbol.compass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
               if (this.retryFavoritePage === 0) {
                 Text(this.activeSource === 'favorites' ? harmonyText(this.locale, this.getUIContext(), '暂无收藏') : '暂无探索条目')
-                  .fontSize(13.5).fontColor(mpSecondaryText(this.isDark))
+                  .fontSize(14).fontColor(mpSecondaryText(this.isDark))
               }
             }
             .width('100%')
@@ -3397,7 +3397,7 @@ export struct HarmonyGlobalSearchPage {
       ForEach(['全部', '电影', '电视剧', '音乐'].filter((t: string) => this.musicEnabled || MoviePilotRepository.allowsMediaType(t)), (opt: string) => {
         Row({ space: 8 }) {
           Text(opt)
-            .fontSize(13.5)
+            .fontSize(14)
             .fontWeight(this.libraryTypeFilter === opt ? FontWeight.Bold : FontWeight.Normal)
             .fontColor(mpPrimaryText(this.isDark))
             .layoutWeight(1)
@@ -3429,7 +3429,7 @@ export struct HarmonyGlobalSearchPage {
       // 互斥默认项：点击重置系统默认并收起菜单
       Row({ space: 8 }) {
         Text('默认（系统设置）')
-          .fontSize(13.5)
+          .fontSize(14)
           .fontWeight(this.selectedSourcesForCurrentKind().length === 0 ? FontWeight.Bold : FontWeight.Normal)
           .fontColor(mpPrimaryText(this.isDark))
           .layoutWeight(1)
@@ -3448,7 +3448,7 @@ export struct HarmonyGlobalSearchPage {
 
       if (this.availableSourcesForCurrentKind().length === 0) {
         Text(this.loadingSources ? '正在加载来源…' : '暂无可用来源')
-          .fontSize(12.5)
+          .fontSize(12)
           .fontColor(mpSecondaryText(this.isDark))
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
       } else {
@@ -3464,7 +3464,7 @@ export struct HarmonyGlobalSearchPage {
                   cornerRadius: 4
                 })
                 Text(src.displayName)
-                  .fontSize(13.5)
+                  .fontSize(14)
                   .fontWeight(this.selectedSourcesForCurrentKind().includes(src.id) ? FontWeight.Medium : FontWeight.Normal)
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(1)

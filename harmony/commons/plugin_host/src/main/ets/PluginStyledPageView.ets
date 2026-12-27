@@ -770,7 +770,7 @@ struct StyledPluginNodeView {
       Column({ space: 4 }) {
         Row({ space: 4 }) {
           Text(this.node.summaryText || '展开详情')
-            .fontSize(11.5)
+            .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.accentHex)
           SymbolGlyph(this.detailsExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
@@ -790,7 +790,7 @@ struct StyledPluginNodeView {
             Divider().color(this.isDark ? '#1FFFFFFF' : '#1A000000')
             ForEach(this.node.summaryLines, (line: string, idx: number) => {
               Text(line)
-                .fontSize(11.5)
+                .fontSize(12)
                 .lineHeight(18)
                 .fontColor(mpSecondaryText(this.isDark))
                 .width('100%')
@@ -824,7 +824,7 @@ struct StyledPluginNodeView {
             .fontColor([this.buttonTextColor()])
         }
         Text(this.node.text || '执行')
-          .fontSize(this.node.buttonSize === 'small' ? 12.5 : 13.5)
+          .fontSize(this.node.buttonSize === 'small' ? 12 : 14)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.buttonTextColor())
           .maxLines(1)
@@ -850,7 +850,7 @@ struct StyledPluginNodeView {
         .fontColor([semanticTint(this.node.buttonColor, this.resolvedTextColor())])
     } else if (this.node.kind === 'chip') {
       Text(this.node.text)
-        .fontSize(11.5)
+        .fontSize(12)
         .fontWeight(FontWeight.Medium)
         .fontColor(semanticTint(this.node.buttonColor, this.accentHex))
         .padding({ left: 9, right: 9, top: 3, bottom: 3 })

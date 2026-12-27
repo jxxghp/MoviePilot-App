@@ -296,7 +296,7 @@ private fun HubQuickToolTile(
             Text(
                 text = item.title,
                 color = colors.textPrimary.copy(alpha = 0.94f),
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center,
                 maxLines = 1,

@@ -250,7 +250,7 @@ struct AgentMessageItemView {
               Text(blk.lang || 'code').fontSize(11).fontColor(mpSecondaryText(this.isDark)).layoutWeight(1)
               Row({ space: 4 }) {
                 SymbolGlyph($r('sys.symbol.doc')).fontSize(12).fontColor([this.accentHex])
-                Text('复制').fontSize(11.5).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
+                Text('复制').fontSize(12).fontColor(this.accentHex).fontWeight(FontWeight.Medium)
               }.onClick(() => this.copyCodeToClipboard(blk.text))
             }.width('100%')
             Scroll() {
@@ -272,7 +272,7 @@ struct AgentMessageItemView {
         } else if (blk.kind === 'bullet') {
           Row({ space: 6 }) {
             Text('•').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.accentHex)
-            Text(blk.text).fontSize(13.5).fontColor(mpPrimaryText(this.isDark)).lineHeight(21).layoutWeight(1)
+            Text(blk.text).fontSize(14).fontColor(mpPrimaryText(this.isDark)).lineHeight(21).layoutWeight(1)
           }.width('100%').alignItems(VerticalAlign.Top)
         } else if (blk.kind === 'table' && blk.rows) {
           Column({ space: 4 }) {
@@ -280,7 +280,7 @@ struct AgentMessageItemView {
               Row({ space: 6 }) {
                 ForEach(row, (cell: string, cIdx: number) => {
                   Text(cell)
-                    .fontSize(11.5)
+                    .fontSize(12)
                     .fontWeight(rIdx === 0 ? FontWeight.Bold : FontWeight.Regular)
                     .fontColor(mpPrimaryText(this.isDark))
                     .layoutWeight(1)
@@ -415,7 +415,7 @@ struct AgentMessageItemView {
         }
         Row() {
           Blank()
-          Text(this.currentMessage(this.revision).content).fontSize(14.5).fontColor(Color.White)
+          Text(this.currentMessage(this.revision).content).fontSize(15).fontColor(Color.White)
             .padding({ left: 15, right: 15, top: 10, bottom: 10 })
             .borderRadius(20).backgroundColor(this.accentHex).constraintSize({ maxWidth: '84%' })
         }.width('100%')
@@ -1255,14 +1255,14 @@ export struct HarmonyAgentChatPage {
                   Row({ space: 10 }) {
                     Column({ space: 4 }) {
                       Row({ space: 6 }) {
-                        Text(s.title).fontSize(14.5).fontWeight(FontWeight.Bold)
+                        Text(s.title).fontSize(15).fontWeight(FontWeight.Bold)
                           .fontColor(mpPrimaryText(this.isDark)).maxLines(1).layoutWeight(1)
                         if (s.sessionId === this.activeSessionId) {
                           NativeAdaptiveBadge({ text: '当前', tintHex: this.accentHex })
                         }
                       }.width('100%')
                       Text(`${s.messageCount} 条消息${s.updatedAt ? ' · ' + s.updatedAt : ''}`)
-                        .fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                        .fontSize(12).fontColor(mpSecondaryText(this.isDark))
                     }
                     .alignItems(HorizontalAlign.Start).layoutWeight(1)
                     .onClick(() => this.switchSession(s))
@@ -1363,7 +1363,7 @@ export struct HarmonyAgentChatPage {
               ForEach(this.commands, (cmd: MpAgentCommand) => {
                 Row({ space: 10 }) {
                   NativeAdaptiveBadge({ text: cmd.command, tintHex: this.accentHex })
-                  Text(cmd.description).fontSize(12.5).fontColor(mpSecondaryText(this.isDark)).maxLines(1).layoutWeight(1)
+                  Text(cmd.description).fontSize(12).fontColor(mpSecondaryText(this.isDark)).maxLines(1).layoutWeight(1)
                 }
                 .width('100%').padding(12).borderRadius(14).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                 .onClick(() => {
@@ -1540,7 +1540,7 @@ export struct HarmonyAgentChatPage {
             ForEach(this.pendingAttachments, (att: MpAgentAttachment) => {
               Row({ space: 4 }) {
                 Text(`${att.kind === 'image' ? '🖼' : (att.kind === 'audio' ? '🎙' : '📎')} ${att.name} (${formatByteSize(att.sizeBytes)})`)
-                  .fontSize(11.5).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
+                  .fontSize(12).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
                 Text('×').fontSize(13).fontColor('#E84855').fontWeight(FontWeight.Bold)
                   .onClick(() => {
                     this.pendingAttachments = this.pendingAttachments.filter((a: MpAgentAttachment) => a.id !== att.id);

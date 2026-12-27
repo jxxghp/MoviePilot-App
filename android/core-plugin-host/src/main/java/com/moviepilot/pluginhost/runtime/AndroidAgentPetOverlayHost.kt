@@ -1163,7 +1163,7 @@ fun AndroidAgentPetPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-                    Text("更换助手形象", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                    Text("更换助手形象", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                     IconButton(
                         onClick = { scope.launch { AndroidAgentPetManager.refresh(repository, clearFailures = true) } },
                         modifier = Modifier.size(30.dp),

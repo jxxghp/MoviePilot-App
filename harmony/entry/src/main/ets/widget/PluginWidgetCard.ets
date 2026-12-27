@@ -293,7 +293,7 @@ struct PluginWidgetCard {
           .maxLines(1)
         if (node.subValue.length > 0) {
           Text(node.subValue)
-            .fontSize(9.5)
+            .fontSize(10)
             .fontColor($r('sys.color.font_tertiary'))
             .maxLines(1)
         }
@@ -466,7 +466,7 @@ struct PluginWidgetCard {
       Row({ space: 6 }) {
         Column({ space: 1 }) {
           Text(this.title)
-            .fontSize(this.dimension === '2*2' ? 12.5 : 13.5)
+            .fontSize(this.dimension === '2*2' ? 12 : 14)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('sys.color.font_primary'))
             .maxLines(1)
@@ -511,7 +511,7 @@ struct PluginWidgetCard {
       if (!this.hasWidget) {
         Blank()
         Text('当前暂无已同步的插件卡片')
-          .fontSize(12.5)
+          .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
           .maxLines(2)
@@ -533,7 +533,7 @@ struct PluginWidgetCard {
               Column({ space: 2 }) {
                 Row() {
                   Text(item.title)
-                    .fontSize(11.5)
+                    .fontSize(12)
                     .fontWeight(FontWeight.Medium)
                     .fontColor($r('sys.color.font_primary'))
                     .maxLines(1)
@@ -566,7 +566,7 @@ struct PluginWidgetCard {
         // 默认 metrics / poster 指标布局
         if (parsePluginMetrics(this.metricsJson).length === 0) {
           Text(this.subtitle.length > 0 ? this.subtitle : '点击打开插件查看完整实时面板')
-            .fontSize(11.5)
+            .fontSize(12)
             .fontColor($r('sys.color.font_secondary'))
             .maxLines(3)
             .width('100%')

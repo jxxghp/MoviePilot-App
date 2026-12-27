@@ -5,6 +5,8 @@ export {
   AdaptiveHexToken
 } from './src/main/ets/tokens/GeneratedTokens';
 
+export { HarmonyTypography } from './src/main/ets/tokens/HarmonyTypography';
+
 export {
   HarmonyAppearanceStore,
   HarmonyAppearanceMode,

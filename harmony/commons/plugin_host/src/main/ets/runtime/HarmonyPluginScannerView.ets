@@ -82,7 +82,7 @@ struct HarmonyPluginScannerContent {
 
       Scroll() {
         Text(this.presentation.prompt)
-          .fontSize(17)
+          .fontSize(18)
           .fontColor(Color.White)
           .textAlign(TextAlign.Center)
           .width('100%')

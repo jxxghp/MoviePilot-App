@@ -1287,7 +1287,7 @@ fun MediaServerDetailScreen(
                                         Text(
                                             text = displayTitle.ifBlank { "媒体库详情" },
                                             color = if (colors.isDark) Color.White else colors.textPrimary,
-                                            fontSize = if (isCompactLandscape) 22.sp else 28.sp,
+                                            fontSize = if (isCompactLandscape) 22.sp else 26.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             textAlign = TextAlign.Center,
                                             maxLines = if (isCompactLandscape) 1 else 2,
@@ -1384,7 +1384,7 @@ fun MediaServerDetailScreen(
                                     Text(
                                         text = d!!.genres.take(5).joinToString(" · "),
                                         color = if (colors.isDark) Color.White.copy(alpha = 0.80f) else colors.textSecondary,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -1968,13 +1968,13 @@ fun MediaServerDetailScreen(
                                                             Text(
                                                                 text = track.title.ifBlank { "曲目 $trackNum" },
                                                                 color = colors.textPrimary,
-                                                                fontSize = 14.5.sp,
+                                                                fontSize = 15.sp,
                                                                 fontWeight = FontWeight.SemiBold,
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis,
                                                             )
                                                             formatDurationMinutes(track.durationMs)?.let { dur ->
-                                                                Text(dur, color = colors.textMuted, fontSize = 11.5.sp)
+                                                                Text(dur, color = colors.textMuted, fontSize = 12.sp)
                                                             }
                                                         }
                                                         Icon(
@@ -2130,7 +2130,7 @@ fun MediaServerDetailScreen(
                                                     Text(
                                                         text = ep.title.ifBlank { "第 $epNum 集" },
                                                         color = colors.textPrimary,
-                                                        fontSize = 13.5.sp,
+                                                        fontSize = 14.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
@@ -2296,7 +2296,7 @@ fun MediaServerDetailScreen(
                                                             Text(
                                                                 text = String.format(Locale.US, "%.1f", sim.voteAverage),
                                                                 color = Color.White,
-                                                                fontSize = 11.5.sp,
+                                                                fontSize = 12.sp,
                                                                 fontWeight = FontWeight.Bold,
                                                             )
                                                         }
@@ -2314,7 +2314,7 @@ fun MediaServerDetailScreen(
                                                     Text(
                                                         text = sim.year,
                                                         color = colors.textMuted,
-                                                        fontSize = 11.5.sp,
+                                                        fontSize = 12.sp,
                                                         maxLines = 1,
                                                     )
                                                 }
@@ -2364,7 +2364,7 @@ fun MediaServerDetailScreen(
                                                 Text(
                                                     text = linkItem.title,
                                                     color = colors.textPrimary,
-                                                    fontSize = 13.5.sp,
+                                                    fontSize = 14.sp,
                                                     fontWeight = FontWeight.Medium,
                                                 )
                                             }
@@ -2946,7 +2946,7 @@ private fun HeroMetaChip(text: String) {
         Text(
             text = text,
             color = colors.textPrimary.copy(alpha = 0.92f),
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
         )
     }
@@ -3065,7 +3065,7 @@ private fun MediaStreamInfoCard(
             Text(
                 text = headerTitle,
                 color = colors.textPrimary,
-                fontSize = 15.5.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
             )
             if (showDefaultTick) {
@@ -3089,13 +3089,13 @@ private fun MediaStreamInfoCard(
                 Text(
                     text = label,
                     color = colors.textMuted,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                 )
                 Text(
                     text = value,
                     color = colors.textSecondary,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -3316,7 +3316,7 @@ private fun MediaServerVersionPickerSheet(
                         Text(
                             text = formatSourceSpecSummary(src, idx),
                             color = colors.textPrimary,
-                            fontSize = 14.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier.weight(1f),
                         )
@@ -3366,7 +3366,7 @@ private fun MediaServerPrePlayAudioSheet(
                         Text(
                             text = formatAudioStreamSummary(tr, idx),
                             color = colors.textPrimary,
-                            fontSize = 14.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier.weight(1f),
                         )
@@ -3416,7 +3416,7 @@ private fun MediaServerPrePlaySubtitleSheet(
                         Text(
                             text = "关闭字幕",
                             color = colors.textPrimary,
-                            fontSize = 14.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = if (offPicked) FontWeight.Bold else FontWeight.Normal,
                         )
                         if (offPicked) {
@@ -3439,7 +3439,7 @@ private fun MediaServerPrePlaySubtitleSheet(
                         Text(
                             text = formatSubtitleStreamSummary(tr, idx),
                             color = colors.textPrimary,
-                            fontSize = 14.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal,
                             modifier = Modifier.weight(1f),
                         )

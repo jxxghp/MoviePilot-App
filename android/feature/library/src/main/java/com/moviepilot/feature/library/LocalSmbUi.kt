@@ -282,7 +282,7 @@ internal fun LocalSmbSourceDialog(
                         Text(
                             text = statusText.orEmpty(),
                             color = if (statusIsError) Color(0xFFE84855) else colors.success,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             modifier = Modifier.weight(1f),
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
@@ -425,7 +425,7 @@ internal fun LocalSmbManagerDialog(
                                 Text(
                                     strings.text("%@ · 共享 (%d)", source.displayHost, source.shares.size),
                                     color = colors.textMuted,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -454,15 +454,15 @@ internal fun LocalSmbManagerDialog(
                             TextButton(
                                 enabled = source.reference != activeReference,
                                 onClick = { onSwitch(source) },
-                            ) { Text(strings.text("切换"), fontSize = 12.5.sp) }
-                            TextButton(onClick = { onEdit(source) }) { Text(strings.text("编辑"), fontSize = 12.5.sp) }
-                            TextButton(onClick = { onForgetPassword(source) }) { Text(strings.text("忘记密码"), fontSize = 12.5.sp) }
+                            ) { Text(strings.text("切换"), fontSize = 12.sp) }
+                            TextButton(onClick = { onEdit(source) }) { Text(strings.text("编辑"), fontSize = 12.sp) }
+                            TextButton(onClick = { onForgetPassword(source) }) { Text(strings.text("忘记密码"), fontSize = 12.sp) }
                             TextButton(enabled = LocalSmbRuntime.isConnected(source.id), onClick = { onDisconnect(source) }) {
-                                Text(strings.text("断开"), fontSize = 12.5.sp)
+                                Text(strings.text("断开"), fontSize = 12.sp)
                             }
                             TextButton(onClick = { deleteTarget = source }) {
                                 Icon(Icons.Rounded.Delete, contentDescription = null, tint = Color(0xFFE84855), modifier = Modifier.size(16.dp))
-                                Text(strings.text("删除"), color = Color(0xFFE84855), fontSize = 12.5.sp)
+                                Text(strings.text("删除"), color = Color(0xFFE84855), fontSize = 12.sp)
                             }
                         }
                     }

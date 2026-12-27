@@ -107,7 +107,7 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
         ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("通行密钥", color = colors.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("通行密钥", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "网页密钥继续保留。添加原生密钥后，即可在 App 内直接登录当前实例。",
                         color = colors.textSecondary,
@@ -183,7 +183,7 @@ internal fun NativePasskeySettingsSheet(repository: MoviePilotRepository, onDism
                                     "当前实例尚未启用原生通行密钥。"
                             },
                             color = colors.textSecondary,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                         )
                     }
                 }

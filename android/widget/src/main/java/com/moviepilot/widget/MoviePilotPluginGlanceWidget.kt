@@ -1053,7 +1053,7 @@ private fun PluginWidgetCardContent(
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(palette.textSecondary),
-                        fontSize = 10.5.sp,
+                        fontSize = 10.sp,
                     ),
                 )
             }
@@ -1064,7 +1064,7 @@ private fun PluginWidgetCardContent(
                     text = "↻",
                     style = TextStyle(
                         color = ColorProvider(palette.accent),
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                     modifier = GlanceModifier
@@ -1094,7 +1094,7 @@ private fun PluginWidgetCardContent(
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(palette.textSecondary),
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                 ),
             )
             GlanceSpacer(GlanceModifier.glanceHeight(4.dp))
@@ -1131,7 +1131,7 @@ private fun PluginWidgetCardContent(
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(palette.success),
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                     ),
                 )
@@ -1215,7 +1215,7 @@ private fun RenderPresetMetricsPayload(
                         GlanceText(
                             text = item.label,
                             maxLines = 1,
-                            style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.5.sp),
+                            style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.sp),
                         )
                         GlanceText(
                             text = item.value,
@@ -1288,7 +1288,7 @@ private fun RenderPresetListRows(
                     GlanceText(
                         text = rightText,
                         maxLines = 1,
-                        style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.5.sp),
+                        style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.sp),
                     )
                 }
             }
@@ -1296,7 +1296,7 @@ private fun RenderPresetListRows(
                 GlanceText(
                     text = item.subtitle,
                     maxLines = 1,
-                    style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.5.sp),
+                    style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.sp),
                 )
             }
             if (item.progress != null) {
@@ -1345,7 +1345,7 @@ private fun RenderPresetPosterPayload(
                 GlanceText(
                     text = payload.subtitle,
                     maxLines = if (isLarge) 3 else 2,
-                    style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 11.5.sp),
+                    style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 12.sp),
                 )
             }
             payload.metrics.firstOrNull()?.let { firstMetric ->
@@ -1459,7 +1459,7 @@ private fun RenderPluginCustomNode(
                     GlanceText(
                         text = node.label,
                         maxLines = 1,
-                        style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.5.sp),
+                        style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.sp),
                     )
                 }
                 GlanceText(
@@ -1467,7 +1467,7 @@ private fun RenderPluginCustomNode(
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(palette.toneColor(node.tone)),
-                        fontSize = 14.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                 )
@@ -1490,13 +1490,13 @@ private fun RenderPluginCustomNode(
                             text = node.label,
                             maxLines = 1,
                             modifier = GlanceModifier.defaultWeight(),
-                            style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.5.sp),
+                            style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.sp),
                         )
                         if (node.valueText.isNotBlank()) {
                             GlanceText(
                                 text = node.valueText,
                                 maxLines = 1,
-                                style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.5.sp),
+                                style = TextStyle(color = ColorProvider(palette.textSecondary), fontSize = 10.sp),
                             )
                         }
                     }
@@ -1520,7 +1520,7 @@ private fun RenderPluginCustomNode(
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(palette.badgeForeground(node.tone)),
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 modifier = GlanceModifier
@@ -1607,7 +1607,7 @@ private fun RenderPluginCustomNode(
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(fgColor),
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 ),
                 modifier = GlanceModifier
@@ -1880,7 +1880,7 @@ private fun PluginWidgetConfigureScreen(
                     Text(
                         text = "支持插件专属卡片、声明式自定义布局、运行态实时组件与快捷入口",
                         color = colors.textSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                     )
                 }
                 IconButton(onClick = onCancel) {
@@ -1951,7 +1951,7 @@ private fun PluginWidgetConfigureScreen(
                                             Text(
                                                 text = "可切换到「插件直达」页签，将任意已安装插件添加为点击即达的桌面快捷小部件。",
                                                 color = colors.textSecondary,
-                                                fontSize = 12.5.sp,
+                                                fontSize = 12.sp,
                                             )
                                         }
                                     }
@@ -2043,13 +2043,13 @@ private fun PluginWidgetConfigureScreen(
                                         Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                         Box(modifier = Modifier.weight(1f)) {
                                             if (searchQuery.isEmpty()) {
-                                                Text("搜索已安装插件…", color = colors.textMuted, fontSize = 13.5.sp)
+                                                Text("搜索已安装插件…", color = colors.textMuted, fontSize = 14.sp)
                                             }
                                             BasicTextField(
                                                 value = searchQuery,
                                                 onValueChange = { searchQuery = it },
                                                 singleLine = true,
-                                                textStyle = ComposeTextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                                                textStyle = ComposeTextStyle(color = colors.textPrimary, fontSize = 14.sp),
                                                 cursorBrush = SolidColor(colors.accent),
                                                 modifier = Modifier.fillMaxWidth(),
                                             )
@@ -2060,7 +2060,7 @@ private fun PluginWidgetConfigureScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text("点击小部件打开：", color = colors.textSecondary, fontSize = 12.5.sp)
+                                    Text("点击小部件打开：", color = colors.textSecondary, fontSize = 12.sp)
                                     NativeAdaptivePill(
                                         title = "插件页面 / 弹窗",
                                         selected = launchSurface == "data",
@@ -2188,14 +2188,14 @@ private fun PluginWidgetConfigureScreen(
                                         Text(
                                             text = "实例媒体库与下载速览",
                                             color = colors.textPrimary,
-                                            fontSize = 15.5.sp,
+                                            fontSize = 16.sp,
                                             fontWeight = ComposeFontWeight.Bold,
                                         )
                                         HorizontalDivider(color = colors.divider)
                                         Text(
                                             text = "在桌面实时展示当前实例的电影/剧集入库总量与下载速率，点击进入主界面。",
                                             color = colors.textSecondary,
-                                            fontSize = 12.5.sp,
+                                            fontSize = 12.sp,
                                         )
                                     }
                                 }

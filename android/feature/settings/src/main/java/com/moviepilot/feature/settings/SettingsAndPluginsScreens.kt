@@ -1470,7 +1470,7 @@ fun PluginsCenterScreen(
                                             Text(
                                                 text = if (pageIdx == 1 && hasMarketFacetFilters) "可调整作者、标签或仓库条件后重试。" else if (searchQuery.isNotBlank()) "可尝试其他插件名称、作者或标签关键词。" else if (pageIdx == 0) "切换至「插件市场」即可一键安装官方与社区插件。" else "下拉可重新同步插件仓库。",
                                                 color = colors.textSecondary,
-                                                fontSize = 12.5.sp,
+                                                fontSize = 12.sp,
                                             )
                                         }
                                     }
@@ -1568,11 +1568,11 @@ fun PluginsCenterScreen(
                         cornerRadius = 12.dp,
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(plugin.name, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(plugin.name, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             "v${plugin.version} · ${plugin.author.ifBlank { "MoviePilot" }}",
                             color = colors.textSecondary,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             maxLines = 1,
                         )
                     }
@@ -1792,12 +1792,12 @@ fun PluginsCenterScreen(
                         Text(
                             "v${target.version} · 作者 ${target.author.ifBlank { "MoviePilot" }}",
                             color = colors.textSecondary,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                         )
                     }
                 }
                 if (target.desc.isNotBlank()) {
-                    Text(target.desc, color = colors.textSecondary, fontSize = 13.5.sp)
+                    Text(target.desc, color = colors.textSecondary, fontSize = 14.sp)
                 }
                 if (target.labels.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2061,7 +2061,7 @@ private fun PluginCardItem(
                         Text(
                             text = plugin.name,
                             color = if (isInactive) colors.textSecondary else colors.textPrimary,
-                            fontSize = 15.5.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2103,7 +2103,7 @@ private fun PluginCardItem(
                             Text(
                                 text = plugin.desc,
                                 color = colors.textSecondary,
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 lineHeight = 18.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -2129,7 +2129,7 @@ private fun PluginCardItem(
                                         Text(
                                             text = lbl,
                                             color = if (colors.isDark) Color.White.copy(alpha = 0.90f) else colors.textPrimary.copy(alpha = 0.84f),
-                                            fontSize = 10.5.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
                                         )
@@ -2205,7 +2205,7 @@ private fun PluginCardItem(
                             Text(
                                 text = formatPluginInstallCount(plugin.installCount),
                                 color = colors.textSecondary,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                             )
@@ -2225,7 +2225,7 @@ private fun PluginCardItem(
                             Text(
                                 text = String.format("%.1f", plugin.averageRating),
                                 color = colors.textPrimary,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                             )
@@ -2635,12 +2635,12 @@ private fun PluginDetailContent(
                                     Text(
                                         "v${plugin.version} · 作者 ${plugin.author.ifBlank { "MoviePilot" }}",
                                         color = colors.textSecondary,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 12.sp,
                                     )
                                 }
                             }
                             if (plugin.desc.isNotBlank()) {
-                                Text(plugin.desc, color = colors.textSecondary, fontSize = 13.5.sp)
+                                Text(plugin.desc, color = colors.textSecondary, fontSize = 14.sp)
                             }
                             if (plugin.labels.isNotEmpty()) {
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2749,11 +2749,11 @@ private fun PluginDetailContent(
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Text("暂未获取到插件配置表单", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                        Text("暂未获取到插件配置表单", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                         Text(
                                             "为防止空数据覆盖服务端真实配置，系统不会生成虚拟表单。您可点击刷新重试或切换网页视图查看。",
                                             color = colors.textSecondary,
-                                            fontSize = 12.5.sp,
+                                            fontSize = 12.sp,
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                             NativeAdaptivePill(
@@ -3007,8 +3007,8 @@ private fun PluginLogsSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("${plugin.name} · 运行日志", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("plugins/${plugin.id.lowercase()}.log", color = colors.textMuted, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace)
+                    Text("${plugin.name} · 运行日志", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("plugins/${plugin.id.lowercase()}.log", color = colors.textMuted, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
             }
 
@@ -3024,7 +3024,7 @@ private fun PluginLogsSheet(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                         CinematicPanel(padding = 20.dp, showsShadow = false) {
-                            Text("当前插件暂无输出日志记录。", color = colors.textSecondary, fontSize = 13.5.sp)
+                            Text("当前插件暂无输出日志记录。", color = colors.textSecondary, fontSize = 14.sp)
                         }
                     }
                 }
@@ -3048,7 +3048,7 @@ private fun PluginLogsSheet(
                             Text(
                                 text = ln,
                                 color = lineColor,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 lineHeight = 16.sp,
                                 fontFamily = FontFamily.Monospace,
                             )

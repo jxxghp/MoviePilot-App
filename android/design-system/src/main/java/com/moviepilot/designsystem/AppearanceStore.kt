@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -30,97 +31,100 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Material 3 Expressive 排版体系（醒目加粗展示标题 + 清晰层级与数字可读性）。 */
+/** Material 3 Expressive 排版体系（对齐 shared/design-tokens/typography.json 统一字号阶梯，确保 Android 与鸿蒙层级一致）。 */
 val MoviePilotTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 42.sp,
-        lineHeight = 46.sp,
-        letterSpacing = (-0.8).sp,
+        fontSize = GeneratedDesignTokens.Typography.DISPLAY_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.DISPLAY_LINE_HEIGHT_SP.sp,
+        letterSpacing = (-0.6).sp,
     ),
     headlineLarge = TextStyle(
         fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.4).sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = GeneratedDesignTokens.Typography.PAGETITLE_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.PAGETITLE_LINE_HEIGHT_SP.sp,
+        letterSpacing = (-0.3).sp,
     ),
     headlineMedium = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.2).sp,
+        fontSize = GeneratedDesignTokens.Typography.SUBPAGETITLE_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.SUBPAGETITLE_LINE_HEIGHT_SP.sp,
+        letterSpacing = (-0.15).sp,
     ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 28.sp,
+        fontSize = GeneratedDesignTokens.Typography.SHEETTITLE_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.SHEETTITLE_LINE_HEIGHT_SP.sp,
     ),
     titleLarge = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = (-0.15).sp,
+        fontSize = GeneratedDesignTokens.Typography.SHEETTITLE_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.SHEETTITLE_LINE_HEIGHT_SP.sp,
+        letterSpacing = (-0.1).sp,
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp,
+        fontWeight = FontWeight.Bold,
+        fontSize = GeneratedDesignTokens.Typography.SECTIONTITLE_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.SECTIONTITLE_LINE_HEIGHT_SP.sp,
+        letterSpacing = 0.sp,
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp,
+        fontSize = GeneratedDesignTokens.Typography.CARDTITLE_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.CARDTITLE_LINE_HEIGHT_SP.sp,
+        letterSpacing = 0.sp,
     ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.15.sp,
+        fontSize = GeneratedDesignTokens.Typography.CARDTITLE_SP.sp,
+        lineHeight = 22.sp,
+        letterSpacing = 0.1.sp,
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.2.sp,
+        fontSize = GeneratedDesignTokens.Typography.BODY_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.BODY_LINE_HEIGHT_SP.sp,
+        letterSpacing = 0.15.sp,
     ),
     bodySmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.35.sp,
+        fontSize = GeneratedDesignTokens.Typography.CAPTION_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.CAPTION_LINE_HEIGHT_SP.sp,
+        letterSpacing = 0.25.sp,
     ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Bold,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.2.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = GeneratedDesignTokens.Typography.SUBHEAD_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.SUBHEAD_LINE_HEIGHT_SP.sp,
+        letterSpacing = 0.15.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.4.sp,
+        fontWeight = FontWeight.Medium,
+        fontSize = GeneratedDesignTokens.Typography.CAPTION_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.CAPTION_LINE_HEIGHT_SP.sp,
+        letterSpacing = 0.2.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.4.sp,
+        fontSize = GeneratedDesignTokens.Typography.BADGE_SP.sp,
+        lineHeight = GeneratedDesignTokens.Typography.BADGE_LINE_HEIGHT_SP.sp,
+        letterSpacing = 0.2.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
     ),
 )
 

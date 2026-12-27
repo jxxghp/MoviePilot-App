@@ -353,7 +353,7 @@ export struct MusicAlbumArtistSheetHost {
               `${this.albumDetail.releaseDate || this.albumDetail.year || '音乐专辑'}` +
               `${this.albumDetail.tracks.length > 0 ? ' · ' + harmonyText(this.locale, this.getUIContext(), '共 %d 首', this.albumDetail.tracks.length) : ''}`
             )
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor(mpSecondaryText(this.isDark))
               .maxLines(1)
           }
@@ -397,7 +397,7 @@ export struct MusicAlbumArtistSheetHost {
               .fontSize(16)
               .fontColor([this.isSubscribed ? '#34C759' : mpPrimaryText(this.isDark)])
             Text(harmonyText(this.locale, this.getUIContext(), this.isSubscribed ? '已订阅' : '订阅专辑'))
-              .fontSize(13.5)
+              .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.isSubscribed ? '#34C759' : mpPrimaryText(this.isDark))
           }
@@ -443,14 +443,14 @@ export struct MusicAlbumArtistSheetHost {
 
                   Column({ space: 2 }) {
                     Text(tr.title)
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Medium)
                       .fontColor(mpPrimaryText(this.isDark))
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     if (tr.artist.length > 0) {
                       Text(tr.artist)
-                        .fontSize(11.5)
+                        .fontSize(12)
                         .fontColor(mpSecondaryText(this.isDark))
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -461,7 +461,7 @@ export struct MusicAlbumArtistSheetHost {
 
                   if (tr.durationSec > 0) {
                     Text(formatTrackDurationSec(tr.durationSec))
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor(mpSecondaryText(this.isDark))
                   }
 
@@ -540,7 +540,7 @@ export struct MusicAlbumArtistSheetHost {
 
             Column({ space: 5 }) {
               Text(this.artistDetail.name)
-                .fontSize(19)
+                .fontSize(18)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(mpPrimaryText(this.isDark))
               if (this.artistDetail.country.length > 0 || this.artistDetail.lifeSpan.length > 0) {
@@ -647,7 +647,7 @@ export struct MusicAlbumArtistSheetHost {
               .fontSize(16)
               .fontColor([this.accentHex])
             Text('专辑')
-              .fontSize(13.5)
+              .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.accentHex)
           }
@@ -659,7 +659,7 @@ export struct MusicAlbumArtistSheetHost {
           })
         } else {
           Text(harmonyText(this.locale, this.getUIContext(), '音乐专辑'))
-            .fontSize(17)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
         }
@@ -865,13 +865,13 @@ export struct LibrarySeriesEpisodeSheetHost {
       Row({ space: 10 }) {
         Column({ space: 2 }) {
           Text(this.seriesItem?.title ?? '选集播放')
-            .fontSize(17)
+            .fontSize(18)
             .fontWeight(FontWeight.Bold)
             .fontColor(mpPrimaryText(this.isDark))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text('选择单集直接进入影院连播')
-            .fontSize(11.5)
+            .fontSize(12)
             .fontColor(mpSecondaryText(this.isDark))
         }
         .layoutWeight(1)
@@ -879,7 +879,7 @@ export struct LibrarySeriesEpisodeSheetHost {
 
         if (this.seriesItem) {
           Text('完整详情')
-            .fontSize(12.5)
+            .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.accentHex)
             .padding({ left: 10, right: 10, top: 6, bottom: 6 })
@@ -953,7 +953,7 @@ export struct LibrarySeriesEpisodeSheetHost {
       } else if (this.episodes.length === 0) {
         Column({ space: 8 }) {
           Text('未查询到可播放单集')
-            .fontSize(13.5)
+            .fontSize(14)
             .fontColor(mpSecondaryText(this.isDark))
         }
         .width('100%')
@@ -972,7 +972,7 @@ export struct LibrarySeriesEpisodeSheetHost {
 
                 Column({ space: 2 }) {
                   Text(ep.title)
-                    .fontSize(14.5)
+                    .fontSize(15)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(mpPrimaryText(this.isDark))
                     .maxLines(1)
@@ -982,7 +982,7 @@ export struct LibrarySeriesEpisodeSheetHost {
                       `${ep.durationMs > 0 ? formatMediaDurationMs(ep.durationMs) : ''}` +
                       `${ep.resumePositionMs > 30000 ? ' · 已看至 ' + formatMediaDurationMs(ep.resumePositionMs) : ''}`
                     )
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor(mpSecondaryText(this.isDark))
                   }
                 }

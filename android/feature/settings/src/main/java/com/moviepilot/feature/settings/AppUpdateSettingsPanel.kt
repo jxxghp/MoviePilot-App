@@ -146,7 +146,7 @@ fun AppUpdateSettingsPanel(
                         Text(
                             text = if (isChecking) strings.text("正在检查更新…") else strings.text("检查更新"),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontSize = 12.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }

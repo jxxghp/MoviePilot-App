@@ -42,7 +42,7 @@ def hex_to_swift_color(hex_str: str) -> str:
     return f"Color(red: {r/255.0:.4f}, green: {g/255.0:.4f}, blue: {b/255.0:.4f}).opacity({a/255.0:.4f})"
 
 
-def generate_swift(palette: dict, surfaces: dict, layout: dict, icons: dict) -> str:
+def generate_swift(palette: dict, surfaces: dict, layout: dict, icons: dict, typography: dict) -> str:
     """生成 iOS NativeDesignSystem/GeneratedTokens.swift。"""
     lines = [
         "// 自动生成自 shared/design-tokens/*.json，请勿手工修改；请运行 python3 tools/sync-all.py。",
@@ -106,6 +106,14 @@ def generate_swift(palette: dict, surfaces: dict, layout: dict, icons: dict) -> 
     lines.append(f"    static let ambientFps: Double = {surfaces['ambientGradient']['fps']}")
     lines.append("  }")
     lines.append("")
+    lines.append("  /// 跨端统一排版字号阶梯（pt）。")
+    lines.append("  enum Typography {")
+    for role, spec in typography["scale"].items():
+        lines.append(f"    static let {role}: CGFloat = {spec['size']}")
+        if "compactSize" in spec:
+            lines.append(f"    static let {role}Compact: CGFloat = {spec['compactSize']}")
+    lines.append("  }")
+    lines.append("")
     lines.append("  /// 跨端语义图标映射（SF Symbols）。")
     lines.append("  static let sfSymbols: [String: String] = [")
     for icon_id, mapping in icons["icons"].items():
@@ -116,7 +124,7 @@ def generate_swift(palette: dict, surfaces: dict, layout: dict, icons: dict) -> 
     return "\n".join(lines)
 
 
-def generate_kotlin(palette: dict, surfaces: dict, layout: dict, icons: dict) -> str:
+def generate_kotlin(palette: dict, surfaces: dict, layout: dict, icons: dict, typography: dict) -> str:
     """生成 Android design-system GeneratedTokens.kt。"""
     lines = [
         "// 自动生成自 shared/design-tokens/*.json，请勿手工修改；请运行 python3 tools/sync-all.py。",
@@ -203,6 +211,55 @@ def generate_kotlin(palette: dict, surfaces: dict, layout: dict, icons: dict) ->
         )
     lines.append("    }")
     lines.append("")
+    lines.append("    /** 跨端统一字号阶梯（sp）。 */")
+    lines.append("    object Typography {")
+    for role, spec in typography["scale"].items():
+        lines.append(f"        const val {role.upper()}_SP: Float = {spec['size']}f")
+        lines.append(f"        const val {role.upper()}_LINE_HEIGHT_SP: Float = {spec['lineHeight']}f")
+        if "compactSize" in spec:
+            lines.append(f"        const val {role.upper()}_COMPACT_SP: Float = {spec['compactSize']}f")
+    lines.append("    }")
+    lines.append("")
+    lines.append("    /** 跨端统一核心控件尺寸与内边距（dp/sp）。 */")
+    lines.append("    object Controls {")
+    controls = typography["controls"]
+    lines.append(f"        const val BADGE_FONT_SP: Float = {controls['badge']['fontSize']}f")
+    lines.append(f"        const val BADGE_LINE_HEIGHT_SP: Float = {controls['badge']['lineHeight']}f")
+    lines.append(f"        const val BADGE_PAD_H_DP: Float = {controls['badge']['paddingHorizontal']}f")
+    lines.append(f"        const val BADGE_PAD_V_DP: Float = {controls['badge']['paddingVertical']}f")
+    lines.append(f"        const val BADGE_RADIUS_DP: Float = {controls['badge']['cornerRadius']}f")
+    lines.append(f"        const val BADGE_ICON_DP: Float = {controls['badge']['iconSize']}f")
+    lines.append(f"        const val FILTER_CHIP_FONT_SP: Float = {controls['filterChip']['fontSize']}f")
+    lines.append(f"        const val FILTER_CHIP_LINE_HEIGHT_SP: Float = {controls['filterChip']['lineHeight']}f")
+    lines.append(f"        const val FILTER_CHIP_MIN_HEIGHT_DP: Float = {controls['filterChip']['minHeight']}f")
+    lines.append(f"        const val FILTER_CHIP_PAD_H_DP: Float = {controls['filterChip']['paddingHorizontal']}f")
+    lines.append(f"        const val FILTER_CHIP_PAD_V_DP: Float = {controls['filterChip']['paddingVertical']}f")
+    lines.append(f"        const val FILTER_CHIP_RADIUS_DP: Float = {controls['filterChip']['cornerRadius']}f")
+    lines.append(f"        const val FILTER_CHIP_ICON_DP: Float = {controls['filterChip']['iconSize']}f")
+    lines.append(f"        const val PILL_TAB_FONT_SP: Float = {controls['pillTab']['fontSize']}f")
+    lines.append(f"        const val PILL_TAB_MIN_HEIGHT_DP: Float = {controls['pillTab']['minHeight']}f")
+    lines.append(f"        const val PILL_TAB_COMPACT_HEIGHT_DP: Float = {controls['pillTab']['compactMinHeight']}f")
+    lines.append(f"        const val PILL_TAB_PAD_H_DP: Float = {controls['pillTab']['paddingHorizontal']}f")
+    lines.append(f"        const val PILL_TAB_PAD_V_DP: Float = {controls['pillTab']['paddingVertical']}f")
+    lines.append(f"        const val SEGMENTED_FONT_SP: Float = {controls['segmentedControl']['fontSize']}f")
+    lines.append(f"        const val SEARCH_INPUT_FONT_SP: Float = {controls['searchBar']['inputFontSize']}f")
+    lines.append(f"        const val SEARCH_ACTION_FONT_SP: Float = {controls['searchBar']['actionFontSize']}f")
+    lines.append(f"        const val SEARCH_SCOPE_FONT_SP: Float = {controls['searchBar']['scopeFontSize']}f")
+    lines.append(f"        const val SEARCH_ACTION_HEIGHT_DP: Float = {controls['searchBar']['actionMinHeight']}f")
+    lines.append(f"        const val SEARCH_ICON_DP: Float = {controls['searchBar']['iconSize']}f")
+    lines.append(f"        const val NAV_LABEL_FONT_SP: Float = {controls['navBar']['labelFontSize']}f")
+    lines.append(f"        const val NAV_COMPACT_LABEL_FONT_SP: Float = {controls['navBar']['compactLabelFontSize']}f")
+    lines.append(f"        const val HEADER_BTN_SIZE_DP: Float = {controls['header']['actionButtonSize']}f")
+    lines.append(f"        const val HEADER_BTN_COMPACT_SIZE_DP: Float = {controls['header']['compactActionButtonSize']}f")
+    lines.append(f"        const val HEADER_ICON_SIZE_DP: Float = {controls['header']['actionIconSize']}f")
+    lines.append(f"        const val HEADER_ICON_COMPACT_SIZE_DP: Float = {controls['header']['compactActionIconSize']}f")
+    lines.append(f"        const val FORM_SECTION_TITLE_SP: Float = {controls['form']['sectionTitleFontSize']}f")
+    lines.append(f"        const val FORM_LABEL_SP: Float = {controls['form']['labelFontSize']}f")
+    lines.append(f"        const val FORM_VALUE_SP: Float = {controls['form']['valueFontSize']}f")
+    lines.append(f"        const val FORM_SUBTITLE_SP: Float = {controls['form']['subtitleFontSize']}f")
+    lines.append(f"        const val FORM_FOOTER_SP: Float = {controls['form']['footerFontSize']}f")
+    lines.append("    }")
+    lines.append("")
     lines.append("    val materialIcons: Map<String, String> = mapOf(")
     for icon_id, mapping in icons["icons"].items():
         lines.append(f'        "{icon_id}" to "{mapping["material"]}",')
@@ -212,7 +269,7 @@ def generate_kotlin(palette: dict, surfaces: dict, layout: dict, icons: dict) ->
     return "\n".join(lines)
 
 
-def generate_arkts(palette: dict, surfaces: dict, layout: dict, icons: dict) -> str:
+def generate_arkts(palette: dict, surfaces: dict, layout: dict, icons: dict, typography: dict) -> str:
     """生成鸿蒙 harmony/commons/design_system GeneratedTokens.ets。"""
     lines = [
         "// 自动生成自 shared/design-tokens/*.json，请勿手工修改；请运行 python3 tools/sync-all.py。",
@@ -264,6 +321,61 @@ def generate_arkts(palette: dict, surfaces: dict, layout: dict, icons: dict) -> 
         f'  static readonly BREAKPOINT_TABLET_SPLIT_VP: number = {layout["breakpoints"]["tabletSplit"]};',
         f'  static readonly BREAKPOINT_EXPANDED_VP: number = {layout["breakpoints"]["expandedCanvas"]};',
         f'  static readonly AMBIENT_FPS: number = {surfaces["ambientGradient"]["fps"]};',
+        "",
+        "  /** 跨端统一字号阶梯（fp）。 */",
+        f'  static readonly FONT_DISPLAY_FP: number = {typography["scale"]["display"]["size"]};',
+        f'  static readonly FONT_PAGE_TITLE_FP: number = {typography["scale"]["pageTitle"]["size"]};',
+        f'  static readonly FONT_PAGE_TITLE_COMPACT_FP: number = {typography["scale"]["pageTitle"]["compactSize"]};',
+        f'  static readonly FONT_METRIC_TITLE_FP: number = {typography["scale"]["metricTitle"]["size"]};',
+        f'  static readonly FONT_SUBPAGE_TITLE_FP: number = {typography["scale"]["subpageTitle"]["size"]};',
+        f'  static readonly FONT_SUBPAGE_TITLE_COMPACT_FP: number = {typography["scale"]["subpageTitle"]["compactSize"]};',
+        f'  static readonly FONT_SHEET_TITLE_FP: number = {typography["scale"]["sheetTitle"]["size"]};',
+        f'  static readonly FONT_SECTION_TITLE_FP: number = {typography["scale"]["sectionTitle"]["size"]};',
+        f'  static readonly FONT_CARD_TITLE_FP: number = {typography["scale"]["cardTitle"]["size"]};',
+        f'  static readonly FONT_BODY_FP: number = {typography["scale"]["body"]["size"]};',
+        f'  static readonly FONT_SUBHEAD_FP: number = {typography["scale"]["subhead"]["size"]};',
+        f'  static readonly FONT_CAPTION_FP: number = {typography["scale"]["caption"]["size"]};',
+        f'  static readonly FONT_BADGE_FP: number = {typography["scale"]["badge"]["size"]};',
+        f'  static readonly FONT_MICRO_FP: number = {typography["scale"]["micro"]["size"]};',
+        "",
+        "  /** 跨端统一核心控件尺寸与内边距（vp/fp）。 */",
+        f'  static readonly BADGE_FONT_FP: number = {typography["controls"]["badge"]["fontSize"]};',
+        f'  static readonly BADGE_LINE_HEIGHT_FP: number = {typography["controls"]["badge"]["lineHeight"]};',
+        f'  static readonly BADGE_PAD_H_VP: number = {typography["controls"]["badge"]["paddingHorizontal"]};',
+        f'  static readonly BADGE_PAD_V_VP: number = {typography["controls"]["badge"]["paddingVertical"]};',
+        f'  static readonly BADGE_RADIUS_VP: number = {typography["controls"]["badge"]["cornerRadius"]};',
+        f'  static readonly BADGE_ICON_VP: number = {typography["controls"]["badge"]["iconSize"]};',
+        f'  static readonly FILTER_CHIP_FONT_FP: number = {typography["controls"]["filterChip"]["fontSize"]};',
+        f'  static readonly FILTER_CHIP_LINE_HEIGHT_FP: number = {typography["controls"]["filterChip"]["lineHeight"]};',
+        f'  static readonly FILTER_CHIP_MIN_HEIGHT_VP: number = {typography["controls"]["filterChip"]["minHeight"]};',
+        f'  static readonly FILTER_CHIP_PAD_H_VP: number = {typography["controls"]["filterChip"]["paddingHorizontal"]};',
+        f'  static readonly FILTER_CHIP_PAD_V_VP: number = {typography["controls"]["filterChip"]["paddingVertical"]};',
+        f'  static readonly FILTER_CHIP_RADIUS_VP: number = {typography["controls"]["filterChip"]["cornerRadius"]};',
+        f'  static readonly FILTER_CHIP_ICON_VP: number = {typography["controls"]["filterChip"]["iconSize"]};',
+        f'  static readonly PILL_TAB_FONT_FP: number = {typography["controls"]["pillTab"]["fontSize"]};',
+        f'  static readonly PILL_TAB_MIN_HEIGHT_VP: number = {typography["controls"]["pillTab"]["minHeight"]};',
+        f'  static readonly PILL_TAB_COMPACT_HEIGHT_VP: number = {typography["controls"]["pillTab"]["compactMinHeight"]};',
+        f'  static readonly PILL_TAB_PAD_H_VP: number = {typography["controls"]["pillTab"]["paddingHorizontal"]};',
+        f'  static readonly PILL_TAB_PAD_V_VP: number = {typography["controls"]["pillTab"]["paddingVertical"]};',
+        f'  static readonly PILL_TAB_RADIUS_VP: number = {typography["controls"]["pillTab"]["cornerRadius"]};',
+        f'  static readonly SEGMENTED_FONT_FP: number = {typography["controls"]["segmentedControl"]["fontSize"]};',
+        f'  static readonly SEGMENTED_MIN_HEIGHT_VP: number = {typography["controls"]["segmentedControl"]["minHeight"]};',
+        f'  static readonly SEARCH_INPUT_FONT_FP: number = {typography["controls"]["searchBar"]["inputFontSize"]};',
+        f'  static readonly SEARCH_ACTION_FONT_FP: number = {typography["controls"]["searchBar"]["actionFontSize"]};',
+        f'  static readonly SEARCH_SCOPE_FONT_FP: number = {typography["controls"]["searchBar"]["scopeFontSize"]};',
+        f'  static readonly SEARCH_ACTION_HEIGHT_VP: number = {typography["controls"]["searchBar"]["actionMinHeight"]};',
+        f'  static readonly SEARCH_ICON_VP: number = {typography["controls"]["searchBar"]["iconSize"]};',
+        f'  static readonly NAV_LABEL_FONT_FP: number = {typography["controls"]["navBar"]["labelFontSize"]};',
+        f'  static readonly NAV_COMPACT_LABEL_FONT_FP: number = {typography["controls"]["navBar"]["compactLabelFontSize"]};',
+        f'  static readonly HEADER_BTN_SIZE_VP: number = {typography["controls"]["header"]["actionButtonSize"]};',
+        f'  static readonly HEADER_BTN_COMPACT_SIZE_VP: number = {typography["controls"]["header"]["compactActionButtonSize"]};',
+        f'  static readonly HEADER_ICON_SIZE_VP: number = {typography["controls"]["header"]["actionIconSize"]};',
+        f'  static readonly HEADER_ICON_COMPACT_SIZE_VP: number = {typography["controls"]["header"]["compactActionIconSize"]};',
+        f'  static readonly FORM_SECTION_TITLE_FP: number = {typography["controls"]["form"]["sectionTitleFontSize"]};',
+        f'  static readonly FORM_LABEL_FP: number = {typography["controls"]["form"]["labelFontSize"]};',
+        f'  static readonly FORM_VALUE_FP: number = {typography["controls"]["form"]["valueFontSize"]};',
+        f'  static readonly FORM_SUBTITLE_FP: number = {typography["controls"]["form"]["subtitleFontSize"]};',
+        f'  static readonly FORM_FOOTER_FP: number = {typography["controls"]["form"]["footerFontSize"]};',
         "",
         "  static readonly BACKGROUND_PRESETS: BackgroundPresetToken[] = [",
     ]
@@ -322,25 +434,26 @@ def sync_tokens(root: Path = ROOT, check: bool = False) -> list[str]:
     surfaces = json.loads((tok_dir / "surfaces.json").read_text(encoding="utf-8"))
     layout = json.loads((tok_dir / "layout.json").read_text(encoding="utf-8"))
     icons = json.loads((tok_dir / "icons.json").read_text(encoding="utf-8"))
+    typography = json.loads((tok_dir / "typography.json").read_text(encoding="utf-8"))
 
     drifted: list[str] = []
     write_or_check(
         root / "apple/NativeDesignSystem/GeneratedTokens.swift",
-        generate_swift(palette, surfaces, layout, icons),
+        generate_swift(palette, surfaces, layout, icons, typography),
         check,
         drifted,
         root,
     )
     write_or_check(
         root / "android/design-system/src/main/java/com/moviepilot/designsystem/GeneratedTokens.kt",
-        generate_kotlin(palette, surfaces, layout, icons),
+        generate_kotlin(palette, surfaces, layout, icons, typography),
         check,
         drifted,
         root,
     )
     write_or_check(
         root / "harmony/commons/design_system/src/main/ets/tokens/GeneratedTokens.ets",
-        generate_arkts(palette, surfaces, layout, icons),
+        generate_arkts(palette, surfaces, layout, icons, typography),
         check,
         drifted,
         root,

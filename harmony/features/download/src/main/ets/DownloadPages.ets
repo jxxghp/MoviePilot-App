@@ -623,7 +623,7 @@ export struct HarmonyResourceSearchPage {
     Column({ space: 2 }) {
       Row({ space: 8 }) {
         Text('默认（系统设置）')
-          .fontSize(13.5)
+          .fontSize(14)
           .fontWeight(this.siteScopeMode === 'default' ? FontWeight.Bold : FontWeight.Normal)
           .fontColor(mpPrimaryText(this.isDark))
           .layoutWeight(1)
@@ -644,7 +644,7 @@ export struct HarmonyResourceSearchPage {
 
       Row({ space: 8 }) {
         Text('全部站点')
-          .fontSize(13.5)
+          .fontSize(14)
           .fontWeight(this.siteScopeMode === 'all' ? FontWeight.Bold : FontWeight.Normal)
           .fontColor(mpPrimaryText(this.isDark))
           .layoutWeight(1)
@@ -677,7 +677,7 @@ export struct HarmonyResourceSearchPage {
                   cornerRadius: 4
                 })
                 Text(s.name)
-                  .fontSize(13.5)
+                  .fontSize(14)
                   .fontWeight(this.siteScopeMode === 'custom' && this.selectedSiteIds.includes(s.id)
                     ? FontWeight.Medium : FontWeight.Normal)
                   .fontColor(mpPrimaryText(this.isDark))
@@ -706,7 +706,7 @@ export struct HarmonyResourceSearchPage {
         Divider().color(HarmonyThemeColors.chipFill(this.isDark)).margin({ top: 2, bottom: 2 })
         Row() {
           Text('展开站点网格面板…')
-            .fontSize(12.5)
+            .fontSize(12)
             .fontColor(mpSecondaryText(this.isDark))
         }
         .width('100%')
@@ -738,7 +738,7 @@ export struct HarmonyResourceSearchPage {
                 })
               }
               Text(opt)
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontWeight(this.facetSelectionFor(dimKey).includes(opt) ? FontWeight.Medium : FontWeight.Normal)
                 .fontColor(mpPrimaryText(this.isDark))
                 .maxLines(1)
@@ -1032,7 +1032,7 @@ export struct HarmonyResourceSearchPage {
             CinematicPanel({ panelPadding: 12, cornerRadius: 16 }) {
               Column({ space: 4 }) {
                 Text(this.selectedItem.title)
-                  .fontSize(13.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                  .fontSize(14).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                   .maxLines(3).width('100%')
                 Row({ space: 6 }) {
                   HarmonyEntityLogo({
@@ -1052,7 +1052,7 @@ export struct HarmonyResourceSearchPage {
           if (this.sameSpecVariants.length > 1) {
             Row() {
               Text(`选择同规格站点源（已选 ${this.selectedVariantKeys.length}/${this.sameSpecVariants.length}）`)
-                .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark))
+                .fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark))
               Blank()
               NativeAdaptivePill({
                 title: this.selectedVariantKeys.length === this.sameSpecVariants.length ? '仅选主源' : '全选',
@@ -1082,7 +1082,7 @@ export struct HarmonyResourceSearchPage {
                     Text(`${variant.siteName}${variant.volumeFactor ? ' · ' + variant.volumeFactor : ''}`)
                       .fontSize(13).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                     Text(`${formatByteSize(variant.sizeBytes)} · 做种 ${variant.seeders}`)
-                      .fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                      .fontSize(12).fontColor(mpSecondaryText(this.isDark))
                   }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                   Text(this.selectedVariantKeys.includes(this.variantKeyOf(variant)) ? '✓' : '○')
                     .fontSize(15).fontWeight(FontWeight.Bold)
@@ -1108,7 +1108,7 @@ export struct HarmonyResourceSearchPage {
             }.width('100%')
           }
 
-          Text('选择下载器').fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          Text('选择下载器').fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
             HarmonyEntityLogoPill({
               kind: 'downloader',
@@ -1128,7 +1128,7 @@ export struct HarmonyResourceSearchPage {
             }, (dl: MpServiceConfig) => dl.name)
           }.width('100%')
 
-          Text('选择目标目录').fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
+          Text('选择目标目录').fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
           Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 8, unit: 1 }, cross: { value: 8, unit: 1 } } }) {
             NativeAdaptivePill({
               title: '自动匹配目录',
@@ -1208,11 +1208,11 @@ export struct HarmonyResourceSearchPage {
         CinematicPanel({ panelPadding: 6, cornerRadius: 20 }) {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.magnifyingglass'))
-              .fontSize(17).fontColor([mpSecondaryText(this.isDark)]).margin({ left: 6 })
+              .fontSize(16).fontColor([mpSecondaryText(this.isDark)]).margin({ left: 6 })
             TextInput({ placeholder: '输入关键词，留空可浏览站点', text: this.keyword })
               .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .layoutWeight(1)
-              .fontSize(13.5)
+              .fontSize(14)
               .fontColor(mpPrimaryText(this.isDark))
               .placeholderColor(mpSecondaryText(this.isDark))
               .backgroundColor(Color.Transparent)
@@ -1223,8 +1223,8 @@ export struct HarmonyResourceSearchPage {
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.hasNonDefaultSiteScope() ? Color.White : mpPrimaryText(this.isDark))
-              .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-              .borderRadius(14)
+              .padding({ left: 9, right: 9, top: 5, bottom: 5 })
+              .borderRadius(15)
               .backgroundColor(this.hasNonDefaultSiteScope() ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
               .onClick(() => { this.showSitePopup = !this.showSitePopup; })
               .bindPopup(this.showSitePopup, {
@@ -1241,8 +1241,8 @@ export struct HarmonyResourceSearchPage {
               })
 
             Button(this.keyword.trim().length > 0 ? '搜索' : '浏览')
-              .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
-              .fontSize(12.5).fontWeight(FontWeight.Bold)
+              .height(32).padding({ left: 12, right: 12 }).borderRadius(16)
+              .fontSize(13).fontWeight(FontWeight.Medium)
               .backgroundColor(this.accentHex).fontColor(Color.White)
               .onClick(() => this.runSearch())
           }.width('100%')
@@ -1252,35 +1252,28 @@ export struct HarmonyResourceSearchPage {
 
       Scroll() {
         Row({ space: 8 }) {
-          Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.sort')).fontSize(13).fontColor([mpPrimaryText(this.isDark)])
-            Text(`排序 · ${this.sortLabel()}`).fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-          }
-          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-          .borderRadius(16)
-          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-          .onClick(() => { this.showSortSheet = true; })
+          NativeAdaptivePill({
+            title: `排序 · ${this.sortLabel()}`,
+            selected: this.sortKey !== 'seeders',
+            leadingSymbol: 'sys.symbol.sort',
+            onTap: () => { this.showSortSheet = true; }
+          })
 
-          Row({ space: 5 }) {
-            SymbolGlyph($r('sys.symbol.slider_horizontal_2'))
-              .fontSize(13)
-              .fontColor([this.activeFilterCount() > 0 ? Color.White : mpPrimaryText(this.isDark)])
-            Text(this.activeFilterCount() > 0 ? `全部筛选 (${this.activeFilterCount()})` : '全部筛选')
-              .fontSize(12.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.activeFilterCount() > 0 ? Color.White : mpPrimaryText(this.isDark))
-          }
-          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-          .borderRadius(16)
-          .backgroundColor(this.activeFilterCount() > 0 ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
-          .onClick(() => { this.showFilterSheet = true; })
+          NativeAdaptivePill({
+            title: this.activeFilterCount() > 0 ? `全部筛选 (${this.activeFilterCount()})` : '全部筛选',
+            selected: this.activeFilterCount() > 0,
+            leadingSymbol: 'sys.symbol.slider_horizontal_2',
+            onTap: () => { this.showFilterSheet = true; }
+          })
 
           if (this.activeFilterCount() > 0) {
             Text('重置')
-              .fontSize(12.5)
+              .fontSize(12)
+              .lineHeight(16)
               .fontColor('#E84855')
               .fontWeight(FontWeight.Medium)
-              .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+              .constraintSize({ minHeight: 32 })
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
               .borderRadius(16)
               .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
               .onClick(() => this.clearAllFilters())
@@ -1292,14 +1285,16 @@ export struct HarmonyResourceSearchPage {
                 Text(this.facetSelectionFor(dim.key).length > 0
                   ? `${dim.title} ${this.facetSelectionFor(dim.key).length}`
                   : dim.title)
-                  .fontSize(12.5)
-                  .fontWeight(this.facetSelectionFor(dim.key).length > 0 ? FontWeight.Bold : FontWeight.Medium)
+                  .fontSize(12)
+                  .lineHeight(16)
+                  .fontWeight(this.facetSelectionFor(dim.key).length > 0 ? FontWeight.Medium : FontWeight.Regular)
                   .fontColor(this.facetSelectionFor(dim.key).length > 0 ? Color.White : mpPrimaryText(this.isDark))
                 Text('▾')
                   .fontSize(10)
                   .fontColor(this.facetSelectionFor(dim.key).length > 0 ? Color.White : mpSecondaryText(this.isDark))
               }
-              .padding({ left: 12, right: 10, top: 8, bottom: 8 })
+              .constraintSize({ minHeight: 32 })
+              .padding({ left: 11, right: 10, top: 5, bottom: 5 })
               .borderRadius(16)
               .backgroundColor(this.facetSelectionFor(dim.key).length > 0 || this.openFacetKey === dim.key
                 ? (this.facetSelectionFor(dim.key).length > 0 ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
@@ -1347,7 +1342,7 @@ export struct HarmonyResourceSearchPage {
                   .height(16)
                   .color(this.accentHex)
                 Text(this.streamProgressText.length > 0 ? this.streamProgressText : '正在搜索站点资源…')
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(mpPrimaryText(this.isDark))
                   .maxLines(1)
@@ -1394,7 +1389,7 @@ export struct HarmonyResourceSearchPage {
           SymbolGlyph($r('sys.symbol.magnifyingglass')).fontSize(36).fontColor([mpSecondaryText(this.isDark)])
           if (this.searchError.length === 0) {
             Text(this.streamFilteredEmptyMessage.length > 0 ? this.streamFilteredEmptyMessage : '暂无符合筛选条件的站点资源')
-              .fontSize(13.5)
+              .fontSize(14)
               .fontColor(mpSecondaryText(this.isDark))
               .textAlign(TextAlign.Center)
               .padding({ left: 24, right: 24 })
@@ -1413,18 +1408,19 @@ export struct HarmonyResourceSearchPage {
                           kind: 'site',
                           value: row.siteName,
                           dataUri: this.siteIconForName(row.siteName),
-                          logoSize: 14,
+                          logoSize: 13,
                           cornerRadius: 3
                         })
                         Text(row.siteName)
                           .fontSize(11)
-                          .fontWeight(FontWeight.Bold)
+                          .lineHeight(14)
+                          .fontWeight(FontWeight.Medium)
                           .fontColor(this.isDark ? '#E6EAF2' : '#1C1F26')
                       }
-                      .padding({ left: 6, right: 8, top: 2, bottom: 2 })
+                      .padding({ left: 5, right: 7, top: 2.5, bottom: 2.5 })
                       .borderRadius(8)
                       .backgroundColor(this.isDark ? '#26FFFFFF' : '#14000000')
-                      .border({ width: 0.7, color: this.isDark ? '#24FFFFFF' : '#1F000000', radius: 8 })
+                      .border({ width: 0.6, color: this.isDark ? '#24FFFFFF' : '#1F000000', radius: 8 })
 
                       if (row.resolution.length > 0) {
                         NativeAdaptiveBadge({ text: row.resolution, tintHex: '#75C7FF' })
@@ -1438,7 +1434,7 @@ export struct HarmonyResourceSearchPage {
                     }.width('100%')
 
                     Text(row.title)
-                      .fontSize(14)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(mpPrimaryText(this.isDark))
                       .maxLines(2)
@@ -1920,7 +1916,7 @@ export struct HarmonyDownloadsPage {
                       logoSize: 22,
                       cornerRadius: 6
                     })
-                    Text(task.title).fontSize(14.5).fontWeight(FontWeight.Bold)
+                    Text(task.title).fontSize(15).fontWeight(FontWeight.Bold)
                       .fontColor(mpPrimaryText(this.isDark)).maxLines(2).layoutWeight(1)
                     if (task.downloader.length > 0) {
                       NativeAdaptiveBadge({ text: task.downloader, tintHex: this.accentHex })

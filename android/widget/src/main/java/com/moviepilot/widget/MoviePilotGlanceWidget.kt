@@ -514,7 +514,7 @@ private fun MoviePilotMainWidgetCard(
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(palette.textPrimary),
-                        fontSize = if (isSmall) 12.5.sp else 13.5.sp,
+                        fontSize = if (isSmall) 12.sp else 14.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                 )
@@ -524,7 +524,7 @@ private fun MoviePilotMainWidgetCard(
                         maxLines = 1,
                         style = TextStyle(
                             color = ColorProvider(palette.accent),
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                         ),
                     )
@@ -588,7 +588,7 @@ private fun MoviePilotMainWidgetCard(
                         maxLines = 1,
                         style = TextStyle(
                             color = ColorProvider(palette.textSecondary),
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                         ),
                     )
                 }
@@ -620,7 +620,7 @@ private fun MoviePilotMainWidgetCard(
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(palette.textSecondary),
-                                        fontSize = 10.5.sp,
+                                        fontSize = 10.sp,
                                     ),
                                 )
                                 GlanceText(
@@ -628,7 +628,7 @@ private fun MoviePilotMainWidgetCard(
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(palette.toneColor(item.tone)),
-                                        fontSize = 14.5.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold,
                                     ),
                                 )
@@ -655,7 +655,7 @@ private fun MoviePilotMainWidgetCard(
                         text = "当前暂无近期记录",
                         style = TextStyle(
                             color = ColorProvider(palette.textSecondary),
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                         ),
                     )
                 } else {
@@ -682,7 +682,7 @@ private fun MoviePilotMainWidgetCard(
                                         maxLines = 1,
                                         style = TextStyle(
                                             color = ColorProvider(palette.textSecondary),
-                                            fontSize = 10.5.sp,
+                                            fontSize = 10.sp,
                                         ),
                                     )
                                 }
@@ -693,7 +693,7 @@ private fun MoviePilotMainWidgetCard(
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(palette.textSecondary),
-                                        fontSize = 10.5.sp,
+                                        fontSize = 10.sp,
                                     ),
                                 )
                             }
@@ -866,7 +866,7 @@ private fun AppWidgetConfigureScreen(
                     Text(
                         text = "选择桌面卡片展示的核心模块与媒体名称隐私偏好",
                         color = colors.textSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                     )
                 }
                 IconButton(onClick = onCancel) {
@@ -930,7 +930,7 @@ private fun AppWidgetConfigureScreen(
                                     Text(
                                         text = title,
                                         color = colors.textPrimary,
-                                        fontSize = 15.5.sp,
+                                        fontSize = 16.sp,
                                         fontWeight = ComposeFontWeight.Bold,
                                     )
                                     Text(

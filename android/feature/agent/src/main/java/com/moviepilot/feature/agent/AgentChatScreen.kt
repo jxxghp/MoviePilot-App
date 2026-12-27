@@ -693,7 +693,7 @@ fun AgentChatScreen(
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = margin, vertical = 6.dp)
                     .clip(RoundedCornerShape(12.dp)).background(if (isError) colors.danger.copy(alpha = 0.16f) else colors.success.copy(alpha = 0.16f))
                     .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(text, color = if (isError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                    Text(text, color = if (isError) colors.danger else colors.success, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     IconButton(onClick = { feedbackBanner = null; dismissedNotice = presentation.notice }) {
                         Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = colors.textMuted, modifier = Modifier.size(15.dp))
                     }
@@ -1023,7 +1023,7 @@ fun AgentChatScreen(
                     )
                 } else if (sessions.isEmpty() && sessionsError == null && pendingOnly.isEmpty()) {
                     CinematicPanel(padding = 20.dp, showsShadow = false) {
-                        Text("暂无历史对话记录，发送首条消息后会自动保存会话。", color = colors.textSecondary, fontSize = 13.5.sp)
+                        Text("暂无历史对话记录，发送首条消息后会自动保存会话。", color = colors.textSecondary, fontSize = 14.sp)
                     }
                 } else {
                     LazyColumn(
@@ -1063,7 +1063,7 @@ fun AgentChatScreen(
                                             sess.updatedAt.takeIf { it.isNotBlank() },
                                         ).joinToString(" · ")
                                         if (meta.isNotBlank()) {
-                                            Text(meta, color = colors.textMuted, fontSize = 11.5.sp, maxLines = 1)
+                                            Text(meta, color = colors.textMuted, fontSize = 12.sp, maxLines = 1)
                                         }
                                     }
                                     IconButton(
@@ -1105,7 +1105,7 @@ fun AgentChatScreen(
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("添加附件或快捷命令", color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("添加附件或快捷命令", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     AgentActionCard(
                         icon = Icons.Rounded.Image,
@@ -1250,7 +1250,7 @@ private fun AgentConversationMessageRow(
             if (content.isNotEmpty()) {
                 Box(modifier = Modifier.widthIn(max = if (AdaptiveDeviceLayout.isWideCanvas()) 520.dp else 310.dp)
                     .clip(RoundedCornerShape(20.dp)).background(colors.accent).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Text(content, color = colors.primaryButtonFg, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                    Text(content, color = colors.primaryButtonFg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -1265,7 +1265,7 @@ private fun AgentConversationMessageRow(
                 if (message.thinking == true) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
-                        Text("正在思考...", color = colors.textSecondary, fontSize = 12.5.sp)
+                        Text("正在思考...", color = colors.textSecondary, fontSize = 12.sp)
                     }
                 }
                 // 旧版缺失 segments 已在 codec 中重建；显式空 segments 不重新拼回正文或工具。
@@ -1315,7 +1315,7 @@ private fun AgentConversationChoiceCard(
     val enabled = !pending && recovery == null && card.status != "selected"
     Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.chipFill).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        card.title?.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold) }
+        card.title?.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
         if (card.prompt.isNotEmpty()) Text(card.prompt, color = colors.textSecondary, fontSize = 13.sp)
         rows.forEach { row ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1341,7 +1341,7 @@ private fun AgentConversationChoiceCard(
             }
         }
         if (card.status == "selected") {
-            card.selectedLabel?.let { Text("已选择：$it", color = colors.success, fontSize = 12.5.sp) }
+            card.selectedLabel?.let { Text("已选择：$it", color = colors.success, fontSize = 12.sp) }
             card.selectedValue?.takeIf { it.isNotEmpty() && it != card.selectedLabel }?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
             card.selectedDescription?.takeIf { it.isNotEmpty() }?.let { Text(it, color = colors.textSecondary, fontSize = 12.sp) }
         }
@@ -1390,7 +1390,7 @@ private fun AgentToolGroupCard(tools: List<AgentConversationTool>, revision: Lon
             Text(
                 headerText,
                 color = colors.textPrimary,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1509,7 +1509,7 @@ private fun AgentActionCard(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
-            Text(label, color = colors.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -1612,7 +1612,7 @@ private fun ExpressiveMarkdownContent(markdown: String) {
                 }
 
                 trimmed.startsWith("### ") -> {
-                    Text(buildInlineMarkdown(trimmed.removePrefix("### "), colors.accent, colors.chipFill), color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(buildInlineMarkdown(trimmed.removePrefix("### "), colors.accent, colors.chipFill), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     i++
                 }
                 trimmed.startsWith("## ") -> {
@@ -1655,7 +1655,7 @@ private fun ExpressiveMarkdownContent(markdown: String) {
                         Text(
                             buildInlineMarkdown(trimmed.drop(2), colors.accent, colors.chipFill),
                             color = colors.textSecondary,
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             lineHeight = 20.sp,
                             modifier = Modifier.weight(1f),
                         )
@@ -1668,11 +1668,11 @@ private fun ExpressiveMarkdownContent(markdown: String) {
                     val num = trimmed.substring(0, dotIdx + 1)
                     val body = trimmed.substring(dotIdx + 1).trim()
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(num, color = colors.accent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(num, color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(
                             buildInlineMarkdown(body, colors.accent, colors.chipFill),
                             color = colors.textSecondary,
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             lineHeight = 20.sp,
                             modifier = Modifier.weight(1f),
                         )
@@ -1684,7 +1684,7 @@ private fun ExpressiveMarkdownContent(markdown: String) {
                     Text(
                         text = buildInlineMarkdown(raw, colors.accent, colors.chipFill),
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         lineHeight = 20.sp,
                     )
                     i++

@@ -195,7 +195,7 @@ struct WidgetCard {
           }
 
           Text(`${this.title} ⇄`)
-            .fontSize(10.5)
+            .fontSize(10)
             .fontWeight(FontWeight.Medium)
             .fontColor('#3B82F6')
             .padding({ left: 8, right: 8, top: 3, bottom: 3 })
@@ -291,7 +291,7 @@ struct WidgetCard {
                   Column({ space: 2 }) {
                     Row() {
                       Text(item.title)
-                        .fontSize(11.5)
+                        .fontSize(12)
                         .fontWeight(FontWeight.Medium)
                         .fontColor($r('sys.color.font_primary'))
                         .maxLines(1)
@@ -336,7 +336,7 @@ struct WidgetCard {
 
       if (this.updatedAt.length > 0) {
         Text(`更新于 ${this.updatedAt}`)
-          .fontSize(9.5)
+          .fontSize(10)
           .fontColor($r('sys.color.font_tertiary'))
           .fontFeature('"tnum" 1')
           .maxLines(1)

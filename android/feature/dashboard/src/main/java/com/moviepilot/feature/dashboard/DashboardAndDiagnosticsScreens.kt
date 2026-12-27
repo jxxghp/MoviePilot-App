@@ -665,7 +665,7 @@ fun DashboardScreen(
                                         Text(
                                             text = "${formatStorage(stats.usedBytes)} / ${formatStorage(stats.totalBytes)}",
                                             color = colors.textPrimary,
-                                            fontSize = 17.sp,
+                                            fontSize = 18.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
                                         Text("已用 / 总容量", color = colors.textSecondary, fontSize = 13.sp)
@@ -1111,7 +1111,7 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("编辑我的模块", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("开关显隐并调整内置及插件仪表盘展示顺序", color = colors.textSecondary, fontSize = 12.5.sp)
+                        Text("开关显隐并调整内置及插件仪表盘展示顺序", color = colors.textSecondary, fontSize = 12.sp)
                     }
                     NativeAdaptivePill(
                         title = "恢复默认",
@@ -1155,7 +1155,7 @@ fun DashboardScreen(
                                         Text(
                                             subtitle,
                                             color = colors.textSecondary,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 12.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -2011,7 +2011,7 @@ fun ShortcutsDiagnosticsScreen(
                     ) {
                         Text(
                             "保存",
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                         )
@@ -2094,7 +2094,7 @@ fun ShortcutsDiagnosticsScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize().imePadding()) {
             saveMsg?.let {
-                Text(it, color = colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+                Text(it, color = colors.success, fontSize = 12.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
             }
 
             if (activeTool == "实时日志") {
@@ -2216,7 +2216,7 @@ fun ShortcutsDiagnosticsScreen(
                                 Text(
                                     currentWordMeta.description,
                                     color = colors.textSecondary,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                 )
                                 NativeFormDivider()
@@ -2273,7 +2273,7 @@ fun ShortcutsDiagnosticsScreen(
                         } else if (services.isEmpty()) {
                             item {
                                 CinematicPanel(padding = 20.dp) {
-                                    Text("暂无已注册的后台定时服务", color = colors.textSecondary, fontSize = 13.5.sp)
+                                    Text("暂无已注册的后台定时服务", color = colors.textSecondary, fontSize = 14.sp)
                                 }
                             }
                         } else {
@@ -2338,7 +2338,7 @@ fun ShortcutsDiagnosticsScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text("共 ${visibleSystemModules.size} 个系统组件", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                            Text("共 ${visibleSystemModules.size} 个系统组件", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                             Text("点击右上角「全部自检」或单项「检测」调用服务端 moduletest", color = colors.textMuted, fontSize = 12.sp)
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2398,7 +2398,7 @@ fun ShortcutsDiagnosticsScreen(
                                             }
                                             val metaLine = listOf(mod.moduleType, mod.subType).filter { it.isNotBlank() }.joinToString(" · ")
                                             if (metaLine.isNotBlank()) {
-                                                Text(metaLine, color = colors.textMuted, fontSize = 11.5.sp)
+                                                Text(metaLine, color = colors.textMuted, fontSize = 12.sp)
                                             }
                                             if (mod.message.isNotBlank() && mod.message != "待检测") {
                                                 Text(
@@ -2503,7 +2503,7 @@ fun ShortcutsDiagnosticsScreen(
                                         }
                                     }
                                     recognizeError?.let { err ->
-                                        Text(err, color = colors.warning, fontSize = 12.5.sp)
+                                        Text(err, color = colors.warning, fontSize = 12.sp)
                                     }
                             }
                         }
@@ -2533,11 +2533,11 @@ fun ShortcutsDiagnosticsScreen(
                                                         if (res.year.isNotBlank()) append(" (${res.year})")
                                                     },
                                                     color = colors.textPrimary,
-                                                    fontSize = 17.sp,
+                                                    fontSize = 18.sp,
                                                     fontWeight = FontWeight.Bold,
                                                 )
                                                 if (res.enName.isNotBlank() && res.enName != displayTitle) {
-                                                    Text(res.enName, color = colors.textSecondary, fontSize = 12.5.sp)
+                                                    Text(res.enName, color = colors.textSecondary, fontSize = 12.sp)
                                                 }
                                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                     if (res.type.isNotBlank()) NativeAdaptiveBadge(res.type, tint = colors.brand)
@@ -2558,14 +2558,14 @@ fun ShortcutsDiagnosticsScreen(
                                                     Text(
                                                         text = specs.joinToString(" · "),
                                                         color = colors.accent,
-                                                        fontSize = 12.5.sp,
+                                                        fontSize = 12.sp,
                                                         fontWeight = FontWeight.SemiBold,
                                                     )
                                                 }
                                             }
                                         }
                                         if (res.overview.isNotBlank()) {
-                                            Text(res.overview, color = colors.textSecondary, fontSize = 12.5.sp, maxLines = 4)
+                                            Text(res.overview, color = colors.textSecondary, fontSize = 12.sp, maxLines = 4)
                                         }
                                         if (res.tmdbId != null) {
                                             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
@@ -2596,7 +2596,7 @@ fun ShortcutsDiagnosticsScreen(
                                             strokeWidth = 2.dp,
                                             color = colors.accent,
                                         )
-                                        Text("正在加载服务端网络测试目标…", color = colors.textSecondary, fontSize = 13.5.sp)
+                                        Text("正在加载服务端网络测试目标…", color = colors.textSecondary, fontSize = 14.sp)
                                     }
                                 }
                             }
@@ -2720,7 +2720,7 @@ private fun NetTestResultCard(
                     Text(
                         text = url,
                         color = colors.textSecondary,
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         maxLines = 1,
                     )

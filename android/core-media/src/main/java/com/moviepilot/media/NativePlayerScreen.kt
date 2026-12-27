@@ -2117,7 +2117,7 @@ private fun ResumeFromHistoryBanner(
             Text(
                 text = "已从 ${formatDurationMs(savedMs)} 继续播放",
                 color = Color.White,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
             )
             Surface(
@@ -2128,7 +2128,7 @@ private fun ResumeFromHistoryBanner(
                 Text(
                     text = "从头开始",
                     color = colors.primaryButtonFg,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
@@ -2165,7 +2165,7 @@ private fun BlurayResumePrompt(
             Text(
                 text = "上次看到 ${formatDurationMs(savedMs)}，是否继续播放？",
                 color = Color.White,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
             )
             Surface(
@@ -2176,7 +2176,7 @@ private fun BlurayResumePrompt(
                 Text(
                     text = "继续播放",
                     color = colors.primaryButtonFg,
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
@@ -2526,7 +2526,7 @@ private fun AudioTopBar(
         Text(
             text = "正在播放",
             color = playerPalette.onCanvas.copy(alpha = 0.92f),
-            fontSize = if (compact) 15.sp else 17.sp,
+            fontSize = if (compact) 15.sp else 18.sp,
             fontWeight = FontWeight.Medium,
         )
 
@@ -2762,7 +2762,7 @@ private fun AudioLandscapeBody(
                         Text(
                             text = displayRequest.title,
                             color = playerPalette.onCanvas,
-                            fontSize = if (compactHeight) 20.sp else 24.sp,
+                            fontSize = if (compactHeight) 20.sp else 22.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -2773,7 +2773,7 @@ private fun AudioLandscapeBody(
                             Text(
                                 text = displayRequest.subtitle,
                                 color = playerPalette.onCanvas.copy(alpha = 0.74f),
-                                fontSize = if (compactHeight) 13.5.sp else 15.sp,
+                                fontSize = if (compactHeight) 14.sp else 15.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center,
@@ -2786,7 +2786,7 @@ private fun AudioLandscapeBody(
                             Text(
                                 text = previewLyric,
                                 color = playerPalette.accent,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -2803,7 +2803,7 @@ private fun AudioLandscapeBody(
                         Text(
                             text = listOfNotNull(displayRequest.title, displayRequest.subtitle.takeIf { it.isNotBlank() }).joinToString(" · "),
                             color = playerPalette.onCanvas.copy(alpha = 0.88f),
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -2828,7 +2828,7 @@ private fun AudioLandscapeBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(formatDurationMs(displayPositionMs), color = playerPalette.onCanvas.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                Text(formatDurationMs(displayPositionMs), color = playerPalette.onCanvas.copy(alpha = 0.78f), fontSize = 12.sp)
                 ExpressiveWavySlider(
                     value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress,
                     onValueChange = { ui.draggingProgress = it },
@@ -2846,7 +2846,7 @@ private fun AudioLandscapeBody(
                 Text(
                     text = rightDurationLabel,
                     color = playerPalette.onCanvas.copy(alpha = 0.74f),
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     modifier = Modifier.clickable { ui.showRemainingTime = !ui.showRemainingTime },
                 )
             }
@@ -2968,7 +2968,7 @@ private fun AudioPortraitBody(
                     Text(
                         text = displayRequest.title,
                         color = playerPalette.onCanvas,
-                        fontSize = 24.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -3030,7 +3030,7 @@ private fun AudioPortraitBody(
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(displayRequest.title, color = playerPalette.onCanvas, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(displayRequest.title, color = playerPalette.onCanvas, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (displayRequest.subtitle.isNotBlank()) {
                                 Text(displayRequest.subtitle, color = playerPalette.onCanvas.copy(alpha = 0.74f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -3157,7 +3157,7 @@ private fun AudioLyricsListContent(
                 Text(
                     text = line,
                     color = textColor.copy(alpha = 0.88f),
-                    fontSize = if (isPortrait) 16.5.sp else (if (compact) 14.sp else 15.5.sp),
+                    fontSize = if (isPortrait) 16.sp else (if (compact) 14.sp else 16.sp),
                     fontWeight = FontWeight.Medium,
                     lineHeight = if (isPortrait) 26.sp else (if (compact) 21.sp else 24.sp),
                 )
@@ -5241,7 +5241,7 @@ private fun VideoUpNextCardOverlay(
                     Text(
                         text = "即将播放下一集 · ${nextEp.title}",
                         color = Color.White,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -5261,7 +5261,7 @@ private fun VideoUpNextCardOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = colors.primaryButtonFg, modifier = Modifier.size(16.dp))
-                                Text("立即播放", color = colors.primaryButtonFg, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                Text("立即播放", color = colors.primaryButtonFg, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         Surface(
@@ -5272,7 +5272,7 @@ private fun VideoUpNextCardOverlay(
                             Text(
                                 text = "取消",
                                 color = Color.White.copy(alpha = 0.90f),
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                             )
@@ -5621,7 +5621,7 @@ private fun VideoQueueRightDrawer(
                             Text(
                                 text = rowMeta.label,
                                 color = if (current) Color(0xFF4DD0E1) else Color.White.copy(alpha = 0.56f),
-                                fontSize = 10.5.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
@@ -5706,7 +5706,7 @@ private fun VideoSubtitleRightDrawer(
             Text(
                 text = hint,
                 color = Color(0xFF9E9E9E),
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
@@ -5733,7 +5733,7 @@ private fun VideoSubtitleRightDrawer(
                 Text(
                     text = "关闭字幕",
                     color = Color.White,
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = if (disableChoice?.selected == true) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
                 )
@@ -5760,7 +5760,7 @@ private fun VideoSubtitleRightDrawer(
                 Text(
                     text = "＋ 添加字幕",
                     color = Color(0xFF4DD0E1),
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
@@ -5789,7 +5789,7 @@ private fun VideoSubtitleRightDrawer(
             Text(
                 text = "字幕设置",
                 color = Color(0xFF4DD0E1),
-                fontSize = 13.5.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
@@ -5823,7 +5823,7 @@ private fun VideoSubtitleRightDrawer(
                         Text(
                             text = choice.label,
                             color = Color.White,
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             fontWeight = if (choice.selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -5880,7 +5880,7 @@ private fun SubtitleAdjustContent(
                 modifier = Modifier.size(16.dp),
             )
             Spacer(Modifier.width(8.dp))
-            Text("返回字幕列表", color = Color.White, fontSize = 13.5.sp)
+            Text("返回字幕列表", color = Color.White, fontSize = 14.sp)
         }
 
         // ASS 与位图字幕都无法改字号，直接不显示字号区块，只保留时间差。
@@ -6063,7 +6063,7 @@ private fun VideoAudioTrackRightDrawer(
             Text(
                 text = hint,
                 color = Color(0xFF9E9E9E),
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
             )
         }
@@ -6093,7 +6093,7 @@ private fun VideoAudioTrackRightDrawer(
                         Text(
                             text = choice.label,
                             color = Color.White,
-                            fontSize = 13.5.sp,
+                            fontSize = 14.sp,
                             fontWeight = if (choice.selected) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -6144,7 +6144,7 @@ private fun VideoSpeedRightDrawer(
                     Text(
                         text = label,
                         color = Color.White,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     )
                     if (selected) {
@@ -6528,7 +6528,7 @@ private fun CastOptionsBottomSheet(
             Text(
                 text = "使用系统无线显示或选择音频输出设备。",
                 color = colors.textSecondary,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
             )
 
             Row(

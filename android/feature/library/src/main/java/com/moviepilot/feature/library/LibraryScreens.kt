@@ -1659,7 +1659,7 @@ fun FileManagerScreen(
                                                         strings.text("可点击路径栏右侧的排序下拉切换筛选条件。")
                                                     },
                                                     color = colors.textSecondary,
-                                                    fontSize = 12.5.sp,
+                                                    fontSize = 12.sp,
                                                     textAlign = TextAlign.Center,
                                                 )
                                                 if (error != null) {
@@ -2602,7 +2602,7 @@ private fun StorageRecognizeDialog(
                         Text(
                             text = state.file.name,
                             color = colors.textMuted,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2898,14 +2898,14 @@ private fun FileRenameSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(strings.text("重命名"), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(strings.text("重命名"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 TextButton(enabled = !busy, onClick = onDismiss) { Text(strings.text("关闭")) }
             }
 
             Text(
                 text = target.path,
                 color = colors.textMuted,
-                fontSize = 11.5.sp,
+                fontSize = 12.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -2935,7 +2935,7 @@ private fun FileRenameSheet(
                         Text(
                             strings.text("按当前命名规则同步识别并重命名目录内音视频与字幕文件"),
                             color = colors.textMuted,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                         )
                     }
                     Switch(
@@ -3183,7 +3183,7 @@ private fun BatchRenameSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(strings.text("批量智能重命名"), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(strings.text("批量智能重命名"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 TextButton(enabled = !busy, onClick = onDismiss) { Text(strings.text("关闭")) }
             }
             Text(strings.text("已选 %d 个文件", targets.size), color = colors.textMuted, fontSize = 12.sp)
@@ -3428,7 +3428,7 @@ private fun FileSortFilterDropdownMenu(
         Text(
             text = strings.text("排列顺序"),
             color = colors.textMuted,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
         )
@@ -3454,7 +3454,7 @@ private fun FileSortFilterDropdownMenu(
         Text(
             text = strings.text("项目筛选"),
             color = colors.textMuted,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
         )
@@ -3821,7 +3821,7 @@ fun ManualTransferSheet(
                     Text(sourceTitleHint, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         NativeEntityLogo("storage", StorageIdentity.find(storages, sourceStorage)?.type ?: sourceStorage, size = 16.dp, cornerRadius = 4.dp)
-                        Text("${localizedStorageLabel(sourceStorage)} · $sourcePathHint", color = colors.textMuted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("${localizedStorageLabel(sourceStorage)} · $sourcePathHint", color = colors.textMuted, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     if (matchedHistoryCount > 0) {
                         NativeAdaptiveBadge(strings.text("检测到 %d 条已成功的整理历史", matchedHistoryCount), tint = colors.warning)
@@ -3830,7 +3830,7 @@ fun ManualTransferSheet(
             }
 
             // 1. 目标存储与路径（带 SMB / 115 / 阿里云盘 / Rclone / 本地 品牌图标）
-            Text(strings.text("目标存储"), color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(strings.text("目标存储"), color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 storageNames.forEach { st ->
                     NativeAdaptivePill(
@@ -3873,7 +3873,7 @@ fun ManualTransferSheet(
             }
 
             // 2. 整理方式
-            Text(strings.text("整理方式"), color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(strings.text("整理方式"), color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     "" to "自动",
@@ -3891,7 +3891,7 @@ fun ManualTransferSheet(
 
             // 3. 媒体识别与指定
             HorizontalDivider(color = colors.divider)
-            Text(strings.text("媒体识别"), color = colors.textSecondary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            Text(strings.text("媒体识别"), color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("" to "自动识别", "电影" to "电影", "电视剧" to "电视剧", "音乐" to "音乐").filter { repository.allowsMediaType(it.first) }.forEach { (k, lbl) ->
                     NativeAdaptivePill(strings.text(lbl), selected = mediaType == k, onClick = { mediaType = k })
@@ -4014,7 +4014,7 @@ fun ManualTransferSheet(
 
             // 音乐专属参数
             if (musicFeatureEnabled && mediaType == "音乐") {
-                Text(strings.text("音乐整理模式"), color = colors.textSecondary, fontSize = 12.5.sp)
+                Text(strings.text("音乐整理模式"), color = colors.textSecondary, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("" to "自动", "album" to "专辑", "recording" to "单曲").forEach { (k, lbl) ->
                         NativeAdaptivePill(strings.text(lbl), selected = musicType == k, onClick = { musicType = k })
@@ -4044,7 +4044,7 @@ fun ManualTransferSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(strings.text("更多高级参数（刮削 / 分类子目录 / 历史策略）"), color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(strings.text("更多高级参数（刮削 / 分类子目录 / 历史策略）"), color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Icon(if (showAdvanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, contentDescription = null, tint = colors.textSecondary)
             }
             if (showAdvanced) {
@@ -4085,16 +4085,16 @@ fun ManualTransferSheet(
             if (previewItems.isNotEmpty()) {
                 CinematicPanel(padding = 12.dp, showsShadow = false) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(strings.text("整理预览（%d 项）", previewItems.size), color = colors.accent, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(strings.text("整理预览（%d 项）", previewItems.size), color = colors.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         previewItems.take(8).forEach { pv ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(pv.title.ifBlank { pv.src.substringAfterLast('/').ifBlank { strings.text("媒体项") } }, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (pv.dest.isNotBlank()) {
-                                    Text("→ ${pv.dest}", color = colors.success, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("→ ${pv.dest}", color = colors.success, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (pv.success == false || pv.status in setOf("failed", "error") || pv.dest.isBlank()) {
                                     val details = pv.message.ifBlank { strings.text("预览失败") }
-                                    Text(details, color = colors.warning, fontSize = 11.5.sp)
+                                    Text(details, color = colors.warning, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -4103,7 +4103,7 @@ fun ManualTransferSheet(
             }
 
             feedbackText?.let { fb ->
-                Text(fb, color = if (feedbackIsError) colors.danger else colors.success, fontSize = 12.5.sp)
+                Text(fb, color = if (feedbackIsError) colors.danger else colors.success, fontSize = 12.sp)
             }
 
             // 双动作：预览整理 + 添加到整理队列
@@ -4173,7 +4173,7 @@ private fun TriStateRow(label: String, value: Boolean?, onChange: (Boolean?) -> 
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, color = colors.textPrimary, fontSize = 13.5.sp)
+        Text(label, color = colors.textPrimary, fontSize = 14.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             NativeAdaptivePill(strings.text("自动"), selected = value == null, onClick = { onChange(null) })
             NativeAdaptivePill(strings.text("开启"), selected = value == true, onClick = { onChange(true) })
@@ -4471,7 +4471,7 @@ fun TransferHistoryScreen(
                                     ) {
                                         Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(36.dp))
                                         Text(strings.text("暂无匹配的整理记录"), color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                        Text(strings.text("完成自动或手动识别刮削整理后，历史记录将汇总于此。"), color = colors.textSecondary, fontSize = 12.5.sp, textAlign = TextAlign.Center)
+                                        Text(strings.text("完成自动或手动识别刮削整理后，历史记录将汇总于此。"), color = colors.textSecondary, fontSize = 12.sp, textAlign = TextAlign.Center)
                                     }
                                 }
                             }
@@ -4555,7 +4555,7 @@ fun TransferHistoryScreen(
                                             }
                                         }
                                         if (!rec.status && !rec.errmsg.isNullOrBlank()) {
-                                            Text(rec.errmsg!!, color = colors.danger, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(rec.errmsg!!, color = colors.danger, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -4710,7 +4710,7 @@ fun TransferHistoryScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(strings.text("删除整理记录：%@", rec.title), color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(strings.text("删除整理记录：%@", rec.title), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(strings.text("操作将同步至 MoviePilot 服务端，请谨慎选择是否连带清理磁盘/网盘文件。"), color = colors.textMuted, fontSize = 12.sp)
                 deleteModes.forEach { (optionLabel, deleteSrc, deleteDest) ->
                     CinematicPanel(

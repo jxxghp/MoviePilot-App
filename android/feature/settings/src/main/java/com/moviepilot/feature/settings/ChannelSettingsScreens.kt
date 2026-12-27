@@ -478,7 +478,7 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, owner: Any,
                     item(key = "empty") {
                         CinematicPanel(padding = 20.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("暂未配置通知渠道连接", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                Text("暂未配置通知渠道连接", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                 Text(
                                     "点击右上角「+」即可新增企业微信、微信、Telegram、飞书、Slack、Discord、钉钉、QQ 机器人、App 推送等渠道。",
                                     color = colors.textSecondary,
@@ -809,7 +809,7 @@ private fun GlobalNotificationSettingsSheet(
                     val hasUserScope = selected.split(",").any { it.trim() == "user" }
                     CinematicPanel(padding = 12.dp, showsShadow = false) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(item.type, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                            Text(item.type, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("user" to "仅操作用户", "admin" to "仅管理员", "user,admin" to "操作用户与管理员", "all" to "所有用户").forEach { (key, label) ->
                                     NativeAdaptivePill(title = label, selected = key == selected, onClick = {
@@ -899,7 +899,7 @@ private fun GlobalNotificationSettingsSheet(
                 if (!timeValid) {
                     Text("时间格式须为 24 小时制 HH:MM（例如 08:00）", color = colors.danger, fontSize = 12.sp)
                 }
-                errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+                errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
                 Button(
                     enabled = !busy && timeValid && sendTime != current.time,
@@ -974,7 +974,7 @@ private fun AddChannelConnectionSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("新增通知渠道连接", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("选择平台类型", color = colors.textSecondary, fontSize = 12.5.sp)
+            Text("选择平台类型", color = colors.textSecondary, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 providerChoices.forEach { (id, label) ->
                     NativeAdaptivePill(
@@ -995,7 +995,7 @@ private fun AddChannelConnectionSheet(
             }
 
             if (selectedProvider == "wechat") {
-                Text("企业微信接入模式", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("企业微信接入模式", color = colors.textSecondary, fontSize = 12.sp)
                 NativeSegmentedControl(
                     options = listOf("自建应用", "智能机器人"),
                     selectedIndex = if (wechatMode == "bot") 1 else 0,
@@ -1045,15 +1045,15 @@ private fun AddChannelConnectionSheet(
 
             if (selectedProvider == "webpush") {
                 CinematicPanel(padding = 12.dp, showsShadow = false) {
-                    Text("WebPush 无需额外连接参数，创建后即可在「通知管理」中配置事件投递规则。", color = colors.textSecondary, fontSize = 12.5.sp)
+                    Text("WebPush 无需额外连接参数，创建后即可在「通知管理」中配置事件投递规则。", color = colors.textSecondary, fontSize = 12.sp)
                 }
             } else if (selectedProvider == "wechatclawbot") {
                 CinematicPanel(padding = 12.dp, showsShadow = false) {
-                    Text("创建后将自动打开连接配置以扫描微信二维码完成登录。", color = colors.textSecondary, fontSize = 12.5.sp)
+                    Text("创建后将自动打开连接配置以扫描微信二维码完成登录。", color = colors.textSecondary, fontSize = 12.sp)
                 }
             }
 
-            errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+            errorMsg?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
             Button(
                 enabled = !saving && name.trim().isNotEmpty(),
@@ -1233,7 +1233,7 @@ private fun ChannelEditorSheet(
                                 Text(
                                     "当前连接凭据身份待核验，收发已暂停。请在下方输入最新凭据完成核验轮换。",
                                     color = colors.danger,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                 )
                             }
                         }
@@ -1398,7 +1398,7 @@ private fun ChannelEditorSheet(
                         )
                     }
 
-                    connError?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+                    connError?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (settings.canDeleteConnections) {
@@ -1512,7 +1512,7 @@ private fun ChannelEditorSheet(
 
                         if (routeRules.isEmpty()) {
                             CinematicPanel(padding = 14.dp, showsShadow = false) {
-                                Text("暂无事件投递规则，点击「新增规则」添加接收对象与消息类型。", color = colors.textSecondary, fontSize = 12.5.sp)
+                                Text("暂无事件投递规则，点击「新增规则」添加接收对象与消息类型。", color = colors.textSecondary, fontSize = 12.sp)
                             }
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1546,7 +1546,7 @@ private fun ChannelEditorSheet(
                                                             rule.sendTime?.let { add("${it.start}-${it.end}") }
                                                         }.joinToString(" · "),
                                                         color = colors.textSecondary,
-                                                        fontSize = 11.5.sp,
+                                                        fontSize = 12.sp,
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis,
                                                     )
@@ -1579,7 +1579,7 @@ private fun ChannelEditorSheet(
                             }
                         }
                     } else {
-                        Text("推送消息类型（多选）", color = colors.textSecondary, fontSize = 12.5.sp)
+                        Text("推送消息类型（多选）", color = colors.textSecondary, fontSize = 12.sp)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ALL_NOTIFICATION_MESSAGE_TYPES.filter { (!isLite || it != "智能体") && (resourceSearchEnabled || it != "站点") }.forEach { mt ->
                                 val selected = mt in routeMessageTypes
@@ -1594,7 +1594,7 @@ private fun ChannelEditorSheet(
                         }
                     }
 
-                    routeError?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+                    routeError?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
                     Button(
                         enabled = routeRevision > 0 && latestRoute != null && latestRoute.identityNamespace == latestConn.identityNamespace && !writing,
@@ -1652,7 +1652,7 @@ private fun ChannelEditorSheet(
                         )
                     }
 
-                    Text("首次使用准入策略", color = colors.textSecondary, fontSize = 12.5.sp)
+                    Text("首次使用准入策略", color = colors.textSecondary, fontSize = 12.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         allowedAdmissionModes.forEach { mode ->
                             NativeAdaptivePill(
@@ -1697,7 +1697,7 @@ private fun ChannelEditorSheet(
                         }
                         if (admissionRules.isEmpty()) {
                             CinematicPanel(padding = 12.dp, showsShadow = false) {
-                                Text("暂无准入规则，点击「新增规则」按用户、群组或私聊授予权限。", color = colors.textSecondary, fontSize = 12.5.sp)
+                                Text("暂无准入规则，点击「新增规则」按用户、群组或私聊授予权限。", color = colors.textSecondary, fontSize = 12.sp)
                             }
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1713,7 +1713,7 @@ private fun ChannelEditorSheet(
                                                             rule.target?.takeIf { it.isNotBlank() }?.let { add(it) }
                                                         }.joinToString(" · "),
                                                         color = colors.textSecondary,
-                                                        fontSize = 11.5.sp,
+                                                        fontSize = 12.sp,
                                                     )
                                                 }
                                                 Switch(
@@ -1740,7 +1740,7 @@ private fun ChannelEditorSheet(
                         }
                     }
 
-                    Text("搜索命中自动择优下载", color = colors.textSecondary, fontSize = 12.5.sp)
+                    Text("搜索命中自动择优下载", color = colors.textSecondary, fontSize = 12.sp)
                     NativeSegmentedControl(
                         options = listOf("关闭", "按指定规则", "全部自动择优"),
                         selectedIndex = when (autoDownload) {
@@ -1787,7 +1787,7 @@ private fun ChannelEditorSheet(
                         }
                         if (autoDownloadRules.isEmpty()) {
                             CinematicPanel(padding = 12.dp, showsShadow = false) {
-                                Text("暂无自动下载匹配规则。", color = colors.textSecondary, fontSize = 12.5.sp)
+                                Text("暂无自动下载匹配规则。", color = colors.textSecondary, fontSize = 12.sp)
                             }
                         } else {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1802,7 +1802,7 @@ private fun ChannelEditorSheet(
                                                         rule.target?.takeIf { it.isNotBlank() }?.let { add(it) }
                                                     }.joinToString(" · "),
                                                     color = colors.textSecondary,
-                                                    fontSize = 11.5.sp,
+                                                    fontSize = 12.sp,
                                                 )
                                             }
                                             Switch(
@@ -1839,7 +1839,7 @@ private fun ChannelEditorSheet(
                         }
                     }
 
-                    interError?.let { Text(it, color = colors.danger, fontSize = 12.5.sp) }
+                    interError?.let { Text(it, color = colors.danger, fontSize = 12.sp) }
 
                     Button(
                         enabled = interRevision > 0 && latestInteraction != null && latestInteraction.identityNamespace == latestConn.identityNamespace && !writing,
@@ -2064,7 +2064,7 @@ private fun WechatClawBotLoginPanel(
     CinematicPanel(padding = 14.dp, showsShadow = false) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("微信扫码登录状态", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                Text("微信扫码登录状态", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 NativeAdaptiveBadge(
                     text = if (connected) "已连接" else "待扫码",
                     tint = if (connected) colors.success else colors.warning,
@@ -2072,7 +2072,7 @@ private fun WechatClawBotLoginPanel(
             }
             if (connected) {
                 if (accountId.isNotBlank()) {
-                    Text("已登录账号：$accountId", color = colors.textSecondary, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace)
+                    Text("已登录账号：$accountId", color = colors.textSecondary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
                 OutlinedButton(
                     enabled = !busy,
@@ -2110,7 +2110,7 @@ private fun WechatClawBotLoginPanel(
                     Text(
                         "请打开下方微信授权链接或复制后在微信中确认登录（状态：${qrcodeStatus.ifBlank { "等待扫码" }}）。",
                         color = colors.textSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         NativeAdaptivePill(
@@ -2237,7 +2237,7 @@ private fun NotificationRuleEditorSheet(
                 NativeFormToggleRow(label = "启用此规则", checked = enabled, onCheckedChange = { enabled = it })
             }
 
-            Text("接收对象类型", color = colors.textSecondary, fontSize = 12.5.sp)
+            Text("接收对象类型", color = colors.textSecondary, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 allowedTargetKinds.filter { it != "review" || kind == "review" }.forEach { tk ->
                     NativeAdaptivePill(
@@ -2249,7 +2249,7 @@ private fun NotificationRuleEditorSheet(
             }
 
             if (kind == "account") {
-                Text("选择本地账号", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("选择本地账号", color = colors.textSecondary, fontSize = 12.sp)
                 if (accounts.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         accounts.forEach { acc ->
@@ -2292,7 +2292,7 @@ private fun NotificationRuleEditorSheet(
                 }
             }
 
-            Text("限定受众范围（不选表示跟随全局）", color = colors.textSecondary, fontSize = 12.5.sp)
+            Text("限定受众范围（不选表示跟随全局）", color = colors.textSecondary, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 allowedAudiences.forEach { sc ->
                     val sel = sc in audiences
@@ -2310,7 +2310,7 @@ private fun NotificationRuleEditorSheet(
                 }
             }
 
-            Text("匹配消息类型（至少选 1 项）", color = colors.textSecondary, fontSize = 12.5.sp)
+            Text("匹配消息类型（至少选 1 项）", color = colors.textSecondary, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ALL_NOTIFICATION_MESSAGE_TYPES.filter { (!isLite || it != "智能体") && (resourceSearchEnabled || it != "站点") }.forEach { mt ->
                     val sel = mt in messageTypes
@@ -2416,7 +2416,7 @@ private fun InteractionRuleEditorSheet(
                 NativeFormDivider()
                 NativeFormToggleRow(label = "启用此规则", checked = enabled, onCheckedChange = { enabled = it })
             }
-            Text("匹配条件", color = colors.textSecondary, fontSize = 12.5.sp)
+            Text("匹配条件", color = colors.textSecondary, fontSize = 12.sp)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 allowedKinds.forEach { k ->
                     NativeAdaptivePill(
@@ -2441,7 +2441,7 @@ private fun InteractionRuleEditorSheet(
                 }
             }
             if (includeScopes) {
-                Text("授予权限（至少选 1 项）", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("授予权限（至少选 1 项）", color = colors.textSecondary, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     CHANNEL_INTERACTION_SCOPES.forEach { (sc, label) ->
                         val sel = sc in scopes

@@ -2684,7 +2684,7 @@ export struct NativeMediaPlayerView {
           ListItem() {
             Text(cue.text)
               .width('100%')
-              .fontSize(idx === this.activeLyricIdx ? 18 : 14.5)
+              .fontSize(idx === this.activeLyricIdx ? 18 : 15)
               .fontWeight(idx === this.activeLyricIdx ? FontWeight.Bold : FontWeight.Regular)
               .fontColor(idx === this.activeLyricIdx ? Color.White : '#80FFFFFF')
               .textAlign(TextAlign.Center)
@@ -2713,7 +2713,7 @@ export struct NativeMediaPlayerView {
           ListItem() {
             Text(line)
               .width('100%')
-              .fontSize(15.5)
+              .fontSize(16)
               .fontColor('#E0FFFFFF')
               .textAlign(TextAlign.Center)
               .lineHeight(23)
@@ -2790,7 +2790,7 @@ export struct NativeMediaPlayerView {
 
           Column({ space: 2 }) {
             Text(this.displayTitle)
-              .fontSize(15.5)
+              .fontSize(16)
               .fontWeight(FontWeight.Bold)
               .fontColor(Color.White)
               .maxLines(1)
@@ -2878,7 +2878,7 @@ export struct NativeMediaPlayerView {
                 .backgroundColor('#33317AF7')
               this.musicArtworkCard(Math.max(108, Math.min(188, Math.round(this.hoverUpperHeightVp() * 0.56))), 20)
               Text(this.displayTitle)
-                .fontSize(17)
+                .fontSize(18)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Color.White)
                 .maxLines(1)
@@ -2886,7 +2886,7 @@ export struct NativeMediaPlayerView {
                 .padding({ left: 24, right: 24 })
               if (this.displaySubtitle.length > 0) {
                 Text(this.displaySubtitle)
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontColor('#B8FFFFFF')
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -2986,7 +2986,7 @@ export struct NativeMediaPlayerView {
 
             Column({ space: 6 }) {
               Text(this.displayTitle)
-                .fontSize(21)
+                .fontSize(20)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(Color.White)
                 .maxLines(2)
@@ -3031,11 +3031,11 @@ export struct NativeMediaPlayerView {
               .onChange((val: number, mode: SliderChangeMode) => this.handleSliderChange(val, mode))
             Row() {
               Text(formatMediaDurationMs(this.positionMs))
-                .fontSize(11.5)
+                .fontSize(12)
                 .fontColor('#B8FFFFFF')
               Blank()
               Text(this.formatRightDurationLabel())
-                .fontSize(11.5)
+                .fontSize(12)
                 .fontColor('#B8FFFFFF')
                 .onClick(() => {
                   this.showRemainingTime = !this.showRemainingTime;
@@ -3416,7 +3416,7 @@ export struct NativeMediaPlayerView {
                         ? '搜索弹幕剧集'
                         : (this.request.isAudio ? '播放队列' : '剧集选集'))))))
         )
-          .fontSize(17)
+          .fontSize(18)
           .fontWeight(FontWeight.Bold)
           .fontColor(Color.White)
         Blank()
@@ -3634,22 +3634,22 @@ export struct NativeMediaPlayerView {
               Row({ space: 8 }) {
                 Column({ space: 2 }) {
                   Text(opt.label)
-                    .fontSize(14.5)
+                    .fontSize(15)
                     .fontWeight(this.selectedSubId === opt.id ? FontWeight.Bold : FontWeight.Regular)
                     .fontColor(this.selectedSubId === opt.id ? this.accentHex : Color.White)
                     .maxLines(1)
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                   if (this.isSubtitleLoading && this.selectedSubId === opt.id) {
                     Text('正在加载字幕…')
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor(this.accentHex)
                   } else if (this.failedSubId === opt.id) {
                     Text('加载失败 · 点击重试')
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor('#FF8A80')
                   } else {
                     Text(opt.isExternal ? `外挂字幕${opt.format ? ' · ' + opt.format.toUpperCase() : ''}` : '内封字幕轨')
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor('#99FFFFFF')
                   }
                 }
@@ -3686,7 +3686,7 @@ export struct NativeMediaPlayerView {
               .fontSize(32)
               .fontColor(['#66FFFFFF'])
             Text('当前媒体包含默认主音轨，暂无其他可切换音轨')
-              .fontSize(13.5)
+              .fontSize(14)
               .fontColor('#99FFFFFF')
           }
           .width('100%')
@@ -3698,7 +3698,7 @@ export struct NativeMediaPlayerView {
               ListItem() {
                 Row() {
                   Text(opt.label)
-                    .fontSize(14.5)
+                    .fontSize(15)
                     .fontWeight(this.selectedAudioTrackIndex === opt.trackIndex ? FontWeight.Bold : FontWeight.Regular)
                     .fontColor(this.selectedAudioTrackIndex === opt.trackIndex ? this.accentHex : Color.White)
                     .layoutWeight(1)
@@ -3779,7 +3779,7 @@ export struct NativeMediaPlayerView {
 
                   Column({ space: 2 }) {
                     Text(item.title)
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(
                         (this.request.isAudio ? this.audioQueueIdx : this.videoQueueIdx) === idx
                           ? FontWeight.Bold
@@ -3794,7 +3794,7 @@ export struct NativeMediaPlayerView {
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     if ((item.subtitle ?? '').length > 0 || (item.artist ?? '').length > 0) {
                       Text((item.subtitle && item.subtitle.length > 0) ? item.subtitle : (item.artist ?? ''))
-                        .fontSize(11.5)
+                        .fontSize(12)
                         .fontColor('#99FFFFFF')
                         .maxLines(1)
                         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -3838,7 +3838,7 @@ export struct NativeMediaPlayerView {
       } else if (this.activeSheetKind === 'cast') {
         Column({ space: 10 }) {
           Text('通过鸿蒙无线投屏（Cast+）或播控中心流转，可将音视频输出至智慧屏、电视或无线音箱。')
-            .fontSize(12.5)
+            .fontSize(12)
             .fontColor('#99FFFFFF')
             .width('100%')
 
@@ -3912,7 +3912,7 @@ export struct NativeMediaPlayerView {
                 .width('100%')
               Row({ space: 8 }) {
                 Text('搜索 / 换集')
-                  .fontSize(12.5)
+                  .fontSize(12)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(Color.White)
                   .padding({ left: 12, right: 12, top: 7, bottom: 7 })
@@ -3921,7 +3921,7 @@ export struct NativeMediaPlayerView {
                   .onClick(() => this.openDanmakuManualMatch())
                 if (this.danmakuEpisodeId > 0) {
                   Text('强制刷新')
-                    .fontSize(12.5)
+                    .fontSize(12)
                     .fontColor('#D9FFFFFF')
                     .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                     .borderRadius(14)
@@ -3946,7 +3946,7 @@ export struct NativeMediaPlayerView {
 
             // 开关与透明度/字号/速度滑块
             Row() {
-              Text('显示弹幕').fontSize(14.5).fontColor(Color.White).layoutWeight(1)
+              Text('显示弹幕').fontSize(15).fontColor(Color.White).layoutWeight(1)
               Toggle({ type: ToggleType.Switch, isOn: this.danmakuVisible }).selectedColor(this.accentHex)
                 .onChange((v: boolean) => {
                   DanmakuPreferencesStore.setEnabled(v);
@@ -3958,7 +3958,7 @@ export struct NativeMediaPlayerView {
             Column({ space: 2 }) {
               Row() {
                 Text('不透明度').fontSize(13).fontColor('#CCFFFFFF').layoutWeight(1)
-                Text(`${Math.round(this.danmakuOpacity * 100)}%`).fontSize(12.5).fontColor('#99FFFFFF')
+                Text(`${Math.round(this.danmakuOpacity * 100)}%`).fontSize(12).fontColor('#99FFFFFF')
               }.width('100%')
               Slider({ value: Math.round(this.danmakuOpacity * 100), min: 20, max: 100 })
                 .selectedColor(this.accentHex)
@@ -3973,7 +3973,7 @@ export struct NativeMediaPlayerView {
             Column({ space: 2 }) {
               Row() {
                 Text('字号缩放').fontSize(13).fontColor('#CCFFFFFF').layoutWeight(1)
-                Text(`${Math.round(this.danmakuFontScale * 100)}%`).fontSize(12.5).fontColor('#99FFFFFF')
+                Text(`${Math.round(this.danmakuFontScale * 100)}%`).fontSize(12).fontColor('#99FFFFFF')
               }.width('100%')
               Slider({ value: Math.round(this.danmakuFontScale * 100), min: 75, max: 150 })
                 .selectedColor(this.accentHex)
@@ -3987,7 +3987,7 @@ export struct NativeMediaPlayerView {
             Column({ space: 2 }) {
               Row() {
                 Text('弹幕速度').fontSize(13).fontColor('#CCFFFFFF').layoutWeight(1)
-                Text(`${this.danmakuSpeed.toFixed(1)}x`).fontSize(12.5).fontColor('#99FFFFFF')
+                Text(`${this.danmakuSpeed.toFixed(1)}x`).fontSize(12).fontColor('#99FFFFFF')
               }.width('100%')
               Slider({ value: Math.round(this.danmakuSpeed * 100), min: 60, max: 160 })
                 .selectedColor(this.accentHex)
@@ -4107,7 +4107,7 @@ export struct NativeMediaPlayerView {
             Row({ space: 6 }) {
               ForEach([-5000, -1000, -500, 500, 1000, 5000], (delta: number) => {
                 Text(`${delta > 0 ? '+' : ''}${delta / 1000}s`)
-                  .fontSize(11.5)
+                  .fontSize(12)
                   .fontColor(Color.White)
                   .padding({ left: 8, right: 8, top: 6, bottom: 6 })
                   .borderRadius(10)
@@ -4129,7 +4129,7 @@ export struct NativeMediaPlayerView {
                 .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(true))
                 .layoutWeight(1)
                 .textAlign(TextAlign.End)
-                .fontSize(13.5)
+                .fontSize(14)
                 .fontColor(Color.White)
                 .placeholderColor('#88FFFFFF')
                 .backgroundColor(Color.Transparent)
@@ -4137,7 +4137,7 @@ export struct NativeMediaPlayerView {
                 .padding({ left: 4, right: 0 })
                 .onChange((v: string) => { this.danmakuKeywordDraft = v; })
               Text('添加')
-                .fontSize(12.5).fontWeight(FontWeight.Bold).fontColor(Color.White)
+                .fontSize(12).fontWeight(FontWeight.Bold).fontColor(Color.White)
                 .padding({ left: 12, right: 12, top: 7, bottom: 7 })
                 .borderRadius(12).backgroundColor(this.accentHex)
                 .onClick(() => {
@@ -4157,7 +4157,7 @@ export struct NativeMediaPlayerView {
               Flex({ wrap: FlexWrap.Wrap }) {
                 ForEach(this.danmakuBlockKeywords, (kw: string) => {
                   Row({ space: 4 }) {
-                    Text(kw).fontSize(11.5).fontColor(Color.White)
+                    Text(kw).fontSize(12).fontColor(Color.White)
                     Text('×').fontSize(12).fontColor('#B3FFFFFF')
                   }
                   .padding({ left: 10, right: 8, top: 5, bottom: 5 })
@@ -4192,7 +4192,7 @@ export struct NativeMediaPlayerView {
             TextInput({ text: this.danmakuSearchQuery, placeholder: '输入作品名搜索弹幕' })
               .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(true))
               .layoutWeight(1)
-              .fontSize(13.5)
+              .fontSize(14)
               .fontColor(Color.White)
               .placeholderColor('#88FFFFFF')
               .backgroundColor(Color.Transparent)
@@ -4201,7 +4201,7 @@ export struct NativeMediaPlayerView {
               .onChange((v: string) => { this.danmakuSearchQuery = v; })
               .onSubmit(() => this.triggerDanmakuSearch())
             Text('搜索')
-              .fontSize(12.5).fontWeight(FontWeight.Bold).fontColor(Color.White)
+              .fontSize(12).fontWeight(FontWeight.Bold).fontColor(Color.White)
               .padding({ left: 12, right: 12, top: 7, bottom: 7 })
               .borderRadius(12).backgroundColor(this.accentHex)
               .onClick(() => this.triggerDanmakuSearch())
@@ -4239,16 +4239,16 @@ export struct NativeMediaPlayerView {
               Text('正在搜索弹幕库…').fontSize(13).fontColor('#99FFFFFF')
             }.width('100%').padding({ top: 12 })
           } else if (this.danmakuSearchError.length > 0) {
-            Text(this.danmakuSearchError).fontSize(12.5).fontColor('#FF8A80').width('100%')
+            Text(this.danmakuSearchError).fontSize(12).fontColor('#FF8A80').width('100%')
           }
 
           if (this.danmakuActiveBangumi) {
             Row({ space: 8 }) {
               Text('← 返回作品列表')
-                .fontSize(12.5).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
+                .fontSize(12).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
                 .onClick(() => { this.danmakuActiveBangumi = null; })
               Text(this.danmakuActiveBangumi.animeTitle)
-                .fontSize(13.5).fontColor(Color.White).fontWeight(FontWeight.Bold)
+                .fontSize(14).fontColor(Color.White).fontWeight(FontWeight.Bold)
                 .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
             }.width('100%')
 
@@ -4275,10 +4275,10 @@ export struct NativeMediaPlayerView {
                 ListItem() {
                   Column({ space: 3 }) {
                     Text(anime.animeTitle)
-                      .fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(Color.White)
+                      .fontSize(15).fontWeight(FontWeight.Medium).fontColor(Color.White)
                       .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
                     Text(`${anime.animeType ?? '作品'}${anime.episodeCount ? ' · ' + anime.episodeCount + ' 集' : ''}`)
-                      .fontSize(11.5).fontColor('#99FFFFFF').width('100%')
+                      .fontSize(12).fontColor('#99FFFFFF').width('100%')
                   }
                   .width('100%')
                   .padding({ left: 14, right: 14, top: 11, bottom: 11 })
@@ -4307,7 +4307,7 @@ export struct NativeMediaPlayerView {
               }, (a: MpDanmakuAnimeSearchItem) => `an_${a.animeId}`)
             }.width('100%').layoutWeight(1)
           } else if (this.danmakuCandidates.length > 0) {
-            Text('自动匹配候选').fontSize(12.5).fontColor('#99FFFFFF').width('100%')
+            Text('自动匹配候选').fontSize(12).fontColor('#99FFFFFF').width('100%')
             List({ space: 8 }) {
               ForEach(this.danmakuCandidates, (cand: MpDanmakuEpisodeCandidate) => {
                 ListItem() {
@@ -4469,7 +4469,7 @@ export struct NativeMediaPlayerView {
               .height(15)
               .color(this.accentHex)
             Text('正在加载字幕…')
-              .fontSize(12.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(Color.White)
           }
@@ -4506,10 +4506,10 @@ export struct NativeMediaPlayerView {
         if (this.videoReadyForControls && this.resumeBannerText.length > 0 && !this.isLocked) {
           Row({ space: 10 }) {
             Text(this.resumeBannerText)
-              .fontSize(12.5)
+              .fontSize(12)
               .fontColor('#E6FFFFFF')
             Text('从头开始')
-              .fontSize(12.5)
+              .fontSize(12)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.accentHex)
               .onClick(() => this.handleRestartFromBeginning())
@@ -4546,10 +4546,10 @@ export struct NativeMediaPlayerView {
         if (this.videoReadyForControls && this.showUpNextCard && this.videoQueueIdx + 1 < this.videoQueue.length && !this.isLocked) {
           Column({ space: 8 }) {
             Text(`即将播放下一集（${this.upNextCountdownSec}s）`)
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor('#B3FFFFFF')
             Text(this.videoQueue[this.videoQueueIdx + 1].title)
-              .fontSize(13.5)
+              .fontSize(14)
               .fontWeight(FontWeight.Bold)
               .fontColor(Color.White)
               .maxLines(1)

@@ -624,7 +624,7 @@ export struct StorageEditorSheet {
 
       if (this.feedback.length > 0) {
         Text(this.feedback)
-          .fontSize(12.5)
+          .fontSize(12)
           .fontColor(this.feedbackErr ? '#E84855' : '#34C759')
           .width('100%')
       }
@@ -744,7 +744,7 @@ export struct StorageEditorSheet {
         Column({ space: 8 }) {
           Row({ space: 10 }) {
             HarmonyEntityLogo({ kind: 'storage', value: 'local', logoSize: 28, cornerRadius: 6 })
-            Text('本地存储无需额外连接配置').fontSize(14.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+            Text('本地存储无需额外连接配置').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
           }.width('100%')
           Text('可在此修改本地存储的显示名称，目录映射与整理均直接使用服务端本地路径。')
             .fontSize(12).fontColor(mpSecondaryText(this.isDark)).lineHeight(18).width('100%')
@@ -784,7 +784,7 @@ export struct StorageEditorSheet {
           }
 
           Text(this.alipanTip)
-            .fontSize(12.5)
+            .fontSize(12)
             .fontColor(this.alipanError ? '#E84855' : mpSecondaryText(this.isDark))
             .textAlign(TextAlign.Center)
             .width('100%')
@@ -816,7 +816,7 @@ export struct StorageEditorSheet {
           }.width('100%')
 
           Text(this.u115Tip)
-            .fontSize(12.5)
+            .fontSize(12)
             .fontColor(this.u115Error ? '#E84855' : mpSecondaryText(this.isDark))
             .lineHeight(18)
             .width('100%')
@@ -989,7 +989,7 @@ export struct StorageEditorSheet {
               .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
               .width('100%')
               .height(100)
-              .fontSize(13.5)
+              .fontSize(14)
               .fontColor(mpPrimaryText(this.isDark))
               .backgroundColor(Color.Transparent)
               .onChange((v: string) => { this.smbSharesText = v; })

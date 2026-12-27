@@ -1596,7 +1596,7 @@ fun DiscoverScreen(
                                                     Text(album.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     val caption = listOfNotNull(album.artist.takeIf { it.isNotBlank() }, album.year.takeIf { it.isNotBlank() }).joinToString(" · ")
                                                     if (caption.isNotBlank()) {
-                                                        Text(caption, color = colors.textMuted, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                        Text(caption, color = colors.textMuted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                     }
                                                 }
                                             }
@@ -2007,7 +2007,7 @@ fun DiscoverScreen(
                 ) {
                     Column {
                         Text(moviePilotText("编辑发现模块"), color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(moviePilotText("开关显隐并调整首页模块展示顺序"), color = colors.textSecondary, fontSize = 12.5.sp)
+                        Text(moviePilotText("开关显隐并调整首页模块展示顺序"), color = colors.textSecondary, fontSize = 12.sp)
                     }
                     NativeAdaptivePill(
                         title = moviePilotText("恢复默认"),
@@ -2047,7 +2047,7 @@ fun DiscoverScreen(
                                                 moviePilotText("插件推荐 · %@", moviePilotText(mod.subtitle))
                                             } else moviePilotText("插件推荐榜单"),
                                             color = colors.textMuted,
-                                            fontSize = 11.5.sp,
+                                            fontSize = 12.sp,
                                             maxLines = 1,
                                         )
                                     }
@@ -2137,11 +2137,11 @@ fun DiscoverScreen(
                         AsyncImage(model = album.coverUrl, contentDescription = album.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                 }
-                Text(album.title, color = colors.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(album.title, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Text(
                     listOfNotNull(album.artist.ifBlank { null }, album.year.ifBlank { null }).joinToString(" · "),
                     color = colors.textSecondary,
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                 )
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
@@ -3668,7 +3668,7 @@ fun GlobalSearchScreen(
                 Text(
                     text = err,
                     color = colors.warning,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = margin, vertical = 6.dp),
                 )
             }
@@ -3793,7 +3793,7 @@ fun GlobalSearchScreen(
                     Text(
                         text = "切换上方分类胶囊可精准检索各类内容",
                         color = colors.textMuted,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
@@ -3970,7 +3970,7 @@ fun GlobalSearchScreen(
                                         }
                                     }
                                 }
-                                Text(item.title, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(item.title, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val sub = listOfNotNull(
                                     if (isMusicArtist) "艺人" else null,
                                     item.subtitle?.takeIf { it.isNotBlank() },
@@ -3980,7 +3980,7 @@ fun GlobalSearchScreen(
                                     Text(
                                         text = if (resolvingMusicId == item.resolvedId) "正在匹配音轨…" else sub,
                                         color = if (resolvingMusicId == item.resolvedId) colors.accent else colors.textSecondary,
-                                        fontSize = 11.5.sp,
+                                        fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )

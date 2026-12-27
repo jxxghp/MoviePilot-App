@@ -1405,7 +1405,7 @@ export struct HarmonyLibraryPage {
         Scroll() {
           Column({ space: 12 }) {
             Text(this.renameFilePath())
-              .fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+              .fontSize(12).fontColor(mpSecondaryText(this.isDark))
               .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
             CinematicPanel({ panelPadding: 0, cornerRadius: 16 }) {
               Column() {
@@ -1433,7 +1433,7 @@ export struct HarmonyLibraryPage {
             Button(this.renameRecommending ? this.t('正在智能识别命名…') : this.t('智能识别推荐名称'))
               .width('100%').height(42).borderRadius(14)
               .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-              .fontColor(this.accentHex).fontSize(13.5).fontWeight(FontWeight.Medium)
+              .fontColor(this.accentHex).fontSize(14).fontWeight(FontWeight.Medium)
               .enabled(!this.renameBusy && !this.renameRecommending)
               .onClick(() => { this.recommendRenameName().catch(() => {}); })
             if (this.renameStatus.length > 0) {
@@ -1684,7 +1684,7 @@ export struct HarmonyLibraryPage {
             : this.t('智能识别推荐命名')))
           .width('100%').height(42).borderRadius(12)
           .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-          .fontColor(this.accentHex).fontSize(13.5)
+          .fontColor(this.accentHex).fontSize(14)
           .enabled(!this.batchRenameBusy && this.batchRenameItems.length > 0)
           .onClick(() => {
             const failed = this.failedBatchRenameIndices();
@@ -2029,12 +2029,12 @@ export struct HarmonyLibraryPage {
                     .fontColor([opt.danger ? '#E84855' : this.accentHex])
                   Column({ space: 3 }) {
                     Text(this.t(opt.label))
-                      .fontSize(14.5)
+                      .fontSize(15)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(opt.danger ? '#E84855' : mpPrimaryText(this.isDark))
                       .width('100%')
                     Text(this.t(opt.desc))
-                      .fontSize(11.5)
+                      .fontSize(12)
                       .fontColor(mpSecondaryText(this.isDark))
                       .width('100%')
                   }
@@ -2236,7 +2236,7 @@ export struct HarmonyLibraryPage {
                 SymbolGlyph($r(this.mtLogId !== null ? 'sys.symbol.arrow_clockwise' : 'sys.symbol.folder_fill'))
                   .fontSize(18).fontColor([this.accentHex])
                 Text(this.mtSrcTitle)
-                  .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                  .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                   .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               }.width('100%').alignItems(VerticalAlign.Center)
 
@@ -2248,20 +2248,20 @@ export struct HarmonyLibraryPage {
                   cornerRadius: 4
                 })
                 Text(`${this.storageTitle(this.mtSrcStorage)} · ${this.mtSrcPath}`)
-                  .fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                  .fontSize(12).fontColor(mpSecondaryText(this.isDark))
                   .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
               }.width('100%')
 
               if (!this.mtOptionsReady) {
                 Row({ space: 6 }) {
                   LoadingProgress().width(14).height(14).color(this.accentHex)
-                  Text(this.t('正在匹配目标目录配置…')).fontSize(11.5).fontColor(mpSecondaryText(this.isDark))
+                  Text(this.t('正在匹配目标目录配置…')).fontSize(12).fontColor(mpSecondaryText(this.isDark))
                 }.margin({ top: 2 })
               } else if (this.mtMatchedPathHint.length > 0) {
                 Row({ space: 5 }) {
                   SymbolGlyph($r('sys.symbol.checkmark_circle_fill')).fontSize(13).fontColor(['#34C759'])
                   Text(this.t('已自动匹配目录：%@', this.mtMatchedPathHint))
-                    .fontSize(11.5).fontColor('#34C759').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
+                    .fontSize(12).fontColor('#34C759').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                 }.width('100%').margin({ top: 2 })
               }
             }.alignItems(HorizontalAlign.Start)
@@ -2499,11 +2499,11 @@ export struct HarmonyLibraryPage {
                         })
                       }
                       Column({ space: 2 }) {
-                        Text(m.title).fontSize(13.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
+                        Text(m.title).fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark)).maxLines(1)
                         Text(`${m.type}${m.year ? ' · ' + m.year : ''} · ID: ${m.tmdbId || m.doubanId || m.mediaId || m.id}`)
                           .fontSize(11).fontColor(mpSecondaryText(this.isDark))
                       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                      Text(this.t('选用')).fontSize(12.5).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
+                      Text(this.t('选用')).fontSize(12).fontColor(this.accentHex).fontWeight(FontWeight.Bold)
                     }
                     .width('100%').padding({ top: 4, bottom: 4 })
                     .onClick(() => {
@@ -2618,7 +2618,7 @@ export struct HarmonyLibraryPage {
 
           if (this.mtFeedback.length > 0) {
             Text(this.mtFeedback)
-              .fontSize(12.5)
+              .fontSize(12)
               .fontColor(this.mtFeedbackErr ? '#E84855' : '#34C759')
               .width('100%')
               .padding({ left: 4, right: 4 })
@@ -2642,10 +2642,10 @@ export struct HarmonyLibraryPage {
                           Text(this.t('源：%@', pv.src)).fontSize(11).fontColor(mpSecondaryText(this.isDark)).width('100%')
                         }
                         if (pv.dest.length > 0) {
-                          Text(this.t('至：%@', pv.dest)).fontSize(11.5).fontColor('#34C759').width('100%')
+                          Text(this.t('至：%@', pv.dest)).fontSize(12).fontColor('#34C759').width('100%')
                         }
                         if (pv.status === 'failed' || pv.status === 'error' || pv.dest.length === 0) {
-                          Text(pv.message || this.t('预览失败')).fontSize(11.5).fontColor('#E84855').width('100%')
+                          Text(pv.message || this.t('预览失败')).fontSize(12).fontColor('#E84855').width('100%')
                         }
                       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                     }
@@ -2780,7 +2780,7 @@ export struct HarmonyLibraryPage {
               cornerRadius: 4
             })
             Text(this.storageTitle(this.activeStorage))
-              .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+              .fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
             SymbolGlyph($r('sys.symbol.chevron_down'))
               .fontSize(12).fontColor([mpSecondaryText(this.isDark)])
@@ -3064,7 +3064,7 @@ export struct HarmonyLibraryPage {
                     Column({ space: 5 }) {
                       Row({ space: 6 }) {
                         Text(`${h.title}${h.seasons ? ' ' + h.seasons : ''}${h.episodes ? h.episodes : ''}`)
-                          .fontSize(14.5).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
+                          .fontSize(15).fontWeight(FontWeight.Bold).fontColor(mpPrimaryText(this.isDark))
                           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).layoutWeight(1)
                           .onClick(() => this.openManualTransfer(null, h.id, h.srcStorage, h.title, h.src))
                         NativeAdaptiveBadge({

@@ -788,7 +788,7 @@ private fun SystemEnvSettingsScaffold(
                             Text(
                                 "服务端当前未开启悬浮智能助手入口。",
                                 color = colors.textSecondary,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                             )
                         }
@@ -828,7 +828,7 @@ private fun SystemEnvSettingsScaffold(
                                                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                                                             verticalAlignment = Alignment.CenterVertically,
                                                         ) {
-                                                            Text("预设地址", color = colors.textSecondary, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
+                                                            Text("预设地址", color = colors.textSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
                                                             Box {
                                                                 OutlinedButton(onClick = { presetExpanded = true }, enabled = !saving) {
                                                                     val activeLabel = presets.firstOrNull { it.id == draft["LLM_BASE_URL_PRESET"] }?.label ?: "选择预设"
@@ -896,7 +896,7 @@ private fun SystemEnvSettingsScaffold(
                                                         Text(
                                                             "已根据模型目录自动回填最大上下文为 ${ctx}K，来源：${selectedModel.source ?: "models.dev"}",
                                                             color = colors.textSecondary,
-                                                            fontSize = 11.5.sp,
+                                                            fontSize = 12.sp,
                                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                                         )
                                                     }
@@ -904,7 +904,7 @@ private fun SystemEnvSettingsScaffold(
                                                         Text(
                                                             llmModelsError,
                                                             color = colors.danger,
-                                                            fontSize = 11.5.sp,
+                                                            fontSize = 12.sp,
                                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                                         )
                                                     }
@@ -924,7 +924,7 @@ private fun SystemEnvSettingsScaffold(
                                                         Text(
                                                             hint,
                                                             color = colors.textSecondary,
-                                                            fontSize = 11.5.sp,
+                                                            fontSize = 12.sp,
                                                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                                         )
                                                     }
@@ -1017,13 +1017,13 @@ private fun SystemEnvSettingsScaffold(
                                                                 }
                                                             },
                                                             enabled = !authBusy,
-                                                        ) { Text(method.label, fontSize = 12.5.sp) }
+                                                        ) { Text(method.label, fontSize = 12.sp) }
                                                     }
                                                     if (selectedProvider.authStatus.connected) {
                                                         OutlinedButton(
                                                             onClick = { confirmDisconnectAuth = true },
                                                             enabled = !authBusy,
-                                                        ) { Text("断开授权", color = colors.danger, fontSize = 12.5.sp) }
+                                                        ) { Text("断开授权", color = colors.danger, fontSize = 12.sp) }
                                                     }
                                                 }
                                             }
@@ -1037,7 +1037,7 @@ private fun SystemEnvSettingsScaffold(
                                         verticalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                            Text("模型可用性测试", color = colors.textPrimary, fontSize = 14.5.sp, modifier = Modifier.weight(1f))
+                                            Text("模型可用性测试", color = colors.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
                                             OutlinedButton(
                                                 onClick = {
                                                     if (!canTestLlm) return@OutlinedButton
@@ -1070,7 +1070,7 @@ private fun SystemEnvSettingsScaffold(
                                                     }
                                                 },
                                                 enabled = canTestLlm,
-                                            ) { Text(if (testingLlm) "测试中" else "测试调用", fontSize = 12.5.sp) }
+                                            ) { Text(if (testingLlm) "测试中" else "测试调用", fontSize = 12.sp) }
                                         }
                                         if (llmTestMessage.isNotEmpty()) {
                                             Text(
@@ -1367,7 +1367,7 @@ fun SubscribeSearchSettingsScreen(
             ) {
                 Text(
                     "保存",
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                 )
@@ -1376,18 +1376,18 @@ fun SubscribeSearchSettingsScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             savedNotice?.let {
-                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
             }
 
             if (defaultRuleType != null && defaultRuleReadFailed && !isLoadingDefaultRule) {
                 TextButton(onClick = { defaultRuleType?.let(::loadDefaultRule) }) { Text("重试读取默认订阅规则") }
             }
             if (!isLoading && settings.needsReload(musicFeatureEnabled)) {
-                Text("部分设置尚未成功读取，仅可保存已读取并修改的字段", color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
+                Text("部分设置尚未成功读取，仅可保存已读取并修改的字段", color = colors.danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = margin))
                 TextButton(onClick = { scope.launch { reloadSettings() } }, enabled = !isSaving) { Text("重试读取设置") }
             }
             siteReadError?.let { message ->
-                Text(message, color = colors.danger, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin))
+                Text(message, color = colors.danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = margin))
                 TextButton(onClick = { scope.launch { loadSiteOptions() } }, enabled = !isSaving && !isLoadingSites) { Text("重试读取站点") }
             }
             if (isLoadingDefaultRule) {
@@ -1522,7 +1522,7 @@ fun SubscribeSearchSettingsScreen(
         }
         NativeGlassSheet(onDismissRequest = { rulePickerTarget = null }) {
             Column(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(when (target) { "subscribe" -> "订阅优先级规则"; "best" -> "洗版优先级规则"; else -> "搜索优先级规则" }, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                Text(when (target) { "subscribe" -> "订阅优先级规则"; "best" -> "洗版优先级规则"; else -> "搜索优先级规则" }, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 if (!settings.ruleGroupsLoaded) {
                     Text("规则组加载失败，请重试", color = colors.textSecondary)
                     TextButton(onClick = { scope.launch { reloadSettings() } }) { Text("重新加载") }
@@ -1560,7 +1560,7 @@ fun SubscribeSearchSettingsScreen(
         }
         NativeGlassSheet(onDismissRequest = { pickerTarget = null }) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(title, color = colors.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 if (musicScope) {
                     TextButton(onClick = {
                         settings = if (target == "musicRss") settings.copy(musicRssSiteIds = emptyList())
@@ -1715,7 +1715,7 @@ fun MediaSourcesSettingsScreen(
             ) {
                 Text(
                     "保存",
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                 )
@@ -1724,7 +1724,7 @@ fun MediaSourcesSettingsScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             notice?.let {
-                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
+                Text(it, color = if (noticeIsError) colors.danger else colors.success, fontSize = 12.sp, modifier = Modifier.padding(horizontal = margin, vertical = 8.dp))
             }
 
             readError?.let { error ->
@@ -1798,7 +1798,7 @@ fun MediaSourcesSettingsScreen(
                                 }
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(src.title, color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                        Text(src.title, color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                         NativeAdaptiveBadge(src.categoryTag, tint = if (isSel) colors.accent else colors.textMuted)
                                     }
                                     Text(src.subtitle, color = colors.textSecondary, fontSize = 12.sp)
@@ -1907,7 +1907,7 @@ fun DownloadersSettingsScreen(
                     item(key = "dl_empty") {
                         CinematicPanel(padding = 20.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("暂未配置下载器", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                Text("暂未配置下载器", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                 Text("点击右上角「+」即可接入 qBittorrent、Transmission 或 rTorrent 下载客户端。", color = colors.textSecondary, fontSize = 13.sp)
                             }
                         }
@@ -2227,7 +2227,7 @@ fun MediaServersSettingsScreen(
                     item(key = "ms_empty") {
                         CinematicPanel(padding = 20.dp) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("暂未接入媒体服务器", color = colors.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                Text("暂未接入媒体服务器", color = colors.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                 Text("点击右上角「+」添加媒体服务器。", color = colors.textSecondary, fontSize = 13.sp)
                             }
                         }
@@ -2797,7 +2797,7 @@ fun DirectoriesStorageSettingsScreen(
                                                 Text(
                                                     text = st.name,
                                                     color = colors.textPrimary,
-                                                    fontSize = 15.5.sp,
+                                                    fontSize = 16.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
@@ -2884,12 +2884,12 @@ fun DirectoriesStorageSettingsScreen(
                                                     Text(
                                                         "已用 ${formatStorageBytes(usage.used)} / 共 ${formatStorageBytes(usage.total)}",
                                                         color = colors.textSecondary,
-                                                        fontSize = 11.5.sp,
+                                                        fontSize = 12.sp,
                                                     )
                                                     Text(
                                                         "可用 ${formatStorageBytes(usage.available)}",
                                                         color = colors.textMuted,
-                                                        fontSize = 11.5.sp,
+                                                        fontSize = 12.sp,
                                                     )
                                                 }
                                                 LinearProgressIndicator(
@@ -3094,7 +3094,7 @@ fun DirectoriesStorageSettingsScreen(
                         else if (unresolved && categories != null) Text("分类已失效或不唯一，请重新选择", color = colors.danger, modifier = Modifier.padding(14.dp))
                     }
                 }
-                Text("下载源存储", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("下载源存储", color = colors.textSecondary, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     storageOpts.forEach { st ->
                         NativeAdaptivePill(
@@ -3107,7 +3107,7 @@ fun DirectoriesStorageSettingsScreen(
                         )
                     }
                 }
-                Text("媒体库目标存储", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("媒体库目标存储", color = colors.textSecondary, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     storageOpts.forEach { st ->
                         NativeAdaptivePill(
@@ -3125,7 +3125,7 @@ fun DirectoriesStorageSettingsScreen(
                     NativeFormDivider()
                     NativeFormInputRow(label = "媒体库目录路径", value = libraryPath, onValueChange = { libraryPath = it }, placeholder = "/media/movies", monospace = true)
                 }
-                Text("整理方式", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("整理方式", color = colors.textSecondary, fontSize = 12.sp)
                 if (transferFailed) {
                     TextButton(onClick = { transferAttempt++ }) { Text("整理方式读取失败，重试") }
                 } else if (modes == null) {
@@ -3137,7 +3137,7 @@ fun DirectoriesStorageSettingsScreen(
                         }
                     }
                 }
-                Text("监控方式", color = colors.textSecondary, fontSize = 12.5.sp)
+                Text("监控方式", color = colors.textSecondary, fontSize = 12.sp)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("downloader" to "下载器监控", "monitor" to "目录监控", "" to "不监控").forEach { (k, lbl) ->
                         NativeAdaptivePill(lbl, selected = monitorType == k, onClick = { monitorType = k })
@@ -3368,7 +3368,7 @@ fun PlaybackPreferencesScreen(
                     Text(
                         "字幕与高级参数",
                         color = colors.textSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 4.dp),
                     )
@@ -3769,7 +3769,7 @@ fun PlaybackPreferencesScreen(
                             Text(
                                 "媒体服务器进度同步",
                                 color = colors.textSecondary,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -3794,7 +3794,7 @@ fun PlaybackPreferencesScreen(
                                         modifier = Modifier.fillMaxWidth().padding(16.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Text(bindingsError.orEmpty(), color = colors.danger, fontSize = 13.5.sp)
+                                        Text(bindingsError.orEmpty(), color = colors.danger, fontSize = 14.sp)
                                         TextButton(onClick = { scope.launch { reloadBindings() } }) {
                                             Text("重试", color = colors.accent)
                                         }
@@ -3842,7 +3842,7 @@ fun PlaybackPreferencesScreen(
                             Text(
                                 "弹幕服务（管理员）",
                                 color = colors.textSecondary,
-                                fontSize = 13.5.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             )
@@ -4114,7 +4114,7 @@ private fun DanmakuAdminConfigSheet(
                     modifier = Modifier.padding(vertical = 12.dp),
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.accent)
-                    Text("正在加载服务端弹幕配置…", color = colors.textSecondary, fontSize = 13.5.sp)
+                    Text("正在加载服务端弹幕配置…", color = colors.textSecondary, fontSize = 14.sp)
                 }
             } else {
                 Row(
@@ -4123,8 +4123,8 @@ private fun DanmakuAdminConfigSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("启用弹幕服务", color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text("关闭后播放器不展示弹幕按钮，也不发起任何上游请求", color = colors.textMuted, fontSize = 11.5.sp)
+                        Text("启用弹幕服务", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text("关闭后播放器不展示弹幕按钮，也不发起任何上游请求", color = colors.textMuted, fontSize = 12.sp)
                     }
                     Switch(
                         checked = enabled,
@@ -4144,7 +4144,7 @@ private fun DanmakuAdminConfigSheet(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("鉴权方式", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("鉴权方式", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -4252,7 +4252,7 @@ private fun DanmakuAdminConfigSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("聚合第三方关联弹幕", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                        Text("拉取弹幕时附加 withRelated=true", color = colors.textMuted, fontSize = 11.5.sp)
+                        Text("拉取弹幕时附加 withRelated=true", color = colors.textMuted, fontSize = 12.sp)
                     }
                     Switch(
                         checked = withRelated,
@@ -4262,7 +4262,7 @@ private fun DanmakuAdminConfigSheet(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("简繁转换", color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("简繁转换", color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -4374,7 +4374,7 @@ private fun DanmakuAdminConfigSheet(
                     Text(
                         text = feedback.orEmpty(),
                         color = if (feedbackIsError) colors.danger else Color(0xFF2E9E5B),
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                     )
                 }
 
@@ -4516,7 +4516,7 @@ fun MediaServerAccountBindingsScreen(
                                     Text(
                                         "正在加载媒体服务器同步状态…",
                                         color = colors.textMuted,
-                                        fontSize = 13.5.sp,
+                                        fontSize = 14.sp,
                                     )
                                 }
                             }
@@ -4528,7 +4528,7 @@ fun MediaServerAccountBindingsScreen(
                                     Text(
                                         bindingsError.orEmpty(),
                                         color = colors.danger,
-                                        fontSize = 13.5.sp,
+                                        fontSize = 14.sp,
                                     )
                                     TextButton(onClick = { scope.launch { reloadBindings() } }) {
                                         Text("重试", color = colors.accent)
@@ -4539,7 +4539,7 @@ fun MediaServerAccountBindingsScreen(
                                 Text(
                                     "暂无已启用的媒体服务器",
                                     color = colors.textMuted,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 14.sp,
                                     modifier = Modifier.padding(16.dp),
                                 )
                             }
@@ -4699,7 +4699,7 @@ private fun MediaServerBindingRow(
                         enabled = !isUnbinding,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) {
-                        Text("解绑", color = colors.danger, fontSize = 12.5.sp)
+                        Text("解绑", color = colors.danger, fontSize = 12.sp)
                     }
                 }
                 Surface(
@@ -4710,7 +4710,7 @@ private fun MediaServerBindingRow(
                     Text(
                         text = if (item.bound || item.status == "invalid") "重绑" else "绑定",
                         color = colors.accent,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
@@ -4807,7 +4807,7 @@ private fun MediaServerAccountBindSheet(
                 }
             }
             if (!errorMsg.isNullOrBlank()) {
-                Text(errorMsg.orEmpty(), color = colors.danger, fontSize = 12.5.sp)
+                Text(errorMsg.orEmpty(), color = colors.danger, fontSize = 12.sp)
             }
             Text(
                 text = if (isPlex && usePlexToken) {

@@ -86,7 +86,7 @@ export struct HarmonyMedalTierNameplate {
 
   build() {
     Text(this.labelText())
-      .fontSize(this.compact ? 9.5 : 11)
+      .fontSize(this.compact ? 10 : 11)
       .fontWeight(FontWeight.Bold)
       .fontColor(this.fgColor())
       .padding({
@@ -842,7 +842,7 @@ export struct NativeCommunityMedalsWidget {
                 .height(68)
 
                 Text(medal.title)
-                  .fontSize(10.5)
+                  .fontSize(10)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(medal.earned ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark))
                   .maxLines(1)

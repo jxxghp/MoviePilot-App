@@ -229,7 +229,7 @@ struct NowPlayingWidgetCard {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
         Text(this.subtitleLine())
-          .fontSize(10.5)
+          .fontSize(10)
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -261,19 +261,19 @@ struct NowPlayingWidgetCard {
           Column({ space: 4 }) {
             if (this.pluginName.length > 0) {
               Text(this.pluginName)
-                .fontSize(10.5)
+                .fontSize(10)
                 .fontWeight(FontWeight.Medium)
                 .fontColor('#3B82F6')
                 .maxLines(1)
             }
             Text(this.title)
-              .fontSize(15.5)
+              .fontSize(16)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('sys.color.font_primary'))
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(this.subtitleLine())
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor($r('sys.color.font_secondary'))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -322,14 +322,14 @@ struct NowPlayingWidgetCard {
         Column({ space: 4 }) {
           if (extractCleanLyrics(this.lyrics).length === 0) {
             Text('暂无同步歌词')
-              .fontSize(11.5)
+              .fontSize(12)
               .fontColor($r('sys.color.font_secondary'))
           } else {
             ForEach(
               extractCleanLyrics(this.lyrics).slice(0, 4),
               (line: string, idx: number) => {
                 Text(line)
-                  .fontSize(idx === 0 ? 13 : 11.5)
+                  .fontSize(idx === 0 ? 13 : 12)
                   .fontWeight(idx === 0 ? FontWeight.Bold : FontWeight.Normal)
                   .fontColor(idx === 0 ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
                   .maxLines(1)

@@ -34,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -77,7 +76,7 @@ fun NativeFormSection(
             Text(
                 text = title,
                 color = colors.textSecondary,
-                fontSize = 13.sp,
+                fontSize = GeneratedDesignTokens.Controls.FORM_SECTION_TITLE_SP.sp,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.padding(start = 6.dp),
             )
@@ -95,7 +94,7 @@ fun NativeFormSection(
             Text(
                 text = footer,
                 color = colors.textMuted,
-                fontSize = 12.sp,
+                fontSize = GeneratedDesignTokens.Controls.FORM_FOOTER_SP.sp,
                 lineHeight = 17.sp,
                 modifier = Modifier.padding(start = 6.dp, end = 6.dp),
             )
@@ -188,7 +187,7 @@ fun NativeSettingsItemRow(
                 Text(
                     text = title,
                     color = resolvedTitleColor,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -331,7 +330,7 @@ fun NativeFormInputRow(
                 Text(
                     text = label,
                     color = if (!errorText.isNullOrBlank()) colors.danger else colors.textPrimary,
-                    fontSize = 15.sp,
+                    fontSize = GeneratedDesignTokens.Controls.FORM_LABEL_SP.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -339,7 +338,7 @@ fun NativeFormInputRow(
                     Text(
                         text = subtitle,
                         color = colors.textMuted,
-                        fontSize = 11.5.sp,
+                        fontSize = GeneratedDesignTokens.Controls.FORM_SUBTITLE_SP.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -355,7 +354,7 @@ fun NativeFormInputRow(
                     Text(
                         text = placeholder,
                         color = colors.textMuted,
-                        fontSize = 14.sp,
+                        fontSize = GeneratedDesignTokens.Controls.FORM_VALUE_SP.sp,
                         textAlign = TextAlign.End,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -371,7 +370,7 @@ fun NativeFormInputRow(
                     keyboardActions = keyboardActions,
                     textStyle = TextStyle(
                         color = if (enabled) colors.textPrimary else colors.textMuted,
-                        fontSize = 14.sp,
+                        fontSize = GeneratedDesignTokens.Controls.FORM_VALUE_SP.sp,
                         fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
                         textAlign = TextAlign.End,
                     ),
@@ -449,9 +448,9 @@ fun NativeFormMultilineRow(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(text = label, color = colors.textPrimary, fontSize = 15.sp)
+                Text(text = label, color = colors.textPrimary, fontSize = GeneratedDesignTokens.Controls.FORM_LABEL_SP.sp)
                 if (!subtitle.isNullOrBlank()) {
-                    Text(text = subtitle, color = colors.textMuted, fontSize = 11.5.sp)
+                    Text(text = subtitle, color = colors.textMuted, fontSize = GeneratedDesignTokens.Controls.FORM_SUBTITLE_SP.sp)
                 }
             }
             if (showClearButton && enabled && value.isNotEmpty()) {
@@ -470,7 +469,7 @@ fun NativeFormMultilineRow(
                 Text(
                     text = placeholder,
                     color = colors.textMuted,
-                    fontSize = 13.5.sp,
+                    fontSize = GeneratedDesignTokens.Controls.FORM_VALUE_SP.sp,
                     lineHeight = 20.sp,
                     fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
                 )
@@ -484,7 +483,7 @@ fun NativeFormMultilineRow(
                 maxLines = maxLines,
                 textStyle = TextStyle(
                     color = if (enabled) colors.textPrimary else colors.textMuted,
-                    fontSize = 13.5.sp,
+                    fontSize = GeneratedDesignTokens.Controls.FORM_VALUE_SP.sp,
                     lineHeight = 20.sp,
                     fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
                 ),
@@ -523,9 +522,9 @@ fun NativeFormToggleRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(text = label, color = colors.textPrimary, fontSize = 15.sp)
+            Text(text = label, color = colors.textPrimary, fontSize = GeneratedDesignTokens.Controls.FORM_LABEL_SP.sp)
             if (!subtitle.isNullOrBlank()) {
-                Text(text = subtitle, color = colors.textSecondary, fontSize = 12.sp)
+                Text(text = subtitle, color = colors.textSecondary, fontSize = GeneratedDesignTokens.Controls.FORM_SUBTITLE_SP.sp)
             }
         }
         Switch(
@@ -597,7 +596,7 @@ fun NativeFormSearchBar(
             if (value.isNotEmpty()) {
                 Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .size(28.dp)
                         .clip(CircleShape)
                         .clickable { onValueChange("") },
                     contentAlignment = Alignment.Center,
@@ -606,7 +605,7 @@ fun NativeFormSearchBar(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "清空",
                         tint = colors.textMuted,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }

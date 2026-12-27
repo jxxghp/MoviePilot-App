@@ -343,7 +343,7 @@ private fun NowPlayingWidgetContent(
                 maxLines = 1,
                 style = TextStyle(
                     color = ColorProvider(palette.textPrimary),
-                    fontSize = 13.5.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                 ),
             )
@@ -377,7 +377,7 @@ private fun NowPlayingWidgetContent(
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(palette.textPrimary),
-                        fontSize = 14.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                     ),
                 )
@@ -386,7 +386,7 @@ private fun NowPlayingWidgetContent(
                     maxLines = 1,
                     style = TextStyle(
                         color = ColorProvider(palette.textSecondary),
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                     ),
                 )
                 if (cleanLyrics.isNotEmpty()) {
@@ -396,7 +396,7 @@ private fun NowPlayingWidgetContent(
                         maxLines = 1,
                         style = TextStyle(
                             color = ColorProvider(palette.accent),
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                         ),
                     )
@@ -488,7 +488,7 @@ private fun NowPlayingWidgetContent(
                         maxLines = 1,
                         style = TextStyle(
                             color = ColorProvider(if (idx == 0) palette.textPrimary else palette.textSecondary),
-                            fontSize = if (idx == 0) 13.sp else 11.5.sp,
+                            fontSize = if (idx == 0) 13.sp else 12.sp,
                             fontWeight = if (idx == 0) FontWeight.Bold else FontWeight.Normal,
                         ),
                     )

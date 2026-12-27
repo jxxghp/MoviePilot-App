@@ -172,7 +172,7 @@ fun NativeCommunityMedalsWidget(
             Text(
                 text = "社区勋章",
                 color = colors.textPrimary,
-                fontSize = 19.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
             )
             if (unseen > 0) {
@@ -644,7 +644,7 @@ fun NativeCommunityMedalShowcaseOverlay(
                                 modifier = Modifier.padding(top = 4.dp),
                             ) {
                                 Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(14.dp))
-                                Text("轻点翻面 · 拖动转动", color = colors.textMuted, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                                Text("轻点翻面 · 拖动转动", color = colors.textMuted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -747,7 +747,7 @@ fun NativeCommunityMedalShowcaseOverlay(
                         Text(
                             text = spec?.name ?: activeRecord.key,
                             color = colors.textPrimary,
-                            fontSize = 24.sp,
+                            fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         val tier = activeRecord.normalizedTier

@@ -627,7 +627,7 @@ fun LocalPluginShellWebView(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-                        Text(toast.message, color = colors.textPrimary, fontSize = 13.5.sp)
+                        Text(toast.message, color = colors.textPrimary, fontSize = 14.sp)
                     }
                 }
             }
