@@ -59,10 +59,18 @@ final class TVVideoPlayerController: ObservableObject {
     return found
   }
 
+  /// 切集时清除上一集的时钟、轨道和进度去重状态。
   func start(request: TVPlaybackRequest) {
     stop()
     didStop = false
     currentRequest = request
+    currentStreamInfo = nil
+    currentTimeSec = 0
+    durationSec = 0
+    audioTracks = []
+    subtitleTracks = []
+    chapters = []
+    lastReportedEvent = ""
     title = request.title
     subtitle = request.subtitle
     danmakuVisible = TVPreferencesStore.shared.danmakuEnabled
@@ -221,14 +229,8 @@ final class TVVideoPlayerController: ObservableObject {
       )
       guard !Task.isCancelled else { return }
       currentRoutePlan = plan
-      let startSec: Double
-      if request.startPositionMs > 0 {
-        startSec = Double(request.startPositionMs) / 1000.0
-      } else if let ticks = info.positionTicks, ticks > 0 {
-        startSec = Double(ticks) / 10_000_000.0
-      } else {
-        startSec = 0
-      }
+      let startSec = info.resumeSeconds(fallbackMs: request.startPositionMs)
+      currentTimeSec = startSec
 
       // 并行异步拉取弹幕，绝不阻塞视频首帧起播
       if info.danmakuEnabled == true {
@@ -262,9 +264,28 @@ final class TVVideoPlayerController: ObservableObject {
     }
   }
 
+  /// 只向当前 MoviePilot 实例传递资源凭据，字幕文件格式从后端标识推断。
+  private func externalSubtitles() -> [ExternalSubtitleTrack] {
+    guard let base = TVSessionManager.shared.activeServerAddress?.url,
+      let origin = TVSessionManager.shared.activeOrigin else { return [] }
+    return (currentStreamInfo?.subtitles ?? []).compactMap { sub in
+      guard let raw = sub.url, !raw.isEmpty, let url = URL(string: raw, relativeTo: base)?.absoluteURL,
+        WebOrigin(url: url) == origin else { return nil }
+      var headers: [String: String] = [:]
+      if let token = TVSessionManager.shared.activeToken { headers["Authorization"] = "Bearer \(token)" }
+      if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url) { headers["Cookie"] = cookie }
+      let ext = (sub.id as NSString).pathExtension
+      return ExternalSubtitleTrack(url: url, name: sub.label, language: sub.language,
+        httpHeaders: headers, formatHint: ext.isEmpty ? nil : ext)
+    }
+  }
+
+  /// 仅保留当前候选路由的引擎，起播失败时按顺序降级。
   private func openRoute(
     _ route: PlaybackRouteCandidate, startSec: Double, allRoutes: [PlaybackRouteCandidate]
   ) async {
+    guard !didStop, !Task.isCancelled else { return }
+    let attempt = fallbackIndex
     guard let url = URL(string: route.url) else {
       tryFallback(allRoutes: allRoutes, startSec: startSec)
       return
@@ -298,6 +319,7 @@ final class TVVideoPlayerController: ObservableObject {
         playbackURL = url
       }
 
+      guard !didStop, !Task.isCancelled, attempt == fallbackIndex else { return }
       let eng = try AetherEngine()
       eng.videoGravity = aspectFill ? .resizeAspectFill : .resizeAspect
       self.engine = eng
@@ -310,13 +332,14 @@ final class TVVideoPlayerController: ObservableObject {
       var options = LoadOptions(audioOnly: false)
       options.autoplay = true
       options.prepareNativeSubtitles = true
+      options.externalSubtitles = externalSubtitles()
       if proxy == nil {
         options.httpHeaders = headers
       }
       options.forwardBufferSegments = TVPreferencesStore.shared.useLargeBuffer ? 25 : nil
       let targetForEngine = (proxy != nil) ? playbackURL : url
       try await eng.load(url: targetForEngine, startPosition: startSec > 1 ? startSec : nil, options: options)
-      guard !Task.isCancelled else { return }
+      guard !didStop, !Task.isCancelled, engine === eng else { return }
       eng.play()
       isBuffering = false
       refreshTracks()
@@ -326,15 +349,23 @@ final class TVVideoPlayerController: ObservableObject {
         reportProgress(event: "started")
       }
     } catch {
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, attempt == fallbackIndex, !didStop else { return }
       if let srv = currentStreamInfo?.server ?? currentRequest?.server {
         await PlaybackRouteResolver.shared.markRouteFailed(server: srv, url: route.url)
       }
+      guard !Task.isCancelled, attempt == fallbackIndex, !didStop else { return }
       tryFallback(allRoutes: allRoutes, startSec: startSec)
     }
   }
 
+  /// 停止旧路由的状态订阅，防止一次失败跳过多个候选。
   private func tryFallback(allRoutes: [PlaybackRouteCandidate], startSec: Double) {
+    loadTask?.cancel()
+    subscriptions.removeAll()
+    engine?.stop()
+    engine = nil
+    proxy?.close()
+    proxy = nil
     fallbackIndex += 1
     guard fallbackIndex < allRoutes.count else {
       errorMessage = "所有播放路由均不可用，请检查媒体服务器网络状态"
@@ -342,7 +373,7 @@ final class TVVideoPlayerController: ObservableObject {
       return
     }
     let next = allRoutes[fallbackIndex]
-    Task { await openRoute(next, startSec: startSec, allRoutes: allRoutes) }
+    loadTask = Task { await openRoute(next, startSec: startSec, allRoutes: allRoutes) }
   }
 
   private func bindEngineEvents(
@@ -351,8 +382,8 @@ final class TVVideoPlayerController: ObservableObject {
     subscriptions.removeAll()
     eng.$state
       .receive(on: DispatchQueue.main)
-      .sink { [weak self] st in
-        guard let self else { return }
+      .sink { [weak self, weak eng] st in
+        guard let self, let eng, self.engine === eng, !self.didStop else { return }
         switch st {
         case .playing:
           self.isPlaying = true
@@ -365,12 +396,14 @@ final class TVVideoPlayerController: ObservableObject {
           self.isBuffering = true
         case .ended:
           self.isPlaying = false
+          if self.durationSec > 0 { self.currentTimeSec = self.durationSec }
           self.reportProgress(event: "stopped")
+          self.hasReportedStart = false
           if TVPreferencesStore.shared.autoPlayNextEpisode {
             self.onRequestNextEpisode?()
           }
         case .error:
-          if self.currentTimeSec <= 2.0 {
+          if !self.hasReportedStart || self.currentTimeSec <= startSec + 2.0 {
             self.tryFallback(allRoutes: allRoutes, startSec: startSec)
           } else {
             self.errorMessage = "播放中断，请重试"
@@ -466,8 +499,9 @@ final class TVVideoPlayerController: ObservableObject {
     }
   }
 
+  /// 固定当前账号与会话参数，串行发送到后端。
   private func reportProgress(event: String) {
-    guard let req = currentRequest else { return }
+    guard hasReportedStart, let req = currentRequest, let api = TVMediaAPI.current() else { return }
     guard let server = currentStreamInfo?.server ?? req.server else { return }
     guard event != lastReportedEvent || event == "playing" else { return }
     lastReportedEvent = event
@@ -481,7 +515,6 @@ final class TVVideoPlayerController: ObservableObject {
     let previous = progressReportTask
     let task = Task { @MainActor in
       await previous?.value
-      guard let api = TVMediaAPI.current() else { return }
       await api.reportPlaybackProgress(
         event: event,
         itemID: itemID,

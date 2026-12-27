@@ -292,6 +292,15 @@ final class TVMediaAPI {
       [MediaServerBrowseItemDTO].self, path: ["mediaserver", "season-episodes"], query: query)
   }
 
+  /// Emby 的分集接口只支持剧集；专辑通过父条目标识浏览 Audio 子项。
+  func fetchAlbumTracks(server: String, albumID: String) async throws -> [MediaServerBrowseItemDTO] {
+    let query = [URLQueryItem(name: "server", value: server), URLQueryItem(name: "parent_id", value: albumID),
+      URLQueryItem(name: "item_type", value: "Audio"), URLQueryItem(name: "sort_by", value: "name"),
+      URLQueryItem(name: "sort_order", value: "asc"), URLQueryItem(name: "limit", value: "100")]
+    let page = try await requestDecoded(TVMediaServerBrowsePayloadDTO.self, path: ["mediaserver", "browse"], query: query)
+    return page.items.filter { MediaServerItemKind(rawItemType: $0.itemType) == .audio }
+  }
+
   func searchMediaServer(title: String, server: String? = nil) async throws -> [TVMediaCard] {
     var query = [URLQueryItem(name: "title", value: title)]
     if let server, !server.isEmpty {
@@ -588,6 +597,7 @@ final class TVMediaAPI {
     if let mediaSourceID, !mediaSourceID.isEmpty {
       query.append(URLQueryItem(name: "media_source_id", value: mediaSourceID))
     }
+    async let cookie: Void? = try? refreshPlaybackCookie()
     let url = try buildURL(["mediaserver", "stream-info"], query: query)
     var req = URLRequest(url: url)
     req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
@@ -596,7 +606,8 @@ final class TVMediaAPI {
     guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
       throw URLError(.badServerResponse)
     }
-    TVSessionManager.shared.updateResourceCookie(from: http, url: url)
+    _ = await cookie
+    try Task.checkCancellation()
     let decoder = JSONDecoder()
     if let env = try? decoder.decode(ResponseEnvelope<TVStreamInfoDTO>.self, from: data),
       let inner = env.data
@@ -606,16 +617,20 @@ final class TVMediaAPI {
     return try decoder.decode(TVStreamInfoDTO.self, from: data)
   }
 
+  /// 同源代理与字幕依赖资源 Cookie，已保存账号冷启动时也要主动换取。
+  private func refreshPlaybackCookie() async throws {
+    let url = try buildURL(["media", "source"])
+    var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    let (_, response) = try await session.data(for: request)
+    guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+      TVSessionManager.shared.activeToken == accessToken else { return }
+    TVSessionManager.shared.updateResourceCookie(from: http, url: url)
+  }
+
+  /// 已知媒体库单曲 ID 使用通用清单，音乐匹配接口只接受元数据来源与录音身份。
   func fetchMusicStreamInfo(itemID: String, server: String?) async throws -> TVStreamInfoDTO {
-    var payload: [String: Any] = ["item_id": itemID]
-    if let server, !server.isEmpty { payload["server"] = server }
-    let body = try JSONSerialization.data(withJSONObject: payload)
-    return try await requestDecoded(
-      TVStreamInfoDTO.self,
-      method: "POST",
-      path: ["mediaserver", "stream-info", "music"],
-      body: body
-    )
+    try await fetchStreamInfo(itemID: itemID, server: server)
   }
 
   func reportPlaybackProgress(

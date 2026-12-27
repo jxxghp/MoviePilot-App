@@ -50,6 +50,53 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertEqual(TVPlaybackProgressState.eventName(for: "stopped"), "Stop")
   }
 
+  /// 后端当前的外挂字幕字段和毫秒断点必须能同时解码。
+  func testStreamInfoDecodesServerSubtitleAndResume() throws {
+    let data = Data(#"{"resume_position_ms":8050,"subtitles":[{"subtitle_id":"中文.srt","title":"中文","language":"zh","url":"/api/v1/mediaserver/subtitle"}]}"#.utf8)
+    let dto = try JSONDecoder().decode(TVStreamInfoDTO.self, from: data)
+    XCTAssertEqual(dto.resumeSeconds(fallbackMs: 2000), 8.05, accuracy: 0.001)
+    XCTAssertEqual(dto.subtitles?.first?.id, "中文.srt")
+    XCTAssertEqual(dto.subtitles?.first?.label, "中文")
+    let zero = try JSONDecoder().decode(TVStreamInfoDTO.self, from: Data(#"{"resume_position_ms":0}"#.utf8))
+    XCTAssertEqual(zero.resumeSeconds(fallbackMs: 2000), 0)
+  }
+
+  /// 用模拟器已登录的本机账号运行真实电影播放，默认测试套件不接触媒体库。
+  func testLocalBackendMoviePlaybackWhenEnabled() async throws {
+    guard ProcessInfo.processInfo.environment["MP_TV_LOCAL_ACCEPTANCE"] == "1" else {
+      throw XCTSkip("未启用真实后端验收")
+    }
+    let address = try XCTUnwrap(TVSessionManager.shared.activeServerAddress)
+    XCTAssertEqual(address.url.host, "127.0.0.1")
+    guard address.url.host == "127.0.0.1" else { return }
+    let api = try XCTUnwrap(TVMediaAPI.current())
+    let servers = try await api.fetchMediaServerClients()
+    let server = try XCTUnwrap(servers.first { $0.type?.lowercased() == "emby" })
+    let libraries = try await api.fetchLibraries(server: server.name)
+    let library = try XCTUnwrap(libraries.first { ["movie", "movies", "电影"].contains($0.type?.lowercased() ?? "") })
+    let page = try await api.browseMediaServer(server: server.name, libraryID: library.libraryID, itemType: "Movie", limit: 5)
+    let card = try XCTUnwrap(page.items.first)
+    guard case .mediaServer(_, let itemID) = card.source else { return XCTFail("没有媒体库条目标识") }
+    _ = try await api.fetchMediaServerDetail(server: server.name, itemID: itemID)
+    let controller = TVVideoPlayerController()
+    defer { controller.stop() }
+    controller.start(request: TVPlaybackRequest(itemID: itemID, server: server.name, title: card.title,
+      subtitle: nil, artworkURL: nil, queue: [], currentIndex: 0, startPositionMs: 0))
+    let deadline = Date().addingTimeInterval(30)
+    while Date() < deadline && controller.errorMessage == nil && !(controller.isPlaying && controller.engine?.hasFirstFrameReadyForDisplay == true) {
+      try await Task.sleep(nanoseconds: 200_000_000)
+    }
+    XCTAssertNil(controller.errorMessage)
+    XCTAssertTrue(controller.isPlaying)
+    XCTAssertTrue(controller.engine?.hasFirstFrameReadyForDisplay == true)
+    if controller.isPlaying {
+      controller.togglePlayPause()
+      XCTAssertFalse(controller.isPlaying)
+    }
+    controller.stop()
+    try await Task.sleep(nanoseconds: 750_000_000)
+  }
+
   func testPairingHTMLContainsEscapedCodeAndToken() {
     let html = TVSessionManager.pairingWebPageHTML(code: "123 - 456", token: "abc123")
     XCTAssertTrue(html.contains("123 - 456"))

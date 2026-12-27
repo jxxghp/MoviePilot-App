@@ -536,6 +536,7 @@ struct TVPlaybackChapter: Codable, Hashable, Sendable {
   }
 }
 
+/// 媒体服务器清单，兼容旧版以 ticks 表示的位置。
 struct TVStreamInfoDTO: Decodable, Sendable {
   let itemID: String?
   let server: String?
@@ -549,6 +550,14 @@ struct TVStreamInfoDTO: Decodable, Sendable {
   let progressSyncMode: String?
   let resumePositionMs: Int?
   let positionTicks: Int64?
+
+  /// 使用清单的实时断点，旧服务缺少断点时回退到详情卡片。明确的零表示已清除断点。
+  func resumeSeconds(fallbackMs: Int = 0) -> Double {
+    if let resumePositionMs { return Double(max(0, resumePositionMs)) / 1000 }
+    if let positionTicks { return Double(max(0, positionTicks)) / 10_000_000 }
+    return Double(max(0, fallbackMs)) / 1000
+  }
+
   let durationMs: Int?
   let playbackRoutes: [PlaybackRouteCandidate]?
   let chapters: [TVPlaybackChapter]?
@@ -608,11 +617,29 @@ enum TVPlaybackProgressState {
   }
 }
 
+/// 兼容媒体服务器的字幕标识及旧版字段。
 struct TVSubtitleOptionDTO: Decodable, Identifiable, Sendable {
   let id: String
   let label: String?
   let language: String?
   let url: String?
+
+  /// 同时支持当前媒体服务器接口和旧版字幕选项。
+  private enum CodingKeys: String, CodingKey {
+    case id, label, title, language, url
+    case subtitleID = "subtitle_id"
+  }
+
+  /// 单条字幕元数据不全时不影响主视频清单解码。
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    url = try values.decodeIfPresent(String.self, forKey: .url)
+    id = try values.decodeIfPresent(String.self, forKey: .subtitleID)
+      ?? values.decodeIfPresent(String.self, forKey: .id) ?? url ?? ""
+    label = try values.decodeIfPresent(String.self, forKey: .title)
+      ?? values.decodeIfPresent(String.self, forKey: .label)
+    language = try values.decodeIfPresent(String.self, forKey: .language)
+  }
 }
 
 struct TVPlaybackRequest: Identifiable, Sendable {

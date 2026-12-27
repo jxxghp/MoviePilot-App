@@ -384,6 +384,7 @@ struct TVMusicView: View {
   @State private var focusedCoverURL: String?
   @State private var isLoading = true
   @State private var errorMessage: String?
+  @State private var playbackError: String?
 
   private let feeds: [(id: String, label: String)] = [
     ("douban", "豆瓣音乐"),
@@ -459,26 +460,14 @@ struct TVMusicView: View {
             )
           } else {
             LazyVGrid(columns: columns, spacing: 38) {
-              ForEach(Array(albums.enumerated()), id: \.element.id) { idx, album in
+              ForEach(albums) { album in
                 TVMusicAlbumTileView(
                   album: album,
                   onFocusChanged: { focused in
                     if focused { focusedCoverURL = album.coverURL }
                   }
                 ) {
-                  let tracks = albums.map {
-                    TVMusicTrack(
-                      id: $0.mediaID,
-                      title: $0.title,
-                      artist: $0.artist,
-                      album: $0.title,
-                      coverURL: $0.coverURL,
-                      durationSec: 240,
-                      streamServer: $0.serverName,
-                      isPlayable: $0.isMediaServerItem
-                    )
-                  }
-                  musicPlayer.play(track: tracks[idx], in: tracks, index: idx)
+                  Task { await playAlbum(album) }
                 }
               }
             }
@@ -491,31 +480,63 @@ struct TVMusicView: View {
       }
       .ignoresSafeArea(edges: .top)
     }
+    .alert("无法播放", isPresented: Binding(
+      get: { playbackError != nil }, set: { if !$0 { playbackError = nil } }
+    )) {
+      Button("好", role: .cancel) { playbackError = nil }
+    } message: {
+      Text(playbackError ?? "")
+    }
     .task(id: "\(session.activeAccount?.id.uuidString ?? "")|\(selectedFeed)") {
       await loadAlbums()
     }
   }
 
+  /// 媒体库专辑按子条目起播，推荐卡只有在匹配到同歌手的库内专辑时才起播。
+  private func playAlbum(_ album: TVMusicAlbumCard) async {
+    guard let api = TVMediaAPI.current() else { return }
+    let owner = session.activeAccount?.id
+    do {
+      var items: [MediaServerBrowseItemDTO] = []
+      if album.isMediaServerItem, let server = album.serverName {
+        items = try await api.fetchAlbumTracks(server: server, albumID: album.mediaID)
+      } else if let local = albums.first(where: { $0.isMediaServerItem &&
+        $0.title.caseInsensitiveCompare(album.title) == .orderedSame &&
+        $0.artist.components(separatedBy: " · ").first?.caseInsensitiveCompare(album.artist) == .orderedSame
+      }), let server = local.serverName {
+        items = try await api.fetchAlbumTracks(server: server, albumID: local.mediaID)
+      }
+      guard session.activeAccount?.id == owner else { return }
+      let tracks = items.map {
+        TVMusicTrack(id: $0.itemId, title: $0.title, artist: $0.subtitle ?? album.artist,
+          album: album.title, coverURL: $0.poster ?? album.coverURL,
+          durationSec: $0.durationMs.map { $0 / 1000 }, streamServer: $0.server ?? album.serverName, isPlayable: true)
+      }
+      guard let first = tracks.first else { playbackError = "该专辑没有可播放的音源"; return }
+      musicPlayer.play(track: first, in: tracks, index: 0)
+    } catch {
+      if session.activeAccount?.id == owner { playbackError = "曲目加载失败，请重试" }
+    }
+  }
+
+  /// 合并已连接媒体服务器的专辑和当前推荐榜单。
   private func loadAlbums() async {
     guard let api = TVMediaAPI.current() else { return }
     isLoading = true
     errorMessage = nil
     defer { isLoading = false }
     var list: [TVMusicAlbumCard] = []
-    if let clients = try? await api.fetchMediaServerClients(),
-      let srv = clients.first?.name,
-      let local = try? await api.browseMediaServer(server: srv, itemType: "MusicAlbum", limit: 30)
-    {
-      list.append(
-        contentsOf: local.items.compactMap { card -> TVMusicAlbumCard? in
-          guard case .mediaServer(let s, let id) = card.source else { return nil }
-          return TVMusicAlbumCard(
-            id: card.id, title: card.title, artist: card.subtitle ?? "媒体库音乐",
-            year: card.year, coverURL: card.posterURL, mediaSource: "mediaserver",
-            mediaID: id, serverName: s, isMediaServerItem: true
-          )
-        }
-      )
+    let clients = (try? await api.fetchMediaServerClients()) ?? []
+    for client in clients {
+      guard let local = try? await api.browseMediaServer(server: client.name, itemType: "MusicAlbum", limit: 30) else { continue }
+      list += local.items.compactMap { card -> TVMusicAlbumCard? in
+        guard case .mediaServer(let server, let id) = card.source else { return nil }
+        return TVMusicAlbumCard(
+          id: card.id, title: card.title, artist: card.subtitle ?? "媒体库音乐",
+          year: card.year, coverURL: card.posterURL, mediaSource: "mediaserver",
+          mediaID: id, serverName: server ?? client.name, isMediaServerItem: true
+        )
+      }
     }
     let remote = (try? await api.fetchMusicExplore(feed: selectedFeed)) ?? []
     list.append(contentsOf: remote)
