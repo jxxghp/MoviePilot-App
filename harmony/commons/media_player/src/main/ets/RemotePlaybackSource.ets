@@ -51,11 +51,14 @@ export class RemotePlaybackSource {
   /** 先识别真实格式，再通过已有蓝光解析器将正片拼成可拖动的本机流。 */
   async open(req: HarmonyPlaybackRequest, transcode: boolean = false): Promise<string> {
     if (!/^https?:\/\//i.test(this.target) || req.localStreamToken) { return this.target; }
-    let hls = transcode || /\.m3u8?(?:[?#]|$)/i.test(this.target);
+    // 本地库转换流的同源 URL 不含扩展名，不应按原画文件发送 Range 探测。
+    const localHls = req.serverType?.toLowerCase() === 'local' &&
+      (req.sourceContainer?.toLowerCase() === 'hls' || /\.m3u8$/i.test(req.fileName ?? ''));
+    let hls = localHls || transcode || /\.m3u8?(?:[?#]|$)/i.test(this.target);
     let disc = !hls && !req.isAudio && (req.isoHint === true || isIsoTarget(req.fileName) || isIsoTarget(this.target));
     const strm = !req.isAudio && (req.probeDisc === true || req.activeRouteKind === 'strm_direct' || /\.strm$/i.test(req.fileName ?? ''));
     const opaque = strm && !/\.(mp4|mkv|ts|m2ts|webm)(?:[?#]|$)/i.test(this.target);
-    if (!disc && !opaque && Object.keys(this.headers).length === 0) { return this.target; }
+    if (!localHls && !disc && !opaque && Object.keys(this.headers).length === 0) { return this.target; }
     if (!hls) {
       const data = await this.read(this.target, '0-65535');
       if (this.closed) { throw new Error('已停止播放'); }

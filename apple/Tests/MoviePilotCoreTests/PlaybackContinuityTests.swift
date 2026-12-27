@@ -1,0 +1,133 @@
+import Foundation
+import MoviePilotCore
+import XCTest
+
+/// 验证手机和电视共用的版本、轨道及跳过策略。
+final class PlaybackContinuityTests: XCTestCase {
+  /// 生成不含用户路径和服务信息的媒体版本。
+  private func source(_ id: String, _ codec: String, _ height: Int, _ range: String?)
+    -> MediaServerSourceDTO
+  {
+    MediaServerSourceDTO(
+      id: id,
+      streams: [
+        MediaServerStreamDTO(type: "Video", codec: codec, height: height, videoRange: range)
+      ])
+  }
+
+  /// 样本集的媒体源标识不能复用到别集或其它服务器。
+  func testEditionFollowsFormatAcrossEpisodes() {
+    let choice = PlaybackEdition(itemID: "1", server: "A", source: source("a", "hevc", 2160, "HDR"))
+    XCTAssertEqual(choice.explicitSourceID(for: "1", server: "A"), "a")
+    XCTAssertNil(choice.explicitSourceID(for: "1", server: "B"))
+    XCTAssertNil(choice.explicitSourceID(for: "2", server: "A"))
+    XCTAssertEqual(
+      choice.match([source("b", "h264", 1080, "SDR"), source("c", "HEVC", 2160, "hdr")])?.id, "c")
+    XCTAssertNil(choice.match([MediaServerSourceDTO(id: "x")]))
+  }
+
+  /// 无轨道表的转换版本也要跨集匹配正确档位，不复用前一集 ID 或未验证的后缀。
+  func testLocalHLSProfilesFollowEpisode() {
+    let previous = String(repeating: "a", count: 32)
+    let next = String(repeating: "b", count: 32)
+    for profile in ["720", "remux", "aac"] {
+      let choice = PlaybackEdition(
+        itemID: "first", server: "MoviePilot Local",
+        source: MediaServerSourceDTO(id: previous + "_" + profile, container: "hls"))
+      let invalid = [
+        MediaServerSourceDTO(id: next + "_" + profile, container: "mkv"),
+        MediaServerSourceDTO(id: next.uppercased() + "_" + profile, container: "hls"),
+        MediaServerSourceDTO(id: "other_" + profile, container: "hls"),
+        MediaServerSourceDTO(id: next + "_other", container: "hls"),
+      ]
+      let offered = ["720", "remux", "aac"].map {
+        MediaServerSourceDTO(id: next + "_" + $0, container: "hls")
+      }
+      XCTAssertNil(choice.match(invalid))
+      XCTAssertEqual(choice.match(invalid + offered)?.id, next + "_" + profile)
+      XCTAssertNil(choice.explicitSourceID(for: "next", server: "MoviePilot Local"))
+    }
+  }
+
+  /// 兼容模式只改变首次默认选版，手动选择不会被刷新或云端偏好覆盖。
+  func testManualChoicesWinAgainstAutomaticSelection() throws {
+    var state = MediaServerPrePlaySelectionState()
+    state.preferCompatibleSDR = true
+    let primary = source("primary", "hevc", 2160, "HDR")
+    let fallback = source("fallback", "h264", 1080, "SDR")
+    state.applyDetail(itemID: "movie", mediaSources: [primary, fallback], preferChineseSub: true)
+    XCTAssertEqual(state.activeSource?.id, "fallback")
+    state.selectSource(id: "primary", preferChineseSub: true)
+    state.selectSubtitle(nil)
+    state.applyDetail(itemID: "movie", mediaSources: [primary, fallback], preferChineseSub: true)
+    let choice = try XCTUnwrap(state.resolvedTrackSelection(for: "movie", preferChineseSub: true))
+    XCTAssertTrue(choice.manualSubtitle)
+    XCTAssertTrue(choice.subtitleDisabled)
+    XCTAssertEqual(choice.mediaSourceID, "primary")
+    XCTAssertNotNil(choice.edition)
+    XCTAssertNil(state.resolvedTrackSelection(for: "other", preferChineseSub: true))
+  }
+
+  /// 推荐必须以明确的编码和 SDR 元数据为依据。
+  func testCompatibleVersionRequiresKnownVideo() {
+    let unknown = source("unknown", "h264", 1080, nil)
+    let hdr = source("hdr", "hevc", 2160, "HDR")
+    let hevc = source("hevc", "hevc", 1080, "SDR")
+    let avc = source("avc", "AVC", 720, "SDR")
+    XCTAssertNil(PlaybackEdition.compatibleSource(from: [unknown, hdr]))
+    XCTAssertEqual(PlaybackEdition.compatibleSource(from: [hevc, unknown, avc])?.id, "avc")
+    XCTAssertEqual(
+      PlaybackEdition.compatibleSource(from: [avc, hevc], excluding: "avc")?.id, "hevc")
+  }
+
+  /// 只匹配用户实际选择的语言和用途，顺序变化不能选错导演评论。
+  func testLanguagesAndDispositions() {
+    let pref = PlaybackTrackPreference(audioLanguage: "en", subtitleLanguage: "zh")
+    let audio: [PlaybackTrackPreference.Track] = [
+      .init(code: "eng", label: "Director commentary"),
+      .init(code: "ja", label: "日本語"),
+      .init(code: "en-US", label: "Main"),
+    ]
+    XCTAssertEqual(pref.audioIndex(in: audio), 2)
+    XCTAssertNil(pref.audioIndex(in: [audio[0]]))
+    let subs: [PlaybackTrackPreference.Track] = [
+      .init(code: "zh", label: "简体", forced: true), .init(code: "chi", label: "繁体"),
+      .init(code: "zho", label: "简体"), .init(code: nil, label: "English"),
+    ]
+    XCTAssertEqual(pref.subtitleIndex(in: subs, preferChinese: false), 2)
+    XCTAssertNil(
+      PlaybackTrackPreference(subtitleLanguage: "off").subtitleIndex(in: subs, preferChinese: true))
+    XCTAssertEqual(
+      PlaybackTrackPreference(subtitleLanguage: "zh", subtitleForced: true)
+        .subtitleIndex(in: subs, preferChinese: true), 0)
+    XCTAssertNil(PlaybackTrackPreference.language(code: "und", label: "Track 1"))
+    XCTAssertEqual(PlaybackTrackPreference.language(code: "zh-CN", label: "粤语"), "yue")
+  }
+
+  /// 后端配置只包含语言与用途，不保存序号、片名和路径。
+  func testWireContract() throws {
+    let json = Data(
+      #"{"audio_language":"ja","subtitle_language":"off","audio_commentary":false,"subtitle_forced":false}"#
+        .utf8)
+    let decoded = try JSONDecoder().decode(PlaybackTrackPreference.self, from: json)
+    XCTAssertEqual(decoded.audioLanguage, "ja")
+    XCTAssertEqual(decoded.subtitleLanguage, "off")
+    XCTAssertEqual(
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded)) as? NSDictionary,
+      try JSONSerialization.jsonObject(with: json) as? NSDictionary)
+  }
+
+  /// 必须有下一章作为跳过边界，防止漏播片尾彩蛋。
+  func testSkipUsesChapterBoundaries() {
+    let chapters = [(0, "Opening"), (90_000, "故事"), (1_100_000, "片尾"), (1_190_000, "彩蛋")]
+    XCTAssertEqual(
+      PlaybackSkipWindow.current(positionMs: 10_000, chapters: chapters)?.endMs, 90_000)
+    XCTAssertNil(PlaybackSkipWindow.current(positionMs: 90_000, chapters: chapters))
+    XCTAssertEqual(
+      PlaybackSkipWindow.current(positionMs: 1_120_000, chapters: chapters)?.endMs, 1_190_000)
+    XCTAssertNil(
+      PlaybackSkipWindow.current(positionMs: 1_120_000, chapters: Array(chapters.prefix(3))))
+    XCTAssertNil(
+      PlaybackSkipWindow.current(positionMs: 1, chapters: [(Int.min, "op"), (Int.max, "ed")]))
+  }
+}

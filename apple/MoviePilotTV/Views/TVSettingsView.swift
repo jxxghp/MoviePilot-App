@@ -2,6 +2,11 @@ import SwiftUI
 
 /// TV 极简偏好设置页：Liquid Glass 分栏视图，保留「播放偏好」「外观主题」「账号与连接」「关于与缓存」4 组。
 struct TVSettingsView: View {
+  @AppStorage("nativeV2.playback.preferCompatibleSDR") private var preferCompatibleSDR = false
+  @AppStorage("nativeV2.playback.dualLayer") private var dualLayer = false
+  @AppStorage("nativeV2.playback.objectAudio") private var objectAudio = false
+
+  /// 侧边栏可切换的设置分组。
   enum SettingsGroup: String, CaseIterable, Identifiable {
     case playback = "播放偏好"
     case appearance = "外观主题"
@@ -149,6 +154,14 @@ struct TVSettingsView: View {
         isOn: $prefs.allowSelfSignedTLS
       )
       settingToggle(
+        title: "优先兼容版本", subtitle: "有多个版本时优先 1080p 及以下 SDR，手动选版优先", isOn: $preferCompatibleSDR)
+      #if !AETHER_ENGINE_LEGACY
+        settingToggle(
+          title: "杜比视界双层合成", subtitle: "尝试增强层重建，解码负载较高，下次播放生效", isOn: $dualLayer)
+        settingToggle(
+          title: "对象音频渲染", subtitle: "尝试将支持的对象音轨渲染为多声道，实际输出取决于音频设备", isOn: $objectAudio)
+      #endif
+      settingToggle(
         title: "强制软件解码",
         subtitle: "硬解异常（如 10-bit H.264 / VC-1 / 黑屏无画）时强制走软件解码兜底",
         isOn: $prefs.forceSoftwareDecoding
@@ -278,7 +291,8 @@ struct TVSettingsView: View {
         .padding(.horizontal, 26)
         .padding(.vertical, 20)
       }
-      .buttonStyle(TVPillButtonStyle(variant: .destructive, horizontalPadding: 0, verticalPadding: 0))
+      .buttonStyle(
+        TVPillButtonStyle(variant: .destructive, horizontalPadding: 0, verticalPadding: 0))
     }
   }
 

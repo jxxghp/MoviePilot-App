@@ -10,15 +10,16 @@ packages:
     path: .
   AetherEngine:
     url: https://github.com/superuser404notfound/AetherEngine
-    # 仅链接主产品，沿用 App 的 SMB 实现。
+    # 标准版编译高级音画能力。对象声与双层合成需用户分别选择。
     exactVersion: 7.83.1
+    traits: [TrueHDObjectAudio, DTSXObjectAudio, DolbyVisionFelCurves, DualLayerDolbyVision, DolbyVisionStillReshaping]
 settings:
   base:
     SWIFT_VERSION: "6.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.4"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: 2.2.0
-    CURRENT_PROJECT_VERSION: 53
+    MARKETING_VERSION: 2.2.1
+    CURRENT_PROJECT_VERSION: 54
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ""
     MOVIEPILOT_APNS_ENVIRONMENT: production
@@ -133,6 +134,8 @@ targets:
     platform: tvOS
     deploymentTarget: "17.4"
     sources:
+      - path: MoviePilot/Resources/PlaybackLicenses
+      - path: MoviePilot/Resources/ThirdPartyNotices.txt
       - path: MoviePilotTV
         excludes: [Resources/Info.plist, Resources/MoviePilotTV.entitlements]
       - path: NativeDesignSystem/GeneratedTokens.swift

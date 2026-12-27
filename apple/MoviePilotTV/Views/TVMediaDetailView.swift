@@ -26,7 +26,8 @@ struct TVMediaDetailView: View {
   @State private var collectionItems: [TVMediaCard] = []
   @State private var similarItems: [TVMediaCard] = []
   @State private var sampleMediaSources: [MediaServerSourceDTO] = []
-  @State private var selectedSourceIndex: Int = 0
+  @State private var selectedSourceIndex: Int?
+  @AppStorage("nativeV2.playback.preferCompatibleSDR") private var preferCompatibleSDR = false
   @State private var focusedArtworkBackdrop: String?
 
   /// 区分详情页首屏的播放、订阅和导航焦点。
@@ -84,7 +85,9 @@ struct TVMediaDetailView: View {
       }
       return d.title
     }
-    if resolvedKind == .season, let sName = card.seriesName, !sName.isEmpty, !card.title.contains(sName) {
+    if resolvedKind == .season, let sName = card.seriesName, !sName.isEmpty,
+      !card.title.contains(sName)
+    {
       return "\(sName) · \(card.title)"
     }
     return discoverDetail?.title ?? card.title
@@ -141,11 +144,29 @@ struct TVMediaDetailView: View {
   private var activeMediaSource: MediaServerSourceDTO? {
     let sources = effectiveMediaSources
     guard !sources.isEmpty else { return nil }
-    return sources[min(selectedSourceIndex, sources.count - 1)]
+    if let selectedSourceIndex, sources.indices.contains(selectedSourceIndex) {
+      return sources[selectedSourceIndex]
+    }
+    if preferCompatibleSDR, let compatible = PlaybackEdition.compatibleSource(from: sources) {
+      return compatible
+    }
+    return sources.first
+  }
+
+  /// 详情页可能展示第一集的规格，跨集只能用画质匹配，不能直接沿用版本 ID。
+  private var playbackEdition: PlaybackEdition? {
+    guard let source = activeMediaSource, let detail = msDetail else { return nil }
+    if detail.mediaSources.isEmpty, let sample = episodes.first {
+      return PlaybackEdition(
+        itemID: sample.itemId, server: sample.server ?? resolvedServer, source: source)
+    }
+    return PlaybackEdition(itemID: detail.itemId, server: resolvedServer, source: source)
   }
 
   private var nextUpEpisodeIndex: Int {
-    if let idx = episodes.firstIndex(where: { ($0.playedPercentage ?? 0) > 1 && ($0.played != true) }) {
+    if let idx = episodes.firstIndex(where: {
+      ($0.playedPercentage ?? 0) > 1 && ($0.played != true)
+    }) {
       return idx
     }
     if let idx = episodes.firstIndex(where: { $0.played != true }) {
@@ -283,13 +304,15 @@ struct TVMediaDetailView: View {
         if resolvedKind == .season || resolvedKind == .episode,
           let seriesID = msDetail?.seriesId, !seriesID.isEmpty
         {
-          let seriesTitle = msDetail?.seriesName ?? parentSeriesDetail?.title ?? card.seriesName ?? "返回剧集"
+          let seriesTitle =
+            msDetail?.seriesName ?? parentSeriesDetail?.title ?? card.seriesName ?? "返回剧集"
           Button {
             openParentSeries(seriesID: seriesID, title: seriesTitle)
           } label: {
             Label(seriesTitle, systemImage: "tv")
           }
-          .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 11))
+          .buttonStyle(
+            TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 11))
 
           if resolvedKind == .episode,
             let seasonID = msDetail?.seasonId, !seasonID.isEmpty
@@ -303,7 +326,8 @@ struct TVMediaDetailView: View {
             } label: {
               Label(sTitle, systemImage: "rectangle.stack")
             }
-            .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 11))
+            .buttonStyle(
+              TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 11))
           }
         }
 
@@ -355,18 +379,22 @@ struct TVMediaDetailView: View {
           } label: {
             Label(primaryPlayTitle, systemImage: "play.fill")
           }
-          .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 15))
+          .buttonStyle(
+            TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 15)
+          )
           .focused($heroFocus, equals: .primary)
         }
 
         if effectiveMediaSources.count > 1 {
           Button {
-            selectedSourceIndex = (selectedSourceIndex + 1) % effectiveMediaSources.count
+            let index = effectiveMediaSources.firstIndex { $0.id == activeMediaSource?.id } ?? 0
+            selectedSourceIndex = (index + 1) % effectiveMediaSources.count
             showToast("已切换版本：\(activeMediaSource?.name ?? "默认版本")")
           } label: {
             Text("版本 · \(activeMediaSource?.name ?? "切换")")
           }
-          .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 15))
+          .buttonStyle(
+            TVPillButtonStyle(variant: .glass, horizontalPadding: 26, verticalPadding: 15))
         }
 
         if resolvedKind != .boxSet {
@@ -376,7 +404,9 @@ struct TVMediaDetailView: View {
             } label: {
               Label("取消订阅", systemImage: "bookmark.slash")
             }
-            .buttonStyle(TVPillButtonStyle(variant: .destructive, horizontalPadding: 26, verticalPadding: 15))
+            .buttonStyle(
+              TVPillButtonStyle(variant: .destructive, horizontalPadding: 26, verticalPadding: 15)
+            )
             .focused($heroFocus, equals: isMediaServerEntry ? .secondary : .primary)
             .disabled(isMutating)
           } else {
@@ -421,7 +451,8 @@ struct TVMediaDetailView: View {
                 systemImage: isPlayed ? "checkmark.circle.fill" : "checkmark.circle"
               )
             }
-            .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 15))
+            .buttonStyle(
+              TVPillButtonStyle(variant: .glass, horizontalPadding: 24, verticalPadding: 15))
           }
         }
       }
@@ -434,7 +465,8 @@ struct TVMediaDetailView: View {
 
   private var heroMetadataRow: some View {
     let score = TVFormatters.rating(ratingValue)
-    let year = msDetail?.yearText ?? parentSeriesDetail?.yearText ?? discoverDetail?.year?.value ?? card.year
+    let year =
+      msDetail?.yearText ?? parentSeriesDetail?.yearText ?? discoverDetail?.year?.value ?? card.year
     let genreLine = effectiveGenres.prefix(3).joined(separator: " / ")
     let countOrRuntime: String? = {
       if resolvedKind == .series, !seasons.isEmpty {
@@ -540,10 +572,12 @@ struct TVMediaDetailView: View {
       LazyVGrid(columns: columns, spacing: 38) {
         ForEach(Array(episodes.enumerated()), id: \.element.itemId) { idx, ep in
           TVWideCardView(
-            title: ep.episodeNumber.map { "E\(String(format: "%02d", $0)) · \(ep.title)" } ?? ep.title,
+            title: ep.episodeNumber.map { "E\(String(format: "%02d", $0)) · \(ep.title)" }
+              ?? ep.title,
             subtitle: ep.overview,
             imageURL: ep.thumb ?? ep.backdrop ?? ep.poster ?? backdropRaw,
-            badgeText: ep.played == true ? "已看" : ep.playedPercentage.flatMap { $0 > 1 ? "看到 \(Int($0.rounded()))%" : nil },
+            badgeText: ep.played == true
+              ? "已看" : ep.playedPercentage.flatMap { $0 > 1 ? "看到 \(Int($0.rounded()))%" : nil },
             progressPercent: ep.playedPercentage,
             width: 556,
             fallbackIcon: "play.rectangle",
@@ -581,7 +615,8 @@ struct TVMediaDetailView: View {
         LazyHStack(spacing: 28) {
           ForEach(Array(episodes.enumerated()), id: \.element.itemId) { idx, ep in
             TVWideCardView(
-              title: ep.episodeNumber.map { "E\(String(format: "%02d", $0)) · \(ep.title)" } ?? ep.title,
+              title: ep.episodeNumber.map { "E\(String(format: "%02d", $0)) · \(ep.title)" }
+                ?? ep.title,
               subtitle: ep.overview,
               imageURL: ep.thumb ?? ep.backdrop ?? ep.poster ?? backdropRaw,
               badgeText: ep.played == true ? "已看" : nil,
@@ -606,7 +641,9 @@ struct TVMediaDetailView: View {
 
   // MARK: - Generic Poster Shelf (Similar Works / Collection Movies)
 
-  private func posterShelfSection(title: String, trailing: String?, cards: [TVMediaCard]) -> some View {
+  private func posterShelfSection(title: String, trailing: String?, cards: [TVMediaCard])
+    -> some View
+  {
     VStack(alignment: .leading, spacing: 18) {
       TVSectionHeader(title: title, trailingText: trailing)
       ScrollView(.horizontal, showsIndicators: false) {
@@ -795,10 +832,12 @@ struct TVMediaDetailView: View {
     onOpenDetail(seasonCard)
   }
 
+  /// 选集使用该集断点，并将播放页选版传给会话解析器。
   private func playEpisode(at idx: Int) {
     guard episodes.indices.contains(idx) else { return }
     let ep = episodes[idx]
-    let showName = msDetail?.seriesName ?? parentSeriesDetail?.title ?? msDetail?.title ?? card.title
+    let showName =
+      msDetail?.seriesName ?? parentSeriesDetail?.title ?? msDetail?.title ?? card.title
     let queue = episodes.map { e in
       TVPlaybackQueueItem(
         id: e.itemId,
@@ -806,7 +845,8 @@ struct TVMediaDetailView: View {
         server: e.server ?? resolvedServer,
         title: "\(showName) · \(e.title)",
         subtitle: e.episodeNumber.map { "第 \($0) 集" },
-        artworkURL: e.thumb ?? e.poster ?? backdropRaw
+        artworkURL: e.thumb ?? e.poster ?? backdropRaw,
+        startPositionMs: e.resumePositionMs ?? 0
       )
     }
     onPlayItem(
@@ -818,13 +858,15 @@ struct TVMediaDetailView: View {
         artworkURL: ep.thumb ?? ep.poster ?? backdropRaw,
         queue: queue,
         currentIndex: idx,
-        startPositionMs: ep.resumePositionMs ?? 0
+        startPositionMs: ep.resumePositionMs ?? 0,
+        edition: playbackEdition
       )
     )
   }
 
+  /// 主播放按钮和直接选集共用选版逻辑。
   private func launchPrimaryPlayback() {
-    if (resolvedKind == .series || resolvedKind == .season), !episodes.isEmpty {
+    if resolvedKind == .series || resolvedKind == .season, !episodes.isEmpty {
       playEpisode(at: nextUpEpisodeIndex)
       return
     }
@@ -847,7 +889,8 @@ struct TVMediaDetailView: View {
           )
         ],
         currentIndex: 0,
-        startPositionMs: msDetail?.resumePositionMs ?? 0
+        startPositionMs: msDetail?.resumePositionMs ?? 0,
+        edition: playbackEdition
       )
     )
   }
@@ -868,10 +911,11 @@ struct TVMediaDetailView: View {
         let activeSrv = d.server ?? srv
 
         // 单季/单集向上补齐父剧集信息（评分、流派、演职员、外部 TMDB/豆瓣 ID）
-        if (d.kind == .season || d.kind == .episode),
+        if d.kind == .season || d.kind == .episode,
           let seriesID = d.seriesId, !seriesID.isEmpty
         {
-          parentSeriesDetail = try? await api.fetchMediaServerDetail(server: activeSrv, itemID: seriesID)
+          parentSeriesDetail = try? await api.fetchMediaServerDetail(
+            server: activeSrv, itemID: seriesID)
         }
 
         // 加载子层级（剧集→分季+默认季剧集；单季→全部剧集；单集→同季剧集；合集→合集内影片）
@@ -1048,9 +1092,11 @@ struct TVMediaDetailView: View {
       let createdID = try await api.addSubscription(
         name: baseTitle,
         mediaType: isTVHierarchy ? "电视剧" : "电影",
-        year: msDetail?.yearText ?? parentSeriesDetail?.yearText ?? discoverDetail?.year?.value ?? card.year,
+        year: msDetail?.yearText ?? parentSeriesDetail?.yearText ?? discoverDetail?.year?.value
+          ?? card.year,
         season: msDetail?.seasonNumber ?? card.seasonNumber ?? (isTVHierarchy ? 1 : nil),
-        tmdbID: Int(msDetail?.tmdbId ?? parentSeriesDetail?.tmdbId ?? "") ?? discoverDetail?.tmdbID ?? card.tmdbID,
+        tmdbID: Int(msDetail?.tmdbId ?? parentSeriesDetail?.tmdbId ?? "") ?? discoverDetail?.tmdbID
+          ?? card.tmdbID,
         doubanID: msDetail?.doubanId ?? parentSeriesDetail?.doubanId ?? discoverDetail?.doubanID,
         mediaSource: mSource,
         mediaID: mID

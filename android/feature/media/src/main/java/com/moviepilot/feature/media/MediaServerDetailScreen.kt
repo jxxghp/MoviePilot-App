@@ -553,7 +553,7 @@ fun MediaServerDetailScreen(
             }
         }
         val epDetail = repository.fetchMediaServerItemDetail(epItemId, srv, enrichMetadata = false)
-        val sources = epDetail?.mediaSources.orEmpty()
+        val sources = com.moviepilot.media.playbackVariants(context, epDetail?.mediaSources.orEmpty()).map { it.source }
         if (sources.isNotEmpty()) {
             prePlayState = prePlayState.withEpisodeSources(
                 episodeId = epItemId,
@@ -621,7 +621,7 @@ fun MediaServerDetailScreen(
         fetched.favorite?.let { isFavorited = it }
         prePlayState = prePlayState.withDetail(
             itemId = fetched.itemId,
-            mediaSources = fetched.mediaSources,
+            mediaSources = com.moviepilot.media.playbackVariants(context, fetched.mediaSources).map { it.source },
             preferChineseSub = playbackPrefs.preferChineseSub,
         )
         isLoading = false
@@ -996,7 +996,7 @@ fun MediaServerDetailScreen(
                 val forceAudio = isMusicAlbum || manifest.mediaType == "audio"
                 val lrc = manifest.lyricsUrl?.let { repository.downloadSameOriginText(it) }
                 // 普通正片播放继承 Emby 当前用户选中的字幕；探测失败时退回播前选择。
-                val embySub = if (!forceAudio) {
+                val embySub = if (!forceAudio && targetItemId !in prePlayState.manualSubtitleItems) {
                     withTimeoutOrNull(3_000L) { probeEmbySubtitleSelection(targetItemId, manifest) }
                 } else {
                     null
@@ -1058,6 +1058,13 @@ fun MediaServerDetailScreen(
                         requestedPartItemId = partItemId,
                         externalPlayUrl = d?.playUrl,
                         externalPlaybackRequested = launchInExternalPlayer,
+                        videoSpec = resolvedPrePlay?.source?.let { selected ->
+                            com.moviepilot.media.playbackVariants(context, listOf(selected)).firstOrNull()?.video
+                        },
+                        audioCommentary = resolvedPrePlay?.audioCommentary,
+                        subtitleForced = resolvedPrePlay?.subtitleForced,
+                        manualAudio = targetItemId in prePlayState.manualAudioItems,
+                        manualSubtitle = targetItemId in prePlayState.manualSubtitleItems,
                         preferredAudioIndex = resolvedPrePlay?.preferredAudioIndex,
                         preferredAudioLang = resolvedPrePlay?.preferredAudioLang,
                         preferredSubtitleId = preferredSubtitleId,

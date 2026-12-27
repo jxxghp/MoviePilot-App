@@ -26,6 +26,8 @@ data class ResolvedPrePlayPlayback(
     val preferredSubtitleId: String?,
     val preferredSubtitleLang: String?,
     val disableSubtitles: Boolean,
+    val audioCommentary: Boolean? = null,
+    val subtitleForced: Boolean? = null,
 )
 
 /**
@@ -40,6 +42,8 @@ data class MediaServerPrePlayState(
     val episodeSourcesById: Map<String, List<MediaServerSourceDto>> = emptyMap(),
     val selectionsByItemId: Map<String, PrePlayTrackSelection> = emptyMap(),
     val userConfirmedVersionItemIds: Set<String> = emptySet(),
+    val manualAudioItems: Set<String> = emptySet(),
+    val manualSubtitleItems: Set<String> = emptySet(),
 ) {
     /** 当前播前选择卡归属条目 ID（自带媒体源时为条目自身，否则为当前预览分集）。 */
     val activeOwnerItemId: String?
@@ -136,6 +140,8 @@ data class MediaServerPrePlayState(
         return copy(
             selectionsByItemId = selectionsByItemId + (ownerId to recalculated),
             userConfirmedVersionItemIds = userConfirmedVersionItemIds + ownerId,
+            manualAudioItems = manualAudioItems - ownerId,
+            manualSubtitleItems = manualSubtitleItems - ownerId,
         )
     }
 
@@ -149,6 +155,7 @@ data class MediaServerPrePlayState(
         val source = resolvedSource(ownerId) ?: return this
         val current = selectionsByItemId[ownerId] ?: defaultTrackSelection(source, preferChineseSub)
         return copy(
+            manualAudioItems = manualAudioItems + ownerId,
             selectionsByItemId = selectionsByItemId + (ownerId to current.copy(mediaSourceId = source.id, audioOrdinal = audioOrdinal)),
         )
     }
@@ -163,6 +170,7 @@ data class MediaServerPrePlayState(
         val source = resolvedSource(ownerId) ?: return this
         val current = selectionsByItemId[ownerId] ?: defaultTrackSelection(source, preferChineseSub)
         return copy(
+            manualSubtitleItems = manualSubtitleItems + ownerId,
             selectionsByItemId = selectionsByItemId + (ownerId to current.copy(mediaSourceId = source.id, subtitleIndex = subtitleIndex)),
         )
     }
@@ -172,6 +180,7 @@ data class MediaServerPrePlayState(
      */
     fun reapplySubtitlePreference(preferChineseSub: Boolean): MediaServerPrePlayState {
         val ownerId = activeOwnerItemId ?: return this
+        if (ownerId in manualSubtitleItems) return this
         val source = resolvedSource(ownerId) ?: return this
         val current = selectionsByItemId[ownerId] ?: defaultTrackSelection(source, preferChineseSub)
         val recomputed = defaultTrackSelection(source, preferChineseSub)
@@ -220,6 +229,11 @@ data class MediaServerPrePlayState(
             preferredSubtitleId = preSub?.subtitleId?.takeIf { it.isNotBlank() },
             preferredSubtitleLang = preSub?.language ?: preSub?.displayTitle ?: preSub?.title,
             disableSubtitles = disableSubs,
+            audioCommentary = preAudio?.let { track ->
+                val label = track.title.orEmpty() + track.displayTitle.orEmpty()
+                label.contains("commentary", true) || label.contains("评论") || label.contains("解说")
+            },
+            subtitleForced = preSub?.isForced,
         )
     }
 

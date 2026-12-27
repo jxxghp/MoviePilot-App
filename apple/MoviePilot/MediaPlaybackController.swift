@@ -443,14 +443,27 @@ final class MediaPlaybackClient {
   private let accessToken: String
   /// 离线终态仅能由同一实例、同一账号的客户端补报。
   let progressStorageKey: String
+  private let accountID: Int
   private let session: URLSession
   private var resourceCookie: HTTPCookie?
   private var selectedServer: String?
+
+  /// 登录实例与账号决定同步范围。未登录的本地文件播放不写入用户配置。
+  func makeTrackMemory() -> PlaybackTrackMemory? {
+    guard accountID > 0, !accessToken.isEmpty else { return nil }
+    let url = endpoint(["api", "v1", "user", "config", PlaybackTrackPreference.key])
+    var request = URLRequest(
+      url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+    return PlaybackTrackMemory(scope: progressStorageKey, request: request, session: session)
+  }
 
   /// 以短生命周期、无 Cookie 的网络会话访问当前实例播放接口。
   init(address: ServerAddress, accessToken: String, accountID: Int) {
     self.address = address
     self.accessToken = accessToken
+    self.accountID = accountID
     progressStorageKey = PlaybackQueueScope.storageKey(address: address, accountID: accountID)
     let configuration = URLSessionConfiguration.ephemeral
     configuration.httpCookieStorage = nil
@@ -1207,7 +1220,6 @@ final class MediaPlaybackClient {
       probeDisc: manifest?.isStreamPointer == true)
   }
 
-
   /// 返回当前实例下指定路径片段对应的 API URL。
   private func endpoint(_ components: [String], queryItems: [URLQueryItem] = []) -> URL {
     let url = components.reduce(address.url) { $0.appending(path: $1) }
@@ -1533,6 +1545,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var upNextDismissedForCurrentItem = false
 
   // Track preference & progress reporting state
+  private var trackMemory: PlaybackTrackMemory?
+  private var edition: PlaybackEdition?
+  private var pickedAudio = false
+  private var pickedSubtitle = false
+  private var playingExtra = false
+  private var previewTask: Task<Void, Never>?
+  private let previewImage = UIImageView()
+  private let skipButton = UIButton(type: .system)
+  private var skipWindow: PlaybackSkipWindow?
   private var pendingTrackSelection: MediaPlaybackTrackSelection?
   private var appliedAudioSelection = false
   private var appliedSubtitleSelection = false
@@ -1711,6 +1732,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     self.queue = queue
     self.queueIndex = queue.indices.contains(queueIndex) ? queueIndex : 0
     self.pendingTrackSelection = initialTrackSelection
+    self.edition = initialTrackSelection?.edition
     self.resumeAutomatically = resumeAutomatically
     self.onMinimize = onMinimize
     self.onExpand = onExpand
@@ -1748,6 +1770,38 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 音频会话初次激活返回后，在主线程创建播放内核与控件。
   private func startPlayback() {
+    if !isAudioPlayback, let memory = client?.makeTrackMemory() {
+      trackMemory = memory
+      if let selection = pendingTrackSelection {
+        if selection.manualAudio {
+          memory.remember(
+            .init(code: selection.audioLanguage, label: selection.audioDisplayTitle ?? ""),
+            audio: true)
+        }
+        if selection.manualSubtitle {
+          memory.remember(
+            selection.subtitleDisabled
+              ? nil
+              : .init(
+                code: selection.subtitleLanguage, label: selection.subtitleDisplayTitle ?? "",
+                forced: selection.subtitleForced),
+            audio: false)
+        }
+      }
+      Task { [weak self] in
+        let original = memory.preference
+        await memory.refresh()
+        guard let self, !self.closed, self.trackMemory === memory, original != memory.preference
+        else { return }
+        if !self.pickedAudio && self.pendingTrackSelection?.manualAudio != true {
+          self.appliedAudioSelection = false
+        }
+        if !self.pickedSubtitle && self.pendingTrackSelection?.manualSubtitle != true {
+          self.appliedSubtitleSelection = false
+        }
+        self.applyTrackPreferencesIfReady()
+      }
+    }
     let pausedWhileOpening = userPausedPlayback
     let configured = configurePlayer()
     userPausedPlayback = pausedWhileOpening
@@ -2129,6 +2183,35 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 视频播放器双点快进/快退手势、单点显隐控制栏与独立解锁图标。
   private func configureVideoGesturesAndHud() {
+    previewImage.translatesAutoresizingMaskIntoConstraints = false
+    previewImage.contentMode = .scaleAspectFit
+    previewImage.isHidden = true
+    previewImage.layer.cornerRadius = 12
+    previewImage.clipsToBounds = true
+    view.addSubview(previewImage)
+    skipButton.configuration = .filled()
+    skipButton.configuration?.baseBackgroundColor = UIColor.black.withAlphaComponent(0.70)
+    skipButton.configuration?.baseForegroundColor = .white
+    skipButton.configuration?.cornerStyle = .capsule
+    skipButton.translatesAutoresizingMaskIntoConstraints = false
+    skipButton.isHidden = true
+    skipButton.addAction(
+      UIAction { [weak self] _ in
+        guard let self, let window = self.skipWindow else { return }
+        self.engine?.seek(toMs: window.endMs)
+        self.skipButton.isHidden = true
+      }, for: .touchUpInside)
+    view.addSubview(skipButton)
+    NSLayoutConstraint.activate([
+      previewImage.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+      previewImage.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+      previewImage.widthAnchor.constraint(equalToConstant: 212),
+      previewImage.heightAnchor.constraint(equalToConstant: 120),
+      skipButton.trailingAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -22),
+      skipButton.bottomAnchor.constraint(
+        equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -108),
+    ])
     seekHudLabel.translatesAutoresizingMaskIntoConstraints = false
     seekHudLabel.font = .systemFont(ofSize: 15, weight: .semibold)
     seekHudLabel.textColor = .white
@@ -2248,6 +2331,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           guard let self else { return }
           self.cancelPendingExternalSubtitleLoad()
           self.activeExternalSubtitleID = nil
+          self.pickedSubtitle = true
+          self.appliedSubtitleSelection = true
+          self.trackMemory?.remember(nil, audio: false)
+          #if !AETHER_ENGINE_LEGACY
+            self.engine?.selectSecondary(nil)
+          #endif
           self.engine?.deselectAllSubtitles()
           self.videoMoreButton.menu = self.makePlaybackMenu()
           self.reportPlaybackEvent(.trackChange)
@@ -2265,6 +2354,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
             guard let self else { return }
             self.cancelPendingExternalSubtitleLoad()
             self.activeExternalSubtitleID = nil
+            self.appliedSubtitleSelection = true
+            self.pickedSubtitle = true
+            self.trackMemory?.remember(track.semantic, audio: false)
+            #if !AETHER_ENGINE_LEGACY
+              if self.engine?.secondarySubtitleID == track.id { self.engine?.selectSecondary(nil) }
+            #endif
             self.engine?.selectSubtitleTrack(id: track.id)
             self.videoMoreButton.menu = self.makePlaybackMenu()
             self.reportPlaybackEvent(.trackChange)
@@ -2318,6 +2413,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           title: name,
           state: track.isSelected ? .on : .off
         ) { [weak self] _ in
+          self?.appliedAudioSelection = true
+          self?.pickedAudio = true
+          self?.trackMemory?.remember(track.semantic, audio: true)
           self?.engine?.selectAudioTrack(id: track.id)
           self?.videoMoreButton.menu = self?.makePlaybackMenu()
           self?.reportPlaybackEvent(.trackChange)
@@ -2364,6 +2462,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           guard let self else { return }
           self.cancelPendingExternalSubtitleLoad()
           self.activeExternalSubtitleID = nil
+          self.pickedSubtitle = true
+          self.appliedSubtitleSelection = true
+          self.trackMemory?.remember(nil, audio: false)
+          #if !AETHER_ENGINE_LEGACY
+            self.engine?.selectSecondary(nil)
+          #endif
           self.engine?.deselectAllSubtitles()
           self.videoMoreButton.menu = self.makePlaybackMenu()
           self.reportPlaybackEvent(.trackChange)
@@ -2381,6 +2485,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
             guard let self else { return }
             self.cancelPendingExternalSubtitleLoad()
             self.activeExternalSubtitleID = nil
+            self.appliedSubtitleSelection = true
+            self.pickedSubtitle = true
+            self.trackMemory?.remember(track.semantic, audio: false)
+            #if !AETHER_ENGINE_LEGACY
+              if self.engine?.secondarySubtitleID == track.id { self.engine?.selectSecondary(nil) }
+            #endif
             self.engine?.selectSubtitleTrack(id: track.id)
             self.videoMoreButton.menu = self.makePlaybackMenu()
             self.reportPlaybackEvent(.trackChange)
@@ -2425,6 +2535,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       let audioItems = audioTracks.map { track in
         let name = track.label.isEmpty ? L10n.text("音轨") : track.label
         return UIAction(title: name, state: track.isSelected ? .on : .off) { [weak self] _ in
+          self?.appliedAudioSelection = true
+          self?.pickedAudio = true
+          self?.trackMemory?.remember(track.semantic, audio: true)
           self?.engine?.selectAudioTrack(id: track.id)
           self?.reportPlaybackEvent(.trackChange)
           self?.showControls()
@@ -2478,6 +2591,62 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self?.showPlaybackInfo(splash: false)
         })
     }
+    elements.append(
+      UIAction(title: "复制脱敏播放诊断", image: UIImage(systemName: "doc.on.doc")) { [weak self] _ in
+        guard let self, let engine = self.engine else { return }
+        let report = engine.diagnostics(route: self.activeRoute?.kind)
+        UIPasteboard.general.setItems(
+          [["public.utf8-plain-text": report]],
+          options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 600)])
+        self.presentSeekHud("已复制诊断数据", holdMilliseconds: 1200)
+      })
+    elements.append(makeSyncMenu(audio: false))
+    #if !AETHER_ENGINE_LEGACY
+      elements.append(makeSyncMenu(audio: true))
+      if let engine, !engine.subtitleTracks.isEmpty {
+        var second: [UIMenuElement] = [
+          UIAction(title: "关闭", state: engine.secondarySubtitleID == nil ? .on : .off) {
+            [weak engine] _ in
+            engine?.selectSecondary(nil)
+          }
+        ]
+        for track in engine.subtitleTracks where !track.isSelected {
+          second.append(
+            UIAction(title: track.label, state: engine.secondarySubtitleID == track.id ? .on : .off)
+            {
+              [weak engine] _ in engine?.selectSecondary(track.id)
+            })
+        }
+        if second.count > 1 { elements.append(UIMenu(title: "第二字幕", children: second)) }
+      }
+      if let engine, engine.discTitles.count > 1, manifest.bluRayPlaylistID == nil {
+        let choices = engine.discTitles.map { title in
+          UIAction(
+            title: "\(title.name) · \(Int(title.durationSeconds / 60)) 分钟",
+            state: engine.selectedDiscTitleID == title.id ? .on : .off
+          ) { [weak self] _ in
+            guard let self, let engine = self.engine, engine.selectedDiscTitleID != title.id else {
+              return
+            }
+            self.reportPlaybackEvent(.stop)
+            self.playingExtra = true
+            self.cancelUpNextCountdown(markDismissed: true)
+            self.cleanupTemporarySubtitles()
+            self.activeExternalSubtitleID = nil
+            self.pendingTrackSelection = nil
+            self.pickedAudio = false
+            self.pickedSubtitle = false
+            self.appliedSubtitleSelection = false
+            self.appliedAudioSelection = false
+            self.lastObservedPositionMs = 0
+            self.lastObservedDurationMs = 0
+            engine.selectSecondary(nil)
+            engine.selectDiscTitle(id: title.id)
+          }
+        }
+        elements.append(UIMenu(title: "原盘标题", children: choices))
+      }
+    #endif
     elements.append(speedMenu)
     elements.append(contentsOf: [subtitleElement, audioElement])
     if manifest.danmakuEnabled {
@@ -3217,10 +3386,26 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     showControls()
   }
 
+  /// 统一字幕和音频的增量校准方式，数值保留在当前播放会话中。
+  private func makeSyncMenu(audio: Bool) -> UIMenu {
+    let label = audio ? "音频延迟" : "字幕延迟"
+    let offset = audio ? engine?.audioDelayMs ?? 0 : engine?.subtitleDelayMs ?? 0
+    let choices = [-500, -100, 0, 100, 500].map { delta in
+      UIAction(title: delta == 0 ? "重置" : String(format: "%+d ms", delta)) { [weak self] _ in
+        guard let self, let engine = self.engine else { return }
+        engine.adjustDelay(audio: audio, delta: delta == 0 ? -offset : delta)
+        let value = audio ? engine.audioDelayMs : engine.subtitleDelayMs
+        self.presentSeekHud("\(label) \(value) ms", holdMilliseconds: 1100)
+      }
+    }
+    return UIMenu(title: "\(label) · \(offset) ms", children: choices)
+  }
+
   /// 当前视频有效章节（按起始时间升序）。
   private func validVideoChapters() -> [PlaybackChapter] {
     let duration = max(engine?.durationMs ?? 0, lastObservedDurationMs)
-    let chapters = manifest.chapters.isEmpty && manifest.bluRayPlaylistID != nil
+    let chapters =
+      manifest.chapters.isEmpty || playingExtra
       ? engine?.discChapters ?? [] : manifest.chapters
     return chapters.filter { $0.startMs >= 0 && (duration <= 0 || $0.startMs < duration) }
   }
@@ -4279,7 +4464,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 判定是否已播至片尾并触发视频自动下一集倒计时或音乐自动切歌。
   private func handlePossiblePlaybackCompletion() {
-    guard hasPlayedCurrentItem, trackSwitchTask == nil, !resumeDecisionPending else { return }
+    guard !playingExtra, hasPlayedCurrentItem, trackSwitchTask == nil, !resumeDecisionPending else {
+      return
+    }
     let duration = max(lastObservedDurationMs, engine?.durationMs ?? 0)
     let livePosition = engine?.currentTimeMs ?? 0
     let position = livePosition > 0 ? livePosition : lastObservedPositionMs
@@ -4308,83 +4495,63 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   /// 当内核轨道就绪时自动应用用户在详情页播前选择的音轨与字幕（或系统默认中文字幕偏好）。
   private func applyTrackPreferencesIfReady() {
     guard !isAudioPlayback, !closed, let engine, engine.isReady else { return }
+    guard !appliedAudioSelection || !appliedSubtitleSelection else { return }
 
-    if !appliedAudioSelection {
-      let audioTracks = engine.audioTracks
-      if !audioTracks.isEmpty {
-        if let selection = pendingTrackSelection {
-          if let ordinal = selection.audioOrdinal, audioTracks.indices.contains(ordinal) {
-            appliedAudioSelection = true
-            engine.selectAudioTrack(id: audioTracks[ordinal].id)
-          } else if let lang = selection.audioLanguage?.lowercased(),
-            let matched = audioTracks.first(where: { track in
-              let hay = "\(track.language ?? "") \(track.label)".lowercased()
-              return hay.contains(lang)
-            })
-          {
-            appliedAudioSelection = true
-            engine.selectAudioTrack(id: matched.id)
-          } else {
-            appliedAudioSelection = true
-          }
-        } else {
-          appliedAudioSelection = true
-        }
+    let preference = trackMemory?.preference ?? PlaybackTrackPreference()
+    let selection = pendingTrackSelection
+    let tracks = engine.audioTracks
+    if !appliedAudioSelection, !pickedAudio, !tracks.isEmpty {
+      let preferred =
+        selection?.manualAudio == true ? nil : preference.audioIndex(in: tracks.map(\.semantic))
+      if let index = preferred ?? selection?.audioOrdinal, tracks.indices.contains(index) {
+        appliedAudioSelection = true
+        if !tracks[index].isSelected { engine.selectAudioTrack(id: tracks[index].id) }
       }
     }
 
-    if !appliedSubtitleSelection {
-      let textTracks = engine.subtitleTracks
-      if let selection = pendingTrackSelection {
-        if selection.subtitleDisabled {
-          appliedSubtitleSelection = true
-          engine.deselectAllSubtitles()
-        } else if let extID = selection.subtitleExternalID,
-          let matchedSub = manifest.subtitles.first(where: { $0.subtitleId == extID })
-        {
-          appliedSubtitleSelection = true
-          loadSubtitle(matchedSub, isAutoSelection: true)
-        } else if let ordinal = selection.subtitleOrdinal, textTracks.indices.contains(ordinal) {
-          appliedSubtitleSelection = true
-          engine.selectSubtitleTrack(id: textTracks[ordinal].id)
-        } else if let lang = selection.subtitleLanguage?.lowercased() {
-          if let matched = textTracks.first(where: { track in
-            let hay = "\(track.language ?? "") \(track.label)".lowercased()
-            return hay.contains(lang)
-          }) {
-            appliedSubtitleSelection = true
-            engine.selectSubtitleTrack(id: matched.id)
-          } else if let matchedExt = manifest.subtitles.first(where: { sub in
-            let hay = "\(sub.language ?? "") \(sub.title)".lowercased()
-            return hay.contains(lang)
-          }) {
-            appliedSubtitleSelection = true
-            loadSubtitle(matchedExt, isAutoSelection: true)
-          }
+    guard !appliedSubtitleSelection, !pickedSubtitle, !playingExtra else { return }
+    let text = engine.subtitleTracks
+    let external = manifest.subtitles
+    let automatic = selection?.manualSubtitle != true
+    if automatic && preference.subtitleLanguage == "off" {
+      appliedSubtitleSelection = true
+      cancelPendingExternalSubtitleLoad()
+      activeExternalSubtitleID = nil
+      engine.deselectAllSubtitles()
+      return
+    }
+    let preferChinese =
+      UserDefaults.standard.object(forKey: "nativeV2.playback.preferChineseSub") as? Bool ?? true
+    if automatic {
+      let candidates =
+        text.map(\.semantic)
+        + external.map {
+          PlaybackTrackPreference.Track(code: $0.language, label: $0.title)
         }
-      } else {
-        let preferChinese =
-          UserDefaults.standard.object(forKey: "nativeV2.playback.preferChineseSub") as? Bool
-          ?? true
-        guard preferChinese else {
-          appliedSubtitleSelection = true
-          return
+      if let index = preference.subtitleIndex(in: candidates, preferChinese: preferChinese) {
+        appliedSubtitleSelection = true
+        if index < text.count {
+          cancelPendingExternalSubtitleLoad()
+          activeExternalSubtitleID = nil
+          if !text[index].isSelected { engine.selectSubtitleTrack(id: text[index].id) }
+        } else {
+          loadSubtitle(external[index - text.count], isAutoSelection: true)
         }
-        let chineseKeywords = ["zh", "chi", "zho", "cmn", "chs", "cht", "中文", "简体", "繁体", "中字"]
-        if let matchedEmbedded = textTracks.first(where: { track in
-          let hay = "\(track.language ?? "") \(track.label)".lowercased()
-          return chineseKeywords.contains { hay.contains($0) }
-        }) {
-          appliedSubtitleSelection = true
-          engine.selectSubtitleTrack(id: matchedEmbedded.id)
-        } else if let matchedExternal = manifest.subtitles.first(where: { sub in
-          let hay = "\(sub.language ?? "") \(sub.title)".lowercased()
-          return chineseKeywords.contains { hay.contains($0) }
-        }) {
-          appliedSubtitleSelection = true
-          loadSubtitle(matchedExternal, isAutoSelection: true)
-        }
+        return
       }
+    }
+    guard let selection else { return }
+    if selection.subtitleDisabled {
+      appliedSubtitleSelection = true
+      engine.deselectAllSubtitles()
+    } else if let id = selection.subtitleExternalID,
+      let matched = external.first(where: { $0.subtitleId == id })
+    {
+      appliedSubtitleSelection = true
+      loadSubtitle(matched, isAutoSelection: true)
+    } else if let index = selection.subtitleOrdinal, text.indices.contains(index) {
+      appliedSubtitleSelection = true
+      engine.selectSubtitleTrack(id: text[index].id)
     }
   }
 
@@ -4447,7 +4614,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     positionOverrideMs: Int? = nil,
     isPausedOverride: Bool? = nil
   ) {
-    guard let client, let server = manifest.server, !server.isEmpty else { return }
+    guard !playingExtra, let client, let server = manifest.server, !server.isEmpty else { return }
     let livePosition = engine?.currentTimeMs ?? 0
     let rawPos = positionOverrideMs ?? (livePosition > 0 ? livePosition : lastObservedPositionMs)
     let duration = max(lastObservedDurationMs, engine?.durationMs ?? 0)
@@ -4506,8 +4673,9 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           let target = await PlaybackRouteResolver.shared.preparePlayableTarget(
             for: nextCandidate, server: serverName)
           guard !Task.isCancelled, !self.closed, !self.hasPlayedCurrentItem else { return }
-          guard let prepared = target, let fallbackSource = try? self.makePlaybackSource(
-            url: prepared.url, customHeaders: prepared.headers, manifest: self.manifest)
+          guard let prepared = target,
+            let fallbackSource = try? self.makePlaybackSource(
+              url: prepared.url, customHeaders: prepared.headers, manifest: self.manifest)
           else { continue }
           self.activeRoute = prepared.route
           self.updateRouteBadge()
@@ -5290,6 +5458,15 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       )
     }
     if isPlaying || current > 0 { loading.stopAnimating() }
+    if !isAudioPlayback {
+      let window = PlaybackSkipWindow.current(
+        positionMs: current, chapters: validVideoChapters().map { ($0.startMs, $0.title) })
+      if skipWindow != window {
+        skipWindow = window
+        skipButton.configuration?.title = window?.label
+      }
+      skipButton.isHidden = window == nil || isLocked || isScrubbing || !isPlaying
+    }
     if current > 0 { lastObservedPositionMs = current }
     if duration > 0 { lastObservedDurationMs = duration }
     if isPlaying {
@@ -5480,7 +5657,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 结束的媒体从头重播，失败的媒体从记录位置重新载入。
   private func resumeCurrentSource() {
-    if (currentEngineFailed || engine?.isEnded == true), let source = currentLoadedSource {
+    if currentEngineFailed || engine?.isEnded == true, let source = currentLoadedSource {
       let position = currentEngineFailed ? lastObservedPositionMs : 0
       do {
         try activateEngine(source: source, startPositionMs: position, autoPlay: true)
@@ -5738,6 +5915,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       do {
         var nextQueue = self.queue
         var item = item
+        var selectedSource = item.mediaSourceId
         if !wasAudio, item.partGroupID == nil,
           let detail = await client.loadDetail(
             itemId: item.itemId, server: item.server ?? self.manifest.server)
@@ -5747,13 +5925,16 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           if !parts.isEmpty {
             nextQueue.replaceSubrange(index...index, with: parts)
             item = parts[0]
+            selectedSource = item.mediaSourceId
+          } else if selectedSource == nil {
+            selectedSource = self.edition?.match(detail.mediaSources)?.id
           }
         }
         let nextManifest: MediaPlaybackManifest
         if !item.itemId.isEmpty {
           nextManifest = try await client.loadManifest(
             itemId: item.itemId, server: item.server ?? self.manifest.server,
-            mediaSourceId: item.mediaSourceId)
+            mediaSourceId: selectedSource)
         } else {
           nextManifest = try await client.loadMusicManifest(
             title: item.title, artist: item.artist, album: item.album)
@@ -5773,7 +5954,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           let nextURL = nextManifest.preferredPlaybackURL(
             strmDirectEnabled: self.isStrmDirectEnabled)
           nextSource = try client.makeEngineSource(
-            url: nextURL, customHeaders: nextManifest.streamHeaders(for: nextURL), manifest: nextManifest)
+            url: nextURL, customHeaders: nextManifest.streamHeaders(for: nextURL),
+            manifest: nextManifest)
           self.activeRoute = nil
           self.remainingFallbackRoutes = []
         }
@@ -5825,20 +6007,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.savedProgress = nil
           self.resumePromptShown = true
         } else {
-          // 切集保留语言/关闭字幕偏好，但清除上一集专属的媒体源与外挂字幕 ID
-          if let prev = self.pendingTrackSelection {
-            self.pendingTrackSelection = MediaPlaybackTrackSelection(
-              mediaSourceID: nil,
-              audioOrdinal: prev.audioOrdinal,
-              audioLanguage: prev.audioLanguage,
-              audioDisplayTitle: prev.audioDisplayTitle,
-              subtitleDisabled: prev.subtitleDisabled,
-              subtitleOrdinal: nil,
-              subtitleExternalID: nil,
-              subtitleLanguage: prev.subtitleLanguage,
-              subtitleDisplayTitle: prev.subtitleDisplayTitle
-            )
-          }
+          // 轨道和外部字幕 ID 的作用域仅限当前条目，下一集按语言和用途匹配。
+          self.pendingTrackSelection = nil
+          self.pickedAudio = false
+          self.pickedSubtitle = false
+          self.playingExtra = false
+          self.previewTask?.cancel()
+          self.previewImage.isHidden = true
           self.appliedAudioSelection = false
           self.appliedSubtitleSelection = false
           self.appliedDefaultRate = false
@@ -5984,10 +6159,41 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let displayDuration = multipartTimeline(duration: duration)?.durationMs ?? duration
     let previewCurrent = Int(Float(displayDuration) * positionSlider.value)
     setTimeLabels(current: previewCurrent, duration: displayDuration)
+    previewTask?.cancel()
+    let mapped = multipartTimeline(duration: duration)?.target(at: previewCurrent)
+    if let mapped,
+      !multipartQueueIndices.indices.contains(mapped.index)
+        || multipartQueueIndices[mapped.index] != queueIndex
+    {
+      previewImage.isHidden = true
+      return
+    }
+    let point = mapped?.positionMs ?? previewCurrent
+    previewTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(95))
+      guard let self, !Task.isCancelled, self.isScrubbing, let engine = self.engine else { return }
+      var frame = await engine.preview(at: point)
+      if frame == nil, !Task.isCancelled,
+        let url = self.validVideoChapters().last(where: { $0.startMs <= point })?.imageUrl
+      {
+        if let cached = self.chapterImageCache.object(forKey: url as NSURL) {
+          frame = cached
+        } else if let loaded = await self.client?.loadChapterImage(url) {
+          self.chapterImageCache.setObject(loaded, forKey: url as NSURL)
+          frame = loaded
+        }
+      }
+      guard !Task.isCancelled, self.isScrubbing, self.engine === engine else { return }
+      self.previewImage.image = frame
+      self.previewImage.isHidden = frame == nil
+    }
   }
 
   /// 用户松开滑块时将比例位置交给解码器并恢复进度同步。
   @objc private func endScrubbing() {
+    previewTask?.cancel()
+    previewImage.isHidden = true
+    previewImage.image = nil
     let duration = max(0, engine?.durationMs ?? 0)
     guard engine?.isSeekable == true, duration > 0 else {
       isScrubbing = false
@@ -6218,6 +6424,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 挂载授权的本地光盘字幕或下载服务端字幕，失败时保留重试入口。
   private func loadSubtitle(_ subtitle: MediaPlaybackSubtitle, isAutoSelection: Bool = false) {
+    if !isAutoSelection {
+      appliedSubtitleSelection = true
+      pickedSubtitle = true
+      trackMemory?.remember(.init(code: subtitle.language, label: subtitle.title), audio: false)
+    }
     if activeExternalSubtitleID == subtitle.subtitleId && loadingExternalSubtitleID == nil {
       return
     }
@@ -6339,6 +6550,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       reportPlaybackEvent(.stop)
     }
     closed = true
+    previewTask?.cancel()
     pendingAudioResume = nil
     cancelQualityChange()
     stopQualityStream()

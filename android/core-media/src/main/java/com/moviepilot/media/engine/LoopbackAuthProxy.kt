@@ -34,10 +34,12 @@ class LoopbackAuthProxy(
     private val okHttpClient: OkHttpClient,
     initialTargetUrl: String,
     private val streamHeadersRef: AtomicReference<Pair<String, Map<String, String>>>? = null,
+    mainPlaylist: Boolean = false,
 ) : Closeable {
 
     private val sessionToken: String = generateRandomHexToken()
     private val targetUrlRef = AtomicReference(initialTargetUrl)
+    private val playlistTarget = initialTargetUrl.takeIf { mainPlaylist }?.toHttpUrlOrNull()
     // 完整 URL 和本机路径双向索引在同一把锁下更新，保留最近使用的分片和子清单。
     private val hlsRoutes = LinkedHashMap<String, String>(64, 0.75f, true)
     private val hlsPaths = HashMap<String, String>()
@@ -244,8 +246,9 @@ class LoopbackAuthProxy(
         return null
     }
 
-    /** 仅从路径判断，签名参数可能包含与媒体格式无关的文件名。 */
-    private fun isPlaylist(url: HttpUrl?): Boolean = url?.encodedPath?.endsWith(".m3u8", true) == true
+    /** 无扩展名的转换地址仅匹配主清单，保留同路径分片上的 Range。 */
+    private fun isPlaylist(url: HttpUrl?): Boolean = url != null &&
+        (url == playlistTarget || url.encodedPath.endsWith(".m3u8", true))
 
     /** 重写 HLS 主清单、子清单、密钥和初始化片段。保留分片 Range，不沿用原清单长度。 */
     private fun writePlaylist(response: Response, output: OutputStream): Boolean {

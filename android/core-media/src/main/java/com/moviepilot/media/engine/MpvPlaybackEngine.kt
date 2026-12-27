@@ -21,6 +21,9 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.moviepilot.designsystem.PlaybackPreferencesStore
 import com.moviepilot.media.ChineseSubtitleMatcher
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.PlaybackTrackPreference
+import com.moviepilot.media.isHlsVariant
+import com.moviepilot.media.pickInitialExternalSubtitle
 import com.moviepilot.media.PlaybackHttpDataSource
 import com.moviepilot.media.PrefetchedSubtitle
 import com.moviepilot.media.SubtitlePrefetcher
@@ -97,12 +100,20 @@ class MpvPlaybackEngine(
     private val released = AtomicBoolean(false)
     private val focus = if (manageAudioFocus) MpvAudioFocus(appContext, request.isAudio, ::applyPause) else null
     // 没有硬件视频解码器时不走 MediaCodec 的软件模拟层，避免首帧阻塞。
-    private val isForceSw: Boolean = prefs.decodeMode == "sw_force" || (!request.isAudio && !hasHardwareVideoDecoder)
+    private val isForceSw: Boolean = prefs.decodeMode == "sw_force" || (!request.isAudio && (request.videoSpec?.hardware == false || !hasHardwareVideoDecoder))
     // 各页面使用独立的原生句柄，视频创建和销毁不会重置后台音乐或插件音频。
     private val mpvLifecycleLock = Any()
     private lateinit var mpv: MPVLib
     private var mpvInitialized = false
     private var attachedSurface: Surface? = null
+    private val output = PlaybackDeviceOutput(appContext) { refreshOutput() }
+    private var sourceFps = 0f
+    private var passthroughFailed = false
+    private var passthrough = ""
+    var secondarySubtitle: String? = null
+        private set
+    var audioDelayMs = 0
+        private set
     // 视频起播必须晚于 Surface 挂载，后台音频没有 Surface。
     private var pendingVideoUrl: String? = null
     private var openContentPfd: ParcelFileDescriptor? = null
@@ -123,6 +134,9 @@ class MpvPlaybackEngine(
     @Volatile private var positionGeneration = 0L
 
     private var externalSubtitlesQueued: Boolean = false
+    private val selection = ReloadTrackSelection(request.disableSubtitles)
+    private var knownAudio = emptyList<EngineTrackItem>()
+    private var knownSubtitles = emptyList<EngineTrackItem>()
     private var initialAudioApplied: Boolean = false
     private var initialSubtitleApplied: Boolean = false
     private val pendingLocalSubs = mutableListOf<PendingLocalSub>()
@@ -255,6 +269,7 @@ class MpvPlaybackEngine(
                         // replace 先结束旧流再触发 START_FILE，不能将旧流的结束当作新地址失败。
                         if (!loadingNewTarget && !eofObserved && enginePlaybackState != Player.STATE_IDLE &&
                             enginePlaybackState != Player.STATE_ENDED) {
+                            if (hasLoadedFile && retryDecodedAudio()) return@post
                             // 视频硬解在运行期异常中止时先自动降级软解重载一次，仅当软解仍失败才报错。
                             if (hasLoadedFile && triggerAutoSoftwareFallback()) {
                                 return@post
@@ -292,6 +307,10 @@ class MpvPlaybackEngine(
             mainHandler.post {
                 if (released.get()) return@post
                 when (property) {
+                    "container-fps" -> {
+                        sourceFps = value.toFloat()
+                        updateFrameRate()
+                    }
                     "time-pos" -> {
                         // 旧时钟回调可能在松手后才到达，不能将进度条和弹幕拖回跳转前。
                         if (generation != positionGeneration) return@post
@@ -320,6 +339,7 @@ class MpvPlaybackEngine(
                     "pause" -> {
                         if (value) seekFrames.cancel()
                         currentPaused = value
+                        updateFrameRate()
                         currentPlaying = !value && enginePlaybackState != Player.STATE_ENDED
                         notifySessionAndUi()
                     }
@@ -390,6 +410,7 @@ class MpvPlaybackEngine(
                 mpv.addObserver(observer)
                 mpv.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                 if (!request.isAudio) {
+                    mpv.observeProperty("container-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
                     mpv.observeProperty("frame-drop-count", MPVLib.MpvFormat.MPV_FORMAT_INT64)
                 }
                 mpv.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
@@ -402,6 +423,7 @@ class MpvPlaybackEngine(
         }
 
         if (initOk) {
+            refreshOutput()
             loadCurrentTarget(request.url)
         } else {
             if (::mpv.isInitialized) runCatching { mpv.destroy() }
@@ -450,6 +472,8 @@ class MpvPlaybackEngine(
             mpv.setOptionString("vid", "no")
             return
         }
+        passthrough = allowedPassthrough()
+        if (passthrough.isNotEmpty()) mpv.setOptionString("audio-spdif", passthrough)
         mpv.setOptionString("sub-auto", "no")
         mpv.setOptionString("embeddedfonts", "yes")
         // 保留字体配置与用户导入目录；部分平台缺少 fontconfig，还需提供可直接读取的
@@ -577,7 +601,7 @@ class MpvPlaybackEngine(
             streamHeaders = request.streamHeaders,
             activeStreamProvider = { activeStreamRouteRef.get() },
         )
-        return LoopbackAuthProxy(okHttp, initialUrl, activeStreamRouteRef).also {
+        return LoopbackAuthProxy(okHttp, initialUrl, activeStreamRouteRef, mainPlaylist = request.isHlsVariant).also {
             loopbackProxy = it
         }
     }
@@ -589,7 +613,7 @@ class MpvPlaybackEngine(
         val selectedExtKey = selectedExternalSubKeyProvider()
         var proxy: LoopbackAuthProxy? = null
 
-        val preferredNonDeferredIdx: Int? = if (!deferRemoteSubtitlesToPrefetcher && !request.disableSubtitles) {
+        val preferredNonDeferredIdx: Int? = if (!deferRemoteSubtitlesToPrefetcher && !selection.subtitlesDisabled && selection.subtitle == null) {
             pickPreferredManifestSubtitleIndex()
         } else {
             null
@@ -619,7 +643,7 @@ class MpvPlaybackEngine(
                 }
                 else -> subUrl
             }
-            val shouldSelect = !request.disableSubtitles && (
+            val shouldSelect = !selection.subtitlesDisabled && (
                 (selectedExtKey != null && selectedExtKey == subKey) ||
                     (selectedExtKey == null && preferredNonDeferredIdx == idx)
                 )
@@ -632,36 +656,10 @@ class MpvPlaybackEngine(
         }
     }
 
-    /** 按 `preferredSubtitleId` -> `preferredSubtitleLang` -> 中文偏好匹配清单中的最佳外挂字幕下标。 */
-    private fun pickPreferredManifestSubtitleIndex(): Int? {
-        if (!request.preferredSubtitleId.isNullOrBlank()) {
-            val targetId = request.preferredSubtitleId.trim()
-            val idx = request.subtitles.indexOfFirst { it.id == targetId || it.title == targetId }
-            if (idx >= 0) return idx
-        }
-        if (!request.preferredSubtitleLang.isNullOrBlank()) {
-            val targetLang = request.preferredSubtitleLang.trim().lowercase()
-            val idx = request.subtitles.indexOfFirst {
-                it.language.trim().lowercase() == targetLang || it.title.lowercase().contains(targetLang)
-            }
-            if (idx >= 0) return idx
-        }
-        if (prefs.preferChineseSub) {
-            return request.subtitles.indices
-                .map { i ->
-                    val s = request.subtitles[i]
-                    i to ChineseSubtitleMatcher.scoreChineseSubtitle(
-                        language = s.language,
-                        label = s.title,
-                        isExternal = true,
-                    )
-                }
-                .filter { it.second > 0 }
-                .maxByOrNull { it.second }
-                ?.first
-        }
-        return null
-    }
+    /** 自动外挂和预取共用同一优先级，用户指定的内嵌字幕不会被中文外挂覆盖。 */
+    private fun pickPreferredManifestSubtitleIndex(): Int? =
+        pickInitialExternalSubtitle(request, prefs.preferChineseSub)?.let { request.subtitles.indexOf(it) }
+
 
     /** 把本地字幕 URI 转成可供 MPV 匹配的文件路径。 */
     private fun normalizeLocalPath(rawPathOrUri: String): String {
@@ -723,6 +721,7 @@ class MpvPlaybackEngine(
         val safeLang = language.ifBlank { "und" }
         val action = Runnable {
             if (released.get()) return@Runnable
+            if (select) selection.chooseSubtitle(null, disabled = false)
             if (!hasLoadedFile) {
                 pendingLocalSubs.removeAll { it.filePath == normalizedPath }
                 if (select) {
@@ -790,6 +789,7 @@ class MpvPlaybackEngine(
             if (attachedSurface !== surface) {
                 mpv.attachSurface(surface)
                 attachedSurface = surface
+                updateFrameRate()
                 mpv.setPropertyString("vo", "gpu")
                 mpv.setPropertyString("vid", "auto")
                 val frame = holder.surfaceFrame
@@ -822,6 +822,7 @@ class MpvPlaybackEngine(
             runWithActiveMpv {
                 if (attachedSurface !== holder.surface) return@runWithActiveMpv
                 attachedSurface = null
+                output.requestFrameRate(null, 0f)
                 seekFrames.cancel()
                 recovery.resetClock()
                 mpv.setPropertyString("vid", "no")
@@ -897,6 +898,7 @@ class MpvPlaybackEngine(
         if (released.get()) return
         val clamped = speed.coerceIn(0.25f, 3.0f)
         currentSpeed = clamped
+        refreshOutput()
         runWithActiveMpv { mpv.setPropertyDouble("speed", clamped.toDouble()) }
         notifySessionAndUi()
     }
@@ -917,6 +919,61 @@ class MpvPlaybackEngine(
     fun setSubtitleDelay(delaySeconds: Float) {
         if (released.get()) return
         runWithActiveMpv { mpv.setPropertyDouble("sub-delay", delaySeconds.coerceIn(-5f, 5f).toDouble()) }
+    }
+
+    /** 倍速和夜间压缩都要求解码后的样本。 */
+    private fun allowedPassthrough(): String =
+        if (request.isAudio || !prefs.hdmiPassthrough || prefs.audioNightMode || currentSpeed != 1f || passthroughFailed) ""
+        else output.bitstreamFormats()
+
+    /** 会话结束或倍速播放时撤回原速请求。 */
+    private fun updateFrameRate() {
+        if (request.isAudio || released.get()) return
+        val active = prefs.matchFrameRate && currentSpeed == 1f && !currentPaused
+        output.requestFrameRate(attachedSurface, if (active) sourceFps else 0f)
+    }
+
+    /** 外设变化时更新音频直通并重新初始化选中的音轨。 */
+    fun refreshOutput() {
+        if (request.isAudio || released.get()) return
+        updateFrameRate()
+        output.monitor(prefs.hdmiPassthrough, mainHandler)
+        val next = allowedPassthrough()
+        if (next == passthrough) return
+        passthrough = next
+        runWithActiveMpv {
+            mpv.setPropertyString("audio-spdif", next)
+            val original = mpv.getPropertyString("aid")?.toIntOrNull()
+            if (hasLoadedFile && original != null && original > 0) {
+                mpv.setPropertyString("aid", "no")
+                mpv.setPropertyString("aid", original.toString())
+            }
+        }
+    }
+
+    /** 已开启直通且发生中断时最多按原进度重试一次 PCM。 */
+    private fun retryDecodedAudio(): Boolean {
+        if (passthrough.isEmpty() || passthroughFailed) return false
+        passthroughFailed = true
+        passthrough = ""
+        runWithActiveMpv { mpv.setPropertyString("audio-spdif", "") }
+        val route = activeStreamRouteRef.get()
+        reloadInternal(route.first, route.second, if (recovery.rendered) currentPositionMs else loadStartPositionMs)
+        return true
+    }
+
+    /** 按毫秒修正电视音响或蓝牙输出产生的延迟。 */
+    fun setAudioOffset(ms: Int) {
+        audioDelayMs = ms.coerceIn(-5000, 5000)
+        runWithActiveMpv { mpv.setPropertyDouble("audio-delay", audioDelayMs / 1000.0) }
+    }
+
+    /** 双字幕只使用本次会话已有轨道，切换正片后由用户重新指定。 */
+    fun selectSecondarySubtitle(id: String?) {
+        secondarySubtitle = id?.takeIf { (it.toIntOrNull() ?: 0) > 0 }
+        runWithActiveMpv {
+            mpv.setPropertyString("secondary-sid", secondarySubtitle ?: "no")
+        }
     }
 
     /** 设置视频画面比例模式（`0` = 自适应，`1` = 铺满裁剪，`2` = 拉伸填充）。 */
@@ -943,6 +1000,7 @@ class MpvPlaybackEngine(
     /** 切换内嵌/外挂音轨（传轨道数字 ID）。 */
     fun selectAudioTrack(trackId: String) {
         if (released.get()) return
+        knownAudio.firstOrNull { it.id == trackId }?.let(selection::chooseAudio)
         runWithActiveMpv { mpv.setPropertyString("aid", trackId) }
         refreshTracksNow()
     }
@@ -950,6 +1008,8 @@ class MpvPlaybackEngine(
     /** 切换内嵌/外挂字幕轨道（传轨道数字 ID）。 */
     fun selectSubtitleTrack(trackId: String) {
         if (released.get()) return
+        selection.chooseSubtitle(knownSubtitles.firstOrNull { it.id == trackId }, disabled = false)
+        if (trackId == secondarySubtitle) selectSecondarySubtitle(null)
         runWithActiveMpv { mpv.setPropertyString("sid", trackId) }
         refreshTracksNow()
     }
@@ -957,6 +1017,11 @@ class MpvPlaybackEngine(
     /** 关闭所有字幕显示。 */
     fun disableSubtitles() {
         if (released.get()) return
+        selection.chooseSubtitle(null, disabled = true)
+        for (index in pendingLocalSubs.indices) {
+            pendingLocalSubs[index] = pendingLocalSubs[index].copy(select = false)
+        }
+        selectSecondarySubtitle(null)
         runWithActiveMpv { mpv.setPropertyString("sid", "no") }
         refreshTracksNow()
     }
@@ -969,7 +1034,21 @@ class MpvPlaybackEngine(
      */
     fun readInfoProperties(keys: List<String>): Map<String, String?> = withActiveMpv(emptyMap()) {
         keys.associateWith { key ->
-            runCatching { mpv.getPropertyString(key) }.getOrNull()?.takeIf { it.isNotBlank() }
+            when (key) {
+                "mp-fps" -> output.requestedFps.takeIf { it > 0f }?.toString()
+                "mp-spdif" -> when {
+                    passthroughFailed -> "PCM (fallback)"
+                    passthrough.isNotEmpty() -> passthrough
+                    else -> "PCM"
+                }
+                "mp-render" -> when {
+                    simplifiedAfterSeek -> "seek-safe"
+                    isForceSw -> "software"
+                    recovery.retried -> "software-retry"
+                    else -> "auto"
+                }
+                else -> runCatching { mpv.getPropertyString(key) }.getOrNull()?.takeIf { it.isNotBlank() }
+            }
         }
     }
 
@@ -1018,9 +1097,13 @@ class MpvPlaybackEngine(
             val label = hint?.takeIf { it.isNotBlank() } ?: builtLabel
             when (type) {
                 "audio" -> audioList += EngineTrackItem(
+                    commentary = obj["commentary"]?.jsonPrimitive?.booleanOrNull == true ||
+                        label.contains("commentary", true) || label.contains("评论") || label.contains("解说"),
                     id = id, label = label, language = lang, isSelected = selected, codec = codec.orEmpty(),
                 )
                 "sub" -> subList += EngineTrackItem(
+                    forced = obj["forced"]?.jsonPrimitive?.booleanOrNull == true ||
+                        label.contains("forced", true) || label.contains("强制"),
                     id = id, label = label, language = lang, isSelected = selected, codec = codec.orEmpty(),
                 )
             }
@@ -1033,14 +1116,12 @@ class MpvPlaybackEngine(
             if (!initialAudioApplied && audioList.isNotEmpty()) {
                 initialAudioApplied = true
                 val chosenAudio = when {
+                    selection.audio != null -> selection.restore(audioList, isAudio = true)
                     request.preferredAudioIndex != null && request.preferredAudioIndex in audioList.indices ->
                         audioList[request.preferredAudioIndex]
-                    !request.preferredAudioLang.isNullOrBlank() -> {
-                        val targetLang = request.preferredAudioLang.trim().lowercase()
-                        audioList.firstOrNull {
-                            it.language?.lowercase() == targetLang || it.label.lowercase().contains(targetLang)
-                        }
-                    }
+                    !request.preferredAudioLang.isNullOrBlank() -> PlaybackTrackPreference.match(
+                        audioList, request.preferredAudioLang, request.audioCommentary, audio = true,
+                    ) ?: audioList.firstOrNull { it.label.equals(request.preferredAudioLang, true) }
                     else -> null
                 }
                 if (chosenAudio != null && !chosenAudio.isSelected) {
@@ -1049,28 +1130,31 @@ class MpvPlaybackEngine(
                 }
             }
             if (!initialSubtitleApplied) {
-                if (request.disableSubtitles) {
+                if (selection.subtitlesDisabled) {
                     initialSubtitleApplied = true
                     if (subList.any { it.isSelected }) {
+                        selectSecondarySubtitle(null)
                         runWithActiveMpv { mpv.setPropertyString("sid", "no") }
                         mutatedSelection = true
                     }
                 } else if (selectedExternalSubKeyProvider() == null && subList.isNotEmpty()) {
                     initialSubtitleApplied = true
                     val explicitSub = when {
+                        selection.subtitle != null -> selection.restore(
+                            subList.filterNot { it.id in nextExtMap.values }, isAudio = false,
+                        )
                         !request.preferredSubtitleId.isNullOrBlank() -> {
                             val targetId = request.preferredSubtitleId.trim()
                             subList.firstOrNull { it.id == targetId || it.label.contains(targetId) }
                         }
-                        !request.preferredSubtitleLang.isNullOrBlank() -> {
-                            val targetLang = request.preferredSubtitleLang.trim().lowercase()
-                            subList.firstOrNull {
-                                it.language?.lowercase() == targetLang || it.label.lowercase().contains(targetLang)
-                            }
-                        }
+                        !request.preferredSubtitleLang.isNullOrBlank() -> PlaybackTrackPreference.match(
+                            subList, request.preferredSubtitleLang, request.subtitleForced, audio = false,
+                        ) ?: subList.firstOrNull { it.label.equals(request.preferredSubtitleLang, true) }
                         else -> null
                     }
-                    val chosenSub = explicitSub ?: if (prefs.preferChineseSub) {
+                    val autoChinese = prefs.preferChineseSub && selection.subtitle == null &&
+                        request.preferredSubtitleId.isNullOrBlank() && request.preferredSubtitleLang.isNullOrBlank()
+                    val chosenSub = explicitSub ?: if (autoChinese) {
                         val extIds = nextExtMap.values.toSet()
                         subList
                             .map { item ->
@@ -1101,6 +1185,8 @@ class MpvPlaybackEngine(
             }
         }
 
+        knownAudio = audioList
+        knownSubtitles = subList
         onTracksUpdated(audioList, subList)
     }
 
@@ -1179,6 +1265,8 @@ class MpvPlaybackEngine(
     /** 只异步销毁本实例的原生句柄和文件描述符。 */
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        output.monitor(false, mainHandler)
+        output.requestFrameRate(null, 0f)
         focus?.abandon()
         val proxyToClose = loopbackProxy
         loopbackProxy = null

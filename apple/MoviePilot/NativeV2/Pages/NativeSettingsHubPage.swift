@@ -2122,11 +2122,12 @@ struct NativeSubscribeSearchSettingsPage: View {
     guard !isSaving, !isLoading, hasChanges else { return }
     let changes = pendingChanges
     let environment = policy.values
-    let fields = [
-      "RssSites", "IndexerSites", "MusicIndexerSites", "MusicRssSites",
-      "SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups",
-      "SearchFilterRuleGroups", "SubscribeSearchStrategy",
-    ] + environment.keys.sorted()
+    let fields =
+      [
+        "RssSites", "IndexerSites", "MusicIndexerSites", "MusicRssSites",
+        "SubscribeFilterRuleGroups", "BestVersionFilterRuleGroups",
+        "SearchFilterRuleGroups", "SubscribeSearchStrategy",
+      ] + environment.keys.sorted()
     let state = writeState
     isSaving = true
     defer { isSaving = false }
@@ -3692,7 +3693,10 @@ struct NativePlaybackPreferencesPage: View {
   @AppStorage("nativeV2.playback.keepMusicMiniBar") private var keepMusicMiniBar = true
   @AppStorage("nativeV2.playback.decodeMode") private var decodeMode = "hw_auto"
   @AppStorage("nativeV2.playback.bufferProfile") private var bufferProfile = "standard"
+  @AppStorage("nativeV2.playback.preferCompatibleSDR") private var preferCompatibleSDR = false
   #if !AETHER_ENGINE_LEGACY
+    @AppStorage("nativeV2.playback.objectAudio") private var objectAudio = false
+    @AppStorage("nativeV2.playback.dualLayer") private var dualLayer = false
     @AppStorage("nativeV2.playback.audioNightMode") private var audioNightMode = false
   #endif
   @AppStorage("nativeV2.playback.ignoreAssStyle") private var ignoreAssStyle = false
@@ -3800,7 +3804,22 @@ struct NativePlaybackPreferencesPage: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .frame(minHeight: 54)
                 CinematicFormDivider()
+                Toggle("多版本优先兼容 SDR（最高 1080p）", isOn: $preferCompatibleSDR)
+                  .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
+                  .padding(.horizontal, 16).padding(.vertical, 12)
+                  .frame(minHeight: 54)
+                CinematicFormDivider()
                 #if !AETHER_ENGINE_LEGACY
+                  Toggle("杜比视界双层合成（高负载）", isOn: $dualLayer)
+                    .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .frame(minHeight: 54)
+                  CinematicFormDivider()
+                  Toggle("对象音频渲染为多声道", isOn: $objectAudio)
+                    .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .frame(minHeight: 54)
+                  CinematicFormDivider()
                   Toggle("夜间模式 / 人声增强", isOn: $audioNightMode)
                     .font(.body).foregroundStyle(.primary).tint(appearance.accentColor)
                     .padding(.horizontal, 16).padding(.vertical, 12)
@@ -4095,7 +4114,9 @@ private struct NativeSubtitleFontsSheet: View {
         }
       }
       .onAppear {
-        if contents == nil && errorMessage == nil { update { try SubtitleFontLibrary.shared.state() } }
+        if contents == nil && errorMessage == nil {
+          update { try SubtitleFontLibrary.shared.state() }
+        }
       }
       .onDisappear {
         systemPicker.cancelPendingPresentation()

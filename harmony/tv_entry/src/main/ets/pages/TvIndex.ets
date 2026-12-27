@@ -1,4 +1,5 @@
-import { LocalSearchHistory } from '@moviepilot/core_rust_bridge';
+import { HarmonyDynamicLight } from '@moviepilot/design_system';
+import { LocalSearchHistory, MpMediaServerSource } from '@moviepilot/core_rust_bridge';
 import {
   MoviePilotRepository,
   MpCalendarEpisodeItem,
@@ -11,6 +12,7 @@ import {
   MpSubscribeItem
 } from '@moviepilot/core_rust_bridge';
 import {
+  editionSignature, recommendedEdition, playbackEditionLabel, supportsHdr,
   HarmonyAudioSession,
   HarmonyPlaybackRequest,
   HarmonyQueueItem,
@@ -29,6 +31,19 @@ import {
 import { TvConnectView, TvProfileView } from '../tv/TvConnectAndProfileViews';
 import { TvMediaDetailView } from '../tv/TvMediaDetailView';
 
+/** 起播意图只对应当前选中的电影或分集，切换条目时全部失效。 */
+interface TvVideoIntent {
+  itemId: string;
+  server: string;
+  title: string;
+  poster: string;
+  queue?: HarmonyQueueItem[];
+  index: number;
+  epoch: number;
+  owner: number;
+}
+
+/** 电视详情页目标。 */
 interface TvDetailRoute {
   itemId: string;
   server: string;
@@ -62,6 +77,12 @@ struct TvIndex {
   @State private backdropUrl: string = '';
   @State private showProfile: boolean = false;
   @State private detailRoute: TvDetailRoute | null = null;
+  private playbackEpoch: number = 0;
+  private pendingVideo?: TvVideoIntent;
+  private playerBack?: () => boolean;
+  @State private versionOptions: MpMediaServerSource[] = [];
+  @State private showVersionPicker: boolean = false;
+  @State private bestVersion: number = 0;
   @State private playerRequest: HarmonyPlaybackRequest | null = null;
   @State private pendingSubModal: MpSubscribeItem | null = null;
 
@@ -119,22 +140,28 @@ struct TvIndex {
     'music': '音乐'
   };
 
+  /** 初始化当前实例和智慧屏资料。 */
   aboutToAppear(): void {
     this.bootstrap().catch(() => {});
   }
 
   /** 电视没有后台音乐入口，返回时立即停止队列并释放音频会话。 */
   private closePlayer(): void {
+    this.playbackEpoch++;
+    this.playerBack = undefined;
     if (this.playerRequest?.isAudio) { HarmonyAudioSession.shared().stopIfSessionBound(); }
     this.playerRequest = null;
   }
 
   /** 优先关闭播放器，再返回当前详情或主导航。 */
   onBackPress(): boolean {
+    if (this.showVersionPicker) { this.showVersionPicker = false; this.pendingVideo = undefined; return true; }
     if (this.playerRequest) {
+      if (this.playerBack && this.playerBack()) { return true; }
       this.closePlayer();
       return true;
     }
+    this.playbackEpoch++;
     if (this.pendingSubModal) {
       this.pendingSubModal = null;
       return true;
@@ -324,22 +351,71 @@ struct TvIndex {
     itemId: string, server: string, title: string, poster: string,
     queue?: HarmonyQueueItem[], queueIndex: number = 0
   ): Promise<void> {
-    try {
-      const repo = MoviePilotRepository.shared();
-      const stream = await repo.fetchVideoStreamInfo(itemId, server);
-      if (!stream || stream.contentUrl.length === 0) {
-        this.getUIContext().getPromptAction().showToast({ message: '未获取到播放地址，请检查连接后重试' });
-        return;
-      }
-      // TV 播放统一走 stream-info，保留后端返回的路由、鉴权头、断点、字幕和章节。
-      this.playerRequest = buildPlaybackRequestFromStreamInfo(stream, title, '', {
-        overrideArtworkUrl: poster,
-        queue: queue,
-        queueIndex: queueIndex
-      });
-    } catch {
-      this.getUIContext().getPromptAction().showToast({ message: '获取播放地址失败，请检查连接后重试' });
+    const repo = MoviePilotRepository.shared();
+    const intent: TvVideoIntent = {
+      itemId: itemId, server: server, title: title, poster: poster, queue: queue, index: queueIndex,
+      epoch: ++this.playbackEpoch, owner: repo.settingsSessionGeneration()
+    };
+    const detail = await repo.fetchMediaServerDetail(itemId, server).catch(() => null);
+    if (!this.isCurrentVideo(intent)) { return; }
+    const options = (detail?.mediaSources ?? []).filter((src: MpMediaServerSource) => src.id.length > 0);
+    if (options.length > 1) {
+      this.pendingVideo = intent;
+      this.versionOptions = options;
+      this.bestVersion = recommendedEdition(options, '', supportsHdr());
+      this.showVersionPicker = true;
+      return;
     }
+    await this.startSelectedVideo(intent, options[0]);
+  }
+
+  /** 请求返回时验证本次起播仍属于原始账号与原始点击。 */
+  private isCurrentVideo(intent: TvVideoIntent): boolean {
+    return intent.epoch === this.playbackEpoch && intent.owner === MoviePilotRepository.shared().settingsSessionGeneration();
+  }
+
+  /** 所选媒体源绑定在当前请求上，换集只保留版本特征。 */
+  private async startSelectedVideo(intent: TvVideoIntent, source?: MpMediaServerSource): Promise<void> {
+    if (!this.isCurrentVideo(intent)) { return; }
+    const repo = MoviePilotRepository.shared();
+    const stream = await repo.fetchVideoStreamInfo(intent.itemId, intent.server, source?.id ?? '').catch(() => null);
+    if (!this.isCurrentVideo(intent)) { return; }
+    if (!stream || !stream.contentUrl || (source && stream.mediaSourceId && source.id !== stream.mediaSourceId)) {
+      this.getUIContext().getPromptAction().showToast({ message: '当前版本不可用，请重新选择' });
+      return;
+    }
+    const request = buildPlaybackRequestFromStreamInfo(stream, intent.title, '', {
+      overrideArtworkUrl: intent.poster, queue: intent.queue, queueIndex: intent.index
+    });
+    if (source) {
+      request.sourceContainer = source.container;
+      request.editionProfile = editionSignature(source);
+      request.editionLabel = playbackEditionLabel(source);
+    }
+    this.playerRequest = request;
+  }
+
+  /** 遥控器可选择所有版本，优先聚焦当前显示设备适合的版本。 */
+  @Builder
+  private versionPicker() {
+    Column({ space: 12 }) {
+      Text('选择播放版本').fontSize(22).fontColor(Color.White)
+      List({ space: 10 }) {
+        ForEach(this.versionOptions, (source: MpMediaServerSource, index: number) => {
+          ListItem() {
+            Button((this.bestVersion === index ? '推荐 · ' : '') + (source.name || ('版本 ' + (index + 1).toString())) +
+              '  ' + playbackEditionLabel(source))
+              .fontSize(16).width('100%').height(52).defaultFocus(index === this.bestVersion)
+              .onClick(() => {
+                const intent = this.pendingVideo;
+                this.pendingVideo = undefined;
+                this.showVersionPicker = false;
+                if (intent) { this.startSelectedVideo(intent, source).catch(() => {}); }
+              })
+          }
+        }, (source: MpMediaServerSource) => source.id)
+      }.layoutWeight(1).width('100%')
+    }.width('100%').height('100%').padding(28)
   }
 
   /** 从媒体库专辑取单曲；推荐专辑沿用手机端的真实入库曲目匹配。 */
@@ -1366,6 +1442,8 @@ struct TvIndex {
         // TV 仅复用增强播放器的必要能力，交互仍由遥控器可达的全屏播放界面承载。
         NativeMediaPlayerView({
           request: this.playerRequest,
+          television: true,
+          registerBack: (handle: () => boolean) => { this.playerBack = handle; },
           isLandscape: true,
           onClose: () => { this.closePlayer(); },
           onMinimizeToMiniBar: () => { this.closePlayer(); }
@@ -1374,6 +1452,10 @@ struct TvIndex {
     }
     .width('100%')
     .height('100%')
+    .bindSheet($$this.showVersionPicker, this.versionPicker(), HarmonyDynamicLight.sheetOptions(true, {
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE], showClose: true, backgroundColor: '#FA151721',
+      onDisappear: () => { this.pendingVideo = undefined; }
+    }, true))
     .backgroundColor(TvColors.CANVAS)
   }
 }

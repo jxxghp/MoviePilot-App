@@ -851,7 +851,7 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativePlaylistDurationMs(JNIEnv *e
 /* 选择原盘正片，返回列表编号、总时长、可读取的字节数和相对列表起点的章节。 */
 JNIEXPORT jlongArray JNICALL
 Java_com_moviepilot_media_bluray_BlurayNative_nativeSelectMainPlaylist(
-        JNIEnv *env, jobject thiz, jlong handle) {
+        JNIEnv *env, jobject thiz, jlong handle, jint requested) {
     (void) thiz;
     Engine *engine = (Engine *) (intptr_t) handle;
     if (!engine || !engine->bd) return NULL;
@@ -860,8 +860,22 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativeSelectMainPlaylist(
     if (!disc_info || !disc_info->bluray_detected || disc_info->aacs_detected || disc_info->bdplus_detected) {
         return NULL;
     }
-    if (!bd_get_titles(disc, TITLES_FILTER_DUP_TITLE, 0)) return NULL;
+    engine->title_count = bd_get_titles(disc, TITLES_FILTER_DUP_TITLE, 0);
+    if (!engine->title_count) return NULL;
     int main_title = bd_get_main_title(disc);
+    if (requested >= 0) {
+        main_title = -1;
+        for (uint32_t index = 0; index < engine->title_count && index < 512; ++index) {
+            BLURAY_TITLE_INFO *candidate = bd_get_title_info(disc, index, 0);
+            if (!candidate) continue;
+            int match = candidate->playlist == (uint32_t) requested;
+            bd_free_title_info(candidate);
+            if (match) {
+                main_title = (int) index;
+                break;
+            }
+        }
+    }
     if (main_title < 0) return NULL;
     BLURAY_TITLE_INFO *title = bd_get_title_info(disc, (uint32_t) main_title, 0);
     if (!title) return NULL;

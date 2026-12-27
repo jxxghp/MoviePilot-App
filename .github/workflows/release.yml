@@ -9,7 +9,7 @@ on:
         description: '需要同版本重建或发布的 Release 标签（如 v2.2.0）'
         required: true
         type: string
-        default: v2.2.0
+        default: v2.2.1
       rebuild_existing:
         description: '若该标签 Release 已存在，确认覆盖更新其全端安装包与校验文件'
         required: true

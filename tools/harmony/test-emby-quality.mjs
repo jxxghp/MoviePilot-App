@@ -213,3 +213,29 @@ test('媒体代理兼容分段空白，仅同源显式信任，错位或截断�
   range = 'bytes 0-3/3000'
   assert.equal((await source.read(target, '0-3')).byteLength, 0)
 })
+
+test('本地库无扩展名 HLS 直接打开同源清单与查询参数分片，无需第三方服务', async () => {
+  const { RemotePlaybackSource, service, requests } = setup()
+  const target = 'https://example.test/mediaserver/stream?itemid=movie'
+  const segment = target + '&segment=0.ts'
+  const player = new RemotePlaybackSource(target, { 'X-Synthetic': 'session' })
+  const req = { server: 'MoviePilot Local', serverType: 'local', fileName: 'stream.m3u8', sourceContainer: 'hls' }
+  const local = 'http://127.0.0.1:1234/master.m3u8'
+  service.fetch = async request => {
+    request.destination(Uint8Array.of(1).buffer)
+    return { statusCode: 200, headers: {} }
+  }
+  service.open = async (url, size, disc, read) => {
+    assert.equal(url, target)
+    assert.equal(size, 0)
+    assert.equal(disc, false)
+    assert.equal((await read(target)).byteLength, 1)
+    assert.equal((await read(segment)).byteLength, 1)
+    assert.equal((await read('https://other.test/stream?segment=0.ts')).byteLength, 0)
+    return JSON.stringify({ token: 'fixture', url: local })
+  }
+  assert.equal(await player.open(req), local)
+  assert.deepEqual(requests.map(request => request.url), [target, segment])
+  assert.ok(requests.every(request => request.headers['X-Synthetic'] === 'session' && !request.headers.Range))
+  player.close()
+})

@@ -1,4 +1,4 @@
-import { MpMediaServerDetail, MoviePilotRepository, multipartDetailItemId, playableMediaParts, MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate, RustCoreBridge } from '@moviepilot/core_rust_bridge';
+import { MpMediaServerEpisode, MpMediaServerSource, MpMediaServerDetail, MoviePilotRepository, multipartDetailItemId, playableMediaParts, MpExternalSubtitle, MpPlaybackChapter, MpVideoStreamInfo, PlaybackRouteCandidate, RustCoreBridge } from '@moviepilot/core_rust_bridge';
 
 /** 字幕轨道选项，包含内封、服务端外挂和用户授权的本地文本字幕。 */
 export interface HarmonySubtitleOption {
@@ -29,6 +29,9 @@ export interface HarmonyQueueItem {
   artworkUrl?: string;
   artist?: string;
   album?: string;
+  /** 仅季末条目携带后续正季，播放到最后一集时按需扩展一季。 */
+  seriesItemId?: string;
+  remainingSeasons?: MpMediaServerEpisode[];
   mediaSource?: string;
   mediaId?: string;
   mediaSourceId?: string;
@@ -76,6 +79,16 @@ export interface HarmonyPlaybackRequest {
   server?: string;
   serverType?: string;
   mediaSourceId?: string;
+  /** 跨集和分段只继承规格，下一集重新获取版本 ID。 */
+  editionProfile?: string;
+  editionOptions?: MpMediaServerSource[];
+  playbackOwner?: number;
+  sourceContainer?: string;
+  editionDetail?: MpMediaServerDetail;
+  preferredEmbeddedSubIndex?: number;
+  editionLabel?: string;
+  manualAudio?: boolean;
+  manualSubtitle?: boolean;
   playSessionId?: string;
   progressSyncMode?: string;
   resumePositionMs?: number;
@@ -171,6 +184,12 @@ export function buildPlaybackResumeKey(req: HarmonyPlaybackRequest): string {
   const itemId = (req.itemId ?? '').trim();
   const srv = (req.server ?? '').trim();
   if (itemId.length > 0 && !itemId.startsWith('file.')) {
+    if (req.isSessionBound) {
+      const repo = MoviePilotRepository.shared();
+      if (req.playbackOwner !== undefined && repo.settingsSessionGeneration() !== req.playbackOwner) { return ''; }
+      return JSON.stringify(['server', repo.currentServerUrl().split(/[?#]/)[0], repo.currentUserName(),
+        srv, itemId, req.mediaSourceId ?? '']);
+    }
     return srv.length > 0 ? `ms:${srv}:${itemId}` : `ms::_:${itemId}`;
   }
   const fd = (req.fdPath ?? '').trim();
@@ -379,8 +398,10 @@ export async function expandMultipartPlayback(request: HarmonyPlaybackRequest): 
   const itemId = request.itemId ?? '';
   if (request.isAudio || request.isSessionBound === false || !itemId || request.partGroupId || /^(file[.:]|local:|external:)/.test(itemId)) { return request; }
   const repository = MoviePilotRepository.shared();
-  const base = await loadMultipartDetail(itemId, request.server ?? '');
+  const base = request.editionDetail?.itemId === itemId ? request.editionDetail :
+    await loadMultipartDetail(itemId, request.server ?? '');
   if (!base) { return request.requestedPartItemId ? null : request; }
+  request.editionOptions = base.mediaSources ?? [];
   const detailId = multipartDetailItemId(itemId, request.mediaSourceId ?? '', base.serverType);
   const detail = detailId === base.itemId ? base : await loadMultipartDetail(detailId, request.server ?? '');
   const parts = playableMediaParts(detail?.parts);
@@ -396,6 +417,9 @@ export async function expandMultipartPlayback(request: HarmonyPlaybackRequest): 
   }));
   const queue = (request.queue ?? []).slice();
   const baseIndex = Math.max(0, Math.min(request.queueIndex ?? 0, Math.max(0, queue.length - 1)));
+  const last = entries[entries.length - 1];
+  last.seriesItemId = queue[baseIndex]?.seriesItemId;
+  last.remainingSeasons = queue[baseIndex]?.remainingSeasons;
   queue.splice(baseIndex, queue.length > 0 ? 1 : 0, ...entries);
   const part = parts[selected];
   const stream = await repository.fetchVideoStreamInfo(part.itemId, server, part.mediaSourceId ?? '');
@@ -408,6 +432,12 @@ export async function expandMultipartPlayback(request: HarmonyPlaybackRequest): 
     disableSubtitles: request.disableSubtitles
   });
   next.title = entries[selected].title;
+  next.playbackOwner = request.playbackOwner;
+  next.editionProfile = request.editionProfile;
+  next.preferredEmbeddedSubIndex = selected === 0 ? request.preferredEmbeddedSubIndex : undefined;
+  next.editionLabel = request.editionLabel;
+  next.manualAudio = selected === 0 && request.manualAudio === true;
+  next.manualSubtitle = selected === 0 && request.manualSubtitle === true;
   next.partGroupId = entries[selected].partGroupId;
   next.initialPositionMsOverride = request.initialPositionMsOverride;
   return next;

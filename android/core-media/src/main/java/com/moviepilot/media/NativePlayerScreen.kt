@@ -311,6 +311,8 @@ data class MediaPlaybackRequest(
     val blurayMainFeature: Boolean = false,
     /** 由播放器独占并负责关闭的完整光盘列表。 */
     val blurayMainPlayback: BlurayMainPlayback? = null,
+    /** 远程原盘指定的播放列表编号，缺省时按主标题播放。 */
+    val discPlaylist: Int? = null,
     /** 原生蓝光菜单会话 id；非空时播放器把 libbluray 的 IG/PG 层叠在视频画面上。 */
     val blurayMenuSessionId: String = "",
     /** 当前播放的是菜单画面本身（背景视频 + IG 按钮），而不是正片。 */
@@ -328,6 +330,12 @@ data class MediaPlaybackRequest(
     val externalPlayUrl: String? = null,
     /** 本次由用户明确选择外部播放器；统一交由根播放入口处理，回退内播时不再重复外跳。 */
     val externalPlaybackRequested: Boolean = false,
+    val videoSpec: PlaybackVideoSpec? = null,
+    val audioCommentary: Boolean? = null,
+    val subtitleForced: Boolean? = null,
+    val manualAudio: Boolean = false,
+    val manualSubtitle: Boolean = false,
+    val inheritedTracks: Boolean = false,
     val preferredAudioLang: String? = null,
     val preferredAudioIndex: Int? = null,
     val preferredSubtitleId: String? = null,
@@ -442,46 +450,6 @@ private fun guessLocalSubtitleLanguage(fileName: String): String {
         "kor" in lower || "kr" in lower || "韩" in lower -> "ko"
         else -> "und"
     }
-}
-
-/**
- * 从播放清单挑选起播阶段需要自动预取并挂载的首选外挂字幕（遵循 `preferredSubtitleId` -> `preferredSubtitleLang` -> `preferChineseSub` 优先级）。
- */
-private fun pickInitialExternalSubtitle(
-    request: MediaPlaybackRequest,
-    prefs: PlaybackPreferencesStore,
-): SubtitleTrackItem? {
-    if (request.isAudio || request.disableSubtitles || request.subtitles.isEmpty()) return null
-    val validSubs = request.subtitles.filter { it.url.isNotBlank() }
-    if (validSubs.isEmpty()) return null
-
-    if (!request.preferredSubtitleId.isNullOrBlank()) {
-        val targetId = request.preferredSubtitleId.trim()
-        validSubs.firstOrNull { it.id == targetId || it.title == targetId }?.let { return it }
-    }
-    if (!request.preferredSubtitleLang.isNullOrBlank()) {
-        val targetLang = request.preferredSubtitleLang.trim().lowercase()
-        validSubs.firstOrNull {
-            it.language.trim().lowercase() == targetLang ||
-                it.title.lowercase().contains(targetLang)
-        }?.let { return it }
-    }
-    // 蓝光导航进入正片：先让导航选择的盘内字幕生效，外挂只作为播放器里的可选项。
-    if (request.preferDiscSubtitle) return null
-    if (prefs.preferChineseSub) {
-        return validSubs
-            .map { sub ->
-                sub to ChineseSubtitleMatcher.scoreChineseSubtitle(
-                    language = sub.language,
-                    label = sub.title,
-                    isExternal = true,
-                )
-            }
-            .filter { it.second > 0 }
-            .maxByOrNull { it.second }
-            ?.first
-    }
-    return null
 }
 
 @Immutable
@@ -709,6 +677,7 @@ private class PlayerSessionState(
         decodedSize = ""
     }
 
+    var videoQueue by mutableStateOf(request.queue)
     var currentRouteKind by mutableStateOf(request.activeRouteKind)
     var embyQuality by mutableStateOf(EmbyQuality.ORIGINAL)
     var decodedSize by mutableStateOf("")
@@ -737,6 +706,8 @@ private class PlayerSessionState(
     var activePreferredAudioLang by mutableStateOf(request.preferredAudioLang)
     var activePreferredSubtitleLang by mutableStateOf(request.preferredSubtitleLang)
     var activeDisableSubtitles by mutableStateOf(request.disableSubtitles)
+    var audioCommentary = request.audioCommentary
+    var subtitleForced = request.subtitleForced
     val prefetchedSubtitles = mutableStateMapOf<String, PrefetchedSubtitle>()
     /** 用户在播放器里临时添加的本地字幕（文件选择器导入），按轨道 id 保存。 */
     val localSubtitles = mutableStateMapOf<String, SubtitleTrackItem>()
@@ -811,6 +782,8 @@ private class PlayerRuntimeController(
     val subtitlePrefetcher: SubtitlePrefetcher? = null,
     val playerScope: CoroutineScope,
 ) {
+    private val trackOwner = repository?.session?.value as? com.moviepilot.rustbridge.SessionState.Authenticated
+
     var isPlaying: Boolean
         get() = isPlayingState.value
         set(value) {
@@ -833,10 +806,10 @@ private class PlayerRuntimeController(
         get() = !request.isAudio && request.queue.size > 1 && request.queueIndex > 0
 
     val hasNextVideoEpisode: Boolean
-        get() = !request.isAudio && request.queue.size > 1 && request.queueIndex + 1 < request.queue.size
+        get() = !request.isAudio && request.queueIndex + 1 < session.videoQueue.size
 
     val nextVideoEpisode: MediaPlaybackRequest?
-        get() = if (hasNextVideoEpisode) request.queue.getOrNull(request.queueIndex + 1) else null
+        get() = if (hasNextVideoEpisode) session.videoQueue.getOrNull(request.queueIndex + 1) else null
 
     val currentSelectedSpeed: Float
         get() = speeds[speedIndex.coerceIn(0, speeds.lastIndex)]
@@ -1059,7 +1032,7 @@ private class PlayerRuntimeController(
                 mediaSourceId = request.mediaSourceId.ifBlank { null },
                 decision = decision,
                 playSessionId = tracker.playSessionId.ifBlank { null },
-                playMethod = if (session.embyQuality == EmbyQuality.ORIGINAL) "DirectPlay" else "Transcode",
+                playMethod = if (session.embyQuality == EmbyQuality.ORIGINAL && !request.isHlsVariant) "DirectPlay" else "Transcode",
                 durationMs = dur.takeIf { it > 0L },
                 audioStreamIndex = audioIdx,
                 subtitleStreamIndex = subIdx,
@@ -1069,15 +1042,23 @@ private class PlayerRuntimeController(
         }
     }
 
+    /** 换集只传语言、轨道用途和画质，不复用当前集的任何流标识。 */
     private fun buildCarryOverEpisodeRequest(target: MediaPlaybackRequest, nextIndex: Int): MediaPlaybackRequest =
         target.copy(
-            queue = request.queue,
+            queue = session.videoQueue,
             queueIndex = nextIndex,
+            videoSpec = request.videoSpec,
+            preferredAudioIndex = null,
+            preferredSubtitleId = null,
+            inheritedTracks = true,
+            audioCommentary = session.audioCommentary,
+            subtitleForced = session.subtitleForced,
             preferredAudioLang = session.activePreferredAudioLang,
             preferredSubtitleLang = session.activePreferredSubtitleLang,
             disableSubtitles = session.activeDisableSubtitles,
         )
 
+    /** 在退出前记录断点并停止当前播放会话。 */
     fun closeVideoCleanly() {
         if (ownsPlayer && !request.isAudio) {
             val pos = activeCurrentPositionMs().coerceAtLeast(0L)
@@ -1085,11 +1066,12 @@ private class PlayerRuntimeController(
             recordResumeHistory(pos, dur)
             dispatchVideoSync("stop", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = true)
         }
-        latestCloseState.value.invoke()    }
+        latestCloseState.value.invoke()
+    }
 
     /** 切换分集或分段，可携带累计时间轴映射后的段内起点。 */
     fun switchVideoEpisode(nextIdx: Int, positionMs: Long? = null) {
-        val target = request.queue.getOrNull(nextIdx) ?: return
+        val target = session.videoQueue.getOrNull(nextIdx) ?: return
         if (ownsPlayer && !request.isAudio) {
             val pos = activeCurrentPositionMs().coerceAtLeast(0L)
             val dur = activeDurationMs().coerceAtLeast(0L)
@@ -1211,8 +1193,22 @@ private class PlayerRuntimeController(
         }
     }
 
+    /** 手选轨道时保存可跨端复用的语义，认证切换后丢弃未完成的写入。 */
+    private fun saveTracks(change: PlaybackTrackPreference) {
+        val repo = repository ?: return
+        val owner = trackOwner ?: return
+        if (!request.isSessionBound || request.server.isBlank() || request.isAudio) return
+        playerScope.launch { PlaybackTrackPreferences.update(repo, owner, change) }
+    }
+
+    /** 处理关闭字幕、外挂和内嵌字幕三种手动选择。 */
     fun selectSubtitleChoice(choice: ResolvedTrackChoice) {
         val extSub = choice.externalSub
+        session.subtitleForced = session.mpvSubtitleTracks.firstOrNull { it.id == choice.trackId }?.forced
+            ?: (choice.label.contains("forced", true) || choice.label.contains("强制"))
+        val language = if (choice.trackId == null && extSub == null) "off"
+            else PlaybackTrackPreference.language(extSub?.language ?: choice.language)
+        if (language != null) saveTracks(PlaybackTrackPreference(subtitleLanguage = language, forced = session.subtitleForced))
         if (extSub != null) {
             ui.showSubtitleSheet = false
             val subKey = SubtitlePrefetcher.subtitleKey(extSub)
@@ -1297,10 +1293,15 @@ private class PlayerRuntimeController(
         ui.showSubtitleSheet = false
     }
 
+    /** 记录当前用户选择的音轨语言与是否为评论轨。 */
     fun selectAudioChoice(choice: ResolvedTrackChoice) {
         choice.trackId?.let { id ->
             session.mpvEngineHolder?.selectAudioTrack(id)
             session.activePreferredAudioLang = choice.language ?: choice.label
+            session.audioCommentary = session.mpvAudioTracks.firstOrNull { it.id == id }?.commentary
+            PlaybackTrackPreference.language(choice.language)?.let { language ->
+                saveTracks(PlaybackTrackPreference(audioLanguage = language, commentary = session.audioCommentary))
+            }
             ui.tracksVersion++
             dispatchVideoSync("track_change")
             ui.hudMessage = "音轨：${choice.label}"
@@ -1532,7 +1533,7 @@ fun NativeMediaPlayerOverlay(
         ownsPlayer,
     ) {
         if (ownsPlayer && !request.isAudio) {
-            pickInitialExternalSubtitle(request, playbackPrefs)
+            pickInitialExternalSubtitle(request, playbackPrefs.preferChineseSub)
         } else {
             null
         }
@@ -1544,6 +1545,13 @@ fun NativeMediaPlayerOverlay(
             initialExternalSubKey = initialExternalSub?.let { SubtitlePrefetcher.subtitleKey(it) },
             blurayResumePromptMs = blurayResumePromptMs,
         )
+    }
+    LaunchedEffect(session, session.videoReadyForControls, repository) {
+        if (!ownsPlayer || repository == null || !session.videoReadyForControls || session.videoQueue.size > request.queue.size) {
+            return@LaunchedEffect
+        }
+        val extended = runCatching { request.loadNextSeason(repository) }.getOrNull() ?: return@LaunchedEffect
+        if (extended.size > request.queue.size) session.videoQueue = extended
     }
     val subtitlePrefetcher = remember(request.url, request.itemId, ownsPlayer) {
         if (ownsPlayer && !request.isAudio && request.subtitles.isNotEmpty()) {
@@ -3544,6 +3552,13 @@ private fun NativeVideoPlayerStage(
     val audioManager = remember { controller.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     var dragSeekDeltaMs by remember { mutableLongStateOf(0L) }
     val isTelevision = rememberIsTelevision()
+    var remotePreviewMs by remember(session) { mutableLongStateOf(-1L) }
+    LaunchedEffect(remotePreviewMs) {
+        if (remotePreviewMs >= 0) {
+            delay(1100)
+            remotePreviewMs = -1L
+        }
+    }
     val remoteKeys = remember(ui) { RemotePlaybackKeys() }
     val videoFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
@@ -3584,6 +3599,7 @@ private fun NativeVideoPlayerStage(
             RemotePlaybackAction.Play -> controller.activePlay()
             RemotePlaybackAction.Pause -> controller.activePause()
             is RemotePlaybackAction.SeekTo -> {
+                remotePreviewMs = action.positionMs
                 controller.activeSeekTo(action.positionMs)
                 ui.hudMessage = "跳转至 ${formatDurationMs(action.positionMs)}"
             }
@@ -3811,6 +3827,33 @@ private fun NativeVideoPlayerStage(
         val safePlayerInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
         if (!ui.isInPipMode && !isVideoLoading) {
+            if (request.chapters.isNotEmpty() && !ui.isLocked && !blurayMenuShowing && !ui.anySheetOpen) {
+                val preview = when {
+                    ui.draggingProgress >= 0f -> {
+                        val timeline = MultipartPlaybackTimeline.from(request, session.durationMs)
+                        (ui.draggingProgress * (timeline?.durationMs ?: session.durationMs)).toLong() - (timeline?.offsetMs ?: 0L)
+                    }
+                    dragSeekDeltaMs != 0L -> (session.positionMs + dragSeekDeltaMs).coerceIn(0L, session.durationMs)
+                    else -> remotePreviewMs
+                }
+                if (preview in 0..session.durationMs) {
+                    request.chapters.lastOrNull { it.startMs in 0..preview }?.let { chapter ->
+                        VideoChapterPreview(chapter, preview, Modifier.align(Alignment.Center))
+                    }
+                } else if (ui.controlsVisible && !session.playbackLoadFailed) {
+                    skipAt(request.chapters, session.positionMs, session.durationMs)?.let { skip ->
+                        Text(skip.label, color = Color.White, fontSize = 15.sp,
+                            modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(safePlayerInsets)
+                                .padding(end = 24.dp, bottom = if (isLandscape) 88.dp else 132.dp)
+                                .clip(CircleShape).background(Color.Black.copy(alpha = 0.76f))
+                                .remoteFocusHighlight(CircleShape)
+                                .clickable {
+                                    controller.activeSeekTo(skip.endMs)
+                                    ui.bumpInteraction()
+                                }.padding(horizontal = 18.dp, vertical = 10.dp))
+                    }
+                }
+            }
             if (ui.isLongPressBoost) {
                 Box(
                     modifier = Modifier
@@ -4000,7 +4043,7 @@ private fun NativeVideoPlayerStage(
         )
         VideoQueueRightDrawer(
             visible = ui.showQueueSheet,
-            request = request,
+            request = if (session.videoQueue === request.queue) request else request.copy(queue = session.videoQueue),
             safePlayerInsets = safePlayerInsets,
             onSelectEpisode = { idx ->
                 ui.showQueueSheet = false
@@ -4723,14 +4766,54 @@ private fun VideoTopBarOverlay(
                 VideoIconButton(Icons.Rounded.Cast, "投屏", { ui.bumpInteraction(); ui.showCastSheet = true })
             }
             Box {
+                var pickingDisc by remember(request.url) { mutableStateOf(false) }
+                var pickingOutput by remember(request.url) { mutableStateOf(false) }
                 var pickingQuality by remember(request.url) { mutableStateOf(false) }
                 VideoIconButton(Icons.Rounded.MoreHoriz, "更多播放选项", {
                     pickingQuality = false
+                    pickingOutput = false
+                    pickingDisc = false
                     ui.bumpInteraction(); ui.showTopMoreMenu = true
                 })
                 DropdownMenu(expanded = ui.showTopMoreMenu, onDismissRequest = {
                     ui.showTopMoreMenu = false; ui.bumpInteraction()
                 }) {
+                    val disc = request.blurayMainPlayback
+                    if (disc != null && request.isSessionBound && request.server.isNotEmpty() && request.itemId.isNotEmpty()) {
+                        if (pickingDisc) {
+                            var choices by remember(disc) { mutableStateOf<List<Pair<Int, Long>>?>(null) }
+                            LaunchedEffect(disc) { choices = runCatching { disc.titles() }.getOrDefault(emptyList()) }
+                            DropdownMenuItem(text = { Text("返回") }, onClick = { pickingDisc = false })
+                            if (choices.isNullOrEmpty()) {
+                                DropdownMenuItem(text = { Text(if (choices == null) "正在读取标题…" else "未找到可切换标题") },
+                                    enabled = false, onClick = {})
+                            }
+                            choices.orEmpty().forEach { (id, duration) ->
+                                val name = "%05d.mpls · %s".format(id, formatDurationMs(duration))
+                                DropdownMenuItem(text = { Text((if (disc.playlist == id) "✓ " else "") + name) }, onClick = {
+                                    ui.showTopMoreMenu = false
+                                    if (disc.playlist != id) {
+                                        controller.switchToRequest(request.copy(
+                                            url = "", isBlurayDisc = false, blurayMainPlayback = null,
+                                            discPlaylist = id, initialPositionMsOverride = 0L, resumePositionMs = 0L,
+                                            playSessionId = null, chapters = emptyList(),
+                                            lazySpec = QueueTrackSpec.MediaServerItem(request.itemId, request.server,
+                                                request.mediaSourceId.ifBlank { null }),
+                                        ))
+                                    }
+                                })
+                            }
+                            return@DropdownMenu
+                        }
+                        VideoMoreItem("原盘标题 · %05d.mpls".format(disc.playlist), Icons.AutoMirrored.Rounded.FormatListBulleted) {
+                            pickingDisc = true
+                            ui.bumpInteraction()
+                        }
+                    }
+                    if (pickingOutput) {
+                        VideoOutputMenu(controller) { pickingOutput = false }
+                        return@DropdownMenu
+                    }
                     if (pickingQuality) {
                         EmbyQuality.entries.forEach { quality ->
                             DropdownMenuItem(text = {
@@ -4776,6 +4859,24 @@ private fun VideoTopBarOverlay(
                             ui.showTopMoreMenu = false; ui.showChapterSheet = true; ui.bumpInteraction()
                         }
                     }
+                    if (!request.blurayMenuMode && !menuOverlayVisible) {
+                        VideoMoreItem("音画输出与双字幕", Icons.Rounded.Tune) {
+                            pickingOutput = true
+                            ui.bumpInteraction()
+                        }
+                    }
+                    VideoMoreItem("复制脱敏诊断", Icons.Outlined.Info) {
+                        val copied = runCatching {
+                            val data = session.mpvEngineHolder?.readInfoProperties(PlaybackDiagnostics.keys).orEmpty()
+                            val report = PlaybackDiagnostics.report(Build.VERSION.SDK_INT, session.currentRouteKind,
+                                session.playbackLoadFailed, data)
+                            val clipboard = requireNotNull(controller.context.getSystemService(android.content.ClipboardManager::class.java))
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("MoviePilot", report))
+                        }.isSuccess
+                        ui.hudMessage = if (copied) "已复制播放诊断，不含地址和账号" else "系统剪贴板不可用"
+                        ui.showTopMoreMenu = false
+                        ui.bumpInteraction()
+                    }
                     if (controller.playbackPrefs.infoMenuEnabled) {
                         VideoMoreItem("播放信息", Icons.Outlined.Info) {
                             ui.showTopMoreMenu = false; ui.showPlaybackInfo = true; ui.bumpInteraction()
@@ -4812,6 +4913,92 @@ private fun VideoTopBarOverlay(
                 }
             }
         }
+    }
+}
+
+/** 以本机能力为界设置音画输出，用户可在播放中校正延迟并选用第二字幕轨。 */
+@Composable
+private fun VideoOutputMenu(controller: PlayerRuntimeController, onBack: () -> Unit) {
+    val session = controller.session
+    val ui = controller.ui
+    val prefs = controller.playbackPrefs
+    val engine = session.mpvEngineHolder
+    var delayMs by remember(engine) { mutableIntStateOf(engine?.audioDelayMs ?: 0) }
+    var pickingSub by remember(engine) { mutableStateOf(false) }
+    DropdownMenuItem(text = { Text("返回") }, onClick = {
+        if (pickingSub) pickingSub = false else onBack()
+        ui.bumpInteraction()
+    })
+    if (pickingSub) {
+        val secondary = engine?.secondarySubtitle
+        DropdownMenuItem(text = { Text(if (secondary == null) "✓ 关闭第二字幕" else "关闭第二字幕") }, onClick = {
+            engine?.selectSecondarySubtitle(null)
+            pickingSub = false
+            ui.bumpInteraction()
+        })
+        session.mpvSubtitleTracks.filterNot { it.isSelected }.forEach { track ->
+            DropdownMenuItem(text = { Text((if (track.id == secondary) "✓ " else "") + track.label) }, onClick = {
+                engine?.selectSecondarySubtitle(track.id)
+                ui.showTopMoreMenu = false
+                ui.bumpInteraction()
+            })
+        }
+        return
+    }
+    if (Build.VERSION.SDK_INT >= 30) {
+        DropdownMenuItem(text = { Text("匹配片源帧率 · " + if (prefs.matchFrameRate) "开" else "关") }, onClick = {
+            prefs.updateMatchFrameRate(!prefs.matchFrameRate)
+            engine?.refreshOutput()
+            ui.bumpInteraction()
+        })
+    }
+    DropdownMenuItem(text = { Text("HDMI 直通 · " + if (prefs.hdmiPassthrough) "自动" else "关") }, onClick = {
+        prefs.updateHdmiPassthrough(!prefs.hdmiPassthrough)
+        engine?.refreshOutput()
+        ui.bumpInteraction()
+    })
+    if (prefs.hdmiPassthrough) {
+        DropdownMenuItem(text = { Text("倍速、夜间模式或不兼容时使用 PCM", fontSize = 12.sp) }, enabled = false, onClick = {})
+    }
+    DropdownMenuItem(text = { Text("音频延迟 · $delayMs ms（点按重置）") }, onClick = {
+        delayMs = 0
+        engine?.setAudioOffset(delayMs)
+        ui.bumpInteraction()
+    })
+    listOf(-50, 50).forEach { delta ->
+        DropdownMenuItem(text = { Text(if (delta > 0) "声音延后 50 ms" else "声音提前 50 ms") }, onClick = {
+            delayMs = (delayMs + delta).coerceIn(-5000, 5000)
+            engine?.setAudioOffset(delayMs)
+            ui.bumpInteraction()
+        })
+    }
+    if (session.mpvSubtitleTracks.size > 1 && session.mpvSubtitleTracks.any { it.isSelected }) {
+        DropdownMenuItem(text = { Text("选择第二字幕") }, onClick = {
+            pickingSub = true
+            ui.bumpInteraction()
+        })
+    }
+}
+
+/** 拖动手势或遥控跳转期间显示当前章节缩略图，只对停留的章节发起图片请求。 */
+@Composable
+private fun VideoChapterPreview(chapter: PlaybackChapterDto, positionMs: Long, modifier: Modifier) {
+    var loaded by remember(chapter.imageUrl) { mutableStateOf(false) }
+    LaunchedEffect(chapter.imageUrl) {
+        delay(150)
+        loaded = true
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.width(174.dp).clip(RoundedCornerShape(12.dp))
+            .background(Color.Black.copy(alpha = 0.84f)).padding(7.dp),
+    ) {
+        if (loaded && !chapter.imageUrl.isNullOrBlank()) {
+            AsyncImage(model = chapter.imageUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.width(160.dp).height(90.dp).clip(RoundedCornerShape(6.dp)))
+        }
+        Text(formatDurationMs(positionMs) + "  " + chapter.title, color = Color.White,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
     }
 }
 
@@ -5012,7 +5199,7 @@ private fun VideoUtilityButtons(controller: PlayerRuntimeController, showRotatio
     val activity = controller.context as? Activity
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (controller.request.queue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, if (controller.request.partGroupId != null) "选段" else "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
+        if (controller.session.videoQueue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, if (controller.request.partGroupId != null) "选段" else "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.ClosedCaption, "字幕", { ui.showSubtitleSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.GraphicEq, "音轨", { ui.showAudioTrackSheet = true; ui.bumpInteraction() })
         if (showRotation) {

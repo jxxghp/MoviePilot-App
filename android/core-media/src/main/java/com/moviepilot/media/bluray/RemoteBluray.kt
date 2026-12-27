@@ -95,7 +95,7 @@ suspend fun MediaPlaybackRequest.resolveRemoteDisc(): MediaPlaybackRequest? {
         fallbackRoutes.forEach { add(it.url to it.headers) }
         proxyFallbackUrl?.let { add(it to emptyMap()) }
     }.distinctBy { it.first }.filter { it.first.toHttpUrlOrNull() != null }
-    val isIso = isoHint || discExtension(fileName) == "iso" || routes.any { discExtension(it.first) == "iso" }
+    val isIso = discPlaylist != null || isoHint || discExtension(fileName) == "iso" || routes.any { discExtension(it.first) == "iso" }
     val probe = probeDisc || discExtension(fileName) == "strm" || activeRouteKind == "strm_direct"
     if (!isIso && (!probe || discExtension(url) in setOf("mp4", "mkv", "m3u8", "ts", "m2ts", "webm"))) return this
     var discDetected = isIso
@@ -115,13 +115,13 @@ suspend fun MediaPlaybackRequest.resolveRemoteDisc(): MediaPlaybackRequest? {
                 if (reader.sizeBytes == 0L) continue
                 discDetected = true
                 val vfs = IsoBlurayVfs.open(reader) ?: continue
-                acquired = BlurayMainPlayback.open(vfs) ?: continue
+                acquired = BlurayMainPlayback.open(vfs, discPlaylist) ?: continue
                 break
             }
         }
         val disc = acquired ?: return if (discDetected) null else this
         return copy(
-            url = disc.url, blurayMainPlayback = disc, isBlurayDisc = true, blurayMainFeature = true,
+            url = disc.url, blurayMainPlayback = disc, isBlurayDisc = true, blurayMainFeature = discPlaylist == null,
             originalResumeId = localResumeId,
             streamHeaders = emptyMap(), fallbackRoutes = emptyList(), proxyFallbackUrl = null,
             chapters = disc.chapters.ifEmpty { chapters },

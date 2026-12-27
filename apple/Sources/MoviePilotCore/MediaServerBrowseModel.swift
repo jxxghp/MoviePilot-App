@@ -432,7 +432,9 @@ public struct MediaServerSourceDTO: Decodable, Identifiable, Hashable, Sendable 
     self.streams = streams
   }
 
-  public var videoStreams: [MediaServerStreamDTO] { streams.filter { $0.type == "video" } }
+  public var videoStreams: [MediaServerStreamDTO] {
+    streams.filter { $0.type.lowercased() == "video" }
+  }
   public var audioStreams: [MediaServerStreamDTO] { streams.filter { $0.type == "audio" } }
   public var subtitleStreams: [MediaServerStreamDTO] { streams.filter { $0.type == "subtitle" } }
 
@@ -1037,6 +1039,10 @@ public struct MediaServerItemDetailDTO: Decodable, Identifiable, Hashable, Senda
 
 /// 播前用户选择的版本、音轨与字幕配置，由详情页透传至本地播放器自动生效。
 public struct MediaPlaybackTrackSelection: Hashable, Sendable {
+  public var manualAudio = false
+  public var manualSubtitle = false
+  public var subtitleForced = false
+  public var edition: PlaybackEdition?
   public var mediaSourceID: String?
   public var audioOrdinal: Int?
   public var audioLanguage: String?
@@ -1047,6 +1053,7 @@ public struct MediaPlaybackTrackSelection: Hashable, Sendable {
   public var subtitleLanguage: String?
   public var subtitleDisplayTitle: String?
 
+  /// 创建只在当前播放条目内有效的轨道选择。
   public init(
     mediaSourceID: String? = nil,
     audioOrdinal: Int? = nil,
@@ -1128,6 +1135,8 @@ public struct MediaPlaybackTrackSelection: Hashable, Sendable {
     in source: MediaServerSourceDTO?
   ) -> MediaPlaybackTrackSelection {
     var copy = self
+    copy.manualSubtitle = true
+    copy.subtitleForced = stream?.isForced ?? false
     guard let stream else {
       copy.subtitleDisabled = true
       copy.subtitleOrdinal = nil
@@ -1158,6 +1167,7 @@ public struct MediaPlaybackTrackSelection: Hashable, Sendable {
     in source: MediaServerSourceDTO?
   ) -> MediaPlaybackTrackSelection {
     var copy = self
+    copy.manualAudio = true
     let audios = source?.audioStreams ?? []
     copy.audioOrdinal = audios.firstIndex(where: { $0.id == stream.id })
     copy.audioLanguage = stream.language
@@ -1170,6 +1180,7 @@ public struct MediaPlaybackTrackSelection: Hashable, Sendable {
 /// 按条目 `itemID` 独立缓存媒体源列表与已选轨道，既支持电影/单集自带 `mediaSources`，
 /// 也支持剧集/分季容器页预加载分集多版本，确保绝不会将条目 A 的 `media_source_id` 串传给条目 B。
 public struct MediaServerPrePlaySelectionState: Equatable, Sendable {
+  public var preferCompatibleSDR = false
   public private(set) var ownItemID: String?
   public private(set) var ownSources: [MediaServerSourceDTO] = []
   public private(set) var previewedEpisodeID: String?
@@ -1178,6 +1189,7 @@ public struct MediaServerPrePlaySelectionState: Equatable, Sendable {
   /// 记录用户在当前详情页明确确认过版本的条目 ID，避免多版本分集重复弹窗打扰。
   public private(set) var userConfirmedVersionItemIDs: Set<String> = []
 
+  /// 初始化空的详情页选版状态。
   public init() {}
 
   /// 当前播前选择器卡归属的条目 ID（条目自带媒体源时为条目自身，否则为当前预览分集）。
@@ -1319,16 +1331,18 @@ public struct MediaServerPrePlaySelectionState: Equatable, Sendable {
     guard let sources = cachedSources(for: targetItemID), !sources.isEmpty else {
       return nil
     }
-    if let existing = selectionsByItemID[targetItemID],
+    if var existing = selectionsByItemID[targetItemID],
       let sid = existing.mediaSourceID,
-      sources.contains(where: { $0.id == sid })
+      let source = sources.first(where: { $0.id == sid })
     {
+      existing.edition = PlaybackEdition(itemID: targetItemID, server: nil, source: source)
       return existing
     }
     return MediaPlaybackTrackSelection.defaultSelection(
       for: sources.first, preferChineseSub: preferChineseSub)
   }
 
+  /// 每个条目只允许选择属于该条目的媒体源。
   private func resolvedSource(for itemID: String) -> MediaServerSourceDTO? {
     guard let sources = cachedSources(for: itemID), !sources.isEmpty else {
       return nil
@@ -1341,6 +1355,7 @@ public struct MediaServerPrePlaySelectionState: Equatable, Sendable {
     return sources.first
   }
 
+  /// 第一次进入采用兼容性偏好，已有明确选择时保留。
   private mutating func reconcileSelection(
     for itemID: String,
     sources: [MediaServerSourceDTO],
@@ -1356,8 +1371,9 @@ public struct MediaServerPrePlaySelectionState: Equatable, Sendable {
     {
       return
     }
+    let compatible = preferCompatibleSDR ? PlaybackEdition.compatibleSource(from: sources) : nil
     selectionsByItemID[itemID] = MediaPlaybackTrackSelection.defaultSelection(
-      for: first, preferChineseSub: preferChineseSub)
+      for: compatible ?? first, preferChineseSub: preferChineseSub)
   }
 }
 

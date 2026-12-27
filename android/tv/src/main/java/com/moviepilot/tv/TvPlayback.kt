@@ -50,7 +50,7 @@ internal fun MediaPlaybackRequest.withTvManifest(
         activeRouteKind = manifest.activeRouteKind, fallbackRoutes = manifest.fallbackRoutes,
         originUrl = manifest.originUrl.ifBlank { instance }, allowSelfSignedTls = allowSelfSigned,
         itemId = manifest.itemId.ifBlank { itemId }, server = manifest.server.ifBlank { server },
-        serverType = manifest.serverType, mediaSourceId = manifest.mediaSourceId.orEmpty(),
+        serverType = manifest.serverType, mediaSourceId = manifest.mediaSourceId ?: mediaSourceId,
         playSessionId = manifest.playSessionId, progressSyncMode = manifest.progressSyncMode,
         resumePositionMs = initialPositionMsOverride ?: manifest.resumePositionMs,
         subtitles = manifest.subtitles.mapIndexed { index, sub ->
@@ -60,6 +60,9 @@ internal fun MediaPlaybackRequest.withTvManifest(
         chapters = manifest.chapters, seriesName = manifest.seriesName,
         seasonNumber = manifest.seasonNumber, episodeNumber = manifest.episodeNumber,
         year = manifest.year, tmdbId = manifest.tmdbId, fileName = manifest.fileName, fileSize = manifest.fileSize,
+        isoHint = com.moviepilot.media.bluray.isIsoTarget(manifest.strmUrl),
+        probeDisc = manifest.strmUrl != null,
+        danmakuEnabled = manifest.danmakuEnabled,
         lazySpec = null,
     )
 }

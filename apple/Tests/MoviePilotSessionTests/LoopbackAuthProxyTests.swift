@@ -80,6 +80,7 @@ struct LoopbackAuthProxyTests {
     "User-Agent": "SyntheticPlayer/1.0",
   ]
 
+  /// 用内存上游驱动真实环回代理。
   private func makeProxy(target: String) throws -> (LoopbackAuthProxy, URL) {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [LoopbackUpstreamProtocol.self]
@@ -89,6 +90,7 @@ struct LoopbackAuthProxyTests {
     return (proxy, try proxy.start())
   }
 
+  /// 通过系统网络栈请求代理地址。
   private func fetch(_ url: URL, headers: [String: String] = [:], method: String = "GET")
     async throws -> (Data, HTTPURLResponse)
   {
@@ -97,6 +99,40 @@ struct LoopbackAuthProxyTests {
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     let (data, response) = try await URLSession(configuration: .ephemeral).data(for: request)
     return (data, try #require(response as? HTTPURLResponse))
+  }
+
+  /// 本地转码使用相对分片 URI、无扩展名接口和同源授权，播放端需要能看到真实的格式。
+  @Test func rewritesLocalLibraryHLS() async throws {
+    for mode in ["aac", "720", "remux"] {
+      let id = String(repeating: "b", count: 32)
+      let query = "itemid=\(id)&server=MoviePilot+Local&media_source_id=\(id)_\(mode)"
+      let stream = "https://example.test/mp/api/v1/mediaserver/stream?\(query)"
+      let segment = "\(stream)&segment=10.ts"
+      let playlist = "#EXTM3U\n#EXTINF:6.0,\nstream?\(query)&segment=10.ts\n#EXT-X-ENDLIST\n"
+      LoopbackUpstreamProtocol.state.reset([
+        stream: LoopbackUpstreamReply(
+          headers: ["Content-Type": "application/vnd.apple.mpegurl"], body: Data(playlist.utf8)),
+        segment: LoopbackUpstreamReply(
+          headers: ["Content-Type": "video/mp2t"], body: Data("part".utf8)),
+      ])
+      let (proxy, local) = try makeProxy(target: stream)
+      defer { proxy.close() }
+      #expect(local.pathExtension == "m3u8")
+      let (body, _) = try await fetch(local, headers: ["Range": "bytes=0-1"])
+      let lines = String(decoding: body, as: UTF8.self).components(separatedBy: "\n")
+      let line = try #require(lines.first { $0.hasPrefix("http://127.0.0.1:") })
+      let url = try #require(URL(string: line))
+      #expect(url.pathExtension == "ts")
+      #expect(url.query == nil)
+      let (part, _) = try await fetch(url)
+      #expect(part == Data("part".utf8))
+      let request = try #require(LoopbackUpstreamProtocol.state.requests(to: segment).first)
+      #expect(
+        request.value(forHTTPHeaderField: "Authorization")
+          == Self.credentialHeaders["Authorization"])
+      let original = try #require(LoopbackUpstreamProtocol.state.requests(to: stream).first)
+      #expect(original.value(forHTTPHeaderField: "Range") == nil)
+    }
   }
 
   /// 无后缀的 STRM 通过对齐的 UDF 描述符确认格式，普通数据不触发镜像播放。

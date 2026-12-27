@@ -17,6 +17,8 @@ final class AetherPlaybackEngine {
     let initialSubtitle: URL?
   }
 
+  private(set) var audioDelayMs = 0
+  private(set) var subtitleDelayMs = 0
   private let player: AetherEngine
   private var surface: AetherPlayerView?
   private var subtitles: AetherSubtitleOverlayView?
@@ -68,7 +70,11 @@ final class AetherPlaybackEngine {
 
   /// 目录原盘的其他标题在实际载入时才取得章节。
   var discChapters: [PlaybackChapter] {
-    player.discChapters.map {
+    var markers = player.discChapters
+    #if !AETHER_ENGINE_LEGACY
+      if markers.isEmpty { markers = player.mediaChapters }
+    #endif
+    return markers.map {
       PlaybackChapter(startMs: Self.milliseconds($0.startSeconds), title: $0.name, imageUrl: nil)
     }
   }
@@ -83,19 +89,66 @@ final class AetherPlaybackEngine {
 
   var audioTracks: [EngineTrack] {
     player.audioTracks.map { track in
-      EngineTrack(
-        id: String(track.id), label: track.name, language: track.language,
-        isSelected: track.id == player.activeAudioTrackIndex)
+      EngineTrack(track: track, selected: track.id == player.activeAudioTrackIndex)
     }
   }
 
   var subtitleTracks: [EngineTrack] {
     player.subtitleTracks.filter { !$0.isExternal }.map { track in
-      EngineTrack(
-        id: String(track.id), label: track.name, language: track.language,
-        isSelected: track.id == player.activeSubtitleTrackIndex)
+      EngineTrack(track: track, selected: track.id == player.activeSubtitleTrackIndex)
     }
   }
+
+  /// 诊断使用实时内核状态，不读播放 URL、标题或请求头。
+  func diagnostics(route: PlaybackRouteKind?) -> String {
+    PlaybackDiagnostic.summary(player: player, route: route, software: isUsingSoftwareDecode)
+  }
+
+  /// 仅在支持独立抓帧的引擎中生成拖动缩略图。
+  func preview(at positionMs: Int) async -> UIImage? {
+    #if !AETHER_ENGINE_LEGACY
+      if let frame = await player.scrubThumbnail(atSeconds: Double(positionMs) / 1000) {
+        return UIImage(cgImage: frame)
+      }
+    #endif
+    return nil
+  }
+
+  /// 偏移以本次播放为单位设置，切换线路后重新应用。
+  func adjustDelay(audio: Bool, delta: Int) {
+    if audio {
+      #if !AETHER_ENGINE_LEGACY
+        audioDelayMs = min(2000, max(-2000, audioDelayMs + delta))
+        player.setAudioDelay(Double(audioDelayMs) / 1000)
+      #endif
+    } else {
+      subtitleDelayMs = min(10000, max(-10000, subtitleDelayMs + delta))
+      #if !AETHER_ENGINE_LEGACY
+        player.setSoftwareSubtitleDelay(Double(subtitleDelayMs) / 1000)
+      #endif
+    }
+  }
+
+  #if !AETHER_ENGINE_LEGACY
+    var secondarySubtitleID: String? { player.activeSecondarySubtitleTrackIndex.map(String.init) }
+
+    /// 第二轨和主轨必须不同，关闭时立即释放对应字幕。
+    func selectSecondary(_ id: String?) {
+      if let id, let index = Int(id), index != player.activeSubtitleTrackIndex {
+        player.selectSecondarySubtitleTrack(index: index)
+      } else {
+        player.clearSecondarySubtitle()
+      }
+    }
+
+    var discTitles: [TitleInfo] { player.discTitles }
+    var selectedDiscTitleID: Int? { player.selectedDiscTitle?.id }
+
+    /// 在已载入的 ISO 中切换节目，不需要重复解析远端地址。
+    func selectDiscTitle(id: Int) {
+      player.selectTitle(id: id)
+    }
+  #endif
 
   /// 把引擎的渲染表面挂在原有的控件与弹幕下方。
   func attachVideoContainer(_ container: UIView) {
@@ -193,6 +246,7 @@ final class AetherPlaybackEngine {
     context: ActiveLoadContext, forceSoftware: Bool, overrideStartMs: Int? = nil
   ) async throws {
     var options = LoadOptions(audioOnly: context.isAudio)
+    if !context.isAudio { PlaybackEnginePreferences.applyCinemaOptions(&options) }
     options.autoplay = wantsPlayback
     options.preferredDecodePath = forceSoftware ? .software : .automatic
     options.forwardBufferSegments = PlaybackEnginePreferences.usesLargeBuffer ? 25 : nil
@@ -237,6 +291,8 @@ final class AetherPlaybackEngine {
       externalSubtitleIDs[initialSubtitle] = track.id
     }
     isReady = true
+    adjustDelay(audio: true, delta: 0)
+    adjustDelay(audio: false, delta: 0)
     rate = currentRate
     if let subtitle = pendingSubtitle {
       addExternalSubtitle(fileURL: subtitle)
@@ -252,7 +308,8 @@ final class AetherPlaybackEngine {
   /// 通过 App 管理的代理转发带自定义请求头的流和 HLS 子资源。
   private func playableURL(for source: EngineMediaSource) async throws -> URL {
     let needsSuffix = source.isoImage && source.url.pathExtension.lowercased() != "iso"
-    let probe = source.probeDisc && !source.isoImage
+    let probe =
+      source.probeDisc && !source.isoImage
       && !["mp4", "mkv", "ts", "m2ts", "webm", "m3u8", "iso"].contains(
         source.url.pathExtension.lowercased())
     guard !source.url.isFileURL, !source.headers.isEmpty || needsSuffix || probe else {
@@ -462,9 +519,17 @@ final class AetherPlaybackEngine {
       let isSidecar = self.player.subtitleTracks.contains {
         $0.isExternal && $0.id == self.player.activeSubtitleTrackIndex
       }
-      let time = isSidecar ? currentTime : sourceTime
+      let delay = Double(self.subtitleDelayMs) / 1000
+      let time = (isSidecar ? currentTime : sourceTime) - delay
+      var visible = cues.filter { $0.startTime <= time && time < $0.endTime }
+      #if !AETHER_ENGINE_LEGACY
+        let secondTime = sourceTime - delay
+        visible += self.player.secondarySubtitleCues.filter {
+          $0.startTime <= secondTime && secondTime < $0.endTime
+        }
+      #endif
       self.updateSubtitleGeometry()
-      subtitles.render(cues.filter { $0.startTime <= time && time < $0.endTime })
+      subtitles.render(visible)
     }
     .store(in: &subscriptions)
   }

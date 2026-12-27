@@ -111,4 +111,26 @@ class RemoteBlurayTest {
             }
         }
     }
+
+    /** 本地库转换清单地址没有扩展名，分段必须继续携带同源认证且不能被当作主清单。 */
+    @Test
+    fun localConversionWithoutExtension() {
+        MockWebServer().use { site ->
+            val path = "/stream?itemid=film&media_source_id=one_720"
+            val url = site.url(path).toString()
+            site.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:6.0,\n$path&segment=0.ts\n"))
+            site.enqueue(MockResponse().setBody("payload"))
+            val client = PlaybackHttpDataSource.createOkHttpClient(url, mapOf("Authorization" to "test"), false)
+            LoopbackAuthProxy(client, url, mainPlaylist = true).use { proxy ->
+                assertTrue(proxy.streamUrl.endsWith(".m3u8"))
+                val segment = URL(proxy.streamUrl).readText().trim().substringAfterLast('\n')
+                assertTrue(segment.endsWith(".ts"))
+                assertEquals("payload", URL(segment).readText())
+                assertEquals("test", site.takeRequest().getHeader("Authorization"))
+                val part = site.takeRequest()
+                assertEquals("$path&segment=0.ts", part.path)
+                assertEquals("test", part.getHeader("Authorization"))
+            }
+        }
+    }
 }

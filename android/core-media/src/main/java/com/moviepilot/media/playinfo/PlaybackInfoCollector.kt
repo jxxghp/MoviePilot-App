@@ -173,6 +173,12 @@ private val MPV_KEYS = listOf(
     "current-tracks/audio/title",
     "frame-drop-count",
     "avsync",
+    "decoder-frame-drop-count",
+    "audio-out-params/format",
+    "current-ao",
+    "mp-spdif",
+    "mp-fps",
+    "mp-render",
     "demuxer-cache-duration",
     "cache-speed",
     "hwdec-current",
@@ -340,6 +346,18 @@ private fun buildRealtimeRows(
         InfoRow("缓冲", cache),
         InfoRow("实时码率", formatBitrate(mpv["video-bitrate"]?.toDoubleOrNull()?.toLong())),
         InfoRow("硬解", mpv["hwdec-current"]),
+        InfoRow("解码丢帧", mpv["decoder-frame-drop-count"]),
+        InfoRow("音画差", mpv["avsync"]?.toDoubleOrNull()?.let { "%.0f ms".format(Locale.US, it * 1000) }),
+        InfoRow("请求帧率", mpv["mp-fps"]),
+        InfoRow("渲染策略", when (mpv["mp-render"]) {
+            "software-retry" -> "硬解失败，已回退软解"
+            "seek-safe" -> "跳转后简化渲染"
+            "software" -> "软件解码"
+            else -> null
+        }),
+        InfoRow("直通候选", mpv["mp-spdif"]),
+        InfoRow("音频输出", listOfNotNull(mpv["current-ao"], mpv["audio-out-params/format"])
+            .joinToString(" · ").ifEmpty { null }),
     )
 }
 

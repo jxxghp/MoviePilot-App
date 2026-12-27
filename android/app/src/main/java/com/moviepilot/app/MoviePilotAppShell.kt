@@ -164,6 +164,8 @@ import com.moviepilot.media.LocalPlaybackHistoryStore
 import com.moviepilot.media.EmbeddedAudioMetadataFetcher
 import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.withAccountTracks
+import com.moviepilot.media.resolveEpisodeVariant
 import com.moviepilot.media.bluray.BlurayMenuScreen
 import com.moviepilot.media.bluray.BlurayNative
 import com.moviepilot.media.bluray.resolveRemoteDisc
@@ -749,7 +751,8 @@ fun MoviePilotRootShell(
 
     /** 统一补齐延迟清单、同源鉴权与直连降级路由，供内播和外播共用。 */
     suspend fun resolvePlayableRequest(incoming: MediaPlaybackRequest): MediaPlaybackRequest? {
-        val rawReq = expandMultipartPlayback(repository, incoming) ?: return null
+        val selected = incoming.resolveEpisodeVariant(repository, context)
+        val rawReq = expandMultipartPlayback(repository, selected) ?: return null
         val instanceUrl = currentActiveInstanceUrl()
         if (rawReq.url.isNotBlank()) {
             val resolvedOrigin = rawReq.originUrl.ifBlank { instanceUrl.ifBlank { rawReq.url } }
@@ -996,10 +999,19 @@ fun MoviePilotRootShell(
         expandOverlay: Boolean = true,
         allowExternalPlayer: Boolean = true,
     ) {
+        val startingAuth = repository.session.value as? SessionState.Authenticated
         scope.launch {
-            val startingAuth = repository.session.value as? SessionState.Authenticated
             val req = runCatching {
-                val request = resolvePlayableRequest(rawReq) ?: return@runCatching null
+                if (rawReq.isSessionBound && (startingAuth == null || repository.session.value !== startingAuth)) {
+                    rawReq.blurayMainPlayback?.close()
+                    return@launch
+                }
+                val request = resolvePlayableRequest(rawReq)?.withAccountTracks(repository, startingAuth)
+                    ?: return@runCatching null
+                if (request.isSessionBound && repository.session.value !== startingAuth) {
+                    request.blurayMainPlayback?.close()
+                    return@launch
+                }
                 if (allowExternalPlayer && ExternalPlayerLauncher.shouldLaunchExternally(
                         request, PlaybackPreferencesStore(context).defaultExternalPlayer,
                     )) request else request.resolveRemoteDisc()
@@ -1015,9 +1027,7 @@ fun MoviePilotRootShell(
             }
             // 异步解析期间可能已登出或切换账号，不得再把旧凭据交给新的外播会话。
             val currentAuth = repository.session.value as? SessionState.Authenticated
-            if (req.isSessionBound && (currentAuth == null ||
-                    currentAuth.serverUrl != startingAuth?.serverUrl || currentAuth.token != startingAuth.token)
-            ) {
+            if (req.isSessionBound && (currentAuth == null || currentAuth !== startingAuth)) {
                 req.blurayMainPlayback?.close()
                 return@launch
             }

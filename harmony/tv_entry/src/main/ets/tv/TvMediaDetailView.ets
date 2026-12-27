@@ -6,7 +6,7 @@ import {
   MpMediaServerPerson,
   MpRemoteImage
 } from '@moviepilot/core_rust_bridge';
-import { HarmonyQueueItem } from '@moviepilot/media_player';
+import { HarmonyQueueItem, markSeasonTail } from '@moviepilot/media_player';
 import {
   TvColors,
   TvLandscapeCard,
@@ -19,7 +19,7 @@ import {
  * 鸿蒙智慧屏媒体详情页（严格对标 Apple TV 14-detail & 15-detail-season 三层结构）：
  * - 第一层：零模糊全出血高清背景 + 顶栏莹白返回与服务器徽章 + 极简点分元数据 + 36vp 影院标题 + 分季/演职员/你可能喜欢
  * - 第二层：单季详情页（面包屑 + 3 列 16:9 无边框完整分集网格）
- * - 第三层：拉起全屏硬件解码 AVPlayer
+ * - 第三层：拉起手机、平板和智慧屏共用的全屏播放器
  */
 @Component
 export struct TvMediaDetailView {
@@ -46,10 +46,27 @@ export struct TvMediaDetailView {
   @State private isSubscribed: boolean = false;
   @State private statusTip: string = '';
 
+  /** 两个起播入口共用同一集序，季末由播放器按需获取下一季。 */
+  private seasonPlaybackQueue(parent: MpMediaServerDetail): HarmonyQueueItem[] {
+    const queue = this.seasonEpisodes.map((item: MpMediaServerEpisode): HarmonyQueueItem => ({
+      itemId: item.itemId,
+      title: parent.title + ' · ' + item.title,
+      subtitle: item.title,
+      server: item.server || parent.server,
+      artworkUrl: item.thumbUrl || item.posterUrl || parent.backdropUrl,
+      resumePositionMs: item.resumePositionMs,
+      durationMs: item.durationMs
+    }));
+    markSeasonTail(queue, parent.itemId, this.selectedSeason?.seasonNumber ?? 0, this.seasons);
+    return queue;
+  }
+
+  /** 进入智慧屏详情后读取媒体和季信息。 */
   aboutToAppear(): void {
     this.loadDetail().catch(() => {});
   }
 
+  /** 加载作品和首季，未配置外部服务器时仍可浏览本地媒体库。 */
   private async loadDetail(): Promise<void> {
     this.loading = true;
     const repo = MoviePilotRepository.shared();
@@ -161,14 +178,7 @@ export struct TvMediaDetailView {
                   ep.server || parent.server,
                   `${parent.title} · ${ep.title}`,
                   ep.thumbUrl || ep.posterUrl || parent.backdropUrl,
-                  this.seasonEpisodes.map((item: MpMediaServerEpisode): HarmonyQueueItem => ({
-                    itemId: item.itemId,
-                    title: `${parent.title} · ${item.title}`,
-                    subtitle: item.title,
-                    server: item.server || parent.server,
-                    artworkUrl: item.thumbUrl || item.posterUrl || parent.backdropUrl,
-                    resumePositionMs: item.resumePositionMs
-                  })),
+                  this.seasonPlaybackQueue(parent),
                   0
                 );
               }
@@ -196,14 +206,7 @@ export struct TvMediaDetailView {
                       ep.server || parent.server,
                       `${parent.title} · ${ep.title}`,
                       ep.thumbUrl || ep.backdropUrl || parent.backdropUrl,
-                      this.seasonEpisodes.map((item: MpMediaServerEpisode): HarmonyQueueItem => ({
-                        itemId: item.itemId,
-                        title: `${parent.title} · ${item.title}`,
-                        subtitle: item.title,
-                        server: item.server || parent.server,
-                        artworkUrl: item.thumbUrl || item.posterUrl || parent.backdropUrl,
-                        resumePositionMs: item.resumePositionMs
-                      })),
+                      this.seasonPlaybackQueue(parent),
                       this.seasonEpisodes.findIndex((item: MpMediaServerEpisode) => item.itemId === ep.itemId)
                     );
                   }

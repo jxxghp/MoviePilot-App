@@ -156,7 +156,8 @@ object BlurayNative {
         nativePlaylistDurationMs(handle, playlist)
 
     /** 选择正片并返回列表编号、毫秒时长、总字节数和章节位置。 */
-    internal fun selectMainPlaylist(handle: Long): LongArray? = nativeSelectMainPlaylist(handle)
+    internal fun selectMainPlaylist(handle: Long, playlist: Int?): LongArray? =
+        nativeSelectMainPlaylist(handle, playlist ?: -1)
 
     /** 从所选正片列表的连续字节位置读取，保留各片段的播放顺序。 */
     internal fun readPlaylistAt(handle: Long, offset: Long, buffer: ByteArray, length: Int): Int =
@@ -199,7 +200,8 @@ object BlurayNative {
     private external fun nativeTitlePlaylist(handle: Long, index: Int): Int
     private external fun nativePlaylistClip(handle: Long, playlist: Int): String?
     private external fun nativePlaylistDurationMs(handle: Long, playlist: Int): Long
-    private external fun nativeSelectMainPlaylist(handle: Long): LongArray?
+    /** 按指定的列表编号选择标题，传入 -1 时选取正片。 */
+    private external fun nativeSelectMainPlaylist(handle: Long, playlist: Int): LongArray?
     private external fun nativeReadPlaylistAt(handle: Long, offset: Long, output: ByteArray, length: Int): Int
     private external fun nativePlaylistChapters(handle: Long, playlist: Int): Array<String>?
     private external fun nativeStartMenu(handle: Long): Int

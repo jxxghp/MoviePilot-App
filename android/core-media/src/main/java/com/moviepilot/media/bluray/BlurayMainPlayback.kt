@@ -23,6 +23,7 @@ import okio.buffer
 class BlurayMainPlayback private constructor(
     private val vfs: BlurayVfs,
     private val handle: Long,
+    val playlist: Int,
     val durationMs: Long,
     val chapters: List<PlaybackChapterDto>,
     private val size: Long,
@@ -32,6 +33,22 @@ class BlurayMainPlayback private constructor(
     private val client = OkHttpClient.Builder().addInterceptor { respond(it.request()) }.build()
     private val proxy = LoopbackAuthProxy(client, "http://127.0.0.1/disc")
     val url: String get() = proxy.streamUrl
+
+    /** 分批获取盘内候选标题，锁内一次只查一个条目，避免长时间阻塞影片读取。 */
+    internal suspend fun titles(): List<Pair<Int, Long>> = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val count = synchronized(discLock) {
+            if (closed.get()) 0 else BlurayNative.titleCount(handle).coerceIn(0, 512)
+        }
+        (0 until count).mapNotNull { index ->
+            kotlinx.coroutines.yield()
+            synchronized(discLock) {
+                if (closed.get()) return@withContext emptyList()
+                val id = BlurayNative.titlePlaylist(handle, index)
+                val duration = BlurayNative.titleDurationMs(handle, index)
+                if (id in 0..99999 && duration > 0) id to duration else null
+            }
+        }.distinctBy { it.first }.sortedByDescending { it.second }
+    }
 
     /** 终止本地流连接，在后台等正在执行的光盘读取结束后回收光盘。 */
     override fun close() {
@@ -101,7 +118,7 @@ class BlurayMainPlayback private constructor(
 
     companion object {
         /** 在 IO 线程打开同一授权来源，失败时回收所有已取得的资源。 */
-        fun open(vfs: BlurayVfs): BlurayMainPlayback? {
+        fun open(vfs: BlurayVfs, playlist: Int? = null): BlurayMainPlayback? {
             var handle = 0L
             var adopted = false
             try {
@@ -110,12 +127,12 @@ class BlurayMainPlayback private constructor(
                 vfs.prefetchSmallFiles("BDMV/CLIPINF")
                 handle = BlurayNative.create(vfs, BlurayCallback({ _, _, _, _ -> }, { _, _ -> }, {}))
                 if (handle == 0L || !BlurayNative.open(handle)) return null
-                val selected = BlurayNative.selectMainPlaylist(handle) ?: return null
+                val selected = BlurayNative.selectMainPlaylist(handle, playlist) ?: return null
                 val duration = selected[1]
                 val length = selected[2]
                 val chapters = selected.drop(3).filter { it in 0 until duration }.distinct().sorted()
                     .map { PlaybackChapterDto(startMs = it) }
-                return BlurayMainPlayback(vfs, handle, duration, chapters, length).also { adopted = true }
+                return BlurayMainPlayback(vfs, handle, selected[0].toInt(), duration, chapters, length).also { adopted = true }
             } finally {
                 if (!adopted) {
                     try {

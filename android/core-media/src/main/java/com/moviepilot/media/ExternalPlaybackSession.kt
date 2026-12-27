@@ -72,7 +72,7 @@ internal class ExternalPlaybackSession private constructor(
                         try {
                             if (!probeMedia(client, url)) continue
                             currentCoroutineContext().ensureActive()
-                            val session = ExternalPlaybackSession(request, client, LoopbackAuthProxy(client, url))
+                            val session = ExternalPlaybackSession(request, client, LoopbackAuthProxy(client, url, mainPlaylist = request.isHlsVariant))
                             prepared = session
                             adopted = true
                             return@withContext session

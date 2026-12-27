@@ -34,6 +34,13 @@ import com.moviepilot.designsystem.MoviePilotTheme
 import com.moviepilot.designsystem.NativeAppearanceStore
 import com.moviepilot.media.LocalForceTvPlayback
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.PlaybackVariant
+import com.moviepilot.media.expandMultipartPlayback
+import com.moviepilot.media.playbackVariants
+import com.moviepilot.media.resolveEpisodeVariant
+import com.moviepilot.media.withAccountTracks
+import com.moviepilot.media.withVariant
+import com.moviepilot.media.bluray.resolveRemoteDisc
 import com.moviepilot.media.NativeMediaPlayerOverlay
 import com.moviepilot.media.QueueTrackSpec
 import kotlinx.coroutines.Job
@@ -157,6 +164,7 @@ private fun TvMainShell(
     }
 
     var pendingPlayback by remember { mutableStateOf<Job?>(null) }
+    var versionDialog by remember(session) { mutableStateOf<Pair<MediaPlaybackRequest, List<PlaybackVariant>>?>(null) }
 
     /** 首播与切换都必须先解析地址，忽略退出、换账号和连续点选前的旧请求。 */
     fun playTarget(target: MediaPlaybackRequest) {
@@ -165,15 +173,23 @@ private fun TvMainShell(
         pendingPlayback?.cancel()
         pendingPlayback = scope.launch {
             val resolved = runCatching {
-                val manifest = when (val spec = target.lazySpec) {
+                val selected = target.resolveEpisodeVariant(repository, context)
+                val expanded = expandMultipartPlayback(repository, selected) ?: return@runCatching null
+                if (repository.session.value !== auth || !isActive) return@launch
+                val manifest = when (val spec = expanded.lazySpec) {
                     is QueueTrackSpec.MediaServerItem -> repository.fetchVideoStreamInfo(
                         spec.itemId, spec.server, mediaSourceId = spec.mediaSourceId,
                     )
                     else -> null
                 }
-                manifest?.let { target.withTvManifest(it, auth.serverUrl, repository.secretStore.allowSelfSignedTls) }
+                manifest?.let { expanded.withTvManifest(it, auth.serverUrl, repository.secretStore.allowSelfSignedTls) }
+                    ?.withAccountTracks(repository, auth)
+                    ?.takeIf { isActive && repository.session.value === auth }?.resolveRemoteDisc()
             }.getOrNull()
-            if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) return@launch
+            if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) {
+                resolved?.blurayMainPlayback?.close()
+                return@launch
+            }
             if (resolved == null) {
                 val message = if (target.isAudio) "没有可播放的音源，请重新选曲" else "未获取到播放地址，请检查连接后重试"
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
@@ -184,7 +200,10 @@ private fun TvMainShell(
                 val siblings = kotlinx.coroutines.withTimeoutOrNull(2500) {
                     runCatching { repository.fetchSiblingEpisodesForPlayback(resolved.itemId, resolved.server) }.getOrNull()
                 }
-                if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) return@launch
+                if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) {
+                    resolved.blurayMainPlayback?.close()
+                    return@launch
+                }
                 if (siblings != null) {
                     activePlayerRequest = resolved.copy(
                         queue = siblings.second.map { it.tvQueueItem(resolved.server) }, queueIndex = siblings.third,
@@ -202,10 +221,24 @@ private fun TvMainShell(
         episodeQueue: List<MediaServerBrowseItemDto> = emptyList(), queueIndex: Int = 0,
     ) {
         val queue = episodeQueue.map { it.tvQueueItem(server) }
-        playTarget(MediaPlaybackRequest(
+        val auth = session as? SessionState.Authenticated ?: return
+        val target = MediaPlaybackRequest(
             url = "", title = title, artworkUrl = poster, itemId = itemId, server = server,
             lazySpec = QueueTrackSpec.MediaServerItem(itemId, server), queue = queue, queueIndex = queueIndex,
-        ))
+        )
+        pendingPlayback?.cancel()
+        pendingPlayback = scope.launch {
+            val sources = kotlinx.coroutines.withTimeoutOrNull(2500) {
+                runCatching { repository.fetchMediaServerItemDetail(itemId, server, enrichMetadata = false)?.mediaSources }.getOrNull()
+            }.orEmpty()
+            val variants = playbackVariants(context, sources).filter { it.source.id.isNotBlank() }
+            if (!isActive || repository.session.value !== auth) return@launch
+            if (variants.size > 1) {
+                versionDialog = target to variants
+            } else {
+                playTarget(variants.firstOrNull()?.let(target::withVariant) ?: target)
+            }
+        }
     }
 
     val auth = session as? SessionState.Authenticated
@@ -427,6 +460,22 @@ private fun TvMainShell(
         }
 
         // 全屏 MPV 4K 遥控器播放器 & 全屏音乐 LRC 歌词界面
+        versionDialog?.let { (target, choices) ->
+            TvActionSheetDialog(
+                title = "选择版本",
+                subtitle = target.title,
+                onDismiss = { versionDialog = null },
+                actions = choices.mapIndexed { index, variant ->
+                    val name = variant.source.name.ifBlank { "版本 " + (index + 1) }
+                    val hint = variant.video?.summary().orEmpty()
+                    TvSheetAction(
+                        label = (if (index == 0) "推荐 · " else "") + listOf(name, hint).filter { it.isNotBlank() }.joinToString(" · "),
+                        onClick = { playTarget(target.withVariant(variant)) },
+                    )
+                },
+            )
+        }
+
         val playerReq = activePlayerRequest
         if (playerReq != null) {
             val audio = if (playerReq.isAudio) rememberTvAudioPlayer(playerReq, repository) {

@@ -722,6 +722,26 @@ class PlaybackPreferencesStore(context: Context?) {
     var bufferProfile by mutableStateOf(prefs?.getString(KEY_BUFFER_PROFILE, "standard") ?: "standard")
         private set
 
+    /** 请求系统将视频帧率与当前显示设备的可用刷新率匹配。 */
+    var matchFrameRate by mutableStateOf(prefs?.getBoolean(KEY_MATCH_FRAME_RATE, true) ?: true)
+        private set
+
+    /** HDMI 直通默认关闭，避免将未解码的位流交给普通扬声器。 */
+    var hdmiPassthrough by mutableStateOf(prefs?.getBoolean(KEY_HDMI_PASSTHROUGH, false) ?: false)
+        private set
+
+    /** 更新随片源帧率切换的偏好。 */
+    fun updateMatchFrameRate(enabled: Boolean) {
+        matchFrameRate = enabled
+        prefs?.edit()?.putBoolean(KEY_MATCH_FRAME_RATE, enabled)?.apply()
+    }
+
+    /** 只保存本机 HDMI 直通的选择，实际使用受连接和音频处理状态约束。 */
+    fun updateHdmiPassthrough(enabled: Boolean) {
+        hdmiPassthrough = enabled
+        prefs?.edit()?.putBoolean(KEY_HDMI_PASSTHROUGH, enabled)?.apply()
+    }
+
     /** 夜间模式 / 人声动态范围压缩增强。 */
     var audioNightMode by mutableStateOf(prefs?.getBoolean(KEY_AUDIO_NIGHT_MODE, false) ?: false)
         private set
@@ -1107,6 +1127,8 @@ class PlaybackPreferencesStore(context: Context?) {
         const val PREFS_NAME = "mp_playback_prefs_v1"
         const val KEY_DECODE_MODE = "decode_mode"
         const val KEY_BUFFER_PROFILE = "buffer_profile"
+        const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
+        const val KEY_HDMI_PASSTHROUGH = "hdmi_passthrough"
         const val KEY_AUDIO_NIGHT_MODE = "audio_night_mode"
         const val KEY_IGNORE_ASS_STYLE = "ignore_ass_style"
         const val KEY_SUBTITLE_SCALE = "subtitle_scale"

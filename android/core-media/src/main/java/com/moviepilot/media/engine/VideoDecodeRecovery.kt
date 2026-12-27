@@ -4,7 +4,8 @@ package com.moviepilot.media.engine
 internal class VideoDecodeRecovery(private val allowSoftwareRetry: Boolean) {
     var rendered = false
         private set
-    private var retried = false
+    var retried = false
+        private set
     private var previousMs = -1L
     private var elapsedMs = 0L
 

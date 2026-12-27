@@ -51,6 +51,23 @@ final class TVVideoPlayerController: ObservableObject {
   @Published private(set) var danmakuAvailable = false
   @Published var danmakuVisible = true
   @Published var aspectFill = false
+  @Published private(set) var seekTarget: Double?
+  @Published private(set) var preview: UIImage?
+  @Published private(set) var subtitleDelay = 0
+  @Published private(set) var audioDelay = 0
+  @Published private(set) var playbackSpeed: Float = 1
+  @Published private(set) var secondary: Int?
+  private var seekTask: Task<Void, Never>?
+  private var previewTask: Task<Void, Never>?
+  private var trackMemory: PlaybackTrackMemory?
+  private var pickedAudio = false
+  private var pickedSubtitle = false
+  private var appliedAudio = false
+  private var appliedSubtitle = false
+  private var routeKind: PlaybackRouteKind?
+  private var softwareDecode = false
+  private var playingExtra = false
+
   @Published var upNextSecondsLeft: Int?
 
   private(set) var engine: AetherEngine?
@@ -75,6 +92,17 @@ final class TVVideoPlayerController: ObservableObject {
   private var progressSequence = 0
   var onRequestNextEpisode: (() -> Void)?
 
+  var skipWindow: PlaybackSkipWindow? {
+    PlaybackSkipWindow.current(
+      positionMs: Int(currentTimeSec * 1000),
+      chapters: chapters.map { ($0.startMs, $0.title ?? "") })
+  }
+
+  var diagnostics: String {
+    guard let engine else { return "等待播放引擎" }
+    return PlaybackDiagnostic.summary(player: engine, route: routeKind, software: softwareDecode)
+  }
+
   var currentChapterTitle: String? {
     let ms = Int(currentTimeSec * 1000)
     var found: String?
@@ -89,6 +117,12 @@ final class TVVideoPlayerController: ObservableObject {
     stop()
     didStop = false
     currentRequest = request
+    pickedAudio = false
+    pickedSubtitle = false
+    playingExtra = false
+    subtitleDelay = 0
+    audioDelay = 0
+    secondary = nil
     currentStreamInfo = nil
     videoSpecSummary = ""
     danmakuCount = 0
@@ -148,33 +182,115 @@ final class TVVideoPlayerController: ObservableObject {
     }
   }
 
-  /// 按遥控器步长调整进度。
+  /// 连续按左右键只提交最后一次跳转，预览任务不阻塞正片播放。
   func seek(by seconds: Double) {
     guard let engine, durationSec > 0 else { return }
-    let target = max(0, min(durationSec, currentTimeSec + seconds))
-    currentTimeSec = target
-    Task {
-      await engine.seek(to: target)
-      danmakuOverlay?.syncPlayback(
-        positionMs: Int(target * 1000), isPlaying: isPlaying, playbackRate: 1.0)
+    let target = max(0, min(durationSec, (seekTarget ?? currentTimeSec) + seconds))
+    cancelPreview()
+    seekTarget = target
+    #if !AETHER_ENGINE_LEGACY
+      previewTask = Task { [weak self] in
+        try? await Task.sleep(for: .milliseconds(85))
+        guard !Task.isCancelled, self?.engine === engine,
+          let frame = await engine.scrubThumbnail(atSeconds: target),
+          !Task.isCancelled, self?.engine === engine, self?.seekTarget == target
+        else { return }
+        self?.preview = UIImage(cgImage: frame)
+      }
+    #endif
+    seekTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(450))
+      guard !Task.isCancelled, self?.engine === engine else { return }
+      self?.seek(toSeconds: target)
     }
+  }
+
+  /// 停止和切集必须同时撤销预览和待提交的跳转。
+  private func cancelPreview() {
+    seekTask?.cancel()
+    previewTask?.cancel()
+    preview = nil
+    seekTarget = nil
   }
 
   /// 跳至指定章节或进度。
   func seek(toSeconds target: Double) {
+    cancelPreview()
     guard let engine, durationSec > 0 else { return }
     let clamped = max(0, min(durationSec, target))
     currentTimeSec = clamped
-    Task {
+    seekTask = Task { [weak self] in
       await engine.seek(to: clamped)
-      danmakuOverlay?.syncPlayback(
-        positionMs: Int(clamped * 1000), isPlaying: isPlaying, playbackRate: 1.0)
+      guard let self, !Task.isCancelled, self.engine === engine else { return }
+      self.danmakuOverlay?.syncPlayback(
+        positionMs: Int(clamped * 1000), isPlaying: self.isPlaying,
+        playbackRate: Double(self.playbackSpeed))
     }
+  }
+
+  /// 倍速不超过当前播放路径的上限。
+  func setSpeed(_ rate: Float) {
+    guard let engine else { return }
+    playbackSpeed = min(rate, engine.maxSupportedRate)
+    engine.setRate(playbackSpeed)
+  }
+
+  /// 以毫秒调整字幕或音频，保留每个播放会话独立的校准值。
+  func adjustDelay(audio: Bool, milliseconds: Int) {
+    if audio {
+      #if !AETHER_ENGINE_LEGACY
+        audioDelay = min(2000, max(-2000, audioDelay + milliseconds))
+        engine?.setAudioDelay(Double(audioDelay) / 1000)
+      #endif
+    } else {
+      subtitleDelay = min(10000, max(-10000, subtitleDelay + milliseconds))
+      #if !AETHER_ENGINE_LEGACY
+        engine?.setSoftwareSubtitleDelay(Double(subtitleDelay) / 1000)
+      #endif
+    }
+  }
+
+  /// 第二字幕仅用于本次播放，不会改变用户的主字幕偏好。
+  func selectSecondary(_ index: Int?) {
+    #if !AETHER_ENGINE_LEGACY
+      guard let engine else { return }
+      if let index, index != engine.activeSubtitleTrackIndex {
+        engine.selectSecondarySubtitleTrack(index: index)
+        secondary = index
+      } else {
+        engine.clearSecondarySubtitle()
+        secondary = nil
+      }
+    #endif
+  }
+
+  /// 原盘附加标题独立播放，避免覆盖正片进度或触发连播。
+  func selectDiscTitle(_ id: Int) {
+    #if !AETHER_ENGINE_LEGACY
+      guard let engine, engine.selectedDiscTitle?.id != id else { return }
+      cancelPreview()
+      if hasReportedStart { reportProgress(event: "stopped") }
+      hasReportedStart = false
+      playingExtra = true
+      upNextSecondsLeft = nil
+      chapters = []
+      currentTimeSec = 0
+      appliedAudio = false
+      appliedSubtitle = false
+      pickedAudio = false
+      pickedSubtitle = false
+      selectSecondary(nil)
+      engine.selectTitle(id: id)
+    #endif
   }
 
   /// 切换引擎内的音轨。
   func selectAudioTrack(id: String) {
     guard let idx = Int(id), let engine else { return }
+    pickedAudio = true
+    if let track = audioTracks.first(where: { $0.id == id }) {
+      trackMemory?.remember(track.semantic, audio: true)
+    }
     engine.selectAudioTrack(index: idx)
     refreshTracks()
   }
@@ -182,9 +298,16 @@ final class TVVideoPlayerController: ObservableObject {
   /// 切换字幕，空标识表示关闭。
   func selectSubtitleTrack(id: String?) {
     guard let engine else { return }
+    pickedSubtitle = true
     if let id, let idx = Int(id) {
+      if secondary == idx { selectSecondary(nil) }
+      if let track = subtitleTracks.first(where: { $0.id == id }) {
+        trackMemory?.remember(track.semantic, audio: false)
+      }
       engine.selectSubtitleTrack(index: idx)
     } else {
+      trackMemory?.remember(nil, audio: false)
+      selectSecondary(nil)
       engine.clearSubtitle()
     }
     refreshTracks()
@@ -207,6 +330,8 @@ final class TVVideoPlayerController: ObservableObject {
   func stop() {
     guard !didStop else { return }
     didStop = true
+    cancelPreview()
+    trackMemory = nil
     loadTask?.cancel()
     loadTask = nil
     clockTimer?.invalidate()
@@ -234,11 +359,39 @@ final class TVVideoPlayerController: ObservableObject {
       isBuffering = false
       return
     }
+    trackMemory = api.makeTrackMemory()
+    if let memory = trackMemory {
+      Task { [weak self] in
+        let original = memory.preference
+        await memory.refresh()
+        guard let self, self.trackMemory === memory, !self.didStop,
+          original != memory.preference
+        else { return }
+        self.appliedAudio = false
+        self.appliedSubtitle = false
+        self.refreshTracks()
+      }
+    }
     do {
-      let info = try await api.fetchStreamInfo(itemID: request.itemID, server: request.server)
+      var source = request.edition?.explicitSourceID(for: request.itemID, server: request.server)
+      if source == nil, let edition = request.edition,
+        let detail = try? await api.fetchMediaServerDetail(
+          server: request.server, itemID: request.itemID)
+      {
+        source = edition.match(detail.mediaSources)?.id
+      }
+      try Task.checkCancellation()
+      let info = try await api.fetchStreamInfo(
+        itemID: request.itemID, server: request.server, mediaSourceID: source)
+      guard !Task.isCancelled else { return }
+      if let source, let delivered = info.mediaSourceID, !delivered.isEmpty, source != delivered {
+        errorMessage = "所选版本不可用，请返回详情切换版本"
+        isBuffering = false
+        return
+      }
       guard !Task.isCancelled else { return }
       currentStreamInfo = info
-      chapters = info.chapters ?? []
+      chapters = (info.chapters ?? []).sorted { $0.startMs < $1.startMs }
       if let d = info.durationMs, d > 0 {
         durationSec = Double(d) / 1000.0
       }
@@ -299,7 +452,7 @@ final class TVVideoPlayerController: ObservableObject {
       await openRoute(orderedRoutes[0], startSec: startSec, allRoutes: orderedRoutes)
     } catch {
       guard !Task.isCancelled else { return }
-      errorMessage = "无法解析播放流：\(error.localizedDescription)"
+      errorMessage = "无法解析播放流，请检查所选版本和媒体服务器连接"
       isBuffering = false
     }
   }
@@ -307,15 +460,23 @@ final class TVVideoPlayerController: ObservableObject {
   /// 只向当前 MoviePilot 实例传递资源凭据，字幕文件格式从后端标识推断。
   private func externalSubtitles() -> [ExternalSubtitleTrack] {
     guard let base = TVSessionManager.shared.activeServerAddress?.url,
-      let origin = TVSessionManager.shared.activeOrigin else { return [] }
+      let origin = TVSessionManager.shared.activeOrigin
+    else { return [] }
     return (currentStreamInfo?.subtitles ?? []).compactMap { sub in
-      guard let raw = sub.url, !raw.isEmpty, let url = URL(string: raw, relativeTo: base)?.absoluteURL,
-        WebOrigin(url: url) == origin else { return nil }
+      guard let raw = sub.url, !raw.isEmpty,
+        let url = URL(string: raw, relativeTo: base)?.absoluteURL,
+        WebOrigin(url: url) == origin
+      else { return nil }
       var headers: [String: String] = [:]
-      if let token = TVSessionManager.shared.activeToken { headers["Authorization"] = "Bearer \(token)" }
-      if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url) { headers["Cookie"] = cookie }
+      if let token = TVSessionManager.shared.activeToken {
+        headers["Authorization"] = "Bearer \(token)"
+      }
+      if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url) {
+        headers["Cookie"] = cookie
+      }
       let ext = (sub.id as NSString).pathExtension
-      return ExternalSubtitleTrack(url: url, name: sub.label, language: sub.language,
+      return ExternalSubtitleTrack(
+        url: url, name: sub.label, language: sub.language,
         httpHeaders: headers, formatHint: ext.isEmpty ? nil : ext)
     }
   }
@@ -339,6 +500,10 @@ final class TVVideoPlayerController: ObservableObject {
     let useSoftware = forceSoftware || TVPreferencesStore.shared.forceSoftwareDecoding
     let url = prepared.url
     routeLabel = route.kind.labelKey
+    routeKind = route.kind
+    softwareDecode = useSoftware
+    appliedAudio = false
+    appliedSubtitle = false
 
     var headers = prepared.headers
     let needsInstanceAuth =
@@ -350,7 +515,8 @@ final class TVVideoPlayerController: ObservableObject {
       targetOrigin == origin
     {
       headers["Authorization"] = "Bearer \(token)"
-      if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url), !cookie.isEmpty {
+      if let cookie = TVSessionManager.shared.currentResourceCookieHeader(for: url), !cookie.isEmpty
+      {
         headers["Cookie"] = cookie
       }
     }
@@ -359,15 +525,26 @@ final class TVVideoPlayerController: ObservableObject {
       proxy?.close()
       proxy = nil
       let playbackURL: URL
-      if !url.isFileURL && !headers.isEmpty {
+      let suffix = url.pathExtension.lowercased()
+      let iso =
+        currentStreamInfo?.fileName?.lowercased().hasSuffix(".iso") == true || suffix == "iso"
+      let probe =
+        !iso && currentStreamInfo?.fileName?.lowercased().hasSuffix(".strm") == true
+        && !["mp4", "mkv", "ts", "m2ts", "webm", "m3u8"].contains(suffix)
+      if !url.isFileURL && (!headers.isEmpty || (iso && suffix != "iso") || probe) {
         let lp = try LoopbackAuthProxy(
           target: url,
           headers: headers,
-          isoImage: false,
+          isoImage: iso,
           allowSelfSignedTLS: TVSessionManager.shared.allowsPlaybackTrust(for: url)
         )
         proxy = lp
-        playbackURL = try await Task.detached { try lp.start() }.value
+        let local = try await Task.detached { try lp.start() }.value
+        if probe, await LoopbackAuthProxy.hasUDFVolume(at: local) {
+          playbackURL = local.deletingPathExtension().appendingPathExtension("iso")
+        } else {
+          playbackURL = local
+        }
       } else {
         playbackURL = url
       }
@@ -383,6 +560,7 @@ final class TVVideoPlayerController: ObservableObject {
 
       // LoopbackAuthProxy 已负责同源头注入，仅直连非代理地址时再透传 options.httpHeaders
       var options = LoadOptions(audioOnly: false)
+      PlaybackEnginePreferences.applyCinemaOptions(&options)
       options.autoplay = true
       options.preferredDecodePath = useSoftware ? .software : .automatic
       options.prepareNativeSubtitles = true
@@ -392,13 +570,17 @@ final class TVVideoPlayerController: ObservableObject {
       }
       options.forwardBufferSegments = TVPreferencesStore.shared.useLargeBuffer ? 25 : nil
       let targetForEngine = (proxy != nil) ? playbackURL : url
-      try await eng.load(url: targetForEngine, startPosition: startSec > 1 ? startSec : nil, options: options)
+      try await eng.load(
+        url: targetForEngine, startPosition: startSec > 1 ? startSec : nil, options: options)
       guard !Task.isCancelled, engine === eng, !didStop else { return }
       eng.play()
+      setSpeed(playbackSpeed)
+      adjustDelay(audio: true, milliseconds: 0)
+      adjustDelay(audio: false, milliseconds: 0)
       isBuffering = false
       refreshTracks()
       startTimers(allRoutes: allRoutes, startSec: startSec, software: useSoftware)
-      if !hasReportedStart {
+      if !hasReportedStart && !playingExtra {
         hasReportedStart = true
         reportProgress(event: "started")
       }
@@ -415,6 +597,7 @@ final class TVVideoPlayerController: ObservableObject {
     allRoutes: [PlaybackRouteCandidate], startSec: Double, retrySoftware: Bool = false
   ) {
     guard !didStop, allRoutes.indices.contains(fallbackIndex) else { return }
+    cancelPreview()
     loadTask?.cancel()
     clockTimer?.invalidate()
     progressReportTimer?.invalidate()
@@ -461,6 +644,7 @@ final class TVVideoPlayerController: ObservableObject {
           self.isPlaying = true
           self.isBuffering = false
           self.refreshSpecSummary()
+          self.refreshTracks()
         case .paused:
           self.isPlaying = false
           self.isBuffering = false
@@ -471,11 +655,12 @@ final class TVVideoPlayerController: ObservableObject {
           if self.durationSec > 0 { self.currentTimeSec = self.durationSec }
           self.reportProgress(event: "stopped")
           self.hasReportedStart = false
-          if TVPreferencesStore.shared.autoPlayNextEpisode {
+          if !self.playingExtra && TVPreferencesStore.shared.autoPlayNextEpisode {
             self.onRequestNextEpisode?()
           }
         case .error:
-          let starting = !eng.hasFirstFrameReadyForDisplay || !self.hasReportedStart
+          let starting =
+            !eng.hasFirstFrameReadyForDisplay || !self.hasReportedStart
             || self.currentTimeSec <= startSec + 2
           if starting || !software {
             let resume = self.hasReportedStart ? self.currentTimeSec : startSec
@@ -496,6 +681,23 @@ final class TVVideoPlayerController: ObservableObject {
       .sink { [weak self] _, _ in self?.refreshTracks() }
       .store(in: &subscriptions)
 
+    #if !AETHER_ENGINE_LEGACY
+      eng.$discChapters.combineLatest(eng.$mediaChapters)
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self, weak eng] disc, media in
+          guard let self, self.engine === eng,
+            self.playingExtra || self.currentStreamInfo?.chapters?.isEmpty != false
+          else { return }
+          self.chapters = (disc.isEmpty ? media : disc).compactMap { chapter in
+            guard chapter.startSeconds.isFinite, (0...31_536_000).contains(chapter.startSeconds)
+            else { return nil }
+            return TVPlaybackChapter(
+              startMs: Int(chapter.startSeconds * 1000), title: chapter.name, imageUrl: nil)
+          }
+        }
+        .store(in: &subscriptions)
+    #endif
+
     Publishers.CombineLatest3(eng.$subtitleCues, eng.clock.$sourceTime, eng.clock.$currentTime)
       .receive(on: DispatchQueue.main)
       .sink { [weak self] cues, sourceTime, currentTime in
@@ -503,8 +705,19 @@ final class TVVideoPlayerController: ObservableObject {
         let isSidecar = eng.subtitleTracks.contains {
           $0.isExternal && $0.id == eng.activeSubtitleTrackIndex
         }
-        let t = isSidecar ? currentTime : sourceTime
-        overlay.render(cues.filter { $0.startTime <= t && t < $0.endTime })
+        let delay = Double(self.subtitleDelay) / 1000
+        let t = (isSidecar ? currentTime : sourceTime) - delay
+        var visible = cues.filter { $0.startTime <= t && t < $0.endTime }
+        #if !AETHER_ENGINE_LEGACY
+          let external = eng.subtitleTracks.contains {
+            $0.isExternal && $0.id == eng.activeSecondarySubtitleTrackIndex
+          }
+          let second = (external ? currentTime : sourceTime) - delay
+          visible += eng.secondarySubtitleCues.filter {
+            $0.startTime <= second && second < $0.endTime
+          }
+        #endif
+        overlay.render(visible)
       }
       .store(in: &subscriptions)
   }
@@ -513,14 +726,29 @@ final class TVVideoPlayerController: ObservableObject {
   private func refreshTracks() {
     guard let eng = engine else { return }
     audioTracks = eng.audioTracks.map {
-      EngineTrack(
-        id: String($0.id), label: $0.name, language: $0.language,
-        isSelected: $0.id == eng.activeAudioTrackIndex)
+      EngineTrack(track: $0, selected: $0.id == eng.activeAudioTrackIndex)
     }
     subtitleTracks = eng.subtitleTracks.map {
-      EngineTrack(
-        id: String($0.id), label: $0.name, language: $0.language,
-        isSelected: $0.id == eng.activeSubtitleTrackIndex)
+      EngineTrack(track: $0, selected: $0.id == eng.activeSubtitleTrackIndex)
+    }
+    guard !isBuffering else { return }
+    let prefs = trackMemory?.preference ?? PlaybackTrackPreference()
+    if !pickedAudio, !appliedAudio, let index = prefs.audioIndex(in: audioTracks.map(\.semantic)) {
+      appliedAudio = true
+      if !audioTracks[index].isSelected { eng.selectAudioTrack(index: eng.audioTracks[index].id) }
+    }
+    guard !pickedSubtitle, !appliedSubtitle, !subtitleTracks.isEmpty else { return }
+    if prefs.subtitleLanguage == "off" {
+      appliedSubtitle = true
+      eng.clearSubtitle()
+    } else if let index = prefs.subtitleIndex(
+      in: subtitleTracks.map(\.semantic),
+      preferChinese: TVPreferencesStore.shared.preferChineseSubtitle)
+    {
+      appliedSubtitle = true
+      if !subtitleTracks[index].isSelected {
+        eng.selectSubtitleTrack(index: eng.subtitleTracks[index].id)
+      }
     }
   }
 
@@ -545,7 +773,8 @@ final class TVVideoPlayerController: ObservableObject {
   /// 路由内重试复用同一个播放会话，不重复发送 started。
   private func startTimers(allRoutes: [PlaybackRouteCandidate], startSec: Double, software: Bool) {
     clockTimer?.invalidate()
-    clockTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self, weak engine] _ in
+    clockTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) {
+      [weak self, weak engine] _ in
       Task { @MainActor in
         guard let self, let eng = engine, self.engine === eng, !self.didStop else { return }
         if self.firstFrame.timedOut(
@@ -560,10 +789,11 @@ final class TVVideoPlayerController: ObservableObject {
         self.danmakuOverlay?.syncPlayback(
           positionMs: Int(self.currentTimeSec * 1000),
           isPlaying: self.isPlaying,
-          playbackRate: 1.0
+          playbackRate: Double(self.playbackSpeed)
         )
         // 片尾 30 秒倒计时连播提示
-        if let req = self.currentRequest, req.currentIndex + 1 < req.queue.count,
+        if !self.playingExtra, let req = self.currentRequest,
+          req.currentIndex + 1 < req.queue.count,
           self.durationSec > 60
         {
           let remain = Int((self.durationSec - self.currentTimeSec).rounded())
@@ -577,7 +807,8 @@ final class TVVideoPlayerController: ObservableObject {
     }
 
     progressReportTimer?.invalidate()
-    progressReportTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) { [weak self] _ in
+    progressReportTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: true) {
+      [weak self] _ in
       Task { @MainActor in
         guard let self, self.hasReportedStart else { return }
         self.reportProgress(event: self.isPlaying ? "playing" : "paused")
@@ -628,6 +859,7 @@ final class TVVideoPlayerController: ObservableObject {
 private struct TVPlayerSurfaceContainer: UIViewRepresentable {
   let controller: TVVideoPlayerController
 
+  /// 组合图像、字幕和弹幕渲染图层。
   func makeUIView(context: Context) -> UIView {
     let container = UIView(frame: .zero)
     container.backgroundColor = .black
@@ -654,6 +886,7 @@ private struct TVPlayerSurfaceContainer: UIViewRepresentable {
     return container
   }
 
+  /// 刷新界面时复用视频引擎。
   func updateUIView(_ uiView: UIView, context: Context) {
     if let videoView = uiView.subviews.first as? AetherPlayerView {
       controller.bindView(videoView)
@@ -663,9 +896,13 @@ private struct TVPlayerSurfaceContainer: UIViewRepresentable {
 
 /// TV 全屏播放器界面：纯净无框顶部信息条 + 章节进度轨 + tvOS Info Shelf 抽屉。
 struct TVPlayerView: View {
+  /// 遥控器信息栏。
   enum ShelfTab: String, CaseIterable, Identifiable {
     case info = "信息"
     case tracks = "音轨与字幕"
+    case adjustments = "音画"
+    case chapters = "章节与标题"
+    case diagnostics = "诊断"
     case episodes = "选集"
     case danmaku = "弹幕"
     var id: String { rawValue }
@@ -680,6 +917,10 @@ struct TVPlayerView: View {
   @State private var activeShelfTab: ShelfTab = .info
   @State private var hudHideTask: Task<Void, Never>?
 
+  @State private var diagnosticText = ""
+  @State private var diagnosticImage: UIImage?
+
+  /// 固定队列和关闭回调。
   init(request: TVPlaybackRequest, onClose: @escaping () -> Void) {
     _request = State(initialValue: request)
     self.onClose = onClose
@@ -715,6 +956,20 @@ struct TVPlayerView: View {
       if showHUD {
         hudOverlay
           .transition(.opacity)
+      }
+
+      if !showShelf, let skip = controller.skipWindow {
+        VStack {
+          Spacer()
+          HStack {
+            Button(skip.label) { controller.seek(toSeconds: Double(skip.endMs) / 1000) }
+              .buttonStyle(
+                TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 10))
+            Spacer()
+          }
+          .padding(.leading, 80)
+        }
+        .padding(.bottom, 204)
       }
 
       // 片尾自动连播倒计时提示卡
@@ -762,6 +1017,7 @@ struct TVPlayerView: View {
     }
     .onDisappear {
       hudHideTask?.cancel()
+      controller.onRequestNextEpisode = nil
       controller.stop()
     }
     .onPlayPauseCommand {
@@ -805,7 +1061,8 @@ struct TVPlayerView: View {
             Image(systemName: "chevron.left")
               .font(.system(size: 24, weight: .semibold))
           }
-          .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 12))
+          .buttonStyle(
+            TVPillButtonStyle(variant: .glass, horizontalPadding: 18, verticalPadding: 12))
 
           VStack(alignment: .leading, spacing: 6) {
             Text(controller.title)
@@ -865,6 +1122,15 @@ struct TVPlayerView: View {
 
       // 底部章节进度条 + Info Shelf
       VStack(alignment: .leading, spacing: 20) {
+        if let target = controller.seekTarget {
+          HStack {
+            if let preview = controller.preview {
+              Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit).frame(
+                width: 290, height: 162)
+            }
+            Text(TVFormatters.duration(seconds: Int(target))).monospacedDigit()
+          }
+        }
         progressBarWithChapters
 
         if showShelf {
@@ -880,7 +1146,8 @@ struct TVPlayerView: View {
             } label: {
               Label("展开信息面板", systemImage: "chevron.up")
             }
-            .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 10))
+            .buttonStyle(
+              TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 10))
           }
         }
       }
@@ -919,12 +1186,15 @@ struct TVPlayerView: View {
       }
 
       GeometryReader { geo in
-        let ratio = controller.durationSec > 0 ? min(1, controller.currentTimeSec / controller.durationSec) : 0
+        let ratio =
+          controller.durationSec > 0
+          ? min(1, (controller.seekTarget ?? controller.currentTimeSec) / controller.durationSec)
+          : 0
         ZStack(alignment: .leading) {
           Capsule().fill(Color.white.opacity(0.24)).frame(height: 8)
           Capsule().fill(Color.white).frame(width: max(8, geo.size.width * ratio), height: 8)
           if controller.durationSec > 0 {
-            ForEach(controller.chapters, id: \.startMs) { ch in
+            ForEach(Array(controller.chapters.enumerated()), id: \.offset) { _, ch in
               let pos = min(1, max(0, Double(ch.startMs) / 1000.0 / controller.durationSec))
               Circle()
                 .fill(Color.white.opacity(0.9))
@@ -943,17 +1213,22 @@ struct TVPlayerView: View {
       HStack(spacing: 12) {
         HStack(spacing: 4) {
           ForEach(ShelfTab.allCases) { tab in
-            if tab == .episodes && request.queue.count <= 1 { EmptyView() }
-            else if tab == .danmaku && !controller.danmakuAvailable { EmptyView() }
-            else {
-              Button(tab.rawValue) { activeShelfTab = tab }
-                .buttonStyle(
-                  TVTabItemButtonStyle(
-                    isSelected: activeShelfTab == tab,
-                    horizontalPadding: 20,
-                    verticalPadding: 9
-                  )
+            if tab == .episodes && request.queue.count <= 1 {
+              EmptyView()
+            } else if tab == .danmaku && !controller.danmakuAvailable {
+              EmptyView()
+            } else {
+              Button(tab.rawValue) {
+                activeShelfTab = tab
+                if tab == .diagnostics { refreshDiagnostics() }
+              }
+              .buttonStyle(
+                TVTabItemButtonStyle(
+                  isSelected: activeShelfTab == tab,
+                  horizontalPadding: 20,
+                  verticalPadding: 9
                 )
+              )
             }
           }
         }
@@ -983,11 +1258,13 @@ struct TVPlayerView: View {
           Button(controller.aspectFill ? "画面：铺满裁剪" : "画面：等比适应") {
             controller.toggleAspectFill()
           }
-          .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 10))
+          .buttonStyle(
+            TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 10))
           Button(controller.isPlaying ? "暂停" : "播放") {
             controller.togglePlayPause()
           }
-          .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 26, verticalPadding: 10))
+          .buttonStyle(
+            TVPillButtonStyle(variant: .primary, horizontalPadding: 26, verticalPadding: 10))
         }
 
       case .tracks:
@@ -1020,7 +1297,8 @@ struct TVPlayerView: View {
                 Button("关闭") { controller.selectSubtitleTrack(id: nil) }
                   .buttonStyle(
                     TVPillButtonStyle(
-                      variant: controller.subtitleTracks.contains(where: \.isSelected) ? .glass : .selected,
+                      variant: controller.subtitleTracks.contains(where: \.isSelected)
+                        ? .glass : .selected,
                       horizontalPadding: 20,
                       verticalPadding: 9
                     )
@@ -1036,6 +1314,28 @@ struct TVPlayerView: View {
                     )
                 }
               }
+            }
+          }
+        }
+
+      case .adjustments:
+        adjustmentsShelf
+      case .chapters:
+        chaptersShelf
+      case .diagnostics:
+        HStack(spacing: 30) {
+          Text(diagnosticText).font(.system(size: 19, design: .monospaced))
+          Spacer()
+          Button("刷新数据") { refreshDiagnostics() }
+            .buttonStyle(
+              TVPillButtonStyle(variant: .glass, horizontalPadding: 22, verticalPadding: 10))
+          if let diagnosticImage {
+            VStack {
+              Image(uiImage: diagnosticImage).interpolation(.none).resizable().frame(
+                width: 256, height: 256
+              )
+              .padding(14).background(.white)
+              Text("扫码复制脱敏诊断").font(.system(size: 18))
             }
           }
         }
@@ -1078,6 +1378,94 @@ struct TVPlayerView: View {
     .tvLiquidGlass(cornerRadius: 28, tintOpacity: 0.14, rimOpacity: 0.28, shadowOpacity: 0.50)
   }
 
+  /// 扫码内容与展示内容保持同一时间快照，不包含会话信息和片源地址。
+  private func refreshDiagnostics() {
+    diagnosticText = controller.diagnostics
+    diagnosticImage = TVSessionManager.generateQRCode(from: diagnosticText)
+  }
+
+  private var adjustmentsShelf: some View {
+    VStack(alignment: .leading, spacing: 18) {
+      HStack(spacing: 14) {
+        ForEach([Float(0.75), 1, 1.25, 1.5, 2], id: \.self) { rate in
+          Button("\(String(format: "%g", rate))×") { controller.setSpeed(rate) }
+            .buttonStyle(
+              TVPillButtonStyle(
+                variant: rate == controller.playbackSpeed ? .selected : .glass,
+                horizontalPadding: 20, verticalPadding: 9))
+        }
+      }
+      HStack(spacing: 18) {
+        Button("字幕 −") { controller.adjustDelay(audio: false, milliseconds: -100) }
+        Text("\(controller.subtitleDelay) ms").monospacedDigit()
+        Button("字幕 +") { controller.adjustDelay(audio: false, milliseconds: 100) }
+        #if !AETHER_ENGINE_LEGACY
+          Button("音频 −") { controller.adjustDelay(audio: true, milliseconds: -100) }
+          Text("\(controller.audioDelay) ms").monospacedDigit()
+          Button("音频 +") { controller.adjustDelay(audio: true, milliseconds: 100) }
+        #endif
+      }
+      .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 9))
+      #if !AETHER_ENGINE_LEGACY
+        if controller.subtitleTracks.count > 1 {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+              Text("第二字幕")
+              Button("关闭") { controller.selectSecondary(nil) }
+              ForEach(controller.subtitleTracks.filter { !$0.isSelected }) { track in
+                Button(track.label) { controller.selectSecondary(Int(track.id)) }
+                  .buttonStyle(
+                    TVPillButtonStyle(
+                      variant: controller.secondary == Int(track.id) ? .selected : .glass,
+                      horizontalPadding: 20, verticalPadding: 9))
+              }
+            }
+            .buttonStyle(
+              TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 9))
+          }
+        }
+      #endif
+    }
+  }
+
+  private var chaptersShelf: some View {
+    VStack(alignment: .leading, spacing: 20) {
+      #if !AETHER_ENGINE_LEGACY
+        if let titles = controller.engine?.discTitles, titles.count > 1 {
+          ScrollView(.horizontal, showsIndicators: false) {
+            HStack {
+              ForEach(titles) { title in
+                Button(
+                  "\(title.name) · \(TVFormatters.duration(seconds: Int(title.durationSeconds)))"
+                ) {
+                  controller.selectDiscTitle(title.id)
+                }
+              }
+            }
+          }
+        }
+      #endif
+      if controller.chapters.isEmpty {
+        Text("当前片源没有章节")
+      } else {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack {
+            ForEach(Array(controller.chapters.enumerated()), id: \.offset) { index, chapter in
+              let title = chapter.title.flatMap { $0.isEmpty ? nil : $0 } ?? "第 \(index + 1) 章"
+              Button(title) {
+                controller.seek(toSeconds: Double(chapter.startMs) / 1000)
+                showShelf = false
+                scheduleHUDHide()
+              }
+            }
+          }
+        }
+      }
+    }
+    .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 9))
+  }
+
+  /// 切集保留画质偏好，不复用上一集的断点。
   private func playQueueItem(at idx: Int) {
     guard request.queue.indices.contains(idx) else { return }
     let next = request.queue[idx]
@@ -1089,18 +1477,21 @@ struct TVPlayerView: View {
       artworkURL: next.artworkURL,
       queue: request.queue,
       currentIndex: idx,
-      startPositionMs: 0
+      startPositionMs: next.startPositionMs,
+      edition: request.edition
     )
     request = updated
     controller.start(request: updated)
     showShelf = false
   }
 
+  /// 用户操作时展示控制栏。
   private func revealHUD() {
     withAnimation(.easeInOut(duration: 0.18)) { showHUD = true }
     scheduleHUDHide()
   }
 
+  /// 播放中无操作时隐藏控制栏。
   private func scheduleHUDHide() {
     if ProcessInfo.processInfo.environment["MP_TV_KEEP_PLAYER_HUD"] == "1" { return }
     hudHideTask?.cancel()

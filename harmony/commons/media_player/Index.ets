@@ -65,3 +65,6 @@ export {
 } from './src/main/ets/NativeMediaPlayerView';
 
 export { HarmonyEnhancedPlayerController } from './src/main/ets/engine/HarmonyEnhancedPlayerController';
+export {
+  markSeasonTail, editionSignature, recommendedEdition, supportsHdr, playbackEditionLabel
+} from './src/main/ets/PlaybackContinuity';

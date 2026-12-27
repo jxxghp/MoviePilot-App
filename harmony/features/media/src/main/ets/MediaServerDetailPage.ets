@@ -47,6 +47,7 @@ import {
   HarmonyDynamicLight
 } from '@moviepilot/design_system';
 import {
+  markSeasonTail, editionSignature, playbackEditionLabel, recommendedEdition, supportsHdr,
   HarmonyPlaybackRequest,
   HarmonyQueueItem,
   formatMediaDurationMs,
@@ -374,7 +375,8 @@ export struct HarmonyMediaServerDetailPage {
       if (typeof fetched.favorite === 'boolean') {
         this.isFavorited = fetched.favorite;
       }
-      this.prePlayState.applyDetail(fetched.itemId, fetched.mediaSources, PlaybackPreferencesStore.getPreferZhSub());
+      this.prePlayState.applyDetail(fetched.itemId, fetched.mediaSources, PlaybackPreferencesStore.getPreferZhSub(),
+        recommendedEdition(fetched.mediaSources, '', supportsHdr()));
       this.syncPrePlayUiState();
       this.loading = false;
 
@@ -592,7 +594,8 @@ export struct HarmonyMediaServerDetailPage {
           epItemId,
           epDetail.mediaSources,
           activate,
-          PlaybackPreferencesStore.getPreferZhSub()
+          PlaybackPreferencesStore.getPreferZhSub(),
+          recommendedEdition(epDetail.mediaSources, '', supportsHdr())
         );
         this.syncPrePlayUiState();
         return epDetail.mediaSources;
@@ -690,6 +693,8 @@ export struct HarmonyMediaServerDetailPage {
 
   /** 从所选分集、版本或分段起播，分卷由播放器统一展开。 */
   private async playTargetItem(overrideItemId?: string, overrideTitle?: string, overrideSubtitle?: string, partItemId?: string): Promise<void> {
+    const epoch = ++this.playRequestSeq;
+    const account = MoviePilotRepository.shared().settingsSessionGeneration();
     const srv = this.targetServer();
     const isAlbum = this.isMusicAlbum(this.detail);
     const isTv = this.isSeriesOrSeason(this.detail);
@@ -732,7 +737,7 @@ export struct HarmonyMediaServerDetailPage {
     const disableSubtitles: boolean = resolved ? resolved.disableSubtitles : false;
 
     const queue: HarmonyQueueItem[] = [];
-    if ((isTv || isAlbum) && this.episodes.length > 1) {
+    if ((isTv || isAlbum) && this.episodes.length > 0) {
       for (let i = 0; i < this.episodes.length; i++) {
         const ep = this.episodes[i];
         const epNumPrefix = (!isAlbum && ep.episodeNumber > 0)
@@ -753,9 +758,15 @@ export struct HarmonyMediaServerDetailPage {
       }
     }
 
+    if (isTv && this.detail && queue.length > 0) {
+      markSeasonTail(queue, this.detail.itemId, this.currentSeasonNumber() ?? 0, this.seasons);
+    }
+    const includeQueue = queue.length > 1 || (queue.length === 1 && !!queue[0].remainingSeasons);
     try {
       const streamInfo = await MoviePilotRepository.shared().fetchVideoStreamInfo(playId, srv, mediaSourceId);
-      if (streamInfo && streamInfo.contentUrl.length > 0) {
+      if (epoch !== this.playRequestSeq || account !== MoviePilotRepository.shared().settingsSessionGeneration()) { return; }
+      if (streamInfo && streamInfo.contentUrl.length > 0 &&
+        (!mediaSourceId || !streamInfo.mediaSourceId || mediaSourceId === streamInfo.mediaSourceId)) {
         let preferredExternalSubUrl: string | undefined = undefined;
         if (selectedSubIdHint.length > 0 && streamInfo.subtitles.length > 0) {
           const hitExt = streamInfo.subtitles.find((s) => s.subtitleId === selectedSubIdHint);
@@ -783,21 +794,31 @@ export struct HarmonyMediaServerDetailPage {
             preferredSubLang: preferredSubLang,
             preferredExternalSubUrl: preferredExternalSubUrl,
             disableSubtitles: disableSubtitles,
-            queue: queue.length > 1 ? queue : undefined,
-            queueIndex: queue.length > 1 ? queueIndex : undefined,
-            overrideResumeMs: resumeOverride,
+            queue: includeQueue ? queue : undefined,
+            queueIndex: includeQueue ? queueIndex : undefined,
+            overrideResumeMs: streamInfo.resumePositionMs > 0 ? streamInfo.resumePositionMs : resumeOverride,
             overrideArtworkUrl: artworkOverride
           }
         );
         request.requestedPartItemId = partItemId;
+        if (resolved) {
+          request.editionProfile = editionSignature(resolved.source);
+          request.editionLabel = playbackEditionLabel(resolved.source);
+          request.sourceContainer = resolved.source.container;
+          request.manualAudio = resolved.manualAudio;
+          request.manualSubtitle = resolved.manualSubtitle;
+          request.preferredEmbeddedSubIndex = resolved.preferredEmbeddedSubIndex;
+          if (this.detail?.itemId === playId) { request.editionDetail = this.detail; }
+        }
         this.onPlayMedia(request);
         return;
       }
     } catch {
       // fallback below
     }
+    if (epoch !== this.playRequestSeq || account !== MoviePilotRepository.shared().settingsSessionGeneration()) { return; }
     const fallbackPlayUrl = this.detail ? this.detail.playUrl : this.item.playUrl;
-    if (fallbackPlayUrl.length > 0) {
+    if (!mediaSourceId && fallbackPlayUrl.length > 0) {
       this.onPlayMedia({
         url: fallbackPlayUrl,
         title: playTitle,

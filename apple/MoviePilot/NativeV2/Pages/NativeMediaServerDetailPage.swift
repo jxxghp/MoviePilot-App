@@ -97,6 +97,7 @@ struct NativeMediaServerDetailPage: View {
     detail?.resolvedExternalIdentity ?? parentSeriesDetail?.resolvedExternalIdentity
   }
 
+  @AppStorage("nativeV2.playback.preferCompatibleSDR") private var preferCompatibleSDR = false
   private var preferChineseSubtitle: Bool {
     UserDefaults.standard.object(forKey: "nativeV2.playback.preferChineseSub") as? Bool ?? true
   }
@@ -328,14 +329,26 @@ struct NativeMediaServerDetailPage: View {
       struct CoverageRequest: Encodable {
         let title: String
         let type: String
-        let media_source: String
-        let media_id: String
+        let mediaSource: String
+        let mediaID: String
         let season: Int?
+        /// 保持后端字段名，避免编码器策略影响外部媒体标识。
+        enum CodingKeys: String, CodingKey {
+          case title, type, season
+          case mediaSource = "media_source"
+          case mediaID = "media_id"
+        }
       }
-      guard let body = try? JSONEncoder().encode(CoverageRequest(title: subscriptionBaseTitle(detail),
-        type: external.type, media_source: external.source, media_id: external.mediaID, season: season)),
-        let ep = try? APIEndpoint(path: ["mediaserver", "notexists"], method: .post, body: body, responseContract: .payload),
-        let response = try? await session.requestPayload(ep).value, !Task.isCancelled else { return }
+      guard
+        let body = try? JSONEncoder().encode(
+          CoverageRequest(
+            title: subscriptionBaseTitle(detail),
+            type: external.type, mediaSource: external.source, mediaID: external.mediaID,
+            season: season)),
+        let ep = try? APIEndpoint(
+          path: ["mediaserver", "notexists"], method: .post, body: body, responseContract: .payload),
+        let response = try? await session.requestPayload(ep).value, !Task.isCancelled
+      else { return }
       libraryComplete = MediaSubscriptionCoverage.isComplete(response: response, season: season)
     }
     .sheet(item: $subscriptionDraft) { seed in
@@ -856,7 +869,8 @@ struct NativeMediaServerDetailPage: View {
               subscriptionDraft = NativeSubscribeCreateSeed(
                 name: subscriptionBaseTitle(detail), year: detail.yearText ?? "",
                 mediaType: ext.type, mediaSource: ext.source, mediaID: ext.mediaID,
-                season: ext.type == "电视剧" ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil,
+                season: ext.type == "电视剧"
+                  ? (selectedSeasonNumber ?? detail.seasonNumber ?? 1) : nil,
                 upgrade: libraryComplete == true)
             }
           } label: {
@@ -2942,6 +2956,7 @@ struct NativeMediaServerDetailPage: View {
         bangumiID: nil
       )
       multiRatings = displayedRatings(loaded)
+      prePlayState.preferCompatibleSDR = preferCompatibleSDR
       prePlayState.applyDetail(
         itemID: loaded.itemId,
         mediaSources: loaded.mediaSources,

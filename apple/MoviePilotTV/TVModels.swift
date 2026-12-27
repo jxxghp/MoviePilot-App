@@ -51,7 +51,8 @@ struct TVFlexibleString: Decodable, Sendable, Hashable {
     } else if let intVal = try? container.decode(Int64.self) {
       value = String(intVal)
     } else if let doubleVal = try? container.decode(Double.self) {
-      value = doubleVal.truncatingRemainder(dividingBy: 1) == 0
+      value =
+        doubleVal.truncatingRemainder(dividingBy: 1) == 0
         ? String(Int64(doubleVal))
         : String(doubleVal)
     } else {
@@ -172,7 +173,8 @@ struct TVMediaServerHomeItemDTO: Decodable, Sendable {
   }
 
   func toCard(fallbackServer: String?) -> TVMediaCard {
-    let resolvedID = (itemID?.value.isEmpty == false ? itemID?.value : idScalar?.value) ?? UUID().uuidString
+    let resolvedID =
+      (itemID?.value.isEmpty == false ? itemID?.value : idScalar?.value) ?? UUID().uuidString
     let resolvedServer = (server?.isEmpty == false) ? server : fallbackServer
     return TVMediaCard(
       id: "ms:\(resolvedServer ?? ""):\(resolvedID)",
@@ -362,7 +364,8 @@ struct TVSubscribeItem: Decodable, Identifiable, Hashable, Sendable {
   }
 
   var targetMediaCard: TVMediaCard? {
-    let mSource = mediaSource ?? (tmdbID != nil ? "themoviedb" : (doubanID != nil ? "douban" : "themoviedb"))
+    let mSource =
+      mediaSource ?? (tmdbID != nil ? "themoviedb" : (doubanID != nil ? "douban" : "themoviedb"))
     let mID =
       mediaID?.value.isEmpty == false
       ? mediaID!.value
@@ -569,17 +572,20 @@ private struct TVPlaybackRouteDTO: Decodable, Sendable {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
     kind = try fields.decode(PlaybackRouteKind.self, forKey: .kind)
     url = try fields.decode(String.self, forKey: .url)
-    probeURL = try fields.decodeIfPresent(String.self, forKey: .probeURL)
+    probeURL =
+      try fields.decodeIfPresent(String.self, forKey: .probeURL)
       ?? fields.decodeIfPresent(String.self, forKey: .oldProbeURL)
     headers = try fields.decodeIfPresent([String: String].self, forKey: .headers)
     priority = try fields.decodeIfPresent(Int.self, forKey: .priority)
-    requiresSameOriginAuth = try fields.decodeIfPresent(Bool.self, forKey: .requiresSameOriginAuth)
+    requiresSameOriginAuth =
+      try fields.decodeIfPresent(Bool.self, forKey: .requiresSameOriginAuth)
       ?? fields.decodeIfPresent(Bool.self, forKey: .oldRequiresSameOriginAuth)
   }
 
   /// 为 TV 的视频和音乐播放器生成统一候选对象。
   var candidate: PlaybackRouteCandidate {
-    PlaybackRouteCandidate(kind: kind, url: url, probeUrl: probeURL, headers: headers ?? [:],
+    PlaybackRouteCandidate(
+      kind: kind, url: url, probeUrl: probeURL, headers: headers ?? [:],
       priority: priority ?? 100, requiresSameOriginAuth: requiresSameOriginAuth ?? false)
   }
 }
@@ -683,14 +689,17 @@ struct TVSubtitleOptionDTO: Decodable, Identifiable, Sendable {
   init(from decoder: Decoder) throws {
     let values = try decoder.container(keyedBy: CodingKeys.self)
     url = try values.decodeIfPresent(String.self, forKey: .url)
-    id = try values.decodeIfPresent(String.self, forKey: .subtitleID)
+    id =
+      try values.decodeIfPresent(String.self, forKey: .subtitleID)
       ?? values.decodeIfPresent(String.self, forKey: .id) ?? url ?? ""
-    label = try values.decodeIfPresent(String.self, forKey: .title)
+    label =
+      try values.decodeIfPresent(String.self, forKey: .title)
       ?? values.decodeIfPresent(String.self, forKey: .label)
     language = try values.decodeIfPresent(String.self, forKey: .language)
   }
 }
 
+/// 保存本次播放请求及跨集的画质选择。
 struct TVPlaybackRequest: Identifiable, Sendable {
   let id = UUID()
   let itemID: String
@@ -701,8 +710,10 @@ struct TVPlaybackRequest: Identifiable, Sendable {
   let queue: [TVPlaybackQueueItem]
   let currentIndex: Int
   let startPositionMs: Int
+  var edition: PlaybackEdition? = nil
 }
 
+/// 续播时间属于单个条目，换集时不能沿用上一集的断点。
 struct TVPlaybackQueueItem: Identifiable, Hashable, Sendable {
   let id: String
   let itemID: String
@@ -710,6 +721,7 @@ struct TVPlaybackQueueItem: Identifiable, Hashable, Sendable {
   let title: String
   let subtitle: String?
   let artworkURL: String?
+  var startPositionMs: Int = 0
 }
 
 // MARK: - Top Shelf 共享快照模型

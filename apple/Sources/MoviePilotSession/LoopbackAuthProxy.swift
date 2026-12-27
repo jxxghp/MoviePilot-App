@@ -283,8 +283,11 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
     applyOutboundHeaders(to: &request, for: remoteURL)
     // 关闭传输压缩，保证回写的 `Content-Length` / `Content-Range` 与实际字节一致
     request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-    if let range, !range.isEmpty { request.setValue(range, forHTTPHeaderField: "Range") }
-    if let ifRange, !ifRange.isEmpty { request.setValue(ifRange, forHTTPHeaderField: "If-Range") }
+    // 播放器探测时可能请求头几个字节，必须获取完整清单才能安全改写分片地址。
+    if Self.localStreamExtension(remoteURL) != "m3u8" {
+      if let range, !range.isEmpty { request.setValue(range, forHTTPHeaderField: "Range") }
+      if let ifRange, !ifRange.isEmpty { request.setValue(ifRange, forHTTPHeaderField: "If-Range") }
+    }
 
     exchange.isHead = method == "HEAD"
     let task = session.dataTask(with: request)
@@ -481,9 +484,12 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
 
   // MARK: - HLS 播放列表改写
 
+  /// 兼容没有路径后缀的 MoviePilot 本地媒体库转码清单。
   private static func isPlaylistResponse(_ response: HTTPURLResponse) -> Bool {
     let mime = response.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
-    if mime.contains("mpegurl") { return true }
+    if mime.contains("mpegurl") || response.url.flatMap(localStreamExtension) == "m3u8" {
+      return true
+    }
     let ext = response.url?.pathExtension.lowercased() ?? ""
     return ext == "m3u8" || ext == "m3u"
   }
@@ -573,11 +579,24 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
 
   // MARK: - 工具
 
+  /// 本地媒体库使用无扩展名的同源接口，环回路径需要保留 HLS 和 TS 的媒体类型。
+  private static func localStreamExtension(_ url: URL) -> String? {
+    guard url.path.hasSuffix("/api/v1/mediaserver/stream"),
+      let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+      let source = query.first(where: { $0.name == "media_source_id" })?.value,
+      source.range(of: "^[0-9a-f]{32}_(720|aac|remux)$", options: .regularExpression) != nil,
+      let server = query.first(where: { $0.name == "server" })?.value,
+      server.replacingOccurrences(of: "+", with: " ") == "MoviePilot Local"
+    else { return nil }
+    guard let segment = query.first(where: { $0.name == "segment" })?.value else { return "m3u8" }
+    return segment.range(of: #"^[0-9]{1,7}\.ts$"#, options: .regularExpression) != nil ? "ts" : nil
+  }
+
   /// 生成本机环回地址；保留远端路径的扩展名，满足 FFmpeg HLS 解复用器对分片扩展名的校验。
   private static func localURLString(
     port: UInt16, token: String, target: URL, name: String = "stream", isoImage: Bool = false
   ) -> String {
-    let ext = isoImage ? "iso" : target.pathExtension.lowercased()
+    let ext = isoImage ? "iso" : localStreamExtension(target) ?? target.pathExtension.lowercased()
     let isPlainExtension =
       !ext.isEmpty && ext.count <= 8
       && ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
@@ -632,7 +651,8 @@ extension LoopbackAuthProxy: URLSessionDataDelegate {
   public func urlSession(
     _ session: URLSession,
     didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?)
+    completionHandler:
+      @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?)
       -> Void
   ) {
     if allowSelfSignedTLS, target.scheme?.lowercased() == "https",

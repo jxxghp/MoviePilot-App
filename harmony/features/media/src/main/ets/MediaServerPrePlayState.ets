@@ -22,8 +22,11 @@ export interface HarmonyResolvedPrePlay {
   preferredAudioIndex: number | undefined;
   preferredAudioLang: string | undefined;
   preferredSubLang: string | undefined;
+  preferredEmbeddedSubIndex?: number;
   selectedSubIdHint: string;
   disableSubtitles: boolean;
+  manualAudio: boolean;
+  manualSubtitle: boolean;
 }
 
 /**
@@ -37,6 +40,8 @@ export class HarmonyMediaServerPrePlayState {
   private previewedEpisodeId: string = '';
   private episodeSourcesById: Map<string, MpMediaServerSource[]> = new Map<string, MpMediaServerSource[]>();
   private selectionsByItemId: Map<string, HarmonyPrePlaySelection> = new Map<string, HarmonyPrePlaySelection>();
+  private audioSelections: Set<string> = new Set<string>();
+  private subtitleSelections: Set<string> = new Set<string>();
   private userConfirmedVersionItemIds: Set<string> = new Set<string>();
 
   /** 切换作品详情时重置全部缓存状态。 */
@@ -47,6 +52,8 @@ export class HarmonyMediaServerPrePlayState {
     this.episodeSourcesById.clear();
     this.selectionsByItemId.clear();
     this.userConfirmedVersionItemIds.clear();
+    this.audioSelections.clear();
+    this.subtitleSelections.clear();
   }
 
   /** 当前播前选择区归属的条目 ID（自带媒体源时为条目自身，否则为当前预览分集）。 */
@@ -113,11 +120,11 @@ export class HarmonyMediaServerPrePlayState {
   }
 
   /** 应用主详情条目媒体源；保留同条目仍然有效的已选版本。 */
-  applyDetail(itemId: string, mediaSources: MpMediaServerSource[], preferZhSub: boolean): void {
+  applyDetail(itemId: string, mediaSources: MpMediaServerSource[], preferZhSub: boolean, recommended: number = 0): void {
     this.ownItemId = itemId;
     this.ownSources = mediaSources;
     if (mediaSources.length > 0) {
-      this.reconcileSelection(itemId, mediaSources, preferZhSub);
+      this.reconcileSelection(itemId, mediaSources, preferZhSub, recommended);
     }
   }
 
@@ -131,14 +138,15 @@ export class HarmonyMediaServerPrePlayState {
     episodeId: string,
     sources: MpMediaServerSource[],
     activate: boolean,
-    preferZhSub: boolean
+    preferZhSub: boolean,
+    recommended: number = 0
   ): void {
     this.episodeSourcesById.set(episodeId, sources);
     if (activate) {
       this.previewedEpisodeId = episodeId;
     }
     if (sources.length > 0) {
-      this.reconcileSelection(episodeId, sources, preferZhSub);
+      this.reconcileSelection(episodeId, sources, preferZhSub, recommended);
     } else {
       this.selectionsByItemId.delete(episodeId);
     }
@@ -161,6 +169,8 @@ export class HarmonyMediaServerPrePlayState {
     }
     const updated = HarmonyMediaServerPrePlayState.defaultSelectionFor(candidate, preferZhSub);
     this.selectionsByItemId.set(ownerId, updated);
+    this.audioSelections.delete(ownerId);
+    this.subtitleSelections.delete(ownerId);
     this.userConfirmedVersionItemIds.add(ownerId);
     return updated;
   }
@@ -177,6 +187,7 @@ export class HarmonyMediaServerPrePlayState {
     }
     const current = this.selectionsByItemId.get(ownerId)
       ?? HarmonyMediaServerPrePlayState.defaultSelectionFor(source, preferZhSub);
+    this.audioSelections.add(ownerId);
     this.selectionsByItemId.set(ownerId, {
       mediaSourceId: source.id,
       audioOrdinal: audioOrdinal,
@@ -196,6 +207,7 @@ export class HarmonyMediaServerPrePlayState {
     }
     const current = this.selectionsByItemId.get(ownerId)
       ?? HarmonyMediaServerPrePlayState.defaultSelectionFor(source, preferZhSub);
+    this.subtitleSelections.add(ownerId);
     this.selectionsByItemId.set(ownerId, {
       mediaSourceId: source.id,
       audioOrdinal: current.audioOrdinal,
@@ -233,6 +245,7 @@ export class HarmonyMediaServerPrePlayState {
     let preferredAudioIndex: number | undefined = undefined;
     let preferredAudioLang: string | undefined = undefined;
     let preferredSubLang: string | undefined = undefined;
+    let preferredEmbeddedSubIndex: number | undefined = undefined;
     let selectedSubIdHint: string = '';
     const disableSubtitles = sel.subKey === 'off';
 
@@ -248,6 +261,7 @@ export class HarmonyMediaServerPrePlayState {
         if (st) {
           preferredSubLang = st.language || st.label;
           selectedSubIdHint = st.subtitleId;
+          if (!st.isExternal) { preferredEmbeddedSubIndex = st.index; }
         }
       }
     }
@@ -258,7 +272,10 @@ export class HarmonyMediaServerPrePlayState {
       preferredAudioIndex: preferredAudioIndex,
       preferredAudioLang: preferredAudioLang,
       preferredSubLang: preferredSubLang,
+      preferredEmbeddedSubIndex: preferredEmbeddedSubIndex,
       selectedSubIdHint: selectedSubIdHint,
+      manualAudio: this.audioSelections.has(targetItemId),
+      manualSubtitle: this.subtitleSelections.has(targetItemId),
       disableSubtitles: disableSubtitles
     };
   }
@@ -292,6 +309,7 @@ export class HarmonyMediaServerPrePlayState {
     };
   }
 
+  /** 按当前条目恢复仍有效的媒体源。 */
   private resolvedSource(itemId: string): MpMediaServerSource | null {
     const sources = this.cachedSources(itemId) ?? [];
     if (sources.length === 0) {
@@ -307,12 +325,14 @@ export class HarmonyMediaServerPrePlayState {
     return sources[0];
   }
 
+  /** 旧版本消失时移除其手选标记，禁止把轨道号带到新版本。 */
   private reconcileSelection(
     itemId: string,
     sources: MpMediaServerSource[],
-    preferZhSub: boolean
+    preferZhSub: boolean,
+    recommended: number
   ): void {
-    const first = sources[0];
+    const first = sources[recommended] ?? sources[0];
     if (!first) {
       this.selectionsByItemId.delete(itemId);
       return;
@@ -322,6 +342,9 @@ export class HarmonyMediaServerPrePlayState {
       sources.some((s: MpMediaServerSource) => s.id === existing.mediaSourceId)) {
       return;
     }
+    this.audioSelections.delete(itemId);
+    this.subtitleSelections.delete(itemId);
+    this.userConfirmedVersionItemIds.delete(itemId);
     this.selectionsByItemId.set(itemId, HarmonyMediaServerPrePlayState.defaultSelectionFor(first, preferZhSub));
   }
 }
