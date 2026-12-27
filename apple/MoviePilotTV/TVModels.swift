@@ -536,6 +536,44 @@ struct TVPlaybackChapter: Codable, Hashable, Sendable {
   }
 }
 
+/// 将后端的下划线字段映射到手机端共用的播放路由结构。
+private struct TVPlaybackRouteDTO: Decodable, Sendable {
+  let kind: PlaybackRouteKind
+  let url: String
+  let probeURL: String?
+  let headers: [String: String]?
+  let priority: Int?
+  let requiresSameOriginAuth: Bool?
+
+  /// 同时接受当前后端及旧版客户端夹具中的字段。
+  private enum CodingKeys: String, CodingKey {
+    case kind, url, headers, priority
+    case probeURL = "probe_url"
+    case oldProbeURL = "probeUrl"
+    case requiresSameOriginAuth = "requires_same_origin_auth"
+    case oldRequiresSameOriginAuth = "requiresSameOriginAuth"
+  }
+
+  /// 不改写后端路由地址和鉴权头，只归一化字段命名。
+  init(from decoder: Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    kind = try fields.decode(PlaybackRouteKind.self, forKey: .kind)
+    url = try fields.decode(String.self, forKey: .url)
+    probeURL = try fields.decodeIfPresent(String.self, forKey: .probeURL)
+      ?? fields.decodeIfPresent(String.self, forKey: .oldProbeURL)
+    headers = try fields.decodeIfPresent([String: String].self, forKey: .headers)
+    priority = try fields.decodeIfPresent(Int.self, forKey: .priority)
+    requiresSameOriginAuth = try fields.decodeIfPresent(Bool.self, forKey: .requiresSameOriginAuth)
+      ?? fields.decodeIfPresent(Bool.self, forKey: .oldRequiresSameOriginAuth)
+  }
+
+  /// 为 TV 的视频和音乐播放器生成统一候选对象。
+  var candidate: PlaybackRouteCandidate {
+    PlaybackRouteCandidate(kind: kind, url: url, probeUrl: probeURL, headers: headers ?? [:],
+      priority: priority ?? 100, requiresSameOriginAuth: requiresSameOriginAuth ?? false)
+  }
+}
+
 /// 媒体服务器清单，兼容旧版以 ticks 表示的位置。
 struct TVStreamInfoDTO: Decodable, Sendable {
   let itemID: String?
@@ -559,7 +597,8 @@ struct TVStreamInfoDTO: Decodable, Sendable {
   }
 
   let durationMs: Int?
-  let playbackRoutes: [PlaybackRouteCandidate]?
+  private let wirePlaybackRoutes: [TVPlaybackRouteDTO]?
+  var playbackRoutes: [PlaybackRouteCandidate]? { wirePlaybackRoutes?.map(\.candidate) }
   let chapters: [TVPlaybackChapter]?
   let subtitles: [TVSubtitleOptionDTO]?
   let danmakuEnabled: Bool?
@@ -583,7 +622,7 @@ struct TVStreamInfoDTO: Decodable, Sendable {
     case resumePositionMs = "resume_position_ms"
     case positionTicks = "position_ticks"
     case durationMs = "duration_ms"
-    case playbackRoutes = "playback_routes"
+    case wirePlaybackRoutes = "playback_routes"
     case danmakuEnabled = "danmaku_enabled"
     case seriesName = "series_name"
     case seasonNumber = "season_number"

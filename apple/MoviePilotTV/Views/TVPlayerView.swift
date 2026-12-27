@@ -286,13 +286,17 @@ final class TVVideoPlayerController: ObservableObject {
   ) async {
     guard !didStop, !Task.isCancelled else { return }
     let attempt = fallbackIndex
-    guard let url = URL(string: route.url) else {
+    let prepared = await PlaybackRouteResolver.shared.preparePlayableTarget(
+      for: route, server: currentStreamInfo?.server ?? currentRequest?.server)
+    guard !didStop, !Task.isCancelled, attempt == fallbackIndex else { return }
+    guard let prepared else {
       tryFallback(allRoutes: allRoutes, startSec: startSec)
       return
     }
+    let url = prepared.url
     routeLabel = route.kind.labelKey
 
-    var headers = route.headers
+    var headers = prepared.headers
     let needsInstanceAuth =
       route.requiresSameOriginAuth || route.kind == .mpProxy
     if needsInstanceAuth,

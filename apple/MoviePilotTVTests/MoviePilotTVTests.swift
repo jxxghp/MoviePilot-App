@@ -57,6 +57,10 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertEqual(dto.resumeSeconds(fallbackMs: 2000), 8.05, accuracy: 0.001)
     XCTAssertEqual(dto.subtitles?.first?.id, "中文.srt")
     XCTAssertEqual(dto.subtitles?.first?.label, "中文")
+    let routes = Data(#"{"playback_routes":[{"kind":"server_lan","url":"http://192.168.1.2/video","probe_url":"http://192.168.1.2/public"},{"kind":"mp_proxy","url":"http://localhost/stream","requires_same_origin_auth":true}]}"#.utf8)
+    let routeInfo = try JSONDecoder().decode(TVStreamInfoDTO.self, from: routes)
+    XCTAssertEqual(routeInfo.playbackRoutes?.first?.probeUrl, "http://192.168.1.2/public")
+    XCTAssertEqual(routeInfo.playbackRoutes?.last?.requiresSameOriginAuth, true)
     let zero = try JSONDecoder().decode(TVStreamInfoDTO.self, from: Data(#"{"resume_position_ms":0}"#.utf8))
     XCTAssertEqual(zero.resumeSeconds(fallbackMs: 2000), 0)
   }
@@ -78,23 +82,47 @@ final class MoviePilotTVTests: XCTestCase {
     let card = try XCTUnwrap(page.items.first)
     guard case .mediaServer(_, let itemID) = card.source else { return XCTFail("没有媒体库条目标识") }
     _ = try await api.fetchMediaServerDetail(server: server.name, itemID: itemID)
-    let controller = TVVideoPlayerController()
-    defer { controller.stop() }
-    controller.start(request: TVPlaybackRequest(itemID: itemID, server: server.name, title: card.title,
-      subtitle: nil, artworkURL: nil, queue: [], currentIndex: 0, startPositionMs: 0))
-    let deadline = Date().addingTimeInterval(30)
-    while Date() < deadline && controller.errorMessage == nil && !(controller.isPlaying && controller.engine?.hasFirstFrameReadyForDisplay == true) {
-      try await Task.sleep(nanoseconds: 200_000_000)
+    let request = TVPlaybackRequest(itemID: itemID, server: server.name, title: card.title,
+      subtitle: nil, artworkURL: nil, queue: [], currentIndex: 0, startPositionMs: 0)
+    let prefs = TVPreferencesStore.shared
+    let oldDirect = prefs.preferServerDirect
+    let oldStrm = prefs.preferStrmDirect
+    defer { prefs.preferServerDirect = oldDirect; prefs.preferStrmDirect = oldStrm }
+    prefs.preferStrmDirect = false
+    for direct in [true, false] {
+      prefs.preferServerDirect = direct
+      let controller = TVVideoPlayerController()
+      defer { controller.stop() }
+      controller.start(request: request)
+      let deadline = Date().addingTimeInterval(30)
+      while Date() < deadline && controller.errorMessage == nil && !(controller.isPlaying && controller.engine?.hasFirstFrameReadyForDisplay == true) {
+        try await Task.sleep(nanoseconds: 200_000_000)
+      }
+      XCTAssertNil(controller.errorMessage)
+      XCTAssertTrue(controller.isPlaying)
+      XCTAssertTrue(controller.engine?.hasFirstFrameReadyForDisplay == true)
+      XCTAssertEqual(controller.routeLabel, direct ? "局域网直连" : "后台中转")
+      if controller.isPlaying {
+        if let track = controller.subtitleTracks.first {
+          controller.selectSubtitleTrack(id: track.id)
+          XCTAssertEqual(controller.engine?.activeSubtitleTrackIndex, Int(track.id))
+          controller.selectSubtitleTrack(id: nil)
+          XCTAssertNil(controller.engine?.activeSubtitleTrackIndex)
+        }
+        if let track = controller.audioTracks.last {
+          controller.selectAudioTrack(id: track.id)
+          let audioDeadline = Date().addingTimeInterval(3)
+          while Date() < audioDeadline && controller.engine?.activeAudioTrackIndex != Int(track.id) {
+            try await Task.sleep(nanoseconds: 100_000_000)
+          }
+          XCTAssertEqual(controller.engine?.activeAudioTrackIndex, Int(track.id))
+        }
+        controller.togglePlayPause()
+        XCTAssertFalse(controller.isPlaying)
+      }
+      controller.stop()
+      try await Task.sleep(nanoseconds: 750_000_000)
     }
-    XCTAssertNil(controller.errorMessage)
-    XCTAssertTrue(controller.isPlaying)
-    XCTAssertTrue(controller.engine?.hasFirstFrameReadyForDisplay == true)
-    if controller.isPlaying {
-      controller.togglePlayPause()
-      XCTAssertFalse(controller.isPlaying)
-    }
-    controller.stop()
-    try await Task.sleep(nanoseconds: 750_000_000)
   }
 
   func testPairingHTMLContainsEscapedCodeAndToken() {

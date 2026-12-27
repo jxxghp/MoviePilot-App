@@ -246,9 +246,13 @@ final class TVMusicPlayerController: ObservableObject {
     engine: AetherEngine,
     resumeSec: Double
   ) async throws {
-    guard let url = URL(string: route.url) else { throw URLError(.badURL) }
+    guard let prepared = await PlaybackRouteResolver.shared.preparePlayableTarget(
+      for: route, server: streamInfo?.server ?? currentTrack?.streamServer)
+    else { throw URLError(.cannotConnectToHost) }
+    try Task.checkCancellation()
+    let url = prepared.url
     routeLabel = route.kind.labelKey
-    var headers = route.headers
+    var headers = prepared.headers
     let needsInstanceAuth = route.requiresSameOriginAuth || route.kind == .mpProxy
     if needsInstanceAuth,
       let token = TVSessionManager.shared.activeToken,
