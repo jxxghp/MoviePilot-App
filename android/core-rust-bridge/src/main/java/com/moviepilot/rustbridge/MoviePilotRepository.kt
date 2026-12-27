@@ -126,7 +126,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     private val _deletedMediaServerItems = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 16)
     /** 媒体服务器条目确认删除后发射 `(server, itemId)`，供媒体库与发现页即时移除卡片。 */
     val deletedMediaServerItems = _deletedMediaServerItems.asSharedFlow()
-    val playbackRouteResolver = PlaybackRouteResolver(appContext)
+    val playbackRouteResolver: PlaybackRouteResolver
     val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
 
     private val sessionLock = Any()
@@ -380,6 +380,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         transport.authFailureHandlerProvider = ::captureAuthFailureHandler
         // 仓库未激活实例时禁用 Cookie；独立传输测试的无实例模式不能成为业务默认资格。
         transport.replaceCookieSession(null, null)
+        playbackRouteResolver = PlaybackRouteResolver(appContext) { playbackProgressReporter.flushLibrary(this) }
         restoreSessionIfPossible()
     }
 
@@ -423,6 +424,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         _session.value = next
         if (next is SessionState.Authenticated) {
             NativeWidgetSessionStore.activateSession(appContext, next)
+            playbackProgressReporter.flushLibrary(this)
         } else {
             NativeWidgetSessionStore.deactivateSession(appContext)
         }
@@ -8646,6 +8648,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         if (response.status !in 200..299 || receipt?.strictBoolean("success") != true || receipt.strictBoolean("data") != played) {
             return Result.failure(IllegalStateException(parseApiErrorDetail(response.body) ?: "服务器未确认修改已播放状态"))
         }
+        if (server == LOCAL_LIBRARY) playbackStorageKey(auth)?.let {
+            playbackProgressReporter.resetLibrary(it, itemId, null)
+        }
         _watchStateChanges.tryEmit(server to itemId)
         return Result.success(Unit)
     }
@@ -9170,12 +9175,17 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             if (!server.isNullOrBlank()) add("server" to server)
             if (!mediaSourceId.isNullOrBlank()) add("media_source_id" to mediaSourceId)
         }
+        if (server == LOCAL_LIBRARY || server.isNullOrBlank()) {
+            playbackProgressReporter.beforeManifest(this, itemId)
+            if (_session.value !== auth) return null
+        }
         val resp = authedRequest(
             segments = listOf("mediaserver", "stream-info"),
+            expectedSession = auth,
             query = q,
             extraHeaders = playbackProgressReporter.clientHeaders(),
         ).getOrNull() ?: return null
-        if (resp.status !in 200..299) return null
+        if (resp.status !in 200..299 || _session.value !== auth) return null
         playbackProgressReporter.flushPendingStops(this)
         val obj = extractObject(resp.body) ?: return null
         val rawUrl = obj.str("content_url")?.takeIf { it.isNotBlank() } ?: return null
@@ -9185,6 +9195,9 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             ?.let { RustCoreBridge.parseStrm(it) }
         val sameOriginHeaders = buildPlaybackHeaders(sameOriginUrl)
         val resolvedServer = obj.str("server") ?: server.orEmpty()
+        if (resolvedServer == LOCAL_LIBRARY) playbackStorageKey(auth)?.let {
+            playbackProgressReporter.resetLibrary(it, obj.str("item_id") ?: itemId, obj.str("play_session_id"))
+        }
         val resolvedRoutes = resolveManifestRoutes(
             obj = obj,
             auth = auth,
@@ -9457,6 +9470,33 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             fileName = fileName,
             strmUrl = spec.url,
         )
+    }
+
+    /** 只发送自有库的最小播放事件，拒绝的旧序号与已停止会话不会再补报。 */
+    internal suspend fun reportLibraryPlayback(entry: LibraryPlaybackProgress, auth: SessionState.Authenticated): LibraryReport {
+        val body = buildJsonObject {
+            put("server", LOCAL_LIBRARY)
+            put("item_id", entry.item)
+            put("play_session_id", entry.session)
+            entry.source?.let { put("media_source_id", it) }
+            put("seq", entry.seq)
+            put("state", entry.state)
+            put("position_ms", entry.position)
+            entry.duration?.let { put("duration_ms", it) }
+            put("is_paused", entry.state == "paused" || entry.state == "stopped")
+        }
+        val response = authedRequest(
+            listOf("mediaserver", "progress"), method = "POST", body = body.toString(),
+            expectedSession = auth, callTimeoutSeconds = 3L, cancellable = true,
+        ).getOrNull() ?: return LibraryReport.RETRY
+        if (response.status in 400..499 && response.status !in setOf(401, 408, 425, 429)) return LibraryReport.REJECTED
+        if (response.status !in 200..299) return LibraryReport.RETRY
+        val receipt = runCatching { json.parseToJsonElement(response.body).asObj() }.getOrNull()
+        return when (receipt?.get("data")?.asObj()?.strictBoolean("reported")) {
+            false -> LibraryReport.REJECTED
+            true -> if (receipt.strictBoolean("success") == true) LibraryReport.RECORDED else LibraryReport.RETRY
+            null -> LibraryReport.RETRY
+        }
     }
 
     /** 回传当前播放位置、会话生命周期及轨道上下文到媒体服务器（`POST /api/v1/mediaserver/progress`）。 */

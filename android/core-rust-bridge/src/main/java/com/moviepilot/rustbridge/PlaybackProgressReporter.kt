@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
@@ -58,7 +59,7 @@ class PlaybackSyncSessionTracker(
 /**
  * App 级播放进度与实时会话上报器：
  * - 独立 `SupervisorJob` 作用域 + 串行 `Mutex`，退出播放页时绝不取消在途 `stopped` 终态上报；
- * - 持久化匿名 `client_id` 与离线待补报 `stopped` 队列（7 天过期 / 上限 30 条）；
+ * - 自有库保留每个活动会话的最新状态，第三方服务器保留原有停止队列（7 天过期 / 各上限 30 条）；
  * - 每次成功上报终态 `stopped` 后通过 `playbackStoppedEvents` 通知详情页与发现页静默刷新进度。
  */
 class PlaybackProgressReporter(
@@ -75,6 +76,8 @@ class PlaybackProgressReporter(
     private val reporterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val submitMutex = Mutex()
     private val pendingLock = Any()
+    private val libraryQueue by lazy { LibraryPlaybackQueue(prefs, json) }
+    private val libraryMutex = Mutex()
 
     private val _playbackStoppedEvents = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 16)
     val playbackStoppedEvents: SharedFlow<Pair<String, String>> = _playbackStoppedEvents.asSharedFlow()
@@ -114,7 +117,7 @@ class PlaybackProgressReporter(
         "X-MP-App-Version" to appVersion,
     )
 
-    /** 将状态机产出的一条待上报决策串行发送至后端，失败的 `stopped` 自动落入离线补报队列。 */
+    /** 自有库先保存具备会话的进度再提交，第三方服务器仍在停止事件失败后排队。 */
     fun enqueueDecision(
         repository: MoviePilotRepository,
         itemId: String,
@@ -142,6 +145,17 @@ class PlaybackProgressReporter(
         }
         val auth = repository.session.value as? SessionState.Authenticated ?: return null
         val storageKey = repository.playbackStorageKey(auth) ?: return null
+        if (cleanServer == LOCAL_LIBRARY) {
+            val entry = LibraryPlaybackProgress(
+                cleanItem, playSessionId?.trim() ?: return null,
+                mediaSourceId?.trim()?.takeIf { it.isNotBlank() },
+                decision.seq, decision.state, decision.positionMs, durationMs?.takeIf { it > 0L },
+            )
+            if (!libraryQueue.offer(storageKey, entry)) return null
+            return reporterScope.launch {
+                libraryMutex.withLock { sendLibraryProgress(repository, auth, storageKey, entry) }
+            }
+        }
         val cid = clientId
         val dev = deviceName
         val ver = appVersion
@@ -192,7 +206,64 @@ class PlaybackProgressReporter(
         }
     }
 
-    /** 在下次起播或网络恢复时串行补报此前离线失败的 `stopped` 终态记录。 */
+    /** 只提交当前账号仍然待发送的版本，客户端停止或断网重发不分配新序号。 */
+    private suspend fun sendLibraryProgress(
+        repository: MoviePilotRepository,
+        auth: SessionState.Authenticated,
+        scope: String,
+        entry: LibraryPlaybackProgress,
+    ): Boolean {
+        if (repository.session.value !== auth || entry !in libraryQueue.entries(scope)) return true
+        val result = repository.reportLibraryPlayback(entry, auth)
+        if (result == LibraryReport.RETRY) return false
+        libraryQueue.acknowledge(scope, entry, result == LibraryReport.REJECTED)
+        if (result == LibraryReport.RECORDED && entry.state == "stopped" && repository.session.value === auth) {
+            _playbackStoppedEvents.tryEmit(LOCAL_LIBRARY to entry.item)
+        }
+        return true
+    }
+
+    /** 登录、网络恢复时按最新事件优先补发，遇临时网络故障结束本轮，避免阻塞播放器。 */
+    internal fun flushLibrary(repository: MoviePilotRepository, item: String? = null): Job? {
+        val auth = repository.session.value as? SessionState.Authenticated ?: return null
+        return reporterScope.launch {
+            val scope = repository.playbackStorageKey(auth) ?: return@launch
+            migrateLibraryStops(scope)
+            val queued = libraryQueue.entries(scope).asReversed().filter { item == null || item == it.item }
+            for (entry in queued) {
+                if (repository.session.value !== auth) return@launch
+                if (!libraryMutex.withLock { sendLibraryProgress(repository, auth, scope, entry) }) break
+            }
+        }
+    }
+
+    /** 请求清单会在 V3 开启新会话，优先给同一条目之前的进度一次有时限的写入机会。 */
+    internal suspend fun beforeManifest(repository: MoviePilotRepository, item: String) {
+        withTimeoutOrNull(1800L) { flushLibrary(repository, item)?.join() }
+    }
+
+    /** 来自新清单或手工已看操作的回执使上一会话失效。 */
+    internal fun resetLibrary(scope: String, item: String, session: String?) {
+        libraryQueue.reset(scope, item, session)
+    }
+
+    /** 将旧版本已按账号隔离的本地停止事件移入新队列，保留第三方服务原有补报逻辑。 */
+    private fun migrateLibraryStops(scope: String) = synchronized(pendingLock) {
+        if (!prefs.contains(scope)) return@synchronized
+        val entries = loadPendingStops(scope)
+        val local = entries.filter { it.server == LOCAL_LIBRARY }
+        if (local.isEmpty()) return@synchronized
+        for (old in local.sortedByDescending { it.updatedAtMs }) {
+            if (old.playSessionId == null || old.seq == null || libraryQueue.entries(scope).any { it.item == old.itemId }) continue
+            libraryQueue.offer(scope, LibraryPlaybackProgress(
+                old.itemId, old.playSessionId, old.mediaSourceId, old.seq, "stopped",
+                old.positionMs, old.durationMs, old.updatedAtMs,
+            ))
+        }
+        savePendingStops(entries.filterNot { it.server == LOCAL_LIBRARY }, scope)
+    }
+
+    /** 在下次起播时串行补报第三方媒体服务器此前失败的停止记录。 */
     fun flushPendingStops(repository: MoviePilotRepository): Job? {
         val auth = repository.session.value as? SessionState.Authenticated ?: return null
         val storageKey = repository.playbackStorageKey(auth) ?: return null
@@ -201,6 +272,7 @@ class PlaybackProgressReporter(
         val ver = appVersion
         return reporterScope.launch {
             submitMutex.withLock {
+                migrateLibraryStops(storageKey)
                 val currentPending = loadPendingStops(storageKey)
                 if (currentPending.isEmpty()) return@withLock
                 val remaining = mutableListOf<PendingPlaybackStopDto>()

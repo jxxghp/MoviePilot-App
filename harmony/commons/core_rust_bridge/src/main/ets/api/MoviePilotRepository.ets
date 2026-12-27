@@ -2844,6 +2844,7 @@ export class MoviePilotRepository {
     this.permissionState = permissionState;
     this.userLevel = MoviePilotRepository.parseJwtLevel(token) ?? 1;
     this.userAvatar = avatar;
+    this.resumeLocalProgress();
   }
 
   /** 配置当前实例地址与自签名 HTTPS 证书策略。 */
@@ -2872,6 +2873,17 @@ export class MoviePilotRepository {
     this.token = token;
     this.permissionState = newUnknownPermissionState();
     this.transport.setSessionToken(token);
+    this.resumeLocalProgress();
+  }
+
+  /** 仅在确定实例与成员身份后恢复本地进度，网络切换时重新获取当前登录。 */
+  private resumeLocalProgress(): void {
+    if (!this.token || !this.agentAccountID()) { return; }
+    const resume = (): void => {
+      HarmonyPlaybackProgressReporter.shared().flushLocalProgress(this).catch((): void => {});
+    };
+    HarmonyPlaybackRouteResolver.shared().onNetworkAvailable = resume;
+    resume();
   }
 
   /** 注册全局会话失效（HTTP 401 / 过期型 403）登出回调。 */
@@ -8615,9 +8627,17 @@ export class MoviePilotRepository {
     q['itemid'] = cleanId;
     if (server.trim().length > 0) { q['server'] = server.trim(); }
     if (mediaSourceId.trim().length > 0) { q['media_source_id'] = mediaSourceId.trim(); }
-    const clientHeaders = await HarmonyPlaybackProgressReporter.shared().getClientHeaders();
+    const owner = this.settingsSessionGeneration();
+    const reporter = HarmonyPlaybackProgressReporter.shared();
+    const clientHeaders = await reporter.getClientHeaders();
+    if (owner !== this.settingsSessionGeneration()) { return null; }
+    // stream-info 会分配新会话并使旧会话失效；在此之前优先补报同条目，慢网不能无限阻塞起播。
+    if (server.trim() === 'MoviePilot Local' || !server.trim()) {
+      await reporter.beforeLocalManifest(this, cleanId);
+    }
+    if (owner !== this.settingsSessionGeneration()) { return null; }
     const resp = await this.get(['mediaserver', 'stream-info'], q, false, clientHeaders);
-    if (resp.status !== 200) { return null; }
+    if (owner !== this.settingsSessionGeneration() || resp.status !== 200) { return null; }
     HarmonyPlaybackProgressReporter.shared().flushPendingStops(this);
     const r = unwrapObject(parseJsonSafe(resp.body));
     if (!r) { return null; }
@@ -8678,6 +8698,7 @@ export class MoviePilotRepository {
 
   /**
    * 异步回传当前播放进度、会话生命周期及轨道上下文至媒体服务器（`POST /api/v1/mediaserver/progress`）。
+   * 返回 true 表示收到确认，false 表示需要稍后重试，null 表示旧会话或永久拒绝。
    * 自动跳过无 `server` 的外部直链、本机文件及 `file.` 短期流票据。
    */
   async reportMediaServerProgress(
@@ -8691,7 +8712,7 @@ export class MoviePilotRepository {
     options?: MpProgressReportOptions,
     requestBase: string = this.baseUrl,
     requestToken: string = this.token
-  ): Promise<boolean> {
+  ): Promise<boolean | null> {
     // 串行队列等待期间若已切换会话，只保留原桶记录，不用新会话发起旧上报。
     if (requestBase !== this.baseUrl || requestToken !== this.token) { return false; }
     const cleanItem = itemId.trim();
@@ -8754,7 +8775,14 @@ export class MoviePilotRepository {
     try {
       const url = RustCoreBridge.buildV3EndpointUrl(requestBase, ['mediaserver', 'progress'], {});
       const resp = await this.transport.execute(url, 'POST', requestToken, JSON.stringify(payload), 'application/json');
-      return resp.status >= 200 && resp.status < 300;
+      if (cleanSrv !== 'MoviePilot Local') { return resp.status >= 200 && resp.status < 300; }
+      if (resp.status < 200 || resp.status >= 300) {
+        return resp.status >= 400 && resp.status < 500 && ![401, 408, 429].includes(resp.status) ? null : false;
+      }
+      const receipt = asRec(parseJsonSafe(resp.body));
+      const result = asRec(receipt?.['data']);
+      if (result?.['reported'] === false) { return null; }
+      return receipt?.['success'] === true && result?.['reported'] === true;
     } catch {
       return false;
     }
@@ -9188,6 +9216,10 @@ export class MoviePilotRepository {
       const receipt = asRec(parseJsonSafe(resp.body));
       if (resp.status < 200 || resp.status >= 300 || !receipt || receipt['success'] !== true || receipt['data'] !== played) {
         return { success: false, message: this.extractErrorDetail(resp.body, '服务器未确认修改已播放状态') };
+      }
+      if (server === 'MoviePilot Local') {
+        await HarmonyPlaybackProgressReporter.shared().discardLocalProgress(this.accountStorageScope(), itemId)
+          .catch((): void => {});
       }
       return { success: true, message: played ? '已标记为已播放' : '已取消已播放' };
     } catch {

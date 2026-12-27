@@ -7,6 +7,7 @@ import {
   PlaybackSyncState,
   RustCoreBridge
 } from '../bridge/RustCoreBridge';
+import { LocalPlaybackEvent, LocalPlaybackQueue } from './LocalPlaybackQueue';
 import { NativeHuksStore } from '../security/NativeHuksStore';
 import { MoviePilotRepository, MpProgressReportOptions } from './MoviePilotRepository';
 
@@ -19,22 +20,27 @@ export const FAVORITES_SYNC_REVISION_KEY: string = 'mp_favorites_sync_revision';
 export class HarmonyPlaybackSyncTracker {
   private state: PlaybackSyncState;
 
+  /** 按服务端授予的播放会话初始化状态机。 */
   constructor(playSessionId: string = '') {
     this.state = RustCoreBridge.createInitialPlaybackSyncState(playSessionId);
   }
 
+  /** 切换播放版本时重置上报序号。 */
   reset(playSessionId: string = ''): void {
     this.state = RustCoreBridge.createInitialPlaybackSyncState(playSessionId);
   }
 
+  /** 读取当前播放会话。 */
   getPlaySessionId(): string {
     return this.state.play_session_id;
   }
 
+  /** 检查本会话是否已提交停止事件。 */
   isStopped(): boolean {
     return this.state.stopped_sent;
   }
 
+  /** 由共享内核计算下一次上报事件及序号。 */
   step(
     trigger: 'start' | 'tick' | 'pause' | 'resume' | 'seek' | 'track_change' | 'background' | 'stop' | 'finish',
     positionMs: number,
@@ -72,7 +78,11 @@ export class HarmonyPlaybackProgressReporter {
   private cachedClientId: string = '';
   private clientIdLoaded: boolean = false;
   private serialTail: Promise<void> = Promise.resolve();
+  private localQueue: LocalPlaybackQueue = new LocalPlaybackQueue();
+  private localTail: Promise<void> = Promise.resolve();
+  private queuedLocal: Map<string, Promise<void>> = new Map<string, Promise<void>>();
 
+  /** 跨页面复用同一个进度发送队列。 */
   static shared(): HarmonyPlaybackProgressReporter {
     if (!HarmonyPlaybackProgressReporter.instance) {
       HarmonyPlaybackProgressReporter.instance = new HarmonyPlaybackProgressReporter();
@@ -80,6 +90,7 @@ export class HarmonyPlaybackProgressReporter {
     return HarmonyPlaybackProgressReporter.instance;
   }
 
+  /** 生成匿名客户端标识。 */
   private generateUuidV4(): string {
     const bytes = new Uint8Array(16);
     let filled = false;
@@ -113,6 +124,7 @@ export class HarmonyPlaybackProgressReporter {
     return `${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}`;
   }
 
+  /** 读取或创建当前安装的客户端标识。 */
   async ensureClientId(): Promise<string> {
     if (this.clientIdLoaded && this.cachedClientId.length > 0) {
       return this.cachedClientId;
@@ -135,6 +147,7 @@ export class HarmonyPlaybackProgressReporter {
     return nextId;
   }
 
+  /** 获取媒体服务器显示的设备名称。 */
   getDeviceName(): string {
     try {
       const market = (deviceInfo.marketName ?? '').trim();
@@ -147,6 +160,7 @@ export class HarmonyPlaybackProgressReporter {
     return 'HarmonyOS';
   }
 
+  /** 获取客户端版本号。 */
   getAppVersion(): string {
     try {
       const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
@@ -201,6 +215,19 @@ export class HarmonyPlaybackProgressReporter {
     const requestBase = repo.baseUrl;
     const requestToken = repo.token;
     if (requestToken.length === 0 || scope.length === 0) { return; }
+    if (cleanSrv === 'MoviePilot Local') {
+      const event: LocalPlaybackEvent = {
+        item: cleanItem, source: mediaSourceId.trim(), session: playSessionId.trim(), seq: decision.seq,
+        position: decision.position_ms, duration: Math.max(0, Math.round(durationMs)), state: decision.state,
+        paused: decision.is_paused, updated: Date.now()
+      };
+      if (this.localQueue.valid(event)) {
+        // 持久化无需等待在途请求。退出时的 stopped 可以立即替换仍在发送的心跳。
+        this.localQueue.update(scope, event).catch((): void => {});
+        this.flushLocalProgress(repo, cleanItem, true).catch((): void => {});
+      }
+      return;
+    }
     const isStop = decision.state === 'stopped';
     const nextWork = async (): Promise<void> => {
       const cid = await this.ensureClientId();
@@ -248,6 +275,58 @@ export class HarmonyPlaybackProgressReporter {
     this.serialTail = this.serialTail.then(nextWork, nextWork);
   }
 
+  /** 应用启动、网络恢复和重新取清单前补发自有库进度，保留原会话与原序号。 */
+  flushLocalProgress(repo: MoviePilotRepository, item: string = '', live: boolean = false): Promise<void> {
+    const scope = repo.accountStorageScope();
+    const base = repo.baseUrl;
+    const token = repo.token;
+    if (!scope || !token) { return Promise.resolve(); }
+    const active = (): boolean => repo.accountStorageScope() === scope && repo.token === token && repo.baseUrl === base;
+    // 一个条目只排一个待发送任务。所有心跳先进入独立的持久化队列，发送时读取最新值。
+    const key = scope + ':' + repo.settingsSessionGeneration().toString() + ':' + item;
+    const queued = this.queuedLocal.get(key);
+    if (queued) { return queued; }
+    const work = async (): Promise<void> => {
+      this.queuedLocal.delete(key);
+      if (!active()) { return; }
+      const pending = await this.localQueue.update(scope);
+      let refresh = false;
+      for (const entry of pending) {
+        if (item && item !== entry.item) { continue; }
+        if (!active()) { return; }
+        const ok = await repo.reportMediaServerProgress(entry.item, 'MoviePilot Local', entry.source,
+          entry.position, entry.duration, entry.paused, entry.state,
+          { playSessionId: entry.session, seq: entry.seq }, base, token);
+        // 首次连接失败即让出队列；旧会话是明确终态，只丢弃对应快照，不伪造成功反馈。
+        if (ok === false) { break; }
+        await this.localQueue.update(scope, undefined, entry);
+        if (ok === true && (entry.state === 'stopped' || !live)) { refresh = true; }
+      }
+      if (refresh && active()) { this.bumpProgressRevision(); }
+    };
+    this.localTail = this.localTail.then(work, work).catch((): void => {});
+    this.queuedLocal.set(key, this.localTail);
+    return this.localTail;
+  }
+
+  /** 新会话会废止旧进度，因此在请求清单之前为同条目补报预留有限时间。 */
+  async beforeLocalManifest(repo: MoviePilotRepository, item: string): Promise<void> {
+    let timeout = -1;
+    const deadline = new Promise<void>((resolve: () => void): void => {
+      timeout = setTimeout((): void => resolve(), 2000);
+    });
+    try {
+      await Promise.race([this.flushLocalProgress(repo, item), deadline]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  /** 已看或清零被服务端明确确认后，仅撤销原成员该条目的待发进度。 */
+  async discardLocalProgress(scope: string, item: string): Promise<void> {
+    await this.localQueue.update(scope, undefined, undefined, item);
+  }
+
   /** 在起播或网络恢复时串行补报离线失败的 `stopped` 终态记录。 */
   flushPendingStops(repo: MoviePilotRepository): void {
     const scope = repo.accountStorageScope();
@@ -287,7 +366,7 @@ export class HarmonyPlaybackProgressReporter {
         );
         if (ok) {
           flushedAny = true;
-        } else {
+        } else if (ok === false) {
           remaining.push(entry);
         }
       }
@@ -299,6 +378,7 @@ export class HarmonyPlaybackProgressReporter {
     this.serialTail = this.serialTail.then(nextWork, nextWork);
   }
 
+  /** 通知当前成员的详情页与发现页重读观看状态。 */
   private bumpProgressRevision(): void {
     try {
       const current = AppStorage.get<number>(PLAYBACK_SYNC_REVISION_KEY) ?? 0;

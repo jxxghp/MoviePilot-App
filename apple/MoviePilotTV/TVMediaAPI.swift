@@ -8,9 +8,11 @@ final class TVMediaAPI {
   private let address: ServerAddress
   private let accessToken: String
   private let session: URLSession
+  private let accountID: Int
 
   /// 固定请求的实例与用户身份。
-  init(address: ServerAddress, accessToken: String) {
+  init(address: ServerAddress, accessToken: String, accountID: Int = 0) {
+    self.accountID = accountID
     self.address = address
     self.accessToken = accessToken
     self.session = TVNetworkSession.shared
@@ -21,7 +23,46 @@ final class TVMediaAPI {
     guard let addr = TVSessionManager.shared.activeServerAddress,
       let token = TVSessionManager.shared.activeToken, !token.isEmpty
     else { return nil }
-    return TVMediaAPI(address: addr, accessToken: token)
+    return TVMediaAPI(
+      address: addr, accessToken: token,
+      accountID: TVSessionManager.shared.activeAccount?.userID ?? 0)
+  }
+
+  /// 仅以获取清单时的身份提交，不在换成员后重新取全局令牌。
+  var localProgress: LocalPlaybackOutbox? {
+    guard !accessToken.isEmpty, let url = try? buildURL(["mediaserver", "progress"]) else {
+      return nil
+    }
+    var request = URLRequest(url: url)
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    return LocalPlaybackOutbox(
+      address: address, accountID: accountID, request: request, session: session)
+  }
+
+  /// 启动、切换成员或网络恢复后补报当前账号的待确认进度。
+  static func restoreLocalProgress() async {
+    _ = PlaybackRouteResolver.shared
+    if await current()?.localProgress?.flush() == true {
+      NotificationCenter.default.post(name: .moviePilotPlaybackDidStop, object: nil)
+    }
+  }
+
+  /// 在播放器关闭前同步暂存进度，异步保留原会话和序号提交。
+  func reportLocalProgress(
+    event: String, itemID: String, sessionID: String?, sourceID: String?,
+    positionMs: Int, durationMs: Int, seq: Int
+  ) {
+    guard let queue = localProgress, let sequence = UInt64(exactly: seq),
+      queue.stage(
+        itemID: itemID, sourceID: sourceID, sessionID: sessionID, seq: sequence,
+        positionMs: Int64(positionMs), durationMs: Int64(durationMs),
+        state: TVPlaybackProgressState.state(for: event))
+    else { return }
+    Task {
+      if await queue.flush(itemID: itemID), event == "stopped" {
+        NotificationCenter.default.post(name: .moviePilotPlaybackDidStop, object: nil)
+      }
+    }
   }
 
   /// 音轨和字幕偏好按登录实例、用户隔离，沿用现有 TLS 和 Cookie 策略。
@@ -748,6 +789,10 @@ final class TVMediaAPI {
     if let mediaSourceID, !mediaSourceID.isEmpty {
       query.append(URLQueryItem(name: "media_source_id", value: mediaSourceID))
     }
+    if server == LocalPlaybackOutbox.server || server == nil {
+      await localProgress?.flush(itemID: itemID)
+      try Task.checkCancellation()
+    }
     async let cookie: Void? = try? refreshPlaybackCookie()
     let url = try buildURL(["mediaserver", "stream-info"], query: query)
     var req = URLRequest(url: url)
@@ -786,6 +831,7 @@ final class TVMediaAPI {
     try await fetchStreamInfo(itemID: itemID, server: server)
   }
 
+  /// 第三方媒体服务器延用原有会话和上报字段。
   func reportPlaybackProgress(
     event: String,
     itemID: String,

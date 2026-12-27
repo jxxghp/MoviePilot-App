@@ -27,7 +27,7 @@ import javax.net.ssl.X509TrustManager
  * - 直连起播失败时记录 60 秒短时负缓存，避免切集重复踩坑；
  * - 缓存最近解析完成的 `PlaybackRoutePlanDto`，便于全局播放壳自动补全路由角标与多级降级队列。
  */
-class PlaybackRouteResolver(context: Context) {
+class PlaybackRouteResolver(context: Context, private val onNetworkRestored: () -> Unit = {}) {
     private data class CachedProbe(
         val outcome: RouteProbeOutcomeDto,
         val expiresAtMs: Long,
@@ -47,12 +47,17 @@ class PlaybackRouteResolver(context: Context) {
         registerNetworkCallback(context)
     }
 
+    /** 共用系统连接回调，网络恢复时通知自有库重试。 */
     private fun registerNetworkCallback(context: Context) {
         runCatching {
             val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return@runCatching
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = invalidateForNetworkChange()
+                /** 仅在默认网络可用时补发，避免每次能力变化重复提交。 */
+                override fun onAvailable(network: Network) {
+                    invalidateForNetworkChange()
+                    onNetworkRestored()
+                }
                 override fun onLost(network: Network) = invalidateForNetworkChange()
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     // 网络类型或 VPN 变更时刷新探测代际，避免沿用旧局域网结果

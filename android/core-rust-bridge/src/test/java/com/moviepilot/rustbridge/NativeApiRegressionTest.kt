@@ -2231,6 +2231,127 @@ class NativeApiRegressionTest {
         }
     }
 
+    /** 心跳、暂停和终态只补发最新一条，必须在新清单替换旧会话之前提交。 */
+    @Test fun localPlaybackFlushesLatestBeforeNewManifest() = runBlocking {
+        ApiFixture().use { api ->
+            val events = CopyOnWriteArrayList<String>()
+            var online = false
+            api.route = { ex ->
+                when {
+                    ex.requestURI.path.endsWith("/mediaserver/progress") -> {
+                        events += ex.requestBody.reader().readText()
+                        if (online) ex.reply(200, """{"success":true,"data":{"reported":true}}""")
+                        else ex.reply(503, "{}")
+                    }
+                    ex.requestURI.path.endsWith("/mediaserver/stream-info") -> {
+                        events += "manifest"
+                        ex.reply(200, """{"success":true,"data":{"server":"MoviePilot Local","content_url":"/movie","play_session_id":"next","resume_position_ms":42000}}""")
+                    }
+                    else -> ex.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            repo.playbackProgressReporter.flushLibrary(repo)?.join()
+            val reporter = repo.playbackProgressReporter
+            for ((index, state) in listOf("playing", "paused", "stopped").withIndex()) {
+                val decision = PlaybackSyncDecisionDto(true, state, positionMs = 40000L + index * 1000L, seq = index + 1L)
+                reporter.enqueueDecision(repo, "film", LOCAL_LIBRARY, "cut", decision, "previous", 120000L)?.join()
+            }
+            events.clear()
+            online = true
+            val manifest = repo.fetchVideoStreamInfo("film", LOCAL_LIBRARY)
+            assertEquals(42000L, manifest?.resumePositionMs)
+            assertEquals(2, events.size)
+            val body = events.first()
+            assertTrue(body.contains(""""play_session_id":"previous""""))
+            assertTrue(body.contains(""""media_source_id":"cut""""))
+            assertTrue(body.contains(""""state":"stopped""""))
+            assertTrue(body.contains(""""seq":3"""))
+            assertEquals("manifest", events.last())
+            assertNull(reporter.enqueueDecision(repo, "film", LOCAL_LIBRARY, "cut",
+                PlaybackSyncDecisionDto(true, "playing", seq = 4L), "previous", 120000L))
+            reporter.flushLibrary(repo)?.join()
+            assertEquals(2, events.size)
+        }
+    }
+
+    /** 旧会话回执不是临时错误，手工清零后已排队及延迟抵达的报告都不得重放。 */
+    @Test fun localPlaybackRejectsStaleAndClearedProgress() = runBlocking {
+        ApiFixture().use { api ->
+            val reports = CopyOnWriteArrayList<String>()
+            var offline = true
+            api.route = { ex ->
+                when {
+                    ex.requestURI.path.endsWith("/mediaserver/progress") -> {
+                        reports += ex.requestBody.reader().readText()
+                        if (offline) ex.reply(503, "{}")
+                        else ex.reply(200, """{"success":true,"data":{"reported":false}}""")
+                    }
+                    ex.requestURI.path.endsWith("/mediaserver/played") ->
+                        ex.reply(200, """{"success":true,"data":false}""")
+                    else -> ex.reply(404, "{}")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val reporter = repo.playbackProgressReporter
+            reporter.flushLibrary(repo)?.join()
+            val decision = PlaybackSyncDecisionDto(true, "paused", positionMs = 51000L, seq = 2)
+            reporter.enqueueDecision(repo, "film", LOCAL_LIBRARY, "version", decision, "old-session", 120000)?.join()
+            api.login(repo, "a", account = 8)
+            offline = false
+            reporter.flushLibrary(repo)?.join()
+            assertEquals(1, reports.size)
+            api.login(repo, "a")
+            reporter.flushLibrary(repo)?.join()
+            reporter.flushLibrary(repo)?.join()
+            assertEquals(2, reports.size)
+            offline = true
+            reporter.enqueueDecision(repo, "other", LOCAL_LIBRARY, "version", decision, "session-2", 120000)?.join()
+            assertTrue(repo.setMediaServerPlayed(LOCAL_LIBRARY, "other", false).isSuccess)
+            assertNull(reporter.enqueueDecision(repo, "other", LOCAL_LIBRARY, "version", decision.copy(seq = 3), "session-2", 120000))
+            reporter.flushLibrary(repo)?.join()
+            assertEquals(3, reports.size)
+        }
+    }
+
+    /** 新进程恢复同一成员后主动补发，跨实例不投递，成功回执移除持久化记录。 */
+    @Test fun localPlaybackRestartsAndFlushesOnlyTheOriginalMember() = runBlocking {
+        ApiFixture().use { api ->
+            val context = MemoryContext.create()
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val reports = CopyOnWriteArrayList<String>()
+            var offline = true
+            api.route = { ex ->
+                if (ex.requestURI.path.endsWith("/mediaserver/progress")) {
+                    reports += ex.requestURI.path
+                    if (offline) ex.reply(503, "{}") else {
+                        entered.countDown()
+                        ex.reply(200, """{"success":true,"data":{"reported":true}}""")
+                    }
+                } else ex.reply(404, "{}")
+            }
+            val first = testRepository(context, JvmSecretCipher())
+            api.login(first, "a")
+            first.playbackProgressReporter.flushLibrary(first)?.join()
+            val progress = PlaybackSyncDecisionDto(true, "playing", positionMs = 24000L, seq = 1)
+            first.playbackProgressReporter.enqueueDecision(first, "episode", LOCAL_LIBRARY, "v", progress, "s", 100000L)?.join()
+            val restarted = testRepository(context, JvmSecretCipher())
+            api.login(restarted, "b")
+            restarted.playbackProgressReporter.flushLibrary(restarted)?.join()
+            offline = false
+            assertTrue(reports.none { it.startsWith("/b/") })
+            api.login(restarted, "a")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            restarted.playbackProgressReporter.flushLibrary(restarted)?.join()
+            val count = reports.size
+            restarted.playbackProgressReporter.flushLibrary(restarted)?.join()
+            assertEquals(count, reports.size)
+            assertTrue(reports.all { it.startsWith("/a/") })
+        }
+    }
+
     /** A 的离线终态不能发送给 B，回到原账号后可正常补报且不会丢失。 */
     @Test fun playbackQueueStaysWithInstanceAndUser() = runBlocking {
         ApiFixture().use { api ->

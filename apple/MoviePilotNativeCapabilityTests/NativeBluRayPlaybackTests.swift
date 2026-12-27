@@ -11,6 +11,35 @@ import zlib
 /// 使用两段无保护的合成原盘验收标题、章节和实际解码。
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 使用独立模拟实例和合成成员，验证客户端固定账号，并在重建后消费旧会话拒绝回执。
+  func testOfflinePlaybackOwnership() async throws {
+    let address = try ServerAddress("https://example.invalid/\(UUID().uuidString)")
+    let key = PlaybackQueueScope.storageKey(address: address, accountID: 7) + ".local"
+    defer { UserDefaults.standard.removeObject(forKey: key) }
+    let client = MediaPlaybackClient(address: address, accessToken: "fixture", accountID: 7)
+    let queue = try XCTUnwrap(client.localProgress)
+    XCTAssertTrue(
+      queue.stage(
+        itemID: "item", sourceID: "source", sessionID: "session",
+        seq: 9, positionMs: 45000, durationMs: 90000, state: "stopped"))
+    let saved = try XCTUnwrap(UserDefaults.standard.data(forKey: key))
+    XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("fixture"))
+    XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("example.invalid"))
+    let other = try XCTUnwrap(
+      LocalPlaybackOutbox(address: address, accountID: 8) { _ in
+        XCTFail("切换成员后不应重放上一个账号的进度")
+        return nil
+      })
+    await other.flush()
+    let replay = try XCTUnwrap(
+      LocalPlaybackOutbox(address: address, accountID: 7) { _ in
+        (200, Data(#"{"success":true,"data":{"reported":false}}"#.utf8))
+      })
+    let accepted = await replay.flush(itemID: "item")
+    XCTAssertFalse(accepted)
+    XCTAssertNil(UserDefaults.standard.data(forKey: key))
+  }
+
   /// 同名真实章节通过反代重绑后仍能导航。新采样点不依赖标题，空标记兼容旧清单。
   func testExplicitPreviewOnlyPreservesRealChapters() throws {
     let decoder = JSONDecoder()

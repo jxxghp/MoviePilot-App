@@ -27,7 +27,10 @@ export class HarmonyPlaybackRouteResolver {
   private probeCache: Map<string, CachedProbeEntry> = new Map<string, CachedProbeEntry>();
   private failedUntil: Map<string, number> = new Map<string, number>();
   private netConn: connection.NetConnection | null = null;
+  /** 共用网络监听器，连接恢复时唤醒已认证的自有库上报队列。 */
+  onNetworkAvailable: (() => void) | null = null;
 
+  /** 全应用共享网络变化监听器与路由探测缓存。 */
   static shared(): HarmonyPlaybackRouteResolver {
     if (!HarmonyPlaybackRouteResolver.instance) {
       HarmonyPlaybackRouteResolver.instance = new HarmonyPlaybackRouteResolver();
@@ -35,16 +38,19 @@ export class HarmonyPlaybackRouteResolver {
     return HarmonyPlaybackRouteResolver.instance;
   }
 
+  /** 初始化时注册一次网络监听。 */
   private constructor() {
     this.startNetworkMonitoring();
   }
 
+  /** 连接建立时补发进度，网络丢失或能力变化时只失效旧路由。 */
   private startNetworkMonitoring(): void {
     try {
       const conn = connection.createNetConnection();
       this.netConn = conn;
       conn.on('netAvailable', () => {
         this.invalidateForNetworkChange();
+        this.onNetworkAvailable?.();
       });
       conn.on('netLost', () => {
         this.invalidateForNetworkChange();
@@ -58,6 +64,7 @@ export class HarmonyPlaybackRouteResolver {
     }
   }
 
+  /** 清理上一个网络的成功与失败判定。 */
   private invalidateForNetworkChange(): void {
     this.networkEpoch += 1;
     this.probeCache.clear();

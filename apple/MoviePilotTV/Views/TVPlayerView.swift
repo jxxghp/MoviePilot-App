@@ -85,6 +85,7 @@ final class TVVideoPlayerController: ObservableObject {
 
   private var currentRequest: TVPlaybackRequest?
   private var currentStreamInfo: TVStreamInfoDTO?
+  private var progressAPI: TVMediaAPI?
   private var orderedRoutes: [PlaybackRouteCandidate] = []
   private var fallbackIndex = 0
   private var firstFrame = TVFirstFrameMonitor()
@@ -127,6 +128,7 @@ final class TVVideoPlayerController: ObservableObject {
     audioDelay = 0
     secondary = nil
     currentStreamInfo = nil
+    progressAPI = nil
     videoSpecSummary = ""
     danmakuCount = 0
     danmakuAvailable = false
@@ -289,7 +291,10 @@ final class TVVideoPlayerController: ObservableObject {
         let start = selection.select(id, from: current, positionMs: position, durationMs: duration)
       else { return }
       currentTimeSec = engine.currentTime
-      if hasReportedStart { reportProgress(event: "stopped") }
+      if hasReportedStart {
+        let local = currentStreamInfo?.server == LocalPlaybackOutbox.server
+        reportProgress(event: local ? "paused" : "stopped")
+      }
       hasReportedStart = false
       discSelection = selection
       upNextSecondsLeft = nil
@@ -416,6 +421,7 @@ final class TVVideoPlayerController: ObservableObject {
       }
       guard !Task.isCancelled else { return }
       currentStreamInfo = info
+      progressAPI = api
       chapters = info.navigationChapters
       if let d = info.durationMs, d > 0 {
         durationSec = Double(d) / 1000.0
@@ -856,7 +862,7 @@ final class TVVideoPlayerController: ObservableObject {
 
   /// 在当前账号和媒体会话中串行上报，切集后仍保留上一集的停止位置。
   private func reportProgress(event: String) {
-    guard hasReportedStart, let req = currentRequest, let api = TVMediaAPI.current() else { return }
+    guard hasReportedStart, let req = currentRequest, let api = progressAPI else { return }
     guard let server = currentStreamInfo?.server ?? req.server else { return }
     guard event != lastReportedEvent || event == "playing" else { return }
     lastReportedEvent = event
@@ -867,6 +873,12 @@ final class TVVideoPlayerController: ObservableObject {
     let mediaSourceID = currentStreamInfo?.mediaSourceID
     let positionMs = max(0, Int(currentTimeSec * 1000))
     let durationMs = max(0, Int(durationSec * 1000))
+    if server == LocalPlaybackOutbox.server {
+      api.reportLocalProgress(
+        event: event, itemID: itemID, sessionID: sessionID, sourceID: mediaSourceID,
+        positionMs: positionMs, durationMs: durationMs, seq: sequence)
+      return
+    }
     let previous = progressReportTask
     let task = Task { @MainActor in
       await previous?.value

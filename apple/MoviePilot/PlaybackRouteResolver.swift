@@ -2,6 +2,11 @@ import Foundation
 import MoviePilotCore
 import Network
 
+extension Notification.Name {
+  /// 已有的播放网络监听器发现可用网络发生变化，提醒当前账号补报进度。
+  static let playbackNetworkRestored = Notification.Name("MoviePilot.PlaybackNetworkRestored")
+}
+
 /// 经探测与预检（含 Emby 302 跨源剥离凭据）后的可执行播放目标。
 struct PreparedPlaybackTarget: Sendable {
   let route: PlaybackRouteCandidate
@@ -82,14 +87,16 @@ actor PlaybackRouteResolver {
         .sorted()
         .joined(separator: ",")
       let fingerprint = "\(path.status)|\(interfaces)|\(path.isExpensive)|\(path.isConstrained)"
+      let available = path.status == .satisfied
       Task {
-        await self?.handleNetworkFingerprintChange(fingerprint)
+        await self?.handleNetworkFingerprintChange(fingerprint, available: available)
       }
     }
     pathMonitor.start(queue: monitorQueue)
   }
 
-  private func handleNetworkFingerprintChange(_ fingerprint: String) {
+  /// 清空过期探测结果，仅在新路径可用时通知播放器。
+  private func handleNetworkFingerprintChange(_ fingerprint: String, available: Bool) {
     guard !lastPathFingerprint.isEmpty else {
       lastPathFingerprint = fingerprint
       return
@@ -99,6 +106,11 @@ actor PlaybackRouteResolver {
     networkEpoch += 1
     probeCache.removeAll()
     failedRouteUntil.removeAll()
+    if available {
+      Task { @MainActor in
+        NotificationCenter.default.post(name: .playbackNetworkRestored, object: nil)
+      }
+    }
   }
 
   /// 将起播失败的直连路由记入 60 秒短时负缓存。

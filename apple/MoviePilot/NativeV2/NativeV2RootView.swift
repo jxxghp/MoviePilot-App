@@ -60,6 +60,12 @@ struct NativeV2RootView: View {
           )
           .nativeProvideVerticalBarEdge()
           .id(snapshot.scope.generation)
+          .task(id: snapshot.scope) {
+            PlaybackProgressReporter.shared.restoreLocalProgress(using: session)
+          }
+          .onReceive(NotificationCenter.default.publisher(for: .playbackNetworkRestored)) { _ in
+            PlaybackProgressReporter.shared.restoreLocalProgress(using: session)
+          }
           .opacity(model.isSwitchingServer ? 0 : 1)
           .allowsHitTesting(!model.isSwitchingServer)
           .accessibilityHidden(model.isSwitchingServer)
@@ -221,6 +227,9 @@ struct NativeV2RootView: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
       model.resumeSystemIntegrations()
+      if let session = manager.currentSession {
+        PlaybackProgressReporter.shared.restoreLocalProgress(using: session)
+      }
     }
   }
 

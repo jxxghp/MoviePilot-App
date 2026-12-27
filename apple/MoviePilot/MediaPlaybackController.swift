@@ -498,6 +498,16 @@ final class MediaPlaybackClient {
     session = URLSession(configuration: configuration)
   }
 
+  /// 每次用本次登录的身份构造请求，队列不保存授权头。
+  var localProgress: LocalPlaybackOutbox? {
+    guard !accessToken.isEmpty else { return nil }
+    var request = URLRequest(url: endpoint(["api", "v1", "mediaserver", "progress"]))
+    request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+    CloudflareAccessCredentialRegistry.shared.applyHeaders(to: &request, for: address)
+    return LocalPlaybackOutbox(
+      address: address, accountID: accountID, request: request, session: session)
+  }
+
   /// 创建与当前实例严格同源的弹幕代理仓库客户端。
   func makeDanmakuRepository() -> DanmakuRepository {
     DanmakuRepository(address: address, accessToken: accessToken)
@@ -523,6 +533,10 @@ final class MediaPlaybackClient {
   func loadManifest(itemId: String, server: String? = nil, mediaSourceId: String? = nil)
     async throws -> MediaPlaybackManifest
   {
+    if server == LocalPlaybackOutbox.server || server == nil {
+      await localProgress?.flush(itemID: itemId)
+      try Task.checkCancellation()
+    }
     selectedServer = server
     var queryItems = [URLQueryItem(name: "itemid", value: itemId)]
     if let server { queryItems.append(URLQueryItem(name: "server", value: server)) }
@@ -2449,7 +2463,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         let position = selection.select(
           id, from: current, positionMs: engine.currentTimeMs, durationMs: engine.durationMs)
       else { return }
-      reportPlaybackEvent(.stop)
+      reportPlaybackEvent(manifest.server == LocalPlaybackOutbox.server ? .pause : .stop)
       discSelection = selection
       cancelUpNextCountdown(markDismissed: false)
       previewTask?.cancel()
@@ -4684,7 +4698,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       server: server,
       mediaSourceId: manifest.mediaSourceId,
       decision: decision,
-      playSessionId: syncState.playSessionId.isEmpty
+      playSessionId: server == LocalPlaybackOutbox.server || syncState.playSessionId.isEmpty
         ? manifest.playSessionId : syncState.playSessionId,
       durationMs: duration > 0 ? duration : nil,
       playMethod: quality == .original ? "DirectPlay" : "Transcode",
@@ -6705,7 +6719,10 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 返回实例与媒体条目隔离的本地播放进度键。
   private var progressKey: String {
-    let value = Data("\(instanceId.uuidString):\(manifest.server ?? ""):\(itemId)".utf8)
+    let scope =
+      manifest.server == LocalPlaybackOutbox.server
+      ? client?.progressStorageKey ?? instanceId.uuidString : instanceId.uuidString
+    let value = Data("\(scope):\(manifest.server ?? ""):\(itemId)".utf8)
     return
       "moviepilot.playback.\(SHA256.hash(data: value).map { String(format: "%02x", $0) }.joined())"
   }

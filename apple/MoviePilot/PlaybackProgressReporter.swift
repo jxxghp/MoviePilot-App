@@ -194,6 +194,25 @@ final class PlaybackProgressReporter {
     else {
       return
     }
+    if server == LocalPlaybackOutbox.server {
+      guard let queue = client.localProgress,
+        queue.stage(
+          itemID: itemId, sourceID: mediaSourceId, sessionID: playSessionId,
+          seq: decision.seq, positionMs: decision.positionMs,
+          durationMs: durationMs.map(Int64.init), state: decision.state)
+      else { return }
+      let stop = decision.state == "stopped"
+      let lease = stop ? PlaybackBackgroundTaskLease(name: "MoviePilot.LocalPlaybackStop") : nil
+      Task {
+        defer { lease?.end() }
+        if await queue.flush(itemID: itemId), stop {
+          NotificationCenter.default.post(
+            name: .moviePilotPlaybackDidStop, object: nil,
+            userInfo: ["server": server, "itemId": itemId])
+        }
+      }
+      return
+    }
     let storageKey = client.progressStorageKey
     let cid = clientID
     let dev = deviceName
@@ -255,8 +274,22 @@ final class PlaybackProgressReporter {
     serialTailTask = task
   }
 
+  /// 在启动和网络恢复时只用当前活跃成员的凭证补报本机进度。
+  func restoreLocalProgress(using session: NativeSession) {
+    _ = PlaybackRouteResolver.shared
+    guard let auth = try? session.playbackAuthorization() else { return }
+    let client = MediaPlaybackClient(
+      address: auth.address, accessToken: auth.accessToken, accountID: session.user.id)
+    Task {
+      if await client.localProgress?.flush() == true {
+        NotificationCenter.default.post(name: .moviePilotPlaybackDidStop, object: nil)
+      }
+    }
+  }
+
   /// 在网络恢复或下次起播时补报此前离线失败的终态 `stopped` 进度记录。
   func flushPendingStops(using client: MediaPlaybackClient) {
+    Task { await client.localProgress?.flush() }
     let storageKey = client.progressStorageKey
     let cid = clientID
     let dev = deviceName
@@ -314,6 +347,7 @@ final class PlaybackProgressReporter {
     else { return [] }
     let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
     return PlaybackProgressPlanner.normalizePendingStops(decoded, nowEpochMs: nowMs)
+      .filter { $0.server != LocalPlaybackOutbox.server }
   }
 
   /// 保存指定归属的队列，跨账号任务不会覆盖彼此。
