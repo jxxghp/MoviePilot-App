@@ -86,7 +86,9 @@ fun TvConnectScreen(
         manualServer = serverUrl
         val normalized = runCatching { com.moviepilot.rustbridge.RustCoreBridge.normalizeAddress(serverUrl).getOrNull() }.getOrNull()
         val identity = normalized ?: serverUrl.trim()
-        val savedUsername = savedServers.firstOrNull { it.url == identity || it.url == serverUrl.trim() }?.username.orEmpty()
+        val savedUsername = repository.savedServers.value
+            .firstOrNull { it.url == identity || it.url == serverUrl.trim() }
+            ?.username.orEmpty()
         val remembered = runCatching { repository.secretStore.loadCredentials(identity) }.getOrNull()
         rememberCredentials = remembered != null || runCatching { repository.secretStore.remembersCredentials(identity) }.getOrDefault(false)
         manualUser = remembered?.first ?: savedUsername.ifBlank { "admin" }
