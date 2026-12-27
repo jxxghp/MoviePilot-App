@@ -541,9 +541,12 @@ struct TVPlaybackChapter: Codable, Hashable, Sendable {
   let startMs: Int
   let title: String?
   let imageUrl: String?
+  /// V3 的拖动采样标记，兼容旧版省略或返回空值。
+  var previewOnly: Bool?
 
   enum CodingKeys: String, CodingKey {
     case title
+    case previewOnly = "preview_only"
     case startMs = "start_ms"
     case imageUrl = "image_url"
   }
@@ -630,7 +633,7 @@ struct TVStreamInfoDTO: Decodable, Sendable {
     (chapters ?? []).filter {
       $0.startMs >= 0
         && !PlaybackChapterPolicy.isPreview(
-          serverType: serverType, startMs: $0.startMs, title: $0.title)
+          serverType: serverType, startMs: $0.startMs, title: $0.title, previewOnly: $0.previewOnly)
     }.sorted { $0.startMs < $1.startMs }
   }
 

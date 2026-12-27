@@ -215,9 +215,37 @@ public struct PlaybackTrackPreference: Codable, Equatable, Sendable {
 
 /// 区分真实章节与自有库为拖动预览生成的缩略图时间点。
 public enum PlaybackChapterPolicy {
-  /// 兼容旧清单，按后端向下取整的分钟数精确匹配，保留其他服务器的同名章节。
-  public static func isPreview(serverType: String?, startMs: Int, title: String?) -> Bool {
-    serverType == "local" && startMs >= 0 && title == "预览 \(startMs / 60_000) 分钟"
+  /// 优先采用服务端标记。旧清单按后端向下取整的分钟数匹配，保留其他服务器的同名章节。
+  public static func isPreview(
+    serverType: String?, startMs: Int, title: String?, previewOnly: Bool? = nil
+  ) -> Bool {
+    if let previewOnly { return previewOnly }
+    return serverType == "local" && startMs >= 0 && title == "预览 \(startMs / 60_000) 分钟"
+  }
+}
+
+/// 单张原盘内的标题切换状态。以本次打开的标题为基准，花絮不覆盖其断点或触发连播。
+public struct PlaybackDiscSelection: Sendable {
+  private var initialID: Int?
+  private var resumeMs = 0
+  public private(set) var selectedID: Int?
+  public var isExtra: Bool { selectedID != initialID }
+
+  /// 每次切换媒体条目都重新建立原盘状态。
+  public init() {}
+
+  /// 返回新标题的起播位置。忽略重复选择或来自旧菜单的操作。
+  public mutating func select(
+    _ target: Int, from current: Int, positionMs: Int, durationMs: Int
+  ) -> Int? {
+    guard target >= 0, current >= 0, target != current, selectedID == nil || selectedID == current
+    else { return nil }
+    if initialID == nil { initialID = current }
+    if current == initialID {
+      resumeMs = durationMs > 0 && positionMs >= durationMs ? 0 : max(0, positionMs)
+    }
+    selectedID = target
+    return isExtra ? 0 : resumeMs
   }
 }
 

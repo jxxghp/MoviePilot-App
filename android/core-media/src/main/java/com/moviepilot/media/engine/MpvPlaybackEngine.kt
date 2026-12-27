@@ -121,7 +121,8 @@ class MpvPlaybackEngine(
     @Volatile private var currentPlaying: Boolean = false
     @Volatile private var currentPaused: Boolean = false
     @Volatile private var currentPositionMs: Long = initialStartPositionMs.coerceAtLeast(0L)
-    @Volatile private var currentDurationMs: Long = 0L
+    // 传输流探测可能只返回一个播放项的时长，系统媒体会话必须使用整条 MPLS。
+    @Volatile private var currentDurationMs: Long = request.blurayMainPlayback?.durationMs ?: 0L
     @Volatile private var currentSpeed: Float = if (request.isAudio) 1.0f else prefs.defaultSpeed.coerceIn(0.5f, 3.0f)
     @Volatile private var enginePlaybackState: Int = Player.STATE_BUFFERING
     @Volatile private var hasLoadedFile: Boolean = false
@@ -323,7 +324,7 @@ class MpvPlaybackEngine(
                     }
                     "duration" -> {
                         if (value.isFinite() && value > 0.0) {
-                            currentDurationMs = (value * 1000.0).roundToLong()
+                            currentDurationMs = request.blurayMainPlayback?.durationMs ?: (value * 1000.0).roundToLong()
                             notifySessionAndUi()
                         }
                     }
@@ -884,7 +885,7 @@ class MpvPlaybackEngine(
     /** 更新 MPV 和界面位置，避免在 handleSeek 内再次通知系统会话。 */
     private fun applySeek(targetMs: Long) {
         if (released.get()) return
-        val clamped = targetMs.coerceAtLeast(0L)
+        val clamped = targetMs.coerceIn(0L, request.blurayMainPlayback?.durationMs ?: Long.MAX_VALUE)
         recovery.resetClock()
         positionGeneration++
         if (!request.isAudio && !simplifiedAfterSeek && currentPlaying && !currentPaused) {

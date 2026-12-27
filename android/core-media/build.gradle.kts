@@ -12,7 +12,7 @@ android {
         minSdk = 29
         externalNativeBuild {
             cmake {
-                // 原生蓝光引擎：arm64 用预编译 libbluray，其它 ABI 构建空壳。
+                // 原生蓝光引擎使用各发布架构的 libbluray 及 UDF 静态库。
                 arguments += listOf("-DANDROID_TOOLCHAIN=clang")
             }
         }

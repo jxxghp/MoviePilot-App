@@ -9225,6 +9225,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     startMs = start,
                     title = chapter.str("title").orEmpty(),
                     imageUrl = chapter.str("image_url"),
+                    previewOnly = chapter.bool("preview_only"),
                 )
             }.distinctBy { it.startMs }.sortedBy { it.startMs },
             lyricsUrl = lyricsUrl,

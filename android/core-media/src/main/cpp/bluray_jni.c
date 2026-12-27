@@ -683,9 +683,11 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativeOpen(JNIEnv *env, jobject th
     bd_set_player_setting_str(engine->bd, BLURAY_PLAYER_SETTING_AUDIO_LANG, "chi");
     bd_set_player_setting_str(engine->bd, BLURAY_PLAYER_SETTING_PG_LANG, "chi");
     bd_set_player_setting(engine->bd, BLURAY_PLAYER_SETTING_DECODE_PG, 1);
+#ifdef MP_BLURAY_1_5
     /* 正片里也要能通过 ROOT_MENU 回到菜单；部分碟会把 menu call 标记为 UO 屏蔽。 */
     bd_set_player_setting(engine->bd, BLURAY_PLAYER_SETTING_UO_RESTRICTION_LEVEL,
                           BLURAY_PLAYER_SETTING_UO_RESTRICTION_DISABLED);
+#endif
     bd_register_overlay_proc(engine->bd, engine, overlay_proc);
 
     if (!bd_open_files(engine->bd, engine, vfs_open_dir_entry, vfs_open_file_entry)) {
@@ -848,7 +850,7 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativePlaylistDurationMs(JNIEnv *e
     return duration;
 }
 
-/* 选择原盘正片，返回列表编号、总时长、可读取的字节数和相对列表起点的章节。 */
+/* 选择原盘完整列表，返回列表编号、总时长、字节数、主标题列表号和相对列表起点的章节。 */
 JNIEXPORT jlongArray JNICALL
 Java_com_moviepilot_media_bluray_BlurayNative_nativeSelectMainPlaylist(
         JNIEnv *env, jobject thiz, jlong handle, jint requested) {
@@ -860,39 +862,35 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativeSelectMainPlaylist(
     if (!disc_info || !disc_info->bluray_detected || disc_info->aacs_detected || disc_info->bdplus_detected) {
         return NULL;
     }
+    if (requested < -1 || requested > 99999) return NULL;
+    // 枚举只用于推荐正片。多个剪辑版可能拥有相同片段，点播时必须按原始 MPLS 编号打开。
     engine->title_count = bd_get_titles(disc, TITLES_FILTER_DUP_TITLE, 0);
-    if (!engine->title_count) return NULL;
-    int main_title = bd_get_main_title(disc);
-    if (requested >= 0) {
-        main_title = -1;
-        for (uint32_t index = 0; index < engine->title_count && index < 512; ++index) {
-            BLURAY_TITLE_INFO *candidate = bd_get_title_info(disc, index, 0);
-            if (!candidate) continue;
-            int match = candidate->playlist == (uint32_t) requested;
-            bd_free_title_info(candidate);
-            if (match) {
-                main_title = (int) index;
-                break;
-            }
-        }
+    int main_title = engine->title_count ? bd_get_main_title(disc) : -1;
+    BLURAY_TITLE_INFO *title = main_title < 0 ? NULL : bd_get_title_info(disc, (uint32_t) main_title, 0);
+    jlong main_playlist = title ? (jlong) title->playlist : -1;
+    if (requested >= 0 && requested != main_playlist) {
+        if (title) bd_free_title_info(title);
+        title = bd_get_playlist_info(disc, (uint32_t) requested, 0);
     }
-    if (main_title < 0) return NULL;
-    BLURAY_TITLE_INFO *title = bd_get_title_info(disc, (uint32_t) main_title, 0);
     if (!title) return NULL;
     jlongArray result = NULL;
     if (title->duration && title->clip_count && title->chapter_count <= 4096) {
         bd_set_player_setting(disc, BLURAY_PLAYER_SETTING_DECODE_PG, 0);
-        if (bd_select_title(disc, (uint32_t) main_title)) {
+        // libbluray 根据各播放项的 IN/OUT 和 CLPI 访问点串接主角度，保留重复引用的区间。
+        int selected = requested >= 0 ? bd_select_playlist(disc, (uint32_t) requested)
+                                      : bd_select_title(disc, (uint32_t) main_title);
+        if (selected) {
             uint64_t length = bd_get_title_size(disc);
             if (length > 0 && length <= INT64_MAX) {
-                jsize count = (jsize) title->chapter_count + 3;
+                jsize count = (jsize) title->chapter_count + 4;
                 jlong *values = calloc((size_t) count, sizeof(*values));
                 if (values) {
                     values[0] = (jlong) title->playlist;
                     values[1] = (jlong) (title->duration / 90u);
                     values[2] = (jlong) length;
-                    for (jsize i = 3; i < count; ++i) {
-                        values[i] = (jlong) (title->chapters[i - 3].start / 90u);
+                    values[3] = main_playlist;
+                    for (jsize i = 4; i < count; ++i) {
+                        values[i] = (jlong) (title->chapters[i - 4].start / 90u);
                     }
                     result = (*env)->NewLongArray(env, count);
                     if (result) (*env)->SetLongArrayRegion(env, result, 0, count, values);
@@ -978,7 +976,12 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativePlaylistChapters(JNIEnv *env
                      * 叠加 clip->in_time 会把整条时间轴推到该片段的绝对 PTS 位置（表现为章节整体后移）。 */
                     local_ms = ((int64_t) chapter->start - (int64_t) clip->start_time) / 90;
                 }
+                /* libbluray 1.4 的章节只有时间点，没有章节名称字段。 */
+#ifdef MP_BLURAY_1_5
                 const char *name = chapter->chapter_name;
+#else
+                const char *name = NULL;
+#endif
                 if (name && name[0]) {
                     snprintf(buffer, sizeof(buffer), "%s|%lld|%s",
                              clip_id, (long long) local_ms, name);
@@ -1057,8 +1060,10 @@ Java_com_moviepilot_media_bluray_BlurayNative_nativeSeek(JNIEnv *env, jobject th
     (void) thiz;
     Engine *engine = (Engine *) (intptr_t) handle;
     if (!engine || !engine->bd) return -1;
-    int64_t pos = bd_seek(engine->bd, (uint64_t) pts90k);
-    LOGI("bd_seek to %lld -> %lld", (long long) pts90k, (long long) pos);
+    // 菜单同步传入 90 kHz 时间，不能当成字节偏移。
+    if (pts90k < 0) return -1;
+    int64_t pos = bd_seek_time(engine->bd, (uint64_t) pts90k);
+    LOGI("bd_seek_time to %lld -> %lld", (long long) pts90k, (long long) pos);
     drain_events(engine);
     return (jlong) pos;
 }

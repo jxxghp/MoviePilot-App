@@ -1486,6 +1486,8 @@ export interface MpExternalSubtitle {
 export interface MpPlaybackChapter {
   startMs: number;
   title: string;
+  /** true 为拖动采样点，缺失时由播放器兼容旧版时间轴。 */
+  previewOnly?: boolean;
   /** 章节缩略图地址；旧后端不返回时为空，界面回退为纯文字行。 */
   imageUrl?: string;
 }
@@ -8553,6 +8555,7 @@ export class MoviePilotRepository {
       chapters.push({
         startMs: Math.floor(start),
         title: strVal(chapter, 'title'),
+        previewOnly: typeof chapter['preview_only'] === 'boolean' ? chapter['preview_only'] as boolean : undefined,
         imageUrl: chapterImage.length > 0 ? this.resolveTrustedSameOriginUrl(chapterImage) : undefined
       });
     }

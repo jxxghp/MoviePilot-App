@@ -11,6 +11,25 @@ import zlib
 /// 使用两段无保护的合成原盘验收标题、章节和实际解码。
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 同名真实章节通过反代重绑后仍能导航。新采样点不依赖标题，空标记兼容旧清单。
+  func testExplicitPreviewOnlyPreservesRealChapters() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let manifest = try decoder.decode(
+      MediaPlaybackManifest.self,
+      from: Data(
+        """
+        {"item_id":"a","server_type":"local","title":"A","content_url":"https://example.org/file",
+         "chapters":[{"start_ms":0,"title":"预览 0 分钟","preview_only":false},
+          {"start_ms":60000,"title":"自动采样","preview_only":true,
+           "image_url":"http://example.org/api/v1/mediaserver/chapter-image?index=1"},
+          {"start_ms":120000,"title":"预览 2 分钟","preview_only":null}]}
+        """.utf8))
+    let rebased = try manifest.rebased(for: ServerAddress("https://example.org/mp"))
+    XCTAssertEqual(rebased.navigationChapters.map(\.startMs), [0])
+    XCTAssertEqual(rebased.previewImageURL(at: 60_000)?.query, "index=1")
+  }
+
   /// 只有预览图时让出上下集控制，同时保留切换反代地址后的拖动预览。
   func testPreviewPointsStayOutOfChapterNavigation() throws {
     let decoder = JSONDecoder()
@@ -411,6 +430,70 @@ final class NativeBluRayPlaybackTests: XCTestCase {
     }
     XCTFail("未到达光盘播放区间 \(start)..<\(end)，当前 \(engine.currentTimeMs)，总时长 \(engine.durationMs)")
   }
+
+  #if !AETHER_ENGINE_LEGACY
+    /// 在合成 ISO 上先播放花絮再回到正片断点，校验实际载入的标题和解码时钟。
+    func testDiscSelectionResumesMainTitle() async throws {
+      continueAfterFailure = false
+      let file = try unpackDisc()
+      defer { try? FileManager.default.removeItem(at: file) }
+      try addExtraTitle(to: file)
+      let disc = try NativeBluRayDisc.read(file)
+      let main = Int(disc.mainPlaylistID)
+      let extra = Int(try XCTUnwrap(disc.playlists.first { $0.id != disc.mainPlaylistID }).id)
+      XCTAssertEqual(disc.playlists.map(\.durationMs), [12_000, 11_000])
+      var selection = PlaybackDiscSelection()
+      let view = UIView(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
+      var current = main
+      var position = 7500
+      for target in [extra, main] {
+        let start = try XCTUnwrap(
+          selection.select(target, from: current, positionMs: position, durationMs: 12_000))
+        XCTAssertEqual(start, target == main ? 7500 : 0)
+        let engine = try AetherPlaybackEngine()
+        engine.attachVideoContainer(view)
+        engine.load(
+          source: EngineMediaSource(url: file, bluRayPlaylistID: UInt32(target)),
+          isAudio: false, startPositionMs: start, autoPlay: true, aspectFill: false, rate: 1,
+          subtitle: nil)
+        try await waitForPlayback(engine, after: start + 300, before: start + 3500)
+        XCTAssertEqual(engine.selectedDiscTitleID, target)
+        XCTAssertEqual(engine.durationMs, target == main ? 12_000 : 11_000, accuracy: 100)
+        XCTAssertTrue(engine.hasRenderedFrame)
+        position = engine.currentTimeMs
+        current = target
+        await engine.stop()?.value
+      }
+    }
+
+    /// 仅修改 TwoClips 测试副本。复用备用列表，UDF 目录长度与校验字节对应固定布局。
+    private func addExtraTitle(to file: URL) throws {
+      var data = try Data(contentsOf: file)
+      let directory = 355 * 2048
+      let entry = directory + 2048 + 92
+      let list = 765 * 2048
+      guard data.count >= list + 266,
+        data[entry - 13..<entry - 3] == Data("00000.mpls".utf8),
+        data[list + 152..<list + 161] == Data("00001M2TS".utf8)
+      else { throw CocoaError(.fileReadCorruptFile) }
+      for offset in [56, 64, 216] { data[directory + offset] = 144 }
+      data[directory + 4] = 241
+      data[directory + 8] = 232
+      data[directory + 9] = 7
+      data[entry..<entry + 52] = data[entry - 52..<entry]
+      data[entry + 43] = 49
+      data[entry + 24] = 28
+      data[entry + 32] = 42
+      data[entry + 4] = 160
+      data[entry + 8] = 20
+      data[entry + 9] = 62
+      // 将第二个播放项的出点提前一秒，保留 11 秒，避免短于 10 秒的菜单过滤规则。
+      let outPoint = list + 168
+      let ticks = UInt32(0x01A4_3A20 - 45_000).bigEndian
+      data[outPoint..<outPoint + 4] = withUnsafeBytes(of: ticks) { Data($0) }
+      try data.write(to: file, options: .atomic)
+    }
+  #endif
 
   /// 解压测试包内由 FFmpeg 和 tsMuxeR 生成的 12 秒 H.264/AC-3 合成光盘。
   private func unpackDisc() throws -> URL {

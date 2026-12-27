@@ -1,5 +1,5 @@
 /*
- * 非 arm64 ABI 的空壳库：保证 System.loadLibrary 不崩溃，
+ * 未纳入发布的其它 ABI 的空壳库：保证 System.loadLibrary 不崩溃，
  * Kotlin 侧通过 nativeAvailable() 返回 0 判定当前设备不启用原生蓝光菜单。
  */
 #include <jni.h>

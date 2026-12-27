@@ -15,6 +15,36 @@ final class PlaybackContinuityTests: XCTestCase {
       ])
   }
 
+  /// 新清单标记优先于显示标题，兼容服务端明确返回空值。
+  func testExplicitPreviewMarkerOverridesDisplayTitle() {
+    XCTAssertFalse(
+      PlaybackChapterPolicy.isPreview(
+        serverType: "local", startMs: 0, title: "预览 0 分钟", previewOnly: false))
+    XCTAssertTrue(
+      PlaybackChapterPolicy.isPreview(
+        serverType: "local", startMs: 60_000, title: "采样点", previewOnly: true))
+    XCTAssertTrue(
+      PlaybackChapterPolicy.isPreview(
+        serverType: "local", startMs: 60_000, title: "预览 1 分钟", previewOnly: nil))
+  }
+
+  /// 连续切换附加标题只保留初始标题的断点，过期菜单和已结束的正片不能误恢复。
+  func testDiscSelectionReturnsToOriginalTitle() {
+    var disc = PlaybackDiscSelection()
+    XCTAssertFalse(disc.isExtra)
+    XCTAssertNil(disc.select(2, from: 2, positionMs: 4500, durationMs: 10_000))
+    XCTAssertEqual(disc.select(1, from: 2, positionMs: 4500, durationMs: 10_000), 0)
+    XCTAssertTrue(disc.isExtra)
+    XCTAssertNil(disc.select(0, from: 2, positionMs: 1200, durationMs: 3000))
+    XCTAssertEqual(disc.select(0, from: 1, positionMs: 1200, durationMs: 3000), 0)
+    XCTAssertTrue(disc.isExtra)
+    XCTAssertEqual(disc.select(2, from: 0, positionMs: 2500, durationMs: 3000), 4500)
+    XCTAssertFalse(disc.isExtra)
+    XCTAssertEqual(disc.select(1, from: 2, positionMs: 10_000, durationMs: 10_000), 0)
+    XCTAssertEqual(disc.select(2, from: 1, positionMs: 1200, durationMs: 3000), 0)
+    XCTAssertFalse(disc.isExtra)
+  }
+
   /// 长视频预览间隔可大于一分钟，外部库及标题和时间不匹配的章节仍能导航。
   func testLocalPreviewPointsRequireMatchingTimeAndTitle() {
     XCTAssertTrue(

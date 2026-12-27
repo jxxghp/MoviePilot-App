@@ -365,8 +365,29 @@ data class MediaPlaybackRequest(
     /** 自有库在无章节时生成定时预览图，保留拖动预览，避免把每个采样点当成可跳转的章节。 */
     internal val navigationChapters: List<PlaybackChapterDto> =
         if (isAccountLibrary(server, serverType)) {
-            chapters.filterNot { it.startMs >= 0 && it.title == "预览 ${it.startMs / 60_000L} 分钟" }
+            chapters.filterNot {
+                it.previewOnly ?: (it.startMs >= 0 && it.title == "预览 ${it.startMs / 60_000L} 分钟")
+            }
         } else chapters
+
+    /** 菜单背景和特典与正片共用来源，不能读写正片断点或触发自动连播。 */
+    internal val isSupplementalDiscTitle: Boolean
+        get() = blurayMenuMode || (isBlurayDisc && !blurayMainFeature)
+
+    /** 有导航会话的标题放完应返回原盘菜单。 */
+    internal val canAdvanceEpisodes: Boolean
+        get() = !isAudio && !isSupplementalDiscTitle && blurayMenuSessionId.isBlank()
+
+    /** 切换原盘标题时重新解析同一媒体版本，不能沿用上一个环回地址、章节或轨道编号。 */
+    internal fun forDiscPlaylist(id: Int): MediaPlaybackRequest = copy(
+        url = "", isBlurayDisc = false, blurayMainFeature = false, blurayMainPlayback = null,
+        discPlaylist = id, initialPositionMsOverride = 0L, resumePositionMs = 0L,
+        playSessionId = null, chapters = emptyList(), subtitles = emptyList(),
+        audioTrackLabels = emptyList(), subtitleTrackLabels = emptyList(),
+        preferredAudioIndex = null, preferredSubtitleId = null, externalPlayUrl = null,
+        streamHeaders = emptyMap(), fallbackRoutes = emptyList(), proxyFallbackUrl = null,
+        lazySpec = QueueTrackSpec.MediaServerItem(itemId, server, mediaSourceId.ifBlank { null }),
+    )
 
     /** 用于本地续播存储的稳定资源标识（优先 `itemId`，无 `itemId` 时采用文件路径或流地址）。 */
     val localResumeId: String
@@ -813,10 +834,10 @@ private class PlayerRuntimeController(
         }
 
     val hasPrevVideoEpisode: Boolean
-        get() = !request.isAudio && request.queue.size > 1 && request.queueIndex > 0
+        get() = request.canAdvanceEpisodes && request.queue.size > 1 && request.queueIndex > 0
 
     val hasNextVideoEpisode: Boolean
-        get() = !request.isAudio && request.queueIndex + 1 < session.videoQueue.size
+        get() = request.canAdvanceEpisodes && request.queueIndex + 1 < session.videoQueue.size
 
     val nextVideoEpisode: MediaPlaybackRequest?
         get() = if (hasNextVideoEpisode) session.videoQueue.getOrNull(request.queueIndex + 1) else null
@@ -857,7 +878,7 @@ private class PlayerRuntimeController(
 
     /** 将同一次定位同步到当前内核、服务端进度和弹幕。 */
     fun activeSeekTo(targetMs: Long) {
-        val clamped = targetMs.coerceAtLeast(0L)
+        val clamped = targetMs.coerceIn(0L, request.blurayMainPlayback?.durationMs ?: Long.MAX_VALUE)
         audioPlayer?.seekTo(clamped) ?: session.mpvEngineHolder?.seekTo(clamped)
         session.positionMs = clamped
         if (!request.isAudio) dispatchVideoSync("seek", posOverrideMs = clamped)
@@ -881,8 +902,7 @@ private class PlayerRuntimeController(
 
     /** 本地续播只记录普通视频与蓝光主正片；菜单背景、特典不写。 */
     fun recordResumeHistory(positionMs: Long, durationMs: Long) {
-        if (request.blurayMenuMode) return
-        if (request.isBlurayDisc && !request.blurayMainFeature) return
+        if (request.isSupplementalDiscTitle) return
         localHistoryStore.recordPlaybackProgress(
             instanceUrl,
             request.server,
@@ -1016,7 +1036,7 @@ private class PlayerRuntimeController(
         durOverrideMs: Long? = null,
         pausedOverride: Boolean? = null,
     ) {
-        if (!ownsPlayer || request.isAudio) return
+        if (!ownsPlayer || request.isAudio || request.isSupplementalDiscTitle) return
         val pos = (posOverrideMs ?: activeCurrentPositionMs()).coerceAtLeast(0L)
         val dur = (durOverrideMs ?: activeDurationMs()).coerceAtLeast(0L)
         val paused = pausedOverride ?: !activeIsPlaying()
@@ -1497,7 +1517,7 @@ fun NativeMediaPlayerOverlay(
         request.blurayMainFeature,
     ) {
         // 蓝光菜单背景与特典不读取本地续播，避免菜单/花絮弹出“继续播放”。
-        if (request.blurayMenuMode || (request.isBlurayDisc && !request.blurayMainFeature)) {
+        if (request.isSupplementalDiscTitle) {
             0L
         } else {
             localHistoryStore.readResumePositionMs(instanceUrl, request.server, request.localResumeId)
@@ -1843,7 +1863,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 controller.isPlaying = playing
                 session.positionMs = pos.coerceAtLeast(0L)
                 if (dur > 0L) session.durationMs = request.blurayMainPlayback?.durationMs ?: dur
-                if (playing && !controller.hasEmittedVideoStart && pos > 0L) {
+                if (playing && !request.isSupplementalDiscTitle && !controller.hasEmittedVideoStart && pos > 0L) {
                     controller.dispatchVideoSync("start", posOverrideMs = pos, durOverrideMs = dur, pausedOverride = false)
                 }
             },
@@ -1860,7 +1880,9 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                 ui.tracksVersion++
             },
             onEnded = {
-                controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
+                if (!request.isSupplementalDiscTitle) {
+                    controller.localHistoryStore.clearResumePosition(controller.instanceUrl, request.server, request.localResumeId)
+                }
                 val dur = controller.activeDurationMs()
                 controller.dispatchVideoSync("finish", posOverrideMs = dur, durOverrideMs = dur, pausedOverride = true)
                 if (!request.blurayMenuMode && request.blurayMenuSessionId.isNotBlank()) {
@@ -4795,13 +4817,7 @@ private fun VideoTopBarOverlay(
                                 DropdownMenuItem(text = { Text((if (disc.playlist == id) "✓ " else "") + name) }, onClick = {
                                     ui.showTopMoreMenu = false
                                     if (disc.playlist != id) {
-                                        controller.switchToRequest(request.copy(
-                                            url = "", isBlurayDisc = false, blurayMainPlayback = null,
-                                            discPlaylist = id, initialPositionMsOverride = 0L, resumePositionMs = 0L,
-                                            playSessionId = null, chapters = emptyList(),
-                                            lazySpec = QueueTrackSpec.MediaServerItem(request.itemId, request.server,
-                                                request.mediaSourceId.ifBlank { null }),
-                                        ))
+                                        controller.switchToRequest(request.forDiscPlaylist(id))
                                     }
                                 })
                             }
@@ -5244,7 +5260,7 @@ private fun VideoUtilityButtons(controller: PlayerRuntimeController, showRotatio
     val activity = controller.context as? Activity
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (controller.session.videoQueue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, if (controller.request.partGroupId != null) "选段" else "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
+        if (controller.request.canAdvanceEpisodes && controller.session.videoQueue.size > 1) VideoIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, if (controller.request.partGroupId != null) "选段" else "选集", { ui.showQueueSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.ClosedCaption, "字幕", { ui.showSubtitleSheet = true; ui.bumpInteraction() })
         VideoIconButton(Icons.Rounded.GraphicEq, "音轨", { ui.showAudioTrackSheet = true; ui.bumpInteraction() })
         if (showRotation) {

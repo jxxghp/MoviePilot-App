@@ -12,13 +12,29 @@ from pathlib import Path
 MAX_RUST_SO_BYTES = 6 * 1024 * 1024
 
 
+def verify_bluray_library(abi: str, data: bytes) -> None:
+    """检查蓝光 JNI 的 ELF 架构及完整标题读取入口，拦截错配或空壳库。"""
+    expected = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
+    if abi not in expected:
+        return
+    if (len(data) < 20 or data[:4] != b"\x7fELF" or data[5] != 1 or
+            (data[4], int.from_bytes(data[18:20], "little")) != expected[abi]):
+        raise ValueError(f"蓝光 JNI 与 APK 架构不匹配（{abi}）")
+    for method in ("BlurayNative_nativeSelectMainPlaylist", "BlurayNative_nativeReadPlaylistAt",
+                   "UdfNative_nativeOpen", "UdfNative_nativeReadFile"):
+        if f"Java_com_moviepilot_media_bluray_{method}\0".encode("ascii") not in data:
+            raise ValueError(f"蓝光 JNI 缺少完整标题读取入口（{abi} / {method}）")
+
+
 def verify_apk(
     apk_path: Path,
     expected_version: str | None = None,
     expected_abis: list[str] | None = None,
     require_release_cert: bool = False,
     variant: str = "phone",
+    require_bluray: bool = False,
 ) -> dict:
+    """校验选定手机或电视安装包的原生库、资源、签名和版本信息。"""
     if not apk_path.is_file():
         raise ValueError(f"APK 不存在：{apk_path}")
     with zipfile.ZipFile(apk_path, "r") as zf:
@@ -41,6 +57,13 @@ def verify_apk(
             )
         if expected_abis and sorted(expected_abis) != rust_abis:
             raise ValueError(f"APK ABI 列表与期望不符：{rust_abis} != {sorted(expected_abis)}")
+
+        if require_bluray:
+            for abi in rust_abis:
+                path = f"lib/{abi}/libblurayjni.so"
+                if path not in names:
+                    raise ValueError(f"APK 缺少蓝光 JNI（{abi}）")
+                verify_bluray_library(abi, zf.read(path))
 
         for so_name in rust_libs:
             so_size = zf.getinfo(so_name).file_size
@@ -98,9 +121,11 @@ def verify_apk(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """接收构建脚本传入的校验参数并返回退出状态。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--version", default=None)
+    parser.add_argument("--require-bluray", action="store_true", help="检查发布架构的完整原盘标题读取能力")
     parser.add_argument("--abis", default=None, help="期望包含的逗号分隔 ABI 列表")
     parser.add_argument(
         "--variant",
@@ -116,7 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     expected_abis = [a.strip() for a in args.abis.split(",") if a.strip()] if args.abis else None
     try:
-        report = verify_apk(args.apk, args.version, expected_abis, args.require_release_cert, args.variant)
+        report = verify_apk(args.apk, args.version, expected_abis, args.require_release_cert, args.variant, args.require_bluray)
     except ValueError as err:
         print(f"APK 校验失败：{err}", file=sys.stderr)
         return 1

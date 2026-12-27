@@ -119,7 +119,7 @@ object BlurayKey {
     const val BLUE = 406
 }
 
-/** libbluray JNI 入口；仅 arm64-v8a 提供真实实现。 */
+/** libbluray JNI 入口，支持 arm64-v8a、armeabi-v7a 和 x86_64。 */
 object BlurayNative {
     val available: Boolean = runCatching {
         System.loadLibrary("blurayjni")
@@ -155,7 +155,7 @@ object BlurayNative {
     fun playlistDurationMs(handle: Long, playlist: Int): Long =
         nativePlaylistDurationMs(handle, playlist)
 
-    /** 选择正片并返回列表编号、毫秒时长、总字节数和章节位置。 */
+    /** 选择正片并返回列表编号、毫秒时长、总字节数、主播放列表号和章节位置。 */
     internal fun selectMainPlaylist(handle: Long, playlist: Int?): LongArray? =
         nativeSelectMainPlaylist(handle, playlist ?: -1)
 

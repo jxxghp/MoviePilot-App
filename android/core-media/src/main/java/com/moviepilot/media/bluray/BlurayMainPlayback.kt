@@ -24,6 +24,7 @@ class BlurayMainPlayback private constructor(
     private val vfs: BlurayVfs,
     private val handle: Long,
     val playlist: Int,
+    val mainPlaylist: Int,
     val durationMs: Long,
     val chapters: List<PlaybackChapterDto>,
     private val size: Long,
@@ -122,17 +123,17 @@ class BlurayMainPlayback private constructor(
             var handle = 0L
             var adopted = false
             try {
+                if (playlist != null && playlist !in 0..99999) return null
                 if (!BlurayNative.available) return null
                 vfs.prefetchSmallFiles("BDMV/PLAYLIST")
                 vfs.prefetchSmallFiles("BDMV/CLIPINF")
                 handle = BlurayNative.create(vfs, BlurayCallback({ _, _, _, _ -> }, { _, _ -> }, {}))
                 if (handle == 0L || !BlurayNative.open(handle)) return null
                 val selected = BlurayNative.selectMainPlaylist(handle, playlist) ?: return null
-                val duration = selected[1]
-                val length = selected[2]
-                val chapters = selected.drop(3).filter { it in 0 until duration }.distinct().sorted()
-                    .map { PlaybackChapterDto(startMs = it) }
-                return BlurayMainPlayback(vfs, handle, selected[0].toInt(), duration, chapters, length).also { adopted = true }
+                val title = parseSelectedTitle(selected, playlist) ?: return null
+                return BlurayMainPlayback(
+                    vfs, handle, title.playlist, title.mainPlaylist, title.durationMs, title.chapters, title.size,
+                ).also { adopted = true }
             } finally {
                 if (!adopted) {
                     try {
@@ -160,4 +161,25 @@ internal fun discByteRange(value: String, size: Long): LongRange? {
     val start = first.toLongOrNull()?.takeIf { it in 0 until size } ?: return null
     val end = if (last.isEmpty()) size - 1 else last.toLongOrNull()?.coerceAtMost(size - 1) ?: return null
     return if (end >= start) start..end else null
+}
+
+/** JNI 交付的完整标题，章节相对于列表起点。 */
+internal data class SelectedDiscTitle(
+    val playlist: Int,
+    val mainPlaylist: Int,
+    val durationMs: Long,
+    val size: Long,
+    val chapters: List<PlaybackChapterDto>,
+)
+
+/** 约束原生返回的标题编号和时间轴，点播失败时禁止静默跳到另一剪辑。 */
+internal fun parseSelectedTitle(values: LongArray, requested: Int?): SelectedDiscTitle? {
+    if (values.size < 4 || values[0] !in 0L..99999L || values[3] !in -1L..99999L) return null
+    val id = values[0].toInt()
+    if (requested != null && requested != id) return null
+    val duration = values[1]
+    if (duration <= 0L || values[2] <= 0L) return null
+    val chapters = values.drop(4).filter { it in 0 until duration }.distinct().sorted()
+        .map { PlaybackChapterDto(startMs = it) }
+    return SelectedDiscTitle(id, values[3].toInt(), duration, values[2], chapters)
 }

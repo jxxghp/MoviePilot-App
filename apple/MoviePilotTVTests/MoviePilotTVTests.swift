@@ -174,6 +174,23 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertEqual(TVPlaybackProgressState.eventName(for: "stopped"), "Stop")
   }
 
+  /// V3 明确标为章节的同名条目必须保留，自动预览不依赖显示文字。
+  func testExplicitPreviewOnlyPreservesRealChapters() throws {
+    let info = try JSONDecoder().decode(
+      TVStreamInfoDTO.self,
+      from: Data(
+        """
+        {"server_type":"local","chapters":[
+          {"start_ms":0,"title":"预览 0 分钟","preview_only":false},
+          {"start_ms":60000,"title":"自动采样","preview_only":true,
+           "image_url":"/api/v1/mediaserver/chapter-image?index=1"},
+          {"start_ms":120000,"title":"预览 2 分钟","preview_only":null}]}
+        """.utf8))
+    XCTAssertEqual(info.navigationChapters.map(\.startMs), [0])
+    let address = try ServerAddress("https://example.org")
+    XCTAssertEqual(info.previewImageURL(at: 60_000, address: address)?.query, "index=1")
+  }
+
   /// 无序预览点仅在拖动时取最近的同源图片，并让真实章节和播放器内置章节正常接管。
   func testPreviewPointsStayOutOfChapterNavigation() throws {
     let data = Data(

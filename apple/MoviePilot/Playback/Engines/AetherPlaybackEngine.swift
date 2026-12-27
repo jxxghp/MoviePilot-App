@@ -143,11 +143,6 @@ final class AetherPlaybackEngine {
 
     var discTitles: [TitleInfo] { player.discTitles }
     var selectedDiscTitleID: Int? { player.selectedDiscTitle?.id }
-
-    /// 在已载入的 ISO 中切换节目，不需要重复解析远端地址。
-    func selectDiscTitle(id: Int) {
-      player.selectTitle(id: id)
-    }
   #endif
 
   /// 把引擎的渲染表面挂在原有的控件与弹幕下方。
@@ -285,6 +280,11 @@ final class AetherPlaybackEngine {
         url: context.playableURL, startPosition: start, options: options, discTitleID: title)
     #endif
     try Task.checkCancellation()
+    #if !AETHER_ENGINE_LEGACY
+      if let title, player.selectedDiscTitle?.id != title {
+        throw URLError(.cannotDecodeContentData)
+      }
+    #endif
     if let initialSubtitle,
       let track = player.subtitleTracks.first(where: \.isExternal)
     {

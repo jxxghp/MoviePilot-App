@@ -16,6 +16,8 @@ struct PlaybackChapter: Decodable, Sendable, Equatable {
   let title: String
   /// 服务端代理的同源章节缩略图地址；旧服务端或未生成章节图时为空。
   let imageUrl: URL?
+  /// V3 的拖动采样标记，旧清单缺失时按标题兼容。
+  var previewOnly: Bool?
 }
 
 /// 保留原生拖动与辅助功能的章节进度条；章节按钮具有独立的点击区域。
@@ -283,7 +285,8 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     -> [PlaybackChapter]
   {
     entries.filter {
-      !PlaybackChapterPolicy.isPreview(serverType: serverType, startMs: $0.startMs, title: $0.title)
+      !PlaybackChapterPolicy.isPreview(
+        serverType: serverType, startMs: $0.startMs, title: $0.title, previewOnly: $0.previewOnly)
     }
   }
 
@@ -342,7 +345,8 @@ struct MediaPlaybackManifest: Decodable, Sendable {
       PlaybackChapter(
         startMs: chapter.startMs,
         title: chapter.title,
-        imageUrl: chapter.imageUrl.map { address.rebasingInstanceAPIURL($0) })
+        imageUrl: chapter.imageUrl.map { address.rebasingInstanceAPIURL($0) },
+        previewOnly: chapter.previewOnly)
     }
     let rebasedLyrics = lyricsUrl.map { address.rebasingInstanceAPIURL($0) }
     let rebasedRoutes = playbackRoutes.map { route -> PlaybackRouteCandidate in
@@ -1556,7 +1560,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private var edition: PlaybackEdition?
   private var pickedAudio = false
   private var pickedSubtitle = false
-  private var playingExtra = false
+  private var discSelection = PlaybackDiscSelection()
+  private var playingExtra: Bool { discSelection.isExtra }
   private var previewTask: Task<Void, Never>?
   private let previewImage = UIImageView()
   private let skipButton = UIButton(type: .system)
@@ -2434,6 +2439,40 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     return UIMenu(title: L10n.text("音轨"), children: [dynamicElement])
   }
 
+  #if !AETHER_ENGINE_LEGACY
+    /// 使用当前授权线路重新载入标题，重试和软解回退也要沿用该标题与断点。
+    private func selectDiscTitle(_ id: Int) {
+      var selection = discSelection
+      guard !closed, trackSwitchTask == nil, let engine, engine.isReady,
+        let current = engine.selectedDiscTitleID, UInt32(exactly: id) != nil,
+        engine.discTitles.contains(where: { $0.id == id }), let source = currentLoadedSource,
+        let position = selection.select(
+          id, from: current, positionMs: engine.currentTimeMs, durationMs: engine.durationMs)
+      else { return }
+      reportPlaybackEvent(.stop)
+      discSelection = selection
+      cancelUpNextCountdown(markDismissed: false)
+      previewTask?.cancel()
+      previewImage.isHidden = true
+      cleanupTemporarySubtitles()
+      activeExternalSubtitleID = nil
+      pendingTrackSelection = nil
+      pickedAudio = false
+      pickedSubtitle = false
+      appliedSubtitleSelection = false
+      appliedAudioSelection = false
+      hasPlayedCurrentItem = false
+      lastObservedPositionMs = position
+      initialPlaybackPositionMs = position
+      lastObservedDurationMs = 0
+      do {
+        try activateEngine(source: source, startPositionMs: position, autoPlay: !userPausedPlayback)
+      } catch {
+        finalizePlaybackLoadFailure()
+      }
+    }
+  #endif
+
   /// 将章节、音轨、弹幕和内核等次要功能折叠至右上角实时菜单。
   private func makePlaybackMenu() -> UIMenu {
     let dynamicElement = UIDeferredMenuElement.uncached { [weak self] completion in
@@ -2626,29 +2665,13 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
         }
         if second.count > 1 { elements.append(UIMenu(title: "第二字幕", children: second)) }
       }
-      if let engine, engine.discTitles.count > 1, manifest.bluRayPlaylistID == nil {
+      if let engine, engine.discTitles.count > 1 {
         let choices = engine.discTitles.map { title in
           UIAction(
             title: "\(title.name) · \(Int(title.durationSeconds / 60)) 分钟",
             state: engine.selectedDiscTitleID == title.id ? .on : .off
           ) { [weak self] _ in
-            guard let self, let engine = self.engine, engine.selectedDiscTitleID != title.id else {
-              return
-            }
-            self.reportPlaybackEvent(.stop)
-            self.playingExtra = true
-            self.cancelUpNextCountdown(markDismissed: true)
-            self.cleanupTemporarySubtitles()
-            self.activeExternalSubtitleID = nil
-            self.pendingTrackSelection = nil
-            self.pickedAudio = false
-            self.pickedSubtitle = false
-            self.appliedSubtitleSelection = false
-            self.appliedAudioSelection = false
-            self.lastObservedPositionMs = 0
-            self.lastObservedDurationMs = 0
-            engine.selectSecondary(nil)
-            engine.selectDiscTitle(id: title.id)
+            self?.selectDiscTitle(title.id)
           }
         }
         elements.append(UIMenu(title: "原盘标题", children: choices))
@@ -2736,7 +2759,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 从实际预检后的原画来源识别直连。外部重定向和后台中转不提供转码选项。
   private var directSession: EmbyDirectSession? {
-    guard let activeRoute, let original = directSource ?? currentLoadedSource,
+    guard !playingExtra, let activeRoute, let original = directSource ?? currentLoadedSource,
       client != nil, manifest.server?.isEmpty == false
     else { return nil }
     return EmbyDirectSession(
@@ -4233,6 +4256,12 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private func activateEngine(
     source: EngineMediaSource, startPositionMs: Int, autoPlay: Bool
   ) throws {
+    var source = source
+    // 线路回退会从清单重新构造来源，载入前恢复当前手选标题并让内核读取其时长。
+    if let id = discSelection.selectedID, let playlistID = UInt32(exactly: id) {
+      source.bluRayPlaylistID = playlistID
+      source.bluRayDurationMs = nil
+    }
     let nextEngine = try AetherPlaybackEngine()
     clearPlaybackInfo()
     splashScheduled = false
@@ -4359,7 +4388,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 展示 5 秒自动连播下一集倒计时浮层，倒计时结束自动切入下一集。
   private func presentUpNextCountdownIfNeeded() {
-    guard !closed, !isAudioPlayback, !upNextDismissedForCurrentItem,
+    guard !closed, !playingExtra, !isAudioPlayback, !upNextDismissedForCurrentItem,
       upNextTask == nil, trackSwitchTask == nil,
       queue.indices.contains(queueIndex + 1)
     else { return }
@@ -5541,7 +5570,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       hideControlsTask = nil
     }
 
-    if !resumeDecisionPending, savedProgress == nil {
+    if !playingExtra, !resumeDecisionPending, savedProgress == nil {
       if current > 0, duration > 0, current < duration * 95 / 100 {
         UserDefaults.standard.set(current, forKey: progressKey)
       } else if duration > 0, current >= duration * 95 / 100 {
@@ -5577,7 +5606,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
 
   /// 从继续观看入口直接恢复续播点，其他入口保留继续或从头播放选择。
   private func offerResumeIfNeeded(duration: Int) {
-    guard !resumePromptShown, duration > 0, let saved = savedProgress else { return }
+    guard !playingExtra, !resumePromptShown, duration > 0, let saved = savedProgress else { return }
     guard saved < duration * 95 / 100 else {
       savedProgress = nil
       UserDefaults.standard.removeObject(forKey: progressKey)
@@ -6023,7 +6052,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
           self.pendingTrackSelection = nil
           self.pickedAudio = false
           self.pickedSubtitle = false
-          self.playingExtra = false
+          self.discSelection = PlaybackDiscSelection()
           self.previewTask?.cancel()
           self.previewImage.isHidden = true
           self.appliedAudioSelection = false

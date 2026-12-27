@@ -2,7 +2,10 @@ package com.moviepilot.media.bluray
 
 import com.moviepilot.media.MediaPlaybackRequest
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -13,23 +16,17 @@ import kotlinx.coroutines.withContext
  */
 class BlurayPlaybackSession(
     val engine: BlurayMenuEngine,
-    private val movieRequestBuilder: suspend (clipName: String) -> MediaPlaybackRequest?,
+    private val movieRequestBuilder: suspend (clipName: String, playlistId: Int) -> MediaPlaybackRequest?,
 ) {
     /** 当前正在播放的正片播放列表 id；-1 表示还停留在菜单画面。 */
     @Volatile
     var moviePlaylistId: Int = -1
 
-    /** 把菜单选中的片段转换成播放器请求；失败返回 null。 */
-    suspend fun buildMovieRequest(clipName: String, playlistId: Int = -1): MediaPlaybackRequest? {
-        val built = runCatching { movieRequestBuilder(clipName) }.getOrNull() ?: return null
-        // Emby 章节优先；没有服务端章节时用盘内 MPLS 章节补齐。
-        if (built.chapters.isNotEmpty() || playlistId < 0) return built
-        val chapters = withContext(Dispatchers.IO) {
-            engine.chaptersForPlaylist(playlistId, clipName)
-        }
-        return if (chapters.isEmpty()) built else built.copy(chapters = chapters)
-    }
+    /** 菜单背景仍用单个片段，点播标题时由构建器传递实际 MPLS 编号。 */
+    suspend fun buildMovieRequest(clipName: String, playlistId: Int = -1): MediaPlaybackRequest? =
+        movieRequestBuilder(clipName, playlistId)
 
+    /** 释放菜单引擎，正片读取器由播放器独立回收。 */
     fun close() {
         engine.close()
     }
@@ -42,11 +39,13 @@ class BlurayPlaybackSession(
 object BlurayPlaybackSessions {
     private val sessions = ConcurrentHashMap<String, BlurayPlaybackSession>()
 
+    /** 记录播放器接管的菜单会话。 */
     fun register(id: String, session: BlurayPlaybackSession) {
         if (id.isBlank()) return
         sessions[id] = session
     }
 
+    /** 查找活动菜单会话。 */
     fun get(id: String?): BlurayPlaybackSession? =
         id?.takeIf { it.isNotBlank() }?.let { sessions[it] }
 
@@ -54,5 +53,32 @@ object BlurayPlaybackSessions {
     fun close(id: String?) {
         if (id.isNullOrBlank()) return
         sessions.remove(id)?.close()
+    }
+}
+
+/**
+ * 菜单与正片分开打开同一授权来源，避免菜单回收时关闭播放中的 VFS。
+ * 片段请求只提供封面、媒体身份和字幕，读流始终交给完整 MPLS 标题。
+ */
+internal suspend fun openMenuTitle(
+    playlistId: Int?,
+    openVfs: () -> BlurayVfs?,
+    template: suspend () -> MediaPlaybackRequest,
+): MediaPlaybackRequest? {
+    var acquired: BlurayMainPlayback? = null
+    return try {
+        withContext(Dispatchers.IO) {
+            acquired = openVfs()?.let { BlurayMainPlayback.open(it, playlistId) }
+        }
+        val disc = acquired ?: return null
+        val request = template().withDiscTitle(disc)
+        currentCoroutineContext().ensureActive()
+        request.also { acquired = null }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    } finally {
+        acquired?.close()
     }
 }

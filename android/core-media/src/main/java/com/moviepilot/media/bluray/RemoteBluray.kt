@@ -90,6 +90,7 @@ internal class HttpIsoReader(private val client: OkHttpClient, private val url: 
 /** 仅在内播入口把镜像替换成正片，保持原有媒体身份、播放进度与外部字幕。 */
 suspend fun MediaPlaybackRequest.resolveRemoteDisc(): MediaPlaybackRequest? {
     if (isAudio || isBlurayDisc || blurayMainPlayback != null || url.toHttpUrlOrNull() == null) return this
+    if (discPlaylist != null && discPlaylist !in 0..99999) return null
     val routes = buildList {
         add(url to streamHeaders)
         fallbackRoutes.forEach { add(it.url to it.headers) }
@@ -120,13 +121,31 @@ suspend fun MediaPlaybackRequest.resolveRemoteDisc(): MediaPlaybackRequest? {
             }
         }
         val disc = acquired ?: return if (discDetected) null else this
-        return copy(
-            url = disc.url, blurayMainPlayback = disc, isBlurayDisc = true, blurayMainFeature = discPlaylist == null,
-            originalResumeId = localResumeId,
-            streamHeaders = emptyMap(), fallbackRoutes = emptyList(), proxyFallbackUrl = null,
-            chapters = disc.chapters.ifEmpty { chapters },
-        ).also { acquired = null }
+        return withDiscTitle(disc).also { acquired = null }
     } finally {
         acquired?.close()
     }
+}
+
+/** 绑定完整标题。特典不可沿用正片章节、外部字幕或续播，但保留切回正片所需的媒体身份。 */
+internal fun MediaPlaybackRequest.withDiscTitle(disc: BlurayMainPlayback): MediaPlaybackRequest {
+    val main = disc.playlist == disc.mainPlaylist
+    return copy(
+        url = disc.url,
+        blurayMainPlayback = disc,
+        isBlurayDisc = true,
+        blurayMainFeature = main,
+        originalResumeId = localResumeId,
+        streamHeaders = emptyMap(),
+        fallbackRoutes = emptyList(),
+        proxyFallbackUrl = null,
+        externalPlayUrl = null,
+        chapters = disc.chapters.ifEmpty { if (main) chapters else emptyList() },
+        subtitles = if (main) subtitles else emptyList(),
+        preferredSubtitleId = preferredSubtitleId.takeIf { main },
+        resumePositionMs = if (main) resumePositionMs else 0L,
+        initialPositionMsOverride = if (main) initialPositionMsOverride else 0L,
+        playSessionId = playSessionId.takeIf { main },
+        danmakuEnabled = main && danmakuEnabled,
+    )
 }

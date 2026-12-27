@@ -252,6 +252,13 @@ test('本地库预览点仅参与拖动，中央按钮可直接切换上下集�
   host.activeVideoReq.serverType = 'other'
   assert.equal(host.videoChapters().length, 2)
   host.activeVideoReq.serverType = 'local'
+  chapters[0].previewOnly = false
+  chapters[1].previewOnly = true
+  chapters[1].title = '采样图'
+  assert.deepEqual(host.videoChapters(), [chapters[0]])
+  assert.equal(host.previewChapter(), chapters[1])
+  delete chapters[0].previewOnly
+  delete chapters[1].previewOnly
   chapters[1].title = '预览 3 分钟'
   assert.deepEqual(host.videoChapters(), [chapters[1]])
   chapters[1].title = '下一幕'

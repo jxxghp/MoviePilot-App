@@ -10,7 +10,7 @@ suspend fun expandMultipartPlayback(repository: MoviePilotRepository, request: M
 
 /** 使用按条目读取的详情展开分卷，便于对版本、排序和旧接口进行完整合同验证。 */
 suspend fun expandMultipartPlayback(request: MediaPlaybackRequest, loadDetail: suspend (String, String) -> MediaServerItemDetailDto?): MediaPlaybackRequest? {
-    if (request.isAudio || !request.isSessionBound || request.itemId.isBlank() || request.partGroupId != null || listOf("file.", "file:", "local:", "external:").any { request.itemId.startsWith(it) }) return request
+    if (request.discPlaylist != null || request.isBlurayDisc || request.isAudio || !request.isSessionBound || request.itemId.isBlank() || request.partGroupId != null || listOf("file.", "file:", "local:", "external:").any { request.itemId.startsWith(it) }) return request
     val base = loadDetail(request.itemId, request.server) ?: return request.takeIf { it.requestedPartItemId == null }
     val detailId = MediaServerMultipart.detailItemId(base.itemId, request.mediaSourceId, base.serverType)
     // 另一版本查询失败时绝不借用主版本分卷。
@@ -59,6 +59,7 @@ data class MultipartPlaybackTimeline(val queueIndices: List<Int>, val durations:
     companion object {
         /** 各段时长均已知时启用累计展示，未知时长继续使用当前段时间轴。 */
         fun from(request: MediaPlaybackRequest, currentDurationMs: Long): MultipartPlaybackTimeline? {
+            if (request.isSupplementalDiscTitle) return null
             val group = request.partGroupId ?: return null
             val indices = request.queue.indices.filter { request.queue[it].partGroupId == group }
             val index = indices.indexOf(request.queueIndex)

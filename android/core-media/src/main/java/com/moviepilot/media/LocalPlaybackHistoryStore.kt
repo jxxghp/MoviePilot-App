@@ -130,6 +130,7 @@ fun com.moviepilot.rustbridge.MediaPlaybackManifestDto.resumeFromManifest(
 
 /** 自有库按当前账号的清单续播；其它来源保持原有设备断点和服务器断点合并策略。 */
 fun MediaPlaybackRequest.initialPlaybackPositionMs(savedMs: Long): Long = when {
+    isSupplementalDiscTitle -> 0L
     initialPositionMsOverride != null -> initialPositionMsOverride.coerceAtLeast(0L)
     blurayMainFeature -> 0L
     isSessionBound && isAccountLibrary(server, serverType) -> resumePositionMs.coerceAtLeast(0L)

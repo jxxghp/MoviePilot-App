@@ -1,6 +1,6 @@
 package com.moviepilot.media.bluray
 
-/** libudfread 的 JNI 入口；仅 arm64-v8a 提供真实实现。 */
+/** libudfread 的 JNI 入口，支持 arm64-v8a、armeabi-v7a 和 x86_64。 */
 object UdfNative {
     val available: Boolean = runCatching {
         System.loadLibrary("blurayjni")

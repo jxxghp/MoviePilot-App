@@ -385,7 +385,7 @@ class BlurayMenuEngine(
         val rawTitles = rawPlaylists
             ?.mapIndexedNotNull { index, playlist ->
                 val item = playlist.longestPlayitem ?: return@mapIndexedNotNull null
-                val durationMs = (item.durationSeconds * 1000.0).toLong()
+                val durationMs = playlist.playitems.sumOf { it.outTicks - it.inTicks } / 45L
                 if (durationMs < 60_000L) {
                     null
                 } else {
@@ -544,6 +544,7 @@ class BlurayMenuEngine(
         }
     }
 
+    /** 保留每个原生标题的 MPLS 编号，选片时由独立读取器打开整条列表。 */
     private fun loadTitles() {
         val count = BlurayNative.ensureTitles(handle)
         _titles.value = (0 until count).mapNotNull { index ->
@@ -554,7 +555,7 @@ class BlurayMenuEngine(
                 index = index,
                 clipName = clip,
                 durationMs = duration,
-                playlistId = -1,
+                playlistId = BlurayNative.titlePlaylist(handle, index).takeIf { it in 0..99999 } ?: return@mapNotNull null,
             )
         }.filter { it.durationMs >= 60_000L }
             .sortedByDescending { it.durationMs }

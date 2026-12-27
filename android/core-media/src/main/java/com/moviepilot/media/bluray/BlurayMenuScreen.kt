@@ -81,9 +81,18 @@ fun BlurayMenuScreen(
     var status by remember(sourceKey) { mutableStateOf("正在读取蓝光原盘…") }
     var showTitles by remember(sourceKey) { mutableStateOf(false) }
     var titlesLoading by remember(sourceKey) { mutableStateOf(false) }
+    var titleOpenFailed by remember(sourceKey) { mutableStateOf(false) }
     var menuUnavailable by remember(sourceKey) { mutableStateOf(false) }
     val titles = engine?.titles?.collectAsState()?.value.orEmpty()
     val error = engine?.error?.collectAsState()?.value
+
+    /** 统一菜单点播与标题列表入口。片段直链不可用时仍可从授权 VFS 完整读取。 */
+    suspend fun movieRequest(source: BlurayVfs, clip: String?, playlist: Int?): MediaPlaybackRequest? =
+        openMenuTitle(playlist, openVfs) {
+            clip?.let { buildMovieRequest(source, it, false) } ?: MediaPlaybackRequest(
+                url = "", title = title, artworkUrl = artworkUrl, isSessionBound = false, preferDiscSubtitle = true,
+            )
+        }
 
     LaunchedEffect(sourceKey, retryCount) {
         if (!BlurayNative.available) {
@@ -142,9 +151,7 @@ fun BlurayMenuScreen(
         if (bdjDisc) {
             status = "该盘为 BD-J 菜单盘，正在直接播放正片…"
             val mainClip = runCatching { resolveMainFeatureClip?.invoke(vfs) }.getOrNull()
-            val request = mainClip?.let { clip ->
-                runCatching { buildMovieRequest(vfs, clip, false) }.getOrNull()
-            }
+            val request = movieRequest(vfs, mainClip, null)
             if (request != null) {
                 currentCoroutineContext().ensureActive()
                 loading = false
@@ -178,8 +185,9 @@ fun BlurayMenuScreen(
                 if (next != null) {
                     currentCoroutineContext().ensureActive()
                     val sessionId = UUID.randomUUID().toString()
-                    val session = BlurayPlaybackSession(engine) { clipName ->
-                        buildMovieRequest(vfs, clipName, false)
+                    val session = BlurayPlaybackSession(engine) { clipName, playlist ->
+                        if (playlist < 0) buildMovieRequest(vfs, clipName, true)
+                        else movieRequest(vfs, clipName, playlist)
                     }
                     BlurayPlaybackSessions.register(sessionId, session)
                     transferred = true
@@ -301,7 +309,7 @@ fun BlurayMenuScreen(
         }
         AlertDialog(
             onDismissRequest = dismissTitles,
-            title = { Text("蓝光标题") },
+            title = { Text(if (titleOpenFailed) "无法打开所选蓝光标题" else "蓝光标题") },
             text = {
                 if (titlesLoading) {
                     Row(
@@ -331,21 +339,19 @@ fun BlurayMenuScreen(
                             ) {
                                 IconButton(
                                     onClick = {
-                                        scope.launch {
-                                            val request = buildMovieRequest(vfs, item.clipName, false)?.let { built ->
-                                                if (built.chapters.isEmpty() && item.playlistId >= 0) {
-                                                    val chapters = withContext(Dispatchers.IO) {
-                                                        engine.chaptersForPlaylist(item.playlistId, item.clipName)
-                                                    }
-                                                    if (chapters.isNotEmpty()) built.copy(chapters = chapters) else built
+                                        if (!titlesLoading) scope.launch {
+                                            titlesLoading = true
+                                            titleOpenFailed = false
+                                            try {
+                                                val request = movieRequest(vfs, item.clipName, item.playlistId)
+                                                if (request != null) {
+                                                    showTitles = false
+                                                    onPlayRequest(request)
                                                 } else {
-                                                    built
+                                                    titleOpenFailed = true
                                                 }
-                                            }
-                                            if (request != null) {
-                                                currentCoroutineContext().ensureActive()
-                                                showTitles = false
-                                                onPlayRequest(request)
+                                            } finally {
+                                                titlesLoading = false
                                             }
                                         }
                                     },

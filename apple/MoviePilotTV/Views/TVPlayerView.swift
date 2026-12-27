@@ -67,7 +67,8 @@ final class TVVideoPlayerController: ObservableObject {
   private var appliedSubtitle = false
   private var routeKind: PlaybackRouteKind?
   private var softwareDecode = false
-  private var playingExtra = false
+  private var discSelection = PlaybackDiscSelection()
+  private var playingExtra: Bool { discSelection.isExtra }
 
   @Published var upNextSecondsLeft: Int?
 
@@ -84,7 +85,7 @@ final class TVVideoPlayerController: ObservableObject {
 
   private var currentRequest: TVPlaybackRequest?
   private var currentStreamInfo: TVStreamInfoDTO?
-  private var currentRoutePlan: PlaybackRoutePlan?
+  private var orderedRoutes: [PlaybackRouteCandidate] = []
   private var fallbackIndex = 0
   private var firstFrame = TVFirstFrameMonitor()
   private var hasReportedStart = false
@@ -120,7 +121,8 @@ final class TVVideoPlayerController: ObservableObject {
     currentRequest = request
     pickedAudio = false
     pickedSubtitle = false
-    playingExtra = false
+    discSelection = PlaybackDiscSelection()
+    orderedRoutes = []
     subtitleDelay = 0
     audioDelay = 0
     secondary = nil
@@ -275,23 +277,35 @@ final class TVVideoPlayerController: ObservableObject {
     #endif
   }
 
-  /// 原盘附加标题独立播放，避免覆盖正片进度或触发连播。
+  /// 切换原盘标题时沿用当前线路，回到初始标题时恢复断点、章节、连播和进度同步。
   func selectDiscTitle(_ id: Int) {
     #if !AETHER_ENGINE_LEGACY
-      guard let engine, engine.selectedDiscTitle?.id != id else { return }
-      cancelPreview()
+      var selection = discSelection
+      guard !didStop, let engine, let current = engine.selectedDiscTitle?.id,
+        orderedRoutes.indices.contains(fallbackIndex),
+        engine.discTitles.contains(where: { $0.id == id }),
+        let position = Int(exactly: (engine.currentTime * 1000).rounded()),
+        let duration = Int(exactly: (engine.duration * 1000).rounded()),
+        let start = selection.select(id, from: current, positionMs: position, durationMs: duration)
+      else { return }
+      currentTimeSec = engine.currentTime
       if hasReportedStart { reportProgress(event: "stopped") }
       hasReportedStart = false
-      playingExtra = true
+      discSelection = selection
       upNextSecondsLeft = nil
-      chapters = []
-      currentTimeSec = 0
-      appliedAudio = false
-      appliedSubtitle = false
+      chapters = playingExtra ? [] : currentStreamInfo?.navigationChapters ?? []
+      currentTimeSec = Double(start) / 1000
+      durationSec = 0
       pickedAudio = false
       pickedSubtitle = false
-      selectSecondary(nil)
-      engine.selectTitle(id: id)
+      secondary = nil
+      prepareForReload()
+      let routes = orderedRoutes
+      let route = routes[fallbackIndex]
+      let startSec = currentTimeSec
+      loadTask = Task {
+        await openRoute(route, startSec: startSec, allRoutes: routes, forceSoftware: softwareDecode)
+      }
     #endif
   }
 
@@ -432,7 +446,6 @@ final class TVVideoPlayerController: ObservableObject {
         preferServerDirect: prefs.preferServerDirect
       )
       guard !Task.isCancelled else { return }
-      currentRoutePlan = plan
       let startSec = info.resumeSeconds(fallbackMs: request.startPositionMs)
       currentTimeSec = startSec
 
@@ -449,7 +462,6 @@ final class TVVideoPlayerController: ObservableObject {
         }
       }
 
-      let orderedRoutes: [PlaybackRouteCandidate]
       if let plan {
         orderedRoutes = [plan.active] + plan.fallbacks
       } else {
@@ -575,15 +587,21 @@ final class TVVideoPlayerController: ObservableObject {
       options.autoplay = true
       options.preferredDecodePath = useSoftware ? .software : .automatic
       options.prepareNativeSubtitles = true
-      options.externalSubtitles = externalSubtitles()
+      options.externalSubtitles = playingExtra ? [] : externalSubtitles()
       if proxy == nil {
         options.httpHeaders = headers
       }
       options.forwardBufferSegments = TVPreferencesStore.shared.useLargeBuffer ? 25 : nil
       let targetForEngine = (proxy != nil) ? playbackURL : url
       try await eng.load(
-        url: targetForEngine, startPosition: startSec > 1 ? startSec : nil, options: options)
+        url: targetForEngine, startPosition: startSec > 0 ? startSec : nil, options: options,
+        discTitleID: discSelection.selectedID)
       guard !Task.isCancelled, engine === eng, !didStop else { return }
+      #if !AETHER_ENGINE_LEGACY
+        if let id = discSelection.selectedID, eng.selectedDiscTitle?.id != id {
+          throw URLError(.cannotDecodeContentData)
+        }
+      #endif
       eng.play()
       setSpeed(playbackSpeed)
       adjustDelay(audio: true, milliseconds: 0)
@@ -603,11 +621,8 @@ final class TVVideoPlayerController: ObservableObject {
     }
   }
 
-  /// 先取消旧任务、订阅和定时器，避免状态回调与 load 抛错同时推进候选。
-  private func tryFallback(
-    allRoutes: [PlaybackRouteCandidate], startSec: Double, retrySoftware: Bool = false
-  ) {
-    guard !didStop, allRoutes.indices.contains(fallbackIndex) else { return }
+  /// 标题切换和线路重试都先取消旧任务，避免迟到的事件推进新会话。
+  private func prepareForReload() {
     cancelPreview()
     loadTask?.cancel()
     clockTimer?.invalidate()
@@ -620,6 +635,14 @@ final class TVVideoPlayerController: ObservableObject {
     firstFrame = TVFirstFrameMonitor()
     isPlaying = false
     isBuffering = true
+  }
+
+  /// 软解在当前线路重试，其他错误改用下一条线路。
+  private func tryFallback(
+    allRoutes: [PlaybackRouteCandidate], startSec: Double, retrySoftware: Bool = false
+  ) {
+    guard !didStop, allRoutes.indices.contains(fallbackIndex) else { return }
+    prepareForReload()
     if !retrySoftware {
       let failedURL = allRoutes[fallbackIndex].url
       if let server = currentStreamInfo?.server ?? currentRequest?.server {

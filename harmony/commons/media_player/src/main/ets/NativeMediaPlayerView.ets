@@ -3214,7 +3214,8 @@ export struct NativeMediaPlayerView {
     const local = type === 'local' || (type.length === 0 && this.activeVideoReq.server === 'MoviePilot Local');
     return (this.activeVideoReq.chapters ?? []).filter((chapter: MpPlaybackChapter) =>
       chapter.startMs >= 0 && (this.durationMs <= 0 || chapter.startMs < this.durationMs) &&
-      (includePreviews || !local || chapter.title !== `预览 ${Math.floor(chapter.startMs / 60000)} 分钟`));
+      (includePreviews || !local ||
+        !(chapter.previewOnly ?? (chapter.title === `预览 ${Math.floor(chapter.startMs / 60000)} 分钟`))));
   }
 
   /** 拖动时仅使用当前段已有的章节图，跨段时只显示时间。 */

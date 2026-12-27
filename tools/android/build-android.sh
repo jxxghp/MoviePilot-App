@@ -87,7 +87,7 @@ build_variant_apk() {
   local apk_dst="$OUT_DIR/$dst_name"
   cp "$apk_src" "$apk_dst"
   # 始终保留必填参数，兼容 macOS Bash 3.2 在 set -u 下不能展开空数组的行为。
-  local verify_args=("$apk_dst" --version "$VERSION" --abis "$csv_abis" --variant phone)
+  local verify_args=("$apk_dst" --version "$VERSION" --abis "$csv_abis" --variant phone --require-bluray)
   if [[ "${REQUIRE_RELEASE_SIGNING:-0}" == "1" ]]; then
     verify_args+=(--require-release-cert)
   fi
@@ -100,7 +100,7 @@ build_variant_apk() {
   fi
   local tv_apk_dst="$OUT_DIR/$tv_dst_name"
   cp "$tv_apk_src" "$tv_apk_dst"
-  local tv_verify_args=("$tv_apk_dst" --version "$VERSION" --abis "$csv_abis" --variant tv)
+  local tv_verify_args=("$tv_apk_dst" --version "$VERSION" --abis "$csv_abis" --variant tv --require-bluray)
   if [[ "${REQUIRE_RELEASE_SIGNING:-0}" == "1" ]]; then
     tv_verify_args+=(--require-release-cert)
   fi
