@@ -34,6 +34,8 @@ import com.moviepilot.designsystem.MoviePilotTheme
 import com.moviepilot.designsystem.NativeAppearanceStore
 import com.moviepilot.media.LocalForceTvPlayback
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.manualPlaybackOnly
+import com.moviepilot.media.playbackVersionName
 import com.moviepilot.media.PlaybackVariant
 import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.playbackVariants
@@ -233,7 +235,7 @@ private fun TvMainShell(
             }.orEmpty()
             val variants = playbackVariants(context, sources).filter { it.source.id.isNotBlank() }
             if (!isActive || repository.session.value !== auth) return@launch
-            if (variants.size > 1) {
+            if (variants.size > 1 || variants.singleOrNull()?.source?.manualPlaybackOnly == true) {
                 versionDialog = target to variants
             } else {
                 playTarget(variants.firstOrNull()?.let(target::withVariant) ?: target)
@@ -466,10 +468,10 @@ private fun TvMainShell(
                 subtitle = target.title,
                 onDismiss = { versionDialog = null },
                 actions = choices.mapIndexed { index, variant ->
-                    val name = variant.source.name.ifBlank { "版本 " + (index + 1) }
+                    val name = variant.source.playbackVersionName().ifBlank { "版本 " + (index + 1) }
                     val hint = variant.video?.summary().orEmpty()
                     TvSheetAction(
-                        label = (if (index == 0) "推荐 · " else "") + listOf(name, hint).filter { it.isNotBlank() }.joinToString(" · "),
+                        label = (if (index == 0 && !variant.source.manualPlaybackOnly) "推荐 · " else "") + listOf(name, hint).filter { it.isNotBlank() }.joinToString(" · "),
                         onClick = { playTarget(target.withVariant(variant)) },
                     )
                 },

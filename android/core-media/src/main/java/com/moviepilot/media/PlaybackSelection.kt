@@ -35,6 +35,7 @@ data class PlaybackVideoSpec(
 
     /** 优先当前设备能原生显示且可硬解的同规格来源，同分保持媒体服务器原顺序。 */
     internal fun compatibility(previous: PlaybackVideoSpec?): Int {
+        if (conversion == "burn") return Int.MIN_VALUE
         if (conversion != null) return if (conversion == previous?.conversion) 8 else -32
         var points = if (displayCompatible == false) -16 else 0
         if (hardware == false) points -= 8
@@ -95,10 +96,34 @@ private fun MediaServerStreamTrackDto.playbackSpec(hdrTypes: IntArray?): Playbac
     )
 }
 
+/** 新增档位只能来自服务端生成的版本 ID，跨集仅携带档位，丢弃字幕指纹。 */
+private val adaptiveSource = Regex("[0-9a-f]{32}_auto")
+private val burnedSource = Regex("[0-9a-f]{32}_burn[0-9a-f]{12}")
+
 /** 本地库转换档位只取受支持的后缀，跨集匹配时不携带来源 ID。 */
-internal fun MediaServerSourceDto.conversionProfile(): String? =
-    if (container.equals("hls", true)) id.substringAfterLast('_', "").takeIf { it in setOf("720", "aac", "remux") } ?: "hls"
-    else null
+internal fun MediaServerSourceDto.conversionProfile(): String? = when {
+    !container.equals("hls", true) -> null
+    adaptiveSource.matches(id) -> "auto"
+    burnedSource.matches(id) -> "burn"
+    else -> id.substringAfterLast('_', "").takeIf { it in setOf("720", "aac", "remux") } ?: "hls"
+}
+
+/** 烧录字幕属于当前文件和指定字幕，不能推荐给其它集或作为首次起播默认版本。 */
+val MediaServerSourceDto.manualPlaybackOnly: Boolean
+    get() = conversionProfile() == "burn"
+
+/** 同时保留后端提供的字幕语言、名称和原版信息，旧服务器未提供描述时显示明确档位。 */
+fun MediaServerSourceDto.playbackVersionName(): String = when (conversionProfile()) {
+    "auto" -> if (name.contains("自适应")) name else listOf("自适应 · 480p / 720p", name)
+        .filter { it.isNotBlank() }.joinToString(" · ")
+    "burn" -> if (name.contains("烧录")) name else listOf("烧录字幕", name, "720p")
+        .filter { it.isNotBlank() }.joinToString(" · ")
+    else -> name
+}
+
+/** 跨集和自动起播仅选择无需手动确认的版本。 */
+internal fun List<PlaybackVariant>.automaticVariant(): PlaybackVariant? =
+    firstOrNull { it.source.id.isNotBlank() && !it.source.manualPlaybackOnly }
 
 /** 在工作线程进行编解码能力探测，手选版本始终由调用方优先确认。 */
 suspend fun playbackVariants(
@@ -139,7 +164,7 @@ suspend fun MediaPlaybackRequest.resolveEpisodeVariant(
     val candidates = kotlinx.coroutines.withTimeoutOrNull(2500) {
         repository.fetchMediaServerItemDetail(itemId, server, enrichMetadata = false)?.mediaSources
     }.orEmpty()
-    val choice = playbackVariants(context, candidates, videoSpec).firstOrNull { it.source.id.isNotBlank() }
+    val choice = playbackVariants(context, candidates, videoSpec).automaticVariant()
     return choice?.let(::withVariant) ?: copy(videoSpec = null)
 }
 

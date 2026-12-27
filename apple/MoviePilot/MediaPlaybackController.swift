@@ -4502,7 +4502,11 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     let text = engine.subtitleTracks
     let external = manifest.subtitles
     let automatic = selection?.manualSubtitle != true
-    if automatic && preference.subtitleLanguage == "off" {
+    // 显式烧录版已包含字幕画面，防止自动叠加另一份字幕。手动选择仍可用。
+    let burnedIn =
+      manifest.serverType == "local"
+      && LocalPlaybackProfile(sourceID: manifest.mediaSourceId) == .burnedSubtitle
+    if automatic && (burnedIn || preference.subtitleLanguage == "off") {
       appliedSubtitleSelection = true
       cancelPendingExternalSubtitleLoad()
       activeExternalSubtitleID = nil

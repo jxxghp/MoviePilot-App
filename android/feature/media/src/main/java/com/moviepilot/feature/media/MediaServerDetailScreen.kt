@@ -133,6 +133,8 @@ import com.moviepilot.feature.subscribe.SubscribeFilesSheet
 import com.moviepilot.feature.subscribe.SubscribeEditorSheet
 import com.moviepilot.media.ExternalPlayerLauncher
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.manualPlaybackOnly
+import com.moviepilot.media.playbackVersionName
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.media.bluray.BlurayNative
@@ -366,7 +368,7 @@ private fun formatSourceSpecSummary(src: MediaServerSourceDto, fallbackIndex: In
         else -> vTrack?.formattedResolution
     }
     return listOfNotNull(
-        src.name.takeIf { it.isNotBlank() },
+        src.playbackVersionName().takeIf { it.isNotBlank() },
         resLabel,
         vTrack?.codec?.uppercase()?.takeIf { it.isNotBlank() },
         vTrack?.videoRange?.takeIf { it.isNotBlank() },
@@ -2559,7 +2561,7 @@ fun MediaServerDetailScreen(
     val pickerSources = pendingEpisodePlayback?.sources ?: effectiveSources
     val pickerTargetItemId = pendingEpisodePlayback?.targetItemId ?: prePlayState.activeOwnerItemId
     val pickerSelectedSourceId = pickerTargetItemId?.let { prePlayState.selectionsByItemId[it]?.mediaSourceId }
-        ?: pickerSources.firstOrNull()?.id
+        ?: pickerSources.firstOrNull { !it.manualPlaybackOnly }?.id
     if (showVersionPickerSheet && pickerSources.size > 1) {
         MediaServerVersionPickerSheet(
             sources = pickerSources,

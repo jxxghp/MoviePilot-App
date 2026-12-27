@@ -172,4 +172,26 @@ class PlaybackExperienceTest {
         assertNull(pickInitialExternalSubtitle(request.copy(preferredSubtitleId = "2"), true))
         assertNull(pickInitialExternalSubtitle(request.copy(preferredSubtitleLang = "zh", subtitleForced = true), true))
     }
+
+    /** 自适应模式跨集仅匹配档位，烧录版本只能手选，不能通过通用 HLS 规则误选。 */
+    @Test fun adaptiveAndBurnedSubtitleSelection() {
+        val first = MediaServerSourceDto(id = "a".repeat(32) + "_auto", container = "hls")
+        val second = first.copy(id = "b".repeat(32) + "_auto")
+        val burned = first.copy(id = "b".repeat(32) + "_burn012345678abc", name = "简体中文")
+        assertEquals("auto", first.conversionProfile())
+        assertEquals("burn", burned.conversionProfile())
+        assertTrue(first.playbackVersionName().contains("自适应"))
+        assertTrue(burned.playbackVersionName().contains("烧录字幕"))
+        assertTrue(burned.playbackVersionName().contains("简体中文"))
+        assertEquals("hls", first.copy(id = "other_auto").conversionProfile())
+        assertEquals("hls", first.copy(id = "b".repeat(32) + "_burn123").conversionProfile())
+        val source = preferred.copy(conversion = first.conversionProfile())
+        val auto = PlaybackVariant(second, preferred.copy(conversion = second.conversionProfile()))
+        val manual = PlaybackVariant(burned, preferred.copy(conversion = burned.conversionProfile()))
+        val raw = PlaybackVariant(MediaServerSourceDto(id = "raw"), preferred)
+        val choices = listOf(manual, raw, auto)
+        assertEquals(auto, choices.sortedByDescending { it.video?.compatibility(source) }.automaticVariant())
+        assertEquals(raw, choices.sortedByDescending { it.video?.compatibility(manual.video) }.automaticVariant())
+        assertNull(listOf(manual).automaticVariant())
+    }
 }

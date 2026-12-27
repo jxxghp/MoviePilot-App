@@ -24,9 +24,9 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-#[cfg(feature = "bluray")]
+#[cfg(any(test, feature = "bluray"))]
 mod remote;
-#[cfg(feature = "bluray")]
+#[cfg(any(test, feature = "bluray"))]
 use remote::RemoteSource;
 #[cfg(feature = "bluray")]
 pub use remote::remote_media_json;
@@ -116,9 +116,9 @@ struct Resource {
 /// 保存不同来源的只读句柄，按偏移执行有界读取。
 enum Reader {
     Smb(Box<FileReader>),
-    #[cfg(feature = "bluray")]
+    #[cfg(any(test, feature = "bluray"))]
     Remote(Arc<RemoteSource>),
-    #[cfg(feature = "bluray")]
+    #[cfg(any(test, feature = "bluray"))]
     Segment(Bytes),
     #[cfg(feature = "bluray")]
     Bluray(Arc<Mutex<super::bluray::DiscStream>>, u64),
@@ -129,9 +129,9 @@ impl Reader {
     fn size(&self) -> u64 {
         match self {
             Self::Smb(reader) => reader.size(),
-            #[cfg(feature = "bluray")]
+            #[cfg(any(test, feature = "bluray"))]
             Self::Remote(source) => source.size,
-            #[cfg(feature = "bluray")]
+            #[cfg(any(test, feature = "bluray"))]
             Self::Segment(data) => data.len() as u64,
             #[cfg(feature = "bluray")]
             Self::Bluray(_, size) => *size,
@@ -141,9 +141,9 @@ impl Reader {
     /// SMB 使用异步请求，原盘读取留在阻塞 I/O 线程。
     async fn read_at(&self, offset: u64, length: u64) -> io::Result<Vec<u8>> {
         match self {
-            #[cfg(feature = "bluray")]
+            #[cfg(any(test, feature = "bluray"))]
             Self::Segment(data) => Ok(data[offset as usize..(offset + length) as usize].to_vec()),
-            #[cfg(feature = "bluray")]
+            #[cfg(any(test, feature = "bluray"))]
             Self::Remote(source) => {
                 let source = Arc::clone(source);
                 tokio::task::spawn_blocking(move || {
@@ -182,7 +182,9 @@ impl Reader {
                 let _ = reader.close().await;
             }
             #[cfg(feature = "bluray")]
-            Self::Bluray(_, _) | Self::Remote(_) | Self::Segment(_) => {}
+            Self::Bluray(_, _) => {}
+            #[cfg(any(test, feature = "bluray"))]
+            Self::Remote(_) | Self::Segment(_) => {}
         }
     }
 }
@@ -385,7 +387,7 @@ async fn respond(request: Request<Incoming>, resource: Arc<Resource>) -> Respons
         .path_and_query()
         .map(|value| value.as_str())
         .unwrap_or_default();
-    #[cfg(feature = "bluray")]
+    #[cfg(any(test, feature = "bluray"))]
     let resource = match &resource.reader {
         Reader::Remote(source) if source.size == 0 => {
             let Some(segment) = source.load_segment(path).await else {

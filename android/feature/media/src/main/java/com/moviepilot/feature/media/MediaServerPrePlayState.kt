@@ -1,6 +1,7 @@
 package com.moviepilot.feature.media
 
 import com.moviepilot.media.ChineseSubtitleMatcher
+import com.moviepilot.media.manualPlaybackOnly
 import com.moviepilot.rustbridge.MediaServerSourceDto
 import com.moviepilot.rustbridge.MediaServerStreamTrackDto
 
@@ -210,7 +211,7 @@ data class MediaServerPrePlayState(
         val matchedSource = existing?.mediaSourceId?.takeIf { it.isNotBlank() }?.let { sid ->
             sources.firstOrNull { it.id == sid }
         }
-        val source = matchedSource ?: sources.first()
+        val source = matchedSource ?: sources.firstOrNull { !it.manualPlaybackOnly } ?: return null
         val selection = if (matchedSource != null) {
             existing!!
         } else {
@@ -237,15 +238,13 @@ data class MediaServerPrePlayState(
         )
     }
 
+    /** 播前轨道设置优先使用当前选择，失效后不得自动采用烧录版本。 */
     private fun resolvedSource(itemId: String): MediaServerSourceDto? {
         val sources = cachedSources(itemId).orEmpty()
         if (sources.isEmpty()) return null
         val selectedId = selectionsByItemId[itemId]?.mediaSourceId
-        return if (!selectedId.isNullOrBlank()) {
-            sources.firstOrNull { it.id == selectedId } ?: sources.first()
-        } else {
-            sources.first()
-        }
+        return sources.firstOrNull { !selectedId.isNullOrBlank() && it.id == selectedId }
+            ?: sources.firstOrNull { !it.manualPlaybackOnly }
     }
 
     companion object {
@@ -285,11 +284,11 @@ data class MediaServerPrePlayState(
             sources: List<MediaServerSourceDto>,
             preferChineseSub: Boolean,
         ): Map<String, PrePlayTrackSelection> {
-            val first = sources.firstOrNull() ?: return existing - itemId
             val current = existing[itemId]
             if (current != null && current.mediaSourceId.isNotBlank() && sources.any { it.id == current.mediaSourceId }) {
                 return existing
             }
+            val first = sources.firstOrNull { !it.manualPlaybackOnly } ?: return existing - itemId
             return existing + (itemId to defaultTrackSelection(first, preferChineseSub))
         }
     }

@@ -1,4 +1,5 @@
 import Foundation
+import MoviePilotCore
 import Network
 
 /// `LoopbackAuthProxy` 启动与运行期错误。
@@ -45,6 +46,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
   private static let crossOriginHeaderAllowlist: Set<String> = ["user-agent"]
 
   private let target: URL
+  private let localTarget: LocalHLSResource?
   private let isoImage: Bool
   private let allowSelfSignedTLS: Bool
   private let credentialHeaders: [String: String]
@@ -84,6 +86,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
       throw LoopbackAuthProxyError.unsupportedTarget
     }
     self.target = target
+    self.localTarget = LocalHLSResource(target)
     self.isoImage = isoImage
     self.allowSelfSignedTLS = allowSelfSignedTLS
     self.credentialHeaders = headers.filter { !$0.key.isEmpty && !$0.value.isEmpty }
@@ -373,7 +376,9 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
     }
   }
 
+  /// 规范化默认端口并同时比较协议、主机与端口。
   static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+    /// 无显式端口时使用协议默认值。
     func origin(_ url: URL) -> (String, String, Int)? {
       guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased() else {
         return nil
@@ -512,11 +517,13 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
   }
 
   /// 将播放列表内的变体、分片、密钥与初始化段地址登记为本代理路由并替换为本机环回地址。
-  /// 非 UTF-8 或缺少 `#EXTM3U` 头的内容返回 `nil`，由调用方原样透传。
+  /// 本地库清单重写失败时拒绝播放，普通文件仍可原样透传。
   private func rewritePlaylist(_ data: Data, baseURL: URL) -> Data? {
     guard let text = String(data: data, encoding: .utf8),
       text.drop(while: { $0 == "\u{FEFF}" || $0.isWhitespace }).hasPrefix("#EXTM3U")
     else { return nil }
+    let parent = localTarget == nil ? nil : LocalHLSResource(baseURL)
+    if localTarget != nil && parent == nil { return nil }
     let rewritten = text.components(separatedBy: "\n").map { rawLine -> String in
       let hasCarriageReturn = rawLine.hasSuffix("\r")
       let line = hasCarriageReturn ? String(rawLine.dropLast()) : rawLine
@@ -525,16 +532,19 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
       if trimmed.isEmpty {
         output = line
       } else if trimmed.hasPrefix("#") {
-        output = rewriteAttributeURIs(in: line, baseURL: baseURL)
+        output = rewriteAttributeURIs(in: line, baseURL: baseURL, parent: parent)
       } else {
-        output = localRoute(for: trimmed, baseURL: baseURL) ?? line
+        output = localRoute(for: trimmed, baseURL: baseURL, parent: parent) ?? line
       }
       return hasCarriageReturn ? output + "\r" : output
     }
     return Data(rewritten.joined(separator: "\n").utf8)
   }
 
-  private func rewriteAttributeURIs(in line: String, baseURL: URL) -> String {
+  /// 将标签属性中的 URI 与列表中的普通地址使用相同策略重写。
+  private func rewriteAttributeURIs(in line: String, baseURL: URL, parent: LocalHLSResource?)
+    -> String
+  {
     var result = ""
     var remainder = Substring(line)
     while let marker = remainder.range(of: "URI=\"") {
@@ -545,14 +555,26 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
         break
       }
       let original = String(afterMarker[..<closing])
-      result += localRoute(for: original, baseURL: baseURL) ?? original
+      result += localRoute(for: original, baseURL: baseURL, parent: parent) ?? original
       remainder = afterMarker[closing...]
     }
     return result + remainder
   }
 
-  private func localRoute(for reference: String, baseURL: URL) -> String? {
-    guard let resolved = URL(string: reference, relativeTo: baseURL)?.absoluteURL,
+  /// 本地库不允许跨源、跨条目或跨档位跳转。被拒绝的 URI 只返回本机 403 占位路径。
+  private func localRoute(for reference: String, baseURL: URL, parent: LocalHLSResource?) -> String?
+  {
+    let candidate = URL(string: reference, relativeTo: baseURL)?.absoluteURL
+    if let parent {
+      guard let resolved = candidate, Self.isSameOrigin(resolved, target),
+        resolved.path == target.path,
+        let child = LocalHLSResource(resolved), parent.allows(child)
+      else {
+        return Self.localURLString(
+          port: boundPort, token: sessionToken, target: target, name: "blocked")
+      }
+    }
+    guard let resolved = candidate,
       let scheme = resolved.scheme?.lowercased(), scheme == "http" || scheme == "https",
       resolved.host?.isEmpty == false
     else { return nil }
@@ -561,6 +583,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
       port: boundPort, token: sessionToken, target: resolved, name: "r/\(key)")
   }
 
+  /// 为每个完整远端 URL 分配当前会话内唯一的本地路径。
   private func registerRoute(_ url: URL) -> String {
     if let existing = routeKeys[url] { return existing }
     routeCounter += 1
@@ -579,17 +602,66 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
 
   // MARK: - 工具
 
+  /// 只接受当前实例生成的清单、子清单与 TS 路径，逐层核对同一条目和媒体源。
+  private struct LocalHLSResource: Equatable {
+    let itemID: String
+    let sourceID: String
+    let profile: LocalPlaybackProfile
+    let quality: String?
+    let segment: String?
+
+    /// 解析表单编码并拒绝重复字段、非约定码率或无父清单的自适应分片。
+    init?(_ url: URL) {
+      guard url.path.hasSuffix("/api/v1/mediaserver/stream"),
+        url.user == nil, url.password == nil, url.fragment == nil,
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+        let raw = components.percentEncodedQuery
+      else { return nil }
+      components.percentEncodedQuery = raw.replacingOccurrences(of: "+", with: "%20")
+      guard let fields = components.queryItems else { return nil }
+      var query: [String: String] = [:]
+      for field in fields {
+        guard
+          ["itemid", "server", "media_source_id", "quality", "segment", "play_session_id"].contains(
+            field.name),
+          query[field.name] == nil, let value = field.value, !value.isEmpty
+        else { return nil }
+        query[field.name] = value
+      }
+      guard query["server"] == "MoviePilot Local", let item = query["itemid"],
+        let source = query["media_source_id"], let mode = LocalPlaybackProfile(sourceID: source)
+      else { return nil }
+      if let quality = query["quality"] {
+        guard mode == .adaptive, ["720.m3u8", "480.m3u8"].contains(quality) else { return nil }
+      }
+      if let segment = query["segment"] {
+        let number = segment.dropLast(3)
+        guard segment.hasSuffix(".ts"), (1...7).contains(number.count),
+          number.allSatisfy({ $0.isASCII && $0.isNumber }),
+          mode != .adaptive || query["quality"] != nil
+        else { return nil }
+      }
+      itemID = item
+      sourceID = source
+      profile = mode
+      quality = query["quality"]
+      segment = query["segment"]
+    }
+
+    /// 自适应主清单只可引用码率子清单，各子清单和普通清单只可引用自己的分片。
+    func allows(_ child: LocalHLSResource) -> Bool {
+      guard itemID == child.itemID, sourceID == child.sourceID, segment == nil else { return false }
+      if profile == .adaptive && quality == nil {
+        return child.quality != nil && child.segment == nil
+      }
+      return child.quality == quality && child.segment != nil
+    }
+  }
+
   /// 本地媒体库使用无扩展名的同源接口，环回路径需要保留 HLS 和 TS 的媒体类型。
   private static func localStreamExtension(_ url: URL) -> String? {
-    guard url.path.hasSuffix("/api/v1/mediaserver/stream"),
-      let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-      let source = query.first(where: { $0.name == "media_source_id" })?.value,
-      source.range(of: "^[0-9a-f]{32}_(720|aac|remux)$", options: .regularExpression) != nil,
-      let server = query.first(where: { $0.name == "server" })?.value,
-      server.replacingOccurrences(of: "+", with: " ") == "MoviePilot Local"
-    else { return nil }
-    guard let segment = query.first(where: { $0.name == "segment" })?.value else { return "m3u8" }
-    return segment.range(of: #"^[0-9]{1,7}\.ts$"#, options: .regularExpression) != nil ? "ts" : nil
+    guard let resource = LocalHLSResource(url) else { return nil }
+    return resource.segment == nil ? "m3u8" : "ts"
   }
 
   /// 生成本机环回地址；保留远端路径的扩展名，满足 FFmpeg HLS 解复用器对分片扩展名的校验。
@@ -681,6 +753,14 @@ extension LoopbackAuthProxy: URLSessionDataDelegate {
       completionHandler(nil)
       return
     }
+    if localTarget != nil {
+      guard let original = task.originalRequest?.url, let resource = LocalHLSResource(original),
+        Self.isSameOrigin(url, target), url.path == target.path, LocalHLSResource(url) == resource
+      else {
+        completionHandler(nil)
+        return
+      }
+    }
     var redirected = request
     redirected.httpShouldHandleCookies = false
     applyOutboundHeaders(to: &redirected, for: url)
@@ -696,6 +776,13 @@ extension LoopbackAuthProxy: URLSessionDataDelegate {
     guard let exchange = exchangesByTask[dataTask.taskIdentifier], !exchange.finished,
       let http = response as? HTTPURLResponse
     else {
+      completionHandler(.cancel)
+      return
+    }
+    if localTarget != nil, !exchange.isHead, let url = http.url,
+      Self.localStreamExtension(url) == "m3u8", http.statusCode == 206, !Self.coversWholeBody(http)
+    {
+      respondSimple(exchange, status: 502)
       completionHandler(.cancel)
       return
     }
@@ -742,7 +829,12 @@ extension LoopbackAuthProxy: URLSessionDataDelegate {
     }
     if let buffer = exchange.playlistBuffer, let http = task.response as? HTTPURLResponse {
       let baseURL = exchange.playlistBaseURL ?? target
-      let body = rewritePlaylist(buffer, baseURL: baseURL) ?? buffer
+      let rewritten = rewritePlaylist(buffer, baseURL: baseURL)
+      if localTarget != nil && rewritten == nil {
+        respondSimple(exchange, status: 502)
+        return
+      }
+      let body = rewritten ?? buffer
       exchange.playlistBuffer = nil
       exchange.headSent = true
       var head = "HTTP/1.1 200 OK\r\n"

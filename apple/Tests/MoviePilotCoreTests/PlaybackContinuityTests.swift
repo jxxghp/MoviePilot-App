@@ -30,7 +30,7 @@ final class PlaybackContinuityTests: XCTestCase {
   func testLocalHLSProfilesFollowEpisode() {
     let previous = String(repeating: "a", count: 32)
     let next = String(repeating: "b", count: 32)
-    for profile in ["720", "remux", "aac"] {
+    for profile in ["720", "remux", "aac", "auto"] {
       let choice = PlaybackEdition(
         itemID: "first", server: "MoviePilot Local",
         source: MediaServerSourceDTO(id: previous + "_" + profile, container: "hls"))
@@ -40,12 +40,37 @@ final class PlaybackContinuityTests: XCTestCase {
         MediaServerSourceDTO(id: "other_" + profile, container: "hls"),
         MediaServerSourceDTO(id: next + "_other", container: "hls"),
       ]
-      let offered = ["720", "remux", "aac"].map {
+      let offered = ["720", "remux", "aac", "auto"].map {
         MediaServerSourceDTO(id: next + "_" + $0, container: "hls")
       }
       XCTAssertNil(choice.match(invalid))
       XCTAssertEqual(choice.match(invalid + offered)?.id, next + "_" + profile)
       XCTAssertNil(choice.explicitSourceID(for: "next", server: "MoviePilot Local"))
+    }
+  }
+
+  /// 烧录字幕必须逐条目明确选中，不能因为同码率、同语言或同高度自动沿用。
+  func testBurnedSubtitleNeverFollowsEpisode() {
+    let base = String(repeating: "a", count: 32)
+    let next = String(repeating: "b", count: 32)
+    let streams = source("original", "h264", 720, "SDR").streams
+    let first = MediaServerSourceDTO(
+      id: base + "_burn123456abcdef", container: "hls", streams: streams)
+    let second = MediaServerSourceDTO(
+      id: next + "_burnabcdef123456", container: "hls", streams: streams)
+    let choice = PlaybackEdition(itemID: "one", server: "MoviePilot Local", source: first)
+    XCTAssertEqual(choice.explicitSourceID(for: "one", server: "MoviePilot Local"), first.id)
+    XCTAssertNil(choice.explicitSourceID(for: "two", server: "MoviePilot Local"))
+    XCTAssertNil(choice.match([first, second]))
+    XCTAssertNil(PlaybackEdition.compatibleSource(from: [first, second]))
+    let regular = PlaybackEdition(
+      itemID: "a", server: nil, source: source("original", "h264", 720, "SDR"))
+    XCTAssertNil(regular.match([second]))
+    XCTAssertEqual(LocalPlaybackProfile(sourceID: first.id), .burnedSubtitle)
+    for invalid in [
+      "_burn", "_burn0123456789ab1", "_burnABCDEFGHIJKL", "_burn0123456789ag", "_Auto",
+    ] {
+      XCTAssertNil(LocalPlaybackProfile(sourceID: base + invalid))
     }
   }
 

@@ -10,6 +10,34 @@ import zlib
 /// 使用两段无保护的合成原盘验收标题、章节和实际解码。
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 使用独立的本机测试源验证无扩展名自适应与烧录 HLS 清单经授权代理实际出画。
+  func testLocalHLSWhenEnabled() async throws {
+    guard let raw = ProcessInfo.processInfo.environment["MP_APPLE_HLS_SAMPLE_URL"],
+      let root = URL(string: raw), root.host == "127.0.0.1"
+    else { throw XCTSkip("未配置本机合成 HLS 服务") }
+    let id = String(repeating: "d", count: 32)
+    for profile in ["auto", "burn0123456789ab"] {
+      let url = try XCTUnwrap(
+        URL(
+          string:
+            "stream?itemid=\(id)&server=MoviePilot+Local&media_source_id=\(id)_\(profile)",
+          relativeTo: root)?.absoluteURL)
+      let engine = try AetherPlaybackEngine()
+      let view = UIView(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
+      engine.attachVideoContainer(view)
+      engine.load(
+        source: EngineMediaSource(url: url, headers: ["X-MP-Sample": "1"]), isAudio: false,
+        startPositionMs: 0, autoPlay: true, aspectFill: false, rate: 1, subtitle: nil)
+      let deadline = Date().addingTimeInterval(15)
+      while Date() < deadline && (!engine.hasRenderedFrame || engine.currentTimeMs < 500) {
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      XCTAssertTrue(engine.hasRenderedFrame, profile)
+      XCTAssertGreaterThanOrEqual(engine.currentTimeMs, 500, profile)
+      await engine.stop()?.value
+    }
+  }
+
   /// 直连指向带签名的镜像时，即使选了无后缀的代理线路也保留镜像类型。
   func testStrmDiscHintIsIndependentOfRoute() throws {
     let manifest = try JSONDecoder().decode(

@@ -738,7 +738,11 @@ final class TVVideoPlayerController: ObservableObject {
       if !audioTracks[index].isSelected { eng.selectAudioTrack(index: eng.audioTracks[index].id) }
     }
     guard !pickedSubtitle, !appliedSubtitle, !subtitleTracks.isEmpty else { return }
-    if prefs.subtitleLanguage == "off" {
+    // 播放明确选中的烧录版时，禁止再自动叠加内封或外挂字幕。
+    let burnedIn =
+      currentStreamInfo?.serverType == "local"
+      && LocalPlaybackProfile(sourceID: currentStreamInfo?.mediaSourceID) == .burnedSubtitle
+    if burnedIn || prefs.subtitleLanguage == "off" {
       appliedSubtitle = true
       eng.clearSubtitle()
     } else if let index = prefs.subtitleIndex(

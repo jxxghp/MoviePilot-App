@@ -133,4 +133,60 @@ class RemoteBlurayTest {
             }
         }
     }
+
+    /** 本地自适应码率的两层无后缀清单必须完整改写；只有具体分片转发 Range。 */
+    @Test fun localAdaptivePlaylistsAndSegments() {
+        MockWebServer().use { site ->
+            val id = "abcdef0123456789".repeat(2)
+            val path = "/proxy/api/v1/mediaserver/stream?itemid=film&server=MoviePilot+Local&media_source_id=" + id + "_auto"
+            val relative = "stream?" + path.substringAfter('?')
+            val url = site.url(path).toString()
+            val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n$relative&quality=720.m3u8\n" +
+                "#EXT-X-STREAM-INF:BANDWIDTH=500\n$relative&quality=480.m3u8\n"
+            site.enqueue(MockResponse().setBody(master))
+            val client = PlaybackHttpDataSource.createOkHttpClient(url, mapOf("Authorization" to "test"), false)
+            LoopbackAuthProxy(client, url).use { proxy ->
+                assertTrue(proxy.streamUrl.endsWith(".m3u8"))
+                val children = URL(proxy.streamUrl).readText().lines().filter { it.startsWith("http") }
+                assertEquals(2, children.size)
+                assertEquals("test", site.takeRequest().getHeader("Authorization"))
+                listOf("720", "480").forEachIndexed { index, quality ->
+                    val child = children[index]
+                    assertTrue(child.startsWith("http://127.0.0.1:") && child.endsWith(".m3u8"))
+                    assertFalse(child.contains("media_source_id"))
+                    site.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:6,\n$relative&quality=$quality.m3u8&segment=0.ts\n"))
+                    val part = URL(child).openConnection().apply { setRequestProperty("Range", "bytes=0-1") }
+                        .getInputStream().bufferedReader().use { it.readText().trim().substringAfterLast('\n') }
+                    assertTrue(part.startsWith("http://127.0.0.1:") && part.endsWith(".ts"))
+                    val manifest = site.takeRequest()
+                    assertEquals("$path&quality=$quality.m3u8", manifest.path)
+                    assertEquals("test", manifest.getHeader("Authorization"))
+                    assertNull(manifest.getHeader("Range"))
+                    site.enqueue(MockResponse().setBody("segment"))
+                    assertEquals("segment", URL(part).openConnection().apply { setRequestProperty("Range", "bytes=0-6") }
+                        .getInputStream().bufferedReader().use { it.readText() })
+                    val request = site.takeRequest()
+                    assertEquals("$path&quality=$quality.m3u8&segment=0.ts", request.path)
+                    assertEquals("test", request.getHeader("Authorization"))
+                    assertEquals("bytes=0-6", request.getHeader("Range"))
+                }
+            }
+        }
+    }
+
+    /** 清单不得将同源凭据或子清单代理转交到另一端口。 */
+    @Test fun refusesForeignAdaptiveChild() {
+        MockWebServer().use { origin ->
+            MockWebServer().use { foreign ->
+                val child = foreign.url("/api/v1/mediaserver/stream?quality=720.m3u8")
+                origin.enqueue(MockResponse().setBody("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000\n$child\n"))
+                val url = origin.url("/api/v1/mediaserver/stream").toString()
+                val client = PlaybackHttpDataSource.createOkHttpClient(url, mapOf("Authorization" to "test"), false)
+                LoopbackAuthProxy(client, url, mainPlaylist = true).use { proxy ->
+                    assertTrue(runCatching { URL(proxy.streamUrl).readText() }.isFailure)
+                    assertEquals(0, foreign.requestCount)
+                }
+            }
+        }
+    }
 }

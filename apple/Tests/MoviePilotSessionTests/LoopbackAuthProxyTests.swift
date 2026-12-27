@@ -103,7 +103,7 @@ struct LoopbackAuthProxyTests {
 
   /// 本地转码使用相对分片 URI、无扩展名接口和同源授权，播放端需要能看到真实的格式。
   @Test func rewritesLocalLibraryHLS() async throws {
-    for mode in ["aac", "720", "remux"] {
+    for mode in ["aac", "720", "remux", "burn0123456789ab"] {
       let id = String(repeating: "b", count: 32)
       let query = "itemid=\(id)&server=MoviePilot+Local&media_source_id=\(id)_\(mode)"
       let stream = "https://example.test/mp/api/v1/mediaserver/stream?\(query)"
@@ -132,6 +132,104 @@ struct LoopbackAuthProxyTests {
           == Self.credentialHeaders["Authorization"])
       let original = try #require(LoopbackUpstreamProtocol.state.requests(to: stream).first)
       #expect(original.value(forHTTPHeaderField: "Range") == nil)
+    }
+  }
+
+  /// 通过真实环回请求读取自适应主清单、两档子清单及对应分片，验证逐层授权与范围请求。
+  @Test func followsLocalAdaptivePlaylists() async throws {
+    let id = String(repeating: "c", count: 32)
+    let query = "itemid=\(id)&server=MoviePilot+Local&media_source_id=\(id)_auto"
+    let master = "https://example.test/mp/api/v1/mediaserver/stream?\(query)"
+    let variants = ["720.m3u8", "480.m3u8"]
+    var replies: [String: LoopbackUpstreamReply] = [:]
+    var playlist = "#EXTM3U\n"
+    for quality in variants {
+      let child = master + "&quality=" + quality
+      playlist += "#EXT-X-STREAM-INF:BANDWIDTH=500000\nstream?\(query)&quality=\(quality)\n"
+      let part =
+        "#EXTM3U\n#EXTINF:5,\nstream?\(query)&quality=\(quality)&segment=0.ts\n#EXT-X-ENDLIST\n"
+      replies[child] = LoopbackUpstreamReply(body: Data(part.utf8))
+      replies[child + "&segment=0.ts"] = LoopbackUpstreamReply(body: Data(quality.utf8))
+    }
+    replies[master] = LoopbackUpstreamReply(body: Data(playlist.utf8))
+    LoopbackUpstreamProtocol.state.reset(replies)
+    let (proxy, local) = try makeProxy(target: master)
+    defer { proxy.close() }
+    #expect(local.pathExtension == "m3u8")
+    let range = ["Range": "bytes=0-1"]
+    let (data, _) = try await fetch(local, headers: range)
+    let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").filter {
+      !$0.hasPrefix("#")
+    }
+    #expect(lines.count == 2)
+    for (line, quality) in zip(lines, variants) {
+      let childURL = try #require(URL(string: String(line)))
+      #expect(
+        childURL.host == "127.0.0.1" && childURL.pathExtension == "m3u8" && childURL.query == nil)
+      let (child, _) = try await fetch(childURL, headers: range)
+      let path = try #require(
+        String(decoding: child, as: UTF8.self).split(separator: "\n").first { !$0.hasPrefix("#") })
+      let segmentURL = try #require(URL(string: String(path)))
+      #expect(
+        segmentURL.host == "127.0.0.1" && segmentURL.pathExtension == "ts"
+          && segmentURL.query == nil)
+      let (body, _) = try await fetch(segmentURL, headers: range)
+      #expect(body == Data(quality.utf8))
+    }
+    for url in replies.keys {
+      let request = try #require(LoopbackUpstreamProtocol.state.requests(to: url).first)
+      #expect(
+        request.value(forHTTPHeaderField: "Authorization")
+          == Self.credentialHeaders["Authorization"])
+      #expect(
+        request.value(forHTTPHeaderField: "Range") == (url.hasSuffix(".ts") ? "bytes=0-1" : nil))
+    }
+  }
+
+  /// 恶意清单不能让播放器离开实例、读取另一条目或混用不同码率的分片。
+  @Test func rejectsUnexpectedLocalPlaylistChildren() async throws {
+    let id = String(repeating: "d", count: 32)
+    let query = "itemid=\(id)&server=MoviePilot+Local&media_source_id=\(id)_auto"
+    let master = "https://example.test/mp/api/v1/mediaserver/stream?\(query)"
+    let invalid = [
+      "https://other.test/mp/api/v1/mediaserver/stream?\(query)&quality=720.m3u8",
+      "/other/api/v1/mediaserver/stream?\(query)&quality=720.m3u8",
+      "stream?\(query)&quality=1080.m3u8", "stream?\(query)&quality=480.m3u8&quality=720.m3u8",
+      "stream?\(query)&segment=2.ts", "stream?\(query)&quality=720.m3u8&segment=0.ts",
+      "stream?\(query.replacingOccurrences(of: id, with: String(repeating: "e", count: 32)))&quality=720.m3u8",
+      "stream?\(query)&quality=480.m3u8&token=other",
+    ]
+    let playlist = "#EXTM3U\n" + invalid.joined(separator: "\n")
+    LoopbackUpstreamProtocol.state.reset([master: LoopbackUpstreamReply(body: Data(playlist.utf8))])
+    let (proxy, local) = try makeProxy(target: master)
+    defer { proxy.close() }
+    let (body, _) = try await fetch(local)
+    let lines = String(decoding: body, as: UTF8.self).split(separator: "\n").dropFirst()
+    #expect(lines.count == invalid.count)
+    for line in lines {
+      let url = try #require(URL(string: String(line)))
+      try #require(url.host == "127.0.0.1" && url.query == nil)
+      let (_, response) = try await fetch(url)
+      #expect(response.statusCode == 403)
+    }
+  }
+
+  /// 非法或不完整的本地清单不能原样交由播放器解释。
+  @Test func invalidLocalHLSFailsClosed() async throws {
+    let id = String(repeating: "d", count: 32)
+    let master =
+      "https://example.test/mp/api/v1/mediaserver/stream?itemid=\(id)&server=MoviePilot+Local&media_source_id=\(id)_auto"
+    let raw = Data("https://other.test/stream\n".utf8)
+    for status in [200, 206] {
+      LoopbackUpstreamProtocol.state.reset([
+        master: LoopbackUpstreamReply(
+          status: status, headers: ["Content-Range": "bytes 0-25/500"], body: raw)
+      ])
+      let (proxy, local) = try makeProxy(target: master)
+      defer { proxy.close() }
+      let (body, response) = try await fetch(local)
+      #expect(body.isEmpty)
+      #expect(response.statusCode == 502)
     }
   }
 

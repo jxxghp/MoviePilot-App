@@ -1,5 +1,32 @@
 import Foundation
 
+/// 本地 HLS 转换档位。字幕烧录还带有仅对当前源有效的字幕标识。
+public enum LocalPlaybackProfile: Equatable, Sendable {
+  case adaptive, remux, aac, hd720, burnedSubtitle
+
+  /// 只识别已约定的源标识和转换后缀，避免把普通媒体源误认为转换版。
+  public init?(sourceID: String?) {
+    guard let sourceID else { return nil }
+    let parts = sourceID.split(separator: "_", omittingEmptySubsequences: false)
+    guard parts.count == 2, Self.isIdentifier(parts[0], count: 32) else { return nil }
+    switch parts[1] {
+    case "auto": self = .adaptive
+    case "720": self = .hd720
+    case "aac": self = .aac
+    case "remux": self = .remux
+    default:
+      guard parts[1].hasPrefix("burn"), Self.isIdentifier(parts[1].dropFirst(4), count: 12)
+      else { return nil }
+      self = .burnedSubtitle
+    }
+  }
+
+  /// 标识只允许指定长度的小写十六进制 ASCII 字符。
+  private static func isIdentifier(_ value: Substring, count: Int) -> Bool {
+    value.utf8.count == count && value.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
+  }
+}
+
 /// 跨集只保留画质和编码偏好，媒体源 ID 的有效范围限于原来的服务器条目。
 public struct PlaybackEdition: Hashable, Sendable {
   private let itemID: String
@@ -27,20 +54,17 @@ public struct PlaybackEdition: Hashable, Sendable {
     return sourceID
   }
 
-  /// 本地媒体库的按需转换版本可能没有轨道表。只认可约定的容器、哈希长度和转换档位。
-  private static func localProfile(sourceID: String, container: String?) -> String? {
+  /// 本地媒体库的转换版本可能没有轨道表，先根据容器和档位匹配。
+  private static func localProfile(sourceID: String, container: String?) -> LocalPlaybackProfile? {
     guard container?.lowercased() == "hls" else { return nil }
-    let parts = sourceID.split(separator: "_", omittingEmptySubsequences: false)
-    guard parts.count == 2, parts[0].utf8.count == 32,
-      parts[0].allSatisfy({ $0.isASCII && $0.isHexDigit && !$0.isUppercase }),
-      ["720", "aac", "remux"].contains(String(parts[1]))
-    else { return nil }
-    return String(parts[1])
+    return LocalPlaybackProfile(sourceID: sourceID)
   }
 
   /// 跨集只从目标集的版本里选择。先匹配转换档位，再匹配原画动态范围、画面尺寸与编码。
   public func match(_ sources: [MediaServerSourceDTO]) -> MediaServerSourceDTO? {
     if let profile = Self.localProfile(sourceID: sourceID, container: container) {
+      // 烧录字幕属于当前视频文件。其他集必须重新选择，不能凭档位猜测字幕。
+      guard profile != .burnedSubtitle else { return nil }
       return sources.first {
         Self.localProfile(sourceID: $0.id, container: $0.container) == profile
       }
@@ -48,7 +72,9 @@ public struct PlaybackEdition: Hashable, Sendable {
     var selected: MediaServerSourceDTO?
     var best = 0
     for source in sources where !source.id.isEmpty {
-      guard let video = source.videoStreams.first else { continue }
+      guard Self.localProfile(sourceID: source.id, container: source.container) != .burnedSubtitle,
+        let video = source.videoStreams.first
+      else { continue }
       var score = 0
       if let range, !range.isEmpty, range == video.videoRange?.lowercased() { score += 8 }
       if let height, height == video.height { score += 4 }
@@ -68,7 +94,9 @@ public struct PlaybackEdition: Hashable, Sendable {
     from sources: [MediaServerSourceDTO], excluding currentID: String? = nil
   ) -> MediaServerSourceDTO? {
     let eligible = sources.filter { source in
-      guard !source.id.isEmpty, currentID != source.id, let video = source.videoStreams.first,
+      guard !source.id.isEmpty, currentID != source.id,
+        Self.localProfile(sourceID: source.id, container: source.container) != .burnedSubtitle,
+        let video = source.videoStreams.first,
         let height = video.height, (1...1080).contains(height),
         video.videoRange?.uppercased() == "SDR",
         let codec = video.codec?.lowercased()

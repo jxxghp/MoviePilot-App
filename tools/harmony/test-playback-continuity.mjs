@@ -189,14 +189,14 @@ function localProfile(prefix, profile) {
 
 test('本地 HLS 无轨道时按转换档位重新选源，排除貌似同名的其它容器或非法版本', () => {
   const { editionSignature, recommendedEdition } = harness()
-  const candidates = ['aac', '720', 'remux'].map(mode => localProfile('b', mode))
-  for (const mode of ['remux', 'aac', '720']) {
+  const candidates = ['aac', '720', 'remux', 'auto'].map(mode => localProfile('b', mode))
+  for (const mode of ['remux', 'aac', '720', 'auto']) {
     const profile = editionSignature({ ...localProfile('a', mode), streams: [] })
     assert.equal(profile, 'hls|' + mode)
     assert.equal(candidates[recommendedEdition(candidates, profile, false)].id, localProfile('b', mode).id)
   }
   for (const invalid of [{ ...localProfile('a', 'aac'), container: 'mp4' }, localProfile('G', 'aac'),
-    localProfile('A', 'aac'), localProfile('b', '1080'), { id: 'a_aac', container: 'hls' }]) {
+    localProfile('A', 'aac'), localProfile('a', 'burn0123456789ab'), localProfile('b', '1080'), { id: 'a_aac', container: 'hls' }]) {
     assert.equal(editionSignature(invalid), '')
   }
 })

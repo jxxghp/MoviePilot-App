@@ -117,4 +117,15 @@ class MediaServerPrePlayStateTest {
         assertEquals("src-ep1", state.activeSource?.id)
         assertEquals("src-ep13-nc", state.resolvePlayback("ep-13", preferChineseSub = true)?.mediaSourceId)
     }
+
+    /** 媒体服务器首项即使是烧录字幕也不自动选中。手选仅对本集有效。 */
+    @Test fun burnRequiresExplicitSelectionInEachEpisode() {
+        val burn = MediaServerSourceDto(id = "d".repeat(32) + "_burn012345678abc", name = "简体", container = "hls")
+        val initial = MediaServerPrePlayState().withEpisodeSources("ep1", listOf(burn, ep1Source), true, false)
+        assertEquals(ep1Source.id, initial.resolvePlayback("ep1", false)?.mediaSourceId)
+        val user = initial.selectingSource(burn.id, "ep1", false)
+        assertEquals(burn.id, user.resolvePlayback("ep1", false)?.mediaSourceId)
+        val next = user.withEpisodeSources("ep2", listOf(burn.copy(id = "e".repeat(32) + "_burn456789abcdef")), true, false)
+        assertNull(next.resolvePlayback("ep2", false))
+    }
 }

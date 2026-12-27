@@ -63,12 +63,18 @@ impl RemoteSource {
             routes.touch(&path)?;
             return self.local.join(&path).ok().map(Into::into);
         }
+        // 本地自适应流的主、子清单和 TS 共用 /stream，扩展名只出现在查询参数中。
+        let child = target.path().ends_with("/mediaserver/stream")
+            && target.query_pairs().any(|(key, value)| {
+                key == "quality" && matches!(value.as_ref(), "480.m3u8" | "720.m3u8")
+            })
+            && !target.query_pairs().any(|(key, _)| key == "segment");
         let ext = target
             .path()
             .rsplit_once('.')
             .map(|(_, ext)| ext)
             .filter(|s| s.len() <= 8 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
-            .unwrap_or("ts");
+            .unwrap_or(if child { "m3u8" } else { "ts" });
         let url = self
             .local
             .join(&format!("{}.{}", Uuid::new_v4(), ext))
@@ -203,6 +209,51 @@ mod tests {
         let routes = source.routes.lock().unwrap();
         assert_eq!(routes.by_path.len(), 260);
         assert_eq!(routes.order.len(), 260);
+    }
+
+    /// 验证本地回环入口不会代理远程媒体协议以外的地址。
+    #[test]
+    fn remote_media_rejects_non_network_sources() {
+        let response = remote_media_json("file:///video.m3u8".to_owned(), 0, |_| panic!());
+        assert_eq!(response, r#"{"status":"failed"}"#);
+    }
+
+    /// 同一路径的嵌套清单应保留鉴权使用的完整目标，并给本机解码器分配正确后缀。
+    #[test]
+    fn local_adaptive_playlist_preserves_rendition_and_segments() {
+        let base = Url::parse(
+            "https://media.test/api/v1/mediaserver/stream?itemid=i&server=MoviePilot+Local&media_source_id=v_auto",
+        )
+        .unwrap();
+        let source = RemoteSource {
+            primary: base.clone(),
+            fetch: Box::new(|_| vec![]),
+            size: 0,
+            local: Url::parse("http://127.0.0.1:1234/stream/session/master.m3u8").unwrap(),
+            routes: Mutex::default(),
+        };
+        for quality in ["480", "720"] {
+            let child = format!(
+                "stream?itemid=i&server=MoviePilot+Local&media_source_id=v_auto&quality={quality}.m3u8"
+            );
+            let remote = base.join(&child).unwrap();
+            let local = source.register(&base, &child).unwrap();
+            assert!(local.ends_with(".m3u8"));
+            assert!(!local.contains("MoviePilot"));
+            let path = Url::parse(&local).unwrap();
+            assert_eq!(
+                source.routes.lock().unwrap().touch(path.path()),
+                Some(&remote)
+            );
+            let fragment = format!("{child}&segment=2.ts");
+            let ts = source.register(&remote, &fragment).unwrap();
+            assert!(ts.ends_with(".ts"));
+            let path = Url::parse(&ts).unwrap();
+            assert_eq!(
+                source.routes.lock().unwrap().touch(path.path()),
+                Some(&base.join(&fragment).unwrap())
+            );
+        }
     }
 
     /// 只重写受信任的子资源，拒绝跨源分片及凭据 URL。

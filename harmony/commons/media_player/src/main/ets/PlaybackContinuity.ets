@@ -196,7 +196,7 @@ export function audioOutputKind(): string {
 export function editionSignature(source: MpMediaServerSource): string {
   // 本地转换可能没有轨道列表，只继承已知档位，不保存或拼接前一集的源 ID。
   if (source.container.toLowerCase() === 'hls') {
-    const local = /^[a-f0-9]{32}_(remux|aac|720)$/.exec(source.id);
+    const local = /^[a-f0-9]{32}_(remux|aac|720|auto)$/.exec(source.id);
     if (local) { return 'hls|' + local[1]; }
   }
   const video = (source.streams ?? []).find((track: MpMediaServerStream) => track.type.toLowerCase() === 'video');
@@ -223,6 +223,10 @@ export function recommendedEdition(sources: MpMediaServerSource[], signature: st
 export function playbackEditionLabel(source: MpMediaServerSource): string {
   const video = (source.streams ?? []).find((track: MpMediaServerStream) => track.type.toLowerCase() === 'video');
   const result: string[] = [];
+  if (source.container.toLowerCase() === 'hls') {
+    if (/^[a-f0-9]{32}_auto$/.test(source.id)) { result.push('自适应 480p / 720p'); }
+    if (/^[a-f0-9]{32}_burn[a-f0-9]{12}$/.test(source.id)) { result.push('已烧录字幕'); }
+  }
   if (video && video.height > 0) { result.push(video.height.toString() + 'p'); }
   if (video && video.codec) { result.push(video.codec.toUpperCase()); }
   if (video && video.videoRange) { result.push(video.videoRange); }
