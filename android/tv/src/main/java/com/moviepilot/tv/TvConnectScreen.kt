@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
@@ -33,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,10 +76,28 @@ fun TvConnectScreen(
     var statusText by remember { mutableStateOf("打开手机扫一扫即可快速配对") }
     var showManualDialog by remember { mutableStateOf(false) }
     var manualServer by remember { mutableStateOf(repository.secretStore.activeServerUrl().orEmpty().ifBlank { "http://192.168.1.10:3000" }) }
-    var manualUser by remember { mutableStateOf("admin") }
+    var manualUser by remember { mutableStateOf("") }
     var manualPass by remember { mutableStateOf("") }
+    var rememberCredentials by remember { mutableStateOf(false) }
     var manualBusy by remember { mutableStateOf(false) }
     var manualError by remember { mutableStateOf<String?>(null) }
+
+    fun applyRememberedLogin(serverUrl: String) {
+        manualServer = serverUrl
+        val normalized = runCatching { com.moviepilot.rustbridge.RustCoreBridge.normalizeAddress(serverUrl).getOrNull() }.getOrNull()
+        val identity = normalized ?: serverUrl.trim()
+        val savedUsername = repository.savedServers.value
+            .firstOrNull { it.url == identity || it.url == serverUrl.trim() }
+            ?.username.orEmpty()
+        val remembered = runCatching { repository.secretStore.loadCredentials(identity) }.getOrNull()
+        rememberCredentials = remembered != null || runCatching { repository.secretStore.remembersCredentials(identity) }.getOrDefault(false)
+        manualUser = remembered?.first ?: savedUsername.ifBlank { "admin" }
+        manualPass = remembered?.second.orEmpty()
+    }
+
+    LaunchedEffect(Unit) {
+        applyRememberedLogin(manualServer)
+    }
 
     val pairingServer = remember {
         TvPairingServer { serverUrl, accessToken ->
@@ -302,7 +322,7 @@ fun TvConnectScreen(
                                 url = candidate.url,
                                 detail = candidate.detail,
                                 onClick = {
-                                    manualServer = candidate.url
+                                    applyRememberedLogin(candidate.url)
                                     manualError = null
                                     showManualDialog = true
                                 },
@@ -319,6 +339,7 @@ fun TvConnectScreen(
                     primary = true,
                     onClick = {
                         manualError = null
+                        applyRememberedLogin(manualServer)
                         showManualDialog = true
                     },
                 )
@@ -385,6 +406,22 @@ fun TvConnectScreen(
                         if (!manualError.isNullOrBlank()) {
                             Text(manualError!!, color = TvPalette.Danger, fontSize = 13.sp)
                         }
+                        TvGlassPillButton(
+                            text = if (rememberCredentials) "记住账号密码：已开启" else "记住账号密码：关闭",
+                            icon = if (rememberCredentials) Icons.Rounded.Check else null,
+                            selected = rememberCredentials,
+                            enabled = !manualBusy,
+                            onClick = {
+                                val identity = runCatching { com.moviepilot.rustbridge.RustCoreBridge.normalizeAddress(manualServer.trim()).getOrNull() }.getOrNull()
+                                    ?: manualServer.trim()
+                                val next = !rememberCredentials
+                                if (repository.secretStore.setRememberCredentials(identity, next)) {
+                                    rememberCredentials = next
+                                    if (!next) manualPass = ""
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -405,6 +442,9 @@ fun TvConnectScreen(
                                     scope.launch {
                                         repository.secretStore.keepLogin = true
                                         repository.secretStore.allowSelfSignedTls = true
+                                        val identity = runCatching { com.moviepilot.rustbridge.RustCoreBridge.normalizeAddress(manualServer.trim()).getOrNull() }.getOrNull()
+                                            ?: manualServer.trim()
+                                        repository.secretStore.setRememberCredentials(identity, rememberCredentials)
                                         when (
                                             val res = repository.login(
                                                 serverUrl = manualServer.trim(),
