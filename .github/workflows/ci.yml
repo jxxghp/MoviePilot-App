@@ -265,7 +265,7 @@ jobs:
       - name: Build universal Android TV APK (API 28 compatible)
         run: |
           ANDROID_ABIS="arm64-v8a armeabi-v7a x86_64" bash tools/rust/build-android.sh
-          bash tools/android/build-android-tv.sh artifacts
+          bash tools/android/build-android-tv.sh "$GITHUB_WORKSPACE/artifacts"
       - uses: actions/upload-artifact@v7
         with:
           name: android-tv-compat-universal
