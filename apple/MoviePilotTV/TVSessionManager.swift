@@ -54,6 +54,12 @@ final class TVSessionManager: ObservableObject {
     activeServerAddress?.origin
   }
 
+  /// 实例的证书偏好只适用于同源代理，第三方 STRM 和媒体服务器仍使用系统校验。
+  func allowsPlaybackTrust(for url: URL) -> Bool {
+    guard let origin = activeOrigin, WebOrigin(url: url) == origin else { return false }
+    return TVPreferencesStore.shared.allowSelfSignedTLS
+  }
+
   var isAuthenticated: Bool {
     activeAccount != nil && activeToken?.isEmpty == false && activeServerAddress != nil
   }

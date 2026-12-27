@@ -533,10 +533,7 @@ private fun ChannelSettingsContent(repository: MoviePilotRepository, owner: Any,
                                         tint = if (conn.enabled) colors.success else colors.warning,
                                     )
                                     Box {
-                                        IconButton(
-                                            onClick = { menuOpen = true },
-                                            modifier = Modifier.size(34.dp),
-                                        ) {
+                                        IconButton(onClick = { menuOpen = true }) {
                                             Icon(Icons.Rounded.MoreVert, contentDescription = "渠道菜单", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                                         }
                                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -1561,12 +1558,11 @@ private fun ChannelEditorSheet(
                                                     },
                                                     colors = SwitchDefaults.colors(checkedThumbColor = colors.primaryButtonFg, checkedTrackColor = colors.accent),
                                                 )
-                                                IconButton(onClick = { editingNotifRule = idx to rule }, modifier = Modifier.size(32.dp)) {
+                                                IconButton(onClick = { editingNotifRule = idx to rule }) {
                                                     Icon(Icons.Rounded.Edit, contentDescription = "编辑规则", tint = colors.accent, modifier = Modifier.size(18.dp))
                                                 }
                                                 IconButton(
                                                     onClick = { routeRules = routeRules.toMutableList().also { it.removeAt(idx) } },
-                                                    modifier = Modifier.size(32.dp),
                                                 ) {
                                                     Icon(Icons.Rounded.Delete, contentDescription = "删除规则", tint = colors.danger, modifier = Modifier.size(18.dp))
                                                 }
@@ -1727,10 +1723,10 @@ private fun ChannelEditorSheet(
                                                     },
                                                     colors = SwitchDefaults.colors(checkedThumbColor = colors.primaryButtonFg, checkedTrackColor = colors.accent),
                                                 )
-                                                IconButton(onClick = { editingAdmissionRule = idx to rule }, modifier = Modifier.size(32.dp)) {
+                                                IconButton(onClick = { editingAdmissionRule = idx to rule }) {
                                                     Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = colors.accent, modifier = Modifier.size(18.dp))
                                                 }
-                                                IconButton(onClick = { admissionRules = admissionRules.toMutableList().also { it.removeAt(idx) } }, modifier = Modifier.size(32.dp)) {
+                                                IconButton(onClick = { admissionRules = admissionRules.toMutableList().also { it.removeAt(idx) } }) {
                                                     Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = colors.danger, modifier = Modifier.size(18.dp))
                                                 }
                                             }
@@ -1816,10 +1812,10 @@ private fun ChannelEditorSheet(
                                                 },
                                                 colors = SwitchDefaults.colors(checkedThumbColor = colors.primaryButtonFg, checkedTrackColor = colors.accent),
                                             )
-                                            IconButton(onClick = { editingDownloadRule = idx to rule }, modifier = Modifier.size(32.dp)) {
+                                            IconButton(onClick = { editingDownloadRule = idx to rule }) {
                                                 Icon(Icons.Rounded.Edit, contentDescription = "编辑", tint = colors.accent, modifier = Modifier.size(18.dp))
                                             }
-                                            IconButton(onClick = { autoDownloadRules = autoDownloadRules.toMutableList().also { it.removeAt(idx) } }, modifier = Modifier.size(32.dp)) {
+                                            IconButton(onClick = { autoDownloadRules = autoDownloadRules.toMutableList().also { it.removeAt(idx) } }) {
                                                 Icon(Icons.Rounded.Delete, contentDescription = "删除", tint = colors.danger, modifier = Modifier.size(18.dp))
                                             }
                                         }

@@ -31,6 +31,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -68,6 +70,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +85,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -149,6 +154,7 @@ fun ResourceSearchScreen(
     val margin = AdaptiveDeviceLayout.horizontalMargin()
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val keyboardController = LocalSoftwareKeyboardController.current
 
     var keyword by rememberSaveable { mutableStateOf(initialKeyword) }
     var sites by remember { mutableStateOf<List<SiteItemDto>>(emptyList()) }
@@ -161,6 +167,9 @@ fun ResourceSearchScreen(
 
     var rawItems by remember { mutableStateOf<List<ResourceItemDto>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var currentPage by remember { mutableIntStateOf(1) }
+    var hasMorePages by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
     var isStreamingSearch by remember { mutableStateOf(false) }
     var streamProgressText by remember { mutableStateOf<String?>(null) }
     var streamProgressValue by remember { mutableStateOf<Double?>(null) }
@@ -232,6 +241,9 @@ fun ResourceSearchScreen(
         val previousItems = rawItems
         searchJob?.cancel()
         isLoading = true
+        currentPage = 1
+        hasMorePages = false
+        isLoadingMore = false
         isStreamingSearch = useStream
         streamProgressText = if (useStream) "正在搜索站点资源…" else null
         streamProgressValue = null
@@ -257,16 +269,20 @@ fun ResourceSearchScreen(
                     if (isActive) {
                         rawItems = finalResults
                         streamTotalCount = maxOf(streamTotalCount, finalResults.size)
+                        hasMorePages = finalResults.size >= 20
                     }
                 } else {
-                    val fetched = repository.searchResources(term, idsList)
+                    val fetched = repository.searchResources(term, idsList, page = 1)
                     val first = sites.firstOrNull { it.isActive }
                     val results = if (fetched.isEmpty() && idsList.isEmpty() && first != null) {
-                        repository.searchResources("", listOf(first.id))
+                        repository.searchResources("", listOf(first.id), page = 1)
                     } else {
                         fetched
                     }
-                    if (isActive) rawItems = results
+                    if (isActive) {
+                        rawItems = results
+                        hasMorePages = results.size >= 15
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -497,14 +513,21 @@ fun ResourceSearchScreen(
                             value = keyword,
                             onValueChange = { keyword = it },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    triggerSearch()
+                                },
+                            ),
                             textStyle = TextStyle(color = colors.textPrimary, fontSize = 14.sp),
                             cursorBrush = SolidColor(colors.accent),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     if (keyword.isNotEmpty()) {
-                        IconButton(onClick = { keyword = "" }, modifier = Modifier.size(22.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清空关键词", tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                        IconButton(onClick = { keyword = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清空关键词", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                         }
                     }
                     Box {
@@ -1000,6 +1023,51 @@ fun ResourceSearchScreen(
                                     }
                                     if (item.resourceTeam.isNotBlank()) {
                                         Text(item.resourceTeam, color = colors.textMuted, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (hasMorePages && !isLoading) {
+                        item(key = "load_more_resources") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isLoadingMore) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.dp,
+                                        color = colors.accent,
+                                    )
+                                } else {
+                                    TextButton(
+                                        onClick = {
+                                            if (isLoadingMore) return@TextButton
+                                            val nextPage = currentPage + 1
+                                            val idsList = resolvedSearchSiteIds(siteScopeMode, selectedBrowseSiteIds)
+                                            scope.launch {
+                                                isLoadingMore = true
+                                                try {
+                                                    val more = repository.searchResources(keyword, idsList, page = nextPage)
+                                                    val existingKeys = rawItems.map { "${it.siteName}|${it.id}|${it.enclosure}" }.toHashSet()
+                                                    val appended = more.filter { existingKeys.add("${it.siteName}|${it.id}|${it.enclosure}") }
+                                                    if (appended.isNotEmpty()) {
+                                                        rawItems = rawItems + appended
+                                                        currentPage = nextPage
+                                                        hasMorePages = more.size >= 15
+                                                    } else {
+                                                        hasMorePages = false
+                                                    }
+                                                } catch (_: Exception) {
+                                                    searchError = "加载下一页失败，请重试"
+                                                } finally {
+                                                    isLoadingMore = false
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Text("加载下一页（第 ${currentPage + 1} 页）", color = colors.accent, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }

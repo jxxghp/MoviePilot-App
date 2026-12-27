@@ -1,8 +1,61 @@
+import AetherEngine
+import MoviePilotCore
 import XCTest
 @testable import MoviePilotTV
 
+/// 验证电视端播控、媒体解析和遥控器交互依赖的数据。
 @MainActor
 final class MoviePilotTVTests: XCTestCase {
+  /// 连续播放两秒仍无帧时只触发一次，跳转、暂停或已出画时不得误判。
+  func testFirstFrameRecovery() {
+    var monitor = TVFirstFrameMonitor()
+    for t in [0.0, 0.5, 35, 35.5, 36] {
+      XCTAssertFalse(monitor.timedOut(at: t, playing: true, rendered: false))
+    }
+    XCTAssertFalse(monitor.timedOut(at: 36, playing: false, rendered: false))
+    for t in [36.0, 37, 38, 39] {
+      XCTAssertEqual(monitor.timedOut(at: t, playing: true, rendered: false), t == 38)
+    }
+    XCTAssertFalse(monitor.timedOut(at: 40, playing: true, rendered: true))
+  }
+
+  /// 加号保留字面值，非 TMDB 来源优先于附带的跨库 ID。
+  func testSearchIdentityAndQuery() throws {
+    let raw = #"{"title":"A+B","media_id":"abc","media_source":"bangumi","tmdb_id":77}"#
+    let item = try JSONDecoder().decode(TVDiscoverMediaDTO.self, from: Data(raw.utf8))
+    let card = try XCTUnwrap(item.toCard())
+    XCTAssertEqual(card.source, .discover(mediaSource: "bangumi", mediaID: "abc", mediaType: "电影"))
+    let address = try ServerAddress("https://example.com")
+    let url = try TVMediaAPI(address: address, accessToken: "").buildURL(
+      ["mediaserver", "search"], query: [URLQueryItem(name: "keyword", value: "A+B")])
+    XCTAssertEqual(url.query, "keyword=A%2BB")
+  }
+
+  /// 可选的本地无账号解码回归。用合成视频验证自动与强制软解均能输出首帧。
+  func testLocalCodecSamplesWhenEnabled() async throws {
+    guard let base = ProcessInfo.processInfo.environment["MP_TV_SAMPLE_URL"],
+      let root = URL(string: base), root.host == "127.0.0.1"
+    else { throw XCTSkip("未配置本机合成片源") }
+    for file in ["avc.mp4", "hevc10.mkv", "mpeg2.ts"] {
+      for forceSoftware in [false, true] {
+        let engine = try AetherEngine()
+        defer { engine.stop() }
+        var options = LoadOptions(audioOnly: false)
+        options.preferredDecodePath = forceSoftware ? .software : .automatic
+        options.autoplay = true
+        try await engine.load(url: root.appendingPathComponent(file), startPosition: nil, options: options)
+        engine.play()
+        let deadline = Date().addingTimeInterval(10)
+        while Date() < deadline && !engine.hasFirstFrameReadyForDisplay {
+          try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        XCTAssertTrue(engine.hasFirstFrameReadyForDisplay, "\(file) sw=\(forceSoftware)")
+        XCTAssertGreaterThan(engine.sourceVideoWidth, 0)
+      }
+    }
+  }
+
+  /// 解析和排序歌词时间戳。
   func testLyricsParserExtractsSortedTimestamps() {
     let raw = """
     [ar:测试歌手]

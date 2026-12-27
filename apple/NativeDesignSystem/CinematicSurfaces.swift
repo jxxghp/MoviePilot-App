@@ -115,6 +115,45 @@ enum NativeTheme {
     light: UIColor(white: 0.0, alpha: 0.085),
     dark: UIColor(white: 1.0, alpha: 0.085))
 
+  /// 根据给定底色在当前色彩模式下的 sRGB 相对亮度自动派生高对比前景色（纯白或深墨色），保障实色徽章/胶囊/主按钮满足 WCAG AA 可读性。
+  static func onAccentForeground(for background: Color, colorScheme: ColorScheme) -> Color {
+    let traits = UITraitCollection(
+      userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+    let resolved = UIColor(background).resolvedColor(with: traits)
+    let luminance = relativeLuminance(of: resolved)
+    let contrastWithWhite = (1.0 + 0.05) / (luminance + 0.05)
+    // 深墨色 #0C0E14 相对亮度约 0.0033
+    let contrastWithInk = (luminance + 0.05) / (0.0033 + 0.05)
+    return contrastWithWhite >= contrastWithInk
+      ? Color.white
+      : Color(red: 0.05, green: 0.055, blue: 0.08)
+  }
+
+  /// 计算 UIKit 颜色在 sRGB 空间下的 WCAG 2.1 相对亮度（0.0 ~ 1.0）。
+  private static func relativeLuminance(of color: UIColor) -> Double {
+    var r: CGFloat = 0
+    var g: CGFloat = 0
+    var b: CGFloat = 0
+    var a: CGFloat = 1
+    if let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+      let converted = color.cgColor.converted(
+        to: sRGB, intent: .defaultIntent, options: nil),
+      let components = converted.components, components.count >= 3
+    {
+      r = components[0]
+      g = components[1]
+      b = components[2]
+    } else {
+      color.getRed(&r, green: &g, blue: &b, alpha: &a)
+    }
+    /// 将 sRGB 通道还原到线性空间以计算相对亮度。
+    func linearize(_ channel: CGFloat) -> Double {
+      let c = min(max(Double(channel), 0), 1)
+      return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
+  }
+
   /// 根据当前外观与背景色板计算顶部状态栏安全区柔和遮罩色（浅色模式无缝贴合浅色底，深色模式无缝贴合深色底）。
   @MainActor
   static func topVeilColor(for colorScheme: ColorScheme, appearance: NativeAppearanceStore) -> Color
@@ -128,12 +167,42 @@ enum NativeTheme {
   }
 }
 
+/// 沉浸式头图顶部护读渐变层：克制压暗顶部状态栏与导航按钮区域，确保白底/浅色海报下图标与时间仍清晰可读。
+@MainActor
+struct NativeHeroTopScrim: View {
+  let height: CGFloat
+  let colorScheme: ColorScheme
+
+  var body: some View {
+    let isLight = colorScheme == .light
+    LinearGradient(
+      stops: isLight
+        ? [
+          .init(color: Color.black.opacity(0.28), location: 0),
+          .init(color: Color.black.opacity(0.10), location: 0.56),
+          .init(color: .clear, location: 1),
+        ]
+        : [
+          .init(color: Color.black.opacity(0.48), location: 0),
+          .init(color: Color.black.opacity(0.18), location: 0.56),
+          .init(color: .clear, location: 1),
+        ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+    .frame(height: max(height, 64))
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+  }
+}
+
 /// 统一自适应小角标组件：深浅色主题下均保证高对比度与柔和边框层次。
 @MainActor
 struct NativeAdaptiveBadge: View {
   let text: String
   let tint: Color?
   let filled: Bool
+  @Environment(\.colorScheme) private var colorScheme
 
   init(_ text: String, tint: Color? = nil, filled: Bool = false) {
     self.text = text
@@ -142,16 +211,19 @@ struct NativeAdaptiveBadge: View {
   }
 
   var body: some View {
+    let fillColor = tint ?? NativeTheme.primaryButtonBackground
     Text(text)
       .font(.caption2.weight(.semibold))
       .foregroundStyle(
-        filled ? Color.white : (tint ?? NativeTheme.chipText)
+        filled
+          ? NativeTheme.onAccentForeground(for: fillColor, colorScheme: colorScheme)
+          : (tint ?? NativeTheme.chipText)
       )
       .padding(.horizontal, 8)
       .padding(.vertical, 3)
       .background {
-        if filled, let tint {
-          Capsule().fill(tint)
+        if filled {
+          Capsule().fill(fillColor)
         } else if let tint {
           Capsule()
             .fill(tint.opacity(0.14))
@@ -372,7 +444,7 @@ struct NativeSectionTabPill: View {
   }
 }
 
-/// 统一自适应筛选/切换胶囊按钮：选中态高对比实色白字，未选态自适应磨砂底与清晰边框文字。
+/// 统一自适应筛选/切换胶囊按钮：选中态自动派生高对比前景，未选态自适应磨砂底与清晰边框文字。
 @MainActor
 struct NativeAdaptivePill: View {
   let title: String
@@ -380,6 +452,7 @@ struct NativeAdaptivePill: View {
   let isSelected: Bool
   let tint: Color?
 
+  @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
   init(_ title: String, symbol: String? = nil, isSelected: Bool, tint: Color? = nil) {
@@ -400,7 +473,11 @@ struct NativeAdaptivePill: View {
         .font(.caption.weight(.semibold))
         .lineLimit(1)
     }
-    .foregroundStyle(isSelected ? Color.white : NativeTheme.chipText)
+    .foregroundStyle(
+      isSelected
+        ? NativeTheme.onAccentForeground(for: activeColor, colorScheme: colorScheme)
+        : NativeTheme.chipText
+    )
     .padding(.horizontal, 12)
     .padding(.vertical, 6)
     .background {
@@ -1272,13 +1349,13 @@ struct CinematicPrimaryAction: View {
   @Environment(\.colorScheme) private var colorScheme
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
-  /// 按钮本身保留原生语义和动态字体，深色白底黑字、浅色主题强调色底白字。
+  /// 按钮本身保留原生语义和动态字体，深色白底深墨字、浅色主题强调色底自动派生高对比前景色。
   var body: some View {
     let buttonTint: Color = colorScheme == .light ? appearance.accentColor : .white
+    let enabledForeground = NativeTheme.onAccentForeground(
+      for: buttonTint, colorScheme: colorScheme)
     let labelColor: Color =
-      colorScheme == .light
-      ? .white
-      : (isEnabled ? Color.black : Color.white)
+      isEnabled ? enabledForeground : Color.primary.opacity(0.55)
     if #available(iOS 26, *), !reduceTransparency {
       button.buttonStyle(.glassProminent).tint(buttonTint)
         .foregroundStyle(labelColor)

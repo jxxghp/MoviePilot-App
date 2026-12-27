@@ -469,7 +469,7 @@ fun WorkflowsScreen(
                                                 Spacer(Modifier.width(8.dp))
                                                 NativeAdaptiveBadge(text = stateLabel, tint = stateColor)
                                                 Box {
-                                                    IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(30.dp)) {
+                                                    IconButton(onClick = { rowMenuOpen = true }) {
                                                         Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                     }
                                                     DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {
@@ -888,10 +888,13 @@ private fun WorkflowEditorSheet(
             Button(
                 onClick = { onSave(name.trim(), description.trim(), triggerType, timer.trim(), eventType.trim()) },
                 enabled = !isSaving && name.trim().isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = colors.primaryButtonFg,
+                ),
                 modifier = Modifier.fillMaxWidth().height(46.dp),
             ) {
-                Text(if (existing == null) "创建工作流" else "保存修改", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(if (existing == null) "创建工作流" else "保存修改", color = colors.primaryButtonFg, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -1086,7 +1089,7 @@ fun WorkflowCanvasScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        IconButton(onClick = { scale = (scale - 0.12f).coerceAtLeast(0.45f) }, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = { scale = (scale - 0.12f).coerceAtLeast(0.45f) }) {
                             Icon(Icons.Rounded.ZoomOut, contentDescription = "缩小", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
                         }
                         Box(
@@ -1098,7 +1101,7 @@ fun WorkflowCanvasScreen(
                         ) {
                             NativeAdaptiveBadge("${(scale * 100).roundToInt()}%")
                         }
-                        IconButton(onClick = { scale = (scale + 0.12f).coerceAtMost(1.8f) }, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = { scale = (scale + 0.12f).coerceAtMost(1.8f) }) {
                             Icon(Icons.Rounded.ZoomIn, contentDescription = "放大", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
                         }
                     }
@@ -1320,8 +1323,8 @@ fun WorkflowCanvasScreen(
                             Text(selectedNode.name, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${selectedNode.type} · 参数 ${selectedNode.paramCount} 项", color = colors.textSecondary, fontSize = 12.sp)
                         }
-                        IconButton(onClick = { selectedNodeId = null }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "取消选中", tint = colors.textMuted)
+                        IconButton(onClick = { selectedNodeId = null }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "取消选中", tint = colors.textMuted, modifier = Modifier.size(20.dp))
                         }
                     }
                     if (selectedNode.description.isNotBlank()) {
@@ -1649,12 +1652,15 @@ private fun WorkflowNodeEditorSheet(
                         ),
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = colors.primaryButtonFg,
+                ),
                 modifier = Modifier.fillMaxWidth().height(46.dp),
             ) {
-                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = colors.primaryButtonFg, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("应用参数（记得点右上角保存）", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("应用参数（记得点右上角保存）", color = colors.primaryButtonFg, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -1709,7 +1715,7 @@ private fun WorkflowNodeLinkSheet(
                                 Switch(
                                     checked = connected,
                                     onCheckedChange = { onToggleEdge(target.id, it) },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = colors.accent),
+                                    colors = SwitchDefaults.colors(checkedThumbColor = colors.primaryButtonFg, checkedTrackColor = colors.accent),
                                 )
                             }
                         }
@@ -1905,7 +1911,7 @@ private fun SiteManagement(repository: MoviePilotRepository, owner: Any, onBack:
                                     NativeAdaptivePill(if (testing == site.id) "检测中" else "测试", selected = false,
                                         icon = Icons.Rounded.WifiTethering, enabled = testing == null, onClick = { testSite(site.id) })
                                     Box {
-                                        IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                        IconButton(onClick = { rowMenuOpen = true }) {
                                             Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                         }
                                         DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {

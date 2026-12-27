@@ -36,10 +36,16 @@ async function harness({ resumeMs = 120000, seekFails = false } = {}) {
     /** IJK 准备时禁止自动出声，等续播位置确认后再播放。 */
     load(config, callbacks) {
       assert.equal(config.autoPlay, false)
+      events.set('error', () => callbacks.onError(1, -1))
+      events.set('mode', () => config.forceSoftwareDecode)
       events.set('stateChange', () => callbacks.onPrepared(600000))
       events.set('seekDone', callbacks.onSeekComplete)
       events.set('timeUpdate', pos => callbacks.onProgress(pos, 600000, false))
     },
+    /** 失败后关闭音频，不得在后台继续播放。 */
+    pause() {},
+    /** 模拟首帧前失败。 */
+    hasRenderedVideo() { return false },
     /** 模拟 IJK 接收或拒绝定位。 */
     seekTo(position) { calls.push(['seek', position]); return !seekFails },
     /** 记录真实起播顺序。 */
@@ -135,4 +141,17 @@ test('直连失败退到代理时保留弹幕开关、剧集身份、分段位�
   assert.equal(result.url, request.proxyFallbackUrl)
   assert.equal(result.headers, request.proxyFallbackHeaders)
   for (const [key, value] of Object.entries(identity)) assert.equal(result[key], value, key)
+})
+
+
+test('电视和手机共用的 IJK 首帧前报错只重试一次，软解仍从断点开始', async () => {
+  const { host, calls, emit } = await harness()
+  assert.equal(emit('mode'), false)
+  emit('error')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(emit('mode'), true)
+  emit('stateChange')
+  assert.deepEqual(calls, [['seek', 120000]])
+  emit('error')
+  assert.equal(host.videoLoadFailed, true)
 })

@@ -1,6 +1,6 @@
 # MoviePilot-App（iOS · tvOS · Android · Android TV · HarmonyOS NEXT 手机与智慧屏全原生客户端）
 
-MoviePilot 官方单仓全原生移动与大屏客户端，基于单一事实源（`shared/`）与 Rust 共享业务内核（`shared/core-rust/`），同时驱动 **iOS / iPadOS（SwiftUI + Liquid Glass）**、**Apple TV / tvOS（SwiftUI + AetherEngine）**、**Android（Jetpack Compose + Material 3 Expressive）**、**Android TV（独立 Leanback Compose + MPV）**、**HarmonyOS NEXT 手机/平板（ArkTS / ArkUI + 动态光感材质）** 与 **HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkTS + AVPlayer）**，直接对接 MoviePilot V3 后端 REST/SSE API，拒绝跨端套壳与主流程 WebView。
+MoviePilot 官方单仓全原生移动与大屏客户端，基于单一事实源（`shared/`）与 Rust 共享业务内核（`shared/core-rust/`），同时驱动 **iOS / iPadOS（SwiftUI + Liquid Glass）**、**Apple TV / tvOS（SwiftUI + AetherEngine）**、**Android（Jetpack Compose + Material 3 Expressive）**、**Android TV（独立 Leanback Compose + MPV）**、**HarmonyOS NEXT 手机/平板（ArkTS / ArkUI + 动态光感材质）** 与 **HarmonyOS NEXT 智慧屏（独立 `tv_entry` ArkTS + 共享 IJK 播放器）**，直接对接 MoviePilot V3 后端 REST/SSE API，拒绝跨端套壳与主流程 WebView。
 
 👉 **[查看各端实测界面图册](screenshots/README.md)**
 

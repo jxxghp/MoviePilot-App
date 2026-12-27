@@ -30,7 +30,8 @@ final class TVMediaAPI {
     let data: T?
   }
 
-  private func buildURL(_ pathSegments: [String], query: [URLQueryItem] = [], trailingSlash: Bool = false) throws -> URL {
+  /// 独立编码查询参数中的加号，避免服务端将其还原为空格。
+  func buildURL(_ pathSegments: [String], query: [URLQueryItem] = [], trailingSlash: Bool = false) throws -> URL {
     var url = address.url
     url.appendPathComponent("api/v1")
     for seg in pathSegments {
@@ -43,6 +44,7 @@ final class TVMediaAPI {
     }
     if !query.isEmpty, var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
       comps.queryItems = query
+      comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
       if let u = comps.url { url = u }
     }
     return url
@@ -301,10 +303,18 @@ final class TVMediaAPI {
     return page.items.filter { MediaServerItemKind(rawItemType: $0.itemType) == .audio }
   }
 
-  func searchMediaServer(title: String, server: String? = nil) async throws -> [TVMediaCard] {
-    var query = [URLQueryItem(name: "title", value: title)]
+  /// 检索媒体服务器中已入库内容（关键词去空白并截断至 120 字符防止后端 422）。
+  func searchMediaServer(
+    title: String, server: String? = nil, types: [String] = []
+  ) async throws -> [TVMediaCard] {
+    let normalized = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+    guard !normalized.isEmpty else { return [] }
+    var query = [URLQueryItem(name: "keyword", value: normalized)]
     if let server, !server.isEmpty {
       query.append(URLQueryItem(name: "server", value: server))
+    }
+    for type in types {
+      query.append(URLQueryItem(name: "type", value: type))
     }
     let dtos = try await requestDecoded(
       [TVMediaServerHomeItemDTO].self, path: ["mediaserver", "search"], query: query)
@@ -347,21 +357,91 @@ final class TVMediaAPI {
     return dtos.compactMap { $0.toCard() }
   }
 
+  /// 按影视标题检索可进入详情的发现卡片。
   func searchDiscoverMedia(title: String) async throws -> [TVMediaCard] {
+    let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !normalized.isEmpty else { return [] }
     let dtos = try await requestDecoded(
       [TVDiscoverMediaDTO].self,
       path: ["media", "search"],
-      query: [URLQueryItem(name: "title", value: title)]
+      query: [URLQueryItem(name: "title", value: normalized)]
     )
     return dtos.compactMap { $0.toCard() }
   }
 
+  /// 搜索音乐专辑与艺人结果（调用 `/api/v1/media/search?type=music`）。
+  func searchDiscoverMusic(title: String) async throws -> [TVMediaCard] {
+    let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !normalized.isEmpty else { return [] }
+    /// 音乐检索接口的轻量卡片字段。
+    struct MusicSearchDTO: Decodable {
+      let id: TVFlexibleString?
+      let title: String?
+      let name: String?
+      let artist: String?
+      let artists: [String]?
+      let year: TVFlexibleString?
+      let voteAverage: Double?
+      let coverUrl: String?
+      let posterPath: String?
+      let image: String?
+      let mediaSource: String?
+      let mediaID: TVFlexibleString?
+      /// 音乐条目的原生标识和封面字段映射。
+      enum CodingKeys: String, CodingKey {
+        case id, title, name, artist, artists, year, image
+        case voteAverage = "vote_average"
+        case coverUrl = "cover_url"
+        case posterPath = "poster_path"
+        case mediaSource = "media_source"
+        case mediaID = "media_id"
+      }
+    }
+    let dtos = try await requestDecoded(
+      [MusicSearchDTO].self,
+      path: ["media", "search"],
+      query: [
+        URLQueryItem(name: "title", value: normalized),
+        URLQueryItem(name: "type", value: "music"),
+      ]
+    )
+    return dtos.compactMap { item in
+      let displayTitle = item.title ?? item.name ?? ""
+      guard !displayTitle.isEmpty else { return nil }
+      guard let lookupID = item.mediaID?.value ?? item.id?.value, !lookupID.isEmpty,
+        let source = item.mediaSource, !source.isEmpty else { return nil }
+      let artistText = item.artist ?? item.artists?.joined(separator: " / ")
+      let artwork = item.coverUrl ?? item.posterPath ?? item.image
+      return TVMediaCard(
+        id: "disc-music:\(source):\(lookupID)",
+        title: displayTitle,
+        subtitle: artistText ?? "音乐",
+        overview: nil,
+        year: item.year?.value,
+        rating: item.voteAverage,
+        posterURL: artwork,
+        backdropURL: artwork,
+        itemType: "音乐",
+        progressPercent: nil,
+        isPlayed: false,
+        isFavorite: false,
+        isInLibrary: false,
+        source: .discover(mediaSource: source, mediaID: lookupID, mediaType: "音乐"),
+        tmdbID: nil,
+        seasonNumber: nil,
+        episodeNumber: nil,
+        seriesName: nil
+      )
+    }
+  }
+
+  /// 用原生媒体 ID 和独立的来源参数加载详情，兼容插件来源。
   func fetchDiscoverDetail(mediaSource: String, mediaID: String, mediaType: String) async throws -> TVDiscoverDetailDTO {
-    let idKey = "\(mediaSource):\(mediaID)"
     return try await requestDecoded(
       TVDiscoverDetailDTO.self,
-      path: ["media", idKey],
-      query: [URLQueryItem(name: "type_name", value: mediaType)]
+      path: ["media", mediaID],
+      query: [URLQueryItem(name: "media_source", value: mediaSource),
+        URLQueryItem(name: "type_name", value: mediaType)]
     )
   }
 
@@ -528,6 +608,7 @@ final class TVMediaAPI {
       let image: String?
       let mediaSource: String?
       let mediaID: TVFlexibleString?
+      /// 音乐条目的原生标识和封面字段映射。
       enum CodingKeys: String, CodingKey {
         case id, title, name, artist, artists, year, cover, poster, image
         case coverUrl = "cover_url"

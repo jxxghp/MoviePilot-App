@@ -129,6 +129,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.moviepilot.designsystem.NativeAsyncImage as AsyncImage
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalAppearanceStore
+import com.moviepilot.designsystem.LocalBottomOverlayInset
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAdaptiveBadge
 import com.moviepilot.designsystem.NativeFormDivider
@@ -770,6 +771,7 @@ fun NativePluginFormRenderer(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
+    val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val json = remember { Json { ignoreUnknownKeys = true; isLenient = true } }
     val rawDocObj = remember(documentJson) {
@@ -889,7 +891,7 @@ fun NativePluginFormRenderer(
             .fillMaxWidth()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp + bottomOverlayInset),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         actionFeedback?.let { (ok, msg) ->
@@ -1193,6 +1195,7 @@ fun NativePluginDataPageView(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalMoviePilotColors.current
+    val bottomOverlayInset = LocalBottomOverlayInset.current
     val scope = rememberCoroutineScope()
     val json = remember { Json { ignoreUnknownKeys = true; isLenient = true } }
     var actionFeedback by remember(rawPageJson) { mutableStateOf<Pair<Boolean, String>?>(null) }
@@ -1233,7 +1236,11 @@ fun NativePluginDataPageView(
     }
 
     val colModifier = if (scrollable) {
-        modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp)
+        modifier
+            .fillMaxWidth()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp + bottomOverlayInset)
     } else {
         modifier.fillMaxWidth()
     }

@@ -119,6 +119,8 @@ struct NativeMedalTierNameplate: View {
 @MainActor
 struct NativeCommunityMedalsWidget: View {
   let profile: CommunityProfile
+  /// 可选外部容器宽度，宽屏 iPad 下自动放宽至 6–7 列单行展示。
+  var containerWidth: CGFloat = 0
   let onSelectMedal: (CommunityMedalRecord) -> Void
 
   @ObservedObject private var store = NativeCommunityMedalsStore.shared
@@ -131,7 +133,10 @@ struct NativeCommunityMedalsWidget: View {
     let seenTokens = store.seenTokens(userID: profile.userID)
     let unseen = medals.filter { !seenTokens.contains($0.seenToken) }.count
     let wornKey = store.wornMedalKey(userID: profile.userID)
-    let columnCount = dynamicTypeSize.isAccessibilitySize ? 3 : 4
+    let columnCount =
+      dynamicTypeSize.isAccessibilitySize
+      ? 3
+      : (containerWidth >= 960 ? 7 : (containerWidth >= 740 ? 6 : 4))
     let columns = Array(
       repeating: GridItem(.flexible(), spacing: 10, alignment: .top),
       count: columnCount

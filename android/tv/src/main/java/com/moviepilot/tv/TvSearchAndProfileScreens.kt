@@ -34,6 +34,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.lazy.LazyRow
+import com.moviepilot.designsystem.PlaybackPreferencesStore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import org.json.JSONArray
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +55,11 @@ import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.SessionState
 import kotlinx.coroutines.launch
 
+/** 区分来自不同媒体服务器和不同来源的重名条目。 */
+private fun MediaCardItem.searchKey(): String = listOf(
+    serverName, serverItemId, source, mediaId, tmdbId, doubanId, type, title, year,
+).joinToString("|")
+
 /**
  * Android TV 遥控器搜索页（对标 Apple TV TVSearchView）：
  * 顶部聚合搜索框 + 快捷热词胶囊 + 6 列海报墙结果（支持直达播放或详情页一键添加订阅）。
@@ -62,19 +73,57 @@ fun TvSearchScreen(
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val account = repository.session.value as? SessionState.Authenticated
+    val key = "${account?.serverUrl}|${account?.identity?.name}"
+    val historyStore = remember { context.getSharedPreferences("tv_search", 0) }
+    var history by remember(key) {
+        val entries = runCatching { JSONArray(historyStore.getString(key, "[]")) }.getOrDefault(JSONArray())
+        mutableStateOf(List(entries.length()) { entries.optString(it) }.filter { it.isNotBlank() })
+    }
+    var domain by remember { mutableStateOf("媒体库") }
+    var pending by remember { mutableStateOf<Job?>(null) }
+    var failed by remember { mutableStateOf(false) }
+
+    /** 搜索记录仅保存在当前实例及用户下。 */
+    fun saveHistory(next: List<String>) {
+        history = next
+        historyStore.edit().putString(key, JSONArray(next).toString()).apply()
+    }
+
     var query by remember { mutableStateOf(initialQuery) }
     var results by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searchedOnce by remember { mutableStateOf(false) }
 
+    /** 输入或切换分域立即作废旧结果，即使底层请求不能取消也不能覆盖新查询。 */
+    fun resetSearch(value: String) {
+        pending?.cancel()
+        query = value
+        searching = false
+        failed = false
+        searchedOnce = false
+        results = emptyList()
+    }
+
+    /** 只查询当前聚焦的搜索范围，失败和空结果分别提示。 */
     fun triggerSearch(keyword: String) {
         val clean = keyword.trim()
+        resetSearch(clean)
         if (clean.isEmpty()) return
-        query = clean
+        saveHistory((listOf(clean) + history).distinct().take(8))
+        val kind = when (domain) {
+            "媒体库" -> "library"
+            "音乐" -> "music"
+            else -> "media"
+        }
         searching = true
         searchedOnce = true
-        scope.launch {
-            results = runCatching { repository.searchMedia(keyword = clean) }.getOrDefault(emptyList())
+        pending = scope.launch {
+            val found = repository.searchMediaResult(clean, kind)
+            if (!isActive) return@launch
+            failed = found.isFailure
+            results = found.getOrDefault(emptyList()).distinctBy { it.searchKey() }
             val first = results.firstOrNull()
             onBackdropChanged(first?.backdropPath?.takeIf { it.isNotBlank() } ?: first?.posterPath)
             searching = false
@@ -100,7 +149,7 @@ fun TvSearchScreen(
         ) {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
+                onValueChange = ::resetSearch,
                 placeholder = { Text("输入片名、剧集名或演员关键字…", color = TvPalette.TextMuted) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -125,13 +174,19 @@ fun TvSearchScreen(
             )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            listOf("科幻", "悬疑", "动画", "纪录片", "高分电影", "热门剧集").forEach { chip ->
-                TvGlassPillButton(
-                    text = chip,
-                    selected = query == chip,
-                    onClick = { triggerSearch(chip) },
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(10.dp)) {
+            item {
+                TvSegmentedBar(
+                    items = listOf("媒体库", "影视", "音乐"), selected = domain, labelOf = { it },
+                    onSelect = { domain = it; triggerSearch(query) },
                 )
+            }
+            if (query.isNotEmpty()) item { TvGlassPillButton(text = "清空", onClick = { resetSearch("") }) }
+            if (history.isNotEmpty()) {
+                item { TvGlassPillButton(text = "清除历史", onClick = { saveHistory(emptyList()) }) }
+                history.forEach { word ->
+                    item { TvGlassPillButton(text = word.take(16), onClick = { triggerSearch(word) }) }
+                }
             }
         }
 
@@ -141,10 +196,15 @@ fun TvSearchScreen(
                     CircularProgressIndicator(color = TvPalette.PrimaryFill)
                 }
             }
+            failed -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    TvGlassPillButton(text = "搜索失败，重试", onClick = { triggerSearch(query) })
+                }
+            }
             results.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (searchedOnce) "未找到与「$query」相关的影视内容" else "使用上方搜索框或快捷标签查找想看的影片或添加订阅",
+                        text = if (searchedOnce) "未找到与「$query」相关的内容" else "输入关键词，在媒体库、影视或音乐中搜索",
                         color = TvPalette.TextSecondary,
                         fontSize = 15.sp,
                     )
@@ -158,7 +218,7 @@ fun TvSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(results, key = { "${it.source}_${it.tmdbId}_${it.doubanId}_${it.title}_${it.year}" }) { item ->
+                    items(results, key = { it.searchKey() }) { item ->
                         TvPosterCard(
                             title = item.title,
                             subtitle = listOf(item.type, item.year).filter { it.isNotBlank() }.joinToString(" · "),
@@ -189,6 +249,8 @@ fun TvProfileSettingsScreen(
     onSwitchAccount: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val playback = remember(context) { PlaybackPreferencesStore(context) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -276,7 +338,14 @@ fun TvProfileSettingsScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     TvInfoRow("客户端版本", "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-                    TvInfoRow("视频内核", "MPV 4K 硬件解码 + 弹幕叠加")
+                    TvGlassPillButton(
+                        text = if (playback.hwDecode) "解码模式 · 自动" else "解码模式 · 强制软解",
+                        onClick = { playback.updateHwDecode(!playback.hwDecode) },
+                    )
+                    TvGlassPillButton(
+                        text = if (playback.bufferProfile == "large") "缓冲 · 大" else "缓冲 · 标准",
+                        onClick = { playback.updateBufferProfile(if (playback.bufferProfile == "large") "standard" else "large") },
+                    )
                     TvInfoRow("遥控交互", "D-Pad 焦点导航 + 播放器快捷键")
                     TvInfoRow("配对方式", "三端手机 App 扫一扫免密授权")
                 }

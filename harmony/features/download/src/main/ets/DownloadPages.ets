@@ -1324,7 +1324,7 @@ export struct HarmonyResourceSearchPage {
         }
         .padding({ left: 16, right: 16 })
       }
-      .scrollable(ScrollDirection.Horizontal)
+      .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
       .scrollBar(BarState.Off)
 
       if (this.notice.length > 0) {
@@ -1474,7 +1474,7 @@ export struct HarmonyResourceSearchPage {
             }
           }, (row: MpResourceItem, idx: number) => `${idx}_${row.siteName}_${row.title}`)
         }
-        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(12)
         .rowsGap(10)
         .padding({ left: 16, right: 16, bottom: 40 })
@@ -1954,7 +1954,7 @@ export struct HarmonyDownloadsPage {
             }
           }, (task: MpDownloadTask, index: number) => JSON.stringify([String(this.generation), task.downloader, task.hash, String(index)]))
         }
-            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(12)
             .padding({ left: 16, right: 16, bottom: 40 })

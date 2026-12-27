@@ -71,36 +71,36 @@ struct TVPosterCardView: View {
             HStack(spacing: 6) {
               if let badgeOverride {
                 Text(badgeOverride.text)
-                  .font(.system(size: 13, weight: .semibold))
+                  .font(.system(size: 16, weight: .semibold))
                   .foregroundStyle(badgeOverride.tone.foreground)
-                  .padding(.horizontal, 10)
-                  .padding(.vertical, 4)
+                  .padding(.horizontal, 12)
+                  .padding(.vertical, 5)
                   .background {
                     Capsule()
-                      .fill(Color.black.opacity(0.56))
+                      .fill(Color.black.opacity(0.62))
                       .background(.ultraThinMaterial, in: Capsule())
                   }
               } else if card.isPlayed || card.isFavorite {
                 Image(systemName: card.isFavorite ? "heart.fill" : "checkmark")
-                  .font(.system(size: 12, weight: .bold))
+                  .font(.system(size: 14, weight: .bold))
                   .foregroundStyle(card.isFavorite ? Color(hex: 0xF58FBD) : Color(hex: 0x8CF0B4))
-                  .frame(width: 26, height: 26)
-                  .background(Circle().fill(Color.black.opacity(0.54)))
+                  .frame(width: 30, height: 30)
+                  .background(Circle().fill(Color.black.opacity(0.60)))
               }
               Spacer()
               if let score = TVFormatters.rating(card.rating) {
                 HStack(spacing: 4) {
                   Image(systemName: "star.fill")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Color(hex: 0xFFD98A))
                   Text(score)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(.white)
                     .monospacedDigit()
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.black.opacity(0.58)))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.black.opacity(0.62)))
               }
             }
             .padding(11)
@@ -128,15 +128,15 @@ struct TVPosterCardView: View {
       }
 
       // 海报正下方干净排版：聚焦时轻微下移避让放大海报并点亮文字
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: 5) {
         Text(card.title)
-          .font(.system(size: 19, weight: isFocused ? .bold : .semibold))
-          .foregroundStyle(isFocused ? .white : Color.white.opacity(0.84))
+          .font(.system(size: 20, weight: isFocused ? .bold : .semibold))
+          .foregroundStyle(isFocused ? .white : Color.white.opacity(0.88))
           .lineLimit(1)
         if showSubtitle && !posterMetaText.isEmpty {
           Text(posterMetaText)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(isFocused ? Color.white.opacity(0.76) : Color.white.opacity(0.48))
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(isFocused ? Color.white.opacity(0.86) : Color.white.opacity(0.68))
             .lineLimit(1)
         }
       }
@@ -182,13 +182,13 @@ struct TVWideCardView: View {
               HStack {
                 Spacer()
                 Text(badgeText)
-                  .font(.system(size: 13, weight: .semibold))
+                  .font(.system(size: 16, weight: .semibold))
                   .foregroundStyle(.white)
-                  .padding(.horizontal, 11)
+                  .padding(.horizontal, 12)
                   .padding(.vertical, 5)
                   .background {
                     Capsule()
-                      .fill(Color.black.opacity(0.56))
+                      .fill(Color.black.opacity(0.62))
                       .background(.ultraThinMaterial, in: Capsule())
                   }
               }
@@ -216,15 +216,15 @@ struct TVWideCardView: View {
         onFocusChanged?(focused)
       }
 
-      VStack(alignment: .leading, spacing: 4) {
+      VStack(alignment: .leading, spacing: 5) {
         Text(title)
           .font(.system(size: 20, weight: isFocused ? .bold : .semibold))
-          .foregroundStyle(isFocused ? .white : Color.white.opacity(0.86))
+          .foregroundStyle(isFocused ? .white : Color.white.opacity(0.88))
           .lineLimit(1)
         if let subtitle, !subtitle.isEmpty {
           Text(subtitle)
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(isFocused ? Color.white.opacity(0.75) : Color.white.opacity(0.50))
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(isFocused ? Color.white.opacity(0.86) : Color.white.opacity(0.68))
             .lineLimit(1)
         }
       }
@@ -249,8 +249,8 @@ struct TVSectionHeader: View {
       Spacer()
       if let trailingText, !trailingText.isEmpty {
         Text(trailingText)
-          .font(.system(size: 17, weight: .medium))
-          .foregroundStyle(Color.white.opacity(0.48))
+          .font(.system(size: 18, weight: .medium))
+          .foregroundStyle(Color.white.opacity(0.68))
           .monospacedDigit()
       }
     }
@@ -264,24 +264,25 @@ struct TVEmptyStateView: View {
   let title: String
   let message: String
   var actionTitle: String?
+  var actionVariant: TVPillButtonStyle.Variant = .primary
   var action: (() -> Void)?
 
   var body: some View {
     VStack(spacing: 18) {
       Image(systemName: icon)
         .font(.system(size: 52, weight: .ultraLight))
-        .foregroundStyle(Color.white.opacity(0.40))
+        .foregroundStyle(Color.white.opacity(0.65))
       Text(title)
         .font(.system(size: 28, weight: .semibold))
         .foregroundStyle(.white)
       Text(message)
         .font(.system(size: 20))
-        .foregroundStyle(Color.white.opacity(0.58))
+        .foregroundStyle(Color.white.opacity(0.72))
         .multilineTextAlignment(.center)
         .frame(maxWidth: 660)
       if let actionTitle, let action {
         Button(actionTitle, action: action)
-          .buttonStyle(TVPillButtonStyle(variant: .primary))
+          .buttonStyle(TVPillButtonStyle(variant: actionVariant))
           .padding(.top, 8)
       }
     }

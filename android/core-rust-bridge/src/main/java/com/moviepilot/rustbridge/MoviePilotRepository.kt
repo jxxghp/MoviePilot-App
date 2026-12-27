@@ -1688,28 +1688,31 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /**
-     * 全局多域媒体检索：
-     * - `library` 调用 `GET /api/v1/mediaserver/search`（支持 `type` 类型筛选）；
+     * 全局多域媒体检索（区分网络/服务端失败与合法空结果）：
+     * - `library` 调用 `GET /api/v1/mediaserver/search`（关键词统一裁剪至 120 字符防止后端 422）；
      * - 其余分类调用 `GET /api/v1/media/search`（支持重复传入多个 `media_source` 实现多选来源筛选）。
      */
-    suspend fun searchMedia(
+    suspend fun searchMediaResult(
         keyword: String,
         kind: String = "media",
         page: Int = 1,
         sources: Collection<String> = emptyList(),
         libraryTypes: Collection<String> = emptyList(),
-    ): List<MediaCardItem> {
-        val cleanKw = keyword.trim()
-        if (cleanKw.isBlank()) return emptyList()
+    ): Result<List<MediaCardItem>> {
+        val cleanKw = keyword.trim().take(120)
+        if (cleanKw.isBlank()) return Result.success(emptyList())
         if (kind == "library") {
             val query = buildList {
                 add("keyword" to cleanKw)
                 add("limit" to "40")
                 libraryTypes.filter { it.isNotBlank() }.forEach { add("type" to it) }
             }
-            val resp = authedRequest(listOf("mediaserver", "search"), query = query).getOrNull() ?: return emptyList()
-            if (resp.status !in 200..299) return emptyList()
-            return extractArray(resp.body).mapNotNull { el ->
+            val resp = authedRequest(listOf("mediaserver", "search"), query = query)
+                .getOrElse { return Result.failure(it) }
+            if (resp.status !in 200..299) {
+                return Result.failure(IllegalStateException("媒体库搜索失败（HTTP ${resp.status}）"))
+            }
+            val list = extractArray(resp.body).mapNotNull { el ->
                 parseMediaCard(el)?.let { parsed ->
                     val obj = el.asObj()
                     val fallbackItemId = parsed.serverItemId
@@ -1721,6 +1724,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                     )
                 }
             }
+            return Result.success(list)
         }
         val query = buildList {
             add("title" to cleanKw)
@@ -1731,7 +1735,53 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 add("media_source" to src)
             }
         }
-        return fetchMediaList(listOf("media", "search"), query)
+        val resp = authedRequest(listOf("media", "search"), query = query)
+            .getOrElse { return Result.failure(it) }
+        if (resp.status !in 200..299) {
+            return Result.failure(IllegalStateException("搜索失败（HTTP ${resp.status}）"))
+        }
+        val list = extractArray(resp.body).mapNotNull { parseMediaCard(it) }
+        return Result.success(list)
+    }
+
+    /**
+     * 全局多域媒体检索：
+     * - `library` 调用 `GET /api/v1/mediaserver/search`（支持 `type` 类型筛选）；
+     * - 其余分类调用 `GET /api/v1/media/search`（支持重复传入多个 `media_source` 实现多选来源筛选）。
+     */
+    suspend fun searchMedia(
+        keyword: String,
+        kind: String = "media",
+        page: Int = 1,
+        sources: Collection<String> = emptyList(),
+        libraryTypes: Collection<String> = emptyList(),
+    ): List<MediaCardItem> = searchMediaResult(
+        keyword = keyword,
+        kind = kind,
+        page = page,
+        sources = sources,
+        libraryTypes = libraryTypes,
+    ).getOrDefault(emptyList())
+
+    /** 拉取 TMDB 影视合集条目列表（`GET /api/v1/tmdb/collection/{collection_id}`）。 */
+    suspend fun fetchTmdbCollection(
+        collectionId: String,
+        page: Int = 1,
+        count: Int = 24,
+    ): List<MediaCardItem> {
+        val cleanId = collectionId.trim()
+        if (cleanId.isEmpty()) return emptyList()
+        val resp = authedRequest(
+            segments = listOf("tmdb", "collection", cleanId),
+            query = listOf("page" to page.toString(), "count" to count.toString()),
+        ).getOrNull() ?: return emptyList()
+        if (resp.status !in 200..299) return emptyList()
+        val root = runCatching { json.parseToJsonElement(resp.body) }.getOrNull() ?: return emptyList()
+        val arr = extractArrayPayload(root)
+            ?: root.asObj()?.get("parts").asArr()
+            ?: root.asObj()?.get("data")?.asObj()?.get("parts").asArr()
+            ?: emptyList()
+        return arr.mapNotNull { parseMediaCard(it) }
     }
 
     /** 拉取 `/api/v1/media/{id}?media_source=...&type_name=...` 完整媒体详情（含透明片名 Logo、时长、分季、分级等）。 */
@@ -2277,19 +2327,25 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return out
     }
 
-    /** 拉取人物详情与代表作。 */
+    /** 拉取人物详情与代表作（支持 tmdb / douban / bangumi / anilist）。 */
     suspend fun fetchPersonDetail(person: MediaPersonDto): Pair<MediaPersonDto, List<MediaCardItem>> {
-        val prefix = if (person.source == "douban") "douban" else "tmdb"
+        val prefix = when (person.source.trim().lowercase()) {
+            "douban" -> "douban"
+            "bangumi", "bgm" -> "bangumi"
+            "anilist" -> "anilist"
+            else -> "tmdb"
+        }
         if (person.id.isBlank()) return person to emptyList()
         val detailObj = extractObject(authedRequest(listOf(prefix, "person", person.id)).getOrNull()?.body)
         val enriched = if (detailObj != null) {
+            val rawPortrait = extractCardImageUrl(detailObj)
             person.copy(
-                name = detailObj.str("name") ?: person.name,
-                biography = detailObj.str("biography") ?: detailObj.str("summary") ?: person.biography,
+                name = detailObj.str("name") ?: detailObj.str("title") ?: person.name,
+                biography = detailObj.str("biography") ?: detailObj.str("summary") ?: detailObj.str("description") ?: person.biography,
                 birthday = detailObj.str("birthday") ?: person.birthday,
                 placeOfBirth = detailObj.str("place_of_birth") ?: person.placeOfBirth,
-                department = detailObj.str("known_for_department") ?: person.department,
-                profilePath = resolveImageUrl(detailObj.str("profile_path") ?: detailObj.str("avatar"), maxWidth = 400) ?: person.profilePath,
+                department = detailObj.str("known_for_department") ?: detailObj.str("career") ?: person.department,
+                profilePath = resolveImageUrl(rawPortrait, maxWidth = 400) ?: person.profilePath,
             )
         } else person
         val credits = fetchMediaList(listOf(prefix, "person", "credits", person.id), listOf("page" to "1"))
@@ -2702,6 +2758,32 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         return extractArray(resp.body).mapNotNull { parseMediaCard(it) }
     }
 
+    /** 从媒体/人物/音乐 JSON 对象中按优先级提取主海报、封面或头像地址（兼容嵌套 `avatar` 与 `images` 对象）。 */
+    private fun extractCardImageUrl(obj: JsonObject): String? {
+        val direct = obj.str("poster_path")
+            ?: obj.str("poster")
+            ?: obj.str("cover_url")
+            ?: obj.str("image_url")
+            ?: obj.str("profile_path")
+            ?: obj.str("image")
+        if (!direct.isNullOrBlank()) return direct
+        obj["avatar"]?.let { av ->
+            when (av) {
+                is JsonPrimitive -> av.content.takeIf { it != "null" && it.isNotBlank() }?.let { return it }
+                is JsonObject -> {
+                    (av.str("large") ?: av.str("normal") ?: av.str("medium") ?: av.str("small") ?: av.str("url"))
+                        ?.takeIf { it.isNotBlank() }?.let { return it }
+                }
+                else -> Unit
+            }
+        }
+        obj["images"]?.asObj()?.let { imgs ->
+            (imgs.str("large") ?: imgs.str("common") ?: imgs.str("medium") ?: imgs.str("normal") ?: imgs.str("small") ?: imgs.str("grid"))
+                ?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
+    }
+
     /** 从接口中的媒体对象提取卡片展示字段。 */
     private fun parseMediaCard(el: JsonElement): MediaCardItem? {
         val obj = el.asObj() ?: return null
@@ -2723,7 +2805,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val bangumiId = obj.int("bangumi_id") ?: obj.int("bangumiid") ?: obj.str("bangumi_id")?.toIntOrNull()
         val imdbId = obj.str("imdb_id") ?: obj.str("imdbid")
         val tvdbId = obj.str("tvdb_id") ?: obj.str("tvdbid") ?: obj.int("tvdb_id")?.toString()
-        val rawMediaId = obj.str("media_id") ?: obj.str("id")
+        val collectionId = obj.str("collection_id")?.takeIf { it.isNotBlank() }
+            ?: obj.int("collection_id")?.toString()
+        val musicType = obj.str("music_type")?.takeIf { it.isNotBlank() }
+        val albumId = obj.str("album_id")?.takeIf { it.isNotBlank() }
+        val rawMediaId = obj.str("media_id") ?: obj.str("id") ?: collectionId ?: albumId
         val rawSrc = obj.str("media_source") ?: obj.str("source")
         val canonicalIdentity = normalizeCanonicalMediaIdentity(
             source = rawSrc,
@@ -2740,23 +2826,41 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         val serverName = obj.str("server")?.takeIf { it.isNotBlank() }
         val serverItemId = obj.str("item_id")?.takeIf { it.isNotBlank() }
             ?: (if (serverName != null) obj.str("id")?.takeIf { it.isNotBlank() } else null)
+        val rawTypeStr = (obj.str("type") ?: obj.str("media_type") ?: obj.str("item_type"))?.trim().orEmpty()
+        val resolvedType = when {
+            rawTypeStr.equals("collection", ignoreCase = true) || rawTypeStr == "合集" || !collectionId.isNullOrBlank() -> "合集"
+            rawTypeStr.equals("person", ignoreCase = true) || rawTypeStr == "人物" -> "人物"
+            !musicType.isNullOrBlank() || !albumId.isNullOrBlank() -> "音乐"
+            else -> canonicalMediaType(rawTypeStr)
+        }
+        val artistText = obj.str("artist")?.takeIf { it.isNotBlank() }
+            ?: obj["artists"].asArr()?.mapNotNull { a ->
+                when (a) {
+                    is JsonPrimitive -> a.content.takeIf { it != "null" && it.isNotBlank() }
+                    is JsonObject -> a.str("name") ?: a.str("title")
+                    else -> null
+                }
+            }?.joinToString(" / ")?.takeIf { it.isNotBlank() }
 
         return MediaCardItem(
             title = title,
             year = obj.str("year") ?: obj.str("release_date")?.take(4) ?: obj.str("first_air_date")?.take(4) ?: "",
-            type = canonicalMediaType(obj.str("type") ?: obj.str("media_type") ?: obj.str("item_type")),
-            overview = obj.str("overview") ?: obj.str("description") ?: "",
-            posterPath = resolveImageUrl(obj.str("poster_path") ?: obj.str("poster") ?: obj.str("image"), maxWidth = 500),
+            type = resolvedType,
+            overview = obj.str("overview") ?: obj.str("description") ?: obj.str("summary") ?: "",
+            posterPath = resolveImageUrl(extractCardImageUrl(obj), maxWidth = 500),
             backdropPath = resolveImageUrl(obj.str("backdrop_path") ?: obj.str("backdrop"), maxWidth = 1080),
             voteAverage = obj.dbl("vote_average") ?: obj.dbl("vote") ?: obj.dbl("rating") ?: 0.0,
             source = src,
-            tmdbId = tmdbId ?: (if (src == "themoviedb") cleanMediaId?.toIntOrNull() else null),
+            tmdbId = tmdbId ?: (if (src == "themoviedb" && collectionId.isNullOrBlank()) cleanMediaId?.toIntOrNull() else null),
             doubanId = doubanId ?: (if (src == "douban") cleanMediaId else null),
             bangumiId = bangumiId ?: (if (src == "bangumi") cleanMediaId?.toIntOrNull() else null),
             imdbId = imdbId,
             tvdbId = tvdbId,
             mediaIdPrefix = obj.str("mediaid_prefix"),
             mediaId = cleanMediaId,
+            collectionId = collectionId,
+            musicType = musicType,
+            albumId = albumId,
             season = obj.int("season") ?: obj.int("season_number"),
             serverItemId = serverItemId,
             serverName = serverName,
@@ -2768,9 +2872,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             contentRating = obj.str("content_rating") ?: obj.str("official_rating"),
             releaseDate = obj.str("release_date") ?: obj.str("first_air_date") ?: obj.str("premiere_date"),
             inLibrary = obj.bool("in_library") ?: (serverItemId != null),
-            subtitle = obj.str("artist")
-                ?: obj["artists"].asArr()?.firstOrNull()?.asPrim()?.content?.takeIf { it != "null" && it.isNotBlank() }
-                ?: obj.str("subtitle"),
+            subtitle = artistText ?: obj.str("subtitle") ?: obj.str("known_for_department"),
             popularityCount = obj.int("count") ?: 0,
             shareUser = obj.str("share_user"),
             shareComment = obj.str("share_comment"),
@@ -3796,11 +3898,16 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
     }
 
     /** 按关键词和站点范围搜索资源，关键词搜索失败时由页面提示并保留原结果。 */
-    suspend fun searchResources(keyword: String, siteIds: List<Int> = emptyList()): List<ResourceItemDto> {
+    suspend fun searchResources(
+        keyword: String,
+        siteIds: List<Int> = emptyList(),
+        page: Int = 1,
+    ): List<ResourceItemDto> {
         if (keyword.isNotBlank()) {
             val owner = _globalSearchSession.value
             val query = mutableListOf("keyword" to keyword)
             if (siteIds.isNotEmpty()) query += "sites" to siteIds.joinToString(",")
+            if (page > 1) query += "page" to page.toString()
             // 后端跨多个已识别名称搜索时才返回完整结果，沿用 iOS 的资源搜索读超时。
             val response = authedRequest(
                 listOf("search", "title"),
@@ -3822,13 +3929,14 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
                 return parseResourceItems(extractArrayPayload(payload) ?: error("资源搜索响应格式错误"))
             }
         }
+        val pageQuery = if (page > 1) listOf("page" to page.toString()) else emptyList()
         return when {
-            siteIds.isEmpty() -> parseResourceItems(extractArray(authedRequest(listOf("search", "last")).getOrNull()?.body))
-            siteIds.size == 1 -> parseResourceItems(extractArray(authedRequest(listOf("site", "resource", siteIds.first().toString())).getOrNull()?.body))
+            siteIds.isEmpty() -> parseResourceItems(extractArray(authedRequest(listOf("search", "last"), query = pageQuery).getOrNull()?.body))
+            siteIds.size == 1 -> parseResourceItems(extractArray(authedRequest(listOf("site", "resource", siteIds.first().toString()), query = pageQuery).getOrNull()?.body))
             else -> coroutineScope {
                 siteIds.take(10).map { sid ->
                     async {
-                        parseResourceItems(extractArray(authedRequest(listOf("site", "resource", sid.toString())).getOrNull()?.body))
+                        parseResourceItems(extractArray(authedRequest(listOf("site", "resource", sid.toString()), query = pageQuery).getOrNull()?.body))
                     }
                 }.flatMap { it.await() }
             }

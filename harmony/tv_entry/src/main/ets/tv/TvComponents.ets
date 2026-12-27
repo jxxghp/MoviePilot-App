@@ -140,7 +140,7 @@ export struct TvCinematicBackdrop {
 
 /**
  * 智慧屏光学玻璃胶囊按钮：
- * - primary = true：Apple TV 风格莹白高亮胶囊（白底黑字）
+ * - 主操作使用淡蓝色，白色仅用于遥控器焦点
  * - secondary：轻透烟熏玻璃胶囊
  * - ghost = true：分段胶囊内透明底选项（选中态反白或微亮）
  */
@@ -159,8 +159,8 @@ export struct TvPillButton {
   private bgColor(): string {
     if (this.focused && this.destructive) { return TvColors.DANGER; }
     if (this.focused) { return '#FFFFFFFF'; }
-    if (this.primary) { return TvColors.PRIMARY_FILL; }
-    if (this.selected && this.selectedWhite) { return '#EBF5F7FA'; }
+    if (this.primary) { return '#B5CBFF'; }
+    if (this.selected && this.selectedWhite) { return '#BCD7F7'; }
     if (this.destructive) { return TvColors.DANGER_GLASS; }
     if (this.selected) { return '#34FFFFFF'; }
     if (this.ghost) { return '#00000000'; }
@@ -200,7 +200,7 @@ export struct TvPillButton {
     .onBlur(() => { this.focused = false; })
     .onClick(() => { this.onTap(); })
     .onKeyEvent((e: KeyEvent) => {
-      if (isRemoteConfirmKey(e)) { this.onTap(); }
+      if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onTap(); }
     })
   }
 }
@@ -323,7 +323,7 @@ export struct TvPosterCard {
     .onBlur(() => { this.focused = false; })
     .onClick(() => { this.onTap(); })
     .onKeyEvent((e: KeyEvent) => {
-      if (isRemoteConfirmKey(e)) { this.onTap(); }
+      if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onTap(); }
     })
   }
 }
@@ -435,7 +435,7 @@ export struct TvLandscapeCard {
     .onBlur(() => { this.focused = false; })
     .onClick(() => { this.onTap(); })
     .onKeyEvent((e: KeyEvent) => {
-      if (isRemoteConfirmKey(e)) { this.onTap(); }
+      if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onTap(); }
     })
   }
 }
@@ -464,6 +464,13 @@ export struct TvActionSheetOverlay {
   @Prop subtitle: string = '';
   @Prop posterUrl: string = '';
   actions: TvSheetActionItem[] = [];
+  @State private focusedAction: number = -1;
+
+  /** 操作需要读取父视图的当前订阅，执行后再释放弹窗状态。 */
+  private performAction(action: TvSheetActionItem): void {
+    action.onTap();
+    this.onDismiss();
+  }
   onDismiss: () => void = () => {};
 
   build() {
@@ -515,17 +522,15 @@ export struct TvActionSheetOverlay {
             .padding({ left: 15, right: 15, top: 11, bottom: 11 })
             .borderRadius(13)
             .backgroundColor('#18FFFFFF')
-            .border({ width: 0.8, color: TvColors.HAIRLINE })
+            .border({ width: 2, color: this.focusedAction === idx ? '#FFFFFF' : TvColors.HAIRLINE })
+            .defaultFocus(idx === 0)
+            .onFocus(() => { this.focusedAction = idx; })
             .focusable(true)
             .onClick(() => {
-              this.onDismiss();
-              act.onTap();
+              this.performAction(act);
             })
             .onKeyEvent((e: KeyEvent) => {
-              if (isRemoteConfirmKey(e)) {
-                this.onDismiss();
-                act.onTap();
-              }
+              if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.performAction(act); }
             })
           }, (act: TvSheetActionItem, idx: number) => `${idx}_${act.label}`)
 
@@ -543,11 +548,12 @@ export struct TvActionSheetOverlay {
           .padding({ left: 15, right: 15, top: 11, bottom: 11 })
           .borderRadius(13)
           .backgroundColor('#18FFFFFF')
-          .border({ width: 0.8, color: TvColors.HAIRLINE })
+          .border({ width: 2, color: this.focusedAction === -2 ? '#FFFFFF' : TvColors.HAIRLINE })
+          .onFocus(() => { this.focusedAction = -2; })
           .focusable(true)
           .onClick(() => { this.onDismiss(); })
           .onKeyEvent((e: KeyEvent) => {
-            if (isRemoteConfirmKey(e)) { this.onDismiss(); }
+            if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.onDismiss(); }
           })
         }
         .layoutWeight(1)

@@ -7,6 +7,7 @@ import { image } from '@kit.ImageKit';
 import {
   HarmonyAdaptiveLayout,
   HarmonyAppearanceStore,
+  HarmonyThemeColors,
   HarmonyDynamicLight,
   HarmonySurfaceModifier,
   PlaybackInfoOptions, PlaybackInformation, PlaybackInfoView,
@@ -992,7 +993,7 @@ export struct NativeMediaPlayerView {
   /** 硬解时钟已推进但未输出首帧时，在同一会话内从当前位置重试软解。 */
   private retryUsingSoftwareDecode(req: HarmonyPlaybackRequest, startMs: number, positionMs: number): boolean {
     const duration = req.bluRayDurationMs ?? this.durationMs;
-    if (!duration || positionMs - startMs < 1600 || positionMs >= duration - 500 ||
+    if (!req.url || positionMs - startMs < 1600 || (duration > 0 && positionMs >= duration - 500) ||
       this.enhancedPlayer.hasRenderedVideo()) {
       return false;
     }
@@ -1074,7 +1075,9 @@ export struct NativeMediaPlayerView {
         requestedPartItemId: req.requestedPartItemId,
         initialPositionMsOverride: req.initialPositionMsOverride
       };
-      this.initVideoPlayer(fallbackReq).catch(() => {});
+      // 沿用本次会话的断点和进度序列，避免从片头重新上报 start。
+      this.preservePlaybackSession = true;
+      this.initVideoPlayer(fallbackReq, this.positionMs || req.resumePositionMs, true, true).catch(() => {});
       return true;
     }
     return false;
@@ -1205,6 +1208,8 @@ export struct NativeMediaPlayerView {
       largeBuffer: PlaybackPreferencesStore.getBufferProfile() === 'large'
     };
     let pendingResume = effectiveStartMs > 0;
+    let lastClock = effectiveStartMs;
+    let clockStart = effectiveStartMs;
     const finishPreparation = (): void => {
       if (gen !== this.videoLoadGeneration || this.videoLoadFailed) { return; }
       this.videoReadyForControls = true;
@@ -1250,9 +1255,18 @@ export struct NativeMediaPlayerView {
       },
       onProgress: (posMs: number, durMs: number, playing: boolean) => {
         if (gen !== this.videoLoadGeneration || pendingResume || this.videoLoadFailed) { return; }
-        if (playing && !cfg.forceSoftwareDecode && !this.isDraggingSlider &&
-          this.panMode !== 'scrub' && this.retryUsingSoftwareDecode(req, effectiveStartMs, posMs)) {
-          return;
+        // 按连续播放的媒体时间判断首帧，排除断点跳转、拖动与网络缓冲。
+        if (!playing || this.isDraggingSlider || this.panMode === 'scrub' || this.isBuffering ||
+          posMs < lastClock || posMs - lastClock > 1500) {
+          clockStart = posMs;
+        }
+        lastClock = posMs;
+        if (playing && !this.enhancedPlayer.hasRenderedVideo()) {
+          if (!cfg.forceSoftwareDecode && this.retryUsingSoftwareDecode(req, clockStart, posMs)) { return; }
+          if (cfg.forceSoftwareDecode && posMs - clockStart >= 3500) {
+            if (!this.recoverQuality() && !this.tryFallbackVideoRoute(req)) { this.markVideoFailed(); }
+            return;
+          }
         }
         this.isPlaying = playing;
         if (playing) { this.schedulePlaybackSplash(); }
@@ -1297,7 +1311,13 @@ export struct NativeMediaPlayerView {
       },
       onError: () => {
         if (gen !== this.videoLoadGeneration || this.recoverQuality()) { return; }
-        const isStartupFailure = !this.videoStartedSent || this.positionMs <= 3000;
+        const noFrame = !this.enhancedPlayer.hasRenderedVideo();
+        if (!cfg.forceSoftwareDecode && noFrame) {
+          this.preservePlaybackSession = true;
+          this.initVideoPlayer(req, effectiveStartMs, this.isPlaying, true, true).catch(() => {});
+          return;
+        }
+        const isStartupFailure = noFrame || !this.videoStartedSent || this.positionMs <= effectiveStartMs + 3000;
         if (isStartupFailure && this.tryFallbackVideoRoute(req)) {
           return;
         }
@@ -1313,7 +1333,8 @@ export struct NativeMediaPlayerView {
     this.isBuffering = false;
     this.isPlaying = false;
     this.stopVideoProgressTimer();
-    this.showTransientHud('xmark', '无法加载当前媒体流，请检查播放线路后重试');
+    this.enhancedPlayer.pause();
+    this.showTransientHud('xmark', '无法加载当前媒体流，请检查播放线路或切换解码模式');
   }
 
   /** 将系统小窗绑定到当前内核并在退出时释放对应会话。 */
@@ -4347,6 +4368,7 @@ export struct NativeMediaPlayerView {
  */
 @Component
 export struct FloatingMiniMusicBar {
+  @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_ACCENT_HEX) accentHex: string = '#317AF7';
   @StorageLink(HarmonyAppearanceStore.KEY_DYNAMIC_LIGHT) dynamicLight: boolean = true;
   @Prop request: HarmonyPlaybackRequest = { url: '', title: '', subtitle: '', isAudio: true };
@@ -4395,28 +4417,28 @@ export struct FloatingMiniMusicBar {
           if (this.liveArtworkUrl.length > 0) {
             MpRemoteImage({
               src: this.liveArtworkUrl,
-              imgWidth: 38,
-              imgHeight: 38,
+              imgWidth: 40,
+              imgHeight: 40,
               imgRadius: 10,
-              placeholderColor: '#33317AF7'
+              placeholderColor: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '33' : '22')
             })
           } else if (this.liveCoverPixelMap) {
             Image(this.liveCoverPixelMap)
-              .width(38)
-              .height(38)
+              .width(40)
+              .height(40)
               .objectFit(ImageFit.Cover)
               .borderRadius(10)
               .clip(true)
           } else {
             SymbolGlyph($r('sys.symbol.music'))
               .fontSize(20)
-              .fontColor(['#317AF7'])
+              .fontColor([this.accentHex])
           }
         }
-        .width(38)
-        .height(38)
+        .width(40)
+        .height(40)
         .borderRadius(10)
-        .backgroundColor('#33317AF7')
+        .backgroundColor(HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '33' : '22'))
         .clip(true)
         .onClick(() => this.onExpand())
 
@@ -4424,12 +4446,12 @@ export struct FloatingMiniMusicBar {
           Text(this.liveTitle.length > 0 ? this.liveTitle : this.request.title)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
+            .fontColor(HarmonyThemeColors.primaryText(this.isDark))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
           Text(this.liveSubtitle.length > 0 ? this.liveSubtitle : this.request.subtitle)
             .fontSize(11)
-            .fontColor('#A8FFFFFF')
+            .fontColor(HarmonyThemeColors.secondaryText(this.isDark))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
@@ -4440,11 +4462,11 @@ export struct FloatingMiniMusicBar {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r(this.livePlaying ? 'sys.symbol.pause_fill' : 'sys.symbol.play_fill'))
             .fontSize(17)
-            .fontColor([Color.White])
+            .fontColor([HarmonyThemeColors.primaryText(this.isDark)])
         }
-        .width(34)
-        .height(34)
-        .backgroundColor('#24FFFFFF')
+        .width(38)
+        .height(38)
+        .backgroundColor(this.isDark ? '#24FFFFFF' : '#14111827')
         .accessibilityText(this.livePlaying ? '暂停音乐' : '继续播放音乐')
         .onClick(() => this.onTogglePlay())
 
@@ -4452,11 +4474,11 @@ export struct FloatingMiniMusicBar {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.forward_end_fill'))
               .fontSize(15)
-              .fontColor([Color.White])
+              .fontColor([HarmonyThemeColors.primaryText(this.isDark)])
           }
-          .width(32)
-          .height(32)
-          .backgroundColor('#1EFFFFFF')
+          .width(38)
+          .height(38)
+          .backgroundColor(this.isDark ? '#1EFFFFFF' : '#0F111827')
           .accessibilityText('下一首')
           .onClick(() => {
             HarmonyAudioSession.shared().playNext(false).catch(() => {});
@@ -4466,27 +4488,27 @@ export struct FloatingMiniMusicBar {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.xmark'))
             .fontSize(14)
-            .fontColor(['#CCFFFFFF'])
+            .fontColor([HarmonyThemeColors.secondaryText(this.isDark)])
         }
-        .width(30)
-        .height(30)
+        .width(38)
+        .height(38)
         .backgroundColor(Color.Transparent)
         .accessibilityText('关闭音乐播放')
         .onClick(() => this.onClose())
       }
       .width('100%')
-      .padding({ left: 12, right: 10, top: 8, bottom: 7 })
+      .padding({ left: 12, right: 8, top: 8, bottom: 7 })
 
-      // 底部纤细播放进度指示条
+      // 底部纤细播放进度指示条（跟随当前用户强调色与深浅色主题）
       Stack({ alignContent: Alignment.Start }) {
         Row()
           .width('100%')
           .height(2.5)
-          .backgroundColor('#1FFFFFFF')
+          .backgroundColor(this.isDark ? '#1FFFFFFF' : '#1A111827')
         Row()
           .width(`${Math.min(100, Math.max(0, this.liveProgress)).toFixed(1)}%`)
           .height(2.5)
-          .backgroundColor('#317AF7')
+          .backgroundColor(this.accentHex)
       }
       .width('100%')
       .padding({ left: 14, right: 14 })
@@ -4495,6 +4517,6 @@ export struct FloatingMiniMusicBar {
     .constraintSize({ maxWidth: 480 })
     .borderRadius(20)
     .clip(true)
-    .attributeModifier(new HarmonySurfaceModifier(true, 'bar', 20, this.accentHex, true, this.dynamicLight))
+    .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'bar', 20, this.accentHex, true, this.dynamicLight))
   }
 }

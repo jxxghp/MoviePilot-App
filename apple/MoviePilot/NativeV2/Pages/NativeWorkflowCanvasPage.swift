@@ -26,6 +26,7 @@ struct NativeWorkflowCanvasPage: View {
   @State private var canvasOffset: CGSize = .zero
   @State private var dragCanvasDelta: CGSize = .zero
   @State private var canvasScale: CGFloat = 1.0
+  @State private var pinchBaseScale: CGFloat? = nil
   @State private var lastCanvasSize: CGSize = .zero
   @State private var activeNodeDragID: String?
   @State private var activeNodeDragDelta: CGSize = .zero
@@ -33,6 +34,8 @@ struct NativeWorkflowCanvasPage: View {
   @State private var showsAddNodeSheet = false
   @State private var showsInspectorSheet = false
   @State private var showsLinkSheet = false
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.verticalSizeClass) private var verticalSizeClass
 
   private let nodeWidth: CGFloat = 196
@@ -215,8 +218,10 @@ struct NativeWorkflowCanvasPage: View {
         Image(systemName: "minus.magnifyingglass")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.primary)
-          .frame(width: 30, height: 30)
+          .frame(width: 32, height: 32)
           .background(NativeTheme.chipFill, in: Circle())
+          .frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel("缩小画布")
@@ -230,9 +235,11 @@ struct NativeWorkflowCanvasPage: View {
         Text("\(Int((canvasScale * 100).rounded()))%")
           .font(.caption2.monospacedDigit().weight(.semibold))
           .foregroundStyle(.primary.opacity(0.88))
-          .padding(.horizontal, 8)
-          .padding(.vertical, 5)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
           .background(NativeTheme.chipFill, in: Capsule())
+          .frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel("重置画布视角")
@@ -244,8 +251,10 @@ struct NativeWorkflowCanvasPage: View {
         Image(systemName: "plus.magnifyingglass")
           .font(.caption.weight(.semibold))
           .foregroundStyle(.primary)
-          .frame(width: 30, height: 30)
+          .frame(width: 32, height: 32)
           .background(NativeTheme.chipFill, in: Circle())
+          .frame(minWidth: 44, minHeight: 44)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel("放大画布")
@@ -326,6 +335,19 @@ struct NativeWorkflowCanvasPage: View {
         }
       }
       .clipped()
+      .simultaneousGesture(
+        MagnificationGesture()
+          .onChanged { value in
+            let base = pinchBaseScale ?? canvasScale
+            if pinchBaseScale == nil {
+              pinchBaseScale = base
+            }
+            canvasScale = min(1.6, max(0.55, base * value))
+          }
+          .onEnded { _ in
+            pinchBaseScale = nil
+          }
+      )
       .overlay(alignment: .top) {
         if isCompactHeight {
           canvasToolbar
@@ -376,11 +398,7 @@ struct NativeWorkflowCanvasPage: View {
       VStack(alignment: .leading, spacing: 5) {
         HStack(spacing: 6) {
           Circle()
-            .fill(
-              selected
-                ? Color(red: 0.78, green: 0.62, blue: 1.0)
-                : Color(red: 0.56, green: 0.88, blue: 0.76)
-            )
+            .fill(selected ? appearance.accentColor : NativeTheme.success)
             .frame(width: 8, height: 8)
           Text(node.name)
             .font(.subheadline.weight(.semibold))
@@ -413,7 +431,8 @@ struct NativeWorkflowCanvasPage: View {
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 10)
-      .frame(width: nodeWidth, height: nodeHeight, alignment: .leading)
+      .frame(width: nodeWidth, alignment: .leading)
+      .frame(minHeight: nodeHeight, alignment: .leading)
       .background {
         let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         shape
@@ -486,15 +505,17 @@ struct NativeWorkflowCanvasPage: View {
           Button {
             showsInspectorSheet = true
           } label: {
+            let fg = NativeTheme.onAccentForeground(
+              for: appearance.accentColor, colorScheme: colorScheme)
             Label("编辑参数", systemImage: "slider.horizontal.3")
               .font(.caption.weight(.semibold))
-              .foregroundStyle(.primary)
+              .foregroundStyle(fg)
               .padding(.horizontal, 10)
               .padding(.vertical, 6)
               .background {
                 Capsule()
-                  .fill(Color(red: 0.56, green: 0.40, blue: 0.86).opacity(0.78))
-                  .overlay { Capsule().strokeBorder(.primary.opacity(0.24), lineWidth: 0.6) }
+                  .fill(appearance.accentColor)
+                  .overlay { Capsule().strokeBorder(fg.opacity(0.20), lineWidth: 0.6) }
               }
           }
           .buttonStyle(.plain)
@@ -566,15 +587,17 @@ struct NativeWorkflowCanvasPage: View {
             Button {
               showsInspectorSheet = true
             } label: {
+              let fg = NativeTheme.onAccentForeground(
+                for: appearance.accentColor, colorScheme: colorScheme)
               Label("编辑参数", systemImage: "slider.horizontal.3")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(fg)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .background {
                   Capsule()
-                    .fill(Color(red: 0.56, green: 0.40, blue: 0.86).opacity(0.78))
-                    .overlay { Capsule().strokeBorder(.primary.opacity(0.24), lineWidth: 0.6) }
+                    .fill(appearance.accentColor)
+                    .overlay { Capsule().strokeBorder(fg.opacity(0.20), lineWidth: 0.6) }
                 }
                 .frame(minHeight: 34)
             }
@@ -711,8 +734,8 @@ struct NativeWorkflowCanvasPage: View {
       let active = selectedNodeID == src.id || selectedNodeID == dst.id
       let color =
         active
-        ? Color(red: 0.84, green: 0.68, blue: 1.0)
-        : Color(red: 0.68, green: 0.56, blue: 0.92).opacity(0.70)
+        ? appearance.accentColor
+        : appearance.accentColor.opacity(colorScheme == .light ? 0.55 : 0.65)
       context.stroke(path, with: .color(color), lineWidth: active ? 2.4 : 1.7)
 
       let arrowSize: CGFloat = 6 * scale
@@ -938,11 +961,11 @@ private struct NativeWorkflowAddNodeSheet: View {
                         Text(def.name).font(.headline).foregroundStyle(.primary)
                         Spacer()
                         Image(systemName: "plus.circle.fill")
-                          .foregroundStyle(Color(red: 0.80, green: 0.68, blue: 1.0))
+                          .foregroundStyle(NativeTheme.brand)
                       }
                       Text(def.type)
                         .font(.caption2.monospaced())
-                        .foregroundStyle(Color(red: 0.82, green: 0.72, blue: 1.0))
+                        .foregroundStyle(NativeTheme.brand)
                       if let desc = def.description, !desc.isEmpty {
                         Text(desc)
                           .font(.caption)
@@ -1258,15 +1281,14 @@ private struct NativeWorkflowLinkSheet: View {
                   HStack {
                     VStack(alignment: .leading, spacing: 3) {
                       Text(target.name).font(.headline).foregroundStyle(.primary)
-                      Text(target.type).font(.caption2.monospaced()).foregroundStyle(
-                        .white.opacity(0.66))
+                      Text(target.type).font(.caption2.monospaced()).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Image(systemName: linked ? "link.circle.fill" : "plus.circle")
                       .foregroundStyle(
                         linked
                           ? NativeTheme.success
-                          : Color(red: 0.80, green: 0.68, blue: 1.0))
+                          : NativeTheme.brand)
                   }
                 }
               }

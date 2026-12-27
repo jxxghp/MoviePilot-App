@@ -119,6 +119,15 @@ final class TVPreferencesStore: ObservableObject {
   @Published var allowSelfSignedTLS: Bool {
     didSet { UserDefaults.standard.set(allowSelfSignedTLS, forKey: "tv.network.allowSelfSigned") }
   }
+  /// 强制使用软件解码兜底，用于硬解异常的 10-bit H.264 / VC-1 等片源。
+  @Published var forceSoftwareDecoding: Bool {
+    didSet {
+      UserDefaults.standard.set(
+        forceSoftwareDecoding ? "sw_force" : "auto",
+        forKey: "nativeV2.playback.decodeMode"
+      )
+    }
+  }
 
   private init() {
     let ud = UserDefaults.standard
@@ -135,6 +144,7 @@ final class TVPreferencesStore: ObservableObject {
     danmakuEnabled = ud.object(forKey: "nativeV2.danmaku.enabled") as? Bool ?? true
     useLargeBuffer = ud.string(forKey: "nativeV2.playback.bufferProfile") == "large"
     allowSelfSignedTLS = ud.object(forKey: "tv.network.allowSelfSigned") as? Bool ?? true
+    forceSoftwareDecoding = ud.string(forKey: "nativeV2.playback.decodeMode") == "sw_force"
   }
 
   var accentColor: Color { accentPreset.color }
@@ -195,15 +205,15 @@ struct TVBadge: View {
     HStack(spacing: 6) {
       if let systemImage {
         Image(systemName: systemImage)
-          .font(.system(size: 14, weight: .semibold))
+          .font(.system(size: 16, weight: .semibold))
       }
       Text(text)
-        .font(.system(size: 15, weight: .semibold))
+        .font(.system(size: 16, weight: .semibold))
         .lineLimit(1)
     }
     .foregroundStyle(tone.foreground)
-    .padding(.horizontal, 13)
-    .padding(.vertical, 5)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 6)
     .background {
       Capsule()
         .fill(tone.background)
@@ -600,13 +610,15 @@ struct TVPillButtonStyle: ButtonStyle {
     let horizontalPadding: CGFloat
     let verticalPadding: CGFloat
     @Environment(\.isFocused) private var isFocused
+    @ObservedObject private var prefs = TVPreferencesStore.shared
 
+    /// 解耦 Primary 与 Focused：未聚焦主按钮呈现品牌高亮玻璃态，纯白高亮与外发光独占给聚焦态。
     private var foregroundColor: Color {
       if isFocused {
         return variant == .destructive ? .white : Color(hex: 0x0A0C12)
       }
       switch variant {
-      case .primary: return Color(hex: 0x0A0C12)
+      case .primary: return .white
       case .destructive: return Color(hex: 0xFFB0B7)
       case .selected, .glass: return .white
       }
@@ -621,34 +633,58 @@ struct TVPillButtonStyle: ButtonStyle {
         .background {
           if isFocused {
             Capsule()
-              .fill(variant == .destructive ? Color(hex: 0xFF5A68) : Color.white.opacity(0.96))
-              .shadow(color: Color.black.opacity(0.45), radius: 22, y: 10)
+              .fill(variant == .destructive ? Color(hex: 0xFF5A68) : Color.white)
+              .shadow(
+                color: (variant == .destructive ? Color(hex: 0xFF5A68) : Color.white).opacity(0.38),
+                radius: 16,
+                y: 0
+              )
+              .shadow(color: Color.black.opacity(0.50), radius: 24, y: 12)
           } else {
             switch variant {
             case .primary:
-              Capsule()
-                .fill(Color.white.opacity(0.88))
-                .shadow(color: Color.black.opacity(0.28), radius: 14, y: 6)
+              ZStack {
+                Capsule().fill(.ultraThinMaterial)
+                Capsule().fill(
+                  LinearGradient(
+                    colors: [prefs.accentColor.opacity(0.92), prefs.accentColor.opacity(0.68)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                  )
+                )
+              }
+              .overlay {
+                Capsule()
+                  .strokeBorder(
+                    LinearGradient(
+                      colors: [Color.white.opacity(0.45), Color.white.opacity(0.12)],
+                      startPoint: .topLeading,
+                      endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.0
+                  )
+              }
+              .shadow(color: prefs.accentColor.opacity(0.28), radius: 14, y: 6)
             case .destructive:
               Capsule()
                 .fill(Color(hex: 0xFF707E, alpha: 0.18))
                 .background(.ultraThinMaterial, in: Capsule())
             case .selected:
               Capsule()
-                .fill(Color.white.opacity(0.20))
+                .fill(Color.white.opacity(0.22))
                 .background(.ultraThinMaterial, in: Capsule())
             case .glass:
               ZStack {
                 Capsule().fill(.ultraThinMaterial)
-                Capsule().fill(Color.white.opacity(0.08))
+                Capsule().fill(Color.white.opacity(0.10))
               }
               .overlay {
                 Capsule()
                   .strokeBorder(
                     LinearGradient(
-                      colors: [Color.white.opacity(0.26), Color.white.opacity(0.04)],
-                      startPoint: .top,
-                      endPoint: .bottom
+                      colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)],
+                      startPoint: .topLeading,
+                      endPoint: .bottomTrailing
                     ),
                     lineWidth: 0.75
                   )
@@ -656,7 +692,7 @@ struct TVPillButtonStyle: ButtonStyle {
             }
           }
         }
-        .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.06 : 1.0))
+        .scaleEffect(configuration.isPressed ? 0.96 : (isFocused ? 1.07 : 1.0))
         .animation(.spring(response: 0.22, dampingFraction: 0.80), value: isFocused)
         .animation(.easeOut(duration: 0.10), value: configuration.isPressed)
     }
@@ -872,5 +908,30 @@ enum TVFormatters {
       return ("\(days) 天后", .info)
     }
     return (String(raw.prefix(10)), .neutral)
+  }
+
+  /// 仅解析真实今天/未来的播出倒计时，过去日期或空值返回 `nil`，避免将创建日期误标在海报角标上。
+  static func futureAirDateCountdown(from rawDate: String?) -> (text: String, tone: TVBadgeTone)? {
+    guard let raw = rawDate?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+      return nil
+    }
+    let fmt = DateFormatter()
+    fmt.calendar = Calendar(identifier: .gregorian)
+    fmt.locale = Locale(identifier: "en_US_POSIX")
+    fmt.dateFormat = "yyyy-MM-dd"
+    guard let target = fmt.date(from: String(raw.prefix(10))) else {
+      return nil
+    }
+    let cal = Calendar(identifier: .gregorian)
+    let today = cal.startOfDay(for: Date())
+    let days = cal.dateComponents([.day], from: today, to: cal.startOfDay(for: target)).day ?? -1
+    if days < 0 {
+      return nil
+    } else if days == 0 {
+      return ("今天更新", .warning)
+    } else if days <= 30 {
+      return ("\(days) 天后", .info)
+    }
+    return (String(raw.prefix(10)), .info)
   }
 }

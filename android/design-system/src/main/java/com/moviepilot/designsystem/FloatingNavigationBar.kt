@@ -22,8 +22,10 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -153,7 +156,7 @@ private fun MainTabIcon(
         MainTab.Subscribe -> {
             Icon(
                 imageVector = if (active) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                contentDescription = moviePilotText(tab.label),
+                contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(baseSize),
             )
@@ -184,7 +187,7 @@ private fun MainTabIcon(
         MainTab.Workspace -> {
             Icon(
                 imageVector = if (active) Icons.Rounded.GridView else Icons.Outlined.GridView,
-                contentDescription = moviePilotText(tab.label),
+                contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(baseSize),
             )
@@ -356,12 +359,14 @@ fun MoviePilotBottomNavigationBar(
                 hazeState = hazeState,
                 modifier = Modifier
                     .width(capsuleWidth)
-                    .height(barHeight),
+                    .height(IntrinsicSize.Min)
+                    .heightIn(min = barHeight),
             ) {
                 if (tabsAlpha > 0.01f) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .heightIn(min = barHeight)
                             .padding(4.dp)
                             .graphicsLayer {
                                 alpha = tabsAlpha
@@ -388,13 +393,14 @@ fun MoviePilotBottomNavigationBar(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight()
+                                    .heightIn(min = 54.dp)
                                     .clip(CircleShape)
                                     .background(pillBg, CircleShape)
                                     .then(
                                         if (active) Modifier.border(0.75.dp, activePillBorder, CircleShape) else Modifier,
                                     )
-                                    .clickable(
+                                    .selectable(
+                                        selected = active,
                                         enabled = !collapsed,
                                         interactionSource = interaction,
                                         indication = ripple(bounded = true, color = scheme.primary),
@@ -403,7 +409,8 @@ fun MoviePilotBottomNavigationBar(
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentOnTabClick(tab)
                                         },
-                                    ),
+                                    )
+                                    .padding(vertical = 4.dp, horizontal = 2.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(
@@ -425,7 +432,7 @@ fun MoviePilotBottomNavigationBar(
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                         ),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Clip,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -585,7 +592,8 @@ fun FloatingNavigationRail(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable(
+                            .selectable(
+                                selected = active,
                                 interactionSource = interaction,
                                 indication = ripple(bounded = true, color = scheme.primary),
                                 role = Role.Tab,
@@ -626,7 +634,7 @@ fun FloatingNavigationRail(
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             ),
                             maxLines = 1,
-                            overflow = TextOverflow.Clip,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

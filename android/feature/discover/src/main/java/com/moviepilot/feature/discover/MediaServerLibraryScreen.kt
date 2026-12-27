@@ -566,7 +566,7 @@ fun MediaServerLibraryScreen(
                                 )
                             }
                             if (searchText.isNotEmpty()) {
-                                IconButton(onClick = { searchText = "" }, modifier = Modifier.size(22.dp)) {
+                                IconButton(onClick = { searchText = "" }) {
                                     Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                                 }
                             }

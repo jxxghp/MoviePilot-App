@@ -181,6 +181,8 @@ export class HarmonyAppearanceStore {
   static readonly KEY_DISCOVER_MODULES = 'mp_discover_modules_v2';
   static readonly KEY_DASHBOARD_MODULES = 'mp_dashboard_modules_v3';
   static readonly KEY_DASHBOARD_SCOPES = 'mp_dashboard_modules_scoped';
+  /** 悬浮迷你音乐条当前是否可见，用于二级页面底部内边距动态避让。 */
+  static readonly KEY_MINI_MUSIC_VISIBLE = 'mp_mini_music_visible';
 
   /** 确保 AppStorage 中存在全部外观、窗口与安全避让区默认键值（已存在时不覆盖）。 */
   static ensureAppStorageDefaults(): void {
@@ -225,6 +227,7 @@ export class HarmonyAppearanceStore {
     ensure<string>(HarmonyAppearanceStore.KEY_DISCOVER_MODULES, JSON.stringify(DEFAULT_DISCOVER_MODULES));
     ensure<string>(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(DEFAULT_DASHBOARD_MODULES));
     ensure<string>(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES, '{}');
+    ensure<boolean>(HarmonyAppearanceStore.KEY_MINI_MUSIC_VISIBLE, false);
   }
 
   /** 初始化外观与窗口的默认值，随后由持久化快照和系统配置恢复。 */
@@ -259,6 +262,7 @@ export class HarmonyAppearanceStore {
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DISCOVER_MODULES, JSON.stringify(DEFAULT_DISCOVER_MODULES));
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_MODULES, JSON.stringify(DEFAULT_DASHBOARD_MODULES));
     AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_DASHBOARD_SCOPES, '{}');
+    AppStorage.setOrCreate(HarmonyAppearanceStore.KEY_MINI_MUSIC_VISIBLE, false);
   }
 
   /** 根据系统首选语言顺序解析支持的语言，保留繁体地区和脚本。 */

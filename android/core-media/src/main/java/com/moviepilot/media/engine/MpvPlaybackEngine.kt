@@ -95,11 +95,15 @@ class MpvPlaybackEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val released = AtomicBoolean(false)
     private val focus = if (manageAudioFocus) MpvAudioFocus(appContext, request.isAudio, ::applyPause) else null
+    // 没有硬件视频解码器时不走 MediaCodec 的软件模拟层，避免首帧阻塞。
+    private val isForceSw: Boolean = prefs.decodeMode == "sw_force" || (!request.isAudio && !hasHardwareVideoDecoder)
     // 各页面使用独立的原生句柄，视频创建和销毁不会重置后台音乐或插件音频。
     private val mpvLifecycleLock = Any()
     private lateinit var mpv: MPVLib
     private var mpvInitialized = false
     private var attachedSurface: Surface? = null
+    // 视频起播必须晚于 Surface 挂载，后台音频没有 Surface。
+    private var pendingVideoUrl: String? = null
     private var openContentPfd: ParcelFileDescriptor? = null
 
     @Volatile private var currentPlaying: Boolean = false
@@ -110,6 +114,8 @@ class MpvPlaybackEngine(
     @Volatile private var enginePlaybackState: Int = Player.STATE_BUFFERING
     @Volatile private var hasLoadedFile: Boolean = false
     @Volatile private var eofObserved: Boolean = false
+    private val recovery = VideoDecodeRecovery(!request.isAudio && !isForceSw)
+    private var playbackRestarted = false
 
     private var externalSubtitlesQueued: Boolean = false
     private var initialAudioApplied: Boolean = false
@@ -243,14 +249,19 @@ class MpvPlaybackEngine(
                         // replace 先结束旧流再触发 START_FILE，不能将旧流的结束当作新地址失败。
                         if (!loadingNewTarget && !eofObserved && enginePlaybackState != Player.STATE_IDLE &&
                             enginePlaybackState != Player.STATE_ENDED) {
+                            // 视频硬解在运行期异常中止时先自动降级软解重载一次，仅当软解仍失败才报错。
+                            if (hasLoadedFile && triggerAutoSoftwareFallback()) {
+                                return@post
+                            }
                             currentPlaying = false
                             focus?.abandon()
                             enginePlaybackState = Player.STATE_IDLE
                             notifySessionAndUi()
-                            onError(-1)
+                            onError(if (recovery.rendered) -1 else -3)
                         }
                     }
                     MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        playbackRestarted = true
                         onSeekComplete()
                         enginePlaybackState = Player.STATE_READY
                         notifySessionAndUi()
@@ -274,6 +285,7 @@ class MpvPlaybackEngine(
                         if (value.isFinite() && value >= 0.0) {
                             currentPositionMs = (value * 1000.0).roundToLong()
                             onStateSnapshot(currentPlaying, currentPositionMs, currentDurationMs)
+                            checkVideoOutputOrFallback()
                         }
                     }
                     "duration" -> {
@@ -399,18 +411,19 @@ class MpvPlaybackEngine(
     /** 在初始化前按音视频类型设置输出、解码和缓冲策略。 */
     private fun configureMpvOptions() {
         val isLargeBuffer = prefs.bufferProfile == "large"
-        // 没有硬件视频解码器时不走 MediaCodec 的软件模拟层，避免首帧阻塞。
-        val isForceSw = prefs.decodeMode == "sw_force" || (!request.isAudio && !hasHardwareVideoDecoder)
 
         mpv.setOptionString("vo", if (request.isAudio) "null" else "gpu")
         mpv.setOptionString("gpu-context", "android")
         mpv.setOptionString("opengl-es", "yes")
         mpv.setOptionString("hwdec", if (isForceSw) "no" else "mediacodec-copy")
-        mpv.setOptionString("hwdec-codecs", "all")
+        mpv.setOptionString("hwdec-codecs", "h264,hevc,vp9,av1")
+        // 软解设备可能缺少 16 位纹理和浮点帧缓冲，通过简化渲染避免有帧无画。
+        if (!request.isAudio && isForceSw) mpv.setOptionString("gpu-dumb-mode", "yes")
         mpv.setOptionString("ao", "audiotrack,opensles")
+        mpv.setOptionString("network-timeout", "20")
         if (audioSessionId > 0) mpv.setOptionString("ao-audiotrack-session-id", audioSessionId.toString())
         mpv.setOptionString("keep-open", "yes")
-        mpv.setOptionString("force-window", if (request.isAudio) "no" else "yes")
+        mpv.setOptionString("force-window", "no")
         mpv.setOptionString("cache", "yes")
         mpv.setOptionString("demuxer-max-bytes", if (isLargeBuffer) "180MiB" else "64MiB")
         mpv.setOptionString("demuxer-max-back-bytes", if (isLargeBuffer) "64MiB" else "32MiB")
@@ -439,8 +452,47 @@ class MpvPlaybackEngine(
 
     }
 
+    /** 只确认已恢复播放且视频输出链路完成配置，输入流的宽高不能作为出画依据。 */
+    private fun checkVideoOutputOrFallback() {
+        if (request.isAudio || !hasLoadedFile || loadingNewTarget || recovery.rendered) return
+        if (!currentPlaying || currentPaused || attachedSurface?.isValid != true) {
+            recovery.resetClock()
+            return
+        }
+        val outputReady = playbackRestarted && withActiveMpv(false) {
+            (mpv.getPropertyInt("video-out-params/w") ?: 0) > 0 &&
+                (mpv.getPropertyInt("video-out-params/h") ?: 0) > 0
+        }
+        if (recovery.timedOut(currentPositionMs, outputReady) && !triggerAutoSoftwareFallback()) {
+            // 软解也只有声音时通知上层选择下一条线路，不能无限重载或继续播放黑屏。
+            enginePlaybackState = Player.STATE_IDLE
+            currentPlaying = false
+            currentPaused = true
+            runWithActiveMpv { mpv.setPropertyBoolean("pause", true) }
+            onError(-3)
+        }
+    }
+
+    /** 在同一条线路、同一个进度会话内切换软解，不重复创建播放记录。 */
+    private fun triggerAutoSoftwareFallback(): Boolean {
+        if (released.get() || !recovery.claimRetry()) return false
+        val route = activeStreamRouteRef.get()
+        val resumeMs = if (recovery.rendered) currentPositionMs else loadStartPositionMs
+        runWithActiveMpv {
+            mpv.setPropertyString("gpu-dumb-mode", "yes")
+            mpv.setPropertyString("hwdec", "no")
+        }
+        reloadInternal(route.first, route.second, resumeMs)
+        return true
+    }
+
     /** 为首次起播及换路由设置解码起点，不在 FILE_LOADED 播出片头后补跳转。 */
     private fun loadCurrentTarget(targetUrl: String) {
+        if (!request.isAudio && attachedSurface?.isValid != true) {
+            pendingVideoUrl = targetUrl
+            return
+        }
+        pendingVideoUrl = null
         val lower = targetUrl.trim().lowercase()
         val playableUri = when {
             lower.startsWith("http://") || lower.startsWith("https://") -> {
@@ -460,6 +512,8 @@ class MpvPlaybackEngine(
             else -> targetUrl
         }
         loadingNewTarget = true
+        playbackRestarted = false
+        recovery.resetClock()
         enginePlaybackState = Player.STATE_BUFFERING
         currentPlaying = autoPlay && focus?.acquire() != false
         currentPaused = !currentPlaying
@@ -669,6 +723,18 @@ class MpvPlaybackEngine(
     /** 切换至新的降级路由并重新加载流（用于直连失败自动回退后台中转）。 */
     fun reloadWithRoute(url: String, headers: Map<String, String>, positionMs: Long = currentPositionMs) {
         if (released.get()) return
+        recovery.changeRoute()
+        if (!request.isAudio && !isForceSw) {
+            runWithActiveMpv {
+                mpv.setPropertyString("gpu-dumb-mode", "auto")
+                mpv.setPropertyString("hwdec", "mediacodec-copy")
+            }
+        }
+        reloadInternal(url, headers, positionMs)
+    }
+
+    /** 内部重载当前流或新线路，保留同一路由内的解码重试状态。 */
+    private fun reloadInternal(url: String, headers: Map<String, String>, positionMs: Long) {
         activeStreamRouteRef.set(url to headers)
         loadStartPositionMs = positionMs.coerceAtLeast(0L)
         hasLoadedFile = false
@@ -686,9 +752,8 @@ class MpvPlaybackEngine(
         if (!surface.isValid || released.get() || request.isAudio) return
         runWithActiveMpv {
             if (attachedSurface !== surface) {
-                attachedSurface = surface
                 mpv.attachSurface(surface)
-                mpv.setOptionString("force-window", if (request.isAudio) "no" else "yes")
+                attachedSurface = surface
                 mpv.setPropertyString("vo", "gpu")
                 mpv.setPropertyString("vid", "auto")
                 val frame = holder.surfaceFrame
@@ -697,23 +762,13 @@ class MpvPlaybackEngine(
                 }
             }
         }
+        pendingVideoUrl?.let(::loadCurrentTarget)
     }
 
-    /** 创建与 `SurfaceView` 绑定的 `SurfaceHolder.Callback`，负责 GPU 表面挂载、尺寸同步与安全解绑。 */
+    /** 初次 Surface 回调和 Compose 更新使用同一挂载路径，避免重发 loadfile。 */
     fun createSurfaceCallback(): SurfaceHolder.Callback = object : SurfaceHolder.Callback {
-        /** 绑定新表面，恢复视频输出。 */
-        override fun surfaceCreated(holder: SurfaceHolder) {
-            if (released.get() || request.isAudio) return
-            val surface = holder.surface ?: return
-            if (!surface.isValid) return
-            runWithActiveMpv {
-                attachedSurface = surface
-                mpv.attachSurface(surface)
-                mpv.setOptionString("force-window", if (request.isAudio) "no" else "yes")
-                mpv.setPropertyString("vo", "gpu")
-                mpv.setPropertyString("vid", "auto")
-            }
-        }
+        /** 只在有效显示表面到达后加载排队的视频。 */
+        override fun surfaceCreated(holder: SurfaceHolder) = attachExistingSurfaceIfReady(holder)
 
         /** 同步可见区域尺寸，供原生渲染器重新排版。 */
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -729,12 +784,11 @@ class MpvPlaybackEngine(
         override fun surfaceDestroyed(holder: SurfaceHolder) {
             if (released.get() || request.isAudio) return
             runWithActiveMpv {
-                if (attachedSurface === holder.surface) {
-                    attachedSurface = null
-                }
+                if (attachedSurface !== holder.surface) return@runWithActiveMpv
+                attachedSurface = null
+                recovery.resetClock()
                 mpv.setPropertyString("vid", "no")
                 mpv.setPropertyString("vo", "null")
-                mpv.setOptionString("force-window", "no")
                 mpv.detachSurface()
             }
         }
@@ -782,6 +836,7 @@ class MpvPlaybackEngine(
     fun seekTo(targetMs: Long) {
         if (released.get()) return
         val clamped = targetMs.coerceAtLeast(0L)
+        recovery.resetClock()
         currentPositionMs = clamped
         onSeek(clamped)
         // 直接写 time-pos 属性触发绝对跳转，避免 seek 命令参数解析差异导致静默失败。

@@ -390,34 +390,67 @@ struct NativeDownloadsPage: View {
             .truncationMode(.tail)
           Spacer(minLength: 6)
           if canManage && task.actionable {
-            Button {
-              Task { await toggleTaskState(task) }
-            } label: {
-              HStack(spacing: 4) {
-                if isMutating {
-                  ProgressView().controlSize(.mini).tint(.primary)
-                } else {
-                  Image(systemName: task.isPaused ? "play.fill" : "pause.fill")
-                    .font(.caption2.weight(.semibold))
-                }
-                Text(t(task.isPaused ? "继续" : "暂停"))
-                  .font(.caption.weight(.semibold))
-              }
-              .foregroundStyle(.primary)
-              .padding(.horizontal, 11)
-              .padding(.vertical, 6)
-              .background {
-                Capsule()
-                  .fill(.primary.opacity(colorScheme == .dark ? 0.14 : 0.09))
-                  .overlay {
-                    Capsule().strokeBorder(.primary.opacity(0.18), lineWidth: 0.6)
+            HStack(spacing: 4) {
+              Button {
+                Task { await toggleTaskState(task) }
+              } label: {
+                HStack(spacing: 4) {
+                  if isMutating {
+                    ProgressView().controlSize(.mini).tint(.primary)
+                  } else {
+                    Image(systemName: task.isPaused ? "play.fill" : "pause.fill")
+                      .font(.caption2.weight(.semibold))
                   }
+                  Text(t(task.isPaused ? "继续" : "暂停"))
+                    .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background {
+                  Capsule()
+                    .fill(.primary.opacity(colorScheme == .dark ? 0.14 : 0.09))
+                    .overlay {
+                      Capsule().strokeBorder(.primary.opacity(0.18), lineWidth: 0.6)
+                    }
+                }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
               }
-              .frame(minHeight: 32)
+              .buttonStyle(.plain)
+              .disabled(mutatingID != nil)
+              .accessibilityIdentifier("native-download-toggle-\(task.hash)")
+
+              Menu {
+                if task.settingsTarget != nil {
+                  Button {
+                    editing = task
+                  } label: {
+                    Label(t("任务设置"), systemImage: "slider.horizontal.3")
+                  }
+                }
+                Button(role: .destructive) {
+                  pendingDelete = task
+                } label: {
+                  Label(t("删除任务"), systemImage: "trash")
+                }
+              } label: {
+                Image(systemName: "ellipsis")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(.primary.opacity(0.78))
+                  .frame(minWidth: 44, minHeight: 44)
+                  .background {
+                    Circle()
+                      .fill(.primary.opacity(colorScheme == .dark ? 0.11 : 0.07))
+                      .frame(width: 32, height: 32)
+                  }
+                  .contentShape(Rectangle())
+              }
+              .disabled(mutatingID != nil)
+              .accessibilityLabel(t("更多任务操作"))
+              .accessibilityIdentifier("native-download-more-\(task.hash)")
             }
-            .buttonStyle(.plain)
-            .disabled(mutatingID != nil)
-            .accessibilityIdentifier("native-download-toggle-\(task.hash)")
+            .padding(.vertical, -6)
           }
         }
       }
@@ -481,27 +514,62 @@ struct NativeDownloadsPage: View {
           self.feedback = nil
         } label: {
           Image(systemName: "xmark").font(.caption.weight(.semibold))
-            .foregroundStyle(.primary.opacity(0.65)).frame(minWidth: 32, minHeight: 32)
+            .foregroundStyle(.primary.opacity(0.65))
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(t("关闭提示"))
       }
     }
     .accessibilityIdentifier("native-downloads-feedback")
   }
 
-  /// 当前无活跃下载时的空态卡片。
+  /// 当前无活跃下载时的空态卡片，提供重置筛选或立即刷新引导。
   private var emptyCard: some View {
-    CinematicPanel {
-      VStack(spacing: 10) {
+    let hasActiveFilter = statusFilter != .all || selectedClient != nil
+    return CinematicPanel {
+      VStack(spacing: 12) {
         Image(systemName: "arrow.down.circle")
           .font(.largeTitle)
           .foregroundStyle(.primary.opacity(0.55))
-        Text(t("当前没有正在下载的任务")).font(.headline)
-        Text(t("新添加的种子或订阅下载会实时显示在这里。"))
+        Text(t(hasActiveFilter ? "当前筛选下没有匹配的下载任务" : "当前没有正在下载的任务"))
+          .font(.headline)
+        Text(t(hasActiveFilter ? "可以清除筛选条件查看全部下载器队列。" : "新添加的种子或订阅下载会实时显示在这里。"))
           .font(.footnote)
           .foregroundStyle(.primary.opacity(0.65))
+          .multilineTextAlignment(.center)
+        HStack(spacing: 10) {
+          if hasActiveFilter {
+            Button {
+              statusFilter = .all
+              selectedClient = nil
+            } label: {
+              Label(t("清除筛选"), systemImage: "line.3.horizontal.decrease.circle")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(NativeTheme.chipFill, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-downloads-reset-filter")
+          }
+          Button {
+            attempt += 1
+          } label: {
+            Label(t("刷新队列"), systemImage: "arrow.clockwise")
+              .font(.subheadline.weight(.semibold))
+              .padding(.horizontal, 14)
+              .frame(minHeight: 44)
+              .background(appearance.accentColor.opacity(0.16), in: Capsule())
+              .foregroundStyle(appearance.accentColor)
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("native-downloads-empty-refresh")
+        }
+        .padding(.top, 2)
       }
-      .frame(maxWidth: .infinity, minHeight: 150)
+      .frame(maxWidth: .infinity, minHeight: 164)
     }
     .accessibilityIdentifier("native-downloads-empty")
   }

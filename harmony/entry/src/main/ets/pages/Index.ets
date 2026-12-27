@@ -1907,7 +1907,7 @@ struct Index {
               this.currentRoute() !== 'workflows' &&
               this.currentRoute() !== 'plugins',
             panelOpen: this.currentRoute() === 'agent',
-            dockVisible: !this.isWideLayout(),
+            dockVisible: !this.isWideLayout() && this.routeStack.length === 0,
             isWideLayout: this.isWideLayout(),
             miniMusicVisible: this.miniMusic !== null,
             onOpenAgent: (_draft: string) => {
@@ -1924,7 +1924,7 @@ struct Index {
         }
 
         HarmonyPluginFloatingCapsule({
-          bottomClearanceVp: (this.routeStack.length === 0 && !this.isWideLayout() ? 94 : 24)
+          bottomClearanceVp: (this.routeStack.length === 0 && !this.isWideLayout() ? 94 : 24) + (this.miniMusic ? 68 : 0)
         })
 
         HarmonyGlobalVuePluginOverlay({

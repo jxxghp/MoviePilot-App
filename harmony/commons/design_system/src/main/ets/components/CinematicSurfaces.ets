@@ -269,6 +269,8 @@ export struct NativeBackHeader {
   @Prop trailingAccessibility: string = '操作';
   @Prop secondarySymbol: string = '';
   @Prop secondaryAccessibility: string = '更多操作';
+  /** 宽屏下顶栏内容的最大宽度（vp，> 0 时与页面正文居中对齐）。 */
+  @Prop contentMaxWidth: number = 0;
   onBack: () => void = () => {};
   onTrailingClick: () => void = () => {};
   onSecondaryClick: () => void = () => {};
@@ -278,7 +280,8 @@ export struct NativeBackHeader {
   }
 
   build() {
-    Row({ space: 10 }) {
+    Column() {
+      Row({ space: 10 }) {
       Button({ type: ButtonType.Circle }) {
         SymbolGlyph($r('sys.symbol.chevron_backward'))
           .fontSize(this.isCompact() ? 18 : 20)
@@ -364,8 +367,8 @@ export struct NativeBackHeader {
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.trailingPrimary ? Color.White : mpPrimaryText(this.isDark))
-          .height(this.isCompact() ? 34 : 38)
-          .padding({ left: 16, right: 16 })
+          .constraintSize({ minHeight: this.isCompact() ? 34 : 38 })
+          .padding({ left: 16, right: 16, top: 6, bottom: 6 })
           .borderRadius(this.isCompact() ? 17 : 19)
           .backgroundColor(this.trailingPrimary ? this.accentHex : Color.Transparent)
           .attributeModifier(this.trailingPrimary
@@ -381,14 +384,18 @@ export struct NativeBackHeader {
           .hoverEffect(HoverEffect.Highlight)
           .onClick(() => this.onTrailingClick())
       }
+      }
+      .width('100%')
+      .constraintSize(this.contentMaxWidth > 0 ? { maxWidth: this.contentMaxWidth } : {})
+      .padding({
+        left: 16,
+        right: 16,
+        top: Math.max(10, this.safeTopVp + 4),
+        bottom: this.isCompact() ? 4 : 8
+      })
     }
     .width('100%')
-    .padding({
-      left: 16,
-      right: 16,
-      top: Math.max(10, this.safeTopVp + 4),
-      bottom: this.isCompact() ? 4 : 8
-    })
+    .alignItems(HorizontalAlign.Center)
   }
 }
 
@@ -415,6 +422,8 @@ export struct HarmonyPageHeader {
   @Prop secondaryAccessibility: string = '快捷操作';
   @Prop tertiarySymbol: string = '';
   @Prop tertiaryAccessibility: string = '通知';
+  /** 宽屏下顶栏内容的最大宽度（vp，> 0 时与页面正文居中对齐）。 */
+  @Prop contentMaxWidth: number = 0;
   onLeadingPrimaryClick: () => void = () => {};
   onLeadingSecondaryClick: () => void = () => {};
   onPrimaryClick: () => void = () => {};
@@ -452,8 +461,58 @@ export struct HarmonyPageHeader {
 
   /** 将标题放在操作行中央或随操作行排列。 */
   build() {
-    if (this.centerTitle) {
-      Stack({ alignContent: Alignment.Center }) {
+    Column() {
+      if (this.centerTitle) {
+        Stack({ alignContent: Alignment.Center }) {
+          Row({ space: 8 }) {
+            if (this.leadingPrimarySymbol.length > 0) {
+              this.circleActionBtn(this.leadingPrimarySymbol, this.leadingPrimaryAccessibility, () => this.onLeadingPrimaryClick())
+            }
+            if (this.leadingSecondarySymbol.length > 0) {
+              this.circleActionBtn(this.leadingSecondarySymbol, this.leadingSecondaryAccessibility, () => this.onLeadingSecondaryClick())
+            }
+            Blank().layoutWeight(1)
+            if (this.tertiarySymbol.length > 0) {
+              this.circleActionBtn(this.tertiarySymbol, this.tertiaryAccessibility, () => this.onTertiaryClick())
+            }
+            if (this.secondarySymbol.length > 0) {
+              this.circleActionBtn(this.secondarySymbol, this.secondaryAccessibility, () => this.onSecondaryClick())
+            }
+            if (this.primarySymbol.length > 0) {
+              this.circleActionBtn(this.primarySymbol, this.primaryAccessibility, () => this.onPrimaryClick())
+            }
+          }
+          .width('100%')
+
+          Column({ space: 2 }) {
+            Text(this.title)
+              .fontSize(this.isCompact() ? 18 : 20)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.subtitle.length > 0 && !this.isCompact()) {
+              Text(this.subtitle)
+                .fontSize(11.5)
+                .fontColor(mpSecondaryText(this.isDark))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .padding({ left: 96, right: 96 })
+          .alignItems(HorizontalAlign.Center)
+          // 居中标题的留白会覆盖次要按钮，让点击继续交给下方的操作行。
+          .hitTestBehavior(HitTestMode.None)
+        }
+        .width('100%')
+        .constraintSize(this.contentMaxWidth > 0 ? { maxWidth: this.contentMaxWidth } : {})
+        .padding({
+          left: 16,
+          right: 16,
+          top: Math.max(10, this.safeTopVp + 4),
+          bottom: this.isCompact() ? 4 : 8
+        })
+      } else {
         Row({ space: 8 }) {
           if (this.leadingPrimarySymbol.length > 0) {
             this.circleActionBtn(this.leadingPrimarySymbol, this.leadingPrimaryAccessibility, () => this.onLeadingPrimaryClick())
@@ -461,92 +520,49 @@ export struct HarmonyPageHeader {
           if (this.leadingSecondarySymbol.length > 0) {
             this.circleActionBtn(this.leadingSecondarySymbol, this.leadingSecondaryAccessibility, () => this.onLeadingSecondaryClick())
           }
-          Blank().layoutWeight(1)
+
+          Column({ space: 2 }) {
+            Text(this.title)
+              .fontSize(this.isCompact() ? 22 : 28)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.subtitle.length > 0) {
+              Text(this.subtitle)
+                .fontSize(12)
+                .fontColor(mpSecondaryText(this.isDark))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .layoutWeight(1)
+
           if (this.tertiarySymbol.length > 0) {
             this.circleActionBtn(this.tertiarySymbol, this.tertiaryAccessibility, () => this.onTertiaryClick())
           }
+
           if (this.secondarySymbol.length > 0) {
             this.circleActionBtn(this.secondarySymbol, this.secondaryAccessibility, () => this.onSecondaryClick())
           }
+
           if (this.primarySymbol.length > 0) {
             this.circleActionBtn(this.primarySymbol, this.primaryAccessibility, () => this.onPrimaryClick())
           }
         }
         .width('100%')
-
-        Column({ space: 2 }) {
-          Text(this.title)
-            .fontSize(this.isCompact() ? 18 : 20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(mpPrimaryText(this.isDark))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.subtitle.length > 0 && !this.isCompact()) {
-            Text(this.subtitle)
-              .fontSize(11.5)
-              .fontColor(mpSecondaryText(this.isDark))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-        }
-        .padding({ left: 96, right: 96 })
-        .alignItems(HorizontalAlign.Center)
-        // 居中标题的留白会覆盖次要按钮，让点击继续交给下方的操作行。
-        .hitTestBehavior(HitTestMode.None)
+        .constraintSize(this.contentMaxWidth > 0 ? { maxWidth: this.contentMaxWidth } : {})
+        .padding({
+          left: 16,
+          right: 16,
+          top: Math.max(10, this.safeTopVp + 4),
+          bottom: this.isCompact() ? 4 : 8
+        })
       }
-      .width('100%')
-      .padding({
-        left: 16,
-        right: 16,
-        top: Math.max(10, this.safeTopVp + 4),
-        bottom: this.isCompact() ? 4 : 8
-      })
-    } else {
-      Row({ space: 8 }) {
-        if (this.leadingPrimarySymbol.length > 0) {
-          this.circleActionBtn(this.leadingPrimarySymbol, this.leadingPrimaryAccessibility, () => this.onLeadingPrimaryClick())
-        }
-        if (this.leadingSecondarySymbol.length > 0) {
-          this.circleActionBtn(this.leadingSecondarySymbol, this.leadingSecondaryAccessibility, () => this.onLeadingSecondaryClick())
-        }
-
-        Column({ space: 2 }) {
-          Text(this.title)
-            .fontSize(this.isCompact() ? 22 : 28)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(mpPrimaryText(this.isDark))
-            .maxLines(1)
-          if (this.subtitle.length > 0) {
-            Text(this.subtitle)
-              .fontSize(12)
-              .fontColor(mpSecondaryText(this.isDark))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        if (this.tertiarySymbol.length > 0) {
-          this.circleActionBtn(this.tertiarySymbol, this.tertiaryAccessibility, () => this.onTertiaryClick())
-        }
-
-        if (this.secondarySymbol.length > 0) {
-          this.circleActionBtn(this.secondarySymbol, this.secondaryAccessibility, () => this.onSecondaryClick())
-        }
-
-        if (this.primarySymbol.length > 0) {
-          this.circleActionBtn(this.primarySymbol, this.primaryAccessibility, () => this.onPrimaryClick())
-        }
-      }
-      .width('100%')
-      .padding({
-        left: 16,
-        right: 16,
-        top: Math.max(10, this.safeTopVp + 4),
-        bottom: this.isCompact() ? 4 : 8
-      })
     }
+    .width('100%')
+    .alignItems(HorizontalAlign.Center)
   }
 }
 
@@ -595,8 +611,8 @@ export struct HarmonyPillTabBar {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
       .width(equalWidth ? '100%' : undefined)
-      .height(42)
-      .padding({ left: equalWidth ? 8 : 18, right: equalWidth ? 8 : 18 })
+      .constraintSize({ minHeight: 42 })
+      .padding({ left: equalWidth ? 8 : 18, right: equalWidth ? 8 : 18, top: 8, bottom: 8 })
       .justifyContent(FlexAlign.Center)
       .borderRadius(21)
       .backgroundColor(this.selectedIndex === idx ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
@@ -608,6 +624,15 @@ export struct HarmonyPillTabBar {
       .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
       .hoverEffect(HoverEffect.Highlight)
       .focusable(true)
+      .stateStyles({
+        normal: {
+          .outline({ width: 0, color: Color.Transparent })
+        },
+        focused: {
+          .outline({ width: 2, color: this.accentHex, radius: 21 })
+        }
+      })
+      .accessibilitySelected(this.selectedIndex === idx)
       .accessibilityText(`${label}${this.selectedIndex === idx ? '，已选中' : ''}`)
       .onClick(() => this.onSelect(idx))
     }
@@ -628,6 +653,7 @@ export struct HarmonyPillTabBar {
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .width('100%')
+      .align(Alignment.Start)
     } else {
       Row({ space: 10 }) {
         ForEach(this.tabs, (label: string, idx: number) => {
@@ -664,13 +690,23 @@ export struct HarmonySegmentedSwitch {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
         .layoutWeight(1)
-        .height(38)
+        .constraintSize({ minHeight: 38 })
+        .padding({ left: 6, right: 6, top: 6, bottom: 6 })
         .justifyContent(FlexAlign.Center)
         .borderRadius(19)
         .backgroundColor(this.selectedIndex === idx ? this.accentHex : Color.Transparent)
         .animation({ duration: HarmonyMotionTokens.DURATION_SHORT, curve: HarmonyMotionTokens.CURVE_STANDARD })
         .hoverEffect(HoverEffect.Highlight)
         .focusable(true)
+        .stateStyles({
+          normal: {
+            .outline({ width: 0, color: Color.Transparent })
+          },
+          focused: {
+            .outline({ width: 2, color: this.accentHex, radius: 19 })
+          }
+        })
+        .accessibilitySelected(this.selectedIndex === idx)
         .accessibilityText(`${label}${this.selectedIndex === idx ? '，已选中' : ''}`)
         .onClick(() => this.onSelect(idx))
       })
@@ -701,11 +737,17 @@ export struct HarmonySheetHeader {
   build() {
     Row() {
       if (this.cancelText.length > 0) {
-        Text(this.cancelText)
-          .fontSize(14)
-          .fontColor(mpSecondaryText(this.isDark))
-          .padding({ top: 6, bottom: 6, right: 12 })
-          .onClick(() => this.onCancel())
+        Row() {
+          Text(this.cancelText)
+            .fontSize(14)
+            .fontColor(mpSecondaryText(this.isDark))
+        }
+        .constraintSize({ minHeight: 40, minWidth: 48 })
+        .padding({ top: 6, bottom: 6, right: 12 })
+        .justifyContent(FlexAlign.Start)
+        .alignItems(VerticalAlign.Center)
+        .accessibilityText(this.cancelText)
+        .onClick(() => this.onCancel())
       }
       Text(this.title)
         .fontSize(17)
@@ -717,9 +759,9 @@ export struct HarmonySheetHeader {
         .layoutWeight(1)
       if (this.actionText.length > 0) {
         Button(this.actionText)
-          .height(34)
-          .padding({ left: 14, right: 14 })
-          .borderRadius(17)
+          .constraintSize({ minHeight: 36 })
+          .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+          .borderRadius(18)
           .fontSize(13)
           .fontWeight(this.actionSecondary ? FontWeight.Medium : FontWeight.Bold)
           .fontColor(this.actionSecondary
@@ -862,7 +904,7 @@ export struct HarmonyBottomNavBar {
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
-    return 'sys.symbol.dot_grid_2x2';
+    return 'sys.symbol.square_grid_2x2';
   }
 
   private isCompact(): boolean {
@@ -954,6 +996,15 @@ export struct HarmonyBottomNavBar {
               .hoverEffect(HoverEffect.Highlight)
               .focusable(!this.visualCollapsed)
               .enabled(!this.visualCollapsed)
+              .stateStyles({
+                normal: {
+                  .outline({ width: 0, color: Color.Transparent })
+                },
+                focused: {
+                  .outline({ width: 2, color: this.accentHex, radius: this.isCompact() ? 22 : 25 })
+                }
+              })
+              .accessibilitySelected(this.selectedTab === tab)
               .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
               .onClick(() => this.onTabClick(tab))
             }, (tab: HarmonyMainTab) => tab)
@@ -1019,6 +1070,14 @@ export struct HarmonyBottomNavBar {
           ))
           .hoverEffect(HoverEffect.Highlight)
           .focusable(true)
+          .stateStyles({
+            normal: {
+              .outline({ width: 0, color: Color.Transparent })
+            },
+            focused: {
+              .outline({ width: 2, color: this.accentHex, radius: this.barHeightVp() / 2 })
+            }
+          })
           .accessibilityText(harmonyText(this.locale, this.getUIContext(), '全局搜索'))
           .onClick(() => this.onSearchClick())
         }
@@ -1072,7 +1131,7 @@ export struct HarmonySideNavRail {
   private tabSymbol(tab: HarmonyMainTab, active: boolean): string {
     if (tab === 'discover') { return active ? 'sys.symbol.TV_tv_fill' : 'sys.symbol.TV_tv'; }
     if (tab === 'subscribe') { return active ? 'sys.symbol.bookmark_fill' : 'sys.symbol.bookmark'; }
-    return 'sys.symbol.dot_grid_2x2';
+    return 'sys.symbol.square_grid_2x2';
   }
 
   private isCompact(): boolean {
@@ -1152,6 +1211,15 @@ export struct HarmonySideNavRail {
             })
             .hoverEffect(HoverEffect.Highlight)
             .focusable(true)
+            .stateStyles({
+              normal: {
+                .outline({ width: 0, color: Color.Transparent })
+              },
+              focused: {
+                .outline({ width: 2, color: this.accentHex, radius: this.isCompact() ? 14 : 18 })
+              }
+            })
+            .accessibilitySelected(this.selectedTab === tab)
             .accessibilityText(harmonyMainTabAccessibility(tab, this.selectedTab, this.locale, this.getUIContext()))
             .onClick(() => this.onTabClick(tab))
           }, (tab: HarmonyMainTab) => tab)
@@ -1957,18 +2025,30 @@ export struct NativeAdaptivePill {
         .fontSize(13)
         .fontWeight(this.selected ? FontWeight.Medium : FontWeight.Regular)
         .fontColor(this.selected ? Color.White : mpPrimaryText(this.isDark))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
       if (this.trailingSymbol.length > 0) {
         SymbolGlyph($r(this.trailingSymbol))
           .fontSize(12)
           .fontColor([this.selected ? Color.White : mpPrimaryText(this.isDark)])
       }
     }
+      .constraintSize({ minHeight: 34 })
       .padding({ left: 14, right: 14, top: 8, bottom: 8 })
       .borderRadius(16)
       .backgroundColor(this.selected ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
       .animation({ duration: HarmonyMotionTokens.DURATION_INSTANT, curve: HarmonyMotionTokens.CURVE_STANDARD })
       .hoverEffect(HoverEffect.Highlight)
       .focusable(true)
+      .stateStyles({
+        normal: {
+          .outline({ width: 0, color: Color.Transparent })
+        },
+        focused: {
+          .outline({ width: 2, color: this.accentHex, radius: 16 })
+        }
+      })
+      .accessibilitySelected(this.selected)
       .accessibilityText(`${this.title}${this.selected ? '，已选中' : ''}`)
       .onClick(() => this.onTap())
   }

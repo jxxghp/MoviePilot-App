@@ -80,14 +80,50 @@ enum GeneratedDesignTokens {
     ]
   }
 
-  /// 主题强调前景色。
+  /// 主题强调前景色（深浅色自适应以满足 WCAG AA 对比度）。
   enum Accents {
-    static let violet = Color(red: 0.6196, green: 0.4784, blue: 0.9608)
-    static let azure = Color(red: 0.2784, green: 0.6392, blue: 0.9804)
-    static let emerald = Color(red: 0.2392, green: 0.7804, blue: 0.5608)
-    static let rose = Color(red: 0.9216, green: 0.4196, blue: 0.6196)
-    static let amber = Color(red: 0.9490, green: 0.6392, blue: 0.2392)
-    static let custom = Color(red: 0.6196, green: 0.4784, blue: 0.9608)
+    static let violet = Color(
+      uiColor: UIColor {
+        $0.userInterfaceStyle == .dark
+          ? UIColor(red: 0.6196, green: 0.4784, blue: 0.9608, alpha: 1.0000)
+          : UIColor(red: 0.4275, green: 0.2667, blue: 0.8627, alpha: 1.0000)
+      }
+    )
+    static let azure = Color(
+      uiColor: UIColor {
+        $0.userInterfaceStyle == .dark
+          ? UIColor(red: 0.2784, green: 0.6392, blue: 0.9804, alpha: 1.0000)
+          : UIColor(red: 0.0549, green: 0.3843, blue: 0.7686, alpha: 1.0000)
+      }
+    )
+    static let emerald = Color(
+      uiColor: UIColor {
+        $0.userInterfaceStyle == .dark
+          ? UIColor(red: 0.2392, green: 0.7804, blue: 0.5608, alpha: 1.0000)
+          : UIColor(red: 0.0510, green: 0.4588, blue: 0.2902, alpha: 1.0000)
+      }
+    )
+    static let rose = Color(
+      uiColor: UIColor {
+        $0.userInterfaceStyle == .dark
+          ? UIColor(red: 0.9216, green: 0.4196, blue: 0.6196, alpha: 1.0000)
+          : UIColor(red: 0.7412, green: 0.1490, blue: 0.3804, alpha: 1.0000)
+      }
+    )
+    static let amber = Color(
+      uiColor: UIColor {
+        $0.userInterfaceStyle == .dark
+          ? UIColor(red: 0.9490, green: 0.6392, blue: 0.2392, alpha: 1.0000)
+          : UIColor(red: 0.6196, green: 0.3059, blue: 0.0000, alpha: 1.0000)
+      }
+    )
+    static let custom = Color(
+      uiColor: UIColor {
+        $0.userInterfaceStyle == .dark
+          ? UIColor(red: 0.6196, green: 0.4784, blue: 0.9608, alpha: 1.0000)
+          : UIColor(red: 0.4275, green: 0.2667, blue: 0.8627, alpha: 1.0000)
+      }
+    )
   }
 
   /// 自适应语义状态色。
@@ -96,28 +132,28 @@ enum GeneratedDesignTokens {
       uiColor: UIColor {
         $0.userInterfaceStyle == .dark
           ? UIColor(red: 0.4588, green: 0.9020, blue: 0.6392, alpha: 1.0000)
-          : UIColor(red: 0.0784, green: 0.5412, blue: 0.2784, alpha: 1.0000)
+          : UIColor(red: 0.0549, green: 0.4510, blue: 0.2314, alpha: 1.0000)
       }
     )
     static let warning = Color(
       uiColor: UIColor {
         $0.userInterfaceStyle == .dark
           ? UIColor(red: 1.0000, green: 0.8000, blue: 0.4196, alpha: 1.0000)
-          : UIColor(red: 0.7412, green: 0.4196, blue: 0.0314, alpha: 1.0000)
+          : UIColor(red: 0.6039, green: 0.3216, blue: 0.0000, alpha: 1.0000)
       }
     )
     static let danger = Color(
       uiColor: UIColor {
         $0.userInterfaceStyle == .dark
           ? UIColor(red: 1.0000, green: 0.5412, blue: 0.5804, alpha: 1.0000)
-          : UIColor(red: 0.8000, green: 0.1608, blue: 0.2000, alpha: 1.0000)
+          : UIColor(red: 0.7686, green: 0.1255, blue: 0.1686, alpha: 1.0000)
       }
     )
     static let info = Color(
       uiColor: UIColor {
         $0.userInterfaceStyle == .dark
           ? UIColor(red: 0.4588, green: 0.7804, blue: 1.0000, alpha: 1.0000)
-          : UIColor(red: 0.1020, green: 0.4392, blue: 0.8392, alpha: 1.0000)
+          : UIColor(red: 0.0824, green: 0.3765, blue: 0.7412, alpha: 1.0000)
       }
     )
     static let brand = Color(
@@ -131,14 +167,14 @@ enum GeneratedDesignTokens {
       uiColor: UIColor {
         $0.userInterfaceStyle == .dark
           ? UIColor(red: 0.9608, green: 0.5608, blue: 0.7412, alpha: 1.0000)
-          : UIColor(red: 0.7608, green: 0.1804, blue: 0.4588, alpha: 1.0000)
+          : UIColor(red: 0.7294, green: 0.1490, blue: 0.4275, alpha: 1.0000)
       }
     )
     static let cyan = Color(
       uiColor: UIColor {
         $0.userInterfaceStyle == .dark
           ? UIColor(red: 0.4588, green: 0.8392, blue: 0.9020, alpha: 1.0000)
-          : UIColor(red: 0.0510, green: 0.5020, blue: 0.6196, alpha: 1.0000)
+          : UIColor(red: 0.0392, green: 0.4235, blue: 0.5255, alpha: 1.0000)
       }
     )
     static let chipFill = Color(
@@ -248,8 +284,10 @@ enum GeneratedDesignTokens {
   /// 跨端语义图标映射（SF Symbols）。
   static let sfSymbols: [String: String] = [
     "tab_discover": "sparkles",
+    "tab_subscribe": "bookmark.fill",
     "tab_explore": "safari",
     "tab_dashboard": "person.crop.circle",
+    "tab_more": "square.grid.2x2.fill",
     "tab_settings": "gearshape",
     "action_search": "magnifyingglass",
     "action_add": "plus",

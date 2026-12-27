@@ -694,7 +694,7 @@ fun AgentChatScreen(
                     .clip(RoundedCornerShape(12.dp)).background(if (isError) colors.danger.copy(alpha = 0.16f) else colors.success.copy(alpha = 0.16f))
                     .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(text, color = if (isError) colors.danger else colors.success, fontSize = 12.5.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { feedbackBanner = null; dismissedNotice = presentation.notice }, modifier = Modifier.size(22.dp)) {
+                    IconButton(onClick = { feedbackBanner = null; dismissedNotice = presentation.notice }) {
                         Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = colors.textMuted, modifier = Modifier.size(15.dp))
                     }
                 }
@@ -839,15 +839,16 @@ fun AgentChatScreen(
                 }
 
                 // 底部悬浮输入胶囊（+ 附件与命令 / 文本输入 / 麦克风录音 / 发送或停止）
+                val inputShape = RoundedCornerShape(26.dp)
                 Surface(
-                    shape = CircleShape,
+                    shape = inputShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     tonalElevation = 0.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(horizontal = margin, vertical = 10.dp)
-                        .border(0.7.dp, colors.divider, CircleShape),
+                        .border(0.7.dp, colors.divider, inputShape),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
@@ -872,6 +873,7 @@ fun AgentChatScreen(
                                     input = it
                                     controller.updateDraft(it, presentation.presentationEpoch)
                                 },
+                                maxLines = 5,
                                 textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
                                 cursorBrush = SolidColor(colors.accent),
                                 modifier = Modifier.fillMaxWidth(),
@@ -1067,7 +1069,6 @@ fun AgentChatScreen(
                                     IconButton(
                                         enabled = !deleting,
                                         onClick = { deleteTarget = sess },
-                                        modifier = Modifier.size(34.dp),
                                     ) {
                                         Icon(Icons.Rounded.Delete, contentDescription = "删除会话", tint = colors.danger, modifier = Modifier.size(18.dp))
                                     }
@@ -1278,7 +1279,7 @@ private fun AgentConversationMessageRow(
                 message.spokenReply()?.let { text ->
                     val source = AgentReplySource(message.uiId, text = text)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        IconButton(onClick = { onSpeak(source) }, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { onSpeak(source) }) {
                             Icon(if (active == source) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp,
                                 contentDescription = if (active == source) "停止朗读" else "朗读回复",
                                 tint = colors.textMuted, modifier = Modifier.size(18.dp))
@@ -1557,9 +1558,8 @@ private fun ExpressiveMarkdownContent(markdown: String) {
                             Text(lang.ifBlank { "code" }, color = colors.textMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                             IconButton(
                                 onClick = { clipboard.setText(AnnotatedString(codeBody)) },
-                                modifier = Modifier.size(24.dp),
                             ) {
-                                Icon(Icons.Rounded.ContentCopy, contentDescription = "复制代码", tint = colors.textSecondary, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = "复制代码", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
                             }
                         }
                         HorizontalDivider(color = colors.divider)

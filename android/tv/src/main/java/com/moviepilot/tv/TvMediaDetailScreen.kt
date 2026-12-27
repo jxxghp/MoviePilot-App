@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -138,6 +140,7 @@ fun TvMediaDetailScreen(
     }
 
     // 第二层：单季详情页（剧集名 › 第 X 季 + 3 列 16:9 分集网格）
+    androidx.activity.compose.BackHandler(enabled = selectedSeason != null) { selectedSeason = null }
     val activeSeason = selectedSeason
     if (activeSeason != null && detail != null) {
         val parentSeries = detail!!
@@ -168,7 +171,6 @@ fun TvMediaDetailScreen(
                 TvGlassPillButton(
                     text = "返回剧集",
                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    primary = true,
                     onClick = { selectedSeason = null },
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -284,7 +286,6 @@ fun TvMediaDetailScreen(
                     TvGlassPillButton(
                         text = "返回",
                         icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        primary = true,
                         onClick = onBack,
                     )
                     if (!statusBanner.isNullOrBlank()) {
@@ -455,7 +456,7 @@ fun TvMediaDetailScreen(
             item(key = "detail_seasons") {
                 TvShelfSection(title = "分季", trailing = "共 ${seasons.size} 季 · 点击查看本季全集") {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(seasons, key = { it.itemId }) { season ->
@@ -481,7 +482,7 @@ fun TvMediaDetailScreen(
             item(key = "detail_boxset") {
                 TvShelfSection(title = "合集影片", trailing = "共 ${boxsetItems.size} 部") {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(boxsetItems, key = { it.itemId }) { child ->
@@ -508,18 +509,20 @@ fun TvMediaDetailScreen(
             item(key = "detail_cast") {
                 TvShelfSection(title = "演职人员") {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(cast, key = { "${it.id}_${it.name}" }) { person ->
+                            var castFocused by remember { mutableStateOf(false) }
                             Column(
-                                modifier = Modifier.width(100.dp),
+                                modifier = Modifier.width(100.dp).onFocusChanged { castFocused = it.isFocused }.focusable(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(76.dp)
+                                        .border(2.dp, if (castFocused) Color.White else Color.Transparent, CircleShape)
                                         .clip(CircleShape)
                                         .background(TvPalette.DeepSurface),
                                     contentAlignment = Alignment.Center,
@@ -564,7 +567,7 @@ fun TvMediaDetailScreen(
             item(key = "detail_similar") {
                 TvShelfSection(title = "你可能喜欢") {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         items(similarItems, key = { "${it.serverItemId}_${it.tmdbId}_${it.title}" }) { sim ->

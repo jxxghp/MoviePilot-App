@@ -73,6 +73,7 @@ struct NativeResourceSearchPage: View {
   @State private var isLoadingMore = false
   @State private var loadFailed = false
   @State private var attempt = 0
+  @State private var searchGeneration = UUID()
   @State private var queryMode: QueryMode
   @State private var currentPage = 0
   @State private var canLoadMore = false
@@ -395,7 +396,7 @@ struct NativeResourceSearchPage: View {
           .foregroundStyle(.secondary)
           .padding(.leading, 6)
         TextField(
-          canBrowseSingleSite ? "关键词搜索或直接浏览" : "搜索资源关键词",
+          canBrowseSingleSite ? "关键词搜索或直接浏览" : "输入关键词（单选站点可浏览）",
           text: $keyword
         )
         .textInputAutocapitalization(.never)
@@ -479,14 +480,14 @@ struct NativeResourceSearchPage: View {
                 .controlSize(.mini)
                 .tint(hasKeyword ? .white : .primary)
             } else {
-              Text(hasKeyword ? "搜索" : "浏览")
+              Text(hasKeyword ? "搜索" : (canBrowseSingleSite ? "浏览" : "搜索"))
                 .font(.caption.weight(.semibold))
             }
           }
           .foregroundStyle(
             hasKeyword
               ? Color.white
-              : (canBrowseSingleSite ? Color.primary : Color.primary.opacity(0.45))
+              : (canBrowseSingleSite ? Color.primary : Color.primary.opacity(0.62))
           )
           .padding(.horizontal, 12)
           .frame(minWidth: 48, minHeight: 32)
@@ -495,12 +496,12 @@ struct NativeResourceSearchPage: View {
               .fill(
                 hasKeyword
                   ? appearance.accentColor
-                  : (canBrowseSingleSite ? NativeTheme.chipFill : Color.clear)
+                  : (canBrowseSingleSite ? NativeTheme.chipFill : NativeTheme.chipFill.opacity(0.65))
               )
               .overlay {
                 if !hasKeyword {
                   Capsule().strokeBorder(
-                    NativeTheme.chipBorder.opacity(canBrowseSingleSite ? 1.0 : 0.72),
+                    NativeTheme.chipBorder.opacity(canBrowseSingleSite ? 1.0 : 0.88),
                     lineWidth: 0.7)
                 }
               }
@@ -511,7 +512,11 @@ struct NativeResourceSearchPage: View {
         .padding(.trailing, 4)
         .buttonStyle(.plain)
         .disabled(!canSubmit)
-        .accessibilityLabel(hasKeyword ? "搜索资源" : "浏览站点资源")
+        .accessibilityLabel(
+          hasKeyword
+            ? "搜索资源"
+            : (canBrowseSingleSite ? "浏览站点资源" : "输入关键词后搜索，或单选站点后浏览"))
+        .accessibilityHint(canSubmit ? "" : "输入关键词可搜索全站，或仅选择单个站点后留空浏览站点首页")
         .accessibilityIdentifier("native-resource-search-submit")
       }
     }
@@ -1096,7 +1101,10 @@ struct NativeResourceSearchPage: View {
 
   /// 执行资源搜索：优先对接后端 SSE 流式搜索并边搜边展示，流式连接异常时自动回退至普通 REST 端点（对齐 Web `resource.vue`）。
   private func performSearch() async {
+    let generation = UUID()
+    searchGeneration = generation
     isLoading = true
+    isLoadingMore = false
     isStreamingSearch = false
     streamProgressText = nil
     streamProgressValue = nil
@@ -1106,21 +1114,24 @@ struct NativeResourceSearchPage: View {
     loadFailed = false
     currentPage = 0
     defer {
-      isLoading = false
-      isStreamingSearch = false
+      if searchGeneration == generation {
+        isLoading = false
+        isStreamingSearch = false
+      }
     }
 
     do {
       if let streamEndpoint = try buildSearchStreamEndpoint(page: 0) {
         isStreamingSearch = true
         do {
-          try await performStreamSearch(endpoint: streamEndpoint)
+          try await performStreamSearch(endpoint: streamEndpoint, generation: generation)
           return
         } catch is CancellationError {
           return
         } catch {
           // 渐进式搜索流连接或协议失败时（例如旧版后端无 `/stream` 路由），自动回退到普通请求。
           try Task.checkCancellation()
+          guard searchGeneration == generation else { return }
           isStreamingSearch = false
           streamProgressText = nil
           streamProgressValue = nil
@@ -1137,12 +1148,14 @@ struct NativeResourceSearchPage: View {
         endpoint, as: NativeResourceSearchEnvelope.self, requiring: requirement
       ).value
       try Task.checkCancellation()
+      guard searchGeneration == generation else { return }
       results = envelope.items
       streamTotalCount = envelope.items.count
       canLoadMore = !envelope.items.isEmpty && queryMode != .lastResults
     } catch is CancellationError {
       return
     } catch {
+      guard searchGeneration == generation else { return }
       loadFailed = true
       if !results.isEmpty {
         feedback = NativeResourceFeedback(isError: true, message: "检索站点资源失败，请稍后重试。")
@@ -1151,14 +1164,16 @@ struct NativeResourceSearchPage: View {
   }
 
   /// 消费后端资源搜索 SSE 事件流，实时更新进度与结果，收到业务 `error` 时直接呈现且不回退普通请求。
-  private func performStreamSearch(endpoint: APIEndpoint) async throws {
+  private func performStreamSearch(endpoint: APIEndpoint, generation: UUID) async throws {
     let stream = try session.streamResourceEvents(
       endpoint, requiring: .init(category: .search))
     var reducer = ResourceSearchStreamReducer<NativeResourceContext>(itemKey: \.id)
     for try await sseEvent in stream {
       try Task.checkCancellation()
+      guard searchGeneration == generation else { return }
       guard let data = sseEvent.data.data(using: .utf8) else { continue }
       let state = try reducer.apply(jsonData: data)
+      guard searchGeneration == generation else { return }
       results = state.items
       streamProgressText = state.progressText
       streamProgressValue = state.progressValue
@@ -1178,7 +1193,9 @@ struct NativeResourceSearchPage: View {
       }
     }
     try Task.checkCancellation()
+    guard searchGeneration == generation else { return }
     let finalState = try reducer.finish()
+    guard searchGeneration == generation else { return }
     results = finalState.items
     streamProgressText = finalState.progressText
     streamProgressValue = finalState.progressValue
@@ -1187,11 +1204,16 @@ struct NativeResourceSearchPage: View {
     canLoadMore = !finalState.items.isEmpty && queryMode != .lastResults
   }
 
-  /// 分页加载下一页站点资源并按稳定键去重。
+  /// 分页加载下一页站点资源并按稳定键去重；代次不匹配时自动丢弃过期结果。
   private func loadNextPage() async {
     guard !isLoadingMore, !isLoading, canLoadMore else { return }
+    let generation = searchGeneration
     isLoadingMore = true
-    defer { isLoadingMore = false }
+    defer {
+      if searchGeneration == generation {
+        isLoadingMore = false
+      }
+    }
     let nextPage = currentPage + 1
     do {
       let endpoint = try buildSearchEndpoint(page: nextPage)
@@ -1201,6 +1223,7 @@ struct NativeResourceSearchPage: View {
         endpoint, as: NativeResourceSearchEnvelope.self, requiring: requirement
       ).value
       try Task.checkCancellation()
+      guard searchGeneration == generation else { return }
       var existing = Set(results.map(\.id))
       let additions = envelope.items.filter { existing.insert($0.id).inserted }
       if additions.isEmpty {
@@ -1212,6 +1235,7 @@ struct NativeResourceSearchPage: View {
     } catch is CancellationError {
       return
     } catch {
+      guard searchGeneration == generation else { return }
       feedback = NativeResourceFeedback(isError: true, message: "加载下一页资源失败，请稍后重试。")
     }
   }

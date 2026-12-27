@@ -149,6 +149,7 @@ struct NativeMediaServerDetailPage: View {
                   detail,
                   width: backdropWidth,
                   height: heroHeight,
+                  topSafeInset: viewport.safeAreaInsets.top,
                   isPortraitPhone: isPortraitPhone,
                   progress: progress,
                   eased: eased
@@ -162,6 +163,7 @@ struct NativeMediaServerDetailPage: View {
               detail,
               width: viewportWidth,
               height: heroHeight,
+              topSafeInset: viewport.safeAreaInsets.top,
               isPortraitPhone: isPortraitPhone,
               progress: progress,
               eased: eased
@@ -352,6 +354,7 @@ struct NativeMediaServerDetailPage: View {
       }
       .nativeAdaptiveSheetSizing()
     }
+    .toolbar(.hidden, for: .tabBar)
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
       Task { await loadAll() }
     }
@@ -489,9 +492,10 @@ struct NativeMediaServerDetailPage: View {
     }
   }
 
-  /// 无遮挡沉浸式海报背景：顶部零模糊零遮罩，竖屏手机优先竖版海报、宽屏/分集优先横版剧照，底部平滑融入页面背景。
+  /// 沉浸式海报背景：顶部叠加克制护读渐变确保状态栏与返回键清晰可读，竖屏手机优先竖版海报、宽屏/分集优先横版剧照，底部平滑融入页面背景。
   private func heroBackdrop(
     _ detail: MediaServerItemDetailDTO, width: CGFloat, height: CGFloat,
+    topSafeInset: CGFloat = 54,
     isPortraitPhone: Bool, progress: CGFloat, eased: CGFloat
   ) -> some View {
     let ref: String? =
@@ -540,6 +544,9 @@ struct NativeMediaServerDetailPage: View {
         endPoint: .bottom
       )
       .frame(width: width, height: backdropHeight)
+    }
+    .overlay(alignment: .top) {
+      NativeHeroTopScrim(height: topSafeInset + 56, colorScheme: colorScheme)
     }
     .offset(y: parallax)
     .mask(alignment: .top) {

@@ -3210,7 +3210,6 @@ private fun BatchRenameSheet(
                             BatchRenameItemState.FAILURE -> IconButton(
                                 enabled = !busy,
                                 onClick = { recognizeRows(listOf(index)) },
-                                modifier = Modifier.size(28.dp),
                             ) {
                                 Icon(
                                     Icons.Rounded.Cancel,
@@ -4517,7 +4516,7 @@ fun TransferHistoryScreen(
                                             Spacer(Modifier.width(6.dp))
                                             NativeAdaptiveBadge(strings.text(if (rec.status) "成功" else "失败"), tint = if (rec.status) colors.success else colors.danger)
                                             Box {
-                                                IconButton(onClick = { rowMenuOpen = true }, modifier = Modifier.size(28.dp)) {
+                                                IconButton(onClick = { rowMenuOpen = true }) {
                                                     Icon(Icons.Rounded.MoreVert, contentDescription = strings.text("更多操作"), tint = colors.textMuted, modifier = Modifier.size(18.dp))
                                                 }
                                                 DropdownMenu(expanded = rowMenuOpen, onDismissRequest = { rowMenuOpen = false }) {

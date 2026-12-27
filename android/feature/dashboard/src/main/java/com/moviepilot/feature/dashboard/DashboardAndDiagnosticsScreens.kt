@@ -1175,7 +1175,6 @@ fun DashboardScreen(
                                         persistVisibleModules()
                                     },
                                     enabled = visibleIdx > 0,
-                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowUpward,
@@ -1198,7 +1197,6 @@ fun DashboardScreen(
                                         persistVisibleModules()
                                     },
                                     enabled = visibleIdx < editableModules.lastIndex,
-                                    modifier = Modifier.size(32.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.ArrowDownward,

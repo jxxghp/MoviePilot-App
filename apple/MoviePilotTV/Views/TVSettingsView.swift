@@ -65,8 +65,8 @@ struct TVSettingsView: View {
           Spacer()
 
           Text("客厅精简模式 · 复杂管理请使用手机端或 Web 端")
-            .font(.system(size: 15))
-            .foregroundStyle(Color.white.opacity(0.42))
+            .font(.system(size: 16))
+            .foregroundStyle(Color.white.opacity(0.68))
             .padding(.horizontal, 12)
         }
         .padding(24)
@@ -87,7 +87,8 @@ struct TVSettingsView: View {
               aboutSection
             }
           }
-          .padding(.horizontal, 8)
+          .padding(.horizontal, 28)
+          .padding(.top, 14)
           .padding(.bottom, 96)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -146,6 +147,11 @@ struct TVSettingsView: View {
         title: "信任局域网自签名 HTTPS",
         subtitle: "适用于 NAS 或内网反向代理自签证书环境",
         isOn: $prefs.allowSelfSignedTLS
+      )
+      settingToggle(
+        title: "强制软件解码",
+        subtitle: "硬解异常（如 10-bit H.264 / VC-1 / 黑屏无画）时强制走软件解码兜底",
+        isOn: $prefs.forceSoftwareDecoding
       )
     }
   }
@@ -231,7 +237,7 @@ struct TVSettingsView: View {
         VStack(alignment: .leading, spacing: 12) {
           Text("当前连接实例")
             .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(Color.white.opacity(0.52))
+            .foregroundStyle(Color.white.opacity(0.68))
           Text(account.serverURL)
             .font(.system(size: 28, weight: .bold, design: .monospaced))
             .foregroundStyle(.white)
@@ -322,24 +328,42 @@ struct TVSettingsView: View {
 
   private func settingToggle(title: String, subtitle: String, isOn: Binding<Bool>) -> some View {
     Button {
-      isOn.wrappedValue.toggle()
+      withAnimation(.spring(response: 0.24, dampingFraction: 0.80)) {
+        isOn.wrappedValue.toggle()
+      }
     } label: {
       HStack(spacing: 24) {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
           Text(title)
             .font(.system(size: 22, weight: .semibold))
           Text(subtitle)
             .font(.system(size: 17))
-            .opacity(0.62)
+            .opacity(0.72)
         }
         Spacer()
-        HStack(spacing: 8) {
-          Circle()
-            .fill(isOn.wrappedValue ? Color(hex: 0x75E6A3) : Color.gray.opacity(0.45))
-            .frame(width: 9, height: 9)
+        HStack(spacing: 14) {
           Text(isOn.wrappedValue ? "已开启" : "已关闭")
             .font(.system(size: 17, weight: .semibold))
-            .opacity(isOn.wrappedValue ? 0.95 : 0.60)
+            .opacity(isOn.wrappedValue ? 0.96 : 0.68)
+
+          ZStack(alignment: isOn.wrappedValue ? .trailing : .leading) {
+            Capsule()
+              .fill(isOn.wrappedValue ? Color(hex: 0x35C76E) : Color.gray.opacity(0.45))
+              .frame(width: 58, height: 32)
+              .overlay {
+                Capsule()
+                  .strokeBorder(
+                    Color.white.opacity(isOn.wrappedValue ? 0.35 : 0.22),
+                    lineWidth: 1
+                  )
+              }
+            Circle()
+              .fill(Color.white)
+              .frame(width: 24, height: 24)
+              .shadow(color: Color.black.opacity(0.28), radius: 4, y: 2)
+              .padding(4)
+          }
+          .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isOn.wrappedValue)
         }
       }
       .padding(.horizontal, 26)
@@ -352,7 +376,7 @@ struct TVSettingsView: View {
     HStack {
       Text(key)
         .font(.system(size: 20))
-        .foregroundStyle(Color.white.opacity(0.56))
+        .foregroundStyle(Color.white.opacity(0.70))
       Spacer()
       Text(value)
         .font(.system(size: 20, weight: .semibold))

@@ -434,17 +434,24 @@ export struct HarmonyEpisodeStripSkeleton {
 export struct HarmonyDiscoverSkeleton {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
 
   private isShortLandscape(): boolean {
     return HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp);
   }
 
+  /** 从布局宽度中扣除侧栏，保持骨架屏与真实内容列数相同。 */
+  private effectiveContentW(): number {
+    return HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp, this.windowHeightVp, this.safeLeftVp, this.safeRightVp);
+  }
+
   private landscapeCardWidth(): number {
-    return HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(this.windowWidthVp);
+    return HarmonyAdaptiveLayout.discoverLandscapeCardWidthVp(this.effectiveContentW());
   }
 
   private landscapeCardHeight(): number {
-    return HarmonyAdaptiveLayout.discoverLandscapeCardHeightVp(this.windowWidthVp);
+    return HarmonyAdaptiveLayout.discoverLandscapeCardHeightVp(this.effectiveContentW());
   }
 
   build() {
@@ -675,13 +682,20 @@ export struct HarmonyMediaDetailBodySkeleton {
 export struct HarmonyPosterGridSkeleton {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @Prop rows: number = 0;
   @Prop horizontalPadding: number = 16;
   @Prop bottomPadding: number = 36;
   @Prop fillViewport: boolean = false;
 
+  /** 从布局宽度中扣除侧栏，保持骨架屏与真实内容列数相同。 */
+  private effectiveContentW(): number {
+    return HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp, this.windowHeightVp, this.safeLeftVp, this.safeRightVp);
+  }
+
   private resolvedCount(): number {
-    const cols = HarmonyAdaptiveLayout.posterGridColumns(this.windowWidthVp);
+    const cols = HarmonyAdaptiveLayout.posterGridColumns(this.effectiveContentW());
     const r = this.rows > 0
       ? this.rows
       : (HarmonyAdaptiveLayout.isShortLandscape(this.windowWidthVp, this.windowHeightVp) ? 2 : 3);
@@ -709,7 +723,7 @@ export struct HarmonyPosterGridSkeleton {
           }
         }, (idx: number) => `pg_sk_${idx}`)
       }
-      .columnsTemplate(HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp))
+      .columnsTemplate(HarmonyAdaptiveLayout.posterGridTemplate(this.effectiveContentW()))
       .columnsGap(10)
       .rowsGap(14)
       .width('100%')
@@ -739,15 +753,23 @@ export struct HarmonyPosterGridSkeleton {
 export struct HarmonyAlbumGridSkeleton {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @Prop rows: number = 0;
   @Prop horizontalPadding: number = 16;
   @Prop bottomPadding: number = 36;
   @Prop fillViewport: boolean = false;
 
+  /** 从布局宽度中扣除侧栏，保持骨架屏与真实内容列数相同。 */
+  private effectiveContentW(): number {
+    return HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp, this.windowHeightVp, this.safeLeftVp, this.safeRightVp);
+  }
+
   private resolvedCols(): number {
-    if (this.windowWidthVp >= 1040) { return 6; }
-    if (this.windowWidthVp >= 780) { return 5; }
-    if (this.windowWidthVp >= 540) { return 4; }
+    const w = this.effectiveContentW();
+    if (w >= 1040) { return 6; }
+    if (w >= 780) { return 5; }
+    if (w >= 540) { return 4; }
     return 2;
   }
 
@@ -779,7 +801,7 @@ export struct HarmonyAlbumGridSkeleton {
           }
         }, (idx: number) => `ag_sk_${idx}`)
       }
-      .columnsTemplate(HarmonyAdaptiveLayout.albumGridColumns(this.windowWidthVp))
+      .columnsTemplate(HarmonyAdaptiveLayout.albumGridColumns(this.effectiveContentW()))
       .columnsGap(12)
       .rowsGap(16)
       .width('100%')
@@ -808,17 +830,25 @@ export struct HarmonyAlbumGridSkeleton {
 @Component
 export struct HarmonyPosterRowCardGridSkeleton {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @Prop variant: HarmonyPosterRowSkeletonVariant = 'subscribe';
   @Prop count: number = 0;
   @Prop horizontalPadding: number = 16;
   @Prop bottomPadding: number = 40;
   @Prop fillViewport: boolean = false;
 
+  /** 从布局宽度中扣除侧栏，保持骨架屏与真实内容列数相同。 */
+  private effectiveContentW(): number {
+    return HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp, this.windowHeightVp, this.safeLeftVp, this.safeRightVp);
+  }
+
   private resolvedCount(): number {
     if (this.count > 0) {
       return this.count;
     }
-    return HarmonyAdaptiveLayout.cardGridColumns(this.windowWidthVp) >= 2 ? 6 : 4;
+    return HarmonyAdaptiveLayout.cardGridColumns(this.effectiveContentW()) >= 2 ? 6 : 4;
   }
 
   private posterWidth(): number {
@@ -933,7 +963,7 @@ export struct HarmonyPosterRowCardGridSkeleton {
           }
         }, (idx: number) => `pr_sk_${this.variant}_${idx}`)
       }
-      .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+      .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.effectiveContentW()))
       .columnsGap(12)
       .rowsGap(12)
       .width('100%')
@@ -962,12 +992,20 @@ export struct HarmonyPosterRowCardGridSkeleton {
 @Component
 export struct HarmonyCardGridSkeleton {
   @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_WIDTH_VP) windowWidthVp: number = 412;
+  @StorageLink(HarmonyAppearanceStore.KEY_WINDOW_HEIGHT_VP) windowHeightVp: number = 892;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_LEFT_VP) safeLeftVp: number = 0;
+  @StorageLink(HarmonyAppearanceStore.KEY_SAFE_RIGHT_VP) safeRightVp: number = 0;
   @Prop variant: HarmonyCardSkeletonVariant = 'resource';
   @Prop singleColumn: boolean = false;
   @Prop count: number = 0;
   @Prop horizontalPadding: number = 16;
   @Prop bottomPadding: number = 40;
   @Prop fillViewport: boolean = false;
+
+  /** 从布局宽度中扣除侧栏，保持骨架屏与真实内容列数相同。 */
+  private effectiveContentW(): number {
+    return HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp, this.windowHeightVp, this.safeLeftVp, this.safeRightVp);
+  }
 
   private resolvedCount(): number {
     if (this.count > 0) {
@@ -976,7 +1014,7 @@ export struct HarmonyCardGridSkeleton {
     if (this.singleColumn) {
       return 4;
     }
-    const cols = HarmonyAdaptiveLayout.cardGridColumns(this.windowWidthVp);
+    const cols = HarmonyAdaptiveLayout.cardGridColumns(this.effectiveContentW());
     if (this.variant === 'file' || this.variant === 'scheduler') {
       return cols >= 2 ? 8 : 6;
     }
@@ -1159,7 +1197,7 @@ export struct HarmonyCardGridSkeleton {
           }
         }, (idx: number) => `cg_sk_${this.variant}_${idx}`)
       }
-      .columnsTemplate(this.singleColumn ? '1fr' : HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+      .columnsTemplate(this.singleColumn ? '1fr' : HarmonyAdaptiveLayout.cardGridTemplate(this.effectiveContentW()))
       .columnsGap(12)
       .rowsGap(10)
       .width('100%')

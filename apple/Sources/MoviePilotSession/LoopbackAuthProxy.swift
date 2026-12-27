@@ -46,6 +46,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
 
   private let target: URL
   private let isoImage: Bool
+  private let allowSelfSignedTLS: Bool
   private let credentialHeaders: [String: String]
   private let sessionToken: String
   private let queue: DispatchQueue
@@ -68,11 +69,13 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
   ///   - target: 主媒体流的真实远端地址（`http` / `https`）。
   ///   - headers: 仅附加给与 `target` 同源请求的请求头（实例 Cookie、Bearer、STRM 附加头等）。
   ///   - isoImage: 为隐藏真实路径的媒体服务器地址保留原盘提示，仅影响本机 URL。
+  ///   - allowSelfSignedTLS: 是否放行上游自签名 HTTPS 证书，默认关闭以维持严格证书校验。
   ///   - configuration: 上游 `URLSession` 配置；缺省使用不落盘、不带 Cookie 存储的临时配置，测试可注入自定义协议。
   public init(
     target: URL,
     headers: [String: String] = [:],
     isoImage: Bool = false,
+    allowSelfSignedTLS: Bool = false,
     configuration: URLSessionConfiguration? = nil
   ) throws {
     guard let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https",
@@ -82,6 +85,7 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
     }
     self.target = target
     self.isoImage = isoImage
+    self.allowSelfSignedTLS = allowSelfSignedTLS
     self.credentialHeaders = headers.filter { !$0.key.isEmpty && !$0.value.isEmpty }
     self.sessionToken = Self.makeSessionToken()
     self.queue = DispatchQueue(label: "com.moviepilot.playback.loopback-proxy")
@@ -624,6 +628,25 @@ public final class LoopbackAuthProxy: NSObject, @unchecked Sendable {
 }
 
 extension LoopbackAuthProxy: URLSessionDataDelegate {
+  /// 当调用方显式允许自签名 HTTPS 证书时放行上游服务器信任校验，避免内网自签名媒体流经代理返回 502。
+  public func urlSession(
+    _ session: URLSession,
+    didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?)
+      -> Void
+  ) {
+    if allowSelfSignedTLS, target.scheme?.lowercased() == "https",
+      challenge.protectionSpace.host.lowercased() == target.host?.lowercased(),
+      challenge.protectionSpace.port == (target.port ?? 443),
+      challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+      let trust = challenge.protectionSpace.serverTrust
+    {
+      completionHandler(.useCredential, URLCredential(trust: trust))
+      return
+    }
+    completionHandler(.performDefaultHandling, nil)
+  }
+
   /// 每一跳重定向都按同源边界重建请求头：跳往其它源时剥离实例凭据，跳回同源时恢复。
   public func urlSession(
     _ session: URLSession,

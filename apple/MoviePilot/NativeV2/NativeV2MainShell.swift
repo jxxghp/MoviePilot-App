@@ -1354,6 +1354,7 @@ struct NativeV2MainShell: View {
     NavigationStack(path: $searchPath) {
       NativeMediaSearchPage(
         session: session,
+        isRootTab: true,
         externalSearchQuery: $pendingSearchQuery,
         externalSearchKind: $pendingSearchKind,
         zoomNamespace: searchZoomNamespace,
@@ -2255,14 +2256,14 @@ struct NativeV2MainShell: View {
           }
           .frame(maxWidth: .infinity, alignment: .leading)
 
-          HStack(spacing: 4) {
+          HStack(spacing: 2) {
             Button {
               playbackLauncher.toggleMinimizedPlayPause()
             } label: {
               Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
-                .frame(width: 36, height: 36)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -2276,7 +2277,7 @@ struct NativeV2MainShell: View {
                 Image(systemName: "forward.fill")
                   .font(.subheadline.weight(.semibold))
                   .foregroundStyle(.primary.opacity(0.85))
-                  .frame(width: 34, height: 36)
+                  .frame(minWidth: 44, minHeight: 44)
                   .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
@@ -2292,13 +2293,15 @@ struct NativeV2MainShell: View {
               Image(systemName: "xmark")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
-                .frame(width: 30, height: 36)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .padding(.leading, 8)
             .accessibilityLabel("关闭音乐播放")
             .accessibilityIdentifier("native-mini-music-close")
           }
+          .padding(.vertical, -4)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -3707,6 +3710,7 @@ struct NativeMediaArtwork: View {
   @Environment(\.colorScheme) private var colorScheme
   @State private var image: NativeImageAsset?
   @State private var loadedKey: String?
+  @State private var failedKey: String?
 
   /// 首帧同步读取内存缓存，命中时直接呈现海报，避免返回页面或切换标签时闪烁占位图。
   var body: some View {
@@ -3717,12 +3721,16 @@ struct NativeMediaArtwork: View {
       } else {
         NativeMediaArtworkCache.shared.memoryImage(for: key)
       }
+    let hasReference = !(reference?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+    let isMissing = !hasReference || failedKey == key
     return GeometryReader { bounds in
       Group {
         if let resolvedImage {
           NativeImageView(asset: resolvedImage, contentMode: contentMode)
+        } else if isMissing {
+          missingPlaceholder(in: bounds.size)
         } else {
-          placeholder
+          loadingPlaceholder
         }
       }
       .frame(width: bounds.size.width, height: bounds.size.height, alignment: alignment)
@@ -3763,11 +3771,15 @@ struct NativeMediaArtwork: View {
     if let cached = NativeMediaArtworkCache.shared.memoryImage(for: key) {
       image = cached
       loadedKey = key
+      failedKey = nil
       onImageResolved?(cached.firstFrame)
       return
     }
     if loadedKey != key {
       image = nil
+    }
+    if failedKey == key {
+      failedKey = nil
     }
     let scopeDir = NativeMediaArtworkCache.scopeDirectoryName(for: session)
     let limit = maximumWidth
@@ -3777,11 +3789,16 @@ struct NativeMediaArtwork: View {
       guard !Task.isCancelled else { return }
       image = diskImage
       loadedKey = key
+      failedKey = nil
       onImageResolved?(diskImage.firstFrame)
       return
     }
     let settings = await NativeGlobalImageSettingsStore.shared.ensureLoaded(using: session)
-    guard !Task.isCancelled, let url = normalizedURL(using: settings) else { return }
+    guard !Task.isCancelled else { return }
+    guard let url = normalizedURL(using: settings) else {
+      failedKey = key
+      return
+    }
     let cookiesFlag = useCookies
     let decoded = await NativeMediaArtworkCache.shared.fetchAndCache(
       key: key, scopeDir: scopeDir, limit: limit
@@ -3790,9 +3807,14 @@ struct NativeMediaArtwork: View {
         url, maximumWidth: limit, useCookies: cookiesFlag)
       return response.data
     }
-    guard !Task.isCancelled, let decoded else { return }
+    guard !Task.isCancelled else { return }
+    guard let decoded else {
+      failedKey = key
+      return
+    }
     image = decoded
     loadedKey = key
+    failedKey = nil
     onImageResolved?(decoded.firstFrame)
   }
 
@@ -3808,8 +3830,46 @@ struct NativeMediaArtwork: View {
     ].joined(separator: "|")
   }
 
-  /// 图片加载前的透明玻璃占位面：仅以中性微光透出页面背景，不叠实色灰底或默认占位图。
-  private var placeholder: some View {
+  /// 图片加载中的透光骨架占位面。
+  @ViewBuilder
+  private var loadingPlaceholder: some View {
+    if role == .logo {
+      Color.clear
+    } else {
+      placeholderSurface
+        .nativeSkeletonShimmer()
+    }
+  }
+
+  /// 无图片地址或加载失败时的语义图标占位面，避免与加载中骨架混淆。
+  @ViewBuilder
+  private func missingPlaceholder(in size: CGSize) -> some View {
+    if role == .logo {
+      Color.clear
+    } else {
+      let iconSize = min(max(min(size.width, size.height) * 0.28, 16), 30)
+      ZStack {
+        placeholderSurface
+        Image(systemName: missingSymbolName)
+          .font(.system(size: iconSize, weight: .medium))
+          .foregroundStyle(colorScheme == .light ? Color.primary.opacity(0.28) : Color.white.opacity(0.26))
+      }
+    }
+  }
+
+  /// 按图片角色返回语义缺图图标名。
+  private var missingSymbolName: String {
+    switch role {
+    case .poster: "film"
+    case .backdrop: "photo"
+    case .continueWatching: "play.tv"
+    case .provider: "server.rack"
+    case .logo: "sparkles"
+    }
+  }
+
+  /// 中性微光玻璃底面。
+  private var placeholderSurface: some View {
     let isLight = colorScheme == .light
     return Rectangle()
       .fill(

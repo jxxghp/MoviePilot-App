@@ -37,7 +37,8 @@ export struct TvMediaDetailView {
   @State private seasons: MpMediaServerEpisode[] = [];
   @State private boxsetItems: MpMediaItem[] = [];
   @State private similarItems: MpMediaItem[] = [];
-  @State private selectedSeason: MpMediaServerEpisode | null = null;
+  @Link selectedSeason: MpMediaServerEpisode | null;
+  @State private focusedPerson: string = '';
   @State private seasonEpisodes: MpMediaServerEpisode[] = [];
   @State private loading: boolean = true;
   @State private loadingEpisodes: boolean = false;
@@ -80,16 +81,20 @@ export struct TvMediaDetailView {
     this.loading = false;
   }
 
+  /** 单季的选中状态和系统返回键共享，过期请求不覆盖下一季。 */
   private async openSeason(season: MpMediaServerEpisode): Promise<void> {
     if (!this.detail) { return; }
     this.selectedSeason = season;
     this.loadingEpisodes = true;
-    this.seasonEpisodes = await MoviePilotRepository.shared().fetchMediaServerSeasonEpisodes(
+    this.seasonEpisodes = [];
+    const episodes = await MoviePilotRepository.shared().fetchMediaServerSeasonEpisodes(
       this.detail.itemId,
       this.detail.server,
       season.itemId,
       season.seasonNumber
-    );
+    ).catch((): MpMediaServerEpisode[] => []);
+    if (this.selectedSeason?.itemId !== season.itemId) { return; }
+    this.seasonEpisodes = episodes;
     this.loadingEpisodes = false;
   }
 
@@ -133,7 +138,7 @@ export struct TvMediaDetailView {
       // 第二层：单季分集页
       Column({ space: 16 }) {
         Row({ space: 14 }) {
-          TvPillButton({ label: '‹ 返回剧集', primary: true, onTap: () => { this.selectedSeason = null; } })
+          TvPillButton({ label: '‹ 返回剧集', onTap: () => { this.selectedSeason = null; } })
           Column({ space: 2 }) {
             Text(`${this.detail.title}  ›  ${this.selectedSeason.title || `第 ${this.selectedSeason.seasonNumber || 1} 季`}`)
               .fontSize(22).fontWeight(FontWeight.Bold).fontColor('#FFFFFF').maxLines(1)
@@ -222,7 +227,7 @@ export struct TvMediaDetailView {
         Column({ space: 22 }) {
           // 顶栏：左莹白返回按钮，右 ● Emby 服务器状态胶囊
           Row({ space: 12 }) {
-            TvPillButton({ label: '‹ 返回', primary: true, onTap: () => { this.onBack(); } })
+            TvPillButton({ label: '‹ 返回', onTap: () => { this.onBack(); } })
             if (this.statusTip.length > 0) {
               TvMetaChip({ text: this.statusTip, highlight: true })
             }
@@ -385,14 +390,18 @@ export struct TvMediaDetailView {
                         })
                           .width(72).height(72).borderRadius(36).clip(true)
                       } else {
-                        Image($r('app.media.brandmark'))
-                          .width(72).height(72).borderRadius(36).objectFit(ImageFit.Cover)
+                        Text(p.name.substring(0, 1)).fontSize(24).fontColor(TvColors.TEXT_PRIMARY)
+                          .width(72).height(72).borderRadius(36).backgroundColor(TvColors.DEEP_SURFACE).textAlign(TextAlign.Center)
                       }
                       Text(p.name).fontSize(12).fontColor(TvColors.TEXT_PRIMARY).maxLines(1)
                       if (p.role.length > 0) {
                         Text(p.role).fontSize(10.5).fontColor(TvColors.TEXT_MUTED).maxLines(1)
                       }
-                    }.width(92).alignItems(HorizontalAlign.Center)
+                    }.width(98).alignItems(HorizontalAlign.Center)
+                    .border({ width: 2, color: this.focusedPerson === p.name ? '#FFFFFF' : Color.Transparent })
+                    .borderRadius(12).focusable(true)
+                    .onFocus(() => { this.focusedPerson = p.name; })
+                    .onBlur(() => { this.focusedPerson = ''; })
                   }
                 }, (p: MpMediaServerPerson) => `${p.id}_${p.name}`)
               }

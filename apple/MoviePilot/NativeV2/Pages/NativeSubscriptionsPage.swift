@@ -769,12 +769,28 @@ struct NativeSubscriptionsPage: View {
 
             Spacer(minLength: 4)
             if isMutating {
-              // 长按菜单触发的暂停/恢复/搜索仍在进行时，在状态角标旁给出轻量进度反馈。
+              // 菜单触发的暂停/恢复/搜索仍在进行时，在状态角标旁给出轻量进度反馈。
               ProgressView()
                 .tint(.white.opacity(0.85))
                 .controlSize(.mini)
             }
-            stateBadge(item)
+            HStack(spacing: 2) {
+              stateBadge(item)
+              Menu {
+                cardMenuActions(for: item)
+              } label: {
+                Image(systemName: "ellipsis.circle")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(Color.white.opacity(0.88))
+                  .shadow(color: .black.opacity(0.50), radius: 2, y: 1)
+                  .frame(minWidth: 44, minHeight: 44)
+                  .contentShape(Rectangle())
+              }
+              .padding(.vertical, -10)
+              .padding(.trailing, -10)
+              .accessibilityLabel("更多订阅操作")
+              .accessibilityIdentifier("native-subscribe-more-\(item.id)")
+            }
           }
 
           HStack(spacing: 8) {
@@ -830,6 +846,7 @@ struct NativeSubscriptionsPage: View {
       cardMenuActions(for: item)
     }
     .accessibilityElement(children: .contain)
+    .accessibilityAddTraits(.isButton)
     .accessibilityIdentifier("native-subscribe-card-\(item.id)")
   }
 
@@ -1784,6 +1801,7 @@ struct NativeSubscribeAirTimeLine: View {
               : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.06)
           )
           .frame(width: 128, height: 24)
+          .nativeSkeletonShimmer()
           .accessibilityHidden(true)
       }
     }

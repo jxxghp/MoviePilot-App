@@ -394,7 +394,7 @@ struct NativeDashboardPage: View {
     }
   }
 
-  /// 宽屏 iPad 仪表盘 Bento 排布：社区徽章与媒体库统计独占通栏，其余模块保持用户自定义顺序并自动按双列并排，大幅减少空白浪费与纵向滚动距离。
+  /// 宽屏 iPad 仪表盘 Bento 排布：社区徽章与媒体库统计独占通栏，其余模块拆分为双列独立 `VStack` 流式排布，彻底消除 `LazyVGrid` 锁行高产生的留白黑洞。
   @ViewBuilder
   private var dashboardAdaptiveBentoContent: some View {
     let visibleItems = widgetItems.filter {
@@ -405,20 +405,59 @@ struct NativeDashboardPage: View {
     ForEach(chunks) { chunk in
       if chunk.isFullWidth, let only = chunk.items.first {
         dashboardWidgetView(for: only)
+      } else if chunk.items.count == 1, let only = chunk.items.first {
+        dashboardWidgetView(for: only)
       } else {
-        LazyVGrid(
-          columns: [
-            GridItem(.flexible(), spacing: 18, alignment: .top),
-            GridItem(.flexible(), spacing: 18, alignment: .top),
-          ],
-          alignment: .leading,
-          spacing: 18
-        ) {
-          ForEach(chunk.items) { item in
-            dashboardWidgetView(for: item)
+        let split = Self.splitBentoColumns(chunk.items)
+        HStack(alignment: .top, spacing: 18) {
+          VStack(alignment: .leading, spacing: 18) {
+            ForEach(split.left) { item in
+              dashboardWidgetView(for: item)
+            }
           }
+          .frame(maxWidth: .infinity, alignment: .topLeading)
+
+          VStack(alignment: .leading, spacing: 18) {
+            ForEach(split.right) { item in
+              dashboardWidgetView(for: item)
+            }
+          }
+          .frame(maxWidth: .infinity, alignment: .topLeading)
         }
       }
+    }
+  }
+
+  /// 按模块预估高度权重将双列组均衡分配至左右两列独立 `VStack`，避免高卡片锁死相邻短卡片行高。
+  private static func splitBentoColumns(
+    _ items: [NativeDashboardWidgetConfig]
+  ) -> (left: [NativeDashboardWidgetConfig], right: [NativeDashboardWidgetConfig]) {
+    var left: [NativeDashboardWidgetConfig] = []
+    var right: [NativeDashboardWidgetConfig] = []
+    var leftWeight = 0
+    var rightWeight = 0
+    for item in items {
+      let weight = estimatedBentoWeight(for: item.id)
+      if leftWeight <= rightWeight {
+        left.append(item)
+        leftWeight += weight
+      } else {
+        right.append(item)
+        rightWeight += weight
+      }
+    }
+    return (left, right)
+  }
+
+  /// 估算不同仪表盘模块在双列中的视觉高度权重，辅助左右列平衡。
+  private static func estimatedBentoWeight(for widgetID: String) -> Int {
+    switch widgetID {
+    case "schedules", "recentImports":
+      return 3
+    case "transferTrend", "downloader", "cpuMemory":
+      return 2
+    default:
+      return 1
     }
   }
 
@@ -463,7 +502,10 @@ struct NativeDashboardPage: View {
     switch item.id {
     case "communityMedals":
       if let profile = communityProfile, profile.hasEarnedMedals {
-        NativeCommunityMedalsWidget(profile: profile) { record in
+        NativeCommunityMedalsWidget(
+          profile: profile,
+          containerWidth: NativeDeviceLayout.resolvedContainerWidth(containerWidth)
+        ) { record in
           presentedMedalKey = PresentedCommunityMedalKey(key: record.key)
         }
       }

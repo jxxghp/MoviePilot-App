@@ -44,6 +44,7 @@ function setup() {
   const exports = {}
   const requests = [], switches = [], stops = []
   const service = {
+    transport: { isSameOriginUrl: () => false, isAllowSelfSigned: () => false },
     fetchVideoStreamInfo: async () => direct('two'),
     fetch: async () => ({ statusCode: 200, body: Uint8Array.of(1, 2, 3, 4).buffer, headers: { 'Set-Cookie': 'synthetic', 'Content-Type': 'video/mp2t' } }),
   }
@@ -110,8 +111,15 @@ test('同源转码分片才携带直连认证，关闭后不接收迟到数据',
   assert.deepEqual([...new Uint8Array(await stream.read(segment, ''))], [2, 3])
   assert.equal(requests[0].configuration.transfer.autoRedirect, false)
   assert.deepEqual(Object.keys(requests[0].headers), ['x-emby-token'])
-  service.fetch = async () => ({ statusCode: 302, headers: { Location: 'https://other.test' } })
-  assert.equal((await stream.read(segment, '')).byteLength, 0)
+  service.fetch = async request => {
+    if (request.url === segment) return { statusCode: 302, headers: { Location: 'https://other.test/file.ts' } }
+    request.destination(Uint8Array.of(1).buffer)
+    return { statusCode: 200, headers: {} }
+  }
+  assert.equal((await stream.read(segment, '')).byteLength, 1)
+  assert.deepEqual(Object.keys(requests[2].headers), [])
+  assert.equal(requests[2].configuration.security.remoteValidation, 'system')
+  assert.equal(stream.target, session.playlist(EMBY_LEVELS[2], 'device'))
   let resolve
   service.fetch = () => new Promise(done => { resolve = done })
   const pending = stream.read(segment, '')
@@ -119,7 +127,7 @@ test('同源转码分片才携带直连认证，关闭后不接收迟到数据',
   resolve({ statusCode: 200, headers: {} })
   assert.equal((await pending).byteLength, 0)
   assert.equal((await stream.read(segment, '')).byteLength, 0)
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 4)
 })
 
 test('STRM 原盘识别保留大文件长度和章节，普通视频不误判', async () => {
@@ -185,4 +193,23 @@ test('重复会话和切集时迟到的清单均不替换当前片源', async ()
   await pending
   assert.equal(switches.length, 1)
   assert.equal(requests.length, 0)
+})
+
+
+test('媒体代理兼容分段空白，仅同源显式信任，错位或截断仍拒绝', async () => {
+  const { RemotePlaybackSource, service, requests } = setup()
+  const target = 'https://example.test/stream'
+  const source = new RemotePlaybackSource(target, {})
+  service.transport = { isSameOriginUrl: url => url === target, isAllowSelfSigned: () => true }
+  let range = 'Bytes  0 - 2 / 3000 '
+  service.fetch = async request => {
+    request.destination(Uint8Array.of(1, 2, 3).buffer)
+    return { statusCode: 206, headers: { 'Content-Range': range } }
+  }
+  assert.equal((await source.read(target, '0-2')).byteLength, 3)
+  assert.equal(requests[0].configuration.security.remoteValidation, 'skip')
+  range = 'bytes 1-3/3000'
+  assert.equal((await source.read(target, '0-2')).byteLength, 0)
+  range = 'bytes 0-3/3000'
+  assert.equal((await source.read(target, '0-3')).byteLength, 0)
 })

@@ -2234,7 +2234,7 @@ export struct HarmonyPluginsPage {
         }
         .constraintSize({ minHeight: 44 })
       }
-      .scrollable(ScrollDirection.Horizontal)
+      .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
       .scrollBar(BarState.Off)
       .align(Alignment.Start)
       .layoutWeight(1)
@@ -2349,7 +2349,7 @@ export struct HarmonyPluginsPage {
         }, (pl: MpPluginItem) => `${this.activeTabIdx}_${pl.id}_${this.isInstalledInList(pl.id)}_${Boolean(pl.hasUpdate)}_${this.installingId === pl.id}`)
       }
       .cachedCount(6)
-      .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+      .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
       .columnsGap(10)
       .rowsGap(10)
       .padding({ left: 16, right: 16, top: 2, bottom: 44 })
@@ -2531,7 +2531,7 @@ export struct HarmonyPluginsPage {
             }
             .padding({ left: 16, right: 16 })
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
           .width('100%')
         }
@@ -5520,10 +5520,9 @@ export struct HarmonySettingsHubPage {
           }
 
           Text('鸿蒙主题色板').fontSize(13).fontColor(mpSecondaryText(this.isDark)).width('100%')
-          Grid() {
+          Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
             ForEach(HARMONY_PALETTES, (p: HarmonyPalettePreset, idx: number) => {
-              GridItem() {
-                Row({ space: 10 }) {
+              Row({ space: 10 }) {
                   Stack() {
                     if (this.paletteId === p.id) {
                       SymbolGlyph($r('sys.symbol.checkmark')).fontSize(15).fontColor([Color.White])
@@ -5537,7 +5536,8 @@ export struct HarmonySettingsHubPage {
                     Text(p.subtitleZh).fontSize(11.5).fontColor(mpSecondaryText(this.isDark)).maxLines(1)
                   }.alignItems(HorizontalAlign.Start).layoutWeight(1)
                 }
-                .width('100%')
+                .width(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp) >= 680 ? '32%' : '49%')
+                .margin({ bottom: 10 })
                 .padding(12)
                 .borderRadius(16)
                 .backgroundColor(this.paletteId === p.id
@@ -5552,15 +5552,8 @@ export struct HarmonySettingsHubPage {
                   HarmonyAppearanceStore.applyPalette(p.id, this.isDark);
                   this.persistAppearanceToDisk();
                 })
-              }
-              .columnStart(this.windowWidthVp < 680 && HARMONY_PALETTES.length % 2 === 1 && idx === HARMONY_PALETTES.length - 1 ? 0 : undefined)
-              .columnEnd(this.windowWidthVp < 680 && HARMONY_PALETTES.length % 2 === 1 && idx === HARMONY_PALETTES.length - 1 ? 1 : undefined)
             }, (p: HarmonyPalettePreset) => p.id)
-          }
-          .columnsTemplate(this.windowWidthVp >= 680 ? '1fr 1fr 1fr' : '1fr 1fr')
-          .columnsGap(10)
-          .rowsGap(10)
-          .width('100%')
+          }.width('100%')
         }.width('100%').padding({ bottom: 28 })
       }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1).width('100%')
       Blank().width(0).height(0).bindSheet($$this.showLlmAuthSheet, this.llmAuthSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
@@ -7909,7 +7902,7 @@ export struct HarmonySettingsHubPage {
               }, (lbl: string, idx: number) => `sp_${idx}_${lbl}_${this.playbackDefaultSpeed}`)
             }
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
           .width('100%')
 
@@ -9015,7 +9008,7 @@ export struct HarmonySettingsHubPage {
                     }, (m: MpCommunityMedal) => m.id)
                   }
                 }
-                .scrollable(ScrollDirection.Horizontal)
+                .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
                 .scrollBar(BarState.Off)
                 .width('100%')
 
@@ -9051,7 +9044,7 @@ export struct HarmonySettingsHubPage {
                 .onClick(() => { this.activeMedalIdx = idx; this.medalNotice = ''; })
               }, (m: MpCommunityMedal) => m.id)
             }
-          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+          }.scrollable(ScrollDirection.Horizontal).align(Alignment.Start).scrollBar(BarState.Off).width('100%')
 
           Refresh({ refreshing: $$this.medalBusy }) {
           Scroll() {

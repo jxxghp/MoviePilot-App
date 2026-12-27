@@ -1505,7 +1505,7 @@ export struct HarmonyWorkflowCanvasPage {
                 })
               }, (nd: MpWorkflowActionNode) => `chip_${nd.id}_${nd.name}`)
             }.padding({ left: 16, right: 16, top: 4, bottom: 14 })
-          }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
+          }.scrollable(ScrollDirection.Horizontal).align(Alignment.Start).scrollBar(BarState.Off).width('100%')
         }
       } else {
         NativeBackHeader({
@@ -1625,7 +1625,7 @@ export struct HarmonyWorkflowCanvasPage {
                     }
                   }, (wf: MpWorkflowItem) => `${wf.id}_${wf.state}_${wf.runCount}_${wf.actionCount}`)
                 }
-                .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+                .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
                 .columnsGap(12)
                 .rowsGap(12)
                 .width('100%')
@@ -1715,7 +1715,7 @@ export struct HarmonyWorkflowCanvasPage {
                 }
               }, (sh: MpWorkflowShareItem) => `${sh.id}_${sh.count}`)
             }
-            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(10)
             .padding({ left: 16, right: 16, bottom: this.sharesHaveMore ? 12 : 44 })
@@ -2848,7 +2848,7 @@ export struct HarmonySitesPage {
           }, (s: MpSiteItem) => JSON.stringify([s.id, s.name, s.domain, s.url, s.isActive, s.priority, s.uploadBytes,
             s.downloadBytes, s.ratio, s.seeding, s.bonus, s.iconDataUri.length, this.testingSiteId === s.id]))
         }
-        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(12)
         .rowsGap(12)
         .padding({ left: 16, right: 16, bottom: 44 })

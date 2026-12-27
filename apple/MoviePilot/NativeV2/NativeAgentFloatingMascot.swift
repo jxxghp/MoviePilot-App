@@ -269,11 +269,19 @@ private struct NativeMascotInteractiveRepresentable: UIViewRepresentable {
   }
 }
 
-/// 扩展自身命中边界 ±18pt 的实体交互盒，与 `NativeAgentPetPassthroughWindow` 热区严格一致，无死区。
+/// 收紧后的实体交互盒：默认仅外扩 ±4pt，仅在贴边露头不足 44pt 时向内补足至 44pt，避免吞噬右侧正文控件点击。
 @MainActor
 private final class NativeMascotHitBoxView: UIView {
   override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    bounds.insetBy(dx: -18, dy: -18).contains(point)
+    guard let host = superview else {
+      return bounds.insetBy(
+        dx: -NativeAgentPetHitRect.standardOutset,
+        dy: -NativeAgentPetHitRect.standardOutset
+      ).contains(point)
+    }
+    let hostPoint = convert(point, to: host)
+    let hitRect = NativeAgentPetHitRect.expandedHitRect(for: frame, within: host.bounds)
+    return hitRect.contains(hostPoint)
   }
 }
 
@@ -357,6 +365,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     mascotBox.clipsToBounds = false
     mascotBox.isAccessibilityElement = true
     mascotBox.accessibilityLabel = "浮动智能助手"
+    mascotBox.accessibilityHint = "轻点打开智能助手对话，长按可切换形象或隐藏，拖动可调整位置"
     mascotBox.accessibilityTraits = .button
     mascotBox.accessibilityIdentifier = "native-agent-floating-mascot"
     addSubview(mascotBox)
@@ -408,7 +417,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
     }
   }
 
-  /// 仅在实体 `mascotBox`（含 ±18pt 扩展热区及动画中表现层）内捕获触摸，其余全屏区域穿透到底层主窗口。
+  /// 仅在实体 `mascotBox`（含紧凑扩展热区及动画中表现层）内捕获触摸，其余全屏区域穿透到底层主窗口。
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
     let ptInBox = convert(point, to: mascotBox)
@@ -416,7 +425,7 @@ private final class NativeMascotInteractiveHostView: UIView, UIContextMenuIntera
       return mascotBox
     }
     if let presentationFrame = mascotBox.layer.presentation()?.frame,
-      presentationFrame.insetBy(dx: -18, dy: -18).contains(point)
+      NativeAgentPetHitRect.expandedHitRect(for: presentationFrame, within: bounds).contains(point)
     {
       return mascotBox
     }

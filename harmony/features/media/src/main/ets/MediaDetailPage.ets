@@ -738,7 +738,7 @@ export struct HarmonyMediaDetailPage {
         }
         .padding({ left: 16, right: 16 })
       }
-      .scrollable(ScrollDirection.Horizontal)
+      .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
       .scrollBar(BarState.Off)
 
       // 当前季 16:9 横版剧集列表（横向滚动）
@@ -856,7 +856,7 @@ export struct HarmonyMediaDetailPage {
             .alignItems(VerticalAlign.Top)
             .padding({ left: 16, right: 16 })
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
         }
       }
@@ -1204,7 +1204,7 @@ export struct HarmonyMediaDetailPage {
                   }
                   .padding({ left: 16, right: 16 })
                 }
-                .scrollable(ScrollDirection.Horizontal)
+                .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
                 .scrollBar(BarState.Off)
               }
             }
@@ -1344,7 +1344,7 @@ export struct HarmonyPersonDetailPage {
   }
 
   private gridColumnsTemplate(): string {
-    return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
+    return HarmonyAdaptiveLayout.posterGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp));
   }
 
   build() {
@@ -2181,7 +2181,7 @@ export struct HarmonyMediaSeasonDetailPage {
                 }
               }, (ep: MpTmdbEpisodeItem) => `season_ep_${ep.seasonNumber}_${ep.episodeNumber}_${this.isEpisodeInLib(ep.episodeNumber)}`)
             }
-            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(12)
             .width('100%')

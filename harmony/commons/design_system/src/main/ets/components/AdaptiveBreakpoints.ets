@@ -419,8 +419,9 @@ export class HarmonyAdaptiveLayout {
     return parts.join(' ');
   }
 
+  /** 卡片网格列数（基于扣除侧栏后的真实内容宽度：>= 600vp 展开双列以适配大折叠展开态与平板，其余单列）。 */
   static cardGridColumns(widthVp: number): number {
-    return widthVp >= 740 ? 2 : 1;
+    return widthVp >= 600 ? 2 : 1;
   }
 
   /** 卡片网格列模板字符串（宽屏 2 列，窄屏 1 列）。 */

@@ -3150,7 +3150,7 @@ export struct HarmonyLibraryPage {
         .onReachEnd(() => {
           if (!this.historyReadError && !this.historyNextError) { this.loadHistoryPage(false); }
         })
-        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(10)
         .rowsGap(10)
         .padding({ left: 16, right: 16, bottom: 40 })

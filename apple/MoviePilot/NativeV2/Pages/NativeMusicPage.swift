@@ -54,6 +54,8 @@ struct NativeMusicPage: View {
 @MainActor
 struct NativeMusicExploreSection: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @Environment(\.colorScheme) private var colorScheme
   let session: NativeSession
   var searchText: String = ""
   var reloadToken: Int = 0
@@ -132,24 +134,10 @@ struct NativeMusicExploreSection: View {
           Button {
             selectedFeed = feed
           } label: {
-            Text(feed.rawValue)
-              .font(.caption.weight(active ? .semibold : .medium))
-              .foregroundStyle(active ? .white : .primary.opacity(0.75))
-              .padding(.horizontal, 12)
-              .padding(.vertical, 6.5)
-              .background {
-                Capsule()
-                  .fill(
-                    active
-                      ? Color(red: 0.56, green: 0.40, blue: 0.86).opacity(0.72)
-                      : .primary.opacity(0.08)
-                  )
-                  .overlay {
-                    Capsule().strokeBorder(.primary.opacity(active ? 0.28 : 0.12), lineWidth: 0.6)
-                  }
-              }
+            NativeAdaptivePill(feed.rawValue, isSelected: active)
           }
           .buttonStyle(.plain)
+          .accessibilityAddTraits(active ? .isSelected : [])
           .accessibilityIdentifier("native-music-feed-\(feed.rawValue)")
         }
       }
@@ -301,6 +289,8 @@ struct NativeMusicExploreSection: View {
 @MainActor
 struct NativeMusicAlbumDetailPage: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @Environment(\.colorScheme) private var colorScheme
   let session: NativeSession
   let seed: NativeMusicCardItem
 
@@ -471,10 +461,13 @@ struct NativeMusicAlbumDetailPage: View {
     .frame(maxWidth: .infinity)
   }
 
-  /// 订阅操作条。
+  /// 订阅操作条（与影视详情页主按钮风格对齐，按底色亮度自动派生高对比前景）。
   @ViewBuilder
   private var actionBar: some View {
     if canSubscribe && !seed.mediaID.isEmpty {
+      let buttonBackground = isSubscribed ? NativeTheme.success : appearance.accentColor
+      let buttonForeground = NativeTheme.onAccentForeground(
+        for: buttonBackground, colorScheme: colorScheme)
       HStack(spacing: 12) {
         Button {
           if isSubscribed {
@@ -485,22 +478,18 @@ struct NativeMusicAlbumDetailPage: View {
         } label: {
           HStack(spacing: 8) {
             if isMutatingSubscribe {
-              ProgressView().controlSize(.small).tint(.primary)
+              ProgressView().controlSize(.small).tint(buttonForeground)
             } else {
               Image(systemName: isSubscribed ? "checkmark.circle.fill" : "plus.circle.fill")
             }
             Text(isSubscribed ? "已订阅专辑" : "订阅专辑").font(.headline)
           }
-          .foregroundStyle(.primary)
+          .foregroundStyle(buttonForeground)
           .frame(maxWidth: .infinity, minHeight: 48)
           .background {
             Capsule()
-              .fill(
-                isSubscribed
-                  ? Color(red: 0.28, green: 0.62, blue: 0.48).opacity(0.75)
-                  : Color(red: 0.56, green: 0.40, blue: 0.86).opacity(0.84)
-              )
-              .overlay { Capsule().strokeBorder(.primary.opacity(0.24), lineWidth: 0.7) }
+              .fill(buttonBackground)
+              .overlay { Capsule().strokeBorder(buttonForeground.opacity(0.20), lineWidth: 0.7) }
           }
         }
         .buttonStyle(.plain)
@@ -569,7 +558,7 @@ struct NativeMusicAlbumDetailPage: View {
                 }
                 Image(systemName: "play.circle")
                   .font(.subheadline)
-                  .foregroundStyle(Color(red: 0.80, green: 0.68, blue: 1.0))
+                  .foregroundStyle(appearance.accentColor)
               }
               .padding(.horizontal, 14)
               .padding(.vertical, 11)
@@ -733,6 +722,8 @@ struct NativeMusicAlbumDetailPage: View {
 @MainActor
 struct NativeMusicArtistDetailPage: View {
   @EnvironmentObject private var policyStore: NativeGlobalUserPolicyStore
+  @ObservedObject private var appearance = NativeAppearanceStore.shared
+  @Environment(\.colorScheme) private var colorScheme
   let session: NativeSession
   let artistID: String
   let artistName: String

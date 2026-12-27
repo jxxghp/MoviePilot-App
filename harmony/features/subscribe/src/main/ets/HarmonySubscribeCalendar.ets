@@ -288,7 +288,7 @@ export struct HarmonySubscribeCalendar {
               .onClick(() => this.onOpenSubscription(item.subscription))
             }, (item: MpCalendarEpisodeItem) => item.id)
           }
-          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
           .columnsGap(12)
           .rowsGap(12)
           .padding({ left: 16, right: 16, top: 4, bottom: this.bottomPadding })

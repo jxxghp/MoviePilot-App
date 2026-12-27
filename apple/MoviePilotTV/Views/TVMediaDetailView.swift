@@ -29,15 +29,22 @@ struct TVMediaDetailView: View {
   @State private var selectedSourceIndex: Int = 0
   @State private var focusedArtworkBackdrop: String?
 
+  /// 区分详情页首屏的播放、订阅和导航焦点。
   @State private var isFavorited = false
   @State private var isPlayed = false
   @State private var isSubscribed = false
   @State private var subscribeRecordID: Int?
   @State private var confirmCancelSubscribe = false
   @State private var isMutating = false
+  private enum HeroFocus: Hashable {
+    case primary
+    case secondary
+  }
+
   @State private var isLoading = true
   @State private var toastMessage: String?
   @State private var toastIsError = false
+  @FocusState private var heroFocus: HeroFocus?
 
   // MARK: - Derived Identity & Presentation
 
@@ -185,7 +192,7 @@ struct TVMediaDetailView: View {
       )
 
       ScrollView(.vertical, showsIndicators: false) {
-        VStack(alignment: .leading, spacing: 48) {
+        VStack(alignment: .leading, spacing: 34) {
           heroStage
 
           // 合集（BoxSet）内含影片海报墙
@@ -254,6 +261,8 @@ struct TVMediaDetailView: View {
     }
     .task(id: card.id) {
       await loadDetail()
+      try? await Task.sleep(for: .milliseconds(60))
+      heroFocus = .primary
     }
   }
 
@@ -316,24 +325,24 @@ struct TVMediaDetailView: View {
         .padding(.vertical, 9)
         .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.08, rimOpacity: 0.22, shadowOpacity: 0.24)
       }
-      .padding(.top, 46)
+      .padding(.top, 64)
 
-      Spacer(minLength: 130)
+      Spacer(minLength: 28)
 
       // 单行克制元数据（自动防悬空分隔符）
       heroMetadataRow
 
       Text(titleText)
-        .font(.system(size: 60, weight: .bold))
+        .font(.system(size: 52, weight: .bold))
         .foregroundStyle(.white)
         .lineLimit(2)
         .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
 
       Text(overviewText)
-        .font(.system(size: 21))
-        .foregroundStyle(Color.white.opacity(0.78))
-        .lineSpacing(5)
-        .lineLimit(3)
+        .font(.system(size: 20))
+        .foregroundStyle(Color.white.opacity(0.82))
+        .lineSpacing(4)
+        .lineLimit(2)
         .frame(maxWidth: 880, alignment: .leading)
 
       // 影院操作栏
@@ -347,6 +356,7 @@ struct TVMediaDetailView: View {
             Label(primaryPlayTitle, systemImage: "play.fill")
           }
           .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 15))
+          .focused($heroFocus, equals: .primary)
         }
 
         if effectiveMediaSources.count > 1 {
@@ -367,6 +377,7 @@ struct TVMediaDetailView: View {
               Label("取消订阅", systemImage: "bookmark.slash")
             }
             .buttonStyle(TVPillButtonStyle(variant: .destructive, horizontalPadding: 26, verticalPadding: 15))
+            .focused($heroFocus, equals: isMediaServerEntry ? .secondary : .primary)
             .disabled(isMutating)
           } else {
             Button {
@@ -381,6 +392,7 @@ struct TVMediaDetailView: View {
                 verticalPadding: 15
               )
             )
+            .focused($heroFocus, equals: isMediaServerEntry ? .secondary : .primary)
             .disabled(isMutating)
           }
         }
@@ -416,8 +428,8 @@ struct TVMediaDetailView: View {
       .padding(.top, 10)
     }
     .padding(.horizontal, 84)
-    .padding(.bottom, 16)
-    .frame(minHeight: 600, alignment: .bottomLeading)
+    .padding(.bottom, 12)
+    .frame(minHeight: 450, alignment: .bottomLeading)
   }
 
   private var heroMetadataRow: some View {
@@ -622,39 +634,20 @@ struct TVMediaDetailView: View {
   // MARK: - Cast & Tech Specs
 
   private func castSection(_ actors: [MediaServerPersonDTO]) -> some View {
-    VStack(alignment: .leading, spacing: 20) {
+    VStack(alignment: .leading, spacing: 18) {
       TVSectionHeader(title: "演职人员")
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: 28) {
           ForEach(actors.prefix(12), id: \.name) { person in
-            VStack(spacing: 12) {
-              TVRemoteImage(
-                url: TVMediaAPI.imageURL(raw: person.image, maxWidth: 240),
-                authToken: session.activeToken,
-                instanceOrigin: session.activeOrigin,
-                fallbackIcon: "person.fill"
-              )
-              .frame(width: 122, height: 122)
-              .clipShape(Circle())
-              .shadow(color: .black.opacity(0.40), radius: 14, y: 6)
-
-              VStack(spacing: 3) {
-                Text(person.name)
-                  .font(.system(size: 18, weight: .semibold))
-                  .foregroundStyle(Color.white.opacity(0.92))
-                  .lineLimit(1)
-                if let role = person.role, !role.isEmpty {
-                  Text(role)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.50))
-                    .lineLimit(1)
-                }
-              }
-            }
-            .frame(width: 142)
+            TVCastPersonCard(
+              person: person,
+              authToken: session.activeToken,
+              instanceOrigin: session.activeOrigin
+            )
           }
         }
         .padding(.horizontal, 84)
+        .padding(.vertical, 22)
       }
     }
   }
@@ -700,8 +693,8 @@ struct TVMediaDetailView: View {
           }
           VStack(alignment: .leading, spacing: 5) {
             Text(spec.0)
-              .font(.system(size: 15, weight: .medium))
-              .foregroundStyle(Color.white.opacity(0.50))
+              .font(.system(size: 16, weight: .medium))
+              .foregroundStyle(Color.white.opacity(0.68))
             Text(spec.1)
               .font(.system(size: 20, weight: .semibold, design: .monospaced))
               .foregroundStyle(.white)
@@ -1106,5 +1099,57 @@ struct TVMediaDetailView: View {
         if toastMessage == text { toastMessage = nil }
       }
     }
+  }
+}
+
+/// 可遥控器聚焦的演职人员卡片：确保演职人员横栏支持 D-pad 浏览并在聚焦时提供光学缩放高亮。
+private struct TVCastPersonCard: View {
+  let person: MediaServerPersonDTO
+  let authToken: String?
+  let instanceOrigin: WebOrigin?
+  @FocusState private var isFocused: Bool
+
+  var body: some View {
+    VStack(spacing: 12) {
+      TVRemoteImage(
+        url: TVMediaAPI.imageURL(raw: person.image, maxWidth: 240),
+        authToken: authToken,
+        instanceOrigin: instanceOrigin,
+        fallbackIcon: "person.fill"
+      )
+      .frame(width: 122, height: 122)
+      .clipShape(Circle())
+      .overlay {
+        Circle()
+          .strokeBorder(
+            isFocused ? Color.white.opacity(0.95) : Color.white.opacity(0.16),
+            lineWidth: isFocused ? 3.0 : 0.75
+          )
+      }
+      .shadow(
+        color: Color.black.opacity(isFocused ? 0.62 : 0.40),
+        radius: isFocused ? 22 : 14,
+        y: isFocused ? 10 : 6
+      )
+
+      VStack(spacing: 4) {
+        Text(person.name)
+          .font(.system(size: 18, weight: isFocused ? .bold : .semibold))
+          .foregroundStyle(isFocused ? .white : Color.white.opacity(0.92))
+          .lineLimit(1)
+        if let role = person.role, !role.isEmpty {
+          Text(role)
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(isFocused ? Color.white.opacity(0.86) : Color.white.opacity(0.70))
+            .lineLimit(1)
+        }
+      }
+    }
+    .frame(width: 148)
+    .padding(.vertical, 8)
+    .scaleEffect(isFocused ? 1.08 : 1.0)
+    .animation(.spring(response: 0.24, dampingFraction: 0.80), value: isFocused)
+    .focusable(true)
+    .focused($isFocused)
   }
 }

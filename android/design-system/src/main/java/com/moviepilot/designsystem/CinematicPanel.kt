@@ -31,6 +31,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,8 +42,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -78,10 +82,11 @@ fun CinematicPanel(
         ((cornerRadius.value + colors.cardRadiusDp) / 2f).coerceIn(12f, 26f).dp
     }
     val shape = RoundedCornerShape(resolvedRadius)
-    val containerColor = if (elevatedBlur) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+    val insideSheet = LocalInsideSheet.current
+    val containerColor = when {
+        elevatedBlur -> MaterialTheme.colorScheme.surfaceContainerHigh
+        insideSheet -> MaterialTheme.colorScheme.surfaceContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
     }
 
     Box(
@@ -219,6 +224,7 @@ fun NativeGlassSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = colors.textPrimary,
         scrimColor = Color.Black.copy(alpha = if (colors.isDark) 0.54f else 0.32f),
+        contentWindowInsets = { contentWindowInsets },
         dragHandle = {
             Box(
                 modifier = Modifier
@@ -235,6 +241,15 @@ fun NativeGlassSheet(
             }
         },
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val dialogWindow = (dialogView.parent as? DialogWindowProvider)?.window
+            if (dialogWindow != null) {
+                val controller = WindowCompat.getInsetsController(dialogWindow, dialogView)
+                controller.isAppearanceLightStatusBars = !colors.isDark
+                controller.isAppearanceLightNavigationBars = !colors.isDark
+            }
+        }
         androidx.compose.runtime.CompositionLocalProvider(LocalInsideSheet provides true) {
             Column(
                 modifier = Modifier

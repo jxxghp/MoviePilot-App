@@ -41,6 +41,9 @@ data class MediaCardItem(
     @SerialName("tvdb_id") val tvdbId: String? = null,
     @SerialName("mediaid_prefix") val mediaIdPrefix: String? = null,
     @SerialName("media_id") val mediaId: String? = null,
+    @SerialName("collection_id") val collectionId: String? = null,
+    @SerialName("music_type") val musicType: String? = null,
+    @SerialName("album_id") val albumId: String? = null,
     val season: Int? = null,
     val serverItemId: String? = null,
     val serverName: String? = null,
@@ -66,6 +69,8 @@ data class MediaCardItem(
     /** 稳定业务标识。 */
     val resolvedId: String
         get() = serverItemId?.takeIf { it.isNotBlank() }?.let { "${serverName.orEmpty()}:$it" }
+            ?: collectionId?.takeIf { it.isNotBlank() }?.let { "collection:$it" }
+            ?: albumId?.takeIf { it.isNotBlank() }
             ?: mediaId ?: tmdbId?.toString() ?: doubanId ?: bangumiId?.toString() ?: title
 
     /** 仅剧集或季使用已有未看集数；缺失、非法值和电影均不显示数字。 */

@@ -61,7 +61,7 @@ struct TVCalendarView: View {
                 .foregroundStyle(.white)
               Text("本周 \(TVFormatters.count(entries.count)) 条播出排期")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.54))
+                .foregroundStyle(Color.white.opacity(0.68))
                 .monospacedDigit()
             }
 
@@ -100,7 +100,7 @@ struct TVCalendarView: View {
             .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.26)
           }
 
-          // 7 日一体化 Liquid Glass 周历条（无生硬网格框线）
+          // 7 日一体化 Liquid Glass 周历条（清晰区分「选中日」品牌高亮与「焦点日」白环浮起，杜绝视觉倒置）
           HStack(spacing: 14) {
             ForEach(weekDays, id: \.self) { day in
               let isSelected = calendar.isDate(day, inSameDayAs: selectedDate)
@@ -111,29 +111,29 @@ struct TVCalendarView: View {
               } label: {
                 VStack(spacing: 8) {
                   Text("周\(Self.weekdayChar(calendar.component(.weekday, from: day)))")
-                    .font(.system(size: 16, weight: .medium))
-                    .opacity(0.68)
+                    .font(.system(size: 17, weight: .semibold))
+                    .opacity(isSelected ? 0.94 : 0.74)
                   Text("\(calendar.component(.day, from: day))")
                     .font(.system(size: 36, weight: .bold))
                     .monospacedDigit()
-                  HStack(spacing: 5) {
+                  HStack(spacing: 6) {
                     if count > 0 {
                       Circle()
                         .fill(prefs.accentColor)
-                        .frame(width: 6, height: 6)
+                        .frame(width: 7, height: 7)
                       Text("\(count) 项")
-                        .font(.system(size: 14, weight: .semibold))
-                        .opacity(0.84)
+                        .font(.system(size: 16, weight: .semibold))
+                        .opacity(0.90)
                     } else if isToday {
                       Circle()
                         .fill(Color(hex: 0xFFD98A))
-                        .frame(width: 6, height: 6)
+                        .frame(width: 7, height: 7)
                       Text("今天")
-                        .font(.system(size: 14, weight: .semibold))
-                        .opacity(0.84)
+                        .font(.system(size: 16, weight: .semibold))
+                        .opacity(0.90)
                     } else {
                       Text(" ")
-                        .font(.system(size: 14))
+                        .font(.system(size: 16))
                     }
                   }
                 }
@@ -141,15 +141,14 @@ struct TVCalendarView: View {
                 .padding(.vertical, 20)
               }
               .buttonStyle(
-                TVGlassRowButtonStyle(
-                  cornerRadius: 22,
+                TVCalendarDayButtonStyle(
                   isSelected: isSelected,
-                  focusScale: 1.05
+                  accentColor: prefs.accentColor
                 )
               )
             }
           }
-          .padding(10)
+          .padding(14)
           .tvLiquidGlass(cornerRadius: 28, tintOpacity: 0.05, rimOpacity: 0.18, shadowOpacity: 0.28)
 
           // 当日播出
@@ -179,10 +178,10 @@ struct TVCalendarView: View {
               HStack(spacing: 16) {
                 Image(systemName: "calendar")
                   .font(.system(size: 28, weight: .light))
-                  .foregroundStyle(Color.white.opacity(0.45))
+                  .foregroundStyle(Color.white.opacity(0.68))
                 Text("当天暂无订阅剧集更新，可在下方浏览本周全部播出排期。")
                   .font(.system(size: 20))
-                  .foregroundStyle(Color.white.opacity(0.62))
+                  .foregroundStyle(Color.white.opacity(0.74))
               }
               .padding(30)
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -290,8 +289,8 @@ struct TVCalendarView: View {
               .filter { !$0.isEmpty }
               .joined(separator: " · ")
           )
-          .font(.system(size: 14, weight: .semibold))
-          .opacity(0.62)
+          .font(.system(size: 16, weight: .semibold))
+          .opacity(0.72)
           .monospacedDigit()
 
           Text(sub?.name ?? "未知订阅")
@@ -300,8 +299,8 @@ struct TVCalendarView: View {
 
           if !subtitle.isEmpty {
             Text(subtitle)
-              .font(.system(size: compact ? 15 : 17))
-              .opacity(0.72)
+              .font(.system(size: compact ? 16 : 18))
+              .opacity(0.76)
               .lineLimit(2)
           }
         }
@@ -367,6 +366,80 @@ struct TVCalendarView: View {
     case 5: "四"
     case 6: "五"
     default: "六"
+    }
+  }
+}
+
+/// 日历周条专用按钮样式：解耦「选中日」与「焦点日」状态，防止聚焦未选日期抢占选中视觉主导权。
+private struct TVCalendarDayButtonStyle: ButtonStyle {
+  let isSelected: Bool
+  let accentColor: Color
+
+  /// 根据选中日和遥控器焦点设置日历样式。
+  func makeBody(configuration: Configuration) -> some View {
+    TVCalendarDayWrapper(
+      configuration: configuration,
+      isSelected: isSelected,
+      accentColor: accentColor
+    )
+  }
+
+  /// 单独响应焦点变化，保留选中日期标识。
+  private struct TVCalendarDayWrapper: View {
+    let configuration: Configuration
+    let isSelected: Bool
+    let accentColor: Color
+    @Environment(\.isFocused) private var isFocused
+
+    var body: some View {
+      let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+      configuration.label
+        .foregroundStyle(isFocused && isSelected ? Color(hex: 0x0A0C12) : .white)
+        .background {
+          if isFocused && isSelected {
+            shape
+              .fill(Color.white)
+              .overlay {
+                shape.strokeBorder(accentColor, lineWidth: 2.5)
+              }
+              .shadow(color: accentColor.opacity(0.42), radius: 18, y: 8)
+          } else if isFocused {
+            ZStack {
+              shape.fill(.ultraThinMaterial)
+              shape.fill(Color.white.opacity(0.20))
+            }
+            .overlay {
+              shape.strokeBorder(Color.white.opacity(0.92), lineWidth: 2.5)
+            }
+            .shadow(color: Color.white.opacity(0.24), radius: 14, y: 4)
+          } else if isSelected {
+            ZStack {
+              shape.fill(.ultraThinMaterial)
+              shape.fill(
+                LinearGradient(
+                  colors: [accentColor.opacity(0.46), accentColor.opacity(0.24)],
+                  startPoint: .topLeading,
+                  endPoint: .bottomTrailing
+                )
+              )
+            }
+            .overlay {
+              shape.strokeBorder(accentColor.opacity(0.90), lineWidth: 2.0)
+            }
+            .shadow(color: accentColor.opacity(0.28), radius: 14, y: 6)
+          } else {
+            ZStack {
+              shape.fill(.ultraThinMaterial)
+              shape.fill(Color.white.opacity(0.05))
+            }
+            .overlay {
+              shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+            }
+          }
+        }
+        .scaleEffect(configuration.isPressed ? 0.97 : (isFocused ? 1.05 : 1.0))
+        .animation(.spring(response: 0.22, dampingFraction: 0.82), value: isFocused)
+        .animation(.easeInOut(duration: 0.18), value: isSelected)
     }
   }
 }

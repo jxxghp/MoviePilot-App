@@ -61,6 +61,7 @@ struct NativeAppearanceSettingsPage: View {
             }
           }
           .buttonStyle(.plain)
+          .accessibilityAddTraits(selected ? .isSelected : [])
           .accessibilityIdentifier("native-appearance-mode-\(option.rawValue)")
         }
       }
@@ -83,10 +84,37 @@ struct NativeAppearanceSettingsPage: View {
     }
   }
 
-  /// 背景过渡颜色分区：6 款预设多段渐变，仅选中「自定义」时平滑展开起/中/止三色拾色器。
+  /// 背景过渡颜色分区：6 款预设多段渐变；开启 OLED 纯黑模式时提示深色下背景预设暂不生效。
   private var backgroundGradientSection: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    let oledOverridesDarkBackground = appearance.mode != .light && appearance.pureBlackDark
+    return VStack(alignment: .leading, spacing: 10) {
       sectionHeader("背景过渡颜色")
+      if oledOverridesDarkBackground {
+        HStack(spacing: 8) {
+          Image(systemName: "info.circle.fill")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(NativeTheme.warning)
+          Text(
+            appearance.mode == .dark
+              ? "已开启 OLED 纯黑模式，当前深色画布固定纯黑，背景过渡预设暂不生效。"
+              : "已开启 OLED 纯黑模式，深色外观下背景预设不生效（浅色外观仍正常生效）。"
+          )
+          .font(.caption)
+          .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+          RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(NativeTheme.warning.opacity(colorScheme == .dark ? 0.12 : 0.10))
+            .overlay {
+              RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(NativeTheme.warning.opacity(0.28), lineWidth: 0.6)
+            }
+        }
+        .accessibilityIdentifier("native-appearance-oled-bg-notice")
+      }
       LazyVGrid(
         columns: Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: 3),
         spacing: 10
@@ -127,6 +155,8 @@ struct NativeAppearanceSettingsPage: View {
             }
           }
           .buttonStyle(.plain)
+          .opacity(oledOverridesDarkBackground && colorScheme == .dark ? 0.52 : 1.0)
+          .accessibilityAddTraits(selected ? .isSelected : [])
           .accessibilityIdentifier("native-appearance-bg-\(preset.rawValue)")
         }
       }
@@ -143,7 +173,7 @@ struct NativeAppearanceSettingsPage: View {
             .font(.subheadline.weight(.medium))
             .foregroundStyle(.primary.opacity(0.82))
 
-          HStack(spacing: 12) {
+          HStack(spacing: 4) {
             ForEach(NativeAccentPreset.allCases.filter { $0 != .custom }) { preset in
               let selected = appearance.accentPreset == preset
               Button {
@@ -164,9 +194,12 @@ struct NativeAppearanceSettingsPage: View {
                       .foregroundStyle(.white)
                   }
                 }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
               .accessibilityLabel(preset.title)
+              .accessibilityAddTraits(selected ? .isSelected : [])
               .accessibilityIdentifier("native-appearance-accent-\(preset.rawValue)")
             }
             Spacer(minLength: 0)

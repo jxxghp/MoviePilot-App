@@ -3,7 +3,6 @@ package com.moviepilot.tv
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,7 +85,8 @@ fun TvSubscribeScreen(
     val filtered = remember(items, filter) {
         when (filter) {
             "电影" -> items.filter { it.type == "电影" }
-            "电视剧" -> items.filter { it.type != "电影" }
+            "电视剧" -> items.filter { it.type == "电视剧" }
+            "音乐" -> items.filter { it.type == "音乐" }
             else -> items
         }
     }
@@ -104,7 +104,7 @@ fun TvSubscribeScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             TvSegmentedBar(
-                items = listOf("全部", "电视剧", "电影"),
+                items = listOf("全部", "电视剧", "电影", "音乐"),
                 selected = filter,
                 labelOf = { it },
                 onSelect = { filter = it },
@@ -131,7 +131,6 @@ fun TvSubscribeScreen(
                         .background(if (refreshFocused) Color.White else TvPalette.GlassCapsule)
                         .border(0.8.dp, if (refreshFocused) Color.White else TvPalette.Hairline, CircleShape)
                         .onFocusChanged { refreshFocused = it.isFocused }
-                        .focusable()
                         .clickable { reload() },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -181,7 +180,6 @@ fun TvSubscribeScreen(
                             subtitle = subLine,
                             imageUrl = sub.poster ?: sub.backdrop,
                             badge = if (sub.vote > 0.0) "★ ${"%.1f".format(sub.vote)}" else "",
-                            topStartBadge = sub.date.take(10),
                             bottomProgressFraction = frac,
                             onFocused = { onBackdropChanged(sub.backdrop?.takeIf { it.isNotBlank() } ?: sub.poster) },
                             onClick = { onSelectSubscription(sub) },
@@ -214,10 +212,10 @@ fun TvCalendarScreen(
         (0..6).map { start.plusDays(it.toLong()) }
     }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, weekOffset) {
         loading = true
         entries = runCatching {
-            repository.fetchSubscribeCalendar(start = today.minusDays(6), end = today.plusDays(30))
+            repository.fetchSubscribeCalendar(start = weekDays.first(), end = weekDays.last())
         }.getOrDefault(emptyList())
         val first = entries.firstOrNull()
         onBackdropChanged(first?.poster)
@@ -313,7 +311,6 @@ fun TvCalendarScreen(
                         .background(bg)
                         .border(0.7.dp, if (isSelected || focused) Color.White else Color(0x14FFFFFF), RoundedCornerShape(16.dp))
                         .onFocusChanged { focused = it.isFocused }
-                        .focusable()
                         .clickable { selectedDate = day }
                         .padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -408,7 +405,6 @@ private fun TvCalendarWeekChip(
             .clip(CircleShape)
             .background(bg)
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .padding(horizontal = 13.dp, vertical = 6.dp),
     ) {
@@ -438,7 +434,6 @@ private fun TvCalendarHorizontalCard(
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
-            .focusable()
             .clickable(onClick = onClick)
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),

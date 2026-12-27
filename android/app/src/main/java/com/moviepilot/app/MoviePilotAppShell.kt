@@ -1223,6 +1223,7 @@ fun MoviePilotRootShell(
     val canHandleBack = activePlayerRequest != null ||
         activeMedalShowcase != null ||
         isSwitchingServer ||
+        AndroidPluginCapsuleManager.isMiniCardExpanded ||
         (session is SessionState.Authenticated && (activeStack.isNotEmpty() || selectedTab != MainTab.Discover))
 
     BackHandler(enabled = canHandleBack) {
@@ -1242,6 +1243,9 @@ fun MoviePilotRootShell(
             isSwitchingServer -> {
                 languages.cancelPending()
                 isSwitchingServer = false
+            }
+            AndroidPluginCapsuleManager.isMiniCardExpanded -> {
+                AndroidPluginCapsuleManager.isMiniCardExpanded = false
             }
             activeStack.isNotEmpty() -> popRoute()
             selectedTab != MainTab.Discover -> selectedTabId = MainTab.Discover.id
@@ -1733,7 +1737,13 @@ fun MoviePilotRootShell(
             }
         }
     }
-    val showMiniMusicBar = (musicFeatureEnabled || bgAudioRequest?.isSessionBound == false) && bgAudioRequest != null && !isSwitchingServer && activeMedalShowcase == null && activePlayerRequest == null && !isInPipMode
+    val showMiniMusicBar = (musicFeatureEnabled || bgAudioRequest?.isSessionBound == false) &&
+        bgAudioRequest != null &&
+        !isSwitchingServer &&
+        activeMedalShowcase == null &&
+        activePlayerRequest == null &&
+        !isInPipMode &&
+        currentRoute !is AppRoute.Agent
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomOverlayInset = when {
@@ -2062,6 +2072,15 @@ fun MoviePilotRootShell(
                                                                             onOpenMedia = ::openMediaSmart,
                                                                             onOpenPerson = { pushRoute(AppRoute.PersonDetail(it)) },
                                                                             onOpenMusicAlbum = { album -> pushRoute(AppRoute.MusicAlbumDetail(album)) },
+                                                                            onOpenMusicArtist = { artistId, artistName, source ->
+                                                                                pushRoute(
+                                                                                    AppRoute.MusicArtistDetail(
+                                                                                        artistId = artistId,
+                                                                                        artistName = artistName,
+                                                                                        source = source,
+                                                                                    ),
+                                                                                )
+                                                                            },
                                                                             onPlayLibraryItem = ::startPlayback,
                                                                         )
                                                                     }
@@ -2427,7 +2446,7 @@ fun MoviePilotRootShell(
                             accountScopeKey = petScopeKey,
                             isVisible = !petHiddenByFullScreenRoute,
                             panelOpen = currentRoute is AppRoute.Agent,
-                            dockVisible = !isWideCanvas,
+                            dockVisible = showBottomNav,
                             isWideCanvas = isWideCanvas,
                             showMiniMusicBar = showMiniMusicBar,
                             onOpenAgent = { draft ->

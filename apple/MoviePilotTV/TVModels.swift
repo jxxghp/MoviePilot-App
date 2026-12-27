@@ -214,6 +214,7 @@ struct TVMediaServerBrowsePayloadDTO: Decodable, Sendable {
 
 // MARK: - 发现 / TMDB / 订阅 DTO
 
+/// 发现和搜索共享的媒体标识，优先使用后端指定的原生来源。
 struct TVDiscoverMediaDTO: Decodable, Sendable {
   let type: String?
   let title: String?
@@ -222,6 +223,7 @@ struct TVDiscoverMediaDTO: Decodable, Sendable {
   let tmdbID: TVFlexibleString?
   let doubanID: TVFlexibleString?
   let mediaID: TVFlexibleString?
+  let mediaSource: String?
   let source: String?
   let voteAverage: Double?
   let overview: String?
@@ -233,18 +235,26 @@ struct TVDiscoverMediaDTO: Decodable, Sendable {
     case enTitle = "en_title"
     case tmdbID = "tmdb_id"
     case doubanID = "douban_id"
-    case mediaID = "mediaid_prefix"
+    case mediaID = "media_id"
+    case mediaSource = "media_source"
     case voteAverage = "vote_average"
     case posterPath = "poster_path"
     case backdropPath = "backdrop_path"
   }
 
+  /// 旧接口未返回原生标识时再尝试 TMDB 或豆瓣字段。
   func toCard() -> TVMediaCard? {
     let rawTMDB = tmdbID?.value ?? ""
     let rawDouban = doubanID?.value ?? ""
-    let resolvedSource =
-      !rawTMDB.isEmpty ? "themoviedb" : (!rawDouban.isEmpty ? "douban" : (source ?? "themoviedb"))
-    let resolvedID = !rawTMDB.isEmpty ? rawTMDB : rawDouban
+    let resolvedSource: String
+    let resolvedID: String
+    if let origin = mediaSource ?? source, !origin.isEmpty, let id = mediaID?.value, !id.isEmpty {
+      resolvedSource = origin
+      resolvedID = id
+    } else {
+      resolvedSource = rawTMDB.isEmpty ? "douban" : "themoviedb"
+      resolvedID = rawTMDB.isEmpty ? rawDouban : rawTMDB
+    }
     guard !resolvedID.isEmpty else { return nil }
     let mType = (type?.isEmpty == false) ? type! : "电影"
     return TVMediaCard(

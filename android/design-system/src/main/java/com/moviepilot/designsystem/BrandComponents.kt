@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -81,7 +82,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -451,6 +454,7 @@ fun NativeAdaptivePill(
 ) {
     val colors = LocalMoviePilotColors.current
     val scheme = MaterialTheme.colorScheme
+    val insideSheet = LocalInsideSheet.current
     val activeBg = if (tint != null) {
         tint.copy(alpha = if (colors.isDark) 0.28f else 0.16f)
     } else {
@@ -461,7 +465,13 @@ fun NativeAdaptivePill(
     } else {
         scheme.onSecondaryContainer
     }
-    val bgColor = if (selected) activeBg else scheme.surfaceContainerLow
+    val bgColor = if (selected) {
+        activeBg
+    } else if (insideSheet) {
+        scheme.surfaceContainerHigh
+    } else {
+        scheme.surfaceContainerLow
+    }
     val fgColor = if (selected) activeFg else colors.textSecondary
     val borderColor = if (selected) activeFg.copy(alpha = 0.42f) else colors.borderSubtle
 
@@ -472,7 +482,7 @@ fun NativeAdaptivePill(
             .clip(CircleShape)
             .background(bgColor, CircleShape)
             .border(0.8.dp, borderColor, CircleShape)
-            .clickable(enabled = enabled, onClick = onClick)
+            .selectable(selected = selected, enabled = enabled, onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -499,6 +509,7 @@ fun NativeAdaptivePill(
             color = fgColor,
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -1489,6 +1500,10 @@ fun FloatingAgentMascot(
                         lastShakeTurnMs = now
                     }
                 }
+            }
+            .semantics {
+                contentDescription = "打开智能助手"
+                role = Role.Button
             }
             .clickable {
                 if (effectiveDocked) {

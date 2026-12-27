@@ -1490,6 +1490,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private weak var videoAirPlayPicker: AVRoutePickerView?
   /// 首帧尚未就绪或正在切核时只展示返回、标题与加载动画。
   private var videoReadyForControls = false
+  /// 视频进入播放态但迟迟未出首帧时的时钟起点，用于 1.8 秒后触发软解兜底。
+  private var playingWithoutFrameBaselineMs: Int?
   private var videoControlsLeadingConstraint: NSLayoutConstraint?
   private var videoLayoutIsCompact: Bool?
   private var videoTopBarIsLandscape: Bool?
@@ -4048,6 +4050,7 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     engine = nextEngine
     currentLoadedSource = source
     currentEngineFailed = false
+    playingWithoutFrameBaselineMs = nil
     if !isAudioPlayback {
       videoReadyForControls = false
       updateVideoLoadingChrome()
@@ -5291,14 +5294,38 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
     if duration > 0 { lastObservedDurationMs = duration }
     if isPlaying {
       hasPlayedCurrentItem = true
+      if !isAudioPlayback, let engine {
+        if engine.hasRenderedFrame {
+          playingWithoutFrameBaselineMs = nil
+        } else if !PlaybackEnginePreferences.forcesSoftwareDecoding && !engine.isUsingSoftwareDecode
+        {
+          if let baseline = playingWithoutFrameBaselineMs {
+            if current < baseline {
+              playingWithoutFrameBaselineMs = current
+            } else if current - baseline >= 1_800 {
+              playingWithoutFrameBaselineMs = nil
+              if engine.retryWithSoftwareDecode(fromPositionMs: current) {
+                videoReadyForControls = false
+                loading.startAnimating()
+                updateVideoLoadingChrome()
+              }
+            }
+          } else {
+            playingWithoutFrameBaselineMs = current
+          }
+        }
+      }
       applyDefaultRateIfNeeded()
       applyTrackPreferencesIfReady()
       reportPlaybackEvent(.tick, positionOverrideMs: current, isPausedOverride: false)
     } else if hasPlayedCurrentItem && !resumeDecisionPending {
+      playingWithoutFrameBaselineMs = nil
       // 暂停态也持续由状态机驱动 12s 保活心跳及 15 分钟自动释放会话
       reportPlaybackEvent(
         .tick, positionOverrideMs: current > 0 ? current : lastObservedPositionMs,
         isPausedOverride: true)
+    } else {
+      playingWithoutFrameBaselineMs = nil
     }
 
     if !isAudioPlayback {

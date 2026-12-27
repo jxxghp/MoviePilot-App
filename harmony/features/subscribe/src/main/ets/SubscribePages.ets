@@ -126,6 +126,7 @@ export struct HarmonySubscriptionsPage {
   @State private mainTabIndex: number = 0;
   @State private squareModeIndex: number = 0; // 0: 热门电影, 1: 热门剧集, 2: 社区分享
   @State private filter: string = '全部';
+  @State private subscriptionQuery: string = '';
   @State private loading: boolean = true;
   @State private popularItems: MpPopularSubscription[] = [];
   @State private popularMovieFilters: MpPopularSubscriptionFilters = defaultPopularFilters();
@@ -941,12 +942,13 @@ export struct HarmonySubscriptionsPage {
 
   /** 根据当前媒体筛选与音乐可用状态展示订阅列表。 */
   private filteredItems(): MpSubscribeItem[] {
-    if (this.filter === '全部') { return this.items.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type)); }
-    return this.items.filter((i: MpSubscribeItem) => i.type === this.filter);
+    const q = this.subscriptionQuery.trim().toLowerCase();
+    return this.items.filter((item: MpSubscribeItem) => MoviePilotRepository.allowsMediaType(item.type) &&
+      (this.filter === '全部' || item.type === this.filter) && (!q || item.name.toLowerCase().includes(q)));
   }
 
   private posterColumnsTemplate(): string {
-    return HarmonyAdaptiveLayout.posterGridTemplate(this.windowWidthVp);
+    return HarmonyAdaptiveLayout.posterGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp));
   }
 
   private async triggerSubSearch(sub: MpSubscribeItem): Promise<void> {
@@ -1408,7 +1410,7 @@ export struct HarmonySubscriptionsPage {
               }, (st: string) => `file_st_${st}_${(this.loadingFiles && !this.filesInfo) ? 'ld' : this.countEpisodesByFileStatus(st)}`)
             }
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
           .width('100%')
 
@@ -1656,7 +1658,7 @@ export struct HarmonySubscriptionsPage {
       }
       .padding({ left: 16, right: 16 })
     }
-    .scrollable(ScrollDirection.Horizontal)
+    .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
     .scrollBar(BarState.Off)
     .align(Alignment.Start)
     .width('100%')
@@ -1844,7 +1846,7 @@ export struct HarmonySubscriptionsPage {
       if (!this.loadingPopular && (this.popularHasMore || this.failedPopularPage > 0)) {
         ForEach([this.nextPopularPage], (page: number) => {
           GridItem() { this.communityPageFooter(true) }
-            .columnStart(0).columnEnd(HarmonyAdaptiveLayout.posterGridColumns(this.windowWidthVp) - 1)
+            .columnStart(0).columnEnd(HarmonyAdaptiveLayout.posterGridColumns(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)) - 1)
             .onVisibleAreaChange([0.5], (visible: boolean) => {
               if (visible && page === this.nextPopularPage) { this.loadPopularPage(false); }
             })
@@ -2064,7 +2066,7 @@ export struct HarmonySubscriptionsPage {
             }
           }, (sub: MpSubscribeItem) => `hist_${this.historyTypeIndex}_${sub.id}`)
         }
-        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+        .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
         .columnsGap(12)
         .rowsGap(12)
         .padding({ left: 16, right: 16, top: 4, bottom: 44 })
@@ -2197,8 +2199,12 @@ export struct HarmonySubscriptionsPage {
             }
             .padding({ left: 16, right: 16 })
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
+
+          TextInput({ placeholder: '搜索我的订阅', text: this.subscriptionQuery })
+            .width('92%').cancelButton({ style: CancelButtonStyle.INPUT })
+            .onChange((value: string) => { this.subscriptionQuery = value; })
 
           if (this.loading && this.items.length === 0) {
             HarmonyPosterRowCardGridSkeleton({
@@ -2228,19 +2234,22 @@ export struct HarmonySubscriptionsPage {
             Grid(this.mineGridScroller) {
               ForEach(this.filteredItems(), (sub: MpSubscribeItem) => {
                 GridItem() {
-                  Column() {
+                  Stack({ alignContent: Alignment.TopEnd }) {
                     HarmonySubscribeRowCard({
                       sub: sub,
                       airRefreshToken: this.airRefreshToken
                     })
-                  }
-                  .width('100%')
-                  .onClick(() => { this.openFilesSheet(sub); })
-                  .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
+                    .width('100%')
+                    .onClick(() => { this.openFilesSheet(sub); })
+                    .bindContextMenu(this.subscribeCardMenuBuilder(sub), ResponseType.LongPress)
+                    Button('•••').width(44).height(44).fontColor(Color.White)
+                      .backgroundColor('#99000000').accessibilityText('管理订阅 ' + sub.name)
+                      .bindMenu(this.subscribeCardMenuBuilder(sub))
+                  }.width('100%')
                 }
               }, (sub: MpSubscribeItem) => `${sub.id}_${sub.state}_${sub.season}_${sub.hasSeason ? 1 : 0}_${sub.totalEpisode}_${sub.lackEpisode}_${sub.completedEpisode ?? -1}_${sub.startEpisode ?? 0}_${sub.bestVersion ? 1 : 0}_${sub.episodeGroup ?? ''}_${sub.posterUrl}_${sub.backdropUrl}_${(sub.note ?? []).join(',')}`)
             }
-            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(12)
             .padding({ left: 16, right: 16, top: 4, bottom: this.showBack ? 40 : 128 })
@@ -2429,14 +2438,14 @@ export struct HarmonySubscriptionsPage {
               if (!this.loadingShares && (this.sharesHaveMore || this.failedSharePage > 0)) {
                 ForEach([this.nextSharePage], (page: number) => {
                   GridItem() { this.communityPageFooter(false) }
-                    .columnStart(0).columnEnd(HarmonyAdaptiveLayout.cardGridColumns(this.windowWidthVp) - 1)
+                    .columnStart(0).columnEnd(HarmonyAdaptiveLayout.cardGridColumns(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)) - 1)
                     .onVisibleAreaChange([0.5], (visible: boolean) => {
                       if (visible && page === this.nextSharePage) { this.loadSharePage(false); }
                     })
                 }, (page: number): string => `share-page-${page}`)
               }
             }
-            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+            .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
             .columnsGap(12)
             .rowsGap(10)
             .padding({ left: 16, right: 16, top: 6, bottom: this.showBack ? 40 : 128 })

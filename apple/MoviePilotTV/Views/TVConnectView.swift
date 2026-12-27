@@ -9,6 +9,7 @@ struct TVConnectView: View {
   @State private var manualUsername = ""
   @State private var manualPassword = ""
   @State private var showManualForm = false
+  @FocusState private var manualConnectFocused: Bool
 
   var body: some View {
     ZStack {
@@ -126,6 +127,7 @@ struct TVConnectView: View {
               Label("手动输入地址与账号", systemImage: "keyboard")
             }
             .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 32, verticalPadding: 15))
+            .focused($manualConnectFocused)
 
             if !session.accounts.isEmpty {
               Button {
@@ -152,6 +154,10 @@ struct TVConnectView: View {
     .onAppear {
       session.startLANDiscovery()
       session.startPairingServer()
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(80))
+        manualConnectFocused = true
+      }
     }
     .onDisappear {
       session.stopLANDiscovery()

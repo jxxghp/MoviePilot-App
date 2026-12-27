@@ -1142,7 +1142,7 @@ export struct HarmonyDashboardPage {
               }, (m: MpCommunityMedal) => `sw_${m.id}_${m.tier}`)
             }
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
           .width('100%')
         }
@@ -2655,7 +2655,7 @@ export struct HarmonyDiagnosticsPage {
               }, (lvl: string, idx: number) => `lvl_${idx}_${lvl}`)
             }
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
           .layoutWeight(1)
 
@@ -2831,7 +2831,7 @@ export struct HarmonyDiagnosticsPage {
                         }, (src: MpMediaSearchSource) => `msrc_${src.id}`)
                       }
                     }
-                    .scrollable(ScrollDirection.Horizontal)
+                    .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
                     .scrollBar(BarState.Off)
                     .width('100%')
                   }
@@ -2893,7 +2893,7 @@ export struct HarmonyDiagnosticsPage {
                         }, (group: MpFilterRuleGroup) => `rg_${group.name}`)
                       }
                     }
-                    .scrollable(ScrollDirection.Horizontal)
+                    .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
                     .scrollBar(BarState.Off)
                     .width('100%')
 
@@ -3394,7 +3394,7 @@ export struct HarmonyDiagnosticsPage {
               }
             }, (row: HarmonyNetTestRow) => `${row.id}_${row.tested}_${row.ok}_${row.isTesting}_${row.summary}`)
           }
-          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
           .columnsGap(10)
           .rowsGap(10)
           .padding({ left: 16, right: 16, bottom: 44 })
@@ -3467,7 +3467,7 @@ export struct HarmonyDiagnosticsPage {
               }
             }, (s: MpSchedulerItem) => s.id)
           }
-          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(this.windowWidthVp))
+          .columnsTemplate(HarmonyAdaptiveLayout.cardGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp)))
           .columnsGap(10)
           .rowsGap(10)
           .padding({ left: 16, right: 16, bottom: 44 })

@@ -198,11 +198,26 @@ export struct HarmonyEntityLogo {
 
   build() {
     if (this.dataUri.startsWith('data:image/')) {
-      Image(this.dataUri)
+      if (this.isDark && (this.kind ?? '').trim().toLowerCase() === 'site') {
+        Stack({ alignContent: Alignment.Center }) {
+          Image(this.dataUri)
+            .width(Math.max(12, this.logoSize - 4))
+            .height(Math.max(12, this.logoSize - 4))
+            .borderRadius(Math.max(2, this.cornerRadius - 1))
+            .objectFit(ImageFit.Contain)
+        }
         .width(this.logoSize)
         .height(this.logoSize)
+        .padding(2)
         .borderRadius(this.cornerRadius)
-        .objectFit(ImageFit.Contain)
+        .backgroundColor('#24FFFFFF')
+      } else {
+        Image(this.dataUri)
+          .width(this.logoSize)
+          .height(this.logoSize)
+          .borderRadius(this.cornerRadius)
+          .objectFit(ImageFit.Contain)
+      }
     } else if (this.brandedStorageMonogram() !== null) {
       Stack({ alignContent: Alignment.Center }) {
         Text(this.brandedStorageMonogram()![0])
@@ -266,7 +281,9 @@ export struct HarmonyEntityLogoPill {
         .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
         .fontColor(this.selected ? Color.White : HarmonyThemeColors.primaryText(this.isDark))
         .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
+    .constraintSize({ minHeight: 34 })
     .padding({ left: 11, right: 13, top: 7, bottom: 7 })
     .borderRadius(16)
     .backgroundColor(this.selected ? this.accentHex : HarmonyThemeColors.chipFill(this.isDark))
@@ -278,6 +295,15 @@ export struct HarmonyEntityLogoPill {
     .animation({ duration: HarmonyMotionTokens.DURATION_INSTANT, curve: HarmonyMotionTokens.CURVE_STANDARD })
     .hoverEffect(HoverEffect.Highlight)
     .focusable(true)
+    .stateStyles({
+      normal: {
+        .outline({ width: 0, color: Color.Transparent })
+      },
+      focused: {
+        .outline({ width: 2, color: this.accentHex, radius: 16 })
+      }
+    })
+    .accessibilitySelected(this.selected)
     .accessibilityText(`${this.title}${this.selected ? '，已选中' : ''}`)
     .onClick(() => this.onTap())
   }
@@ -382,6 +408,7 @@ export struct HarmonyMultiRatingsRow {
               .fontWeight(FontWeight.Bold)
               .fontColor(this.resolvedTextColor())
               .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .alignItems(VerticalAlign.Center)
         }, (b: HarmonyRatingBadgeItem) => `${b.source}_${b.label}`)

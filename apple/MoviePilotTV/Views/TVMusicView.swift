@@ -269,7 +269,12 @@ final class TVMusicPlayerController: ObservableObject {
     loopbackProxy = nil
     let playbackURL: URL
     if !url.isFileURL && !headers.isEmpty {
-      let proxy = try LoopbackAuthProxy(target: url, headers: headers, isoImage: false)
+      let proxy = try LoopbackAuthProxy(
+        target: url,
+        headers: headers,
+        isoImage: false,
+        allowSelfSignedTLS: TVSessionManager.shared.allowsPlaybackTrust(for: url)
+      )
       loopbackProxy = proxy
       playbackURL = try await Task.detached { try proxy.start() }.value
     } else {
@@ -551,6 +556,7 @@ struct TVMusicView: View {
 /// TV 全屏音乐播放器与同步滚动 LRC 歌词界面（Liquid Glass 沉浸式流光舞台）。
 struct TVFullScreenMusicPlayerView: View {
   @ObservedObject private var controller = TVMusicPlayerController.shared
+  @FocusState private var playPauseFocused: Bool
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
 
@@ -684,6 +690,7 @@ struct TVFullScreenMusicPlayerView: View {
                   .font(.system(size: 26, weight: .bold))
               }
               .buttonStyle(TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 16))
+              .focused($playPauseFocused)
 
               Button {
                 controller.nextTrack()
@@ -778,6 +785,12 @@ struct TVFullScreenMusicPlayerView: View {
     }
     .onExitCommand {
       controller.dismissPlayer()
+    }
+    .onAppear {
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(80))
+        playPauseFocused = true
+      }
     }
   }
 }

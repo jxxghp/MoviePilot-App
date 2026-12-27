@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -53,6 +54,7 @@ import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -425,18 +427,31 @@ fun SubscriptionsScreen(
         val tvCnt = items.count { it.type == "电视剧" }
         val musicCnt = items.count { it.type == "音乐" }
         val showCounts = !isLoading || items.isNotEmpty()
+        var filterKeyword by rememberSaveable { mutableStateOf("") }
         val filterChips = listOf(
             "all" to if (showCounts) "全部 ${items.count { repository.allowsMediaType(it.type) }}" else "全部",
             "movie" to if (showCounts) "电影 $movieCnt" else "电影",
             "tv" to if (showCounts) "电视剧 $tvCnt" else "电视剧",
             "music" to if (showCounts) "音乐 $musicCnt" else "音乐",
         ).filter { musicFeatureEnabled || it.first != "music" }
-        val filtered = remember(items, selectedCategory, musicFeatureEnabled) {
-            when (selectedCategory) {
+        val filtered = remember(items, selectedCategory, musicFeatureEnabled, filterKeyword) {
+            val byCategory = when (selectedCategory) {
                 "movie" -> items.filter { it.type == "电影" }
                 "tv" -> items.filter { it.type == "电视剧" }
                 "music" -> items.filter { it.type == "音乐" }
                 else -> items.filter { repository.allowsMediaType(it.type) }
+            }
+            val needle = filterKeyword.trim().lowercase()
+            if (needle.isEmpty()) {
+                byCategory
+            } else {
+                byCategory.filter { sub ->
+                    sub.name.lowercase().contains(needle) ||
+                        sub.year.lowercase().contains(needle) ||
+                        sub.username.lowercase().contains(needle) ||
+                        sub.type.lowercase().contains(needle) ||
+                        sub.description.lowercase().contains(needle)
+                }
             }
         }
 
@@ -451,6 +466,44 @@ fun SubscriptionsScreen(
                         selected = selectedCategory == key,
                         onClick = { selectedCategory = key },
                     )
+                }
+            }
+
+            // 本地关键词快速过滤条
+            CinematicPanel(
+                padding = 0.dp,
+                cornerRadius = 18.dp,
+                showsShadow = false,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = margin, end = margin, bottom = if (compactHeight) 6.dp else 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                    Box(modifier = Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        if (filterKeyword.isEmpty()) {
+                            Text("按片名、年份或订阅者过滤…", color = colors.textMuted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        BasicTextField(
+                            value = filterKeyword,
+                            onValueChange = { filterKeyword = it },
+                            singleLine = true,
+                            textStyle = TextStyle(color = colors.textPrimary, fontSize = 13.5.sp),
+                            cursorBrush = SolidColor(colors.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (filterKeyword.isNotEmpty()) {
+                        IconButton(onClick = { filterKeyword = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清除筛选关键词", tint = colors.textMuted, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
             }
 
@@ -640,6 +693,14 @@ fun SubscriptionsScreen(
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     maxLines = 1,
+                                                )
+                                            }
+                                            IconButton(onClick = { actionSheetSub = sub }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.MoreVert,
+                                                    contentDescription = "更多订阅操作",
+                                                    tint = onMediaPrimary.copy(alpha = 0.90f),
+                                                    modifier = Modifier.size(20.dp),
                                                 )
                                             }
                                         }
@@ -1752,7 +1813,7 @@ fun CalendarScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = { selectedDateStr = weekStart.minusWeeks(1).toString() }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { selectedDateStr = weekStart.minusWeeks(1).toString() }) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "上一周", tint = colors.textSecondary)
                 }
                 weekDates.forEachIndexed { idx, d ->
@@ -1804,7 +1865,7 @@ fun CalendarScreen(
                         )
                     }
                 }
-                IconButton(onClick = { selectedDateStr = weekStart.plusWeeks(1).toString() }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { selectedDateStr = weekStart.plusWeeks(1).toString() }) {
                     Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "下一周", tint = colors.textSecondary)
                 }
             }

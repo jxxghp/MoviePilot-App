@@ -243,11 +243,11 @@ object ExpressivePalettes {
             onSecondaryContainer = Color(0xFF142B59),
             outline = Color(0xFFBFC9DC),
             divider = Color(0xFFDCE3F1),
-            playerTint = Color(0xFFE6EEFA),
-            playerAccent = Color(0xFF2858A8),
-            playerOnAccent = Color(0xFFFFFFFF),
-            playerDock = Color(0xFFD6E2F6),
-            playerButtonBg = Color(0xFFCBD9F2),
+            playerTint = Color(0xFF162E54),
+            playerAccent = Color(0xFFB8D4FF),
+            playerOnAccent = Color(0xFF0A1D3D),
+            playerDock = Color(0xFF0E203E),
+            playerButtonBg = Color(0xFF234275),
         ),
     )
 
@@ -1197,8 +1197,32 @@ fun resolveMoviePilotColors(
     } else {
         tone.playerTint
     }
-    val playerAccent = if (dynamicScheme != null) dynamicScheme.onTertiaryContainer else tone.playerAccent
+    val playerAccent = if (dynamicScheme != null) {
+        if (isDark) dynamicScheme.onTertiaryContainer else dynamicScheme.tertiaryContainer
+    } else {
+        tone.playerAccent
+    }
     val playerOnAccent = playerAccent.contrastingForeground()
+    val defaultDarkMuted = when (preset.id) {
+        ExpressivePalettes.WarmTerracotta.id -> Color(0xFFB3A697)
+        ExpressivePalettes.BerryVelvet.id -> Color(0xFFB69DAA)
+        else -> Color(0xFF98A3BA)
+    }
+    val resolvedTextMuted = if (isDark) {
+        ensureMinContrast(
+            foreground = dynamicScheme?.outline ?: defaultDarkMuted,
+            background = surfHigh,
+            fallback = defaultDarkMuted,
+            minRatio = 4.5f,
+        )
+    } else {
+        ensureMinContrast(
+            foreground = Color(0xFF535C72),
+            background = surfHigh,
+            fallback = Color(0xFF475066),
+            minRatio = 4.5f,
+        )
+    }
 
     return MoviePilotColors(
         isDark = isDark,
@@ -1206,7 +1230,7 @@ fun resolveMoviePilotColors(
         palette = listOf(baseBg, surfLow, surfMid, baseBg),
         textPrimary = dynamicScheme?.onSurface ?: if (isDark) Color(0xFFF0F2F8) else Color(0xFF121622),
         textSecondary = dynamicScheme?.onSurfaceVariant ?: if (isDark) Color(0xFFB3BCCF) else Color(0xFF4B556B),
-        textMuted = if (isDark) (dynamicScheme?.outline ?: Color(0xFF818BA3)) else Color(0xFF5B647A),
+        textMuted = resolvedTextMuted,
         success = s.success.resolve(isDark),
         warning = s.warning.resolve(isDark),
         danger = dynamicScheme?.error ?: s.danger.resolve(isDark),
@@ -1244,6 +1268,23 @@ fun resolveMoviePilotColors(
         playerButtonBg = tone.playerButtonBg,
     )
 }
+
+/** 计算前景色与背景色的 WCAG 2.1 对比度比值（范围 1.0..21.0）。 */
+fun contrastRatioBetween(foreground: Color, background: Color): Float {
+    val l1 = foreground.luminance()
+    val l2 = background.luminance()
+    val lighter = maxOf(l1, l2)
+    val darker = minOf(l1, l2)
+    return (lighter + 0.05f) / (darker + 0.05f)
+}
+
+/** 校验前景色在指定底色上是否满足最低对比度要求，不满足时平滑回退到安全高对比色。 */
+internal fun ensureMinContrast(
+    foreground: Color,
+    background: Color,
+    fallback: Color,
+    minRatio: Float = 4.5f,
+): Color = if (contrastRatioBetween(foreground, background) >= minRatio) foreground else fallback
 
 private fun Color.compositeOver(background: Color): Color {
     val a = alpha.coerceIn(0f, 1f)

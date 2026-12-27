@@ -1,3 +1,4 @@
+export { LocalSearchHistory } from './src/main/ets/api/LocalSearchHistory';
 export {
   RustCoreBridge,
   NativeCoreModule,

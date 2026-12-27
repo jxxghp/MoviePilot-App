@@ -41,7 +41,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -80,6 +82,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -377,6 +382,7 @@ fun ExpressivePillTabRow(
         Box(
             modifier = itemModifier
                 .then(if (scrollable) Modifier else Modifier.fillMaxWidth())
+                .minimumInteractiveComponentSize()
                 .heightIn(min = if (compactHeight) 36.dp else 42.dp)
                 .clip(CircleShape)
                 .background(bg, CircleShape)
@@ -387,7 +393,11 @@ fun ExpressivePillTabRow(
                         Modifier
                     },
                 )
-                .clickable { onSelect(idx) }
+                .selectable(
+                    selected = selected,
+                    role = Role.Tab,
+                    onClick = { onSelect(idx) },
+                )
                 .padding(
                     horizontal = when {
                         denseEqualRow -> 10.dp
@@ -517,7 +527,15 @@ fun ExpressiveWavySlider(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(48.dp)
+            .progressSemantics(value = clamped, valueRange = 0f..1f)
+            .semantics {
+                setProgress { target ->
+                    onValueChange(target.coerceIn(0f, 1f))
+                    onValueChangeFinished()
+                    true
+                }
+            }
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 detectTapGestures { offset ->

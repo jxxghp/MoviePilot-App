@@ -1,5 +1,6 @@
 package com.moviepilot.tv
 
+import kotlinx.coroutines.isActive
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -62,17 +63,27 @@ fun TvLibraryScreen(
         loadingLibs = false
     }
 
-    LaunchedEffect(selectedLib) {
+    var sort by remember { mutableStateOf("最新") }
+    var unplayed by remember { mutableStateOf(false) }
+    var offset by remember(selectedLib, sort, unplayed) { mutableStateOf(0) }
+    var next by remember(selectedLib, sort, unplayed) { mutableStateOf(0) }
+    var previous by remember(selectedLib, sort, unplayed) { mutableStateOf(emptyList<Int>()) }
+    LaunchedEffect(selectedLib, sort, unplayed, offset) {
         val lib = selectedLib ?: return@LaunchedEffect
         loadingItems = true
         val page = runCatching {
             repository.fetchMediaServerBrowse(
                 server = lib.server,
                 libraryId = lib.id,
-                startIndex = 0,
+                sortBy = if (sort == "名称") "name" else "date_created",
+                sortOrder = if (sort == "名称") "asc" else "desc",
+                playedFilter = if (unplayed) "unplayed" else "all",
+                startIndex = offset,
                 limit = 60,
             )
         }.getOrNull()
+        if (!isActive) return@LaunchedEffect
+        next = page?.takeIf { it.hasMore && it.nextStartIndex > offset }?.nextStartIndex ?: 0
         items = page?.items.orEmpty()
         val firstBg = items.firstOrNull()?.let { it.backdrop ?: it.poster ?: it.imageUrl }
         onBackdropChanged(firstBg)
@@ -111,9 +122,23 @@ fun TvLibraryScreen(
                     selected = active,
                     labelOf = { it.name },
                     onSelect = { selectedLib = it },
+                    modifier = Modifier.weight(1f, fill = false),
                 )
 
-                Spacer(Modifier.weight(1f))
+                TvGlassPillButton(text = sort, onClick = { sort = if (sort == "名称") "最新" else "名称" })
+                TvGlassPillButton(text = if (unplayed) "未看" else "全部", onClick = { unplayed = !unplayed })
+                if (previous.isNotEmpty()) {
+                    TvGlassPillButton(text = "上一页", enabled = !loadingItems, onClick = {
+                        offset = previous.last()
+                        previous = previous.dropLast(1)
+                    })
+                }
+                if (next > offset) {
+                    TvGlassPillButton(text = "下一页", enabled = !loadingItems, onClick = {
+                        previous = previous + offset
+                        offset = next
+                    })
+                }
 
                 val countText = active.itemCount?.takeIf { it > 0 }?.let {
                     "${NumberFormat.getIntegerInstance().format(it)} 项"

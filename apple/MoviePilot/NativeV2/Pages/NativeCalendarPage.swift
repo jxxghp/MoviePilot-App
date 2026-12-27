@@ -169,14 +169,19 @@ struct NativeCalendarPage: View {
           let isToday = key == todayKey
           let isSelected = key == selectedKey
           let hasItems = activeDates.contains(key)
+          let monthNumber = calendar.component(.month, from: day)
+          let dayNumber = calendar.component(.day, from: day)
+          let weekdayText = Self.weekdayShort(calendar.component(.weekday, from: day))
+          let accessibilityDayLabel =
+            "\(monthNumber)月\(dayNumber)日 星期\(weekdayText)\(isToday ? " 今天" : "")\(hasItems ? "，有更新" : "，无更新")"
           Button {
             selectedDate = day
           } label: {
             VStack(spacing: 4) {
-              Text("\(calendar.component(.day, from: day))")
+              Text("\(dayNumber)")
                 .font(.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(isToday ? NativeTheme.danger : Color.primary)
-              Text(Self.weekdayShort(calendar.component(.weekday, from: day)))
+              Text(weekdayText)
                 .font(.caption2)
                 .foregroundStyle(
                   isToday ? NativeTheme.danger : NativeTheme.chipText)
@@ -198,6 +203,9 @@ struct NativeCalendarPage: View {
             }
           }
           .buttonStyle(.plain)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(accessibilityDayLabel)
+          .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
           .accessibilityIdentifier("native-calendar-day-\(key)")
         }
       }
@@ -224,7 +232,7 @@ struct NativeCalendarPage: View {
     )
   }
 
-  /// 紧贴日期条两侧的极简周切换箭头（无外框、无底色背景，保留舒适触控区）。
+  /// 紧贴日期条两侧的极简周切换箭头（无外框、无底色背景，保证 `>= 44×44pt` 舒适触控区）。
   private func weekShiftButton(
     symbol: String, label: String, id: String, action: @escaping () -> Void
   ) -> some View {
@@ -232,10 +240,11 @@ struct NativeCalendarPage: View {
       Image(systemName: symbol)
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(.secondary)
-        .frame(width: 28, height: 48)
+        .frame(width: 44, height: 48)
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    .padding(.horizontal, -6)
     .accessibilityLabel(label)
     .accessibilityIdentifier(id)
   }
@@ -264,7 +273,7 @@ struct NativeCalendarPage: View {
       LazyVStack(alignment: .leading, spacing: 12) {
         Text("\(selectedKey) 播出").font(.headline).accessibilityAddTraits(.isHeader)
         ForEach(matching) { entry in
-          calendarEntryCard(entry)
+          calendarEntryCard(entry, showsDate: false)
         }
       }
     }
@@ -286,26 +295,27 @@ struct NativeCalendarPage: View {
 
   /// 单条播出日历卡片：竖版海报 + 剧名/季号 + 播出日期与集列表 + 订阅进度，点击直达媒体详情页。
   @ViewBuilder
-  private func calendarEntryCard(_ entry: NativeCalendarEntry) -> some View {
+  private func calendarEntryCard(_ entry: NativeCalendarEntry, showsDate: Bool = true) -> some View {
     if let identity = entry.detailIdentity {
       let zoomSourceID = "calendar|\(entry.id)"
       NavigationLink {
         NativeMediaDetailPage(session: session, identity: identity)
           .nativeMediaZoomDestination(sourceID: zoomSourceID, in: detailZoomNamespace)
       } label: {
-        calendarEntryCardBody(entry, showChevron: true, zoomSourceID: zoomSourceID)
+        calendarEntryCardBody(
+          entry, showChevron: true, showsDate: showsDate, zoomSourceID: zoomSourceID)
       }
       .buttonStyle(.plain)
       .accessibilityIdentifier("native-calendar-entry-\(entry.id)")
     } else {
-      calendarEntryCardBody(entry, showChevron: false, zoomSourceID: nil)
+      calendarEntryCardBody(entry, showChevron: false, showsDate: showsDate, zoomSourceID: nil)
         .accessibilityIdentifier("native-calendar-entry-\(entry.id)")
     }
   }
 
   /// 在可跳转和只读日历卡片之间复用海报、分集和进度内容。
   private func calendarEntryCardBody(
-    _ entry: NativeCalendarEntry, showChevron: Bool, zoomSourceID: String?
+    _ entry: NativeCalendarEntry, showChevron: Bool, showsDate: Bool, zoomSourceID: String?
   ) -> some View {
     let poster = NativeMediaDetailPage.resolveArtwork(
       entry.subscribe?.poster, source: entry.subscribe?.mediaSource ?? "themoviedb")
@@ -325,10 +335,12 @@ struct NativeCalendarPage: View {
               .font(.headline)
               .foregroundStyle(.primary)
               .lineLimit(1)
-            Spacer(minLength: 4)
-            Text(entry.date)
-              .font(.caption2.monospacedDigit())
-              .foregroundStyle(.secondary)
+            if showsDate {
+              Spacer(minLength: 4)
+              Text(entry.date)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
           }
           if !entry.episodesSummary.isEmpty {
             Text(entry.episodesSummary)

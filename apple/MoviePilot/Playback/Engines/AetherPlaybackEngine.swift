@@ -8,6 +8,15 @@ import UIKit
 /// 将 AetherEngine 的异步会话与原生播放器控件、音轨和画中画连接。
 @MainActor
 final class AetherPlaybackEngine {
+  /// 当前加载上下文，供硬解抛错、首帧前报错或无帧黑屏时在同一环回地址上自动回退软解。
+  private struct ActiveLoadContext {
+    let source: EngineMediaSource
+    let playableURL: URL
+    let isAudio: Bool
+    let startPositionMs: Int
+    let initialSubtitle: URL?
+  }
+
   private let player: AetherEngine
   private var surface: AetherPlayerView?
   private var subtitles: AetherSubtitleOverlayView?
@@ -21,6 +30,10 @@ final class AetherPlaybackEngine {
   private var aspectFill = false
   private var hasFailed = false
   private var currentRate: Float = 1
+  private var activeLoadContext: ActiveLoadContext?
+  private var didAttemptSoftwareFallback = false
+  private var isRetryingSoftwareDecode = false
+  private(set) var isUsingSoftwareDecode = false
   private(set) var isReady = false
   private(set) var wantsPlayback = false
 
@@ -114,70 +127,126 @@ final class AetherPlaybackEngine {
     pendingSubtitle = subtitle
     discDurationMs = source.bluRayDurationMs
     currentRate = rate
+    hasFailed = false
+    isReady = false
+    didAttemptSoftwareFallback = false
+    isRetryingSoftwareDecode = false
+    activeLoadContext = nil
+    let initialForceSoftware = isAudio || PlaybackEnginePreferences.forcesSoftwareDecoding
+    isUsingSoftwareDecode = initialForceSoftware
     setAspectFill(aspectFill)
     loadTask = Task { [weak self] in
       guard let self else { return }
       do {
         let url = try await self.playableURL(for: source)
         try Task.checkCancellation()
-        var options = LoadOptions(audioOnly: isAudio)
-        options.autoplay = self.wantsPlayback
-        options.preferredDecodePath =
-          PlaybackEnginePreferences.forcesSoftwareDecoding ? .software : .automatic
-        options.forwardBufferSegments = PlaybackEnginePreferences.usesLargeBuffer ? 25 : nil
-        options.prepareNativeSubtitles = !isAudio
-        #if !AETHER_ENGINE_LEGACY
-          if UserDefaults.standard.bool(forKey: "nativeV2.playback.audioNightMode") {
-            options.audioShaping = AudioShaping(dialogueGainDB: 3, compressor: .night)
-          }
-        #endif
-        let initialSubtitle = self.pendingSubtitle
-        if let initialSubtitle {
-          options.externalSubtitles = [
-            ExternalSubtitleTrack(url: initialSubtitle, httpHeaders: [:])
-          ]
+        let context = ActiveLoadContext(
+          source: source,
+          playableURL: url,
+          isAudio: isAudio,
+          startPositionMs: startPositionMs,
+          initialSubtitle: self.pendingSubtitle
+        )
+        self.activeLoadContext = context
+        try await self.performLoad(context: context, forceSoftware: initialForceSoftware)
+      } catch {
+        guard !Task.isCancelled else { return }
+        if self.retryWithSoftwareDecode(fromPositionMs: startPositionMs) {
+          return
         }
-        let start = startPositionMs > 0 ? Double(startPositionMs) / 1_000 : nil
-        let title = source.bluRayPlaylistID.map(Int.init)
-        #if !AETHER_ENGINE_LEGACY
-          if title != nil, url.isFileURL,
-            (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-          {
-            let directory = try await Task.detached { try LocalBluRayDirectory(url) }.value
-            try Task.checkCancellation()
-            try await self.player.load(
-              source: .custom(directory), startPosition: start, options: options, discTitleID: title
-            )
-          } else {
-            try await self.player.load(
-              url: url, startPosition: start, options: options, discTitleID: title)
-          }
-        #else
-          try await self.player.load(
-            url: url, startPosition: start, options: options, discTitleID: title)
-        #endif
+        self.publishFailure()
+      }
+    }
+  }
+
+  /// 硬解在加载期报错、首帧前报错或播后黑屏无帧时，在同一代理地址上自动切软解重试一次。
+  @discardableResult
+  func retryWithSoftwareDecode(fromPositionMs positionMs: Int? = nil) -> Bool {
+    guard !hasFailed, !isUsingSoftwareDecode, !didAttemptSoftwareFallback,
+      let context = activeLoadContext, !context.isAudio
+    else { return false }
+    didAttemptSoftwareFallback = true
+    isUsingSoftwareDecode = true
+    isRetryingSoftwareDecode = true
+    isReady = false
+    loadTask?.cancel()
+    player.stop()
+    onStateChanged?(.opening)
+    let resumeMs = positionMs ?? context.startPositionMs
+    loadTask = Task { [weak self] in
+      guard let self else { return }
+      defer { self.isRetryingSoftwareDecode = false }
+      do {
         try Task.checkCancellation()
-        if let initialSubtitle,
-          let track = self.player.subtitleTracks.first(where: \.isExternal)
-        {
-          self.externalSubtitleIDs[initialSubtitle] = track.id
-        }
-        self.isReady = true
-        self.rate = self.currentRate
-        if let subtitle = self.pendingSubtitle {
-          self.addExternalSubtitle(fileURL: subtitle)
-        }
-        if self.wantsPlayback {
-          self.player.play()
-        } else {
-          self.player.pause()
-        }
-        self.publishState()
+        try await self.performLoad(
+          context: context, forceSoftware: true, overrideStartMs: resumeMs)
       } catch {
         guard !Task.isCancelled else { return }
         self.publishFailure()
       }
     }
+    return true
+  }
+
+  /// 按指定解码路径执行底层媒体加载并在就绪后同步字幕、倍速与播放状态。
+  private func performLoad(
+    context: ActiveLoadContext, forceSoftware: Bool, overrideStartMs: Int? = nil
+  ) async throws {
+    var options = LoadOptions(audioOnly: context.isAudio)
+    options.autoplay = wantsPlayback
+    options.preferredDecodePath = forceSoftware ? .software : .automatic
+    options.forwardBufferSegments = PlaybackEnginePreferences.usesLargeBuffer ? 25 : nil
+    options.prepareNativeSubtitles = !context.isAudio
+    #if !AETHER_ENGINE_LEGACY
+      if UserDefaults.standard.bool(forKey: "nativeV2.playback.audioNightMode") {
+        options.audioShaping = AudioShaping(dialogueGainDB: 3, compressor: .night)
+      }
+    #endif
+    let initialSubtitle = pendingSubtitle ?? context.initialSubtitle
+    if let initialSubtitle {
+      options.externalSubtitles = [
+        ExternalSubtitleTrack(url: initialSubtitle, httpHeaders: [:])
+      ]
+    }
+    let effectiveStartMs = overrideStartMs ?? context.startPositionMs
+    let start = effectiveStartMs > 0 ? Double(effectiveStartMs) / 1_000 : nil
+    let title = context.source.bluRayPlaylistID.map(Int.init)
+    #if !AETHER_ENGINE_LEGACY
+      if title != nil, context.playableURL.isFileURL,
+        (try? context.playableURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+      {
+        let directory = try await Task.detached {
+          try LocalBluRayDirectory(context.playableURL)
+        }.value
+        try Task.checkCancellation()
+        try await player.load(
+          source: .custom(directory), startPosition: start, options: options, discTitleID: title
+        )
+      } else {
+        try await player.load(
+          url: context.playableURL, startPosition: start, options: options, discTitleID: title)
+      }
+    #else
+      try await player.load(
+        url: context.playableURL, startPosition: start, options: options, discTitleID: title)
+    #endif
+    try Task.checkCancellation()
+    if let initialSubtitle,
+      let track = player.subtitleTracks.first(where: \.isExternal)
+    {
+      externalSubtitleIDs[initialSubtitle] = track.id
+    }
+    isReady = true
+    rate = currentRate
+    if let subtitle = pendingSubtitle {
+      addExternalSubtitle(fileURL: subtitle)
+    }
+    if wantsPlayback {
+      player.play()
+    } else {
+      player.pause()
+    }
+    publishState()
   }
 
   /// 通过 App 管理的代理转发带自定义请求头的流和 HLS 子资源。
@@ -329,6 +398,10 @@ final class AetherPlaybackEngine {
     player.stop()
     proxy?.close()
     proxy = nil
+    activeLoadContext = nil
+    didAttemptSoftwareFallback = false
+    isRetryingSoftwareDecode = false
+    isUsingSoftwareDecode = false
     isReady = false
     wantsPlayback = false
     return opening
@@ -360,6 +433,12 @@ final class AetherPlaybackEngine {
       wantsPlayback = false
       onStateChanged?(.ended)
     case .error:
+      guard !isRetryingSoftwareDecode else { return }
+      if !hasRenderedFrame,
+        retryWithSoftwareDecode(fromPositionMs: currentTimeMs > 0 ? currentTimeMs : nil)
+      {
+        return
+      }
       publishFailure()
     }
   }

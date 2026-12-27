@@ -1,3 +1,4 @@
+import { PlaybackPreferencesStore } from '@moviepilot/design_system';
 import { UIAbility, Want, AbilityConstant } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import {
@@ -49,6 +50,7 @@ export default class TvEntryAbility extends UIAbility {
   async onWindowStageCreate(windowStage: window.WindowStage): Promise<void> {
     const store = NativeHuksStore.shared();
     await store.init(this.context);
+    await PlaybackPreferencesStore.init(this.context);
     const activeSess = await store.loadActiveSession();
     if (activeSess && activeSess.serverUrl.length > 0 && activeSess.token.length > 0 && activeSess.keepLogin) {
       MoviePilotRepository.shared().configure(

@@ -2007,7 +2007,7 @@ struct NativeAgentChatPage: View {
     light: UIColor(white: 0.18, alpha: 0.56),
     dark: UIColor(white: 1.0, alpha: 0.56))
 
-  /// 在液态玻璃输入栏中渲染高对比度圆形按钮图标，避免 `.secondary` 或低透明度前景被材质进一步冲淡。
+  /// 在液态玻璃输入栏中渲染高对比度圆形按钮图标，保持视觉紧凑的同时保证 `>= 44×44pt` 触控热区。
   private func composerActionIcon(
     systemName: String,
     foreground: Color,
@@ -2026,7 +2026,8 @@ struct NativeAgentChatPage: View {
           Circle().strokeBorder(border, lineWidth: 0.6)
         }
       }
-      .contentShape(Circle())
+      .frame(minWidth: 44, minHeight: 44)
+      .contentShape(Rectangle())
   }
 
   /// 只读渠道历史保留输入草稿，并通过明确的新建入口切换到当前账号的对话。
@@ -2134,8 +2135,8 @@ struct NativeAgentChatPage: View {
       }
     }
     .disabled(store.isReadOnlySession)
-    .padding(.horizontal, 8)
-    .padding(.vertical, 6)
+    .padding(.horizontal, 4)
+    .padding(.vertical, 2)
     .modifier(NativeLiquidGlassPopoverSurface(cornerRadius: 28))
     .frame(maxWidth: 760)
   }

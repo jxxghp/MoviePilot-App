@@ -23,6 +23,7 @@ struct TVMainShellView: View {
   @State private var selectedTab: Tab = .home
   @State private var subscribeInitialTab: TVSubscribeView.Tab = .all
   @State private var subscribeAutoOpenSheet: Bool = false
+  @State private var isSubscribeOverlayPresented: Bool = false
   @State private var pendingLibrary: TVMediaLibrary?
   @State private var detailStack: [TVMediaCard] = []
   @State private var activePlaybackRequest: TVPlaybackRequest?
@@ -59,6 +60,7 @@ struct TVMainShellView: View {
           TVSubscribeView(
             initialTab: subscribeInitialTab,
             autoOpenFirstSheet: subscribeAutoOpenSheet,
+            isOverlayPresented: $isSubscribeOverlayPresented,
             onOpenDetail: { detailStack = [$0] }
           )
         case .calendar:
@@ -75,12 +77,16 @@ struct TVMainShellView: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .focusSection()
+      .zIndex(isSubscribeOverlayPresented ? 25 : 0)
 
-      // 悬浮 Apple TV Liquid Glass 顶栏
-      floatingTopBar
-        .padding(.top, 14)
-        .padding(.horizontal, 84)
-        .focusSection()
+      // 悬浮 Apple TV Liquid Glass 顶栏（订阅操作浮层弹出时锁定顶栏焦点，彻底杜绝聚焦泄漏）
+      if !isSubscribeOverlayPresented {
+        floatingTopBar
+          .padding(.top, 14)
+          .padding(.horizontal, 84)
+          .focusSection()
+          .zIndex(10)
+      }
     }
     .fullScreenCover(isPresented: isShowingDetailCover) {
       if let topCard = detailStack.last {

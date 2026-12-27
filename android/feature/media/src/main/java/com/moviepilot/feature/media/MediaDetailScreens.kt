@@ -1506,9 +1506,15 @@ fun PersonDetailScreen(
         isLoading = false
     }
 
+    val scrolledPastHero by remember {
+        derivedStateOf {
+            gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 120
+        }
+    }
+
     ExpressiveTintedScaffold(
-        title = person.name.ifBlank { "人物详情" },
-        subtitle = person.department.takeIf { it.isNotBlank() },
+        title = if (scrolledPastHero) person.name.ifBlank { "人物详情" } else "人物详情",
+        subtitle = if (scrolledPastHero) person.department.takeIf { it.isNotBlank() } else null,
         onBack = onBack,
     ) {
         if (isLoading && person.name.isBlank() && person.profilePath.isNullOrBlank()) {

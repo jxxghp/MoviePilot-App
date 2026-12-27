@@ -1,6 +1,7 @@
+import { connection } from '@kit.NetworkKit';
 import { MoviePilotRepository } from '@moviepilot/core_rust_bridge';
-import { HarmonyDynamicLight } from '@moviepilot/design_system';
-import { TvColors, TvPillButton } from './TvComponents';
+import { HarmonyDynamicLight, PlaybackPreferencesStore } from '@moviepilot/design_system';
+import { TvColors, TvPillButton, isRemoteConfirmKey } from './TvComponents';
 import { TvLanPairingInfo, TvLanPairingResult, TvLanPairingServer } from './TvLanPairingServer';
 
 /**
@@ -19,6 +20,7 @@ export struct TvConnectView {
   @State private userInput: string = 'admin';
   @State private passInput: string = '';
   @State private busy: boolean = false;
+  @State private recentFocused: boolean = false;
   @State private errorText: string = '';
 
   private pairingServer: TvLanPairingServer | null = null;
@@ -39,6 +41,7 @@ export struct TvConnectView {
     }
   }
 
+  /** 从当前网络获取手机可达的地址，无地址时保留手动登录。 */
   private async startPairing(): Promise<void> {
     if (!this.pairingServer) {
       this.pairingServer = new TvLanPairingServer(
@@ -55,7 +58,20 @@ export struct TvConnectView {
         }
       );
     }
-    this.pairingInfo = await this.pairingServer.start('127.0.0.1');
+    try {
+      const net = connection.getDefaultNetSync();
+      const links = connection.getConnectionPropertiesSync(net).linkAddresses;
+      for (let i = 0; i < links.length; i++) {
+        const host = links[i].address.address;
+        if (host && host.includes('.') && !host.includes(':') && !host.startsWith('127.') && host !== '0.0.0.0') {
+          this.pairingInfo = await this.pairingServer.start(host);
+          return;
+        }
+      }
+    } catch {
+      this.pairingInfo = null;
+    }
+    this.statusText = '局域网配对不可用，请检查网络或手动登录';
   }
 
   private async submitManualLogin(): Promise<void> {
@@ -161,8 +177,13 @@ export struct TvConnectView {
           .padding({ left: 18, right: 18, top: 13, bottom: 13 })
           .borderRadius(15)
           .backgroundColor('#18FFFFFF')
-          .border({ width: 0.8, color: TvColors.HAIRLINE })
+          .border({ width: 2, color: this.recentFocused ? '#FFFFFF' : TvColors.HAIRLINE })
           .focusable(true)
+          .onFocus(() => { this.recentFocused = true; })
+          .onBlur(() => { this.recentFocused = false; })
+          .onKeyEvent((e: KeyEvent) => {
+            if (isRemoteConfirmKey(e)) { e.stopPropagation(); this.errorText = ''; this.showManualModal = true; }
+          })
           .onClick(() => {
             this.errorText = '';
             this.showManualModal = true;
@@ -234,6 +255,7 @@ export struct TvConnectView {
 /** 鸿蒙智慧屏账号与精简设置页（对标 Apple TV 极简光学玻璃分栏，不含复杂后端管理）。 */
 @Component
 export struct TvProfileView {
+  @StorageLink(PlaybackPreferencesStore.KEY_DECODE_MODE) decodeMode: string = 'hw_auto';
   @Prop userName: string = 'admin';
   @Prop serverUrl: string = '';
   onBack: () => void = () => {};
@@ -252,7 +274,7 @@ export struct TvProfileView {
   build() {
     Column({ space: 22 }) {
       Row({ space: 14 }) {
-        TvPillButton({ label: '‹ 返回', primary: true, onTap: () => { this.onBack(); } })
+        TvPillButton({ label: '‹ 返回', onTap: () => { this.onBack(); } })
         Text('成员与智慧屏设置')
           .fontSize(24).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
       }.width('100%')
@@ -289,7 +311,10 @@ export struct TvProfileView {
         Column({ space: 12 }) {
           Text('关于 MoviePilot 智慧屏').fontSize(18).fontWeight(FontWeight.Bold).fontColor('#FFFFFF')
           this.infoLine('客户端版本', 'v2.2.0 (HarmonyOS TV)')
-          this.infoLine('音视频内核', 'AVPlayer 4K 硬件解码')
+          TvPillButton({
+            label: this.decodeMode === 'sw_force' ? '视频解码 · 强制软解' : '视频解码 · 自动',
+            onTap: () => { PlaybackPreferencesStore.setDecodeMode(this.decodeMode === 'sw_force' ? 'hw_auto' : 'sw_force'); }
+          })
           this.infoLine('遥控交互', '方向键焦点 + 快捷键')
           this.infoLine('免密配对', '三端手机 App 扫一扫')
         }

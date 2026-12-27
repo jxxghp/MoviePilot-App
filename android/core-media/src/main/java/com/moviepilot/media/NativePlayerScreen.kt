@@ -208,6 +208,7 @@ import com.moviepilot.designsystem.LocalAppearanceStore
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.PlaybackPreferencesStore
+import com.moviepilot.designsystem.contrastingForeground
 import com.moviepilot.media.danmaku.DanmakuManualMatchBottomSheet
 import com.moviepilot.media.danmaku.DanmakuOverlayView
 import com.moviepilot.media.danmaku.DanmakuPreferencesStore
@@ -490,7 +491,14 @@ private data class PlayerExpressivePalette(
     val onAccent: Color,
     val dock: Color,
     val buttonBg: Color,
-)
+) {
+    /** 自动按播放器底色亮度派生的高对比主前景色。 */
+    val onCanvas: Color get() = canvas.contrastingForeground()
+    /** 自动按播放器按键底色亮度派生的高对比图标色。 */
+    val onButtonBg: Color get() = buttonBg.contrastingForeground()
+    /** 自动按播放器底坞底色亮度派生的高对比图标色。 */
+    val onDock: Color get() = dock.contrastingForeground()
+}
 
 /**
  * 播放封面动态取色引擎（纯 Kotlin 零额外依赖）：
@@ -1855,14 +1863,14 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
                     controller.switchVideoEpisode(request.queueIndex + 1)
                 }
             },
-            onError = { _ ->
+            onError = { error ->
                 if (session.embyQuality != EmbyQuality.ORIGINAL) {
                     controller.changeEmbyQuality(EmbyQuality.ORIGINAL)
                     session.qualityError = "转码播放失败，已切回原画"
                     return@MpvPlaybackEngine
                 }
                 val curPos = controller.activeCurrentPositionMs()
-                val isStartupFailure = !controller.hasEmittedVideoStart || curPos <= 3_000L
+                val isStartupFailure = error == -3 || !controller.hasEmittedVideoStart || curPos <= 3_000L
                 if (isStartupFailure && session.mpvFallbackRoutes.isNotEmpty()) {
                     val failedKind = session.currentRouteKind
                     val failedUrl = session.activeStreamRouteRef.get().first
@@ -2128,8 +2136,8 @@ private fun ResumeFromHistoryBanner(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Rounded.Close, contentDescription = "关闭提示", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -2176,8 +2184,8 @@ private fun BlurayResumePrompt(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
-            IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
-                Icon(Icons.Rounded.Close, contentDescription = "从头播放", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(14.dp))
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Rounded.Close, contentDescription = "从头播放", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
             }
         }
     }
@@ -2512,7 +2520,7 @@ private fun AudioTopBar(
                 Icon(
                     imageVector = if (canMinimizeAudio) Icons.Rounded.KeyboardArrowDown else Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = if (canMinimizeAudio) "收起至迷你播放条" else "关闭播放器",
-                    tint = Color.White,
+                    tint = playerPalette.onDock,
                     modifier = Modifier.size(iconSz),
                 )
             }
@@ -2520,7 +2528,7 @@ private fun AudioTopBar(
 
         Text(
             text = "正在播放",
-            color = Color.White.copy(alpha = 0.92f),
+            color = playerPalette.onCanvas.copy(alpha = 0.92f),
             fontSize = if (compact) 15.sp else 17.sp,
             fontWeight = FontWeight.Medium,
         )
@@ -2536,7 +2544,7 @@ private fun AudioTopBar(
                     Icon(
                         imageVector = Icons.Rounded.MoreHoriz,
                         contentDescription = "更多选项",
-                        tint = if (speedActive) playerPalette.onAccent else Color.White,
+                        tint = if (speedActive) playerPalette.onAccent else playerPalette.onDock,
                         modifier = Modifier.size(iconSz),
                     )
                 }
@@ -2615,7 +2623,7 @@ private fun AudioTransportRow(
                 Icon(
                     imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = "上一首",
-                    tint = Color.White,
+                    tint = playerPalette.onButtonBg,
                     modifier = Modifier.size(sideIconSz),
                 )
             }
@@ -2641,7 +2649,7 @@ private fun AudioTransportRow(
                 Icon(
                     imageVector = if (hasMultiQueue) Icons.Rounded.SkipNext else Icons.Rounded.Forward10,
                     contentDescription = "下一首",
-                    tint = Color.White,
+                    tint = playerPalette.onButtonBg,
                     modifier = Modifier.size(sideIconSz),
                 )
             }
@@ -2756,7 +2764,7 @@ private fun AudioLandscapeBody(
                     ) {
                         Text(
                             text = displayRequest.title,
-                            color = Color.White,
+                            color = playerPalette.onCanvas,
                             fontSize = if (compactHeight) 20.sp else 24.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
@@ -2767,7 +2775,7 @@ private fun AudioLandscapeBody(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = displayRequest.subtitle,
-                                color = Color.White.copy(alpha = 0.72f),
+                                color = playerPalette.onCanvas.copy(alpha = 0.74f),
                                 fontSize = if (compactHeight) 13.5.sp else 15.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -2797,7 +2805,7 @@ private fun AudioLandscapeBody(
                     ) {
                         Text(
                             text = listOfNotNull(displayRequest.title, displayRequest.subtitle.takeIf { it.isNotBlank() }).joinToString(" · "),
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = playerPalette.onCanvas.copy(alpha = 0.88f),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -2810,6 +2818,7 @@ private fun AudioLandscapeBody(
                             activeLrcIdx = activeLrcIdx,
                             compact = compactHeight,
                             isPortrait = false,
+                            textColor = playerPalette.onCanvas,
                             onSeekTo = { controller.activeSeekTo(it) },
                             modifier = Modifier.fillMaxWidth().weight(1f),
                         )
@@ -2822,7 +2831,7 @@ private fun AudioLandscapeBody(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(formatDurationMs(displayPositionMs), color = Color.White.copy(alpha = 0.78f), fontSize = 11.5.sp)
+                Text(formatDurationMs(displayPositionMs), color = playerPalette.onCanvas.copy(alpha = 0.78f), fontSize = 11.5.sp)
                 ExpressiveWavySlider(
                     value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress,
                     onValueChange = { ui.draggingProgress = it },
@@ -2834,12 +2843,12 @@ private fun AudioLandscapeBody(
                     },
                     isPlaying = controller.isPlaying,
                     activeColor = playerPalette.accent,
-                    inactiveColor = Color.White.copy(alpha = 0.24f),
-                    modifier = Modifier.weight(1f).height(28.dp),
+                    inactiveColor = playerPalette.onCanvas.copy(alpha = 0.24f),
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = rightDurationLabel,
-                    color = Color.White.copy(alpha = 0.72f),
+                    color = playerPalette.onCanvas.copy(alpha = 0.74f),
                     fontSize = 11.5.sp,
                     modifier = Modifier.clickable { ui.showRemainingTime = !ui.showRemainingTime },
                 )
@@ -2860,7 +2869,7 @@ private fun AudioLandscapeBody(
                 dockColor = playerPalette.dock,
                 buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
                 activeButtonColor = playerPalette.accent,
-                iconColor = Color.White.copy(alpha = 0.88f),
+                iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
                 activeIconColor = playerPalette.onAccent,
                 modifier = Modifier.fillMaxWidth(0.90f),
             )
@@ -2961,7 +2970,7 @@ private fun AudioPortraitBody(
                     Spacer(Modifier.height(26.dp))
                     Text(
                         text = displayRequest.title,
-                        color = Color.White,
+                        color = playerPalette.onCanvas,
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -2972,7 +2981,7 @@ private fun AudioPortraitBody(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = displayRequest.subtitle,
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = playerPalette.onCanvas.copy(alpha = 0.74f),
                             fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -3024,9 +3033,9 @@ private fun AudioPortraitBody(
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(displayRequest.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(displayRequest.title, color = playerPalette.onCanvas, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (displayRequest.subtitle.isNotBlank()) {
-                                Text(displayRequest.subtitle, color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(displayRequest.subtitle, color = playerPalette.onCanvas.copy(alpha = 0.74f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -3037,6 +3046,7 @@ private fun AudioPortraitBody(
                         activeLrcIdx = activeLrcIdx,
                         compact = false,
                         isPortrait = true,
+                        textColor = playerPalette.onCanvas,
                         onSeekTo = { controller.activeSeekTo(it) },
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     )
@@ -3057,16 +3067,16 @@ private fun AudioPortraitBody(
             },
             isPlaying = controller.isPlaying,
             activeColor = playerPalette.accent,
-            inactiveColor = Color.White.copy(alpha = 0.24f),
+            inactiveColor = playerPalette.onCanvas.copy(alpha = 0.24f),
         )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(formatDurationMs(displayPositionMs), color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp)
+            Text(formatDurationMs(displayPositionMs), color = playerPalette.onCanvas.copy(alpha = 0.74f), fontSize = 12.sp)
             Text(
                 text = rightDurationLabel,
-                color = Color.White.copy(alpha = 0.72f),
+                color = playerPalette.onCanvas.copy(alpha = 0.74f),
                 fontSize = 12.sp,
                 modifier = Modifier.clickable { ui.showRemainingTime = !ui.showRemainingTime },
             )
@@ -3091,7 +3101,7 @@ private fun AudioPortraitBody(
             dockColor = playerPalette.dock,
             buttonColor = playerPalette.buttonBg.copy(alpha = 0.55f),
             activeButtonColor = playerPalette.accent,
-            iconColor = Color.White.copy(alpha = 0.88f),
+            iconColor = playerPalette.onButtonBg.copy(alpha = 0.90f),
             activeIconColor = playerPalette.onAccent,
             modifier = Modifier.fillMaxWidth(0.84f),
         )
@@ -3108,6 +3118,7 @@ private fun AudioLyricsListContent(
     activeLrcIdx: Int,
     compact: Boolean,
     isPortrait: Boolean,
+    textColor: Color = Color.White,
     onSeekTo: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -3124,7 +3135,7 @@ private fun AudioLyricsListContent(
                 val inactiveSz = if (isPortrait) 16.sp else 14.sp
                 Text(
                     text = line.text,
-                    color = if (active) Color.White else Color.White.copy(alpha = 0.43f),
+                    color = if (active) textColor else textColor.copy(alpha = 0.45f),
                     fontSize = if (active) activeSz else inactiveSz,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                     lineHeight = if (isPortrait) 28.sp else (if (compact) 22.sp else 26.sp),
@@ -3141,14 +3152,14 @@ private fun AudioLyricsListContent(
             item {
                 Text(
                     text = "内嵌歌词（纯文本，无时间轴）",
-                    color = Color.White.copy(alpha = 0.52f),
+                    color = textColor.copy(alpha = 0.55f),
                     fontSize = 12.sp,
                 )
             }
             itemsIndexed(plainLyricsLines) { _, line ->
                 Text(
                     text = line,
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = textColor.copy(alpha = 0.88f),
                     fontSize = if (isPortrait) 16.5.sp else (if (compact) 14.sp else 15.5.sp),
                     fontWeight = FontWeight.Medium,
                     lineHeight = if (isPortrait) 26.sp else (if (compact) 21.sp else 24.sp),
@@ -3157,7 +3168,7 @@ private fun AudioLyricsListContent(
         }
     } else {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
-            Text("当前曲目暂未附带歌词", color = Color.White.copy(alpha = 0.60f), fontSize = if (isPortrait) 15.sp else 14.sp)
+            Text("当前曲目暂未附带歌词", color = textColor.copy(alpha = 0.62f), fontSize = if (isPortrait) 15.sp else 14.sp)
         }
     }
 }
@@ -4565,7 +4576,7 @@ private fun BlurayMenuRemotePanel(
                     modifier = Modifier.weight(1f),
                 )
                 // 收起：缩成贴边的小把手。
-                IconButton(onClick = onCollapse, modifier = Modifier.size(22.dp)) {
+                IconButton(onClick = onCollapse) {
                     Icon(
                         Icons.Rounded.ChevronRight,
                         contentDescription = "收起遥控器",
@@ -5185,9 +5196,12 @@ private fun VideoRightSideDrawer(
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
-                            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)
-                                .then(if (isTelevision) Modifier.focusRequester(closeFocus) else Modifier)
-                                .remoteFocusHighlight(CircleShape)) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .then(if (isTelevision) Modifier.focusRequester(closeFocus) else Modifier)
+                                    .remoteFocusHighlight(CircleShape),
+                            ) {
                                 Icon(
                                     Icons.Rounded.Close,
                                     contentDescription = "关闭",
@@ -6250,7 +6264,7 @@ fun FloatingMiniMusicBar(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
                     text = request.title,
-                    color = Color.White,
+                    color = playerPalette.onCanvas,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -6259,7 +6273,7 @@ fun FloatingMiniMusicBar(
                 if (request.subtitle.isNotBlank()) {
                     Text(
                         text = request.subtitle,
-                        color = Color.White.copy(alpha = 0.74f),
+                        color = playerPalette.onCanvas.copy(alpha = 0.74f),
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -6286,23 +6300,23 @@ fun FloatingMiniMusicBar(
                 onClick = onNext,
                 shape = CircleShape,
                 color = playerPalette.buttonBg,
-                contentColor = Color.White,
+                contentColor = playerPalette.onButtonBg,
                 modifier = Modifier.size(40.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.SkipNext,
                         contentDescription = "下一首",
-                        tint = Color.White,
+                        tint = playerPalette.onButtonBg,
                         modifier = Modifier.size(20.dp),
                     )
                 }
             }
-            IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onClose) {
                 Icon(
                     Icons.Rounded.Close,
                     contentDescription = "关闭",
-                    tint = Color.White.copy(alpha = 0.65f),
+                    tint = playerPalette.onCanvas.copy(alpha = 0.74f),
                     modifier = Modifier.size(18.dp),
                 )
             }

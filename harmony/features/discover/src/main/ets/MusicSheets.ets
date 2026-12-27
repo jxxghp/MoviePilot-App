@@ -932,7 +932,7 @@ export struct LibrarySeriesEpisodeSheetHost {
           }
           .padding({ left: 18, right: 18 })
         }
-        .scrollable(ScrollDirection.Horizontal)
+        .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
         .scrollBar(BarState.Off)
         .width('100%')
       }

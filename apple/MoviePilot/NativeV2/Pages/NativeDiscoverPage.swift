@@ -525,6 +525,7 @@ struct NativeDiscoverPage: View {
               .overlay(alignment: .topLeading) {
                 featureBackground(
                   width: backdropWidth, height: heroHeight,
+                  topSafeInset: viewport.safeAreaInsets.top,
                   progress: progress, eased: eased
                 )
                 .ignoresSafeArea(edges: [.top, .horizontal])
@@ -534,6 +535,7 @@ struct NativeDiscoverPage: View {
           } else {
             featureBackground(
               width: viewportWidth, height: heroHeight,
+              topSafeInset: viewport.safeAreaInsets.top,
               progress: progress, eased: eased
             )
             .ignoresSafeArea(edges: .top)
@@ -737,9 +739,10 @@ struct NativeDiscoverPage: View {
     min(max(-scrollOffset / max(height * 0.62, 1), 0), 1)
   }
 
-  /// 主视觉固定于滚动层后方，上滚时轻视差 + 轻微放大 + 渐进柔焦 + 多段软边溶解，下拉时自然延展；横滑轮播时背景图随页同步平移。
+  /// 主视觉固定于滚动层后方，顶部叠加克制护读渐变，上滚时轻视差 + 轻微放大 + 渐进柔焦 + 多段软边溶解，下拉时自然延展；横滑轮播时背景图随页同步平移。
   private func featureBackground(
     width: CGFloat, height: CGFloat,
+    topSafeInset: CGFloat = 54,
     progress: CGFloat, eased: CGFloat
   ) -> some View {
     let scrollUp = max(-scrollOffset, 0)
@@ -781,6 +784,9 @@ struct NativeDiscoverPage: View {
       )
       .frame(width: width, height: backdropHeight)
       .opacity(max(0, 1 - Double(eased) * (isLight ? 0.25 : 0.6)))
+    }
+    .overlay(alignment: .top) {
+      NativeHeroTopScrim(height: topSafeInset + 56, colorScheme: colorScheme)
     }
     .offset(y: parallax)
     .overlay(

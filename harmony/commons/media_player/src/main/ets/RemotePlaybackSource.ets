@@ -1,6 +1,6 @@
 import { rcp } from '@kit.RemoteCommunicationKit';
 import { url } from '@kit.ArkTS';
-import { MpPlaybackChapter, RustCoreBridge } from '@moviepilot/core_rust_bridge';
+import { MoviePilotRepository, MpPlaybackChapter, RustCoreBridge } from '@moviepilot/core_rust_bridge';
 import { HarmonyPlaybackRequest, isIsoTarget } from './MediaPlayerModels';
 
 /** 本机媒体流仅在当前播放会话中有效。 */
@@ -83,15 +83,23 @@ export class RemotePlaybackSource {
   /** 逐跳校验地址与请求头，分段请求拒绝错位、截断和长度变化。 */
   private async read(target: string, range: string, redirects: number = 0): Promise<ArrayBuffer> {
     const empty = new ArrayBuffer(0);
-    if (this.closed || redirects > 4 || !RustCoreBridge.isSameHttpOrigin(this.target, target)) { return empty; }
+    const original = RustCoreBridge.isSameHttpOrigin(this.target, target);
+    if (this.closed || redirects > 4 || (!original && redirects === 0)) { return empty; }
     const client = rcp.createSession();
     this.active.add(client);
     try {
       const headers: Record<string, string> = {};
-      Object.keys(this.headers).forEach((name: string) => { headers[name] = this.headers[name]; });
+      if (original) {
+        Object.keys(this.headers).forEach((name: string) => { headers[name] = this.headers[name]; });
+      }
       if (range) { headers['Range'] = 'bytes=' + range; headers['Accept-Encoding'] = 'identity'; }
       const request = new rcp.Request(target, 'GET', headers);
-      request.configuration = { transfer: { autoRedirect: false, timeout: { connectMs: 6000, transferMs: 15000 } } };
+      const transport = MoviePilotRepository.shared().transport;
+      const trustInstance = original && transport.isSameOriginUrl(target) && transport.isAllowSelfSigned();
+      request.configuration = {
+        transfer: { autoRedirect: false, timeout: { connectMs: 6000, transferMs: 15000 } },
+        security: { remoteValidation: trustInstance ? 'skip' : 'system' }
+      };
       const limit = range ? Number(range.split('-')[1]) - Number(range.split('-')[0]) + 1 : 32 * 1024 * 1024;
       const chunks: Uint8Array[] = [];
       let length = 0;
@@ -107,20 +115,25 @@ export class RemotePlaybackSource {
         const value = response.headers[name];
         if (typeof value === 'string') { fields[name.toLowerCase()] = value; }
       });
-      if (response.statusCode >= 300 && response.statusCode < 400 && fields['location'] && range) {
+      if (response.statusCode >= 300 && response.statusCode < 400 && fields['location']) {
         const next = new url.URL(fields['location'], target).toString();
         if (!/^https?:\/\//i.test(next)) { return empty; }
-        if (!RustCoreBridge.isSameHttpOrigin(this.target, next)) { this.headers = {}; }
-        this.target = next;
+        // 仅首次文件探测允许确定最终资源地址，分片的跳转不得覆盖其它 HLS 请求。
+        if (range === '0-65535' && !this.total) {
+          if (!RustCoreBridge.isSameHttpOrigin(this.target, next)) { this.headers = {}; }
+          this.target = next;
+        }
         return await this.read(next, range, redirects + 1);
       }
       if (range && response.statusCode === 206) {
         const content = fields['content-range'] ?? '';
-        const size = Number(content.split('/')[1]);
+        const match = /^bytes\s+(\d+)\s*-\s*(\d+)\s*\/\s*(\d+)$/i.exec(content.trim());
+        if (!match) { return empty; }
+        const size = Number(match[3]);
         const start = Number(range.split('-')[0]);
         const end = Math.min(size - 1, start + limit - 1);
         if (!Number.isSafeInteger(size) || size <= start || (this.total > 0 && size !== this.total) ||
-          content.toLowerCase() !== 'bytes ' + start + '-' + end + '/' + size || length !== end - start + 1) { return empty; }
+          Number(match[1]) !== start || Number(match[2]) !== end || length !== end - start + 1) { return empty; }
         this.total = size;
       } else if (response.statusCode !== 200 || (range && range !== '0-65535')) { return empty; }
       const bytes = new Uint8Array(length);

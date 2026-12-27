@@ -978,7 +978,7 @@ struct NativeDiagnosticsToolsPage: View {
           }
           Spacer()
           if let priority = result.priority, result.matched {
-            NativeAdaptiveBadge("优先级 P\(priority)", tint: NativeTheme.success, filled: true)
+            NativeAdaptiveBadge("优先级 P\(priority)", tint: NativeTheme.success)
           }
         }
 

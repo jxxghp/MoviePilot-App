@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -474,10 +475,7 @@ private fun UserGroupSection(
                         )
                         if (!isCurrent && !user.isSuperuser && user.id > 0) {
                             Spacer(Modifier.width(4.dp))
-                            IconButton(
-                                onClick = { onRequestDelete(record) },
-                                modifier = Modifier.size(34.dp),
-                            ) {
+                            IconButton(onClick = { onRequestDelete(record) }) {
                                 Icon(
                                     Icons.Rounded.Delete,
                                     contentDescription = "删除用户 ${user.name}",
@@ -766,6 +764,7 @@ private fun SystemEnvSettingsScaffold(
             if (notice.isNotEmpty()) Text(notice, color = colors.textPrimary, modifier = Modifier.padding(horizontal = margin))
             if (isAdmin && loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             LazyColumn(
+                modifier = Modifier.fillMaxSize().imePadding(),
                 contentPadding = PaddingValues(start = margin, end = margin, top = 10.dp, bottom = bottom + 24.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -1415,7 +1414,7 @@ fun SubscribeSearchSettingsScreen(
                         bottom = bottomOverlayInset + 28.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).imePadding(),
                 ) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2811,10 +2810,7 @@ fun DirectoriesStorageSettingsScreen(
                                             }
                                             NativeAdaptiveBadge(statusText, tint = statusTint)
                                             Box {
-                                                IconButton(
-                                                    onClick = { menuOpen = true },
-                                                    modifier = Modifier.size(34.dp),
-                                                ) {
+                                                IconButton(onClick = { menuOpen = true }) {
                                                     Icon(Icons.Rounded.MoreVert, contentDescription = "更多操作", tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                                                 }
                                                 DropdownMenu(

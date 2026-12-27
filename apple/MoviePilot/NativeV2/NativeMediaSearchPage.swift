@@ -448,9 +448,12 @@ struct NativeMediaSearchPage: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @FocusState private var searchFocused: Bool
 
+  private let isRootTab: Bool
+
   /// 搜索详情回调只传输受控来源和原生 ID，不传自由 URL。
   init(
     session: NativeSession, initialQuery: String = "",
+    isRootTab: Bool = false,
     externalSearchQuery: Binding<String?> = .constant(nil),
     externalSearchKind: Binding<String?> = .constant(nil),
     zoomNamespace: Namespace.ID? = nil,
@@ -458,6 +461,7 @@ struct NativeMediaSearchPage: View {
     onSelectMedia: ((NativeMediaIdentity, String) -> Void)? = nil
   ) {
     self.session = session
+    self.isRootTab = isRootTab
     self.zoomNamespace = zoomNamespace
     _externalSearchQuery = externalSearchQuery
     _externalSearchKind = externalSearchKind
@@ -529,8 +533,13 @@ struct NativeMediaSearchPage: View {
               statusCard(
                 committedQuery?.kind == .library ? "媒体库中未找到相关内容" : "没有找到相关结果",
                 symbol: "sparkle.magnifyingglass")
-            } else if !recentQueries.isEmpty {
-              recentSearchesSection
+            } else {
+              VStack(alignment: .leading, spacing: 18) {
+                if !recentQueries.isEmpty {
+                  recentSearchesSection
+                }
+                hotSearchSuggestionsSection
+              }
             }
           }
         }
@@ -1326,14 +1335,69 @@ struct NativeMediaSearchPage: View {
   /// 空白词和清除状态使用相同的判断。
   private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-  /// 初始关键词立即检索，不等待来源目录；返回本页时仅恢复未完成的首页。
+  /// 常用热门搜索快捷词，降低空白检索页首屏启动门槛。
+  private static let hotSearchSuggestions = [
+    "科幻", "悬疑", "动画", "纪录片", "高分电影", "经典剧集", "4K", "杜比视界",
+  ]
+
+  /// 初始关键词立即检索，不等待来源目录；push 进入且无初始词时自动聚焦输入框（独立 Tab 模式不误弹键盘）。
   private func beginInitialSearchIfNeeded() {
     if !didStartInitialSearch {
       didStartInitialSearch = true
-      if !trimmedQuery.isEmpty { submitSearch() }
+      if !trimmedQuery.isEmpty {
+        submitSearch()
+      } else if !isRootTab {
+        Task { @MainActor in
+          try? await Task.sleep(for: .milliseconds(120))
+          if trimmedQuery.isEmpty { searchFocused = true }
+        }
+      }
     } else if let committedQuery, loadedPage == 0, failure == nil, !isSearching {
       startRequest(for: committedQuery, page: 1)
     }
+  }
+
+  /// 热门搜索快捷词胶囊区：无历史时或最近搜索下方呈现，点击直达搜索。
+  private var hotSearchSuggestionsSection: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 6) {
+        Image(systemName: "flame.fill")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(NativeAppearanceStore.shared.accentColor)
+        Text("热门搜索")
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(.secondary)
+          .accessibilityAddTraits(.isHeader)
+      }
+      .padding(.horizontal, 4)
+
+      NativeSearchChipsFlowLayout(horizontalSpacing: 8, verticalSpacing: 4) {
+        ForEach(Self.hotSearchSuggestions, id: \.self) { term in
+          Button {
+            query = term
+            submitSearch()
+          } label: {
+            Text(term)
+              .font(.subheadline)
+              .foregroundStyle(.primary.opacity(0.88))
+              .padding(.horizontal, 13)
+              .frame(minHeight: 34)
+              .background {
+                Capsule()
+                  .fill(.primary.opacity(0.08))
+                  .overlay {
+                    Capsule().strokeBorder(.primary.opacity(0.14), lineWidth: 0.6)
+                  }
+              }
+              .frame(minHeight: 44)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("native-media-search-hot-\(term)")
+        }
+      }
+    }
+    .accessibilityIdentifier("native-media-search-hot-section")
   }
 
   /// 最近搜索词卡片区：支持点击快速重搜、单条删除与一键清空。
@@ -1557,12 +1621,15 @@ struct NativeMediaSearchPage: View {
     }
   }
 
-  /// 调用 `GET /api/v1/mediaserver/search` 检索已配置媒体服务器中的已入库内容。
+  /// 调用 `GET /api/v1/mediaserver/search` 检索已配置媒体服务器中的已入库内容；搜索词统一去空白并截断至 120 字符防止后端返回 422。
   private func fetchLibraryResults(
     term: String, types: [String], limit: Int
   ) async throws -> [NativeLibrarySearchItem] {
+    let normalizedKeyword = String(
+      term.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+    guard !normalizedKeyword.isEmpty else { return [] }
     var queryItems = [
-      URLQueryItem(name: "keyword", value: term),
+      URLQueryItem(name: "keyword", value: normalizedKeyword),
       URLQueryItem(name: "limit", value: String(limit)),
     ]
     for type in types {

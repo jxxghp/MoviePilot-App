@@ -1341,7 +1341,7 @@ export struct HarmonyMediaServerDetailPage {
             }
             .padding({ left: 16, right: 16 })
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
           .width('100%')
         }
@@ -1478,7 +1478,7 @@ export struct HarmonyMediaServerDetailPage {
             .alignItems(VerticalAlign.Top)
             .padding({ left: 16, right: 16 })
           }
-          .scrollable(ScrollDirection.Horizontal)
+          .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
           .scrollBar(BarState.Off)
           .width('100%')
         }
@@ -1562,7 +1562,7 @@ export struct HarmonyMediaServerDetailPage {
           .alignItems(VerticalAlign.Top)
           .padding({ left: 16, right: 16 })
         }
-        .scrollable(ScrollDirection.Horizontal)
+        .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
         .scrollBar(BarState.Off)
         .width('100%')
       }
@@ -1609,7 +1609,7 @@ export struct HarmonyMediaServerDetailPage {
           }
           .padding({ left: 16, right: 16 })
         }
-        .scrollable(ScrollDirection.Horizontal)
+        .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
         .scrollBar(BarState.Off)
         .width('100%')
       }
@@ -1717,7 +1717,7 @@ export struct HarmonyMediaServerDetailPage {
           .alignItems(VerticalAlign.Top)
           .padding({ left: 16, right: 16 })
         }
-        .scrollable(ScrollDirection.Horizontal)
+        .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
         .scrollBar(BarState.Off)
         .width('100%')
       }
@@ -1882,7 +1882,7 @@ export struct HarmonyMediaServerDetailPage {
                   }
                 }
               }
-              .scrollable(ScrollDirection.Horizontal)
+              .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
               .scrollBar(BarState.Off)
               .width('100%')
             }
@@ -1973,7 +1973,7 @@ export struct HarmonyMediaServerDetailPage {
                   }, (src: MpMediaServerSource, idx: number) => `${src.id}_${idx}_${this.selectedSourceIdx === idx}`)
                 }
               }
-              .scrollable(ScrollDirection.Horizontal)
+              .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
               .scrollBar(BarState.Off)
               .width('100%')
             }
@@ -1997,7 +1997,7 @@ export struct HarmonyMediaServerDetailPage {
                   }, (aud: MpMediaTrackOption, aIdx: number) => `aud_opt_${aIdx}_${aud.index}_${this.selectedAudioOrd === aIdx}`)
                 }
               }
-              .scrollable(ScrollDirection.Horizontal)
+              .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
               .scrollBar(BarState.Off)
               .width('100%')
             }
@@ -2029,7 +2029,7 @@ export struct HarmonyMediaServerDetailPage {
                   }, (sub: MpMediaTrackOption, sIdx: number) => `sub_opt_${sIdx}_${sub.index}_${this.selectedSubKey}`)
                 }
               }
-              .scrollable(ScrollDirection.Horizontal)
+              .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
               .scrollBar(BarState.Off)
               .width('100%')
             }
@@ -2222,7 +2222,7 @@ export struct HarmonyMediaServerDetailPage {
                   }
                   .padding({ left: 16, right: 16 })
                 }
-                .scrollable(ScrollDirection.Horizontal)
+                .scrollable(ScrollDirection.Horizontal).align(Alignment.Start)
                 .scrollBar(BarState.Off)
               }
             }

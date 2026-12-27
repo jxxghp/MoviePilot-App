@@ -541,6 +541,7 @@ struct NativeMediaDetailPage: View {
                   detail,
                   width: backdropWidth,
                   height: heroHeight,
+                  topSafeInset: viewport.safeAreaInsets.top,
                   isPortraitPhone: isPortraitPhone,
                   progress: progress,
                   eased: eased
@@ -554,6 +555,7 @@ struct NativeMediaDetailPage: View {
               detail,
               width: viewportWidth,
               height: heroHeight,
+              topSafeInset: viewport.safeAreaInsets.top,
               isPortraitPhone: isPortraitPhone,
               progress: progress,
               eased: eased
@@ -611,7 +613,7 @@ struct NativeMediaDetailPage: View {
                     detail, seasons: resolvedSeasons(detail), containerWidth: viewportWidth)
                 }
                 if !displayCast(detail).isEmpty {
-                  castSection(displayCast(detail))
+                  castSection(displayCast(detail), isWide: isWide)
                 }
                 if !recommendations.isEmpty {
                   recommendationsSection
@@ -658,6 +660,7 @@ struct NativeMediaDetailPage: View {
       .nativeHeroNavigationBar(scrollProgress: eased, scrolledTitle: detail?.title ?? "")
     }
     .navigationBarTitleDisplayMode(.inline)
+    .toolbar(.hidden, for: .tabBar)
     .task(id: attempt) { await loadAll(forceRefresh: attempt > 0) }
     .navigationDestination(
       isPresented: Binding(
@@ -847,9 +850,10 @@ struct NativeMediaDetailPage: View {
     }
   }
 
-  /// 详情页无遮挡沉浸式海报背景：顶部零模糊零遮罩，竖屏手机优先高分辨率竖版海报、宽屏优先电影剧照，底部平滑融入页面背景。
+  /// 详情页沉浸式海报背景：顶部叠加克制护读渐变确保浅色海报下状态栏与导航键可读，竖屏手机优先竖版海报、宽屏优先电影剧照，底部平滑融入页面背景。
   private func heroBackdrop(
     _ detail: MediaDetailPayload, width: CGFloat, height: CGFloat,
+    topSafeInset: CGFloat = 54,
     isPortraitPhone: Bool, progress: CGFloat, eased: CGFloat
   ) -> some View {
     let source = detail.mediaSource ?? identity.source
@@ -908,6 +912,9 @@ struct NativeMediaDetailPage: View {
           ], startPoint: .top, endPoint: .bottom
       )
       .frame(width: width, height: backdropHeight)
+    }
+    .overlay(alignment: .top) {
+      NativeHeroTopScrim(height: topSafeInset + 56, colorScheme: colorScheme)
     }
     .offset(y: parallax)
     .mask(alignment: .top) {
@@ -1617,7 +1624,7 @@ struct NativeMediaDetailPage: View {
   }
 
   /// 演职员采用 Cinematic 圆形头像横栏，支持 TMDB / 豆瓣 / Bangumi / AniList 推入原生人物详情页。
-  private func castSection(_ people: [MediaPersonSummary]) -> some View {
+  private func castSection(_ people: [MediaPersonSummary], isWide: Bool = false) -> some View {
     let detailSource = detail?.mediaSource ?? identity.source
     return VStack(alignment: .leading, spacing: 14) {
       Text("演职员")
@@ -1639,12 +1646,12 @@ struct NativeMediaDetailPage: View {
                   fallbackAvatar: Self.resolveArtwork(
                     person.artworkPath(forSource: personSource), source: personSource))
               } label: {
-                personCard(person, fallbackSource: personSource)
+                personCard(person, fallbackSource: personSource, isWide: isWide)
               }
               .buttonStyle(.plain)
               .accessibilityIdentifier("native-media-detail-cast-\(personID)")
             } else {
-              personCard(person, fallbackSource: personSource)
+              personCard(person, fallbackSource: personSource, isWide: isWide)
             }
           }
         }
@@ -1654,8 +1661,10 @@ struct NativeMediaDetailPage: View {
     .accessibilityIdentifier("native-media-detail-cast")
   }
 
-  /// 单个圆形演员头像与角色名卡片。
-  private func personCard(_ person: MediaPersonSummary, fallbackSource: String) -> some View {
+  /// 单个圆形演员头像与角色名卡片（宽屏放宽至 104pt、手机 88pt，姓名最多两行防止截断）。
+  private func personCard(
+    _ person: MediaPersonSummary, fallbackSource: String, isWide: Bool = false
+  ) -> some View {
     let source = person.source ?? fallbackSource
     let avatar = Self.resolveArtwork(person.artworkPath(forSource: source), source: source)
     return VStack(spacing: 7) {
@@ -1675,7 +1684,7 @@ struct NativeMediaDetailPage: View {
       Text(person.displayName)
         .font(.caption.weight(.medium))
         .foregroundStyle(.primary)
-        .lineLimit(1)
+        .lineLimit(2)
       if let role = person.subtitle, !role.isEmpty {
         Text(role)
           .font(.caption2)
@@ -1683,7 +1692,7 @@ struct NativeMediaDetailPage: View {
           .lineLimit(1)
       }
     }
-    .frame(width: 80)
+    .frame(width: isWide ? 104 : 88)
     .multilineTextAlignment(.center)
   }
 

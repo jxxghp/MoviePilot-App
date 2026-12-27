@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +37,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -48,6 +50,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -60,9 +64,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FolderSpecial
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
@@ -75,6 +81,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -117,8 +124,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -166,10 +175,13 @@ import com.moviepilot.rustbridge.MediaServerLibraryDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDto
 import com.moviepilot.rustbridge.RecommendSourceDto
+import com.moviepilot.rustbridge.SessionState
 import com.moviepilot.rustbridge.SubscribeItemDto
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import androidx.compose.runtime.mutableLongStateOf
 import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.designsystem.rememberIsResumed
@@ -977,7 +989,22 @@ fun DiscoverScreen(
                             }
                         }
                     }
-                    // 底部多段平滑融底：首屏顶部保持 100% 清透无遮挡
+                    // 顶部状态栏柔光保护暗角（statusBar + 36dp），避免浅色模式或亮海报吞噬状态栏图标
+                    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(statusBarTop + 36.dp)
+                            .align(Alignment.TopCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Black.copy(alpha = if (colors.isDark) 0.44f else 0.30f),
+                                    0.58f to Color.Black.copy(alpha = if (colors.isDark) 0.18f else 0.12f),
+                                    1.0f to Color.Transparent,
+                                ),
+                            ),
+                    )
+                    // 底部多段平滑融底
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -3140,9 +3167,71 @@ fun ExploreScreen(
     }
 }
 
+/** 按实例与账号隔离的全局搜索历史本地存储（上限 16 条）。 */
+internal object GlobalSearchHistoryStore {
+    private const val PREF_NAME = "mp_global_search_history_v1"
+    private const val MAX_ITEMS = 16
+
+    /** 按实例和账号定位历史记录。 */
+    private fun prefKey(scopeKey: String): String = "history_${scopeKey.hashCode()}"
+
+    /** 读取当前实例与账号的最近搜索词列表（最新在前）。 */
+    fun load(context: Context, scopeKey: String): List<String> {
+        val raw = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .getString(prefKey(scopeKey), null)
+            .orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val item = arr.optString(i).trim()
+                    if (item.isNotEmpty()) add(item)
+                }
+            }.take(MAX_ITEMS)
+        }.getOrDefault(emptyList())
+    }
+
+    /** 记录一条搜索关键词并置顶去重，最多保留 16 条。 */
+    fun record(context: Context, scopeKey: String, keyword: String): List<String> {
+        val clean = keyword.trim().take(120)
+        if (clean.isEmpty()) return load(context, scopeKey)
+        val updated = (listOf(clean) + load(context, scopeKey).filterNot { it.equals(clean, ignoreCase = true) })
+            .take(MAX_ITEMS)
+        save(context, scopeKey, updated)
+        return updated
+    }
+
+    /** 删除单条搜索历史记录。 */
+    fun remove(context: Context, scopeKey: String, keyword: String): List<String> {
+        val updated = load(context, scopeKey).filterNot { it.equals(keyword, ignoreCase = true) }
+        save(context, scopeKey, updated)
+        return updated
+    }
+
+    /** 清空当前实例与账号的全部搜索历史。 */
+    fun clear(context: Context, scopeKey: String): List<String> {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(prefKey(scopeKey))
+            .apply()
+        return emptyList()
+    }
+
+    /** 写入去重并限制长度后的最近检索词。 */
+    private fun save(context: Context, scopeKey: String, items: List<String>) {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(prefKey(scopeKey), arr.toString())
+            .apply()
+    }
+}
+
 /**
  * 全局搜索页（Material 3 Expressive 染色顶栏 + 分类胶囊页签 + 28dp 圆角内容区）：
- * 顶部大胶囊搜索框 + 搜索前紧贴输入框展示「热门搜索」推荐词流（避免放在空白页底部）+ 严格“仅媒体库直放”策略。
+ * 支持输入防抖、软键盘搜索提交、错误态与重试、触底分页去重、按实例+账号隔离的搜索历史与原生合集作品浏览。
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -3153,11 +3242,23 @@ fun GlobalSearchScreen(
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenPerson: (com.moviepilot.rustbridge.MediaPersonDto) -> Unit = {},
     onOpenMusicAlbum: ((MusicAlbumDto) -> Unit)? = null,
+    onOpenMusicArtist: ((artistId: String, artistName: String, source: String) -> Unit)? = null,
     onPlayLibraryItem: (MediaPlaybackRequest) -> Unit,
 ) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val musicFeatureEnabled by repository.musicEnabled.collectAsState()
+    val sessionState by repository.session.collectAsState()
     val searchSessionOwner by repository.globalSearchSession.collectAsState()
     searchState.bindSession(searchSessionOwner) { repository.isGlobalSearchSessionCurrent(searchSessionOwner) }
+    val historyScopeKey = remember(sessionState) {
+        val authed = sessionState as? SessionState.Authenticated
+        if (authed != null) {
+            "${authed.serverUrl.trim().lowercase()}|${authed.identity.name.trim().lowercase()}"
+        } else {
+            "anonymous"
+        }
+    }
     val colors = LocalMoviePilotColors.current
     val snackbar = LocalSnackbarHostState.current
     val bottomOverlayInset = LocalBottomOverlayInset.current
@@ -3170,9 +3271,18 @@ fun GlobalSearchScreen(
     var kind by searchState.kind
     val results by searchState.results
     val isSearching by searchState.isSearching
+    val searchError by searchState.searchError
+    val hasMore by searchState.hasMore
+    val isLoadingMore by searchState.isLoadingMore
     var playError by remember { mutableStateOf<String?>(null) }
     var seriesPickerTarget by remember { mutableStateOf<MediaCardItem?>(null) }
+    var collectionSheetTarget by remember { mutableStateOf<MediaCardItem?>(null) }
     var resolvingMusicId by remember { mutableStateOf<String?>(null) }
+    var submitTriggerNonce by remember { mutableIntStateOf(0) }
+    var lastHandledSubmitNonce by remember { mutableIntStateOf(0) }
+    var searchHistory by remember(historyScopeKey) {
+        mutableStateOf(GlobalSearchHistoryStore.load(context, historyScopeKey))
+    }
 
     val mediaSources by searchState.mediaSources
     val isLoadingSources by searchState.isLoadingSources
@@ -3181,13 +3291,24 @@ fun GlobalSearchScreen(
     var showSourceMenu by remember { mutableStateOf(false) }
     var showLibraryTypeMenu by remember { mutableStateOf(false) }
 
-    val kinds = listOf(
-        "media" to "媒体",
-        "library" to "媒体库",
-        "person" to "人物",
-        "music" to "音乐",
-        "collection" to "合集",
-    ).filter { musicFeatureEnabled || it.first != "music" }
+    val kinds = remember(musicFeatureEnabled, mediaSources) {
+        val base = listOf(
+            "media" to "媒体",
+            "library" to "媒体库",
+            "person" to "人物",
+            "music" to "音乐",
+            "collection" to "合集",
+        )
+        base.filter { (id, _) ->
+            when (id) {
+                "media", "library" -> true
+                "music" -> musicFeatureEnabled && (mediaSources.isEmpty() || mediaSources.any { it.supports("music") && repository.allowsMediaSource(it.id) })
+                "person" -> mediaSources.isEmpty() || mediaSources.any { it.supports("person") && repository.allowsMediaSource(it.id) }
+                "collection" -> mediaSources.isEmpty() || mediaSources.any { it.supports("collection") && repository.allowsMediaSource(it.id) }
+                else -> true
+            }
+        }
+    }
     val libraryFilterOptions = listOf("全部", "电影", "电视剧", "音乐").filter { repository.allowsMediaType(it) }
     val quickTags = listOf("奥德赛", "钢铁侠", "超感神探", "庆余年", "星际穿越", "沙丘", "三体")
 
@@ -3199,32 +3320,81 @@ fun GlobalSearchScreen(
         if (availableSourcesForKind.isEmpty()) raw else raw.intersect(availableSourcesForKind.map { it.id }.toSet())
     }
 
+    val activeRequest = remember(query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled) {
+        GlobalSearchRequest(query.trim(), kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled)
+    }
+    val activeLibTypes = remember(kind, libraryTypeFilter, musicFeatureEnabled) {
+        if (kind == "library" && libraryTypeFilter != "全部") {
+            listOf(libraryTypeFilter)
+        } else {
+            if (!musicFeatureEnabled && kind == "library") listOf("电影", "电视剧") else emptyList()
+        }
+    }
+
+    LaunchedEffect(kinds) {
+        if (kinds.none { it.first == kind }) {
+            kind = "media"
+            searchState.clearResults()
+        }
+    }
+
     LaunchedEffect(searchState, searchSessionOwner) {
         searchState.loadSources { repository.fetchMediaSearchSources() }
     }
 
-    LaunchedEffect(searchState, searchSessionOwner, query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled) {
+    LaunchedEffect(searchState, searchSessionOwner, query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled, submitTriggerNonce) {
         if (!musicFeatureEnabled && kind == "music") { kind = "media"; searchState.clearResults(); return@LaunchedEffect }
         if (!musicFeatureEnabled && libraryTypeFilter == "音乐") { libraryTypeFilter = "全部"; return@LaunchedEffect }
         playError = null
-        if (query.isNotBlank()) {
-            val libTypes = if (kind == "library" && libraryTypeFilter != "全部") {
-                listOf(libraryTypeFilter)
-            } else {
-                if (!musicFeatureEnabled && kind == "library") listOf("电影", "电视剧") else emptyList()
+        val trimmed = query.trim()
+        if (trimmed.isNotEmpty()) {
+            val isExplicitSubmit = submitTriggerNonce != lastHandledSubmitNonce
+            lastHandledSubmitNonce = submitTriggerNonce
+            if (!isExplicitSubmit) {
+                delay(350)
             }
-            val request = GlobalSearchRequest(query, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled)
-            searchState.search(request) {
-                repository.searchMedia(
+            val request = GlobalSearchRequest(trimmed, kind, activeSelectedSources, libraryTypeFilter, musicFeatureEnabled)
+            searchState.searchResult(request, force = isExplicitSubmit) {
+                repository.searchMediaResult(
                     keyword = request.query,
                     kind = request.kind,
                     page = 1,
                     sources = request.sources,
-                    libraryTypes = libTypes,
-                ).filter { repository.allowsMediaType(it.type) }
+                    libraryTypes = activeLibTypes,
+                ).map { list -> list.filter { repository.allowsMediaType(it.type) } }
+            }
+            if (searchState.searchError.value == null) {
+                searchHistory = GlobalSearchHistoryStore.record(context, historyScopeKey, trimmed)
             }
         } else {
             searchState.clearResults()
+        }
+    }
+
+    // 触底分页加载（覆盖人物/音乐/通用影视三种网格）
+    val activeGridState = when (kind) {
+        "person" -> searchState.personGridState
+        "music" -> searchState.musicGridState
+        else -> searchState.posterGridState
+    }
+    val nearBottom by remember(activeGridState, results.size, hasMore, isLoadingMore, isSearching) {
+        derivedStateOf {
+            if (!hasMore || isLoadingMore || isSearching || results.isEmpty()) return@derivedStateOf false
+            val lastVisible = activeGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible >= (results.size - 4).coerceAtLeast(0)
+        }
+    }
+    LaunchedEffect(nearBottom, activeRequest) {
+        if (nearBottom && activeRequest.query.isNotBlank()) {
+            searchState.loadNextPage(activeRequest) { nextPage ->
+                repository.searchMediaResult(
+                    keyword = activeRequest.query,
+                    kind = activeRequest.kind,
+                    page = nextPage,
+                    sources = activeRequest.sources,
+                    libraryTypes = activeLibTypes,
+                ).map { list -> list.filter { repository.allowsMediaType(it.type) } }
+            }
         }
     }
 
@@ -3323,14 +3493,23 @@ fun GlobalSearchScreen(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    keyboardController?.hide()
+                                    if (query.isNotBlank()) {
+                                        submitTriggerNonce++
+                                    }
+                                },
+                            ),
                             textStyle = TextStyle(color = colors.textPrimary, fontSize = 15.sp),
                             cursorBrush = SolidColor(colors.accent),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                         }
                     }
                     if (kind == "library") {
@@ -3516,9 +3695,78 @@ fun GlobalSearchScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = margin),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = margin)
+                        .padding(bottom = bottomOverlayInset + 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    if (searchHistory.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.Rounded.History, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+                                Text("搜索历史", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(
+                                onClick = {
+                                    searchHistory = GlobalSearchHistoryStore.clear(context, historyScopeKey)
+                                },
+                            ) {
+                                Text("清空", color = colors.textMuted, fontSize = 13.sp)
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            searchHistory.forEach { kw ->
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(colors.chipFill)
+                                        .border(0.7.dp, colors.chipBorder, CircleShape)
+                                        .clickable {
+                                            query = kw
+                                            keyboardController?.hide()
+                                            submitTriggerNonce++
+                                        }
+                                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = kw,
+                                        color = colors.textPrimary,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                searchHistory = GlobalSearchHistoryStore.remove(context, historyScopeKey, kw)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "删除历史 $kw",
+                                            tint = colors.textMuted,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -3531,7 +3779,15 @@ fun GlobalSearchScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         quickTags.forEach { kw ->
-                            NativeAdaptivePill(kw, selected = false, onClick = { query = kw })
+                            NativeAdaptivePill(
+                                kw,
+                                selected = false,
+                                onClick = {
+                                    query = kw
+                                    keyboardController?.hide()
+                                    submitTriggerNonce++
+                                },
+                            )
                         }
                     }
                     Text(
@@ -3540,6 +3796,34 @@ fun GlobalSearchScreen(
                         fontSize = 12.5.sp,
                         modifier = Modifier.padding(top = 4.dp),
                     )
+                }
+            } else if (searchError != null) {
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = margin),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = colors.warning, modifier = Modifier.size(44.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = searchError ?: "搜索失败，请检查网络连接",
+                        color = colors.textSecondary,
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = { submitTriggerNonce++ },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accent,
+                            contentColor = colors.primaryButtonFg,
+                        ),
+                        shape = CircleShape,
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("重试", fontWeight = FontWeight.Bold)
+                    }
                 }
             } else if (results.isEmpty()) {
                 Column(
@@ -3564,18 +3848,23 @@ fun GlobalSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(results) { item ->
+                    itemsIndexed(results, key = { idx, it -> "${it.source}:${it.resolvedId}_$idx" }) { _, item ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.clickable {
-                                onOpenPerson(
-                                    com.moviepilot.rustbridge.MediaPersonDto(
-                                        id = item.mediaId ?: item.tmdbId?.toString() ?: item.resolvedId,
-                                        name = item.title,
-                                        profilePath = item.posterPath,
-                                        source = item.source,
-                                    ),
-                                )
+                                val targetId = item.mediaId ?: item.tmdbId?.toString() ?: item.resolvedId
+                                if (onOpenMusicArtist != null && (item.source.equals("musicbrainz", ignoreCase = true) || item.musicType.equals("artist", ignoreCase = true))) {
+                                    onOpenMusicArtist(targetId, item.title, item.source.ifBlank { "musicbrainz" })
+                                } else {
+                                    onOpenPerson(
+                                        com.moviepilot.rustbridge.MediaPersonDto(
+                                            id = targetId,
+                                            name = item.title,
+                                            profilePath = item.posterPath,
+                                            source = item.source,
+                                        ),
+                                    )
+                                }
                             },
                         ) {
                             Box(
@@ -3595,6 +3884,13 @@ fun GlobalSearchScreen(
                             Text(item.title, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    if (isLoadingMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "person_loading_more") {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.accent)
+                            }
+                        }
+                    }
                 }
             } else if (kind == "music") {
                 LazyVerticalGrid(
@@ -3605,10 +3901,12 @@ fun GlobalSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    itemsIndexed(results, key = { idx, it -> "${it.resolvedId}_$idx" }) { idx, item ->
+                    itemsIndexed(results, key = { idx, it -> "${it.source}:${it.resolvedId}_$idx" }) { idx, item ->
+                        val isMusicArtist = item.musicType.equals("artist", ignoreCase = true)
+                        val resolvedAlbumId = item.albumId ?: item.mediaId ?: item.resolvedId
                         val albumSeed = MusicAlbumDto(
-                            id = item.mediaId ?: item.resolvedId,
-                            albumId = item.mediaId ?: item.resolvedId,
+                            id = resolvedAlbumId,
+                            albumId = resolvedAlbumId,
                             title = item.title,
                             artist = item.subtitle.orEmpty(),
                             year = item.year,
@@ -3621,7 +3919,13 @@ fun GlobalSearchScreen(
                             padding = 10.dp,
                             cornerRadius = 18.dp,
                             modifier = Modifier.clickable {
-                                if (onOpenMusicAlbum != null && !item.mediaId.isNullOrBlank()) {
+                                if (isMusicArtist && onOpenMusicArtist != null) {
+                                    onOpenMusicArtist(
+                                        item.mediaId ?: item.resolvedId,
+                                        item.title,
+                                        item.source.ifBlank { "musicbrainz" },
+                                    )
+                                } else if (onOpenMusicAlbum != null && (!item.albumId.isNullOrBlank() || !item.mediaId.isNullOrBlank())) {
                                     onOpenMusicAlbum(albumSeed)
                                 } else {
                                     playMusicResultAt(idx)
@@ -3637,30 +3941,41 @@ fun GlobalSearchScreen(
                                         .background(Brush.linearGradient(listOf(colors.accent.copy(alpha = 0.55f), Color(0xFF281F3D)))),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color.White.copy(alpha = 0.72f), modifier = Modifier.size(38.dp))
+                                    Icon(
+                                        if (isMusicArtist) Icons.Rounded.Person else Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(38.dp),
+                                    )
                                     if (!item.posterPath.isNullOrBlank()) {
                                         AsyncImage(model = item.posterPath, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(7.dp)
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.65f))
-                                            .clickable { playMusicResultAt(idx) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.PlayArrow,
-                                            contentDescription = "播放 ${item.title}",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp),
-                                        )
+                                    if (!isMusicArtist) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(7.dp)
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.65f))
+                                                .clickable { playMusicResultAt(idx) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.PlayArrow,
+                                                contentDescription = "播放 ${item.title}",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 Text(item.title, color = colors.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                val sub = listOfNotNull(item.subtitle?.takeIf { it.isNotBlank() }, item.year.takeIf { it.isNotBlank() }).joinToString(" · ")
+                                val sub = listOfNotNull(
+                                    if (isMusicArtist) "艺人" else null,
+                                    item.subtitle?.takeIf { it.isNotBlank() },
+                                    item.year.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ")
                                 if (sub.isNotBlank()) {
                                     Text(
                                         text = if (resolvingMusicId == item.resolvedId) "正在匹配音轨…" else sub,
@@ -3670,6 +3985,13 @@ fun GlobalSearchScreen(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
+                            }
+                        }
+                    }
+                    if (isLoadingMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "music_loading_more") {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.accent)
                             }
                         }
                     }
@@ -3686,7 +4008,8 @@ fun GlobalSearchScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.weight(1f),
                 ) {
-                    items(results) { item ->
+                    itemsIndexed(results, key = { idx, it -> "${it.source}:${it.resolvedId}_$idx" }) { _, item ->
+                        val isCollectionItem = kind == "collection" || item.type == "合集" || !item.collectionId.isNullOrBlank()
                         NativePosterCard(
                             title = item.title,
                             year = item.year,
@@ -3695,7 +4018,9 @@ fun GlobalSearchScreen(
                             inLibrary = item.inLibrary || kind == "library",
                             onClick = {
                                 val hasServerTarget = !item.serverItemId.isNullOrBlank() && !item.serverName.isNullOrBlank()
-                                if (kind == "library" && MoviePilotRepository.isTvType(item.type) && (hasServerTarget || !item.mediaId.isNullOrBlank())) {
+                                if (isCollectionItem) {
+                                    collectionSheetTarget = item
+                                } else if (kind == "library" && MoviePilotRepository.isTvType(item.type) && (hasServerTarget || !item.mediaId.isNullOrBlank())) {
                                     seriesPickerTarget = item.copy(
                                         serverItemId = item.serverItemId ?: item.mediaId,
                                     )
@@ -3789,6 +4114,13 @@ fun GlobalSearchScreen(
                             },
                         )
                     }
+                    if (isLoadingMore) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "poster_loading_more") {
+                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.accent)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3802,6 +4134,106 @@ fun GlobalSearchScreen(
             onOpenDetail = { onOpenMedia(target) },
             onPlayEpisode = onPlayLibraryItem,
         )
+    }
+
+    collectionSheetTarget?.let { colItem ->
+        CollectionDetailSheet(
+            collection = colItem,
+            repository = repository,
+            onDismiss = { collectionSheetTarget = null },
+            onOpenMedia = { work ->
+                collectionSheetTarget = null
+                onOpenMedia(work)
+            },
+        )
+    }
+}
+
+/** 原生合集作品展示半屏页（调用 `GET /api/v1/tmdb/collection/{collection_id}` 加载合集内全部作品）。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CollectionDetailSheet(
+    collection: MediaCardItem,
+    repository: MoviePilotRepository,
+    onDismiss: () -> Unit,
+    onOpenMedia: (MediaCardItem) -> Unit,
+) {
+    val colors = LocalMoviePilotColors.current
+    val columns = AdaptiveDeviceLayout.posterGridColumns().coerceAtMost(4)
+    val collectionId = collection.collectionId ?: collection.mediaId ?: collection.tmdbId?.toString().orEmpty()
+    var works by remember(collectionId) { mutableStateOf<List<MediaCardItem>>(emptyList()) }
+    var isLoading by remember(collectionId) { mutableStateOf(true) }
+
+    LaunchedEffect(collectionId) {
+        isLoading = true
+        works = if (collectionId.isNotBlank()) repository.fetchTmdbCollection(collectionId, page = 1, count = 24) else emptyList()
+        isLoading = false
+    }
+
+    NativeGlassSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 580.dp)
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = collection.title.ifBlank { "影视合集" },
+                color = colors.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (collection.overview.isNotBlank()) {
+                Text(
+                    text = collection.overview,
+                    color = colors.textSecondary,
+                    fontSize = 13.sp,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            when {
+                isLoading -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(180.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(color = colors.accent, strokeWidth = 2.5.dp)
+                    }
+                }
+                works.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(160.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("暂无可展示的合集作品", color = colors.textMuted, fontSize = 14.sp)
+                    }
+                }
+                else -> {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(bottom = 18.dp),
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
+                    ) {
+                        itemsIndexed(works, key = { idx, it -> "${it.source}:${it.resolvedId}_$idx" }) { _, work ->
+                            NativePosterCard(
+                                title = work.title,
+                                year = work.year,
+                                posterUrl = work.posterPath,
+                                voteAverage = work.voteAverage,
+                                inLibrary = work.inLibrary,
+                                onClick = { onOpenMedia(work) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3932,8 +4364,8 @@ fun MusicDiscoveryScreen(
                         )
                     }
                     if (filterKeyword.isNotEmpty()) {
-                        IconButton(onClick = { filterKeyword = "" }, modifier = Modifier.size(22.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(15.dp))
+                        IconButton(onClick = { filterKeyword = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
                         }
                     }
                 }

@@ -66,10 +66,21 @@ def generate_swift(palette: dict, surfaces: dict, layout: dict, icons: dict) -> 
         lines.append("    ]")
     lines.append("  }")
     lines.append("")
-    lines.append("  /// 主题强调前景色。")
+    lines.append("  /// 主题强调前景色（深浅色自适应以满足 WCAG AA 对比度）。")
     lines.append("  enum Accents {")
     for acc in palette["accentPresets"]:
-        lines.append(f"    static let {acc['id']} = {hex_to_swift_color(acc['hex'])}")
+        dark_hex = acc["hex"]
+        light_hex = acc.get("lightHex", dark_hex)
+        if light_hex != dark_hex:
+            lines.append(f"    static let {acc['id']} = Color(")
+            lines.append("      uiColor: UIColor {")
+            lines.append("        $0.userInterfaceStyle == .dark")
+            lines.append(f"          ? {hex_to_swift_rgba(dark_hex)}")
+            lines.append(f"          : {hex_to_swift_rgba(light_hex)}")
+            lines.append("      }")
+            lines.append("    )")
+        else:
+            lines.append(f"    static let {acc['id']} = {hex_to_swift_color(dark_hex)}")
     lines.append("  }")
     lines.append("")
     lines.append("  /// 自适应语义状态色。")
@@ -122,14 +133,19 @@ def generate_kotlin(palette: dict, surfaces: dict, layout: dict, icons: dict) ->
         "    val lightStops: List<Color>,",
         ")",
         "",
-        "/** 预设主题强调色定义。 */",
+        "/** 预设主题强调色定义（深浅色自适应）。 */",
         "data class AccentPresetToken(",
         "    val id: String,",
         "    val titleZh: String,",
         "    val titleEn: String,",
         "    val color: Color,",
         "    val hex: String,",
-        ")",
+        "    val lightColor: Color = color,",
+        "    val lightHex: String = hex,",
+        ") {",
+        "    /** 依据当前界面明暗选择强调色。 */",
+        "    fun resolve(isDark: Boolean): Color = if (isDark) color else lightColor",
+        "}",
         "",
         "/** 自适应深浅色语义色对。 */",
         "data class AdaptiveColorToken(",
@@ -174,8 +190,9 @@ def generate_kotlin(palette: dict, surfaces: dict, layout: dict, icons: dict) ->
     lines.append("")
     lines.append("    val accentPresets: List<AccentPresetToken> = listOf(")
     for acc in palette["accentPresets"]:
+        light_hex = acc.get("lightHex", acc["hex"])
         lines.append(
-            f'        AccentPresetToken("{acc["id"]}", "{acc["titleZh"]}", "{acc["titleEn"]}", Color({hex_to_u32_argb(acc["hex"])}), "{acc["hex"]}"),'
+            f'        AccentPresetToken("{acc["id"]}", "{acc["titleZh"]}", "{acc["titleEn"]}", Color({hex_to_u32_argb(acc["hex"])}), "{acc["hex"]}", Color({hex_to_u32_argb(light_hex)}), "{light_hex}"),'
         )
     lines.append("    )")
     lines.append("")
@@ -209,12 +226,13 @@ def generate_arkts(palette: dict, surfaces: dict, layout: dict, icons: dict) -> 
         "  lightStops: string[];",
         "}",
         "",
-        "/** 预设主题强调色定义。 */",
+        "/** 预设主题强调色定义（深浅色自适应）。 */",
         "export interface AccentPresetToken {",
         "  id: string;",
         "  titleZh: string;",
         "  titleEn: string;",
         "  hex: string;",
+        "  lightHex: string;",
         "}",
         "",
         "/** 深浅色自适应语义色对。 */",
@@ -259,8 +277,9 @@ def generate_arkts(palette: dict, surfaces: dict, layout: dict, icons: dict) -> 
     lines.append("")
     lines.append("  static readonly ACCENT_PRESETS: AccentPresetToken[] = [")
     for acc in palette["accentPresets"]:
+        light_hex = acc.get("lightHex", acc["hex"])
         lines.append(
-            f"    {{ id: '{acc['id']}', titleZh: '{acc['titleZh']}', titleEn: '{acc['titleEn']}', hex: '{acc['hex']}' }},"
+            f"    {{ id: '{acc['id']}', titleZh: '{acc['titleZh']}', titleEn: '{acc['titleEn']}', hex: '{acc['hex']}', lightHex: '{light_hex}' }},"
         )
     lines.append("  ];")
     lines.append("")

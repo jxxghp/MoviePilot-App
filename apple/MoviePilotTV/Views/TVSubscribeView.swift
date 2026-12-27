@@ -27,10 +27,30 @@ struct TVSubscribeView: View {
 
   var initialTab: Tab = .all
   var autoOpenFirstSheet: Bool = false
+  @Binding var isOverlayPresented: Bool
   let onOpenDetail: (TVMediaCard) -> Void
+
+  init(
+    initialTab: Tab = .all,
+    autoOpenFirstSheet: Bool = false,
+    isOverlayPresented: Binding<Bool> = .constant(false),
+    onOpenDetail: @escaping (TVMediaCard) -> Void
+  ) {
+    self.initialTab = initialTab
+    self.autoOpenFirstSheet = autoOpenFirstSheet
+    _isOverlayPresented = isOverlayPresented
+    self.onOpenDetail = onOpenDetail
+  }
+
+  /// 为订阅浮层分配独立的遥控器焦点。
+  private enum SheetFocus: Hashable {
+    case firstAction
+    case secondaryAction
+  }
 
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
+  @FocusState private var sheetFocus: SheetFocus?
 
   @State private var activeTab: Tab = .all
   @State private var subscriptions: [TVSubscribeItem] = []
@@ -186,10 +206,24 @@ struct TVSubscribeView: View {
       if let target = activeActionTarget {
         actionSheetOverlay(for: target)
           .transition(.opacity.combined(with: .scale(scale: 0.96)))
-          .zIndex(20)
+          .zIndex(30)
       }
     }
     .animation(.spring(response: 0.28, dampingFraction: 0.86), value: activeActionTarget?.id)
+    .onChange(of: activeActionTarget?.id) { _, newID in
+      isOverlayPresented = (newID != nil)
+      if newID != nil {
+        Task { @MainActor in
+          try? await Task.sleep(for: .milliseconds(60))
+          sheetFocus = .firstAction
+        }
+      } else {
+        sheetFocus = nil
+      }
+    }
+    .onDisappear {
+      isOverlayPresented = false
+    }
     .onExitCommand {
       if activeActionTarget != nil {
         activeActionTarget = nil
@@ -382,22 +416,26 @@ struct TVSubscribeView: View {
                 .foregroundStyle(Color.white.opacity(0.76))
                 .monospacedDigit()
                 Spacer()
-                let cd = TVFormatters.airDateCountdown(from: item.nextAirDate ?? item.date)
-                Text(item.isPaused ? "订阅已暂停" : cd.text)
-                  .font(.system(size: 16, weight: .semibold))
-                  .foregroundStyle(item.isPaused ? Color.white.opacity(0.55) : cd.tone.foreground)
+                let cd = TVFormatters.futureAirDateCountdown(from: item.nextAirDate)
+                Text(item.isPaused ? "订阅已暂停" : (cd?.text ?? "持续追更中"))
+                  .font(.system(size: 17, weight: .semibold))
+                  .foregroundStyle(
+                    item.isPaused
+                      ? Color.white.opacity(0.68)
+                      : (cd?.tone.foreground ?? Color.white.opacity(0.76))
+                  )
               }
             }
             .padding(.top, 2)
           } else if let desc = overview(for: target), !desc.isEmpty {
             Text(desc)
               .font(.system(size: 18))
-              .foregroundStyle(Color.white.opacity(0.72))
+              .foregroundStyle(Color.white.opacity(0.76))
               .lineSpacing(4)
               .lineLimit(3)
           }
 
-          // 遥控器直觉操作选项列表
+          // 遥控器直觉操作选项列表（弹出时自动聚焦首项）
           VStack(spacing: 12) {
             switch target {
             case .subscribed(let item):
@@ -406,6 +444,7 @@ struct TVSubscribeView: View {
                   activeActionTarget = nil
                   onOpenDetail(card)
                 }
+                .focused($sheetFocus, equals: .firstAction)
               }
               sheetActionRow(
                 title: busyID == "sub:\(item.id)" ? "正在取消…" : "取消订阅",
@@ -415,6 +454,7 @@ struct TVSubscribeView: View {
                 activeActionTarget = nil
                 pendingCancel = item
               }
+              .focused($sheetFocus, equals: item.targetMediaCard == nil ? .firstAction : .secondaryAction)
               .disabled(busyID == "sub:\(item.id)")
 
               sheetActionRow(title: "关闭", icon: "xmark") {
@@ -427,6 +467,7 @@ struct TVSubscribeView: View {
                   activeActionTarget = nil
                   onOpenDetail(card)
                 }
+                .focused($sheetFocus, equals: .firstAction)
                 sheetActionRow(
                   title: "取消订阅",
                   icon: "bookmark.slash.fill",
@@ -446,6 +487,7 @@ struct TVSubscribeView: View {
                     activeActionTarget = nil
                   }
                 }
+                .focused($sheetFocus, equals: .firstAction)
                 .disabled(busyID == card.id)
 
                 sheetActionRow(title: "查看影片详情", icon: "info.circle.fill") {
@@ -544,12 +586,15 @@ struct TVSubscribeView: View {
     )
   }
 
+  /// 仅在暂停、已追齐或具备真实未来播出倒计时时展示角标，绝不将订阅创建日期误标在海报左上角。
   private func makeStatusBadge(for item: TVSubscribeItem) -> (String, TVBadgeTone)? {
     if item.isPaused { return ("已暂停", .neutral) }
     if let total = item.totalEpisode, total > 0, item.completedEpisodes >= total {
       return ("已追齐", .success)
     }
-    let cd = TVFormatters.airDateCountdown(from: item.nextAirDate ?? item.date)
+    guard let cd = TVFormatters.futureAirDateCountdown(from: item.nextAirDate) else {
+      return nil
+    }
     return (cd.text, cd.tone)
   }
 

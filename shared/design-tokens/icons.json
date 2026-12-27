@@ -2,8 +2,10 @@
   "version": "1.0.0",
   "icons": {
     "tab_discover": { "sf_symbol": "sparkles", "material": "AutoAwesome", "ohos_symbol": "sys.symbol.sparkles" },
+    "tab_subscribe": { "sf_symbol": "bookmark.fill", "material": "Bookmark", "ohos_symbol": "sys.symbol.bookmark" },
     "tab_explore": { "sf_symbol": "safari", "material": "Explore", "ohos_symbol": "sys.symbol.compass" },
     "tab_dashboard": { "sf_symbol": "person.crop.circle", "material": "AccountCircle", "ohos_symbol": "sys.symbol.person_crop_circle" },
+    "tab_more": { "sf_symbol": "square.grid.2x2.fill", "material": "GridView", "ohos_symbol": "sys.symbol.square_grid_2x2" },
     "tab_settings": { "sf_symbol": "gearshape", "material": "Settings", "ohos_symbol": "sys.symbol.gearshape" },
     "action_search": { "sf_symbol": "magnifyingglass", "material": "Search", "ohos_symbol": "sys.symbol.magnifyingglass" },
     "action_add": { "sf_symbol": "plus", "material": "Add", "ohos_symbol": "sys.symbol.plus" },

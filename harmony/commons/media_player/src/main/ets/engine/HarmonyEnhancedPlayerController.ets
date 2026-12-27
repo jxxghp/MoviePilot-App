@@ -173,8 +173,8 @@ export class HarmonyEnhancedPlayerController {
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'start-on-prepared', config.autoPlay ? '1' : '0');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'reconnect', '1');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'dns_cache_clear', '1');
-      player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'analyzeduration', '2000000');
-      player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'probesize', '1048576');
+      player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'analyzeduration', config.audioOnly ? '2000000' : '5000000');
+      player.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, 'probesize', config.audioOnly ? '1048576' : '8388608');
 
       const headerKeys = Object.keys(config.headers);
       if (headerKeys.length > 0) {

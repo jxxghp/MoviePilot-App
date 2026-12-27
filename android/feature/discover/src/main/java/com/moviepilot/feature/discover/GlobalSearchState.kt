@@ -24,6 +24,10 @@ class GlobalSearchState(initialQuery: String = "", initialKind: String = "media"
     val kind = mutableStateOf(initialKind)
     val results = mutableStateOf<List<MediaCardItem>>(emptyList())
     val isSearching = mutableStateOf(false)
+    val searchError = mutableStateOf<String?>(null)
+    val currentPage = mutableStateOf(1)
+    val hasMore = mutableStateOf(false)
+    val isLoadingMore = mutableStateOf(false)
     val mediaSources = mutableStateOf<List<MediaSearchSourceDto>>(emptyList())
     val isLoadingSources = mutableStateOf(false)
     val selectedSourcesByKind = mutableStateOf<Map<String, Set<String>>>(emptyMap())
@@ -72,6 +76,8 @@ class GlobalSearchState(initialQuery: String = "", initialKind: String = "media"
             return
         }
         isSearching.value = true
+        searchError.value = null
+        isLoadingMore.value = false
         // 新条件从列表顶部展示；同条件重挂载直接复用已完成结果和其原滚动位置。
         posterGridState = LazyGridState()
         musicGridState = LazyGridState()
@@ -81,10 +87,96 @@ class GlobalSearchState(initialQuery: String = "", initialKind: String = "media"
             currentCoroutineContext().ensureActive()
             if (closed || requestRevision != revision || sessionOwner !== owner || !isCurrentSession()) return
             results.value = loaded
+            currentPage.value = 1
+            hasMore.value = request.kind != "library" && loaded.size >= 20
             loadedRequest = request
         } finally {
             if (requestRevision == revision) isSearching.value = false
         }
+    }
+
+    /** 区分网络失败与合法空结果的搜索入口，支持显式重试与分页初始化。 */
+    suspend fun searchResult(
+        request: GlobalSearchRequest,
+        force: Boolean = false,
+        load: suspend () -> Result<List<MediaCardItem>>,
+    ) {
+        if (closed || !isCurrentSession()) return
+        val owner = sessionOwner
+        val revision = ++requestRevision
+        if (!force && loadedRequest == request && searchError.value == null) {
+            isSearching.value = false
+            return
+        }
+        isSearching.value = true
+        searchError.value = null
+        isLoadingMore.value = false
+        currentPage.value = 1
+        hasMore.value = false
+        posterGridState = LazyGridState()
+        musicGridState = LazyGridState()
+        personGridState = LazyGridState()
+        try {
+            val res = load()
+            currentCoroutineContext().ensureActive()
+            if (closed || requestRevision != revision || sessionOwner !== owner || !isCurrentSession()) return
+            res.fold(
+                onSuccess = { loaded ->
+                    val deduped = deduplicateCards(loaded)
+                    results.value = deduped
+                    searchError.value = null
+                    currentPage.value = 1
+                    hasMore.value = request.kind != "library" && loaded.size >= 20
+                    loadedRequest = request
+                },
+                onFailure = { err ->
+                    results.value = emptyList()
+                    searchError.value = err.message?.takeIf { it.isNotBlank() } ?: "搜索失败，请检查网络连接后重试"
+                    hasMore.value = false
+                    loadedRequest = null
+                },
+            )
+        } finally {
+            if (requestRevision == revision) isSearching.value = false
+        }
+    }
+
+    /** 触底加载下一页并按 `resolvedId` 去重合并，避免并发重复追加或跨条件串页。 */
+    suspend fun loadNextPage(
+        request: GlobalSearchRequest,
+        loadPage: suspend (Int) -> Result<List<MediaCardItem>>,
+    ) {
+        if (closed || !isCurrentSession()) return
+        if (isSearching.value || isLoadingMore.value || !hasMore.value) return
+        if (loadedRequest != request) return
+        val owner = sessionOwner
+        val revision = requestRevision
+        val nextPage = currentPage.value + 1
+        isLoadingMore.value = true
+        try {
+            val res = loadPage(nextPage)
+            currentCoroutineContext().ensureActive()
+            if (closed || requestRevision != revision || sessionOwner !== owner || !isCurrentSession()) return
+            res.onSuccess { pageItems ->
+                val seen = results.value.map { "${it.source}:${it.resolvedId}" }.toHashSet()
+                val fresh = pageItems.filter { seen.add("${it.source}:${it.resolvedId}") }
+                if (fresh.isNotEmpty()) {
+                    results.value = results.value + fresh
+                    currentPage.value = nextPage
+                    hasMore.value = pageItems.size >= 20
+                } else {
+                    hasMore.value = false
+                }
+            }
+        } finally {
+            if (requestRevision == revision) isLoadingMore.value = false
+        }
+    }
+
+    /** 合并多来源翻页结果，保留首次出现的顺序。 */
+    private fun deduplicateCards(items: List<MediaCardItem>): List<MediaCardItem> {
+        val seen = HashSet<String>(items.size)
+        return items.filter { seen.add("${it.source}:${it.resolvedId}") }
     }
 
     /** 来源目录随同搜索条目保留；离页取消后的重入继续加载，迟到结果不得回填已销毁的条目。 */
@@ -109,6 +201,10 @@ class GlobalSearchState(initialQuery: String = "", initialKind: String = "media"
         requestRevision++
         loadedRequest = null
         results.value = emptyList()
+        searchError.value = null
+        currentPage.value = 1
+        hasMore.value = false
+        isLoadingMore.value = false
         isSearching.value = false
     }
 

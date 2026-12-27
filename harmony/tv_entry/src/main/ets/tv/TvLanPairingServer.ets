@@ -43,7 +43,8 @@ export class TvLanPairingServer {
     return String(n);
   }
 
-  async start(preferredHost: string = '127.0.0.1'): Promise<TvLanPairingInfo> {
+  /** 只公布实际绑定成功的局域网端口。 */
+  async start(preferredHost: string): Promise<TvLanPairingInfo> {
     await this.stop();
     const token = TvLanPairingServer.randomHex(32);
     const digits = TvLanPairingServer.randomSixDigits();
@@ -52,7 +53,7 @@ export class TvLanPairingServer {
     this.activeToken = token;
     this.activeCompactCode = compactCode;
 
-    let boundPort = 54321;
+    let boundPort = 0;
     try {
       const srv = socket.constructTCPSocketServerInstance();
       await srv.listen({ address: '0.0.0.0', port: 0, family: 1 });
@@ -65,10 +66,12 @@ export class TvLanPairingServer {
       });
       this.server = srv;
     } catch {
-      // 模拟器或受限网络环境回退展示静态端口信息
+      await this.stop();
+      throw new Error('配对服务启动失败');
     }
 
-    const host = preferredHost.trim() || '127.0.0.1';
+    const host = preferredHost.trim();
+    if (!host || !boundPort) { await this.stop(); throw new Error('配对地址不可用'); }
     const url = `http://${host}:${boundPort}/pair?t=${token}&code=${compactCode}`;
     return {
       pairingUrl: url,

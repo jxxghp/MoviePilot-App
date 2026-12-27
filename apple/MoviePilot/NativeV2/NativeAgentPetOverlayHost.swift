@@ -406,9 +406,40 @@ final class NativeAgentPetWebController: NSObject, ObservableObject, WKNavigatio
   }
 }
 
+/// 计算浮动助手的紧凑触摸命中区：默认仅外扩 ±4pt，仅在贴边露头宽度或高度不足 44pt 时按需向内补齐至最小 44pt 热区，避免吞噬右侧正文控件点击。
+enum NativeAgentPetHitRect {
+  static let minimumTouchExtent: CGFloat = 44
+  static let standardOutset: CGFloat = 4
+
+  /// 按当前容器边界计算角色命中矩形。
+  static func expandedHitRect(for rect: CGRect, within containerBounds: CGRect) -> CGRect {
+    var expanded = rect.insetBy(dx: -standardOutset, dy: -standardOutset)
+    guard containerBounds.width > 1, containerBounds.height > 1 else {
+      return expanded
+    }
+    let visible = expanded.intersection(containerBounds)
+    let visibleWidth = visible.isNull ? 0 : visible.width
+    if visibleWidth < minimumTouchExtent {
+      let deficit = minimumTouchExtent - visibleWidth
+      if rect.midX >= containerBounds.midX {
+        expanded.origin.x -= deficit
+        expanded.size.width += deficit
+      } else {
+        expanded.size.width += deficit
+      }
+    }
+    let visibleHeight = visible.isNull ? 0 : visible.height
+    if visibleHeight < minimumTouchExtent {
+      let halfDeficit = (minimumTouchExtent - visibleHeight) * 0.5
+      expanded = expanded.insetBy(dx: 0, dy: -halfDeficit)
+    }
+    return expanded
+  }
+}
+
 /// 支持像素级热区触摸穿透的透明舞台宿主视图（iOS `UIView.hitTest`）：
 /// - `passthroughEnabled == false`（如 `renderer` 模式或 `isInteracting == true`）时正常响应触摸；
-/// - `passthroughEnabled == true`（`stage` 全屏舞台）时仅在角色 `anchorRect`（含 ±16pt 手指容差）内接管触摸，
+/// - `passthroughEnabled == true`（`stage` 全屏舞台）时仅在角色 `anchorRect`（紧凑外扩 ±4pt，贴边不足 44pt 时按需补足）内接管触摸，
 ///   其余全屏空白区域直接返回 `nil`，100% 穿透给底层任意原生页面（滚动、点击、右滑返回全无阻挡）。
 final class NativeAgentPetPassthroughContainer: UIView {
   var isCaptureEnabled: Bool = true
@@ -445,7 +476,7 @@ final class NativeAgentPetPassthroughContainer: UIView {
     guard let rect = interactiveRect, rect.width > 0, rect.height > 0 else {
       return false
     }
-    return rect.insetBy(dx: -18, dy: -18).contains(point)
+    return NativeAgentPetHitRect.expandedHitRect(for: rect, within: bounds).contains(point)
   }
 
   /// 在不命中助手交互区域时让触摸穿透到下层窗口。
@@ -495,6 +526,7 @@ private struct NativeAgentPetWebViewRepresentable: UIViewRepresentable {
     container.isAccessibilityElement =
       accessibilityName != nil && isCaptureEnabled && interactiveRect != nil
     container.accessibilityLabel = accessibilityName
+    container.accessibilityHint = accessibilityName == nil ? nil : "轻点打开智能助手对话"
     container.accessibilityIdentifier =
       accessibilityName == nil ? nil : "native-agent-plugin-pet-stage"
     container.accessibilityTraits = .button
@@ -549,7 +581,7 @@ final class NativeAgentPetPassthroughWindow: UIWindow {
     guard let rect = interactiveRect, rect.width > 0, rect.height > 0 else {
       return false
     }
-    return rect.insetBy(dx: -18, dy: -18).contains(point)
+    return NativeAgentPetHitRect.expandedHitRect(for: rect, within: bounds).contains(point)
   }
 
   /// 在不命中助手交互区域时让触摸穿透到下层窗口。

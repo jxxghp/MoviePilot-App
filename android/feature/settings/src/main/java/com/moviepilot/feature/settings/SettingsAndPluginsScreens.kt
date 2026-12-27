@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -719,6 +720,7 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
     val colors = LocalMoviePilotColors.current
     val store = LocalAppearanceStore.current
     val margin = AdaptiveDeviceLayout.horizontalMargin()
+    val bottomOverlayInset = LocalBottomOverlayInset.current
     val paletteCols = if (LocalConfiguration.current.screenWidthDp >= 680) 3 else 2
 
     ExpressiveTintedScaffold(
@@ -736,7 +738,7 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             modifier = Modifier.widthIn(max = 860.dp).fillMaxSize(),
-            contentPadding = PaddingValues(start = margin, end = margin, top = 16.dp, bottom = 56.dp),
+            contentPadding = PaddingValues(start = margin, end = margin, top = 16.dp, bottom = bottomOverlayInset + 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             // 1. 外观模式 + AMOLED 纯黑开关
@@ -851,6 +853,9 @@ fun AppearanceSettingsScreen(onBack: () -> Unit) {
                                         }
                                     }
                                 }
+                            }
+                            repeat(paletteCols - row.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
@@ -1318,8 +1323,8 @@ fun PluginsCenterScreen(
                         )
                     }
                     if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(22.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = colors.textMuted, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -1762,6 +1767,7 @@ fun PluginsCenterScreen(
         val isInstalling = installingIds[target.id] == true
         val validHomeUrl = target.repoUrl.trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
         val ctaBg = if (target.hasUpdate) colors.warning else colors.accent
+        val ctaFg = if (target.hasUpdate) ctaBg.contrastingForeground() else colors.primaryButtonFg
         NativeGlassSheet(onDismissRequest = { marketInstallSheetPlugin = null }) {
             Column(
                 modifier = Modifier
@@ -1822,16 +1828,16 @@ fun PluginsCenterScreen(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ctaBg,
-                        contentColor = Color.White,
+                        contentColor = ctaFg,
                         disabledContainerColor = ctaBg.copy(alpha = 0.55f),
-                        disabledContentColor = Color.White.copy(alpha = 0.85f),
+                        disabledContentColor = ctaFg.copy(alpha = 0.85f),
                     ),
                     shape = CircleShape,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
                     if (isInstalling) {
                         CircularProgressIndicator(
-                            color = Color.White,
+                            color = ctaFg,
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(18.dp),
                         )
@@ -2259,10 +2265,7 @@ private fun PluginCardItem(
                         }
                     }
                     if (plugin.installed) {
-                        IconButton(
-                            onClick = onMoreClick,
-                            modifier = Modifier.size(32.dp),
-                        ) {
+                        IconButton(onClick = onMoreClick) {
                             Icon(
                                 Icons.Rounded.MoreVert,
                                 contentDescription = "插件更多操作",
@@ -2460,7 +2463,8 @@ private fun PluginDetailContent(
                 .fillMaxSize()
                 .background(colors.sheetSurface)
                 .statusBarsPadding()
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .imePadding(),
         ) {
             IsolatedVuePluginWebView(
                 pluginId = plugin.id,
@@ -2658,9 +2662,9 @@ private fun PluginDetailContent(
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = colors.accent,
-                                    contentColor = Color.White,
+                                    contentColor = colors.primaryButtonFg,
                                     disabledContainerColor = colors.accent.copy(alpha = 0.55f),
-                                    disabledContentColor = Color.White.copy(alpha = 0.85f),
+                                    disabledContentColor = colors.primaryButtonFg.copy(alpha = 0.85f),
                                 ),
                                 shape = CircleShape,
                                 modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -2696,7 +2700,8 @@ private fun PluginDetailContent(
                     onRequestExit = onBack,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .imePadding(),
                 )
             } else {
                 HorizontalPager(
@@ -2717,7 +2722,7 @@ private fun PluginDetailContent(
                                 pluginId = plugin.id,
                                 session = vueSession,
                                 surface = VuePluginSurface.DataPage,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().imePadding(),
                             )
                         } else {
                             NativePluginDataPageView(
