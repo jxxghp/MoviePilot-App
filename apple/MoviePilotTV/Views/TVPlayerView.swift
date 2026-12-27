@@ -53,6 +53,7 @@ final class TVVideoPlayerController: ObservableObject {
   @Published var aspectFill = false
   @Published private(set) var seekTarget: Double?
   @Published private(set) var preview: UIImage?
+  @Published private(set) var previewImageURL: URL?
   @Published private(set) var subtitleDelay = 0
   @Published private(set) var audioDelay = 0
   @Published private(set) var playbackSpeed: Float = 1
@@ -188,16 +189,25 @@ final class TVVideoPlayerController: ObservableObject {
     let target = max(0, min(durationSec, (seekTarget ?? currentTimeSec) + seconds))
     cancelPreview()
     seekTarget = target
-    #if !AETHER_ENGINE_LEGACY
-      previewTask = Task { [weak self] in
-        try? await Task.sleep(for: .milliseconds(85))
-        guard !Task.isCancelled, self?.engine === engine,
-          let frame = await engine.scrubThumbnail(atSeconds: target),
-          !Task.isCancelled, self?.engine === engine, self?.seekTarget == target
-        else { return }
-        self?.preview = UIImage(cgImage: frame)
-      }
-    #endif
+    previewTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(85))
+      guard !Task.isCancelled, self?.engine === engine else { return }
+      #if !AETHER_ENGINE_LEGACY
+        if let frame = await engine.scrubThumbnail(atSeconds: target) {
+          guard !Task.isCancelled, self?.engine === engine, self?.seekTarget == target else {
+            return
+          }
+          self?.preview = UIImage(cgImage: frame)
+          return
+        }
+      #endif
+      guard let self, !Task.isCancelled, self.engine === engine, self.seekTarget == target,
+        !self.playingExtra, let positionMs = Int(exactly: (target * 1000).rounded()),
+        let address = TVSessionManager.shared.activeServerAddress
+      else { return }
+      self.previewImageURL = self.currentStreamInfo?.previewImageURL(
+        at: positionMs, address: address)
+    }
     seekTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(450))
       guard !Task.isCancelled, self?.engine === engine else { return }
@@ -210,6 +220,7 @@ final class TVVideoPlayerController: ObservableObject {
     seekTask?.cancel()
     previewTask?.cancel()
     preview = nil
+    previewImageURL = nil
     seekTarget = nil
   }
 
@@ -391,7 +402,7 @@ final class TVVideoPlayerController: ObservableObject {
       }
       guard !Task.isCancelled else { return }
       currentStreamInfo = info
-      chapters = (info.chapters ?? []).sorted { $0.startMs < $1.startMs }
+      chapters = info.navigationChapters
       if let d = info.durationMs, d > 0 {
         durationSec = Double(d) / 1000.0
       }
@@ -686,7 +697,7 @@ final class TVVideoPlayerController: ObservableObject {
         .receive(on: DispatchQueue.main)
         .sink { [weak self, weak eng] disc, media in
           guard let self, self.engine === eng,
-            self.playingExtra || self.currentStreamInfo?.chapters?.isEmpty != false
+            self.playingExtra || self.currentStreamInfo?.navigationChapters.isEmpty != false
           else { return }
           self.chapters = (disc.isEmpty ? media : disc).compactMap { chapter in
             guard chapter.startSeconds.isFinite, (0...31_536_000).contains(chapter.startSeconds)
@@ -1131,6 +1142,12 @@ struct TVPlayerView: View {
             if let preview = controller.preview {
               Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit).frame(
                 width: 290, height: 162)
+            } else if let url = controller.previewImageURL {
+              TVRemoteImage(
+                url: url, authToken: TVSessionManager.shared.activeToken,
+                instanceOrigin: TVSessionManager.shared.activeServerAddress?.origin,
+                contentMode: .fit, fallbackIcon: ""
+              ).frame(width: 290, height: 162)
             }
             Text(TVFormatters.duration(seconds: Int(target))).monospacedDigit()
           }

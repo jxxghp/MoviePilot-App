@@ -210,9 +210,9 @@ class MpvPlaybackEngine(
             return Futures.immediateVoidFuture()
         }
 
-        /** 系统通知和锁屏的进度跳转。 */
+        /** 应用与系统的跳转都在此执行，返回后由 Media3 发送一次位置变更事件。 */
         override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
-            this@MpvPlaybackEngine.seekTo(positionMs.coerceAtLeast(0L))
+            this@MpvPlaybackEngine.applySeek(positionMs)
             return Futures.immediateVoidFuture()
         }
 
@@ -870,8 +870,19 @@ class MpvPlaybackEngine(
         notifySessionAndUi()
     }
 
-    /** 精确跳转至指定毫秒位置。 */
+    /** 通过 Media3 主线程的跳转命令同步控制栏、锁屏和通知栏的位置。 */
     fun seekTo(targetMs: Long) {
+        if (released.get()) return
+        if (Looper.myLooper() != mainHandler.looper) {
+            mainHandler.post { seekTo(targetMs) }
+            return
+        }
+        // 新旧状态共享实时播放时钟，仅调用 invalidateState 无法识别跳转。
+        mpvSessionPlayer.seekTo(targetMs)
+    }
+
+    /** 更新 MPV 和界面位置，避免在 handleSeek 内再次通知系统会话。 */
+    private fun applySeek(targetMs: Long) {
         if (released.get()) return
         val clamped = targetMs.coerceAtLeast(0L)
         recovery.resetClock()
@@ -885,7 +896,7 @@ class MpvPlaybackEngine(
         onSeek(clamped)
         // 直接写 time-pos 属性触发绝对跳转，避免 seek 命令参数解析差异导致静默失败。
         runWithActiveMpv { mpv.setPropertyDouble("time-pos", clamped / 1000.0) }
-        notifySessionAndUi()
+        onStateSnapshot(currentPlaying, currentPositionMs, currentDurationMs)
     }
 
     /** 调节本实例音量，不修改设备音量。 */

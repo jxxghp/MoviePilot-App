@@ -625,6 +625,31 @@ struct TVStreamInfoDTO: Decodable, Sendable {
   let tmdbID: String?
   let fileName: String?
 
+  /// 只把真实章节交给遥控器、章节栏和片头片尾识别，空列表允许播放器接管。
+  var navigationChapters: [TVPlaybackChapter] {
+    (chapters ?? []).filter {
+      $0.startMs >= 0
+        && !PlaybackChapterPolicy.isPreview(
+          serverType: serverType, startMs: $0.startMs, title: $0.title)
+    }.sorted { $0.startMs < $1.startMs }
+  }
+
+  /// 本地取帧失败时，只向已登录实例的章节图接口请求当前拖动位置的预览。
+  func previewImageURL(at positionMs: Int, address: ServerAddress) -> URL? {
+    guard serverType == "local",
+      let point = chapters?.filter({ $0.startMs >= 0 && $0.startMs <= positionMs })
+        .max(by: { $0.startMs < $1.startMs }),
+      let raw = point.imageUrl,
+      let candidate = URL(string: raw, relativeTo: address.url)?.absoluteURL,
+      candidate.user == nil, candidate.password == nil, candidate.fragment == nil
+    else { return nil }
+    let url = address.rebasingInstanceAPIURL(candidate)
+    guard address.contains(url),
+      url.path == address.url.appendingPathComponent("api/v1/mediaserver/chapter-image").path
+    else { return nil }
+    return url
+  }
+
   enum CodingKeys: String, CodingKey {
     case server, title, chapters, subtitles, year
     case itemID = "item_id"

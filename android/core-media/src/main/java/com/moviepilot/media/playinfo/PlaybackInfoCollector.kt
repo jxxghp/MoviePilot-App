@@ -368,7 +368,7 @@ private fun buildBlurayRows(request: MediaPlaybackRequest): List<InfoRow> {
     return listOf(
         InfoRow("主标题", request.title.takeIf { it.isNotBlank() }),
         InfoRow("播放列表", playlist),
-        InfoRow("章节", request.chapters.size.takeIf { it > 0 }?.let { "$it 个" }),
+        InfoRow("章节", request.navigationChapters.size.takeIf { it > 0 }?.let { "$it 个" }),
         InfoRow("音轨", request.audioTrackLabels.size.takeIf { it > 0 }?.let { "$it 条" }),
         InfoRow("字幕", request.subtitleTrackLabels.size.takeIf { it > 0 }?.let { "$it 条" }),
     )

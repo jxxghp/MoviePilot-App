@@ -45,6 +45,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -176,6 +178,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -185,6 +188,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -358,6 +362,12 @@ data class MediaPlaybackRequest(
     val fileName: String? = null,
     val fileSize: Long? = null,
 ) {
+    /** 自有库在无章节时生成定时预览图，保留拖动预览，避免把每个采样点当成可跳转的章节。 */
+    internal val navigationChapters: List<PlaybackChapterDto> =
+        if (isAccountLibrary(server, serverType)) {
+            chapters.filterNot { it.startMs >= 0 && it.title == "预览 ${it.startMs / 60_000L} 分钟" }
+        } else chapters
+
     /** 用于本地续播存储的稳定资源标识（优先 `itemId`，无 `itemId` 时采用文件路径或流地址）。 */
     val localResumeId: String
         get() = originalResumeId ?: itemId.ifBlank { tempFilePath?.takeIf { it.isNotBlank() } ?: url }
@@ -845,6 +855,7 @@ private class PlayerRuntimeController(
         audioPlayer?.pause() ?: session.mpvEngineHolder?.pause()
     }
 
+    /** 将同一次定位同步到当前内核、服务端进度和弹幕。 */
     fun activeSeekTo(targetMs: Long) {
         val clamped = targetMs.coerceAtLeast(0L)
         audioPlayer?.seekTo(clamped) ?: session.mpvEngineHolder?.seekTo(clamped)
@@ -3830,7 +3841,7 @@ private fun NativeVideoPlayerStage(
                         VideoChapterPreview(chapter, preview, Modifier.align(Alignment.Center))
                     }
                 } else if (ui.controlsVisible && !session.playbackLoadFailed) {
-                    skipAt(request.chapters, session.positionMs, session.durationMs)?.let { skip ->
+                    skipAt(request.navigationChapters, session.positionMs, session.durationMs)?.let { skip ->
                         Text(skip.label, color = Color.White, fontSize = 15.sp,
                             modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(safePlayerInsets)
                                 .padding(end = 24.dp, bottom = if (isLandscape) 88.dp else 132.dp)
@@ -4018,7 +4029,7 @@ private fun NativeVideoPlayerStage(
         val routeSummary = if (request.server.isNotBlank()) formatPlaybackRouteSummary(session.currentRouteKind) else null
         VideoChapterRightDrawer(
             visible = ui.showChapterSheet,
-            chapters = request.chapters,
+            chapters = request.navigationChapters,
             positionMs = session.positionMs,
             durationMs = session.durationMs,
             safePlayerInsets = safePlayerInsets,
@@ -4413,13 +4424,15 @@ private fun BlurayVirtualRemote(
     }
     val request = controller.request
 
+    /** 相对当前播放时间跳转并延长控件显示时间。 */
     fun seekBy(deltaMs: Long) {
         controller.activeSeekTo(controller.activeCurrentPositionMs() + deltaMs)
         ui.bumpInteraction()
     }
 
+    /** 仅跳转真实章节，缺少章节时保留固定时长快进和快退。 */
     fun jumpChapter(forward: Boolean) {
-        val chapters = request.chapters
+        val chapters = request.navigationChapters
         if (chapters.isEmpty()) {
             seekBy(if (forward) 30_000L else -30_000L)
             return
@@ -4843,7 +4856,7 @@ private fun VideoTopBarOverlay(
                             ui.showTopMoreMenu = false; cycleVideoResizeMode(controller)
                         }
                     }
-                    if (request.chapters.isNotEmpty()) {
+                    if (request.navigationChapters.isNotEmpty()) {
                         VideoMoreItem("章节", Icons.AutoMirrored.Rounded.FormatListBulleted) {
                             ui.showTopMoreMenu = false; ui.showChapterSheet = true; ui.bumpInteraction()
                         }
@@ -5004,7 +5017,7 @@ private fun VideoCenterTransportOverlay(
     val duration = session.durationMs
     val pos = session.positionMs
     val isBluray = controller.request.isBlurayDisc
-    val chapters = controller.request.chapters
+    val chapters = controller.request.navigationChapters
         .filter { it.startMs >= 0L && (duration <= 0L || it.startMs < duration) }
         .sortedBy { it.startMs }
     val currentChapterIdx = chapters.indexOfLast { it.startMs <= pos }
@@ -5100,7 +5113,10 @@ private fun VideoChapterTimeline(controller: PlayerRuntimeController, modifier: 
     val duration = timeline?.durationMs ?: session.durationMs
     val progress = if (duration > 0) ((session.positionMs + offset).toFloat() / duration).coerceIn(0f, 1f) else 0f
     val value = if (ui.draggingProgress >= 0f) ui.draggingProgress else progress
-    val chapters = controller.request.chapters.filter { it.startMs >= 0 && it.startMs < duration }
+    val chapters = remember(controller.request, duration, offset) {
+        controller.request.navigationChapters.filter { it.startMs in 0 until (duration - offset) }
+    }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val active = chapters.lastOrNull { it.startMs <= session.positionMs }
     BoxWithConstraints(modifier = modifier.height(44.dp)) {
         val trackWidth = maxWidth - 12.dp
@@ -5128,6 +5144,46 @@ private fun VideoChapterTimeline(controller: PlayerRuntimeController, modifier: 
                 }, contentAlignment = Alignment.Center) {
                 Canvas(Modifier.size(6.dp)) { drawCircle(if (chapter == active) Color.Cyan else Color.White) }
             }
+        }
+        // 保留 Slider 和章节按钮的键盘与无障碍操作。触屏按绝对坐标预览，抬手时只提交一次，
+        // 避免依赖最后一帧 MOVE、控件内部累计位移或尚未重组的旧进度。
+        if (duration > 0) {
+            Box(Modifier.matchParentSize().pointerInput(controller, duration, offset, rtl) {
+                val radius = 6.dp.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    ui.bumpInteraction()
+                    val track = VideoSeekTrack(size.width.toFloat(), radius, rtl)
+                    ui.draggingProgress = track.fraction(down.position.x)
+                    var dragged = false
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                            if (change.id != down.id || change.isConsumed) break
+                            change.consume()
+                            val point = change.position
+                            dragged = dragged || (point - down.position).getDistance() > viewConfiguration.touchSlop
+                            val fraction = track.fraction(point.x)
+                            if (!change.pressed) {
+                                val chapter = if (dragged || abs(point.y - size.height / 2f) > 12.dp.toPx()) null
+                                    else track.hitChapter(point.x, duration, offset, chapters)
+                                if (chapter == null) {
+                                    controller.seekTimeline((fraction * duration).toLong())
+                                } else {
+                                    controller.activeSeekTo(chapter.startMs)
+                                    ui.hudMessage = chapter.title.ifBlank { formatDurationMs(chapter.startMs) }
+                                }
+                                break
+                            }
+                            ui.draggingProgress = fraction
+                        }
+                    } finally {
+                        ui.draggingProgress = -1f
+                        ui.bumpInteraction()
+                    }
+                }
+            })
         }
     }
 }

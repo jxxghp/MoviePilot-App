@@ -114,7 +114,10 @@ struct MediaPlaybackManifest: Decodable, Sendable {
   var artist: String?
   var album: String?
   let subtitles: [MediaPlaybackSubtitle]
+  /// 保留原始清单中的缩略图时间点，仅供拖动预览使用。
   let chapters: [PlaybackChapter]
+  /// 预先筛出真实章节，避免每次刷新播放进度时重新解析预览标题。
+  let navigationChapters: [PlaybackChapter]
   let lyricsUrl: URL?
   let mediaSourceId: String?
   let playSessionId: String?
@@ -212,6 +215,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     self.album = album
     self.subtitles = subtitles
     self.chapters = chapters
+    self.navigationChapters = Self.navigationChapters(chapters, serverType: serverType)
     self.lyricsUrl = lyricsUrl
     self.mediaSourceId = mediaSourceId
     self.playSessionId = playSessionId
@@ -252,6 +256,7 @@ struct MediaPlaybackManifest: Decodable, Sendable {
       try container.decodeIfPresent([MediaPlaybackSubtitle].self, forKey: .subtitles) ?? []
     chapters = (try container.decodeIfPresent([PlaybackChapter].self, forKey: .chapters) ?? [])
       .filter { $0.startMs >= 0 }.sorted { $0.startMs < $1.startMs }
+    navigationChapters = Self.navigationChapters(chapters, serverType: serverType)
     lyricsUrl = try container.decodeIfPresent(URL.self, forKey: .lyricsUrl)
     mediaSourceId = try container.decodeIfPresent(String.self, forKey: .mediaSourceId)
     playSessionId = try container.decodeIfPresent(String.self, forKey: .playSessionId)
@@ -271,6 +276,20 @@ struct MediaPlaybackManifest: Decodable, Sendable {
     resolvedTarget = nil
     fallbackRoutes = []
     fileNameHint = fileName
+  }
+
+  /// 自有库的预览点不参与跳章、切集、片头片尾识别及进度条标记。
+  private static func navigationChapters(_ entries: [PlaybackChapter], serverType: String?)
+    -> [PlaybackChapter]
+  {
+    entries.filter {
+      !PlaybackChapterPolicy.isPreview(serverType: serverType, startMs: $0.startMs, title: $0.title)
+    }
+  }
+
+  /// 获取拖动位置之前最近的章节图或自动预览图，解码器能取帧时无需调用。
+  func previewImageURL(at positionMs: Int) -> URL? {
+    chapters.last { $0.startMs <= positionMs }?.imageUrl
   }
 
   /// 代理地址可能没有后缀，使用已校验的目标路径或文件名判断原盘。
@@ -3393,8 +3412,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private func validVideoChapters() -> [PlaybackChapter] {
     let duration = max(engine?.durationMs ?? 0, lastObservedDurationMs)
     let chapters =
-      manifest.chapters.isEmpty || playingExtra
-      ? engine?.discChapters ?? [] : manifest.chapters
+      manifest.navigationChapters.isEmpty || playingExtra
+      ? engine?.discChapters ?? [] : manifest.navigationChapters
     return chapters.filter { $0.startMs >= 0 && (duration <= 0 || $0.startMs < duration) }
   }
 
@@ -6166,8 +6185,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
       try? await Task.sleep(for: .milliseconds(95))
       guard let self, !Task.isCancelled, self.isScrubbing, let engine = self.engine else { return }
       var frame = await engine.preview(at: point)
-      if frame == nil, !Task.isCancelled,
-        let url = self.validVideoChapters().last(where: { $0.startMs <= point })?.imageUrl
+      if frame == nil, !Task.isCancelled, !self.playingExtra,
+        let url = self.manifest.previewImageURL(at: point)
       {
         if let cached = self.chapterImageCache.object(forKey: url as NSURL) {
           frame = cached

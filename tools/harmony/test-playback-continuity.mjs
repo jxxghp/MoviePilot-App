@@ -246,9 +246,14 @@ test('本地库预览点仅参与拖动，中央按钮可直接切换上下集�
   assert.equal(host.videoChapters().length, 0)
   host.handleVideoPrevChapterOrEpisode()
   host.handleVideoNextChapterOrEpisode()
+  host.activeVideoReq.server = 'MoviePilot Local'
+  host.activeVideoReq.serverType = ''
+  assert.equal(host.videoChapters().length, 0)
   host.activeVideoReq.serverType = 'other'
   assert.equal(host.videoChapters().length, 2)
   host.activeVideoReq.serverType = 'local'
+  chapters[1].title = '预览 3 分钟'
+  assert.deepEqual(host.videoChapters(), [chapters[1]])
   chapters[1].title = '下一幕'
   host.handleVideoNextChapterOrEpisode()
   assert.deepEqual(clicks, ['previous', 'next', '下一幕'])

@@ -15,6 +15,22 @@ final class PlaybackContinuityTests: XCTestCase {
       ])
   }
 
+  /// 长视频预览间隔可大于一分钟，外部库及标题和时间不匹配的章节仍能导航。
+  func testLocalPreviewPointsRequireMatchingTimeAndTitle() {
+    XCTAssertTrue(
+      PlaybackChapterPolicy.isPreview(serverType: "local", startMs: 0, title: "预览 0 分钟"))
+    XCTAssertTrue(
+      PlaybackChapterPolicy.isPreview(serverType: "local", startMs: 159_000, title: "预览 2 分钟"))
+    for serverType in ["external", nil] {
+      XCTAssertFalse(
+        PlaybackChapterPolicy.isPreview(serverType: serverType, startMs: 60_000, title: "预览 1 分钟"))
+    }
+    for title in ["预览 2 分钟", "预览 1 分钟花絮", "正片", nil] {
+      XCTAssertFalse(
+        PlaybackChapterPolicy.isPreview(serverType: "local", startMs: 60_000, title: title))
+    }
+  }
+
   /// 样本集的媒体源标识不能复用到别集或其它服务器。
   func testEditionFollowsFormatAcrossEpisodes() {
     let choice = PlaybackEdition(itemID: "1", server: "A", source: source("a", "hevc", 2160, "HDR"))

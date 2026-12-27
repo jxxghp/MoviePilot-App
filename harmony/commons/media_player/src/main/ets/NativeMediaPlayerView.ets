@@ -3210,10 +3210,11 @@ export struct NativeMediaPlayerView {
 
   /** 自有库无章节时会生成定时预览图，只在拖动时使用，避免上下集按钮跳到采样点。 */
   private videoChapters(includePreviews: boolean = false): MpPlaybackChapter[] {
-    const local = this.activeVideoReq.serverType === 'local';
+    const type = (this.activeVideoReq.serverType ?? '').trim().toLowerCase();
+    const local = type === 'local' || (type.length === 0 && this.activeVideoReq.server === 'MoviePilot Local');
     return (this.activeVideoReq.chapters ?? []).filter((chapter: MpPlaybackChapter) =>
       chapter.startMs >= 0 && (this.durationMs <= 0 || chapter.startMs < this.durationMs) &&
-      (includePreviews || !local || !/^预览 \d+ 分钟$/.test(chapter.title)));
+      (includePreviews || !local || chapter.title !== `预览 ${Math.floor(chapter.startMs / 60000)} 分钟`));
   }
 
   /** 拖动时仅使用当前段已有的章节图，跨段时只显示时间。 */

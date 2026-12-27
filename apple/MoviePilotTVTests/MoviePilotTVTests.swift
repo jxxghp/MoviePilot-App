@@ -174,6 +174,37 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertEqual(TVPlaybackProgressState.eventName(for: "stopped"), "Stop")
   }
 
+  /// 无序预览点仅在拖动时取最近的同源图片，并让真实章节和播放器内置章节正常接管。
+  func testPreviewPointsStayOutOfChapterNavigation() throws {
+    let data = Data(
+      """
+      {"server_type":"local","chapters":[
+       {"start_ms":93000,"title":"预览 1 分钟",
+        "image_url":"http://example.org/api/v1/mediaserver/chapter-image?index=1"},
+       {"start_ms":0,"title":"预览 0 分钟",
+        "image_url":"/api/v1/mediaserver/chapter-image?index=0"},
+       {"start_ms":186000,"title":"预览 3 分钟","image_url":"https://other.example.org/other"}]}
+      """.utf8)
+    let info = try JSONDecoder().decode(TVStreamInfoDTO.self, from: data)
+    XCTAssertTrue(info.navigationChapters.isEmpty)
+    let address = try ServerAddress("https://example.org/mp")
+    let initial = info.previewImageURL(at: 92_999, address: address)
+    XCTAssertEqual(initial?.path, "/mp/api/v1/mediaserver/chapter-image")
+    XCTAssertEqual(initial?.query, "index=0")
+    let next = info.previewImageURL(at: 93_000, address: address)
+    XCTAssertEqual(next.flatMap(WebOrigin.init(url:)), address.origin)
+    XCTAssertEqual(next?.query, "index=1")
+    XCTAssertNil(info.previewImageURL(at: 186_000, address: address))
+    let mixed = try JSONDecoder().decode(
+      TVStreamInfoDTO.self,
+      from: Data(
+        """
+        {"server_type":"local","chapters":[{"start_ms":2000,"title":"正片"},
+         {"start_ms":60000,"title":"预览 1 分钟"},{"start_ms":0,"title":"片头"}]}
+        """.utf8))
+    XCTAssertEqual(mixed.navigationChapters.map(\.startMs), [0, 2000])
+  }
+
   /// 后端当前的外挂字幕字段和毫秒断点必须能同时解码。
   func testStreamInfoDecodesServerSubtitleAndResume() throws {
     let data = Data(

@@ -213,6 +213,14 @@ public struct PlaybackTrackPreference: Codable, Equatable, Sendable {
   }
 }
 
+/// 区分真实章节与自有库为拖动预览生成的缩略图时间点。
+public enum PlaybackChapterPolicy {
+  /// 兼容旧清单，按后端向下取整的分钟数精确匹配，保留其他服务器的同名章节。
+  public static func isPreview(serverType: String?, startMs: Int, title: String?) -> Bool {
+    serverType == "local" && startMs >= 0 && title == "预览 \(startMs / 60_000) 分钟"
+  }
+}
+
 /// 片头与片尾只在存在明确边界时提示，保留下一个章节的正片或彩蛋。
 public struct PlaybackSkipWindow: Equatable, Sendable {
   public let label: String

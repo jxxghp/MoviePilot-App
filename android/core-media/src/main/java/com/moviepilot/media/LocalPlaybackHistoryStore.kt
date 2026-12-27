@@ -114,7 +114,7 @@ class LocalPlaybackHistoryStore(context: Context? = null) {
 }
 
 /** 按用户同步的自有库必须采用最新清单，兼容仅携带保留服务名的旧入口。 */
-private fun isAccountLibrary(server: String, serverType: String): Boolean =
+internal fun isAccountLibrary(server: String, serverType: String): Boolean =
     serverType.equals("local", ignoreCase = true) || (serverType.isBlank() && server == "MoviePilot Local")
 
 /** 显式定位优先。自有库的零进度也有效，禁止把队列里旧账号或已看完的进度带回播放器。 */

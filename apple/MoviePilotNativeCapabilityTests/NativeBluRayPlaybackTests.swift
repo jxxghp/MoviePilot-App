@@ -11,6 +11,35 @@ import zlib
 /// 使用两段无保护的合成原盘验收标题、章节和实际解码。
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 只有预览图时让出上下集控制，同时保留切换反代地址后的拖动预览。
+  func testPreviewPointsStayOutOfChapterNavigation() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let manifest = try decoder.decode(
+      MediaPlaybackManifest.self,
+      from: Data(
+        """
+        {"item_id":"a","server_type":"local","title":"A","content_url":"https://example.org/file",
+         "chapters":[{"start_ms":93000,"title":"预览 1 分钟",
+          "image_url":"http://example.org/api/v1/mediaserver/chapter-image?index=1"},
+          {"start_ms":0,"title":"预览 0 分钟",
+          "image_url":"http://example.org/api/v1/mediaserver/chapter-image?index=0"}]}
+        """.utf8))
+    XCTAssertTrue(manifest.navigationChapters.isEmpty)
+    let rebased = try manifest.rebased(for: ServerAddress("https://example.org/mp"))
+    XCTAssertTrue(rebased.navigationChapters.isEmpty)
+    XCTAssertEqual(rebased.previewImageURL(at: 92_999)?.query, "index=0")
+    XCTAssertEqual(rebased.previewImageURL(at: 93_000)?.query, "index=1")
+    XCTAssertEqual(
+      rebased.previewImageURL(at: 93_000)?.path, "/mp/api/v1/mediaserver/chapter-image")
+    let actual = PlaybackChapter(startMs: 120_000, title: "正片", imageUrl: nil)
+    let mixed = MediaPlaybackManifest(
+      itemId: "a", server: nil, serverType: "local", title: "A", contentUrl: manifest.contentUrl,
+      mediaType: "video", artist: nil, album: nil, subtitles: [],
+      chapters: manifest.chapters + [actual], lyricsUrl: nil)
+    XCTAssertEqual(mixed.navigationChapters, [actual])
+  }
+
   /// 使用独立的本机测试源验证无扩展名自适应与烧录 HLS 清单经授权代理实际出画。
   func testLocalAdaptiveAndBurnedHLSPlayback() async throws {
     let disc = try unpackDisc()
