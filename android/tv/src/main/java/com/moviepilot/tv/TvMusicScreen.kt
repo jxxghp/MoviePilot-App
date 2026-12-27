@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MoviePilotRepository
 import com.moviepilot.rustbridge.MusicAlbumDto
@@ -38,7 +39,7 @@ import kotlinx.coroutines.launch
 fun TvMusicScreen(
     repository: MoviePilotRepository,
     onBackdropChanged: (String?) -> Unit,
-    onPlayAudioTrack: (title: String, artist: String, album: String, artworkUrl: String?, serverItemId: String?, server: String) -> Unit,
+    onPlayAudioTrack: (MediaPlaybackRequest) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var mode by remember { mutableStateOf("discover") } // discover | library
@@ -52,14 +53,14 @@ fun TvMusicScreen(
         coroutineScope {
             val libDef = async {
                 val libs = runCatching { repository.fetchMediaServerLibraries() }.getOrDefault(emptyList())
-                    .filter { it.type.equals("music", ignoreCase = true) }
+                    .filter { it.type.equals("music", ignoreCase = true) || it.type == "音乐" }
                 val firstLib = libs.firstOrNull()
                 if (firstLib != null) {
                     runCatching {
                         repository.fetchMediaServerBrowse(
                             server = firstLib.server,
                             libraryId = firstLib.id,
-                            limit = 48,
+                            itemType = "Audio", limit = 48,
                         ).items
                     }.getOrDefault(emptyList())
                 } else emptyList()
@@ -120,14 +121,9 @@ fun TvMusicScreen(
                             aspectRatio = 1f,
                             onFocused = { onBackdropChanged(cover) },
                             onClick = {
-                                onPlayAudioTrack(
-                                    item.title,
-                                    item.subtitle,
-                                    item.title,
-                                    cover,
-                                    item.itemId,
-                                    item.server,
-                                )
+                                val queue = libraryItems.map { it.tvQueueItem(item.server, audio = true) }
+                                val index = libraryItems.indexOf(item)
+                                onPlayAudioTrack(queue[index].copy(queue = queue, queueIndex = index))
                             },
                         )
                     }
@@ -156,14 +152,25 @@ fun TvMusicScreen(
                             onClick = {
                                 scope.launch {
                                     statusTip = "正在匹配《${album.title}》可播音源…"
-                                    onPlayAudioTrack(
-                                        album.title,
-                                        album.artist,
-                                        album.title,
-                                        album.coverUrl,
-                                        null,
-                                        "",
-                                    )
+                                    // 推荐卡只提供专辑身份。先匹配媒体库同名同歌手专辑，再以真实单曲 ID 起播。
+                                    val tracks = runCatching {
+                                        val clients = repository.fetchMediaServerClients()
+                                        for (client in clients) {
+                                            val match = repository.fetchMediaServerBrowse(
+                                                server = client.name, keyword = album.title, itemType = "MusicAlbum",
+                                            ).items.firstOrNull { it.matchesTvAlbum(album) } ?: continue
+                                            val songs = repository.fetchMediaServerSeasonEpisodes(match.itemId, client.name)
+                                            if (songs.isNotEmpty()) return@runCatching songs
+                                        }
+                                        emptyList()
+                                    }.getOrDefault(emptyList())
+                                    val queue = tracks.filter { it.type.equals("Audio", true) }.map { track ->
+                                        track.tvQueueItem(track.server, audio = true).copy(
+                                            albumTitle = album.title, artworkUrl = track.poster ?: album.coverUrl,
+                                        )
+                                    }
+                                    statusTip = if (queue.isEmpty()) "没有可播放的曲目" else null
+                                    queue.firstOrNull()?.let { onPlayAudioTrack(it.copy(queue = queue)) }
                                 }
                             },
                         )

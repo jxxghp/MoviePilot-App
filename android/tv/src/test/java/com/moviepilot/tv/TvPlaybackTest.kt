@@ -1,0 +1,47 @@
+package com.moviepilot.tv
+
+import com.moviepilot.rustbridge.MediaPlaybackManifestDto
+import com.moviepilot.rustbridge.MediaServerBrowseItemDto
+import com.moviepilot.rustbridge.MusicAlbumDto
+import org.junit.Assert.*
+import org.junit.Test
+
+/** TV 队列延迟解析、会话隔离及不可播放条目回归。 */
+class TvPlaybackTest {
+    /** 切集采用目标集的实际地址、进度和会话，保留原始队列与语言选择。 */
+    @Test fun resolvesSelectedEpisode() {
+        val queue = listOf("a", "b").map { MediaServerBrowseItemDto(itemId = it).tvQueueItem("server") }
+        val next = queue[1].copy(queue = queue, queueIndex = 1, preferredAudioLang = "zh")
+        val result = requireNotNull(next.withTvManifest(MediaPlaybackManifestDto(
+            contentUrl = "https://media/b", playSessionId = "second", resumePositionMs = 41000,
+            activeRouteKind = "server_lan", proxyFallbackUrl = "https://mp/b",
+        ), "https://mp", false))
+        assertEquals("b", result.itemId)
+        assertEquals("second", result.playSessionId)
+        assertEquals(41000L, result.resumePositionMs)
+        assertEquals("zh", result.preferredAudioLang)
+        assertEquals("https://media/b", result.url)
+        assertEquals("https://mp/b", result.proxyFallbackUrl)
+        assertEquals(1, result.queueIndex)
+        assertSame(queue, result.queue)
+        assertNull(result.lazySpec)
+        assertNotNull(queue[1].lazySpec)
+    }
+
+    /** 推荐专辑不得错播另一位歌手的同名作品。 */
+    @Test fun requiresMatchingArtist() {
+        val album = MusicAlbumDto(title = "同名专辑", artist = "歌手甲")
+        val local = MediaServerBrowseItemDto(type = "MusicAlbum", title = album.title, subtitle = "歌手甲 · 2026")
+        assertTrue(local.matchesTvAlbum(album))
+        assertFalse(local.copy(subtitle = "歌手乙").matchesTvAlbum(album))
+    }
+
+    /** 禁止将专辑容器、视频或空清单交给音频播放引擎。 */
+    @Test fun rejectsInvalidAudio() {
+        val song = MediaServerBrowseItemDto(itemId = "track").tvQueueItem("server", true)
+        val manifest = MediaPlaybackManifestDto(contentUrl = "https://media/song")
+        assertNull(song.withTvManifest(manifest, "", false))
+        assertNull(song.withTvManifest(manifest.copy(mediaType = "audio", contentUrl = ""), "", false))
+        assertNotNull(song.withTvManifest(manifest.copy(mediaType = "audio"), "", false))
+    }
+}

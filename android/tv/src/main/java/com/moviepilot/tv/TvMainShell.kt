@@ -36,7 +36,8 @@ import com.moviepilot.media.LocalForceTvPlayback
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.NativeMediaPlayerOverlay
 import com.moviepilot.media.QueueTrackSpec
-import com.moviepilot.media.SubtitleTrackItem
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MoviePilotRepository
@@ -153,105 +154,56 @@ private fun TvMainShell(
         }
     }
 
-    /** 获取服务端播放清单并启动 TV 播放器，携带剧集队列供连续播放使用。 */
-    fun launchServerPlayback(
-        itemId: String,
-        server: String,
-        title: String,
-        poster: String?,
-        episodeQueue: List<MediaServerBrowseItemDto> = emptyList(),
-        queueIndex: Int = 0,
-    ) {
+    var pendingPlayback by remember { mutableStateOf<Job?>(null) }
+
+    /** 首播与切换都必须先解析地址，忽略退出、换账号和连续点选前的旧请求。 */
+    fun playTarget(target: MediaPlaybackRequest) {
         val auth = session as? SessionState.Authenticated ?: return
-        scope.launch {
-            val manifest = runCatching {
-                repository.fetchVideoStreamInfo(itemId = itemId, server = server)
+        val previous = activePlayerRequest
+        pendingPlayback?.cancel()
+        pendingPlayback = scope.launch {
+            val resolved = runCatching {
+                val manifest = when (val spec = target.lazySpec) {
+                    is QueueTrackSpec.MediaServerItem -> repository.fetchVideoStreamInfo(
+                        spec.itemId, spec.server, mediaSourceId = spec.mediaSourceId,
+                    )
+                    else -> null
+                }
+                manifest?.let { target.withTvManifest(it, auth.serverUrl, repository.secretStore.allowSelfSignedTls) }
             }.getOrNull()
-            if (manifest == null || manifest.contentUrl.isBlank()) {
-                Toast.makeText(context, "未获取到播放地址，请检查连接后重试", Toast.LENGTH_LONG).show()
+            if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) return@launch
+            if (resolved == null) {
+                val message = if (target.isAudio) "没有可播放的音源，请重新选曲" else "未获取到播放地址，请检查连接后重试"
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 return@launch
             }
-            activePlayerRequest = MediaPlaybackRequest(
-                url = manifest.contentUrl,
-                title = manifest.title.ifBlank { title },
-                subtitle = manifest.seriesName.orEmpty(),
-                artworkUrl = poster,
-                isAudio = false,
-                headers = manifest.headers,
-                sameOriginHeaders = manifest.sameOriginHeaders,
-                streamHeaders = manifest.streamHeaders,
-                proxyFallbackUrl = manifest.proxyFallbackUrl,
-                activeRouteKind = manifest.activeRouteKind,
-                fallbackRoutes = manifest.fallbackRoutes,
-                originUrl = manifest.originUrl.ifBlank { auth.serverUrl },
-                allowSelfSignedTls = true,
-                itemId = manifest.itemId.ifBlank { itemId },
-                server = manifest.server.ifBlank { server },
-                serverType = manifest.serverType,
-                mediaSourceId = manifest.mediaSourceId.orEmpty(),
-                playSessionId = manifest.playSessionId,
-                progressSyncMode = manifest.progressSyncMode,
-                resumePositionMs = manifest.resumePositionMs,
-                subtitles = manifest.subtitles.mapIndexed { idx, sub ->
-                    SubtitleTrackItem(
-                        id = sub.subtitleId.ifBlank { idx.toString() },
-                        title = sub.title.ifBlank { sub.language.ifBlank { "字幕 ${idx + 1}" } },
-                        language = sub.language,
-                        url = sub.url,
+            // 引擎初始化时会捕获队列，继续观看也需要先补齐，超时则正常单集播放。
+            if (!resolved.isAudio && resolved.queue.isEmpty() && resolved.episodeNumber != null) {
+                val siblings = kotlinx.coroutines.withTimeoutOrNull(2500) {
+                    runCatching { repository.fetchSiblingEpisodesForPlayback(resolved.itemId, resolved.server) }.getOrNull()
+                }
+                if (!isActive || repository.session.value !== auth || previous?.url != activePlayerRequest?.url) return@launch
+                if (siblings != null) {
+                    activePlayerRequest = resolved.copy(
+                        queue = siblings.second.map { it.tvQueueItem(resolved.server) }, queueIndex = siblings.third,
                     )
-                },
-                chapters = manifest.chapters,
-                queue = episodeQueue.map { episode ->
-                    val episodeServer = episode.server.ifBlank { server }
-                    MediaPlaybackRequest(
-                        url = "",
-                        title = episode.title,
-                        subtitle = episode.subtitle,
-                        artworkUrl = episode.thumb ?: episode.poster ?: episode.backdrop,
-                        itemId = episode.itemId,
-                        server = episodeServer,
-                        resumePositionMs = episode.resumePositionMs,
-                        lazySpec = QueueTrackSpec.MediaServerItem(itemId = episode.itemId, server = episodeServer),
-                    )
-                },
-                queueIndex = queueIndex,
-            )
+                    return@launch
+                }
+            }
+            activePlayerRequest = resolved
         }
     }
 
-    fun launchMusicPlayback(title: String, artist: String, album: String, artworkUrl: String?, serverItemId: String?, server: String) {
-        val auth = session as? SessionState.Authenticated ?: return
-        scope.launch {
-            val fromServer = if (!serverItemId.isNullOrBlank()) {
-                runCatching { repository.fetchVideoStreamInfo(itemId = serverItemId, server = server) }.getOrNull()
-            } else null
-            val manifest = fromServer
-                ?: runCatching { repository.fetchMusicStreamInfo(title = title, artist = artist, album = album) }.getOrNull()
-                ?: return@launch
-            activePlayerRequest = MediaPlaybackRequest(
-                url = manifest.contentUrl,
-                title = manifest.title.ifBlank { title },
-                subtitle = artist,
-                albumTitle = album,
-                artworkUrl = artworkUrl,
-                isAudio = true,
-                headers = manifest.headers,
-                sameOriginHeaders = manifest.sameOriginHeaders,
-                streamHeaders = manifest.streamHeaders,
-                proxyFallbackUrl = manifest.proxyFallbackUrl,
-                activeRouteKind = manifest.activeRouteKind,
-                fallbackRoutes = manifest.fallbackRoutes,
-                originUrl = manifest.originUrl.ifBlank { auth.serverUrl },
-                allowSelfSignedTls = true,
-                itemId = manifest.itemId.ifBlank { serverItemId.orEmpty() },
-                server = manifest.server.ifBlank { server },
-                serverType = manifest.serverType,
-                mediaSourceId = manifest.mediaSourceId.orEmpty(),
-                playSessionId = manifest.playSessionId,
-                progressSyncMode = manifest.progressSyncMode,
-                resumePositionMs = manifest.resumePositionMs,
-            )
-        }
+    /** 从详情页传入整季及选中序号，避免提前创建未播放集的会话。 */
+    fun launchServerPlayback(
+        itemId: String, server: String, title: String, poster: String?,
+        episodeQueue: List<MediaServerBrowseItemDto> = emptyList(), queueIndex: Int = 0,
+    ) {
+        val queue = episodeQueue.map { it.tvQueueItem(server) }
+        playTarget(MediaPlaybackRequest(
+            url = "", title = title, artworkUrl = poster, itemId = itemId, server = server,
+            lazySpec = QueueTrackSpec.MediaServerItem(itemId, server), queue = queue, queueIndex = queueIndex,
+        ))
     }
 
     val auth = session as? SessionState.Authenticated
@@ -377,7 +329,7 @@ private fun TvMainShell(
                         TvNavTab.Music -> TvMusicScreen(
                             repository = repository,
                             onBackdropChanged = { backdropUrl = it },
-                            onPlayAudioTrack = ::launchMusicPlayback,
+                            onPlayAudioTrack = ::playTarget,
                         )
                         TvNavTab.Search -> TvSearchScreen(
                             repository = repository,
@@ -472,12 +424,17 @@ private fun TvMainShell(
         // 全屏 MPV 4K 遥控器播放器 & 全屏音乐 LRC 歌词界面
         val playerReq = activePlayerRequest
         if (playerReq != null) {
+            val audio = if (playerReq.isAudio) rememberTvAudioPlayer(playerReq, repository) {
+                val index = playerReq.queueIndex + 1
+                playerReq.queue.getOrNull(index)?.let { playTarget(it.copy(queue = playerReq.queue, queueIndex = index)) }
+            } else null
             NativeMediaPlayerOverlay(
+                sharedPlayer = audio,
                 request = playerReq,
                 instanceUrl = auth.serverUrl,
                 repository = repository,
-                onClose = { activePlayerRequest = null },
-                onSwitchRequest = { activePlayerRequest = it },
+                onClose = { pendingPlayback?.cancel(); activePlayerRequest = null },
+                onSwitchRequest = ::playTarget,
                 onMetadataEnriched = { activePlayerRequest = it },
             )
         }
