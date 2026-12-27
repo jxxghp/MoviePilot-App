@@ -13,7 +13,8 @@ export interface NativeCoreModule {
   remoteBluRayJson?(size: number, reader: (range: string) => Promise<ArrayBuffer>): Promise<string>;
   /** 在环回地址提供媒体文件或 HLS。 */
   playbackTracksJson?(url: string): Promise<string>;
-  remoteMediaJson?(url: string, size: number, reader: (key: string) => Promise<ArrayBuffer>): Promise<string>;
+  /** 同源本地库转换单独启用较长的分片等待。 */
+  remoteMediaJson?(url: string, size: number, reader: (key: string) => Promise<ArrayBuffer>, localHls?: boolean): Promise<string>;
   /** 扫描或播放系统选择器打开的蓝光资源。 */
   localBluRayJson?(fd: number, isDirectory: boolean, playlist?: number): Promise<string>;
   normalizeServerAddress(raw: string): string;
@@ -316,10 +317,10 @@ export class RustCoreBridge {
 
   /** 原生线程不接触认证头，通过本次播放授权的回调按需请求媒体。 */
   static async openRemoteMedia(url: string, size: number, disc: boolean,
-    reader: (key: string) => Promise<ArrayBuffer>): Promise<string> {
+    reader: (key: string) => Promise<ArrayBuffer>, localHls: boolean = false): Promise<string> {
     const lib = RustCoreBridge.nativeLib;
     if (disc && lib?.remoteBluRayJson) { return lib.remoteBluRayJson(size, reader); }
-    if (!disc && lib?.remoteMediaJson) { return lib.remoteMediaJson(url, size, reader); }
+    if (!disc && lib?.remoteMediaJson) { return lib.remoteMediaJson(url, size, reader, localHls); }
     throw new Error('无法打开本机媒体流');
   }
 

@@ -444,6 +444,12 @@ pub mod bridge {
     }
 }
 
+/// 本地按需转换的单片可能等待关键帧探测和转码，略长于 ArkTS 的 90 秒网络上限。
+#[cfg(any(test, target_env = "ohos"))]
+fn remote_read_timeout(size: u64, local_hls: bool) -> std::time::Duration {
+    std::time::Duration::from_secs(if size == 0 && local_hls { 100 } else { 25 })
+}
+
 #[cfg(target_env = "ohos")]
 mod tracks;
 
@@ -521,7 +527,7 @@ mod napi_exports {
     }
 
     /// 后台任务持有读取方法直到本机流接管。
-    pub struct RemoteMediaTask(u64, Option<ReadRange>, Option<String>);
+    pub struct RemoteMediaTask(u64, Option<ReadRange>, Option<String>, bool);
 
     impl Task for RemoteMediaTask {
         type Output = String;
@@ -533,6 +539,7 @@ mod napi_exports {
                 .1
                 .take()
                 .ok_or_else(|| napi_ohos::Error::from_reason("missing reader"))?;
+            let timeout = super::remote_read_timeout(self.0, self.3);
             let read = move |key: String| {
                 let (tx, rx) = std::sync::mpsc::sync_channel(1);
                 let status = fetch.call_with_return_value(
@@ -549,8 +556,7 @@ mod napi_exports {
                 if status != Status::Ok {
                     return vec![];
                 }
-                rx.recv_timeout(std::time::Duration::from_secs(25))
-                    .unwrap_or_default()
+                rx.recv_timeout(timeout).unwrap_or_default()
             };
             Ok(match self.2.take() {
                 None => mp_device_smb::remote_bluray_json(self.0, move |pos, length| {
@@ -569,7 +575,7 @@ mod napi_exports {
     /// 只接受可无损转换的镜像长度，读取函数由当前客户端会话提供。
     #[napi]
     pub fn remote_blu_ray_json(size: f64, reader: ReadRange) -> AsyncTask<RemoteMediaTask> {
-        AsyncTask::new(RemoteMediaTask(size as u64, Some(reader), None))
+        AsyncTask::new(RemoteMediaTask(size as u64, Some(reader), None, false))
     }
 
     /// 原画按区间读取，转码只允许访问同源分片。
@@ -578,8 +584,14 @@ mod napi_exports {
         url: String,
         size: f64,
         reader: ReadRange,
+        local_hls: Option<bool>,
     ) -> AsyncTask<RemoteMediaTask> {
-        AsyncTask::new(RemoteMediaTask(size as u64, Some(reader), Some(url)))
+        AsyncTask::new(RemoteMediaTask(
+            size as u64,
+            Some(reader),
+            Some(url),
+            local_hls.unwrap_or(false),
+        ))
     }
 
     /// 在系统选择器授权的描述符上执行扫描或启动光盘播放。
@@ -962,6 +974,15 @@ mod napi_exports {
 mod tests {
     use super::bridge;
 
+    /// 只有显式声明的本地 HLS 能延长等待，不影响普通线路及原盘。
+    #[test]
+    fn local_hls_read_budget_is_scoped() {
+        assert_eq!(super::remote_read_timeout(0, true).as_secs(), 100);
+        assert_eq!(super::remote_read_timeout(0, false).as_secs(), 25);
+        assert_eq!(super::remote_read_timeout(100, true).as_secs(), 25);
+    }
+
+    /// 验证公开桥接接口的基本行为。
     #[test]
     fn ohos_bridge_smoke_test() {
         assert_eq!(bridge::core_version(), env!("CARGO_PKG_VERSION"));

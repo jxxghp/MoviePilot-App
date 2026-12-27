@@ -112,3 +112,26 @@ class LocalPlaybackHistoryStore(context: Context? = null) {
             maxOf(localSavedMs.coerceAtLeast(0L), serverResumeMs.coerceAtLeast(0L))
     }
 }
+
+/** 按用户同步的自有库必须采用最新清单，兼容仅携带保留服务名的旧入口。 */
+private fun isAccountLibrary(server: String, serverType: String): Boolean =
+    serverType.equals("local", ignoreCase = true) || (serverType.isBlank() && server == "MoviePilot Local")
+
+/** 显式定位优先。自有库的零进度也有效，禁止把队列里旧账号或已看完的进度带回播放器。 */
+fun com.moviepilot.rustbridge.MediaPlaybackManifestDto.resumeFromManifest(
+    fallbackMs: Long,
+    fallbackServer: String,
+    overrideMs: Long? = null,
+): Long = when {
+    overrideMs != null -> overrideMs.coerceAtLeast(0L)
+    isAccountLibrary(server.ifBlank { fallbackServer }, serverType) -> resumePositionMs.coerceAtLeast(0L)
+    else -> resumePositionMs.takeIf { it > 0L } ?: fallbackMs.coerceAtLeast(0L)
+}
+
+/** 自有库按当前账号的清单续播；其它来源保持原有设备断点和服务器断点合并策略。 */
+fun MediaPlaybackRequest.initialPlaybackPositionMs(savedMs: Long): Long = when {
+    initialPositionMsOverride != null -> initialPositionMsOverride.coerceAtLeast(0L)
+    blurayMainFeature -> 0L
+    isSessionBound && isAccountLibrary(server, serverType) -> resumePositionMs.coerceAtLeast(0L)
+    else -> LocalPlaybackHistoryStore.resolveBestResumeMs(savedMs, resumePositionMs)
+}

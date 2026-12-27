@@ -164,6 +164,8 @@ import com.moviepilot.media.LocalPlaybackHistoryStore
 import com.moviepilot.media.EmbeddedAudioMetadataFetcher
 import com.moviepilot.media.expandMultipartPlayback
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.initialPlaybackPositionMs
+import com.moviepilot.media.resumeFromManifest
 import com.moviepilot.media.withAccountTracks
 import com.moviepilot.media.resolveEpisodeVariant
 import com.moviepilot.media.bluray.BlurayMenuScreen
@@ -864,7 +866,7 @@ fun MoviePilotRootShell(
                     mediaSourceId = manifest.mediaSourceId ?: spec.mediaSourceId.orEmpty(),
                     playSessionId = manifest.playSessionId,
                     progressSyncMode = manifest.progressSyncMode,
-                    resumePositionMs = rawReq.initialPositionMsOverride ?: manifest.resumePositionMs.takeIf { it > 0L } ?: rawReq.resumePositionMs,
+                    resumePositionMs = manifest.resumeFromManifest(rawReq.resumePositionMs, spec.server, rawReq.initialPositionMsOverride),
                     subtitles = manifest.subtitles.map {
                         SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)
                     },
@@ -1057,7 +1059,7 @@ fun MoviePilotRootShell(
                     bgAudioSyncTracker = PlaybackSyncSessionTracker(req.playSessionId.orEmpty())
                     bgAudioStartedSent = false
                     val savedMs = localHistoryStore.readResumePositionMs(instanceUrl, req.server, req.localResumeId)
-                    val bestMs = LocalPlaybackHistoryStore.resolveBestResumeMs(savedMs, req.resumePositionMs)
+                    val bestMs = req.initialPlaybackPositionMs(savedMs)
                     val routes = ArrayDeque(req.fallbackRoutes)
                     val route = java.util.concurrent.atomic.AtomicReference(req.url to req.streamHeaders)
                     val engine = MpvPlaybackEngine(

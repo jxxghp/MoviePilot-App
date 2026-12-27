@@ -16,6 +16,19 @@ struct PlaybackResumePolicyTests {
     #expect(PlaybackResumePolicy.position(localMs: 0, serverMs: 120_000, durationMs: 0) == 120_000)
   }
 
+  /// 上一台设备已看或拖回较早位置时，本机旧缓存不能恢复更大的进度。
+  @Test func localLibraryRespectsExplicitServerPosition() {
+    #expect(
+      PlaybackResumePolicy.position(
+        localMs: 180_000, serverMs: 0, durationMs: 600_000, serverType: "local") == nil)
+    #expect(
+      PlaybackResumePolicy.position(
+        localMs: 180_000, serverMs: 60_000, durationMs: 600_000, serverType: "local") == 60_000)
+    #expect(
+      PlaybackResumePolicy.position(
+        localMs: 180_000, serverMs: nil, durationMs: 600_000, serverType: "local") == 180_000)
+  }
+
   /// 短片头、无效负数以及已到片尾的历史不作为初始定位。
   @Test func ignoresShortInvalidAndCompletedHistory() {
     #expect(PlaybackResumePolicy.position(localMs: -1, serverMs: -10, durationMs: nil) == nil)

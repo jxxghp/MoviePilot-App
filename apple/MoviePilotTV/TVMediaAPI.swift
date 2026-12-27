@@ -156,10 +156,12 @@ final class TVMediaAPI {
 
   // MARK: - 媒体服务器
 
+  /// 获取当前账号有权访问的媒体服务器。
   func fetchMediaServerClients() async throws -> [TVMediaServerClient] {
     try await requestDecoded([TVMediaServerClient].self, path: ["mediaserver", "clients"])
   }
 
+  /// 读取指定服务器的媒体库。
   func fetchLibraries(server: String) async throws -> [TVMediaLibrary] {
     try await requestDecoded(
       [TVMediaLibrary].self,
@@ -168,6 +170,7 @@ final class TVMediaAPI {
     )
   }
 
+  /// 获取最近入库的媒体卡片。
   func fetchLatest(server: String) async throws -> [TVMediaCard] {
     let dtos = try await requestDecoded(
       [TVMediaServerHomeItemDTO].self,
@@ -177,6 +180,7 @@ final class TVMediaAPI {
     return dtos.map { $0.toCard(fallbackServer: server) }
   }
 
+  /// 获取账号的继续观看队列。
   func fetchPlaying(server: String) async throws -> [TVMediaCard] {
     let dtos = try await requestDecoded(
       [TVMediaServerHomeItemDTO].self,
@@ -186,6 +190,7 @@ final class TVMediaAPI {
     return dtos.map { $0.toCard(fallbackServer: server) }
   }
 
+  /// 读取当前成员的收藏列表。
   func fetchFavorites(server: String) async throws -> [TVMediaCard] {
     let dtos = try await requestDecoded(
       [TVMediaServerHomeItemDTO].self,
@@ -195,7 +200,8 @@ final class TVMediaAPI {
     return dtos.map { $0.toCard(fallbackServer: server) }
   }
 
-  func browseMediaServer(
+  /// 与 V3 媒体库分页接口使用相同的排序、方向及已看筛选字段。
+  static func browseQuery(
     server: String,
     libraryID: String? = nil,
     parentID: String? = nil,
@@ -207,11 +213,11 @@ final class TVMediaAPI {
     played: MediaServerPlayedFilter = .all,
     startIndex: Int = 0,
     limit: Int = 42
-  ) async throws -> (items: [TVMediaCard], total: Int, hasMore: Bool) {
+  ) -> [URLQueryItem] {
     var query: [URLQueryItem] = [
       URLQueryItem(name: "server", value: server),
-      URLQueryItem(name: "sort", value: sort.rawValue),
-      URLQueryItem(name: "order", value: order ?? sort.defaultOrder),
+      URLQueryItem(name: "sort_by", value: sort.rawValue),
+      URLQueryItem(name: "sort_order", value: order ?? sort.defaultOrder),
       URLQueryItem(name: "start_index", value: String(startIndex)),
       URLQueryItem(name: "limit", value: String(limit)),
     ]
@@ -231,9 +237,30 @@ final class TVMediaAPI {
       query.append(URLQueryItem(name: "year", value: String(year)))
     }
     if played != .all {
-      query.append(URLQueryItem(name: "played", value: played.rawValue))
+      query.append(URLQueryItem(name: "played_filter", value: played.rawValue))
     }
 
+    return query
+  }
+
+  /// 使用指定库和筛选条件请求一页卡片。
+  func browseMediaServer(
+    server: String,
+    libraryID: String? = nil,
+    parentID: String? = nil,
+    itemType: String? = nil,
+    sort: MediaServerBrowseSort = .dateCreated,
+    order: String? = nil,
+    genre: String? = nil,
+    year: Int? = nil,
+    played: MediaServerPlayedFilter = .all,
+    startIndex: Int = 0,
+    limit: Int = 42
+  ) async throws -> (items: [TVMediaCard], total: Int, hasMore: Bool) {
+    let query = Self.browseQuery(
+      server: server, libraryID: libraryID, parentID: parentID, itemType: itemType,
+      sort: sort, order: order, genre: genre, year: year, played: played,
+      startIndex: startIndex, limit: limit)
     let payload = try await requestDecoded(
       TVMediaServerBrowsePayloadDTO.self,
       path: ["mediaserver", "browse"],

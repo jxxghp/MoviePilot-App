@@ -1413,7 +1413,7 @@ fun MediaServerDetailScreen(
                                 null
                             }
                             val playTargetId = targetPlayEp?.itemId ?: d.itemId
-                            val resumeMs = targetPlayEp?.resumePositionMs?.takeIf { it > 0L } ?: d.resumePositionMs
+                            val resumeMs = targetPlayEp?.resumePositionMs ?: d.resumePositionMs
                             val resolvedPrePlay = if (isMusicAlbum) {
                                 null
                             } else {

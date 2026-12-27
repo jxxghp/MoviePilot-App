@@ -21,6 +21,21 @@ final class MoviePilotTVTests: XCTestCase {
     XCTAssertFalse(monitor.timedOut(at: 40, playing: true, rendered: true))
   }
 
+  /// 本地库和外部服务器都要按后端字段提交筛选，全部状态不附带过滤参数。
+  func testMediaLibraryBrowseQuery() {
+    let query = TVMediaAPI.browseQuery(
+      server: "MoviePilot Local", libraryID: "family", sort: .name,
+      order: "desc", played: .unplayed, startIndex: 42)
+    let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
+    XCTAssertEqual(values["server"], "MoviePilot Local")
+    XCTAssertEqual(values["library_id"], "family")
+    XCTAssertEqual(values["sort_by"], "name")
+    XCTAssertEqual(values["sort_order"], "desc")
+    XCTAssertEqual(values["start_index"], "42")
+    XCTAssertEqual(values["played_filter"], "unplayed")
+    XCTAssertFalse(TVMediaAPI.browseQuery(server: "home").contains { $0.name == "played_filter" })
+  }
+
   /// 加号保留字面值，非 TMDB 来源优先于附带的跨库 ID。
   func testSearchIdentityAndQuery() throws {
     let raw = #"{"title":"A+B","media_id":"abc","media_source":"bangumi","tmdb_id":77}"#

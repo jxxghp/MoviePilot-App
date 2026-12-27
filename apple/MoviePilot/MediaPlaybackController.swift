@@ -447,6 +447,7 @@ final class MediaPlaybackClient {
   private let session: URLSession
   private var resourceCookie: HTTPCookie?
   private var selectedServer: String?
+  private var selectedMediaSourceID: String?
 
   /// 登录实例与账号决定同步范围。未登录的本地文件播放不写入用户配置。
   func makeTrackMemory() -> PlaybackTrackMemory? {
@@ -547,6 +548,7 @@ final class MediaPlaybackClient {
         manifest.contentUrl, itemId: itemId, server: server, mediaSourceId: mediaSourceId)
     else { throw MediaPlaybackError.unavailable }
     selectedServer = manifest.server ?? server
+    selectedMediaSourceID = manifest.mediaSourceId ?? mediaSourceId
     resourceCookie = cookie
     guard
       manifest.subtitles.allSatisfy({
@@ -943,6 +945,7 @@ final class MediaPlaybackClient {
       isTrustedMediaURL(manifest.contentUrl, itemId: manifest.itemId, server: manifest.server)
     else { throw MediaPlaybackError.unavailable }
     selectedServer = manifest.server
+    selectedMediaSourceID = manifest.mediaSourceId
     resourceCookie = cookie
     return await resolvePlaybackRoutes(for: manifest)
   }
@@ -1231,34 +1234,19 @@ final class MediaPlaybackClient {
     _ url: URL, itemId: String, server: String?, mediaSourceId: String? = nil
   ) -> Bool {
     guard address.contains(url), url.user == nil, url.password == nil, url.fragment == nil,
-      url.path == endpoint(["api", "v1", "mediaserver", "stream"]).path,
-      let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+      url.path == endpoint(["api", "v1", "mediaserver", "stream"]).path
     else { return false }
-    let allowedNames: Set<String> = ["itemid", "server", "media_source_id", "play_session_id"]
-    guard queryItems.allSatisfy({ allowedNames.contains($0.name) }),
-      Set(queryItems.map(\.name)).count == queryItems.count,
-      queryItems.first(where: { $0.name == "itemid" })?.value == itemId,
-      server == nil || queryItems.first(where: { $0.name == "server" })?.value == server,
-      mediaSourceId == nil
-        || queryItems.first(where: { $0.name == "media_source_id" })?.value == mediaSourceId
-    else { return false }
-    return true
+    return PlaybackResourceQuery.matches(
+      url, itemID: itemId, server: server, mediaSourceID: mediaSourceId, subtitle: false)
   }
 
   /// 校验字幕地址同源且位于当前条目的字幕接口路径下。
   private func isTrustedSubtitleURL(_ url: URL, itemId: String, server: String?) -> Bool {
     guard address.contains(url), url.user == nil, url.password == nil, url.fragment == nil,
-      url.path == endpoint(["api", "v1", "mediaserver", "stream-subtitle"]).path,
-      let queryItems = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+      url.path == endpoint(["api", "v1", "mediaserver", "stream-subtitle"]).path
     else { return false }
-    let allowedNames: Set<String> = ["itemid", "subtitle_id", "server"]
-    guard queryItems.allSatisfy({ allowedNames.contains($0.name) }),
-      Set(queryItems.map(\.name)).count == queryItems.count,
-      queryItems.first(where: { $0.name == "itemid" })?.value == itemId,
-      let subId = queryItems.first(where: { $0.name == "subtitle_id" })?.value, !subId.isEmpty,
-      server == nil || queryItems.first(where: { $0.name == "server" })?.value == server
-    else { return false }
-    return true
+    return PlaybackResourceQuery.matches(
+      url, itemID: itemId, server: server, mediaSourceID: selectedMediaSourceID, subtitle: true)
   }
 
   /// 校验歌词地址同源且只指向当前条目的 LRC 歌词路由。
@@ -4089,7 +4077,8 @@ final class MediaPlaybackViewController: UIViewController, UIGestureRecognizerDe
   private func prepareResumePosition(automatically: Bool) {
     let saved = PlaybackResumePolicy.position(
       localMs: UserDefaults.standard.integer(forKey: progressKey),
-      serverMs: manifest.resumePositionMs, durationMs: manifest.durationMs)
+      serverMs: manifest.resumePositionMs, durationMs: manifest.durationMs,
+      serverType: manifest.serverType)
     initialPlaybackPositionMs = automatically ? (saved ?? 0) : 0
     savedProgress = automatically ? nil : saved
     resumePromptShown = automatically

@@ -119,3 +119,15 @@ test('版本 UI 先同步再发现分卷，旧请求返回不能覆盖新选择'
   await Promise.resolve()
   assert.equal(host.partDetail.itemId, 'main')
 })
+
+test('取流时自有库的进度优先于旧详情快照，已清零也不恢复旧位置', () => {
+  const { buildPlaybackRequestFromStreamInfo } = harness({})
+  const stream = { title: '本地影片', artist: '', album: '', mediaType: 'video', subtitles: [],
+    serverType: 'local', resumePositionMs: 0 }
+  const resolve = () => buildPlaybackRequestFromStreamInfo(stream, '', '', { overrideResumeMs: 98000 }).resumePositionMs
+  assert.equal(resolve(), 0)
+  stream.resumePositionMs = 54000
+  assert.equal(resolve(), 54000)
+  stream.serverType = 'other'
+  assert.equal(resolve(), 98000)
+})

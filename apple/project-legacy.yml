@@ -5,10 +5,10 @@ options:
   deploymentTarget:
     iOS: "16.0"
 packages:
-  AetherEngine:
+  # 6.x 未声明 traits。整体替换包定义，避免 SwiftPM 把空数组解释为禁用默认 traits。
+  AetherEngine:REPLACE:
+    url: https://github.com/superuser404notfound/AetherEngine
     exactVersion: 6.89.1
-    # 6.x 没有可选 traits，覆盖父工程数组。
-    traits:REPLACE: []
 settings:
   base:
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"

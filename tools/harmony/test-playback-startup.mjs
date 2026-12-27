@@ -29,7 +29,7 @@ const compiled = ts.transpileModule(`class PlayerHarness { ${source.slice(start,
 assert.equal(compiled.diagnostics?.length ?? 0, 0)
 
 /** 仅替换IJK、持久化和界面边界，实际执行起播方法与回调。 */
-async function harness({ resumeMs = 120000, seekFails = false } = {}) {
+async function harness({ resumeMs = 120000, seekFails = false, cachedMs = 0, serverType = '' } = {}) {
   const events = new Map()
   const calls = []
   const player = {
@@ -61,7 +61,7 @@ async function harness({ resumeMs = 120000, seekFails = false } = {}) {
       /** 不访问真实媒体。 */
       async open(req) { return req.url }
     },
-    PlaybackPreferencesStore: { getLocalResumeMs: () => 0, getBufferProfile: () => 'standard', getDecodeMode: () => 'hw_auto' },
+    PlaybackPreferencesStore: { getLocalResumeMs: () => cachedMs, getBufferProfile: () => 'standard', getDecodeMode: () => 'hw_auto' },
     HARMONY_SPEED_VALUES: [1],
     buildPlaybackResumeKey: () => 'synthetic-episode',
     closeLocalPlaybackFd() {},
@@ -83,7 +83,7 @@ async function harness({ resumeMs = 120000, seekFails = false } = {}) {
     speedIndex: 0,
   })
   await host.initVideoPlayer({ url: 'https://synthetic.test/episode', title: '合成剧集',
-    subtitle: '', resumePositionMs: resumeMs, subtitles: [] })
+    subtitle: '', serverType, resumePositionMs: resumeMs, subtitles: [] })
   return { host, calls, emit: (type, value) => events.get(type)(value) }
 }
 
@@ -154,4 +154,12 @@ test('电视和手机共用的 IJK 首帧前报错只重试一次，软解仍从
   assert.deepEqual(calls, [['seek', 120000]])
   emit('error')
   assert.equal(host.videoLoadFailed, true)
+})
+
+test('跨设备播完或清零后自有库从头播放，外部服务器仍可回退设备进度', async () => {
+  for (const serverType of ['local', 'other']) {
+    const { calls, emit } = await harness({ resumeMs: 0, cachedMs: 78000, serverType })
+    emit('stateChange', 'prepared')
+    assert.deepEqual(calls, serverType === 'local' ? [['play']] : [['seek', 78000]])
+  }
 })

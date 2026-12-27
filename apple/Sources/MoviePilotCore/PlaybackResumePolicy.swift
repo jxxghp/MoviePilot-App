@@ -1,8 +1,15 @@
 /// 播前选择本地与服务端断点，排除过短或已接近结束的历史进度，并约束续播弹窗与起播推进判定。
 public enum PlaybackResumePolicy {
-  /// 取两个账号隔离的历史位置中较新的断点；未知时长不把有效进度清零。
-  public static func position(localMs: Int, serverMs: Int?, durationMs: Int?) -> Int? {
-    let saved = max(0, localMs, serverMs ?? 0)
+  /// 自有库的服务器断点包含跨设备倒退、已看和清零操作。缺少该值时才沿用本机位置。
+  public static func position(
+    localMs: Int, serverMs: Int?, durationMs: Int?, serverType: String? = nil
+  ) -> Int? {
+    let saved: Int
+    if serverType == "local", let serverMs, serverMs >= 0 {
+      saved = serverMs
+    } else {
+      saved = max(0, localMs, serverMs ?? 0)
+    }
     guard saved > 30_000 else { return nil }
     if let durationMs, durationMs > 0, Double(saved) >= Double(durationMs) * 0.95 {
       return nil

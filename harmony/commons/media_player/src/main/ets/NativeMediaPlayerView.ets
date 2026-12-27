@@ -1219,7 +1219,8 @@ export struct NativeMediaPlayerView {
     this.isBuffering = true;
     this.isPlaying = autoPlay;
 
-    const localResume = PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
+    // 本地库已看、重置和跨设备播完均会返回 0，只有其它来源使用设备缓存兜底。
+    const localResume = req.serverType === 'local' ? 0 : PlaybackPreferencesStore.getLocalResumeMs(buildPlaybackResumeKey(req));
     const initialResumeMs = startPosOverrideMs !== undefined
       ? carriedStartMs
       : ((req.resumePositionMs ?? 0) > 0 ? req.resumePositionMs ?? 0 : localResume);
@@ -1914,7 +1915,7 @@ export struct NativeMediaPlayerView {
       mediaSourceId: stream.mediaSourceId,
       playSessionId: stream.playSessionId,
       progressSyncMode: stream.progressSyncMode,
-      resumePositionMs: stream.resumePositionMs > 0 ? stream.resumePositionMs : ep.resumePositionMs,
+      resumePositionMs: stream.serverType === 'local' || stream.resumePositionMs > 0 ? stream.resumePositionMs : ep.resumePositionMs,
       sourceContainer: version?.container,
       // 某集暂缺该转换档位时仍可在下一集恢复，明确选版后以新选择为准。
       editionProfile: !ep.mediaSourceId && profile.startsWith('hls|') ? profile :
@@ -3083,15 +3084,17 @@ export struct NativeMediaPlayerView {
     return !this.effectiveLandscape() || this.effectiveAreaWidth() - this.safeLeftVp - this.safeRightVp < 600;
   }
 
-  /** 返回当前版本的有效章节，未加载时长时先保留面板数据。 */
-  private videoChapters(): MpPlaybackChapter[] {
+  /** 自有库无章节时会生成定时预览图，只在拖动时使用，避免上下集按钮跳到采样点。 */
+  private videoChapters(includePreviews: boolean = false): MpPlaybackChapter[] {
+    const local = this.activeVideoReq.serverType === 'local';
     return (this.activeVideoReq.chapters ?? []).filter((chapter: MpPlaybackChapter) =>
-      chapter.startMs >= 0 && (this.durationMs <= 0 || chapter.startMs < this.durationMs));
+      chapter.startMs >= 0 && (this.durationMs <= 0 || chapter.startMs < this.durationMs) &&
+      (includePreviews || !local || !/^预览 \d+ 分钟$/.test(chapter.title)));
   }
 
   /** 拖动时仅使用当前段已有的章节图，跨段时只显示时间。 */
   private previewChapter(): MpPlaybackChapter | undefined {
-    return this.previewPositionMs >= 0 ? chapterAt(this.videoChapters(), this.previewPositionMs) : undefined;
+    return this.previewPositionMs >= 0 ? chapterAt(this.videoChapters(true), this.previewPositionMs) : undefined;
   }
 
   /** 明确标注的短片头、回顾或片尾可跳到下一章。 */

@@ -83,6 +83,7 @@ import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.designsystem.NativePosterGridSkeleton
 import com.moviepilot.designsystem.SkeletonCardStyle
 import com.moviepilot.media.MediaPlaybackRequest
+import com.moviepilot.media.resumeFromManifest
 import com.moviepilot.media.QueueTrackSpec
 import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.MediaCardItem
@@ -919,7 +920,7 @@ fun QuickSeriesEpisodePickerSheet(
                     mediaSourceId = manifest.mediaSourceId.orEmpty(),
                     playSessionId = manifest.playSessionId,
                     progressSyncMode = manifest.progressSyncMode,
-                    resumePositionMs = manifest.resumePositionMs.takeIf { it > 0L } ?: ep.resumePositionMs,
+                    resumePositionMs = manifest.resumeFromManifest(ep.resumePositionMs, epServer),
                     chapters = manifest.chapters,
                     subtitles = manifest.subtitles.map {
                         SubtitleTrackItem(it.subtitleId, it.title, it.language, it.url)

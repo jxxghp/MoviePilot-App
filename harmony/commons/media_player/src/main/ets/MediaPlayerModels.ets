@@ -284,7 +284,8 @@ export function buildPlaybackRequestFromStreamInfo(
   if (isAudio && (artist.length > 0 || album.length > 0)) {
     subtitle = artist.length > 0 && album.length > 0 ? `${artist} · ${album}` : (artist || album);
   }
-  const resumeMs = extras?.overrideResumeMs !== undefined && extras.overrideResumeMs > 0
+  // 自有库取流返回的是该用户最新进度，零表示从头播放，不能被旧页面快照覆盖。
+  const resumeMs = stream.serverType !== 'local' && extras?.overrideResumeMs !== undefined && extras.overrideResumeMs > 0
     ? extras.overrideResumeMs
     : stream.resumePositionMs;
   const artwork = (extras?.overrideArtworkUrl && extras.overrideArtworkUrl.length > 0)

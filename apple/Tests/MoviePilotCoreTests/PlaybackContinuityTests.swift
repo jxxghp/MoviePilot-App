@@ -131,3 +131,32 @@ final class PlaybackContinuityTests: XCTestCase {
       PlaybackSkipWindow.current(positionMs: 1, chapters: [(Int.min, "op"), (Int.max, "ed")]))
   }
 }
+
+extension PlaybackContinuityTests {
+  /// 同一条目可带多版字幕，空格与字面加号不能混淆，不能用其他版本或重复参数代替。
+  func testVersionedResourcesAndFormEncoding() throws {
+    let root = "https://example.org/stream?itemid=1&server=MoviePilot+Local&media_source_id=v2"
+    let media = try XCTUnwrap(URL(string: root))
+    XCTAssertTrue(
+      PlaybackResourceQuery.matches(
+        media, itemID: "1", server: "MoviePilot Local", mediaSourceID: "v2", subtitle: false))
+    let subtitle = try XCTUnwrap(URL(string: root + "&subtitle_id=A%2BB.zh.srt"))
+    XCTAssertTrue(
+      PlaybackResourceQuery.matches(
+        subtitle, itemID: "1", server: "MoviePilot Local", mediaSourceID: "v2", subtitle: true))
+    XCTAssertFalse(
+      PlaybackResourceQuery.matches(
+        subtitle, itemID: "1", server: "MoviePilot Local", mediaSourceID: "v3", subtitle: true))
+    let duplicate = try XCTUnwrap(URL(string: root + "&media_source_id=v2"))
+    XCTAssertFalse(
+      PlaybackResourceQuery.matches(
+        duplicate, itemID: "1", server: "MoviePilot Local", mediaSourceID: "v2", subtitle: false))
+    let plus = try XCTUnwrap(URL(string: "https://example.org/stream?itemid=1&server=A%2BB"))
+    XCTAssertTrue(
+      PlaybackResourceQuery.matches(
+        plus, itemID: "1", server: "A+B", mediaSourceID: nil, subtitle: false))
+    XCTAssertFalse(
+      PlaybackResourceQuery.matches(
+        plus, itemID: "1", server: "A B", mediaSourceID: nil, subtitle: false))
+  }
+}

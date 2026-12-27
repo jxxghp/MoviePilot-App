@@ -37,6 +37,7 @@ export class RemotePlaybackSource {
   private headers: Record<string, string>;
   private token: string = '';
   private total: number = 0;
+  private localHls: boolean = false;
   private closed: boolean = false;
   private active: Set<rcp.Session> = new Set<rcp.Session>();
   durationMs?: number;
@@ -54,6 +55,7 @@ export class RemotePlaybackSource {
     // 本地库转换流的同源 URL 不含扩展名，不应按原画文件发送 Range 探测。
     const localHls = req.serverType?.toLowerCase() === 'local' &&
       (req.sourceContainer?.toLowerCase() === 'hls' || /\.m3u8$/i.test(req.fileName ?? ''));
+    this.localHls = localHls;
     let hls = localHls || transcode || /\.m3u8?(?:[?#]|$)/i.test(this.target);
     let disc = !hls && !req.isAudio && (req.isoHint === true || isIsoTarget(req.fileName) || isIsoTarget(this.target));
     const strm = !req.isAudio && (req.probeDisc === true || req.activeRouteKind === 'strm_direct' || /\.strm$/i.test(req.fileName ?? ''));
@@ -69,7 +71,7 @@ export class RemotePlaybackSource {
       if (!hls && this.total <= 0) { throw new Error('媒体线路不支持分段读取'); }
     }
     const raw = await RustCoreBridge.openRemoteMedia(this.target, hls ? 0 : this.total, disc,
-      (key: string): Promise<ArrayBuffer> => hls ? this.read(key, '') : this.read(this.target, key));
+      (key: string): Promise<ArrayBuffer> => hls ? this.read(key, '') : this.read(this.target, key), localHls);
     const reply = JSON.parse(raw) as PlaybackReply;
     const stream = reply.stream ?? reply;
     this.token = stream.token ?? '';
@@ -100,7 +102,8 @@ export class RemotePlaybackSource {
       const transport = MoviePilotRepository.shared().transport;
       const trustInstance = original && transport.isSameOriginUrl(target) && transport.isAllowSelfSigned();
       request.configuration = {
-        transfer: { autoRedirect: false, timeout: { connectMs: 6000, transferMs: 15000 } },
+        // 仅同源转换流等待后端索引和渲染，原画、外部流和重定向保留原有上限。
+        transfer: { autoRedirect: false, timeout: { connectMs: 6000, transferMs: this.localHls && original && !range ? 90000 : 15000 } },
         security: { remoteValidation: trustInstance ? 'skip' : 'system' }
       };
       const limit = range ? Number(range.split('-')[1]) - Number(range.split('-')[0]) + 1 : 32 * 1024 * 1024;

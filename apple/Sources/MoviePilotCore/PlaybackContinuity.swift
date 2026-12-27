@@ -215,3 +215,33 @@ public struct PlaybackSkipWindow: Equatable, Sendable {
     return nil
   }
 }
+
+/// 按后端表单编码校验播放与字幕地址，不改变被验证请求的原始路径或凭据。
+public enum PlaybackResourceQuery {
+  /// 将未转义的加号按空格解析，保留编码为 %2B 的字面量加号，拒绝重复字段和越界版本。
+  public static func matches(
+    _ url: URL, itemID: String, server: String?, mediaSourceID: String?, subtitle: Bool
+  ) -> Bool {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+      let raw = components.percentEncodedQuery
+    else { return false }
+    components.percentEncodedQuery = raw.replacingOccurrences(of: "+", with: "%20")
+    guard let items = components.queryItems else { return false }
+    let allowed: Set<String> = [
+      "itemid", "server", "media_source_id", subtitle ? "subtitle_id" : "play_session_id",
+    ]
+    guard items.allSatisfy({ allowed.contains($0.name) && $0.value != nil }),
+      Set(items.map(\.name)).count == items.count
+    else { return false }
+    let query = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+    guard query["itemid"] == itemID, server == nil || query["server"] == server else {
+      return false
+    }
+    if subtitle {
+      guard let track = query["subtitle_id"], !track.isEmpty else { return false }
+      guard let supplied = query["media_source_id"] else { return true }
+      return !supplied.isEmpty && supplied == mediaSourceID
+    }
+    return mediaSourceID == nil || query["media_source_id"] == mediaSourceID
+  }
+}

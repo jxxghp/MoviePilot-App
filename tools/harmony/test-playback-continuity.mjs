@@ -47,7 +47,9 @@ function harness({ hdrFormats, config, pending, episodes } = {}) {
   const select = view.indexOf('  private async changeEdition(')
   const finish = view.indexOf('  private setVideoPlaying(', select)
   assert.ok(select >= 0 && finish > select)
-  const methods = view.slice(start, end) + view.slice(select, finish)
+  const chapters = view.slice(view.indexOf('  private videoChapters('), view.indexOf('  private skipTarget('))
+  const controls = view.slice(view.indexOf('  private targetPreviousVideoChapter('), view.indexOf('  private jumpToChapter('))
+  const methods = view.slice(start, end) + view.slice(select, finish) + chapters + controls
   const compiled = ts.transpileModule(body + '\nexport class Player {\n' + methods + '\n}', {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
     reportDiagnostics: true,
@@ -228,4 +230,45 @@ test('跨季接播使用目标集 720p 源，暂缺时恢复原画，下次手�
   await host.playVideoEpisodeAtIndex(3)
   assert.deepEqual(calls, [['e1', 'original'], ['e2', localProfile('b', '720').id],
     ['e2', localProfile('b', 'aac').id], ['e3', localProfile('c', 'aac').id]])
+})
+
+test('本地库预览点仅参与拖动，中央按钮可直接切换上下集，真实章节仍优先', () => {
+  const { Player } = harness()
+  const clicks = []
+  const chapters = [{ startMs: 0, title: '预览 0 分钟' }, { startMs: 60000, title: '预览 1 分钟' }]
+  const host = Object.assign(new Player(), {
+    videoQueue: [{}, {}, {}], videoQueueIdx: 1, positionMs: 35000, durationMs: 90000, previewPositionMs: 61000,
+    activeVideoReq: { serverType: 'local', chapters },
+    playNextVideoEpisode: () => clicks.push('next'), playPreviousVideoEpisode: () => clicks.push('previous'),
+    jumpToChapter: chapter => clicks.push(chapter.title),
+  })
+  assert.equal(host.previewChapter(), chapters[1])
+  assert.equal(host.videoChapters().length, 0)
+  host.handleVideoPrevChapterOrEpisode()
+  host.handleVideoNextChapterOrEpisode()
+  host.activeVideoReq.serverType = 'other'
+  assert.equal(host.videoChapters().length, 2)
+  host.activeVideoReq.serverType = 'local'
+  chapters[1].title = '下一幕'
+  host.handleVideoNextChapterOrEpisode()
+  assert.deepEqual(clicks, ['previous', 'next', '下一幕'])
+})
+
+test('换集时自有库已清零的进度优先于旧队列，其他服务器仍可用队列兜底', async () => {
+  const { Player, repo } = harness()
+  const starts = []
+  repo.fetchMediaServerDetail = async () => null
+  repo.fetchVideoStreamInfo = async (itemId, server) => ({
+    itemId, server, title: itemId, artworkUrl: '', contentUrl: 'https://media.invalid/play',
+    serverType: server, resumePositionMs: 0,
+  })
+  const host = Object.assign(new Player(), {
+    videoLoadGeneration: 1, episodeEpoch: 0, activeVideoReq: {},
+    videoQueue: ['local', 'other'].map(server => ({ itemId: 'target', server, resumePositionMs: 64000 })),
+    invalidateQuality() {}, dispatchVideoSync() {},
+    initVideoPlayer: async request => starts.push(request.resumePositionMs),
+  })
+  await host.playVideoEpisodeAtIndex(0)
+  await host.playVideoEpisodeAtIndex(1)
+  assert.deepEqual(starts, [0, 64000])
 })

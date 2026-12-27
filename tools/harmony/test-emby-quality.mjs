@@ -109,6 +109,7 @@ test('同源转码分片才携带直连认证，关闭后不接收迟到数据',
     return { statusCode: 200, headers: {} }
   }
   assert.deepEqual([...new Uint8Array(await stream.read(segment, ''))], [2, 3])
+  assert.equal(requests[0].configuration.transfer.timeout.transferMs, 15000)
   assert.equal(requests[0].configuration.transfer.autoRedirect, false)
   assert.deepEqual(Object.keys(requests[0].headers), ['x-emby-token'])
   service.fetch = async request => {
@@ -225,7 +226,8 @@ test('本地库无扩展名 HLS 直接打开同源清单与查询参数分片，
     request.destination(Uint8Array.of(1).buffer)
     return { statusCode: 200, headers: {} }
   }
-  service.open = async (url, size, disc, read) => {
+  service.open = async (url, size, disc, read, localHls) => {
+    assert.equal(localHls, true)
     assert.equal(url, target)
     assert.equal(size, 0)
     assert.equal(disc, false)
@@ -236,6 +238,7 @@ test('本地库无扩展名 HLS 直接打开同源清单与查询参数分片，
   }
   assert.equal(await player.open(req), local)
   assert.deepEqual(requests.map(request => request.url), [target, segment])
+  assert.ok(requests.every(request => request.configuration.transfer.timeout.transferMs === 90000))
   assert.ok(requests.every(request => request.headers['X-Synthetic'] === 'session' && !request.headers.Range))
   player.close()
 })

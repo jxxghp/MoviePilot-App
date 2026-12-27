@@ -1492,28 +1492,17 @@ fun NativeMediaPlayerOverlay(
             localHistoryStore.readResumePositionMs(instanceUrl, request.server, request.localResumeId)
         }
     }
-    val bestInitialResumeMs = remember(
-        initialLocalSavedMs,
-        request.resumePositionMs,
-        request.initialPositionMsOverride,
-        request.blurayMainFeature,
-    ) {
-        // 蓝光主正片默认从头播，顶部询问后再跳到上次位置。
-        if (request.blurayMainFeature) 0L
-        else request.initialPositionMsOverride ?: LocalPlaybackHistoryStore.resolveBestResumeMs(
-            initialLocalSavedMs,
-            request.resumePositionMs,
-        )
-    }
-    // 本地续播与媒体服务器进度分开：Emby 路径只看服务器，MP 本地路径只看本地记录。
+    val bestInitialResumeMs = request.initialPlaybackPositionMs(initialLocalSavedMs)
+    // 蓝光主正片默认从头播放，显式定位时不再显示其他位置的续播提示。
     val blurayServerBound = request.itemId.isNotBlank() && request.server.isNotBlank()
     val blurayResumePromptMs = remember(
         initialLocalSavedMs,
         request.resumePositionMs,
         request.blurayMainFeature,
+        request.initialPositionMsOverride,
         blurayServerBound,
     ) {
-        if (!request.blurayMainFeature) {
+        if (!request.blurayMainFeature || request.initialPositionMsOverride != null) {
             null
         } else {
             val candidate = if (blurayServerBound) request.resumePositionMs else initialLocalSavedMs
@@ -1538,7 +1527,7 @@ fun NativeMediaPlayerOverlay(
             null
         }
     }
-    val session = remember(request.url, ownsPlayer) {
+    val session = remember(request.url, request.playSessionId, ownsPlayer) {
         PlayerSessionState(
             request = request,
             bestInitialResumeMs = bestInitialResumeMs,
@@ -1765,7 +1754,7 @@ private fun PlayerInitialSubtitlePrefetchEffect(
     val prefetcher = controller.subtitlePrefetcher
     val request = controller.request
 
-    LaunchedEffect(request.url, request.itemId, controller.ownsPlayer) {
+    LaunchedEffect(request.url, request.itemId, session, controller.ownsPlayer) {
         if (!controller.ownsPlayer || request.isAudio || initialExternalSub == null || prefetcher == null) {
             session.startupSubtitleGateReady = true
             return@LaunchedEffect
@@ -1828,7 +1817,7 @@ private fun PlayerMpvEngineEffect(controller: PlayerRuntimeController) {
     val request = controller.request
     val session = controller.session
     val ui = controller.ui
-    DisposableEffect(request.url, session.startupSubtitleGateReady) {
+    DisposableEffect(request.url, session, session.startupSubtitleGateReady) {
         if (request.isAudio || !session.startupSubtitleGateReady) {
             session.mpvEngineHolder = null
             return@DisposableEffect onDispose {}
