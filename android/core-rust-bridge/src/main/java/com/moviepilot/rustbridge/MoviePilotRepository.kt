@@ -8426,6 +8426,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         startIndex: Int = 0,
         limit: Int = 30,
         itemType: String? = null,
+        parentId: String? = null,
     ): MediaServerBrowsePageDto {
         val q = buildList {
             if (server.isNotBlank()) add("server" to server)
@@ -8434,6 +8435,7 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
             add("start_index" to startIndex.toString())
             add("limit" to limit.toString())
             if (!libraryId.isNullOrBlank()) add("library_id" to libraryId)
+            if (!parentId.isNullOrBlank()) add("parent_id" to parentId)
             if (!itemType.isNullOrBlank()) add("item_type" to itemType)
             if (genre.isNotBlank()) add("genre" to genre)
             if (year != null) add("year" to year.toString())

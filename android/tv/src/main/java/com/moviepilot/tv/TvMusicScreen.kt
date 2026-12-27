@@ -159,7 +159,10 @@ fun TvMusicScreen(
                                             val match = repository.fetchMediaServerBrowse(
                                                 server = client.name, keyword = album.title, itemType = "MusicAlbum",
                                             ).items.firstOrNull { it.matchesTvAlbum(album) } ?: continue
-                                            val songs = repository.fetchMediaServerSeasonEpisodes(match.itemId, client.name)
+                                            val songs = repository.fetchMediaServerBrowse(
+                                                server = client.name, parentId = match.itemId, itemType = "Audio",
+                                                sortBy = "name", sortOrder = "asc", limit = 100,
+                                            ).items
                                             if (songs.isNotEmpty()) return@runCatching songs
                                         }
                                         emptyList()
