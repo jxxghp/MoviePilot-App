@@ -5647,8 +5647,9 @@ export struct HarmonySettingsHubPage {
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
                   }
-                  .width(30).height(30)
+                  .width(40).height(40)
                   .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                  .accessibilityText('删除下载器')
                   .onClick(() => this.confirmDeleteItem('downloader', dl.name, dl.rawJson, this.downloadersOwner))
                 }.width('100%')
               }
@@ -5717,8 +5718,9 @@ export struct HarmonySettingsHubPage {
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
                   }
-                  .width(30).height(30)
+                  .width(40).height(40)
                   .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                  .accessibilityText('删除媒体服务器')
                   .onClick(() => this.confirmDeleteItem('mediaserver', ms.name, ms.rawJson, this.mediaOwner))
                 }.width('100%')
               }
@@ -5830,8 +5832,9 @@ export struct HarmonySettingsHubPage {
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
                   }
-                  .width(30).height(30)
+                  .width(40).height(40)
                   .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                  .accessibilityText('删除目录')
                   .onClick(() => this.confirmDeleteItem('directory', d.name, d.rawJson, d.owner ?? -1))
                 }.width('100%')
 
@@ -5969,20 +5972,23 @@ export struct HarmonySettingsHubPage {
                         Button({ type: ButtonType.Circle }) {
                           SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(13).fontColor([mpPrimaryText(this.isDark)])
                         }
-                        .width(28).height(28).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .width(40).height(40).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .accessibilityText('上移存储')
                         .onClick(() => { this.moveAdminStorage(stIdx, -1); })
                       }
                       if (stIdx < this.adminStorages.length - 1) {
                         Button({ type: ButtonType.Circle }) {
                           SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(13).fontColor([mpPrimaryText(this.isDark)])
                         }
-                        .width(28).height(28).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .width(40).height(40).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .accessibilityText('下移存储')
                         .onClick(() => { this.moveAdminStorage(stIdx, 1); })
                       }
                       Button({ type: ButtonType.Circle }) {
                         SymbolGlyph($r('sys.symbol.trash')).fontSize(13).fontColor(['#E84855'])
                       }
-                      .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                      .width(40).height(40).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                      .accessibilityText('删除存储')
                       .onClick(() => { this.confirmDeleteAdminStorage(st); })
                     }.width('100%')
                   }.width('100%')
@@ -6397,9 +6403,10 @@ export struct HarmonySettingsHubPage {
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
           }
-          .width(30)
-          .height(30)
+          .width(40)
+          .height(40)
           .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+          .accessibilityText('删除用户')
           .onClick(() => this.confirmDeleteUser(u))
         }
       }
@@ -9495,6 +9502,7 @@ export struct HarmonySettingsHubPage {
   build() {
     Column() {
       NativeBackHeader({
+        contentMaxWidth: 820,
         title: this.settingsText('设置'),
         onBack: () => this.onBack()
       })

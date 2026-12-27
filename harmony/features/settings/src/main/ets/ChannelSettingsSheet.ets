@@ -1342,21 +1342,24 @@ export struct ChannelSettingsSheet {
                 Button({ type: ButtonType.Circle }) {
                   SymbolGlyph($r('sys.symbol.chevron_up')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
                 }
-                .width(28).height(28).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .width(40).height(40).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .accessibilityText('上移连接')
                 .onClick(() => { this.moveConnectionOrder(idx, -1); })
               }
               if (this.settings && idx < this.settings.connections.length - 1) {
                 Button({ type: ButtonType.Circle }) {
                   SymbolGlyph($r('sys.symbol.chevron_down')).fontSize(14).fontColor([mpPrimaryText(this.isDark)])
                 }
-                .width(28).height(28).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .width(40).height(40).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .accessibilityText('下移连接')
                 .onClick(() => { this.moveConnectionOrder(idx, 1); })
               }
               if (!this.settings || this.settings.canDeleteConnections) {
                 Button({ type: ButtonType.Circle }) {
                   SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
                 }
-                .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .width(40).height(40).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .accessibilityText('删除连接')
                 .onClick(() => { this.confirmDeleteConnection(conn); })
               }
             }.width('100%')
@@ -1693,7 +1696,8 @@ export struct ChannelSettingsSheet {
               Button({ type: ButtonType.Circle }) {
                 SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
               }
-              .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+              .width(40).height(40).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+              .accessibilityText('删除通知规则')
               .onClick(() => {
                 this.notifRules = this.notifRules.filter((_item: MpNotificationRule, i: number) => i !== rIdx);
               })
@@ -1916,7 +1920,8 @@ export struct ChannelSettingsSheet {
               Button({ type: ButtonType.Circle }) {
                 SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
               }
-              .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+              .width(40).height(40).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+              .accessibilityText('删除交互准入规则')
               .onClick(() => {
                 this.interAdmissionRules = this.interAdmissionRules.filter((_item: MpAdmissionRule, i: number) => i !== idx);
               })
@@ -1962,7 +1967,8 @@ export struct ChannelSettingsSheet {
                 Button({ type: ButtonType.Circle }) {
                   SymbolGlyph($r('sys.symbol.trash')).fontSize(14).fontColor(['#E84855'])
                 }
-                .width(28).height(28).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .width(40).height(40).backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                .accessibilityText('删除自动下载规则')
                 .onClick(() => {
                   this.interAutoDownloadRules = this.interAutoDownloadRules.filter((_item: MpInteractionMatch, i: number) => i !== idx);
                 })

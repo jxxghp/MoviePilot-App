@@ -2,6 +2,8 @@ package com.moviepilot.tv
 
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,7 @@ import java.text.NumberFormat
 @Composable
 fun TvLibraryScreen(
     repository: MoviePilotRepository,
+    collections: Boolean,
     onBackdropChanged: (String?) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
 ) {
@@ -52,14 +55,16 @@ fun TvLibraryScreen(
     var loadingLibs by remember { mutableStateOf(true) }
     var loadingItems by remember { mutableStateOf(false) }
 
-    LaunchedEffect(repository) {
+    LaunchedEffect(repository, collections) {
         loadingLibs = true
         val libs = runCatching { repository.fetchMediaServerLibraries() }.getOrDefault(emptyList())
             .filterNot { it.type.equals("music", ignoreCase = true) }
-        libraries = libs
-        if (selectedLib == null) {
-            selectedLib = libs.firstOrNull()
-        }
+        if (!isActive) return@LaunchedEffect
+        libraries = if (collections) {
+            libs.distinctBy { it.server }.map { MediaServerLibraryDto(server = it.server, name = it.server) }
+        } else libs
+        items = emptyList()
+        selectedLib = libraries.firstOrNull()
         loadingLibs = false
     }
 
@@ -68,13 +73,14 @@ fun TvLibraryScreen(
     var offset by remember(selectedLib, sort, unplayed) { mutableStateOf(0) }
     var next by remember(selectedLib, sort, unplayed) { mutableStateOf(0) }
     var previous by remember(selectedLib, sort, unplayed) { mutableStateOf(emptyList<Int>()) }
-    LaunchedEffect(selectedLib, sort, unplayed, offset) {
+    LaunchedEffect(selectedLib, sort, unplayed, offset, collections) {
         val lib = selectedLib ?: return@LaunchedEffect
         loadingItems = true
         val page = runCatching {
             repository.fetchMediaServerBrowse(
                 server = lib.server,
-                libraryId = lib.id,
+                libraryId = lib.id.takeUnless { collections },
+                itemType = if (collections) "BoxSet" else null,
                 sortBy = if (sort == "名称") "name" else "date_created",
                 sortOrder = if (sort == "名称") "asc" else "desc",
                 playedFilter = if (unplayed) "unplayed" else "all",
@@ -101,7 +107,7 @@ fun TvLibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 // ● Emby 轻量状态胶囊
-                if (active.server.isNotBlank()) {
+                if (!collections && active.server.isNotBlank()) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -122,7 +128,7 @@ fun TvLibraryScreen(
                     selected = active,
                     labelOf = { it.name },
                     onSelect = { selectedLib = it },
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
                 )
 
                 TvGlassPillButton(text = sort, onClick = { sort = if (sort == "名称") "最新" else "名称" })
@@ -155,7 +161,7 @@ fun TvLibraryScreen(
             }
             items.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("当前媒体库暂无可展示的影片", color = TvPalette.TextSecondary, fontSize = 15.sp)
+                    Text(if (collections) "当前服务器暂无合集" else "当前媒体库暂无可展示的影片", color = TvPalette.TextSecondary, fontSize = 15.sp)
                 }
             }
             else -> {

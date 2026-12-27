@@ -89,11 +89,13 @@ object TvPalette {
     val TextMuted = Color(0x78C8D0E4)
 }
 
+/** 遥控器顶栏可访问的独立页面。 */
 enum class TvNavTab(val label: String) {
     Home("首页"),
     Library("媒体库"),
     Subscribe("订阅"),
     Calendar("日历"),
+    Collections("合集"),
     Music("音乐"),
     Search("搜索"),
 }
@@ -209,12 +211,12 @@ fun TvTopNavigationBar(
     modifier: Modifier = Modifier,
 ) {
     val primaryTabs = remember {
-        listOf(TvNavTab.Home, TvNavTab.Library, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Music)
+        listOf(TvNavTab.Home, TvNavTab.Library, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Collections, TvNavTab.Music)
     }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 48.dp, vertical = 20.dp),
+            .padding(horizontal = 48.dp, vertical = 26.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 左侧官方 BrandMark
@@ -278,7 +280,7 @@ fun TvTopNavigationBar(
                         .background(bg)
                         .onFocusChanged { isFocused = it.isFocused }
                         .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 18.dp, vertical = 8.dp),
+                        .padding(horizontal = 13.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

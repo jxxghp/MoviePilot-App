@@ -111,6 +111,10 @@ test('各类分库显式隔离合集，所有分页保持搜索、风格、排�
       })
     }
   }
+  await repo.fetchMediaServerLibraryPage('Home', '', '', '', 'name', '', 0, 48, 'box', true)
+  assert.equal(requests.at(-1).parent_id, 'box')
+  assert.equal(requests.at(-1).library_id, undefined)
+  assert.equal(requests.at(-1).played_filter, 'unplayed')
   for (const [sort, expected] of [['DateCreated', 'date_created'], ['PremiereDate', 'premiere_date'], ['CommunityRating', 'rating']]) {
     await repo.fetchMediaServerLibraryPage('Home', 'library', '电影', '', sort)
     assert.equal(requests.at(-1).sort_by, expected)

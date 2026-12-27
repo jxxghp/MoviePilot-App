@@ -68,6 +68,7 @@ private fun MediaCardItem.searchKey(): String = listOf(
 fun TvSearchScreen(
     repository: MoviePilotRepository,
     initialQuery: String = "",
+    initialDomain: String = "媒体库",
     onBackdropChanged: (String?) -> Unit,
     onOpenMedia: (MediaCardItem) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
@@ -81,7 +82,7 @@ fun TvSearchScreen(
         val entries = runCatching { JSONArray(historyStore.getString(key, "[]")) }.getOrDefault(JSONArray())
         mutableStateOf(List(entries.length()) { entries.optString(it) }.filter { it.isNotBlank() })
     }
-    var domain by remember { mutableStateOf("媒体库") }
+    var domain by remember { mutableStateOf(initialDomain) }
     var pending by remember { mutableStateOf<Job?>(null) }
     var failed by remember { mutableStateOf(false) }
 

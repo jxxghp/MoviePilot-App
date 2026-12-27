@@ -113,6 +113,7 @@ private fun TvMainShell(
                 "library" -> TvNavTab.Library
                 "subscribe" -> TvNavTab.Subscribe
                 "calendar" -> TvNavTab.Calendar
+                "collections" -> TvNavTab.Collections
                 "music" -> TvNavTab.Music
                 "search" -> TvNavTab.Search
                 else -> TvNavTab.Home
@@ -126,6 +127,7 @@ private fun TvMainShell(
     }
     var backdropUrl by remember { mutableStateOf<String?>(null) }
     var activePlayerRequest by remember { mutableStateOf<MediaPlaybackRequest?>(null) }
+    var initialSearchDomain by remember { mutableStateOf("媒体库") }
     var pendingSubSheet by remember { mutableStateOf<SubscribeItemDto?>(null) }
     var showConnectModal by remember { mutableStateOf(forceConnectOverlay) }
     var subscribeRefreshNonce by remember { mutableIntStateOf(0) }
@@ -270,7 +272,7 @@ private fun TvMainShell(
                     selectedTab = selectedTab,
                     userName = auth.identity.name,
                     onSelectTab = { selectedTab = it },
-                    onOpenSearch = { selectedTab = TvNavTab.Search },
+                    onOpenSearch = { initialSearchDomain = "媒体库"; selectedTab = TvNavTab.Search },
                     onOpenProfile = { backStack.add(TvRoute.ProfileSettings) },
                 )
 
@@ -300,7 +302,8 @@ private fun TvMainShell(
                             onQuickPlayServerItem = ::launchServerPlayback,
                             onOpenSubscriptionAction = { sub -> pendingSubSheet = sub },
                         )
-                        TvNavTab.Library -> TvLibraryScreen(
+                        TvNavTab.Library, TvNavTab.Collections -> TvLibraryScreen(
+                            collections = selectedTab == TvNavTab.Collections,
                             repository = repository,
                             onBackdropChanged = { backdropUrl = it },
                             onOpenServerItem = { id, srv, title, poster ->
@@ -316,6 +319,7 @@ private fun TvMainShell(
                         TvNavTab.Subscribe -> TvSubscribeScreen(
                             repository = repository,
                             refreshNonce = subscribeRefreshNonce,
+                            onDiscover = { initialSearchDomain = "影视"; selectedTab = TvNavTab.Search },
                             onBackdropChanged = { backdropUrl = it },
                             onSelectSubscription = { sub -> pendingSubSheet = sub },
                         )
@@ -334,6 +338,7 @@ private fun TvMainShell(
                         TvNavTab.Search -> TvSearchScreen(
                             repository = repository,
                             initialQuery = initialSearchQuery.orEmpty(),
+                            initialDomain = initialSearchDomain,
                             onBackdropChanged = { backdropUrl = it },
                             onOpenMedia = { card ->
                                 backStack.add(

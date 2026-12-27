@@ -8278,11 +8278,16 @@ export class MoviePilotRepository {
     sortBy: string = 'date_created',
     genre: string = '',
     startIndex: number = 0,
-    limit: number = 48
+    limit: number = 48,
+    parentId: string = '',
+    unplayedOnly: boolean = false
   ): Promise<MpMediaServerBrowsePage> {
     const start = Math.max(0, Math.floor(startIndex));
     const pageSize = Math.max(1, Math.min(100, Math.floor(limit)));
     const q = mediaServerLibraryParams(serverName, libraryId, libraryType, keyword, genre);
+    // 合集 ID 属于父条目，和媒体库 ID 分开传递。
+    if (parentId) { q['parent_id'] = parentId; }
+    if (unplayedOnly) { q['played_filter'] = 'unplayed'; }
     const sortAliases: Record<string, string> = {
       'datecreated': 'date_created', 'premieredate': 'premiere_date',
       'communityrating': 'rating', 'sortname': 'name'

@@ -119,7 +119,7 @@ fun TvMediaDetailScreen(
                     val boxDef = if (isBoxSet) {
                         async {
                             runCatching {
-                                repository.fetchMediaServerBrowse(server = loaded.server, libraryId = loaded.itemId, limit = 60).items
+                                repository.fetchMediaServerBrowse(server = loaded.server, parentId = loaded.itemId, limit = 100).items
                             }.getOrDefault(emptyList())
                         }
                     } else async { emptyList<MediaServerBrowseItemDto>() }

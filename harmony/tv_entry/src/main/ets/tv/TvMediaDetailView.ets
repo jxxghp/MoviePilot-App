@@ -70,7 +70,8 @@ export struct TvMediaDetailView {
           }
         }
         if (isBoxSet) {
-          this.boxsetItems = await repo.browseMediaServerLibrary(loaded.server, loaded.itemId, 0, 48);
+          this.boxsetItems = (await repo.fetchMediaServerLibraryPage(
+            loaded.server, '', '', '', 'name', '', 0, 100, loaded.itemId)).items;
         }
         this.similarItems = await repo.fetchMediaServerSimilar(loaded);
       }

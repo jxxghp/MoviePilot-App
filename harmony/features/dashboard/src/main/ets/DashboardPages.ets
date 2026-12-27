@@ -839,10 +839,11 @@ export struct HarmonyDashboardPage {
                     .fontSize(15)
                     .fontColor([idx > 0 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
                 }
-                .width(32).height(32)
+                .width(40).height(40)
                 .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                 .enabled(idx > 0)
                 .opacity(idx > 0 ? 1 : 0.35)
+                .accessibilityText('上移模块')
                 .onClick(() => this.moveVisibleModule(mod.id, -1))
 
                 Button({ type: ButtonType.Circle }) {
@@ -850,10 +851,11 @@ export struct HarmonyDashboardPage {
                     .fontSize(15)
                     .fontColor([idx < this.visibleDashboardModules().length - 1 ? mpPrimaryText(this.isDark) : mpSecondaryText(this.isDark)])
                 }
-                .width(32).height(32)
+                .width(40).height(40)
                 .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                 .enabled(idx < this.visibleDashboardModules().length - 1)
                 .opacity(idx < this.visibleDashboardModules().length - 1 ? 1 : 0.35)
+                .accessibilityText('下移模块')
                 .onClick(() => this.moveVisibleModule(mod.id, 1))
 
                 Toggle({ type: ToggleType.Switch, isOn: mod.enabled })
@@ -1664,6 +1666,7 @@ export struct HarmonyDashboardPage {
   build() {
     Column() {
       HarmonyPageHeader({
+        contentMaxWidth: HarmonyAdaptiveLayout.DASHBOARD_MAX_WIDTH_VP,
         title: harmonyText(this.locale, this.getUIContext(), '我的'),
         primarySymbol: 'sys.symbol.bell',
         primaryAccessibility: harmonyText(this.locale, this.getUIContext(), '消息中心'),
@@ -2540,9 +2543,10 @@ export struct HarmonyDiagnosticsPage {
                             .fontSize(13)
                             .fontColor([mpSecondaryText(this.isDark)])
                         }
-                        .width(30)
-                        .height(30)
+                        .width(40)
+                        .height(40)
                         .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                        .accessibilityText('重新检测模块')
                         .onClick(() => { this.retestSingleModule(row.id); })
                       }
                     }
@@ -3173,6 +3177,7 @@ export struct HarmonyDiagnosticsPage {
     Column({ space: 10 }) {
       if (this.initialSection === 'words') {
         NativeBackHeader({
+          contentMaxWidth: 820,
           title: '词表',
           trailingText: this.savingWords ? '保存中' : '保存',
           trailingPrimary: true,
@@ -3181,6 +3186,7 @@ export struct HarmonyDiagnosticsPage {
         })
       } else {
         NativeBackHeader({
+          contentMaxWidth: 820,
           title: this.pageTitle(),
           onBack: () => this.onBack()
         })

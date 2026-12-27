@@ -99,6 +99,7 @@ struct TvIndex {
   @State private history: string[] = [];
   @State private selectedSeason: MpMediaServerEpisode | null = null;
   @State private focused: string = '';
+  @State private unplayedOnly: boolean = false;
   @State private libraryOffset: number = 0;
   @State private nextOffset: number = 0;
   @State private sortBy: string = 'date_created';
@@ -108,11 +109,12 @@ struct TvIndex {
   private previousPages: number[] = [];
   private recentSearch: LocalSearchHistory = new LocalSearchHistory();
 
-  private readonly navTabs: string[] = ['home', 'library', 'subscribe', 'calendar', 'music'];
+  private readonly navTabs: string[] = ['home', 'library', 'subscribe', 'calendar', 'collections', 'music'];
   private readonly navLabels: Record<string, string> = {
     'home': '首页',
     'library': '媒体库',
     'subscribe': '订阅',
+    'collections': '合集',
     'calendar': '日历',
     'music': '音乐'
   };
@@ -238,9 +240,7 @@ struct TvIndex {
     }
 
     if (this.libraries.length > 0) {
-      this.selectedLibId = this.libraries[0].id;
-      this.selectedLibServer = this.libraries[0].serverName;
-      await this.loadLibraryPage(this.libraries[0].serverName, this.libraries[0].id);
+      await this.selectLibrary(this.visibleLibraries()[0]);
     }
 
     const musicLib = allLibs.find((l: MpMediaServerLibrary) => ['music', '音乐'].includes(l.type.toLowerCase()));
@@ -263,13 +263,36 @@ struct TvIndex {
     this.loadingHome = false;
   }
 
+  /** 合集按服务器聚合，不依赖后端是否额外配置合集分库。 */
+  private visibleLibraries(): MpMediaServerLibrary[] {
+    if (this.activeTab !== 'collections') { return this.libraries; }
+    const seen = new Set<string>();
+    const servers: MpMediaServerLibrary[] = [];
+    this.libraries.forEach((lib: MpMediaServerLibrary) => {
+      if (seen.has(lib.serverName)) { return; }
+      seen.add(lib.serverName);
+      servers.push({ id: '', type: 'BoxSet', serverName: lib.serverName, name: lib.serverName, imageUrl: '' });
+    });
+    return servers;
+  }
+
+  /** 切换库时立即清空旧候选，避免加载失败后从其他库发起播放。 */
+  private async selectLibrary(lib: MpMediaServerLibrary): Promise<void> {
+    this.selectedLibId = lib.id;
+    this.selectedLibServer = lib.serverName;
+    this.libraryItems = [];
+    this.libraryOffset = 0;
+    this.nextOffset = 0;
+    await this.loadLibraryPage(lib.serverName, lib.id);
+  }
+
   /** 翻页使用服务端偏移，切库和重新排序时丢弃之前的返回栈。 */
   private async loadLibraryPage(serverName: string, libId: string, offset: number = 0, direction: number = 0): Promise<void> {
     const epoch = ++this.libraryGeneration;
     this.loadingLib = true;
     try {
       const page = await MoviePilotRepository.shared().fetchMediaServerLibraryPage(
-        serverName, libId, '', '', this.sortBy, '', offset, 48);
+        serverName, libId, libId ? '' : 'BoxSet', '', this.sortBy, '', offset, 48, '', this.unplayedOnly);
       if (epoch !== this.libraryGeneration) { return; }
       if (direction === 0) { this.previousPages = []; }
       if (direction > 0) { this.previousPages.push(this.libraryOffset); }
@@ -534,7 +557,13 @@ struct TvIndex {
             label: this.navLabels[tab] || tab,
             selected: this.activeTab === tab,
             ghost: true,
-            onTap: () => { this.activeTab = tab; }
+            onTap: () => {
+              if (this.activeTab === tab) { return; }
+              this.activeTab = tab;
+              if ((tab === 'library' || tab === 'collections') && this.libraries.length > 0) {
+                this.selectLibrary(this.visibleLibraries()[0]).catch(() => {});
+              }
+            }
           })
         }, (tab: string) => tab)
       }
@@ -765,7 +794,7 @@ struct TvIndex {
     Column({ space: 12 }) {
       if (this.libraries.length > 0) {
         Row({ space: 10 }) {
-          if (this.selectedLibServer.length > 0) {
+          if (this.selectedLibServer.length > 0 && this.activeTab !== 'collections') {
             Row({ space: 6 }) {
               Column().width(6).height(6).borderRadius(3).backgroundColor(TvColors.SUCCESS)
               Text(this.selectedLibServer).fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(TvColors.TEXT_PRIMARY)
@@ -777,16 +806,14 @@ struct TvIndex {
           }
 
           Row({ space: 2 }) {
-            ForEach(this.libraries, (lib: MpMediaServerLibrary) => {
+            ForEach(this.visibleLibraries(), (lib: MpMediaServerLibrary) => {
               TvPillButton({
                 label: lib.name,
                 selected: this.selectedLibId === lib.id && this.selectedLibServer === lib.serverName,
                 selectedWhite: true,
                 ghost: true,
                 onTap: () => {
-                  this.selectedLibId = lib.id;
-                  this.selectedLibServer = lib.serverName;
-                  this.loadLibraryPage(lib.serverName, lib.id).catch(() => {});
+                  this.selectLibrary(lib).catch(() => {});
                 }
               })
             }, (lib: MpMediaServerLibrary) => `${lib.serverName}_${lib.id}`)
@@ -801,6 +828,13 @@ struct TvIndex {
             label: this.sortBy === 'name' ? '名称' : '最新',
             onTap: () => {
               this.sortBy = this.sortBy === 'name' ? 'date_created' : 'name';
+              this.loadLibraryPage(this.selectedLibServer, this.selectedLibId).catch(() => {});
+            }
+          })
+          TvPillButton({
+            label: this.unplayedOnly ? '未看' : '全部',
+            onTap: () => {
+              this.unplayedOnly = !this.unplayedOnly;
               this.loadLibraryPage(this.selectedLibServer, this.selectedLibId).catch(() => {});
             }
           })
@@ -871,6 +905,11 @@ struct TvIndex {
         .backgroundColor(TvColors.GLASS_CAPSULE)
         .border({ width: 0.8, color: TvColors.HAIRLINE })
 
+        TvPillButton({ label: '＋ 发现订阅', onTap: () => {
+          this.searchKind = '影视';
+          this.resetSearch('');
+          this.activeTab = 'search';
+        } })
         Blank()
 
         Row({ space: 6 }) {
@@ -1272,7 +1311,7 @@ struct TvIndex {
           this.topNavigationBar()
           if (this.activeTab === 'home') {
             this.homeContent()
-          } else if (this.activeTab === 'library') {
+          } else if (this.activeTab === 'library' || this.activeTab === 'collections') {
             this.libraryContent()
           } else if (this.activeTab === 'subscribe') {
             this.subscribeContent()

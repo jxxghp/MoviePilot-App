@@ -63,6 +63,7 @@ fun TvSubscribeScreen(
     repository: MoviePilotRepository,
     refreshNonce: Int,
     onBackdropChanged: (String?) -> Unit,
+    onDiscover: () -> Unit,
     onSelectSubscription: (SubscribeItemDto) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -110,6 +111,7 @@ fun TvSubscribeScreen(
                 onSelect = { filter = it },
             )
 
+            TvGlassPillButton(text = "＋ 发现订阅", onClick = onDiscover)
             Spacer(Modifier.weight(1f))
 
             Row(

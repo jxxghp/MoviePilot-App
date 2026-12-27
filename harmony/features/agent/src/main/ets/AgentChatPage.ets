@@ -1270,8 +1270,9 @@ export struct HarmonyAgentChatPage {
                     Button({ type: ButtonType.Circle }) {
                       SymbolGlyph($r('sys.symbol.trash')).fontSize(15).fontColor(['#E84855'])
                     }
-                    .width(34).height(34)
+                    .width(40).height(40)
                     .backgroundColor(HarmonyThemeColors.softDangerBg(this.isDark))
+                    .accessibilityText('删除会话')
                     .onClick(() => this.confirmDeleteSession(s))
                   }.width('100%')
                 }

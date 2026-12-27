@@ -1458,7 +1458,8 @@ export struct HarmonyWorkflowCanvasPage {
                   Button({ type: ButtonType.Circle }) {
                     SymbolGlyph($r('sys.symbol.xmark')).fontSize(13).fontColor([mpSecondaryText(this.isDark)])
                   }
-                  .width(28).height(28).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .width(40).height(40).backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .accessibilityText('关闭节点详情')
                   .onClick(() => {
                     this.selectedNodeId = '';
                     this.drawEdges();
