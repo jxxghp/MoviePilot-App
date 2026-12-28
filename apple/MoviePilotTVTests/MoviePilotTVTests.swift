@@ -8,6 +8,29 @@ import XCTest
 /// 验证电视端播控、媒体解析和遥控器交互依赖的数据。
 @MainActor
 final class MoviePilotTVTests: XCTestCase {
+  /// 发现页只有同时命中服务和条目时才提供入口，名称相同也不能复用其他来源。
+  func testDiscoveryRoutesToAuthorizedLibraryItem() throws {
+    let decoder = JSONDecoder()
+    let source = try decoder.decode(
+      TVDiscoverMediaDTO.self,
+      from: Data(#"{"title":"测试影片","media_source":"themoviedb","media_id":"91"}"#.utf8))
+    let card = try XCTUnwrap(source.toCard())
+    let result = try decoder.decode(
+      TVMediaStatusDTO.self,
+      from: Data(#"{"item_id":"film","server":"MoviePilot Local","subscribed":false}"#.utf8))
+    let library = try XCTUnwrap(result.libraryCard(for: card))
+    XCTAssertEqual(library.source, .mediaServer(server: LocalPlaybackOutbox.server, itemID: "film"))
+    XCTAssertNil(result.libraryCard(for: library))
+    for row in [#"{"item_id":"film"}"#, #"{"server":"MoviePilot Local"}"#, #"{"exists":true}"#] {
+      let missing = try decoder.decode(TVMediaStatusDTO.self, from: Data(row.utf8))
+      XCTAssertNil(missing.libraryCard(for: card))
+    }
+    let favorite = try decoder.decode(
+      TVMediaServerHomeItemDTO.self,
+      from: Data(#"{"item_id":"film","server":"MoviePilot Local","favorite":true}"#.utf8))
+    XCTAssertTrue(favorite.toCard(fallbackServer: nil).isFavorite)
+  }
+
   /// 使用独立模拟实例和合成成员，验证客户端固定账号，并在重建后消费旧会话拒绝回执。
   func testOfflinePlaybackOwnership() async throws {
     let address = try ServerAddress("https://example.invalid/\(UUID().uuidString)")

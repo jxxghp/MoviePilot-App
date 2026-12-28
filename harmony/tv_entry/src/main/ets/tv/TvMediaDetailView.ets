@@ -45,6 +45,8 @@ export struct TvMediaDetailView {
   @State private isFavorite: boolean = false;
   @State private isPlayed: boolean = false;
   @State private isSubscribed: boolean = false;
+  @State private libraryItemId: string = '';
+  @State private libraryServer: string = '';
   @State private statusTip: string = '';
 
   /** 将内部保留名转换为智慧屏展示名称。 */
@@ -120,7 +122,12 @@ export struct TvMediaDetailView {
       }
     } else if (this.fallbackMedia) {
       this.onBackdropChanged(this.fallbackMedia.backdropUrl || this.fallbackMedia.posterUrl);
-      this.isSubscribed = await repo.checkMediaSubscribed(this.fallbackMedia);
+      const media = this.fallbackMedia;
+      const status = await repo.fetchMediaStatus(media).catch(() => undefined);
+      if (media !== this.fallbackMedia) { return; }
+      this.libraryItemId = status?.itemId.trim() || '';
+      this.libraryServer = status?.server || '';
+      this.isSubscribed = status?.subscribed || await repo.checkMediaSubscribed(media);
     }
     this.loading = false;
   }
@@ -142,6 +149,7 @@ export struct TvMediaDetailView {
     this.loadingEpisodes = false;
   }
 
+  /** 保存当前媒体库条目的收藏状态，失败时恢复。 */
   private async toggleFavorite(): Promise<void> {
     if (!this.detail) { return; }
     const next = !this.isFavorite;
@@ -154,6 +162,7 @@ export struct TvMediaDetailView {
     }
   }
 
+  /** 使用发现作品的原始身份订阅或取消。 */
   private async toggleSubscribe(): Promise<void> {
     if (!this.fallbackMedia) { return; }
     const repo = MoviePilotRepository.shared();
@@ -168,6 +177,7 @@ export struct TvMediaDetailView {
     }
   }
 
+  /** 汇总年份、季数和播放时长。 */
   private metaLineText(): string {
     const parts: string[] = [];
     const yr = this.detail?.year || this.fallbackMedia?.year || '';
@@ -177,6 +187,7 @@ export struct TvMediaDetailView {
     return parts.join('  ·  ');
   }
 
+  /** 按作品层级展示订阅、媒体库入口和播放操作。 */
   build() {
     if (this.selectedSeason && this.detail) {
       // 第二层：单季分集页
@@ -339,9 +350,19 @@ export struct TvMediaDetailView {
                   onTap: () => { this.toggleFavorite().catch(() => {}); }
                 })
               } else if (this.fallbackMedia) {
+                if (this.libraryItemId.length > 0 && this.libraryServer.trim().length > 0) {
+                  TvPillButton({
+                    label: '打开媒体库',
+                    primary: true,
+                    onTap: () => {
+                      this.onOpenServerItem(this.libraryItemId, this.libraryServer,
+                        this.fallbackMedia!.title, this.fallbackMedia!.posterUrl);
+                    }
+                  })
+                }
                 TvPillButton({
                   label: this.isSubscribed ? '取消订阅' : '添加订阅',
-                  primary: !this.isSubscribed,
+                  primary: !this.isSubscribed && !(this.libraryItemId.length > 0 && this.libraryServer.trim().length > 0),
                   destructive: this.isSubscribed,
                   onTap: () => { this.toggleSubscribe().catch(() => {}); }
                 })

@@ -20,6 +20,7 @@ struct TVMediaDetailView: View {
 
   @State private var msDetail: MediaServerItemDetailDTO?
   @State private var parentSeriesDetail: MediaServerItemDetailDTO?
+  @State private var libraryMatch: TVMediaCard?
   @State private var discoverDetail: TVDiscoverDetailDTO?
   @State private var seasons: [MediaServerBrowseItemDTO] = []
   @State private var episodes: [MediaServerBrowseItemDTO] = []
@@ -37,6 +38,7 @@ struct TVMediaDetailView: View {
   @State private var subscribeRecordID: Int?
   @State private var confirmCancelSubscribe = false
   @State private var isMutating = false
+  /// 首要操作优先定位已入库作品，未入库时定位订阅。
   private enum HeroFocus: Hashable {
     case primary
     case secondary
@@ -280,10 +282,11 @@ struct TVMediaDetailView: View {
           .padding(.bottom, 48)
       }
     }
-    .task(id: card.id) {
+    .task(id: [card.id, session.activeAccount?.id.uuidString ?? ""]) {
+      libraryMatch = nil
       await loadDetail()
       try? await Task.sleep(for: .milliseconds(60))
-      heroFocus = .primary
+      if !Task.isCancelled { heroFocus = .primary }
     }
   }
 
@@ -385,6 +388,18 @@ struct TVMediaDetailView: View {
           .focused($heroFocus, equals: .primary)
         }
 
+        if !isMediaServerEntry, let libraryMatch {
+          Button {
+            onOpenDetail(libraryMatch)
+          } label: {
+            Label("打开媒体库", systemImage: "play.rectangle.fill")
+          }
+          .buttonStyle(
+            TVPillButtonStyle(variant: .primary, horizontalPadding: 34, verticalPadding: 15)
+          )
+          .focused($heroFocus, equals: .primary)
+        }
+
         if effectiveMediaSources.count > 1 {
           Button {
             let index = effectiveMediaSources.firstIndex { $0.id == activeMediaSource?.id } ?? 0
@@ -407,7 +422,9 @@ struct TVMediaDetailView: View {
             .buttonStyle(
               TVPillButtonStyle(variant: .destructive, horizontalPadding: 26, verticalPadding: 15)
             )
-            .focused($heroFocus, equals: isMediaServerEntry ? .secondary : .primary)
+            .focused(
+              $heroFocus, equals: isMediaServerEntry || libraryMatch != nil ? .secondary : .primary
+            )
             .disabled(isMutating)
           } else {
             Button {
@@ -417,12 +434,14 @@ struct TVMediaDetailView: View {
             }
             .buttonStyle(
               TVPillButtonStyle(
-                variant: isMediaServerEntry ? .glass : .primary,
+                variant: isMediaServerEntry || libraryMatch != nil ? .glass : .primary,
                 horizontalPadding: 28,
                 verticalPadding: 15
               )
             )
-            .focused($heroFocus, equals: isMediaServerEntry ? .secondary : .primary)
+            .focused(
+              $heroFocus, equals: isMediaServerEntry || libraryMatch != nil ? .secondary : .primary
+            )
             .disabled(isMutating)
           }
         }
@@ -641,6 +660,7 @@ struct TVMediaDetailView: View {
 
   // MARK: - Generic Poster Shelf (Similar Works / Collection Movies)
 
+  /// 复用媒体卡片显示类似作品或合集内容。
   private func posterShelfSection(title: String, trailing: String?, cards: [TVMediaCard])
     -> some View
   {
@@ -670,6 +690,7 @@ struct TVMediaDetailView: View {
 
   // MARK: - Cast & Tech Specs
 
+  /// 呈现当前作品的演职人员。
   private func castSection(_ actors: [MediaServerPersonDTO]) -> some View {
     VStack(alignment: .leading, spacing: 18) {
       TVSectionHeader(title: "演职人员")
@@ -689,6 +710,7 @@ struct TVMediaDetailView: View {
     }
   }
 
+  /// 以当前版本展示媒体规格。
   private func techSpecsSection(_ source: MediaServerSourceDTO) -> some View {
     var items: [(String, String)] = []
     if let videoStream = source.streams.first(where: { $0.type.lowercased() == "video" }) {
@@ -748,6 +770,7 @@ struct TVMediaDetailView: View {
 
   // MARK: - Navigation & Playback Helpers
 
+  /// 优先返回上层详情，否则退出当前页面。
   private func handleBackNavigation() {
     if let onPopBack {
       onPopBack()
@@ -756,6 +779,7 @@ struct TVMediaDetailView: View {
     }
   }
 
+  /// 保留父剧与所属服务器生成分季导航卡片。
   private func makeSeasonCard(_ season: MediaServerBrowseItemDTO) -> TVMediaCard {
     let srv = season.server ?? resolvedServer
     let seriesTitle = msDetail?.title ?? card.title
@@ -782,6 +806,7 @@ struct TVMediaDetailView: View {
     )
   }
 
+  /// 通过剧集标识返回整剧详情。
   private func openParentSeries(seriesID: String, title: String) {
     let srv = resolvedServer
     let parentCard = TVMediaCard(
@@ -807,6 +832,7 @@ struct TVMediaDetailView: View {
     onOpenDetail(parentCard)
   }
 
+  /// 从单集返回所属分季。
   private func openParentSeason(seasonID: String, title: String) {
     let srv = resolvedServer
     let seasonCard = TVMediaCard(
@@ -897,6 +923,7 @@ struct TVMediaDetailView: View {
 
   // MARK: - Data Loading (Aligned with iOS NativeMediaServerDetailPage)
 
+  /// 区分发现和媒体库入口，按当前账号解析可访问条目与订阅状态。
   private func loadDetail() async {
     guard let api = TVMediaAPI.current() else { return }
     isLoading = true
@@ -1020,13 +1047,17 @@ struct TVMediaDetailView: View {
         server: nil,
         primaryGenre: nil
       )
-      let (status, loadedSimilar) = await (statusTask, similarTask)
+      let status = await statusTask
+      guard !Task.isCancelled else { return }
+      libraryMatch = status?.libraryCard(for: card)
       isSubscribed = status?.subscribed ?? false
       subscribeRecordID = status?.subscribeID
-      similarItems = loadedSimilar
+      let related = await similarTask
+      if !Task.isCancelled { similarItems = related }
     }
   }
 
+  /// 从可播放分集读取整季选版参考。
   private func loadSampleMediaSourcesIfNeeded(
     for detail: MediaServerItemDetailDTO,
     episodes: [MediaServerBrowseItemDTO],
@@ -1042,6 +1073,7 @@ struct TVMediaDetailView: View {
 
   // MARK: - Mutations
 
+  /// 向当前来源写入收藏，成功后通知其它页面。
   private func toggleFavorite() async {
     guard let api = TVMediaAPI.current(),
       case .mediaServer(let srv, let id) = card.source,
@@ -1058,6 +1090,7 @@ struct TVMediaDetailView: View {
     }
   }
 
+  /// 按条目和来源更新已看状态。
   private func togglePlayed() async {
     guard let api = TVMediaAPI.current(),
       case .mediaServer(let srv, let id) = card.source,
@@ -1073,6 +1106,7 @@ struct TVMediaDetailView: View {
     }
   }
 
+  /// 保留作品原始元数据身份发起订阅。
   private func performAddSubscribe() async {
     guard let api = TVMediaAPI.current() else { return }
     isMutating = true
@@ -1109,6 +1143,7 @@ struct TVMediaDetailView: View {
     }
   }
 
+  /// 按当前订阅记录取消订阅。
   private func performCancelSubscribe() async {
     guard let api = TVMediaAPI.current() else { return }
     isMutating = true
@@ -1136,6 +1171,7 @@ struct TVMediaDetailView: View {
     }
   }
 
+  /// 显示有时限的操作结果提示。
   private func showToast(_ text: String, isError: Bool = false) {
     toastIsError = isError
     withAnimation { toastMessage = text }
@@ -1149,6 +1185,7 @@ struct TVMediaDetailView: View {
 }
 
 /// 可遥控器聚焦的演职人员卡片：确保演职人员横栏支持 D-pad 浏览并在聚焦时提供光学缩放高亮。
+/// 适配电视焦点导航的演职员卡片。
 private struct TVCastPersonCard: View {
   let person: MediaServerPersonDTO
   let authToken: String?

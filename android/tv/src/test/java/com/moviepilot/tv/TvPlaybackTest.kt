@@ -1,5 +1,6 @@
 package com.moviepilot.tv
 
+import com.moviepilot.rustbridge.MediaLibraryStatusDto
 import com.moviepilot.rustbridge.MediaPlaybackManifestDto
 import com.moviepilot.rustbridge.MediaServerBrowseItemDto
 import com.moviepilot.rustbridge.MusicAlbumDto
@@ -8,6 +9,16 @@ import org.junit.Test
 
 /** TV 队列延迟解析、会话隔离及不可播放条目回归。 */
 class TvPlaybackTest {
+    /** 入库状态可来自不同服务，缺少任一定位字段或撤权时仍可订阅，不能打开失效条目。 */
+    @Test fun discoveryRequiresAuthorizedLibraryTarget() {
+        val match = MediaLibraryStatusDto(inLibrary = true, server = "MoviePilot Local", itemId = "movie")
+        assertEquals(match, match.tvLibraryTarget())
+        assertEquals("Home", match.copy(server = "Home").tvLibraryTarget()?.server)
+        assertNull(match.copy(server = " ").tvLibraryTarget())
+        assertNull(match.copy(itemId = "").tvLibraryTarget())
+        assertNull(match.copy(inLibrary = false, subscribed = true).tvLibraryTarget())
+    }
+
     /** 切集采用目标集的实际地址、进度和会话，保留原始队列与语言选择。 */
     @Test fun resolvesSelectedEpisode() {
         val queue = listOf("a", "b").map { MediaServerBrowseItemDto(itemId = it).tvQueueItem("server") }

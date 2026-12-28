@@ -746,3 +746,36 @@ test('收藏全部按页加载、跨服务器去重、失败重试，刷新后�
   assert.equal(grid.items.length, 0)
   assert.equal(grid.loadingMore, false)
 })
+
+test('智慧屏发现详情使用当前成员的条目和来源，撤权后仍保留订阅', async () => {
+  const source = fs.readFileSync(path.join(root, 'harmony/tv_entry/src/main/ets/tv/TvMediaDetailView.ets'), 'utf8')
+  const logic = source.slice(source.indexOf('export struct TvMediaDetailView'), source.indexOf('  build() {'))
+    .replace('export struct TvMediaDetailView', 'export class TvMediaDetailView')
+    .replace(/@(Prop|Link|State)\s*/g, '') + '}\n'
+  const compiled = ts.transpileModule(logic, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+    reportDiagnostics: true,
+  })
+  assert.equal(compiled.diagnostics?.length ?? 0, 0)
+  const { repo } = harness()
+  repo.resolveCanonicalMediaIdentity = () => ({ mediaSource: 'themoviedb', rawMediaId: '92' })
+  let visible = true
+  repo.postJson = async (parts, payload) => {
+    assert.equal(parts.join('/'), 'media/status')
+    assert.equal(JSON.parse(payload)[0].media_id, '92')
+    const data = [visible ? { item_id: 'tv-1', server: 'MoviePilot Local', subscribed: true } : { subscribed: true }]
+    return { status: 200, body: JSON.stringify({ success: true, data }) }
+  }
+  const exports = {}
+  vm.runInNewContext(compiled.outputText, { exports, MoviePilotRepository: { shared: () => repo } })
+  const screen = new exports.TvMediaDetailView()
+  screen.fallbackMedia = { title: '测试剧集', type: '电视剧', year: '2026' }
+  await screen.loadDetail()
+  assert.equal(screen.libraryItemId, 'tv-1')
+  assert.equal(screen.libraryServer, 'MoviePilot Local')
+  visible = false
+  await screen.loadDetail()
+  assert.equal(screen.libraryItemId, '')
+  assert.equal(screen.libraryServer, '')
+  assert.equal(screen.isSubscribed, true)
+})

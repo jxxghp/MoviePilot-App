@@ -100,7 +100,9 @@ struct TVMediaLibrary: Decodable, Identifiable, Hashable, Sendable {
   var id: String { "\(server ?? ""):\(libraryID):\(displayName)" }
 }
 
+/// 电视端展示卡片，发现身份与服务器条目身份分别用于订阅和播放。
 struct TVMediaCard: Identifiable, Hashable, Sendable {
+  /// 导航目的地必须保留条目的来源服务。
   enum Source: Hashable, Sendable {
     case mediaServer(server: String?, itemID: String)
     case discover(mediaSource: String, mediaID: String, mediaType: String)
@@ -140,6 +142,7 @@ struct TVMediaCard: Identifiable, Hashable, Sendable {
   }
 }
 
+/// 最近入库、继续观看和收藏共用的轻量条目。
 struct TVMediaServerHomeItemDTO: Decodable, Sendable {
   let itemID: TVFlexibleString?
   let idScalar: TVFlexibleString?
@@ -158,6 +161,7 @@ struct TVMediaServerHomeItemDTO: Decodable, Sendable {
   let percent: Double?
   let played: Bool?
   let isFavorite: Bool?
+  let favorite: Bool?
   let tmdbID: TVFlexibleString?
   let overview: String?
 
@@ -169,9 +173,11 @@ struct TVMediaServerHomeItemDTO: Decodable, Sendable {
     case itemType = "item_type"
     case serverType = "server_type"
     case isFavorite = "is_favorite"
+    case favorite
     case tmdbID = "tmdbid"
   }
 
+  /// 优先使用标准收藏字段和响应中的来源，兼容旧响应。
   func toCard(fallbackServer: String?) -> TVMediaCard {
     let resolvedID =
       (itemID?.value.isEmpty == false ? itemID?.value : idScalar?.value) ?? UUID().uuidString
@@ -188,7 +194,7 @@ struct TVMediaServerHomeItemDTO: Decodable, Sendable {
       itemType: TVFormatters.mediaTypeLabel(type ?? itemType),
       progressPercent: percent,
       isPlayed: played ?? false,
-      isFavorite: isFavorite ?? false,
+      isFavorite: favorite ?? isFavorite ?? false,
       isInLibrary: true,
       source: .mediaServer(server: resolvedServer, itemID: resolvedID),
       tmdbID: tmdbID.flatMap { Int($0.value) },
@@ -443,14 +449,33 @@ struct TVCalendarEntry: Decodable, Identifiable, Sendable {
   }
 }
 
+/// 当前登录成员的入库命中和订阅状态，旧版响应可能没有配对的条目来源。
 struct TVMediaStatusDTO: Decodable, Sendable {
+  let server: String?
+  let itemID: TVFlexibleString?
   let subscribed: Bool?
   let subscribeID: Int?
   let exists: Bool?
 
   enum CodingKeys: String, CodingKey {
-    case subscribed, exists
+    case subscribed, exists, server
+    case itemID = "item_id"
     case subscribeID = "subscribe_id"
+  }
+
+  /// 使用已验证的服务器和编号打开媒体库详情，不从发现编号或标题猜测播放目标。
+  func libraryCard(for card: TVMediaCard) -> TVMediaCard? {
+    guard case .discover = card.source,
+      let server, !server.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      let id = itemID?.value, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return nil }
+    return TVMediaCard(
+      id: "ms:\(server):\(id)", title: card.title, subtitle: card.subtitle, overview: card.overview,
+      year: card.year, rating: card.rating, posterURL: card.posterURL,
+      backdropURL: card.backdropURL,
+      itemType: card.itemType, progressPercent: nil, isPlayed: false, isFavorite: false,
+      isInLibrary: true, source: .mediaServer(server: server, itemID: id), tmdbID: card.tmdbID,
+      seasonNumber: nil, episodeNumber: nil, seriesName: nil)
   }
 }
 

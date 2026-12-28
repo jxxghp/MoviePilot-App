@@ -31,6 +31,39 @@ import org.junit.Test
 
 /** 在真实 Repository、OkHttp 和 Rust 内核边界回归实例隔离与当前后端合同。 */
 class NativeApiRegressionTest {
+    /** 手机和电视用同一入库状态定位本地剧集，再用返回的服务名和条目标识获取已授权季集。 */
+    @Test fun discoveryUsesLocalEpisodeSource() = runBlocking {
+        ApiFixture().use { api ->
+            var visible = true
+            var episodeQuery = ""
+            api.route = { exchange ->
+                when {
+                    exchange.requestURI.path.endsWith("/media/status") -> exchange.reply(200,
+                        if (visible) """{"success":true,"data":[{"item_id":"tv-1","server":"MoviePilot Local","subscribed":true}]}"""
+                        else """{"success":true,"data":[{"subscribed":true}]}""")
+                    exchange.requestURI.path.endsWith("/mediaserver/episodes") -> {
+                        episodeQuery = exchange.requestURI.query
+                        exchange.reply(200, """{"success":true,"data":{"1":{"1":"first","3":"last"}}}""")
+                    }
+                    else -> exchange.reply(200, """{"success":true,"data":[]}""")
+                }
+            }
+            val repo = repository()
+            api.login(repo, "a")
+            val item = MediaCardItem(title = "测试剧集", type = "电视剧", tmdbId = 92)
+            val status = repo.checkMediaInLibraryStatus(item)
+            assertTrue(status.inLibrary)
+            assertEquals("MoviePilot Local", status.server)
+            assertEquals("tv-1", status.itemId)
+            val episodes = repo.fetchPlayableSeriesEpisodes(status.itemId, status.server)
+            assertEquals(mapOf(1 to "first", 3 to "last"), episodes[1])
+            assertTrue(episodeQuery.contains("itemid=tv-1"))
+            assertTrue(episodeQuery.replace('+', ' ').contains("server=MoviePilot Local"))
+            visible = false
+            assertFalse(repo.checkMediaInLibraryStatus(item).inLibrary)
+        }
+    }
+
     /** APP 策略与 AI 服务开关独立解析，管理员同样不可绕过，重新启用和切服可恢复。 */
     @Test fun appAgentPolicyAndResourceHealthModulesFollowInstance() = runBlocking {
         ApiFixture().use { api ->
