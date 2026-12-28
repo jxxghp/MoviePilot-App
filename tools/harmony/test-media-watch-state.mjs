@@ -56,13 +56,19 @@ function libraryPage(repo, libraries = [{ id: 'tv', name: '合成剧集库', typ
   const exports = {}
   const scrolls = []
   repo.accountStorageScope = () => 'synthetic-account'
+  const selections = new Map()
   vm.runInNewContext(compiledPage.outputText, {
     exports, MoviePilotRepository: { shared: () => repo, allowsMediaType: type => !["音乐", "music", "audio"].includes(String(type).toLowerCase()) || repo.musicEnabled !== false },
     Scroller: class { scrollToIndex(index) { scrolls.push(index) } },
     ScrollAlign: { START: 0 },
     setTimeout, clearTimeout,
     harmonyText: (_locale, _context, key) => key,
-    MediaServerLibraryPreferenceStore: { restore: () => ({ sort: 'DateCreated', genre: '' }) },
+    librarySources: rows => Array.from(new Set(rows.map(row => row.serverName).filter(Boolean))),
+    MediaServerLibraryPreferenceStore: {
+      restore: () => ({ sort: 'DateCreated', genre: '' }),
+      selection: (_ctx, scope, server) => selections.get(`${scope}:${server}`) ?? '',
+      saveSelection: (_ctx, scope, server, id) => { selections.set(`${scope}:${server}`, id) },
+    },
   })
   const page = new exports.HarmonyMediaServerLibraryPage()
   page.getUIContext = () => ({

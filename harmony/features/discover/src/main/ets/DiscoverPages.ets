@@ -2288,24 +2288,24 @@ export struct HarmonyMediaServerLibraryPage {
       const sources = librarySources(this.allLibraries);
       const server = sources.includes(previousServer) ? previousServer : (sources[0] ?? '');
       this.hasLoadedLibraries = true;
-      this.selectServer(server, server === previousServer ? previous?.id ?? this.initialLibraryId : '');
+      await this.selectServer(server, server === previousServer ? previous?.id ?? this.initialLibraryId : '');
     } catch {
       if (generation === this.queryGeneration) { this.loading = false; }
     }
   }
 
   /** 切换服务器后只显示其分库，显式入口优先于本机记录。 */
-  private selectServer(server: string, libraryId: string = ''): void {
+  private async selectServer(server: string, libraryId: string = ''): Promise<void> {
     this.activeServer = server;
     this.libraries = this.allLibraries.filter((lib: MpMediaServerLibrary) => lib.serverName === server);
     const saved = libraryId || MediaServerLibraryPreferenceStore.selection(this.getUIContext().getHostContext(),
       MoviePilotRepository.shared().accountStorageScope(), server);
     const index = this.libraries.findIndex((lib: MpMediaServerLibrary) => lib.id === saved);
-    this.selectLibrary(index < 0 ? 0 : index);
+    await this.selectLibrary(index < 0 ? 0 : index);
   }
 
   /** 保存分库选择、清除搜索词并取消过期的分页。 */
-  private selectLibrary(index: number): void {
+  private async selectLibrary(index: number): Promise<void> {
     this.activeIdx = index;
     this.keyword = '';
     this.committedKeyword = '';
@@ -2315,7 +2315,7 @@ export struct HarmonyMediaServerLibraryPage {
         MoviePilotRepository.shared().accountStorageScope(), this.activeServer, lib.id);
     }
     this.restorePreferences();
-    this.loadActiveLibrary();
+    await this.loadActiveLibrary();
   }
 
   /** 读取目标媒体库的排序和类型，搜索词只跟随当前页面。 */
