@@ -11,6 +11,29 @@ import zlib
 /// 使用两段无保护的合成原盘验收标题、章节和实际解码。
 @MainActor
 final class NativeBluRayPlaybackTests: XCTestCase {
+  /// 管理员关停本地服务后仍保留分库，旧版服务不要求额外开关。
+  func testLocalLibrarySwitchAndLegacySnapshot() throws {
+    let json =
+      #"{"revision":"r1","members":{},"folders":[{"id":"a","name":"家庭","root":"/film","users":[],"merge_group":"","convert":false,"allowed_ratings":{}}]}"#
+    let decoder = JSONDecoder()
+    let legacy = try decoder.decode(LocalFolderSnapshot.self, from: Data(json.utf8))
+    XCTAssertTrue(legacy.active)
+    let disabled = try decoder.decode(
+      LocalFolderSnapshot.self, from: Data((#"{"enabled":false,"# + json.dropFirst()).utf8))
+    XCTAssertFalse(disabled.active)
+    XCTAssertEqual(disabled.folders.first?.root, "/film")
+    let empty = try decoder.decode(
+      LocalFolderSnapshot.self,
+      from: Data(#"{"enabled":true,"revision":"r2","members":{},"folders":[]}"#.utf8))
+    XCTAssertFalse(empty.active)
+    let command = try JSONSerialization.jsonObject(with: empty.switchBody(enabled: false))
+    let fields = try XCTUnwrap(command as? [String: Any])
+    XCTAssertEqual(fields.count, 3)
+    XCTAssertEqual(fields["enabled"] as? Bool, false)
+    XCTAssertEqual(fields["revision"] as? String, "r2")
+    XCTAssertEqual(fields["action"] as? String, "set_enabled")
+  }
+
   /// 使用独立模拟实例和合成成员，验证客户端固定账号，并在重建后消费旧会话拒绝回执。
   func testOfflinePlaybackOwnership() async throws {
     let address = try ServerAddress("https://example.invalid/\(UUID().uuidString)")

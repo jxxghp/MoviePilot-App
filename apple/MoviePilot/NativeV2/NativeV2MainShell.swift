@@ -464,6 +464,11 @@ struct NativeV2MainShell: View {
         await loadDiscovery(forceRefresh: discoveryAttempt > 0)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: .moviePilotLocalLibrariesDidChange)) { _ in
+      // 设置完成后作废旧任务，避免已关闭的分库继续出现在发现页。
+      hasLoadedDiscoveryOnce = false
+      discoveryAttempt += 1
+    }
     .onReceive(NotificationCenter.default.publisher(for: .moviePilotPlaybackDidStop)) { _ in
       guard canDiscover else { return }
       Task { await loadDiscovery(forceRefresh: true) }

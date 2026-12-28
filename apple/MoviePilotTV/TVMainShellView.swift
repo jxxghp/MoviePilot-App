@@ -2,6 +2,7 @@ import SwiftUI
 
 /// TV 端主导航外壳：原生 Apple TV 悬浮光学 Liquid Glass 顶栏（无嵌套内框）+ 动态全屏路由。
 struct TVMainShellView: View {
+  /// 电视主导航按当前成员可见的媒体服务展示媒体库。
   enum Tab: String, CaseIterable, Identifiable {
     case home = "首页"
     case library = "媒体库"
@@ -13,14 +14,21 @@ struct TVMainShellView: View {
     case settings = "设置"
 
     var id: String { rawValue }
-    static let primaryTabs: [Tab] = [.home, .library, .subscribe, .calendar, .collections, .music]
+
+    /// 本地与外部媒体库使用同一个入口，无任何可见服务时隐藏。
+    static func primaryTabs(hasMediaServer: Bool) -> [Tab] {
+      let tabs: [Tab] = [.home, .library, .subscribe, .calendar, .collections, .music]
+      return tabs.filter { $0 != .library || hasMediaServer }
+    }
   }
 
+  @Environment(\.scenePhase) private var scenePhase
   @EnvironmentObject private var session: TVSessionManager
   @EnvironmentObject private var prefs: TVPreferencesStore
   @ObservedObject private var musicPlayer = TVMusicPlayerController.shared
 
   @State private var selectedTab: Tab = .home
+  @State private var visibleServers: Set<String> = []
   @State private var subscribeInitialTab: TVSubscribeView.Tab = .all
   @State private var subscribeAutoOpenSheet: Bool = false
   @State private var isSubscribeOverlayPresented: Bool = false
@@ -28,6 +36,7 @@ struct TVMainShellView: View {
   @State private var detailStack: [TVMediaCard] = []
   @State private var activePlaybackRequest: TVPlaybackRequest?
 
+  /// 详情页退回时清空已有栈。
   private var isShowingDetailCover: Binding<Bool> {
     Binding(
       get: { !detailStack.isEmpty },
@@ -35,6 +44,7 @@ struct TVMainShellView: View {
     )
   }
 
+  /// 按当前账号的授权结果组装页面和遥控器导航。
   var body: some View {
     ZStack(alignment: .top) {
       TVAmbientBackground()
@@ -47,6 +57,8 @@ struct TVMainShellView: View {
             onOpenDetail: { detailStack = [$0] },
             onPlayItem: { activePlaybackRequest = $0 },
             onOpenLibrary: { lib in
+              guard !visibleServers.isEmpty else { return }
+              if let server = lib?.server, !visibleServers.contains(server) { return }
               pendingLibrary = lib
               selectedTab = .library
             }
@@ -135,6 +147,9 @@ struct TVMainShellView: View {
     .onOpenURL { url in
       handleDeepLink(url)
     }
+    .task(id: scenePhase) {
+      if scenePhase == .active { await refreshMediaServers() }
+    }
     .task {
       if let rawTab = ProcessInfo.processInfo.environment["MP_TV_INITIAL_TAB"], !rawTab.isEmpty {
         applyRoute(name: rawTab)
@@ -142,6 +157,20 @@ struct TVMainShellView: View {
     }
   }
 
+  /// 只从服务清单读取当前账号可见的入口。服务撤销时放弃已失效的分库选择。
+  private func refreshMediaServers() async {
+    guard let account = session.activeAccount?.id, let api = TVMediaAPI.current() else { return }
+    guard let clients = try? await api.fetchMediaServerClients(),
+      !Task.isCancelled, session.activeAccount?.id == account
+    else { return }
+    visibleServers = Set(clients.map(\.name).filter { !$0.isEmpty })
+    if let server = pendingLibrary?.server, !visibleServers.contains(server) {
+      pendingLibrary = nil
+    }
+    if visibleServers.isEmpty && selectedTab == .library { selectedTab = .home }
+  }
+
+  /// 保留原生悬浮导航样式，只过滤无可用服务的媒体库标签。
   private var floatingTopBar: some View {
     HStack(spacing: 20) {
       // 左侧极简品牌标识（无多余底框，自然悬浮于画面左上）
@@ -157,7 +186,7 @@ struct TVMainShellView: View {
 
       // 中央单一 Liquid Glass 导航胶囊（内部标签完全无边框）
       HStack(spacing: 4) {
-        ForEach(Tab.primaryTabs) { tab in
+        ForEach(Tab.primaryTabs(hasMediaServer: !visibleServers.isEmpty)) { tab in
           Button(tab.rawValue) {
             subscribeAutoOpenSheet = false
             selectedTab = tab
@@ -263,6 +292,7 @@ struct TVMainShellView: View {
     }
   }
 
+  /// 将电视端链接和调试入口映射到成员可用的页面。
   private func applyRoute(name: String) {
     detailStack.removeAll()
     activePlaybackRequest = nil
@@ -271,7 +301,11 @@ struct TVMainShellView: View {
     if session.isShowingProfileSwitcher { session.closeProfileSwitcher() }
     switch name {
     case "home": selectedTab = .home
-    case "library": selectedTab = .library
+    case "library":
+      Task {
+        await refreshMediaServers()
+        selectedTab = visibleServers.isEmpty ? .home : .library
+      }
     case "subscribe":
       subscribeInitialTab = .all
       selectedTab = .subscribe

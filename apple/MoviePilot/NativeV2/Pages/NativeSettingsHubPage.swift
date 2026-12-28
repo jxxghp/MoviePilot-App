@@ -4913,8 +4913,14 @@ private struct NativeBindingCodeData: Decodable, Sendable {
   }
 }
 
-/// 本地库管理的单库载荷，空编号仅用于新建。
-private struct LocalFolderDraft: Codable, Identifiable, Sendable {
+/// 目录授权或本地库开关发生变化后，通知已加载的发现页重新核对当前会话。
+extension Notification.Name {
+  static let moviePilotLocalLibrariesDidChange = Notification.Name(
+    "MoviePilot.LocalLibrariesDidChange")
+}
+
+/// 本地库管理的单库载荷，新建目录时使用空编号。
+struct LocalFolderDraft: Codable, Identifiable, Sendable {
   var id = ""
   var name = ""
   var root = ""
@@ -4935,11 +4941,26 @@ private struct LocalFolderDraft: Codable, Identifiable, Sendable {
 }
 
 /// 服务器返回的成员和目录快照，仅在管理员打开弹窗时驻留内存。
-private struct LocalFolderSnapshot: Decodable, Sendable {
+struct LocalFolderSnapshot: Decodable, Sendable {
   let revision: String
   let members: [String: String]
+  let enabled: Bool?
   let folders: [LocalFolderDraft]
   let storages: [String: String]?
+
+  /// 旧服务未返回开关时，只要存在目录就允许刷新。
+  var active: Bool { enabled != false && !folders.isEmpty }
+
+  /// 开关操作只发送目标值和配置版本，不传输目录、路径或成员名单。
+  func switchBody(enabled: Bool) throws -> Data {
+    /// 服务端按修订号校验的一次开关操作。
+    struct Command: Encodable {
+      let action = "set_enabled"
+      let revision: String
+      let enabled: Bool
+    }
+    return try JSONEncoder().encode(Command(revision: revision, enabled: enabled))
+  }
 
   /// 仅在目录来自远端存储时显示账号，避免把不同实例的相同路径混淆。
   func folderLabel(_ row: LocalFolderDraft) -> String {
@@ -4954,6 +4975,7 @@ private struct NativeLocalLibraries: View {
   let session: NativeSession
   @Environment(\.dismiss) private var dismiss
   @State private var snapshot: LocalFolderSnapshot?
+  @State private var pendingEnabled: Bool?
   @State private var draft = LocalFolderDraft()
   @State private var editing = false
   @State private var busy = false
@@ -5093,12 +5115,27 @@ private struct NativeLocalLibraries: View {
               }
             }
           } else {
+            if let enabled = snapshot.enabled {
+              Section {
+                Toggle(
+                  "启用本地媒体库",
+                  isOn: Binding(
+                    get: { pendingEnabled ?? enabled },
+                    set: { value in
+                      guard !busy, pendingEnabled == nil, value != enabled else { return }
+                      pendingEnabled = value
+                      Task { await perform("set_enabled") }
+                    }))
+              } footer: {
+                Text("开启并添加目录后，授权成员可见媒体库菜单。关闭后保留目录和观看记录。")
+              }
+            }
             if snapshot.folders.isEmpty {
               Section {
                 VStack(alignment: .leading, spacing: 6) {
                   Label("尚未配置本地媒体库", systemImage: "folder.badge.plus")
                     .font(.headline)
-                  Text("添加影视目录后，家人即可在发现页与媒体库直接浏览、收藏和续播。")
+                  Text("添加本机或已接入存储中的影视目录。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -5156,7 +5193,7 @@ private struct NativeLocalLibraries: View {
               } label: {
                 Label("添加媒体库", systemImage: "plus.circle.fill")
               }
-              if !snapshot.folders.isEmpty {
+              if snapshot.active {
                 Button {
                   Task { await perform("refresh") }
                 } label: {
@@ -5221,10 +5258,17 @@ private struct NativeLocalLibraries: View {
   private func perform(_ action: String? = nil, preserveDraft: Bool = false) async {
     guard !busy, action == nil || snapshot != nil else { return }
     busy = true
-    defer { busy = false }
+    notice = nil
+    defer {
+      pendingEnabled = nil
+      busy = false
+    }
     do {
       var body: Data?
-      if let action, let snapshot {
+      if action == "set_enabled" {
+        guard let pendingEnabled, let snapshot else { return }
+        body = try snapshot.switchBody(enabled: pendingEnabled)
+      } else if let action, let snapshot {
         var row = action == "refresh" ? LocalFolderDraft() : draft
         row.name = row.name.trimmingCharacters(in: .whitespacesAndNewlines)
         row.root = row.root.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5248,6 +5292,10 @@ private struct NativeLocalLibraries: View {
       NativePageDataCache.shared.remove("mediaserver|clients", session: session)
       NativePageDataCache.shared.remove(
         "mediaserver|sync-libraries|\(LocalPlaybackOutbox.server)", session: session)
+      if action != nil && action != "refresh" {
+        NativeMediaLibraryStatusStore.shared.clearAll()
+        NotificationCenter.default.post(name: .moviePilotLocalLibrariesDidChange, object: nil)
+      }
       if !preserveDraft {
         editing = false
       }

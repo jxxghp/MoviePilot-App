@@ -8,6 +8,14 @@ import XCTest
 /// 验证电视端播控、媒体解析和遥控器交互依赖的数据。
 @MainActor
 final class MoviePilotTVTests: XCTestCase {
+  /// 同一入口支持本地和外部服务，服务列表为空时其余标签顺序不变。
+  func testLibraryTabFollowsVisibleMediaServers() {
+    let visible = TVMainShellView.Tab.primaryTabs(hasMediaServer: true)
+    let empty = TVMainShellView.Tab.primaryTabs(hasMediaServer: false)
+    XCTAssertTrue(visible.contains(.library))
+    XCTAssertEqual(empty, visible.filter { $0 != .library })
+  }
+
   /// 发现页只有同时命中服务和条目时才提供入口，名称相同也不能复用其他来源。
   func testDiscoveryRoutesToAuthorizedLibraryItem() throws {
     let decoder = JSONDecoder()

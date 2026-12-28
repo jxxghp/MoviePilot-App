@@ -1282,6 +1282,7 @@ export function downloaderOptions(row: Record<string, Object>): MpDownloaderOpti
 /** 本地目录的配置快照，不传输服务器登录凭据。 */
 export interface MpLocalFolder {
   id: string;
+  enabled?: boolean;
   storage?: string;
   name: string;
   root: string;
@@ -1296,6 +1297,7 @@ export interface MpLocalFolder {
 /** 目录与成员只能在原会话及原修订号下保存。 */
 export interface MpLocalLibraries {
   revision: string;
+  enabled?: boolean;
   folders: MpLocalFolder[];
   storages?: Record<string, string>;
   storage_types?: Record<string, string>;
@@ -2502,6 +2504,7 @@ export class MoviePilotRepository {
   /** 仅服务端明确返回 Lite 时收起完整版专属功能。 */
   static readonly KEY_LITE_EDITION: string = 'mp_lite_edition';
   /** 当前实例音乐策略的响应式存储键，默认开启。 */
+  static readonly KEY_LOCAL_LIBRARY_REVISION: string = 'mp_local_library_revision';
   static readonly KEY_MUSIC_ENABLE: string = 'mp_music_enable';
   private static instance: MoviePilotRepository | null = null;
   private storagePlaybackSequence: number = 0;
@@ -10626,6 +10629,9 @@ export class MoviePilotRepository {
     const value = data['data'] as MpLocalLibraries;
     if (!value || !value.revision || !value.members || !Array.isArray(value.folders)) { throw new Error('配置格式无效'); }
     this.cachedMediaServers = new Map<string, string>();
+    if (change && change.action !== 'refresh') {
+      AppStorage.setOrCreate<string>(MoviePilotRepository.KEY_LOCAL_LIBRARY_REVISION, value.revision);
+    }
     return value;
   }
 

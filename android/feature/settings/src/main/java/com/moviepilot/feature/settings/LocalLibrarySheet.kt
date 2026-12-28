@@ -74,11 +74,13 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
     val scope = rememberCoroutineScope()
 
     /** 首次打开只读；保存仅提交仍有权限的成员及对应分级，失败时保留草稿便于修正。 */
-    fun request(action: String = "", preserveDraft: Boolean = false) {
+    fun request(action: String = "", preserveDraft: Boolean = false, enabled: Boolean? = null) {
         if (busy) return
         val row = draft ?: LibraryFolder()
         val users = row.users.filter { snapshot?.members?.containsKey(it.toString()) == true }
-        val command = if (action.isEmpty()) null else row.copy(
+        val command = if (enabled != null) {
+            snapshot?.switchCommand(enabled) ?: return
+        } else if (action.isEmpty()) null else row.copy(
             name = row.name.trim(),
             root = row.root.trim(),
             group = row.group.trim(),
@@ -183,12 +185,23 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
 
             if (activeDraft == null && snapshot != null) {
                 val folders = snapshot?.folders.orEmpty()
+                snapshot?.enabled?.let { value ->
+                    CinematicPanel(padding = 14.dp) {
+                        LibrarySwitchRow(
+                            title = "启用本地媒体库",
+                            subtitle = "开启并添加目录后，授权成员可见媒体库菜单。关闭后保留目录和观看记录。",
+                            checked = value,
+                            enabled = !busy,
+                            onCheckedChange = { request(enabled = it) },
+                        )
+                    }
+                }
                 if (folders.isEmpty()) {
                     CinematicPanel(padding = 18.dp) {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("尚未配置本地媒体库", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "添加服务器上的影视目录后，家人即可在发现页与媒体库直接浏览、收藏和续播。",
+                                "添加本机或已接入存储中的影视目录。",
                                 color = colors.textSecondary,
                                 fontSize = 13.sp,
                             )
@@ -271,7 +284,7 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (folders.isNotEmpty()) {
+                    if (snapshot?.active == true) {
                         OutlinedButton(
                             enabled = !busy,
                             onClick = { request("refresh") },

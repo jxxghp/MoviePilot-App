@@ -6152,7 +6152,11 @@ class MoviePilotRepository internal constructor(context: Context, val secretStor
         if (response.status !in 200..299) error(detail ?: "操作失败，请检查后端版本、目录和授权。")
         val root = requireNotNull(parsed)
         require(root.strictBoolean("success") == true) { detail ?: "操作失败，请检查后端版本、目录和授权。" }
-        json.decodeFromJsonElement(LibrarySnapshot.serializer(), root.getValue("data"))
+        val snapshot = json.decodeFromJsonElement(LibrarySnapshot.serializer(), root.getValue("data"))
+        if (command != null && command.action != "refresh") {
+            contentScopeKey?.let { ContentInvalidationTracker.mark(it, setOf(InvalidatedContentKind.Library)) }
+        }
+        snapshot
     }
 
     /** 完整配置的编辑入口只接受当前登录下明确成功的设置快照。 */

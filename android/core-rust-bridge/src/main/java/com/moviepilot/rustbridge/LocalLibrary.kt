@@ -11,7 +11,15 @@ data class LibrarySnapshot(
     val folders: List<LibraryFolder>,
     val storages: Map<String, String> = emptyMap(),
     @SerialName("storage_types") val storageTypes: Map<String, String> = emptyMap(),
-)
+    val enabled: Boolean? = null,
+) {
+    /** 旧后端没有开关字段，仍沿用配置目录后可刷新的行为。 */
+    val active: Boolean get() = enabled != false && folders.isNotEmpty()
+
+    /** 单独提交期望的开关值，不带入编辑器中的任何路径或成员授权。 */
+    fun switchCommand(value: Boolean): LibraryFolder =
+        LibraryFolder(action = "set_enabled", revision = revision, enabled = value)
+}
 
 /** 目录编辑草稿，分级键缺省表示无限制，空列表表示不显示任何影片。 */
 @Serializable
@@ -26,6 +34,7 @@ data class LibraryFolder(
     val revision: String = "",
     val action: String = "",
     val storage: String? = null,
+    val enabled: Boolean? = null,
 ) {
     /** 旧版配置不携带实例编号，仍然使用服务端的本地目录。 */
     val storageKey: String get() = storage ?: "local"

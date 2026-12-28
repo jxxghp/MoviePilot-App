@@ -6,7 +6,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** V3 自有库的固定服务名，与媒体服务器自定义名称分开处理。 */
-internal const val LOCAL_LIBRARY = "MoviePilot Local"
+const val LOCAL_LIBRARY = "MoviePilot Local"
 
 /** 自有库回执区分已落库、明确拒绝与临时故障。 */
 internal enum class LibraryReport { RECORDED, REJECTED, RETRY }

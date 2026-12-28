@@ -627,6 +627,7 @@ struct QuickSubscribeEditorSheetHost {
  */
 @Component
 export struct HarmonyDiscoverPage {
+  @StorageProp(MoviePilotRepository.KEY_LOCAL_LIBRARY_REVISION) @Watch('onLocalLibraryChanged') localLibraryRevision: string = '';
   @StorageProp(MoviePilotRepository.KEY_MUSIC_ENABLE) @Watch('onMusicPolicyChanged') musicEnabled: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_IS_DARK) isDark: boolean = true;
   @StorageLink(HarmonyAppearanceStore.KEY_PALETTE_ID) paletteId: string = 'harmony_blue';
@@ -649,6 +650,7 @@ export struct HarmonyDiscoverPage {
   @State private recentItems: MpMediaItem[] = [];
   @State private favoriteItems: MpMediaItem[] = [];
   private mediaRevision: number = 0;
+  private libraryRevision: number = 0;
   private favoriteRevision: number = 0;
   private discoveryRevision: number = 0;
   @State private popularMovies: MpMediaItem[] = [];
@@ -705,6 +707,12 @@ export struct HarmonyDiscoverPage {
     return HarmonyAdaptiveLayout.discoverLandscapeCardHeightVp(this.windowWidthVp);
   }
 
+  /** 设置变更仅更新媒体栏目，已关闭的目录不再沿用旧会话结果。 */
+  private onLocalLibraryChanged(): void {
+    this.refreshMediaRows(this.discoveryRevision);
+    this.refreshFavorites();
+  }
+
   /** 播放结束和手动标记已看都需要同步最近入库、继续观看和收藏徽标。 */
   private onPlaybackSyncRevisionChanged(): void {
     if (this.playbackSyncRevision <= 0) { return; }
@@ -732,6 +740,7 @@ export struct HarmonyDiscoverPage {
   /** 一次加载只取一份服务器顺序。播放事件只替换观看数据，不打断尚在加载的媒体库。 */
   private async refreshMediaRows(discovery?: number): Promise<void> {
     const revision = ++this.mediaRevision;
+    const libraryRequest = discovery !== undefined ? ++this.libraryRevision : 0;
     const repo = MoviePilotRepository.shared();
     const owner = repo.settingsSessionGeneration();
     try {
@@ -746,7 +755,7 @@ export struct HarmonyDiscoverPage {
         this.continueItems = rows[0].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type));
         this.recentItems = rows[1].filter((item: MpMediaItem) => MoviePilotRepository.allowsMediaType(item.type)).slice(0, 14);
       }
-      if (discovery === this.discoveryRevision) {
+      if (discovery === this.discoveryRevision && libraryRequest === this.libraryRevision) {
         this.libraries = rows[2].filter((lib: MpMediaServerLibrary) =>
           MoviePilotRepository.allowsMediaType(lib.type) && (this.musicEnabled || lib.serverType !== 'navidrome'));
       }

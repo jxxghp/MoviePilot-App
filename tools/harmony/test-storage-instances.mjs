@@ -850,3 +850,28 @@ test('本地库按精确存储编号切换，清空旧目录并保留授权，�
   assert.ok(page.localPathDraft())
   assert.equal(page.localStorageName(home), '存储不可用')
 })
+
+
+test('单独切换本地媒体库，保留关闭状态和最新修订号，未提供开关时兼容旧服务', async () => {
+  const calls = []
+  const page = pageHarness(settingsSource, 'LibraryToggleHarness', ['requestLocal'], {
+    MoviePilotRepository: { shared: () => ({
+      localLibraries: async (_owner, body) => {
+        calls.push(JSON.parse(JSON.stringify(body)))
+        return { revision: 'r2', enabled: body.enabled, members: {}, folders: [] }
+      },
+    }) },
+  })
+  page.localSettings = { revision: 'r1', members: {}, folders: [], enabled: true }
+  page.localOwner = 1
+  await page.requestLocal('set_enabled', false, false)
+  assert.equal(calls[0].action, 'set_enabled')
+  assert.equal(calls[0].revision, 'r1')
+  assert.equal(calls[0].enabled, false)
+  assert.equal(page.localSettings.enabled, false)
+  await page.requestLocal('set_enabled', false, true)
+  assert.equal(calls[1].revision, 'r2')
+  assert.equal(calls[1].enabled, true)
+  await page.requestLocal('refresh')
+  assert.ok(!('enabled' in calls[2]))
+})

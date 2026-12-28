@@ -198,6 +198,11 @@ fun TvCinematicBackdrop(
     }
 }
 
+/** 本地与外部服务共享媒体库标签，按当前成员可见的服务清单显示。 */
+internal fun tvPrimaryTabs(hasMediaServer: Boolean): List<TvNavTab> =
+    listOf(TvNavTab.Home, TvNavTab.Library, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Collections, TvNavTab.Music)
+        .filter { it != TvNavTab.Library || hasMediaServer }
+
 /**
  * 顶部悬浮光学玻璃导航栏（严格对标 Apple TV）：
  * - 左：官方 BrandMark + MoviePilot 字标
@@ -207,15 +212,14 @@ fun TvCinematicBackdrop(
 @Composable
 fun TvTopNavigationBar(
     selectedTab: TvNavTab,
+    hasMediaServer: Boolean,
     userName: String,
     onSelectTab: (TvNavTab) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenProfile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val primaryTabs = remember {
-        listOf(TvNavTab.Home, TvNavTab.Library, TvNavTab.Subscribe, TvNavTab.Calendar, TvNavTab.Collections, TvNavTab.Music)
-    }
+    val primaryTabs = remember(hasMediaServer) { tvPrimaryTabs(hasMediaServer) }
     Row(
         modifier = modifier
             .fillMaxWidth()

@@ -168,6 +168,7 @@ import com.moviepilot.media.SubtitleTrackItem
 import com.moviepilot.rustbridge.ContinueWatchingItem
 import com.moviepilot.rustbridge.DiscoverSessionSnapshot
 import com.moviepilot.rustbridge.ExploreSessionSnapshot
+import com.moviepilot.rustbridge.LOCAL_LIBRARY
 import com.moviepilot.rustbridge.MediaCardItem
 import com.moviepilot.rustbridge.MediaRatingBadgeDto
 import com.moviepilot.rustbridge.MediaSearchSourceDto
@@ -616,7 +617,7 @@ fun DiscoverScreen(
                 }
             },
         )
-        if (server != "MoviePilot Local") {
+        if (server != LOCAL_LIBRARY) {
             HorizontalDivider()
             DropdownMenuItem(
                 text = { Text(discoverStrings.text("删除"), color = colors.danger) },
@@ -767,6 +768,16 @@ fun DiscoverScreen(
                 val loadedLatest = latestDef.await()
                 favoritesDef.await()
                 val loadedLibraries = libsDef.await()
+                // 关闭服务或撤权后移除旧会话留下的本地内容，外部库沿用原有空响应处理。
+                val hasLocalContent = mediaLibraries.any { it.server == LOCAL_LIBRARY } ||
+                    latestItems.any { it.serverName == LOCAL_LIBRARY } || continueItems.any { it.server == LOCAL_LIBRARY }
+                if (hasLocalContent && (loadedLatest.isEmpty() || loadedLibraries.isEmpty()) &&
+                    repository.fetchMediaServerClients().none { it.name == LOCAL_LIBRARY }
+                ) {
+                    latestItems = latestItems.filterNot { it.serverName == LOCAL_LIBRARY }
+                    mediaLibraries = mediaLibraries.filterNot { it.server == LOCAL_LIBRARY }
+                    continueItems = continueItems.filterNot { it.server == LOCAL_LIBRARY }
+                }
                 if (loadedLatest.isNotEmpty()) latestItems = loadedLatest
                 if (loadedLibraries.isNotEmpty()) mediaLibraries = loadedLibraries
                 if (continueDef != null) continueItems = continueDef.await()
@@ -783,7 +794,7 @@ fun DiscoverScreen(
         if (trending.isEmpty()) {
             loadAll()
         } else if (invalidated || System.currentTimeMillis() - mediaSyncedAtMs > MEDIA_CONTENT_STALE_MS) {
-            syncMediaContent()
+            syncMediaContent(includeContinueWatching = invalidated)
         }
     }
 
@@ -1865,7 +1876,7 @@ fun DiscoverScreen(
                                                         )
                                                     }
                                                     val isLocalLib = lib.serverType.equals("local", ignoreCase = true) ||
-                                                        lib.server == "MoviePilot Local"
+                                                        lib.server == LOCAL_LIBRARY
                                                     if (isLocalLib && coverLoaded) {
                                                         Box(
                                                             modifier = Modifier

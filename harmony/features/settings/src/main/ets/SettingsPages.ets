@@ -5749,7 +5749,7 @@ export struct HarmonySettingsHubPage {
   }
 
   /** 只为当前勾选的成员提交分级限制，不原地修改草稿；过期回执不会覆盖其他实例。 */
-  private async requestLocal(action: string = '', preserveDraft: boolean = false): Promise<void> {
+  private async requestLocal(action: string = '', preserveDraft: boolean = false, enabled?: boolean): Promise<void> {
     if (this.localBusy) { return; }
     const owner = this.localOwner;
     let command: MpLocalFolder | undefined = undefined;
@@ -5772,6 +5772,7 @@ export struct HarmonySettingsHubPage {
         users: users,
         allowed_ratings: values,
         convert: source.convert,
+        enabled: action === 'set_enabled' ? enabled : undefined,
         action: action,
         revision: this.localSettings.revision
       };
@@ -5980,6 +5981,20 @@ export struct HarmonySettingsHubPage {
                 .onClick(() => { this.confirmRemoveLocal(); })
             }
           } else if (this.localSettings) {
+            if (this.localSettings.enabled !== undefined) {
+              CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                Row({ space: 12 }) {
+                  Column({ space: 4 }) {
+                    Text('启用本地媒体库').fontSize(15).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                    Text('开启并添加目录后，授权成员可见媒体库菜单。关闭后保留目录和观看记录。')
+                      .fontSize(12).fontColor(mpSecondaryText(this.isDark))
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.localSettings.enabled === true })
+                    .selectedColor(this.accentHex)
+                    .onChange((value: boolean) => { this.requestLocal('set_enabled', false, value); })
+                }.width('100%')
+              }
+            }
             if (this.localSettings.folders.length === 0) {
               CinematicPanel({ panelPadding: 18, cornerRadius: 16 }) {
                 Column({ space: 6 }) {
@@ -5987,7 +6002,7 @@ export struct HarmonySettingsHubPage {
                     .fontSize(15)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(mpPrimaryText(this.isDark))
-                  Text('添加服务器上的影视目录后，家人即可在发现页与媒体库直接浏览、收藏和续播。')
+                  Text('添加本机或已接入存储中的影视目录。')
                     .fontSize(12)
                     .fontColor(mpSecondaryText(this.isDark))
                 }.alignItems(HorizontalAlign.Start).width('100%')
@@ -6024,13 +6039,15 @@ export struct HarmonySettingsHubPage {
                 .onClick(() => { if (!this.localBusy) { this.editLocal(row); } })
               }, (row: MpLocalFolder) => `local_folder_${row.id}`)
 
-              Button('刷新索引')
-                .type(ButtonType.Capsule)
-                .fontColor(mpPrimaryText(this.isDark))
-                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
-                .width('100%')
-                .height(42)
-                .onClick(() => { this.requestLocal('refresh'); })
+              if (this.localSettings.enabled !== false) {
+                Button('刷新索引')
+                  .type(ButtonType.Capsule)
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .width('100%')
+                  .height(42)
+                  .onClick(() => { this.requestLocal('refresh'); })
+              }
             }
           }
         }.enabled(!this.localBusy).width('100%')

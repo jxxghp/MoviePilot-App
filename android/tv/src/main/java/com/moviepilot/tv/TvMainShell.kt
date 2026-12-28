@@ -32,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.moviepilot.designsystem.MoviePilotTheme
 import com.moviepilot.designsystem.NativeAppearanceStore
+import com.moviepilot.designsystem.rememberForegroundRevision
 import com.moviepilot.media.LocalForceTvPlayback
 import com.moviepilot.media.MediaPlaybackRequest
 import com.moviepilot.media.manualPlaybackOnly
@@ -101,6 +102,7 @@ private sealed interface TvRoute {
     data object ProfileSettings : TvRoute
 }
 
+/** 按当前实例与账号维护电视导航，切换账号或回到前台时重新校验可见媒体服务器。 */
 @Composable
 private fun TvMainShell(
     initialTabName: String?,
@@ -255,6 +257,15 @@ private fun TvMainShell(
         return
     }
 
+    var hasMediaServer by remember(auth) { mutableStateOf(false) }
+    val foreground = rememberForegroundRevision()
+    LaunchedEffect(auth, foreground) {
+        val clients = repository.fetchMediaServerClients()
+        if (!isActive || repository.session.value !== auth) return@LaunchedEffect
+        hasMediaServer = clients.any { it.name.isNotBlank() }
+        if (!hasMediaServer && selectedTab == TvNavTab.Library) selectedTab = TvNavTab.Home
+    }
+
     val currentOverlay = backStack.lastOrNull()
     val useSharpHero = (currentOverlay is TvRoute.MediaDetail) || (currentOverlay == null && selectedTab == TvNavTab.Home)
 
@@ -305,6 +316,7 @@ private fun TvMainShell(
             Column(modifier = Modifier.fillMaxSize()) {
                 TvTopNavigationBar(
                     selectedTab = selectedTab,
+                    hasMediaServer = hasMediaServer,
                     userName = auth.identity.name,
                     onSelectTab = { selectedTab = it },
                     onOpenSearch = { initialSearchDomain = "媒体库"; selectedTab = TvNavTab.Search },
