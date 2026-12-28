@@ -9,6 +9,8 @@ data class LibrarySnapshot(
     val revision: String,
     val members: Map<String, String>,
     val folders: List<LibraryFolder>,
+    val storages: Map<String, String> = emptyMap(),
+    @SerialName("storage_types") val storageTypes: Map<String, String> = emptyMap(),
 )
 
 /** 目录编辑草稿，分级键缺省表示无限制，空列表表示不显示任何影片。 */
@@ -23,4 +25,12 @@ data class LibraryFolder(
     @SerialName("allowed_ratings") val ratings: Map<String, List<String>> = emptyMap(),
     val revision: String = "",
     val action: String = "",
-)
+    val storage: String? = null,
+) {
+    /** 旧版配置不携带实例编号，仍然使用服务端的本地目录。 */
+    val storageKey: String get() = storage ?: "local"
+
+    /** 切换存储后要求重新填写该账号内的目录，不丢弃已配置的成员权限。 */
+    fun withStorage(key: String): LibraryFolder =
+        if (key == storageKey) this else copy(storage = key, root = "", convert = false)
+}

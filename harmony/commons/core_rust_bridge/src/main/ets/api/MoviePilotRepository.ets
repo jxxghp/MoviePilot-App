@@ -1282,6 +1282,7 @@ export function downloaderOptions(row: Record<string, Object>): MpDownloaderOpti
 /** 本地目录的配置快照，不传输服务器登录凭据。 */
 export interface MpLocalFolder {
   id: string;
+  storage?: string;
   name: string;
   root: string;
   merge_group: string;
@@ -1296,6 +1297,8 @@ export interface MpLocalFolder {
 export interface MpLocalLibraries {
   revision: string;
   folders: MpLocalFolder[];
+  storages?: Record<string, string>;
+  storage_types?: Record<string, string>;
   members: Record<string, string>;
 }
 

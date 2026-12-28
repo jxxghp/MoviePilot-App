@@ -4918,6 +4918,7 @@ private struct LocalFolderDraft: Codable, Identifiable, Sendable {
   var id = ""
   var name = ""
   var root = ""
+  var storage: String?
   var users: [Int] = []
   var mergeGroup = ""
   var convert = false
@@ -4927,7 +4928,7 @@ private struct LocalFolderDraft: Codable, Identifiable, Sendable {
 
   /// 服务器沿用原有目录文件的下划线字段名。
   private enum CodingKeys: String, CodingKey {
-    case id, name, root, users, convert, revision, action
+    case id, name, root, storage, users, convert, revision, action
     case mergeGroup = "merge_group"
     case allowedRatings = "allowed_ratings"
   }
@@ -4938,6 +4939,13 @@ private struct LocalFolderSnapshot: Decodable, Sendable {
   let revision: String
   let members: [String: String]
   let folders: [LocalFolderDraft]
+  let storages: [String: String]?
+
+  /// 仅在目录来自远端存储时显示账号，避免把不同实例的相同路径混淆。
+  func folderLabel(_ row: LocalFolderDraft) -> String {
+    guard let key = row.storage, key != "local" else { return row.root }
+    return (storages?[key] ?? "存储不可用") + " · " + row.root
+  }
 }
 
 /// 复用管理会话访问本地媒体库，不在手机上选择或删除服务器文件。
@@ -4954,12 +4962,32 @@ private struct NativeLocalLibraries: View {
   @State private var notice: String?
   @State private var ratings: [String: String] = [:]
 
+  /// 库目录绑定精确实例。切换存储后不沿用上个实例的路径和转码设置。
+  private var storageSelection: Binding<String> {
+    Binding(
+      get: { draft.storage ?? "local" },
+      set: { key in
+        guard key != (draft.storage ?? "local") else { return }
+        draft.storage = key
+        draft.root = ""
+        draft.convert = false
+      })
+  }
+
+  /// 旧版快照没有存储字段，继续按服务器本机路径编辑。
+  private var isLocal: Bool { (draft.storage ?? "local") == "local" }
+
+  /// 移除的实例仍可从媒体库中删除，禁止误存到另一个同类型账号。
+  private var storageAvailable: Bool { isLocal || snapshot?.storages?[draft.storage ?? ""] != nil }
+
+  /// 按成员编号稳定排序，避免编辑过程中输入框错位。
   private var sortedMemberKeys: [String] {
     (snapshot?.members.keys ?? [:].keys).sorted { (Int($0) ?? Int.max) < (Int($1) ?? Int.max) }
   }
 
+  /// 保存前确保存储、名称和目录都已选择。
   private var canSaveDraft: Bool {
-    !busy
+    !busy && storageAvailable
       && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && !draft.root.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -4996,25 +5024,36 @@ private struct NativeLocalLibraries: View {
           if editing {
             Section {
               TextField("库名称", text: $draft.name)
-              TextField("服务器绝对路径（如 /media/movies）", text: $draft.root)
+              if !isLocal || snapshot.storages?.isEmpty == false {
+                Picker("媒体库存储", selection: storageSelection) {
+                  Text("本地").tag("local")
+                  ForEach((snapshot.storages ?? [:]).keys.sorted(), id: \.self) { key in
+                    Text(snapshot.storages?[key] ?? key).tag(key)
+                  }
+                  if !storageAvailable { Text("存储不可用").tag(draft.storage ?? "") }
+                }
+              }
+              TextField(isLocal ? "服务器绝对路径（如 /media/movies）" : "存储目录（如 /Movies）", text: $draft.root)
+                .disabled(!storageAvailable)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .font(.body.monospaced())
             } header: {
               Text("基本信息")
             } footer: {
-              Text("填写服务器可读的绝对路径，建议只读挂载。")
+              Text(isLocal ? "填写服务器可读的绝对路径，建议只读挂载。" : "填写存储内的子目录，播放时通过 MP 读取原文件。")
             }
 
             Section {
               TextField("合并组（可选）", text: $draft.mergeGroup)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-              Toggle("允许按需转码", isOn: $draft.convert)
+              if isLocal { Toggle("允许按需转码", isOn: $draft.convert) }
             } header: {
-              Text("版本合并与转码")
+              Text(isLocal ? "版本合并与转码" : "版本合并")
             } footer: {
-              Text("合并组仅支持字母、数字、下划线和短横线；开启转码后在设备不支持原画时提供兼容流。")
+              Text("合并组仅支持字母、数字、下划线和短横线。")
+              if isLocal { Text("开启转码后，在设备不支持原画时提供兼容流。") }
             }
 
             if !sortedMemberKeys.isEmpty {
@@ -5059,7 +5098,7 @@ private struct NativeLocalLibraries: View {
                 VStack(alignment: .leading, spacing: 6) {
                   Label("尚未配置本地媒体库", systemImage: "folder.badge.plus")
                     .font(.headline)
-                  Text("添加服务器上的影视目录后，家人即可在发现页与媒体库直接浏览、收藏和续播。")
+                  Text("添加影视目录后，家人即可在发现页与媒体库直接浏览、收藏和续播。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
@@ -5080,7 +5119,7 @@ private struct NativeLocalLibraries: View {
                         Text(row.name)
                           .font(.body.weight(.semibold))
                           .foregroundStyle(.primary)
-                        Text(row.root)
+                        Text(snapshot.folderLabel(row))
                           .font(.caption.monospaced())
                           .foregroundStyle(.secondary)
                           .lineLimit(1)
@@ -5207,13 +5246,14 @@ private struct NativeLocalLibraries: View {
         ep, as: LocalFolderSnapshot.self, requiring: .init(category: .admin)
       ).value
       NativePageDataCache.shared.remove("mediaserver|clients", session: session)
-      NativePageDataCache.shared.remove("mediaserver|sync-libraries|\(LocalPlaybackOutbox.server)", session: session)
+      NativePageDataCache.shared.remove(
+        "mediaserver|sync-libraries|\(LocalPlaybackOutbox.server)", session: session)
       if !preserveDraft {
         editing = false
       }
       message = nil
       if action == "refresh" {
-        notice = "媒体库索引已刷新。"
+        notice = "已提交索引刷新请求。"
       } else if action == "save" {
         notice = "媒体库配置已保存。"
       } else if action == "remove" {

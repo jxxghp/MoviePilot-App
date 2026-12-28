@@ -820,3 +820,33 @@ test('关闭音乐时手动整理清理遗留音乐身份，保留所选文件',
   assert.equal(page.mtSearchResults.length, 0);
   assert.equal(page.mtFile, file);
 });
+
+
+test('本地库按精确存储编号切换，清空旧目录并保留授权，旧服务可编辑本机目录', async () => {
+  const calls = []
+  const snapshot = { revision: 'rev', members: { 7: 'user' }, storages: { [home]: '家庭', [work]: '工作' } }
+  const page = pageHarness(settingsSource, 'LocalDirectoryHarness', [
+    'editLocal', 'patchLocalDraft', 'localStorageKeys', 'localStorageName', 'selectLocalStorage', 'localPathDraft',
+    'requestLocal',
+  ], { MoviePilotRepository: { shared: () => ({
+    localLibraries: async (_owner, body) => { calls.push(body); return snapshot },
+  }) } })
+  page.localSettings = snapshot
+  page.localOwner = 1
+  page.editLocal({ id: 'film', name: '电影', root: '/Movies', users: [7], allowed_ratings: { 7: ['G'] },
+    storage: home, merge_group: 'shared', convert: false })
+  assert.deepEqual(Array.from(page.localStorageKeys()), ['local', home, work])
+  assert.equal(page.localStorageName(work), '工作')
+  page.selectLocalStorage(work)
+  assert.equal(page.localDraft.root, '')
+  assert.equal(page.localPathDraft(), false)
+  page.patchLocalDraft({ root: '/Movies' })
+  await page.requestLocal('save')
+  assert.equal(calls[0].storage, work)
+  assert.deepEqual(Array.from(calls[0].allowed_ratings[7]), ['G'])
+  page.localSettings = { revision: 'old', members: {} }
+  page.editLocal()
+  assert.deepEqual(Array.from(page.localStorageKeys()), ['local'])
+  assert.ok(page.localPathDraft())
+  assert.equal(page.localStorageName(home), '存储不可用')
+})

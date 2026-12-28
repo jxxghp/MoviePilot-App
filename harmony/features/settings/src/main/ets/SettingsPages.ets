@@ -5700,6 +5700,7 @@ export struct HarmonySettingsHubPage {
       id: patch.id !== undefined ? patch.id : this.localDraft.id,
       name: patch.name !== undefined ? patch.name : this.localDraft.name,
       root: patch.root !== undefined ? patch.root : this.localDraft.root,
+      storage: patch.storage !== undefined ? patch.storage : this.localDraft.storage,
       merge_group: patch.merge_group !== undefined ? patch.merge_group : this.localDraft.merge_group,
       users: patch.users !== undefined ? patch.users : this.localDraft.users.slice(),
       allowed_ratings: patch.allowed_ratings !== undefined ? patch.allowed_ratings : this.localDraft.allowed_ratings,
@@ -5717,6 +5718,30 @@ export struct HarmonySettingsHubPage {
     this.localRatings = next;
   }
 
+  /** 只按服务器返回的精确编号选库，旧配置视作本地目录。 */
+  private localStorageKeys(): string[] {
+    const names = this.localSettings?.storages;
+    return names ? ['local'].concat(Object.keys(names)) : ['local'];
+  }
+
+  /** 选择项和分库列表共用实例名，失效账号不会回退到同类型的首个实例。 */
+  private localStorageName(key: string): string {
+    if (key === 'local') { return '本地'; }
+    return this.localSettings?.storages?.[key] ?? '存储不可用';
+  }
+
+  /** 切换存储必须重新选择目录，原有的用户和分级设置仍然保留。 */
+  private selectLocalStorage(key: string): void {
+    if (!this.localBusy && key !== (this.localDraft?.storage ?? 'local')) {
+      this.patchLocalDraft({ storage: key, root: '', convert: false });
+    }
+  }
+
+  /** 只有宿主机文件可交给本机转码器。 */
+  private localPathDraft(): boolean {
+    return (this.localDraft?.storage ?? 'local') === 'local';
+  }
+
   /** 返回按数字编号升序排列的本地成员键列表。 */
   private sortedLocalMemberKeys(): string[] {
     if (!this.localSettings) { return []; }
@@ -5729,7 +5754,7 @@ export struct HarmonySettingsHubPage {
     const owner = this.localOwner;
     let command: MpLocalFolder | undefined = undefined;
     if (action && this.localSettings) {
-      const source = this.localDraft ?? { id: '', name: '', root: '', merge_group: '', users: [], allowed_ratings: {}, convert: false };
+      const source: MpLocalFolder = this.localDraft ?? { id: '', name: '', root: '', merge_group: '', users: [], allowed_ratings: {}, convert: false };
       const users = source.users.filter((id: number) => this.localSettings?.members[String(id)] !== undefined);
       const values: Record<string, string[]> = {};
       users.forEach((id: number) => {
@@ -5742,6 +5767,7 @@ export struct HarmonySettingsHubPage {
         id: source.id,
         name: source.name.trim(),
         root: source.root.trim(),
+        storage: source.storage,
         merge_group: source.merge_group.trim(),
         users: users,
         allowed_ratings: values,
@@ -5758,7 +5784,7 @@ export struct HarmonySettingsHubPage {
         this.localSettings = data;
         if (!preserveDraft) { this.localDraft = undefined; }
         if (action === 'refresh' || action === 'save' || action === 'remove') {
-          const msg = action === 'refresh' ? '媒体库索引已刷新' : (action === 'remove' ? '已移除媒体库配置' : '媒体库配置已保存');
+          const msg = action === 'refresh' ? '已提交索引刷新请求' : (action === 'remove' ? '已移除媒体库配置' : '媒体库配置已保存');
           try { this.getUIContext().getPromptAction().showToast({ message: msg, duration: 1800 }); } catch { /* ignore */ }
         }
       }
@@ -5831,7 +5857,8 @@ export struct HarmonySettingsHubPage {
         cancelText: this.localDraft ? '取消' : '关闭',
         actionText: this.localDraft ? '保存' : '新增',
         actionEnabled: !this.localBusy && !!this.localSettings &&
-          (!this.localDraft || (this.localDraft.name.trim().length > 0 && this.localDraft.root.trim().length > 0)),
+          (!this.localDraft || (this.localDraft.name.trim().length > 0 && this.localDraft.root.trim().length > 0 &&
+            this.localStorageKeys().includes(this.localDraft.storage ?? 'local'))),
         onCancel: () => {
           if (this.localDraft) { this.localDraft = undefined; this.localError = ''; } else { this.showLocalSheet = false; }
         },
@@ -5871,14 +5898,29 @@ export struct HarmonySettingsHubPage {
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .borderRadius(12)
                   .onChange((s: string) => { this.patchLocalDraft({ name: s }); })
-                TextInput({ text: this.localDraft.root, placeholder: '服务器绝对路径（如 /media/movies）' })
+                if (this.localStorageKeys().length > 1 || !this.localPathDraft()) {
+                  Text('媒体库存储').fontSize(12).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                  Flex({ wrap: FlexWrap.Wrap, space: { main: { value: 6, unit: 1 }, cross: { value: 6, unit: 1 } } }) {
+                    ForEach(this.localStorageKeys(), (key: string) => {
+                      HarmonyEntityLogoPill({
+                        kind: 'storage', value: this.localSettings?.storage_types?.[key] ?? key,
+                        title: this.localStorageName(key), selected: key === (this.localDraft?.storage ?? 'local'),
+                        onTap: () => { this.selectLocalStorage(key); }
+                      })
+                    }, (key: string) => 'local_storage_' + key)
+                  }.width('100%')
+                }
+                TextInput({ text: this.localDraft.root,
+                  placeholder: this.localPathDraft() ? '服务器绝对路径（如 /media/movies）' : '存储目录（如 /Movies）' })
                   .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
                   .fontColor(mpPrimaryText(this.isDark))
                   .placeholderColor(mpSecondaryText(this.isDark))
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .borderRadius(12)
                   .onChange((s: string) => { this.patchLocalDraft({ root: s }); })
-                Text('填写服务器可读的绝对路径，建议只读挂载。')
+                Text(this.localPathDraft() ? '填写服务器可读的绝对路径，建议只读挂载。' :
+                  (this.localStorageKeys().includes(this.localDraft.storage ?? 'local') ?
+                    '填写存储内的子目录，播放时通过 MP 读取原文件。' : '存储不可用，请重新选择。'))
                   .fontSize(11)
                   .fontColor(mpSecondaryText(this.isDark))
                   .width('100%')
@@ -5887,7 +5929,7 @@ export struct HarmonySettingsHubPage {
 
             CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
               Column({ space: 10 }) {
-                Text('版本合并与转码').fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                Text(this.localPathDraft() ? '版本合并与转码' : '版本合并').fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
                 TextInput({ text: this.localDraft.merge_group, placeholder: '合并组（可选）' })
                   .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
                   .fontColor(mpPrimaryText(this.isDark))
@@ -5895,14 +5937,16 @@ export struct HarmonySettingsHubPage {
                   .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
                   .borderRadius(12)
                   .onChange((s: string) => { this.patchLocalDraft({ merge_group: s }); })
-                Row({ space: 8 }) {
-                  Column({ space: 2 }) {
-                    Text('允许按需转码').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
-                    Text('不支持原画格式时提供兼容流').fontSize(11).fontColor(mpSecondaryText(this.isDark))
-                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
-                  Toggle({ type: ToggleType.Switch, isOn: this.localDraft.convert })
-                    .onChange((v: boolean) => { this.patchLocalDraft({ convert: v }); })
-                }.width('100%')
+                if (this.localPathDraft()) {
+                  Row({ space: 8 }) {
+                    Column({ space: 2 }) {
+                      Text('允许按需转码').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                      Text('不支持原画格式时提供兼容流').fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                    }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                    Toggle({ type: ToggleType.Switch, isOn: this.localDraft.convert })
+                      .onChange((v: boolean) => { this.patchLocalDraft({ convert: v }); })
+                  }.width('100%')
+                }
               }.width('100%')
             }
 
@@ -5961,7 +6005,7 @@ export struct HarmonySettingsHubPage {
                           .fontColor(mpPrimaryText(this.isDark))
                           .maxLines(1)
                           .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        Text(row.root)
+                        Text(row.storage && row.storage !== 'local' ? this.localStorageName(row.storage) + ' · ' + row.root : row.root)
                           .fontSize(12)
                           .fontColor(mpSecondaryText(this.isDark))
                           .maxLines(1)

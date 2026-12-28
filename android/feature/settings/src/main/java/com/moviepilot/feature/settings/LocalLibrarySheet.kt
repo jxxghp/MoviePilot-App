@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import com.moviepilot.designsystem.CinematicPanel
 import com.moviepilot.designsystem.LocalMoviePilotColors
 import com.moviepilot.designsystem.NativeAdaptiveBadge
+import com.moviepilot.designsystem.NativeAdaptivePill
+import com.moviepilot.designsystem.NativeEntityLogo
 import com.moviepilot.designsystem.NativeGlassSheet
 import com.moviepilot.rustbridge.LibraryFolder
 import com.moviepilot.rustbridge.LibrarySnapshot
@@ -98,7 +100,7 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
                 snapshot = it
                 if (!preserveDraft) draft = null
                 notice = when (action) {
-                    "refresh" -> "媒体库索引已刷新。"
+                    "refresh" -> "已提交索引刷新请求。"
                     "save" -> "媒体库配置已保存。"
                     "remove" -> "已移除媒体库配置。"
                     else -> ""
@@ -112,6 +114,9 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
     LaunchedEffect(owner) { request() }
 
     val activeDraft = draft
+    val storageNames = remember(snapshot) { mapOf("local" to "本地") + snapshot?.storages.orEmpty() }
+    val remote = activeDraft != null && activeDraft.storageKey != "local"
+    val available = activeDraft == null || activeDraft.storageKey in storageNames
     val sortedMembers = remember(snapshot?.members) {
         snapshot?.members?.entries
             ?.mapNotNull { (key, name) -> key.toIntOrNull()?.let { id -> Triple(key, id, name) } }
@@ -227,7 +232,8 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = folder.root,
+                                            text = if (folder.storageKey == "local") folder.root else
+                                                (storageNames[folder.storageKey] ?: "存储不可用") + " · " + folder.root,
                                             color = colors.textSecondary,
                                             fontSize = 12.sp,
                                             fontFamily = FontFamily.Monospace,
@@ -303,14 +309,42 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        if (storageNames.size > 1 || remote) {
+                            Text("媒体库存储", color = colors.textSecondary, fontSize = 12.sp)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                storageNames.forEach { (key, label) ->
+                                    NativeAdaptivePill(
+                                        title = label,
+                                        selected = activeDraft.storageKey == key,
+                                        leadingContent = {
+                                            NativeEntityLogo(
+                                                kind = "storage", value = snapshot?.storageTypes?.get(key) ?: key,
+                                                size = 18.dp, cornerRadius = 5.dp,
+                                            )
+                                        },
+                                        onClick = { if (!busy) draft = activeDraft.withStorage(key) },
+                                    )
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = activeDraft.root,
                             onValueChange = { draft = activeDraft.copy(root = it) },
-                            label = { Text("服务器绝对路径") },
-                            placeholder = { Text("/media/movies") },
-                            supportingText = { Text("填写服务器可读的绝对路径，建议只读挂载。") },
+                            label = { Text(if (remote) "存储目录" else "服务器绝对路径") },
+                            placeholder = { Text(if (remote) "/Movies" else "/media/movies") },
+                            supportingText = {
+                                Text(when {
+                                    !available -> "存储不可用，请重新选择。"
+                                    remote -> "填写存储内的子目录，播放时通过 MP 读取原文件。"
+                                    else -> "填写服务器可读的绝对路径，建议只读挂载。"
+                                })
+                            },
+                            isError = !available,
                             singleLine = true,
-                            enabled = !busy,
+                            enabled = !busy && available,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -318,7 +352,7 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
 
                 CinematicPanel(padding = 14.dp) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("版本合并与转码", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (remote) "版本合并" else "版本合并与转码", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         OutlinedTextField(
                             value = activeDraft.group,
                             onValueChange = { draft = activeDraft.copy(group = it) },
@@ -328,7 +362,7 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        LibrarySwitchRow(
+                        if (!remote) LibrarySwitchRow(
                             title = "允许按需转码",
                             subtitle = "设备不支持原画格式时提供 720p / 自适应兼容流",
                             checked = activeDraft.convert,
@@ -415,7 +449,7 @@ internal fun LocalLibrarySheet(repository: MoviePilotRepository, owner: Any, clo
                     Spacer(Modifier.weight(1f))
                     TextButton(enabled = !busy, onClick = { draft = null; error = "" }) { Text("取消") }
                     Button(
-                        enabled = !busy && activeDraft.name.isNotBlank() && activeDraft.root.isNotBlank(),
+                        enabled = !busy && available && activeDraft.name.isNotBlank() && activeDraft.root.isNotBlank(),
                         onClick = { request("save") },
                     ) {
                         Text("保存")
