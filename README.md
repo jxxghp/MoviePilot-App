@@ -6,7 +6,7 @@ MoviePilot 官方单仓全原生移动与大屏客户端，基于单一事实源
 
 📦 下载地址：https://github.com/jxxghp/MoviePilot-App/releases/latest
 
-📱 iOS / iPadOS / tvOS TestFlight： https://testflight.apple.com/join/S2F8nY8N https://testflight.apple.com/join/zVmxyMuw
+📱 iOS / iPadOS / tvOS TestFlight：https://testflight.apple.com/join/zVmxyMuw
 
 📱 Harmony OS AppRest: https://appgallery.huawei.com/link/invite-test-wap?taskId=461b2bdfda7037f76cb486aafe8d6bca&invitationCode=61xAmToGObM
 
