@@ -828,28 +828,326 @@ export struct HarmonyLoginPage {
     })
   }
 
-  @Builder
-  serverPillBuilder() {
-    Row({ space: 7 }) {
-      Circle({ width: 7, height: 7 })
-        .fill(GeneratedDesignTokens.semanticColor('success', this.isDark))
-      Text(this.serverUrl)
-        .fontSize(12)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(mpSecondaryText(this.isDark))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: 260 })
-      SymbolGlyph($r('sys.symbol.arrow_clockwise'))
-        .fontSize(12)
-        .fontColor([HarmonyThemeColors.mutedText(this.isDark)])
+  /** 判断当前窗口是否为紧凑高度竖屏。 */
+  private isCompactHeight(): boolean {
+    return this.windowHeightVp > 0 && this.windowHeightVp < 720;
+  }
+
+  /** 解析实例地址中的主机与显式端口，便于快速辨认多套本地或内网服务。 */
+  private serverHostDisplay(): string {
+    const raw = this.serverUrl.trim();
+    if (!raw) {
+      return '';
     }
-    .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-    .borderRadius(16)
-    .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
-    .border({ width: 0.7, color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark), radius: 16 })
-    .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换服务地址'))
-    .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
+    const stripped = raw.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '');
+    const slashIndex = stripped.indexOf('/');
+    const authority = slashIndex >= 0 ? stripped.slice(0, slashIndex) : stripped;
+    return authority || raw;
+  }
+
+  /** 判断当前实例地址是否使用 HTTPS 协议。 */
+  private isHttpsServer(): boolean {
+    return this.serverUrl.trim().toLowerCase().startsWith('https://');
+  }
+
+  /** 返回当前实例的协议徽标文案。 */
+  private serverSchemeBadge(): string {
+    return this.isHttpsServer() ? 'HTTPS' : 'HTTP';
+  }
+
+  /** 根据认证与网关状态返回实例状态色。 */
+  private serverStatusTint(): string {
+    if (this.cfChallengeDetected) {
+      return GeneratedDesignTokens.semanticColor('warning', this.isDark);
+    }
+    if (this.loading || this.passkeyLoading || this.cfBusy) {
+      return this.accentHex;
+    }
+    return GeneratedDesignTokens.semanticColor('success', this.isDark);
+  }
+
+  /** 登录页顶部全出血影院微光穹顶：自然延伸至状态栏与悬浮导航栏后方并平滑融底。 */
+  @Builder
+  private loginHeroAmbientBackdropBuilder(compact: boolean) {
+    Stack({ alignContent: Alignment.Top }) {
+      Column()
+        .width('100%')
+        .height(compact ? 236 : 300)
+        .radialGradient({
+          center: ['50%', '22%'],
+          radius: compact ? 200 : 260,
+          colors: [
+            [HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '3D' : '29'), 0.0],
+            [HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '17' : '10'), 0.48],
+            ['#00000000', 1.0]
+          ]
+        })
+
+      Column()
+        .width('100%')
+        .height(compact ? 150 : 196)
+        .linearGradient({
+          direction: GradientDirection.Bottom,
+          colors: [
+            [
+              this.isDark
+                ? HarmonyAppearanceStore.withAlpha(this.accentHex, '10')
+                : '#3DFFFFFF',
+              0.0
+            ],
+            ['#00000000', 1.0]
+          ]
+        })
+    }
+    .width('100%')
+    .hitTestBehavior(HitTestMode.None)
+  }
+
+  /** 登录页上半区影院光圈品牌舞台：以 2.39:1 取景器角标、同心光学细环与磨砂徽章承托品牌重心。 */
+  @Builder
+  private loginHeroStageBuilder(compact: boolean) {
+    Stack({ alignContent: Alignment.Center }) {
+      // 横向渐隐光学地平线
+      Row()
+        .width('84%')
+        .height(0.75)
+        .offset({ y: compact ? -14 : -18 })
+        .linearGradient({
+          direction: GradientDirection.Right,
+          colors: [
+            ['#00000000', 0.0],
+            [this.isDark ? '#17FFFFFF' : '#12000000', 0.25],
+            [HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '38' : '29'), 0.5],
+            [this.isDark ? '#17FFFFFF' : '#12000000', 0.75],
+            ['#00000000', 1.0]
+          ]
+        })
+
+      // 外同心光圈细环
+      Column()
+        .width(compact ? 132 : 160)
+        .height(compact ? 132 : 160)
+        .borderRadius(compact ? 66 : 80)
+        .backgroundColor(Color.Transparent)
+        .border({
+          width: 0.65,
+          color: this.isDark ? '#14FFFFFF' : '#0F000000',
+          radius: compact ? 66 : 80
+        })
+        .offset({ y: compact ? -14 : -18 })
+
+      // 内同心光圈细环
+      Column()
+        .width(compact ? 96 : 116)
+        .height(compact ? 96 : 116)
+        .borderRadius(compact ? 48 : 58)
+        .backgroundColor(Color.Transparent)
+        .border({
+          width: 0.75,
+          color: HarmonyAppearanceStore.withAlpha(this.accentHex, this.isDark ? '38' : '29'),
+          radius: compact ? 48 : 58
+        })
+        .offset({ y: compact ? -14 : -18 })
+
+      // 2.39:1 影院取景器四角括号
+      Stack() {
+        Row()
+          .width(compact ? 12 : 14)
+          .height(compact ? 12 : 14)
+          .border({
+            width: { top: 1.2, left: 1.2 },
+            color: this.isDark ? '#26FFFFFF' : '#1C000000'
+          })
+          .position({ x: 6, y: 6 })
+        Row()
+          .width(compact ? 12 : 14)
+          .height(compact ? 12 : 14)
+          .border({
+            width: { top: 1.2, right: 1.2 },
+            color: this.isDark ? '#26FFFFFF' : '#1C000000'
+          })
+          .position({ x: '100%', y: 6 })
+          .markAnchor({ x: compact ? 18 : 20, y: 0 })
+        Row()
+          .width(compact ? 12 : 14)
+          .height(compact ? 12 : 14)
+          .border({
+            width: { bottom: 1.2, left: 1.2 },
+            color: this.isDark ? '#26FFFFFF' : '#1C000000'
+          })
+          .position({ x: 6, y: '100%' })
+          .markAnchor({ x: 0, y: compact ? 18 : 20 })
+        Row()
+          .width(compact ? 12 : 14)
+          .height(compact ? 12 : 14)
+          .border({
+            width: { bottom: 1.2, right: 1.2 },
+            color: this.isDark ? '#26FFFFFF' : '#1C000000'
+          })
+          .position({ x: '100%', y: '100%' })
+          .markAnchor({ x: compact ? 18 : 20, y: compact ? 18 : 20 })
+      }
+      .width('100%')
+      .height('100%')
+      .hitTestBehavior(HitTestMode.None)
+
+      Column({ space: compact ? 10 : 13 }) {
+        Stack({ alignContent: Alignment.Center }) {
+          Image($r('app.media.launchmark'))
+            .width(compact ? 38 : 46)
+            .height(compact ? 38 : 46)
+            .objectFit(ImageFit.Contain)
+        }
+        .width(compact ? 64 : 76)
+        .height(compact ? 64 : 76)
+        .borderRadius(compact ? 18 : 22)
+        .linearGradient({
+          direction: GradientDirection.RightBottom,
+          colors: this.isDark
+            ? [
+                [HarmonyAppearanceStore.withAlpha(this.accentHex, '38'), 0.0],
+                ['#52000000', 1.0]
+              ]
+            : [
+                ['#F0FFFFFF', 0.0],
+                ['#C7FFFFFF', 1.0]
+              ]
+        })
+        .border({
+          width: 0.9,
+          color: this.isDark
+            ? '#42FFFFFF'
+            : HarmonyAppearanceStore.withAlpha(this.accentHex, '3D'),
+          radius: compact ? 18 : 22
+        })
+        .shadow({
+          radius: compact ? 14 : 20,
+          color: this.isDark
+            ? '#52000000'
+            : HarmonyAppearanceStore.withAlpha(this.accentHex, '29'),
+          offsetX: 0,
+          offsetY: 8
+        })
+
+        Column({ space: 4 }) {
+          Text('MoviePilot')
+            .fontSize(compact ? 22 : 26)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(mpPrimaryText(this.isDark))
+
+          Text(harmonyText(this.locale, this.getUIContext(), '你的媒体世界，随时连接。'))
+            .fontSize(13)
+            .fontColor(mpSecondaryText(this.isDark))
+            .textAlign(TextAlign.Center)
+        }
+        .alignItems(HorizontalAlign.Center)
+      }
+      .alignItems(HorizontalAlign.Center)
+      .padding({ left: 18, right: 18, top: compact ? 12 : 16, bottom: compact ? 12 : 16 })
+    }
+    .width('100%')
+    .constraintSize({ maxWidth: 440, minHeight: compact ? 164 : 204 })
+  }
+
+  /** 全宽实例身份切换栏：展示目标主机、协议徽标与完整地址，点击直接返回连接页切换实例。 */
+  @Builder
+  serverInstanceCardBuilder() {
+    CinematicPanel({ panelPadding: 0, cornerRadius: 18, interactive: true }) {
+      Row({ space: 12 }) {
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.loading || this.passkeyLoading || this.cfBusy) {
+              LoadingProgress()
+                .width(16)
+                .height(16)
+                .color(this.serverStatusTint())
+            } else {
+              SymbolGlyph($r('sys.symbol.link'))
+                .fontSize(16)
+                .fontColor([this.serverStatusTint()])
+            }
+          }
+          .width(36)
+          .height(36)
+          .borderRadius(10)
+          .backgroundColor(HarmonyAppearanceStore.withAlpha(this.serverStatusTint(), this.isDark ? '2E' : '1E'))
+
+          Column()
+            .width(9)
+            .height(9)
+            .borderRadius(4.5)
+            .backgroundColor(this.serverStatusTint())
+            .border({
+              width: 1.5,
+              color: this.isDark ? '#B8000000' : '#FFFFFFFF',
+              radius: 4.5
+            })
+            .offset({ x: 1, y: 1 })
+        }
+        .width(36)
+        .height(36)
+
+        Column({ space: 2 }) {
+          Row({ space: 6 }) {
+            Text(this.serverHostDisplay())
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpPrimaryText(this.isDark))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 190 })
+
+            Text(this.serverSchemeBadge())
+              .fontSize(10)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(
+                this.isHttpsServer()
+                  ? GeneratedDesignTokens.semanticColor('success', this.isDark)
+                  : mpSecondaryText(this.isDark)
+              )
+              .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+              .borderRadius(6)
+              .backgroundColor(
+                this.isHttpsServer()
+                  ? HarmonyAppearanceStore.withAlpha(
+                      GeneratedDesignTokens.semanticColor('success', this.isDark),
+                      this.isDark ? '2E' : '1E'
+                    )
+                  : GeneratedDesignTokens.semanticColor('chipFill', this.isDark)
+              )
+          }
+          .alignItems(VerticalAlign.Center)
+
+          Text(this.serverUrl)
+            .fontSize(12)
+            .fontColor(mpSecondaryText(this.isDark))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Row({ space: 4 }) {
+          SymbolGlyph($r('sys.symbol.arrow_clockwise'))
+            .fontSize(12)
+            .fontColor([mpSecondaryText(this.isDark)])
+          Text(harmonyText(this.locale, this.getUIContext(), '切换'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(mpSecondaryText(this.isDark))
+        }
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .borderRadius(14)
+        .backgroundColor(GeneratedDesignTokens.semanticColor('chipFill', this.isDark))
+        .border({ width: 0.6, color: GeneratedDesignTokens.semanticColor('chipBorder', this.isDark), radius: 14 })
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 56 })
+      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+      .alignItems(VerticalAlign.Center)
+      .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换服务地址'))
+      .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
+    }
   }
 
   /** 登录页单屏状态提示条，仅在报错、成功回执或需要输入 OTP 时出现。 */
@@ -1351,154 +1649,137 @@ export struct HarmonyLoginPage {
   }
 
   build() {
-    Column() {
-      // 固定贴顶导航栏（动态避让顶部状态栏与左右摄像头挖孔）
-      Row() {
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.chevron_backward'))
-            .fontSize(14)
-            .fontColor([mpPrimaryText(this.isDark)])
-          Text(harmonyText(this.locale, this.getUIContext(), '切换'))
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(mpPrimaryText(this.isDark))
-        }
-        .width(66)
-        .height(36)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(18)
-        .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
-        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换服务地址'))
-        .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
+    Stack({ alignContent: Alignment.Top }) {
+      this.loginHeroAmbientBackdropBuilder(this.isShortLandscape() || this.isCompactHeight())
 
-        if (this.isShortLandscape()) {
-          Text(harmonyText(this.locale, this.getUIContext(), '登录'))
-            .fontSize(18)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(mpPrimaryText(this.isDark))
-            .layoutWeight(1)
-            .textAlign(TextAlign.Center)
-        } else {
-          Blank().layoutWeight(1)
-        }
+      Column() {
+        // 固定贴顶导航栏（动态避让顶部状态栏与左右摄像头挖孔）
+        Row() {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.chevron_backward'))
+              .fontSize(14)
+              .fontColor([mpPrimaryText(this.isDark)])
+            Text(harmonyText(this.locale, this.getUIContext(), '切换'))
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpPrimaryText(this.isDark))
+          }
+          .width(66)
+          .height(36)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(18)
+          .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
+          .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换服务地址'))
+          .onClick(() => { this.cancelPasskeyAuthentication(); this.onSwitchServer(); })
 
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.worldclock'))
-            .fontSize(13)
-            .fontColor([mpPrimaryText(this.isDark)])
-          Text(harmonyLocaleOption(this.locale).shortLabel)
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(mpPrimaryText(this.isDark))
-        }
-        .width(66)
-        .height(36)
-        .justifyContent(FlexAlign.Center)
-        .borderRadius(18)
-        .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
-        .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换界面语言'))
-        .onClick(() => { this.showLangSheet = true; })
-      }
-      .width('100%')
-      .padding({
-        left: 16 + this.safeLeftVp,
-        right: 16 + this.safeRightVp,
-        top: Math.max(10, this.safeTopVp + 4),
-        bottom: this.isShortLandscape() ? 4 : 8
-      })
-
-      if (this.isShortLandscape()) {
-        Row({ space: 24 }) {
-          Column({ space: 8 }) {
-            Image($r('app.media.launchmark'))
-              .width(66)
-              .height(66)
-
-            Text('MoviePilot')
-              .fontSize(22)
+          if (this.isShortLandscape()) {
+            Text(harmonyText(this.locale, this.getUIContext(), '登录'))
+              .fontSize(18)
               .fontWeight(FontWeight.Bold)
               .fontColor(mpPrimaryText(this.isDark))
-
-            this.serverPillBuilder()
+              .layoutWeight(1)
+              .textAlign(TextAlign.Center)
+          } else {
+            Blank().layoutWeight(1)
           }
-          .width(228)
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
 
-          Scroll() {
+          Row({ space: 4 }) {
+            SymbolGlyph($r('sys.symbol.worldclock'))
+              .fontSize(13)
+              .fontColor([mpPrimaryText(this.isDark)])
+            Text(harmonyLocaleOption(this.locale).shortLabel)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(mpPrimaryText(this.isDark))
+          }
+          .width(66)
+          .height(36)
+          .justifyContent(FlexAlign.Center)
+          .borderRadius(18)
+          .attributeModifier(new HarmonySurfaceModifier(this.isDark, 'pill', 18, this.accentHex, true, this.dynamicLight))
+          .accessibilityText(harmonyText(this.locale, this.getUIContext(), '切换界面语言'))
+          .onClick(() => { this.showLangSheet = true; })
+        }
+        .width('100%')
+        .padding({
+          left: 16 + this.safeLeftVp,
+          right: 16 + this.safeRightVp,
+          top: Math.max(10, this.safeTopVp + 4),
+          bottom: this.isShortLandscape() ? 4 : 6
+        })
+
+        if (this.isShortLandscape()) {
+          Row({ space: 24 }) {
             Column({ space: 12 }) {
+              this.loginHeroStageBuilder(true)
+              this.serverInstanceCardBuilder()
+            }
+            .width(268)
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+
+            Scroll() {
+              Column({ space: 12 }) {
+                this.loginFormBodyBuilder()
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Center)
+              .padding({ top: 6, bottom: Math.max(20, this.safeBottomVp + 12) })
+            }
+            .scrollBar(BarState.Off)
+            .layoutWeight(1)
+            .height('100%')
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .padding({ left: 20 + this.safeLeftVp, right: 20 + this.safeRightVp })
+        } else {
+          Scroll() {
+            Column({ space: 0 }) {
+              Column() {
+                this.loginHeroStageBuilder(this.isCompactHeight())
+              }
+              .width('100%')
+              .constraintSize({ maxWidth: 440 })
+              .margin({ top: this.isCompactHeight() ? 4 : 10 })
+
+              Column() {
+                this.serverInstanceCardBuilder()
+              }
+              .width('100%')
+              .constraintSize({ maxWidth: 440 })
+              .margin({ top: this.isCompactHeight() ? 14 : 20, bottom: 14 })
+
               this.loginFormBodyBuilder()
             }
             .width('100%')
             .alignItems(HorizontalAlign.Center)
-            .padding({ top: 6, bottom: Math.max(20, this.safeBottomVp + 12) })
+            .padding({
+              left: 22 + this.safeLeftVp,
+              right: 22 + this.safeRightVp,
+              bottom: Math.max(28, this.safeBottomVp + 18)
+            })
           }
           .scrollBar(BarState.Off)
           .layoutWeight(1)
-          .height('100%')
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .padding({ left: 20 + this.safeLeftVp, right: 20 + this.safeRightVp })
-      } else {
-        Scroll() {
-          Column({ space: 0 }) {
-            Column({ space: 12 }) {
-              Row({ space: 13 }) {
-                Image($r('app.media.launchmark'))
-                  .width(44)
-                  .height(44)
-
-                Column({ space: 2 }) {
-                  Text(harmonyText(this.locale, this.getUIContext(), '登录'))
-                    .fontSize(26)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(mpPrimaryText(this.isDark))
-                  Text('MoviePilot')
-                    .fontSize(14)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(mpSecondaryText(this.isDark))
-                }
-                .alignItems(HorizontalAlign.Start)
-              }
-
-              this.serverPillBuilder()
-            }
-            .width('100%')
-            .constraintSize({ maxWidth: 440 })
-            .alignItems(HorizontalAlign.Start)
-            .margin({
-              top: Math.max(28, Math.round(this.windowHeightVp * 0.06)),
-              bottom: 26
-            })
-
-            this.loginFormBodyBuilder()
-          }
           .width('100%')
-          .alignItems(HorizontalAlign.Center)
-          .padding({
-            left: 22 + this.safeLeftVp,
-            right: 22 + this.safeRightVp,
-            bottom: Math.max(28, this.safeBottomVp + 18)
-          })
         }
-        .scrollBar(BarState.Off)
-        .layoutWeight(1)
-        .width('100%')
+
+        Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.languageSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+          detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
+            ? [SheetSize.LARGE]
+            : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
+          preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+          blurStyle: BlurStyle.COMPONENT_THIN,
+          dragBar: true,
+          showClose: false,
+          backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+        }))
+
       }
-
-      Blank().width(0).height(0).bindSheet($$this.showLangSheet, this.languageSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
-        detents: (this.windowHeightVp > 0 && this.windowHeightVp < 500)
-          ? [SheetSize.LARGE]
-          : [SheetSize.FIT_CONTENT, SheetSize.MEDIUM],
-        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
-        blurStyle: BlurStyle.COMPONENT_THIN,
-        dragBar: true,
-        showClose: false,
-        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
-      }))
-
+      .width('100%')
+      .height('100%')
     }
     .width('100%')
     .height('100%')
