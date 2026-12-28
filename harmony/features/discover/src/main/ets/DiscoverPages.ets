@@ -1042,6 +1042,12 @@ export struct HarmonyDiscoverPage {
     return harmonyText(this.locale, this.getUIContext(), key, ...args);
   }
 
+  /** 旧分库可能不提供服务器类型，此时按来源名称显示菜单图标。 */
+  private librarySourceType(server: string): string {
+    const matched = this.libraries.find((lib: MpMediaServerLibrary) => lib.serverName === server);
+    return matched?.serverType || server;
+  }
+
   /** 显示模块名称并保留独立拖动顺序。 */
   @Builder
   modulesSheetBuilder() {
@@ -1333,12 +1339,6 @@ export struct HarmonyDiscoverPage {
     this.librarySource = server;
     MediaServerLibraryPreferenceStore.saveSelection(this.getUIContext().getHostContext(),
       MoviePilotRepository.shared().accountStorageScope(), '', server);
-  }
-
-  /** 解析指定服务器的品牌图标类型，回退使用服务器名称。 */
-  private librarySourceType(server: string): string {
-    const matched = this.libraries.find((lib: MpMediaServerLibrary) => lib.serverName === server);
-    return (matched && matched.serverType.length > 0) ? matched.serverType : server;
   }
 
   /** 发现页媒体库右上角下拉切换服务器菜单。 */
@@ -2594,14 +2594,14 @@ export struct HarmonyMediaServerLibraryPage {
     return HarmonyAdaptiveLayout.posterGridTemplate(HarmonyAdaptiveLayout.effectiveContentWidth(this.windowWidthVp));
   }
 
-  /** 解析当前媒体服务器的品牌图标类型，用于右上角菜单入口展示。 */
+  /** 优先显示当前分库的服务器图标，加载中或缺少类型时按来源查找并回退到名称。 */
   private resolvedActiveServerType(): string {
     const active = this.activeLib();
-    if (active && active.serverType.length > 0) { return active.serverType; }
-    const target = this.activeServer || this.initialServerName;
+    const activeType = active?.serverType;
+    if (activeType) { return activeType; }
+    const target = this.activeServer || active?.serverName || this.initialServerName;
     const matched = this.allLibraries.find((lib: MpMediaServerLibrary) => lib.serverName === target);
-    if (matched && matched.serverType.length > 0) { return matched.serverType; }
-    return target;
+    return matched?.serverType || target;
   }
 
   /** 右上角当前服务器图标菜单：支持直接切换媒体服务器。 */

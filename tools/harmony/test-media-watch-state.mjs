@@ -210,6 +210,19 @@ test('续页失败保留海报和偏移，显式重试后继续；未提交搜�
   assert.deepEqual(offsets, [0, 48, 48])
 })
 
+test('旧分库未返回类型或类型为空时，媒体库菜单使用服务器名称', () => {
+  const { repo } = harness()
+  const local = 'MoviePilot Local'
+  const page = libraryPage(repo, [{ id: 'film', serverName: local }])
+  page.activeServer = local
+  page.allLibraries = page.libraries
+  assert.equal(page.resolvedActiveServerType(), local)
+  page.libraries = []
+  assert.equal(page.resolvedActiveServerType(), local)
+  page.allLibraries[0].serverType = ''
+  assert.equal(page.resolvedActiveServerType(), local)
+})
+
 test('右上角从同编号外部库切回本地时，图标和分页查询都使用本地来源', async () => {
   const { repo } = harness()
   const local = 'MoviePilot Local'
@@ -699,6 +712,16 @@ function discoveryPages(repo) {
   grid.activeSource = 'favorites'
   return { home: new exports.HarmonyDiscoverPage(), grid, key: exports.discoverMediaKey, poster: exports.discoverPosterKey }
 }
+
+test('发现页切换菜单对旧分库回退到来源名称，仍优先显示已知类型', () => {
+  const { repo } = harness()
+  const { home } = discoveryPages(repo)
+  const local = 'MoviePilot Local'
+  home.libraries = [{ serverName: local }, { serverName: 'Home', serverType: 'plex' }]
+  assert.equal(home.librarySourceType(local), local)
+  assert.equal(home.librarySourceType('Home'), 'plex')
+  assert.equal(home.librarySourceType('Other'), 'Other')
+})
 
 test('发现页并行刷新只读取一次媒体服务器和绑定，跨服务器同号条目保留正确的身份', async () => {
   const { repo } = harness()
