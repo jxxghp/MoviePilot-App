@@ -20,7 +20,9 @@ class LibraryPlaybackQueueTest {
         assertFalse(queue.offer("A", tick.copy(seq = 5)))
         queue.acknowledge("A", tick, false)
         queue.acknowledge("A", tick, true)
-        assertEquals(listOf(stop), LibraryPlaybackQueue(prefs, Json).entries("A"))
+        // `updated` 由 copy 时重新取 System.currentTimeMillis()，跨毫秒会抖动，
+        // 只比较业务字段避免时钟竞态导致的 flaky 断言。
+        assertEquals(listOf(stop.copy(updated = 0)), LibraryPlaybackQueue(prefs, Json).entries("A").map { it.copy(updated = 0) })
         assertTrue(queue.entries("B").isEmpty())
         queue.reset("A", "movie", null)
         assertFalse(queue.offer("A", tick.copy(seq = 6)))
