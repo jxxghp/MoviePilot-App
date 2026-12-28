@@ -34,7 +34,7 @@ android {
 
     defaultConfig {
         applicationId = "com.moviepilot.app.tv"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 35
         versionCode = (project.findProperty("MOVIEPILOT_VERSION_CODE") as String?)?.toIntOrNull() ?: 2020053
         versionName = (project.findProperty("MOVIEPILOT_VERSION_NAME") as String?) ?: "2.2.0"

@@ -9,7 +9,7 @@ android {
     compileSdk = 36
     buildToolsVersion = "36.0.0"
     defaultConfig {
-        minSdk = 29
+        minSdk = 28
         externalNativeBuild {
             cmake {
                 // 原生蓝光引擎使用各发布架构的 libbluray 及 UDF 静态库。
