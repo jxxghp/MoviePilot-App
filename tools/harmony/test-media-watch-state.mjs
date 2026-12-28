@@ -40,8 +40,10 @@ function harness() {
 const pageSource = fs.readFileSync(path.join(root,
   'harmony/features/discover/src/main/ets/DiscoverPages.ets'), 'utf8')
 const componentSource = pageSource.slice(pageSource.indexOf('export struct HarmonyMediaServerLibraryPage {'))
-// 只剥离 ArkUI 装饰器和声明式 build，实际执行页面的生命周期、刷新与触底方法。
-const pageLogic = componentSource.slice(0, componentSource.indexOf('  build() {'))
+// 右上角菜单的 @Builder 可能先于 build，普通 TypeScript 只编译声明式界面之前的页面逻辑。
+const viewStart = componentSource.search(/^  (?:@Builder\b|build\(\) \{)/m)
+assert.ok(viewStart > 0, '未找到媒体库页面的声明式界面')
+const pageLogic = componentSource.slice(0, viewStart)
   .replace('export struct HarmonyMediaServerLibraryPage', 'export class HarmonyMediaServerLibraryPage')
   .replace(/@(StorageLink|StorageProp|Watch)\([^)]*\)\s*/g, '')
   .replace(/@(Prop|State)\s*/g, '') + '}\n'
@@ -206,6 +208,28 @@ test('续页失败保留海报和偏移，显式重试后继续；未提交搜�
   assert.equal(page.items.length, 96)
   assert.equal(page.loadMoreFailed, false)
   assert.deepEqual(offsets, [0, 48, 48])
+})
+
+test('右上角从同编号外部库切回本地时，图标和分页查询都使用本地来源', async () => {
+  const { repo } = harness()
+  const local = 'MoviePilot Local'
+  repo.fetchMediaServerLibraries = async () => [
+    { id: 'same', name: '电影', type: '电影', serverName: 'Home', serverType: 'plex' },
+    { id: 'same', name: '电影', type: '电影', serverName: local, serverType: 'local' },
+  ]
+  const requests = []
+  repo.get = async (_segments, query) => {
+    requests.push(query.server)
+    return libraryResponse(query, 2)
+  }
+  const page = libraryPage(repo)
+  page.initialServerName = 'Home'
+  await page.initLibraries()
+  assert.equal(page.resolvedActiveServerType(), 'plex')
+  await page.selectServer(local)
+  assert.equal(page.resolvedActiveServerType(), 'local')
+  assert.deepEqual(requests, ['Home', local])
+  assert.deepEqual(Array.from(page.items, item => item.serverName), [local, local])
 })
 
 test('切换页面后忽略未完成首屏，相同库编号按实际服务器定位', async () => {
