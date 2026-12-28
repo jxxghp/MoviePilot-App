@@ -9,7 +9,7 @@ android {
     compileSdk = 36
     buildToolsVersion = "36.0.0"
     defaultConfig {
-        minSdk = 29
+        minSdk = 28
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 测试宿主显示与 SSOT 相同的客户端版本，不向产品增加验收专用入口。
         manifestPlaceholders["appUpdateTestVersion"] = providers.gradleProperty("MOVIEPILOT_VERSION_NAME").get()

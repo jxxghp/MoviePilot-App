@@ -53,11 +53,16 @@ class MoviePilotKeepAliveService : Service() {
         }
         ensureKeepAliveChannel(appContext)
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                buildKeepAliveNotification(appContext),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildKeepAliveNotification(appContext),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            } else {
+                @Suppress("Deprecation")
+                startForeground(NOTIFICATION_ID, buildKeepAliveNotification(appContext))
+            }
         } catch (_: RuntimeException) {
             // 系统配额/启动限制或运行时撤权不能变成进程崩溃；不在后台反复重试。
             stopSelf()
