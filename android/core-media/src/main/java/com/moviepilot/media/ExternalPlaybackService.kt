@@ -71,7 +71,12 @@ class ExternalPlaybackService : Service() {
                 this, 0, launchIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             ))
         }
-        startForeground(NOTIFICATION_ID, notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+        } else {
+            @Suppress("Deprecation")
+            startForeground(NOTIFICATION_ID, notification.build())
+        }
         handler.removeCallbacks(expiryCheck)
         handler.postDelayed(expiryCheck, 30_000L)
         return START_NOT_STICKY
