@@ -1329,7 +1329,7 @@ private fun MediaServerDetailState.DetailContent(
                                             cornerRadius = 4.dp,
                                         )
                                         Text(
-                                            text = activeServerName,
+                                            text = if (activeServerName == "MoviePilot Local") "本地" else activeServerName,
                                             color = if (colors.isDark) Color.White else colors.textPrimary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,

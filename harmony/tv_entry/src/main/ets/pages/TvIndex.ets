@@ -100,6 +100,7 @@ struct TvIndex {
   @State private selectedLibId: string = '';
   @State private selectedLibServer: string = '';
   @State private libraryItems: MpMediaItem[] = [];
+  @State private libraryTotalCount: number = -1;
   @State private loadingLib: boolean = false;
 
   // 订阅筛选 & 日历
@@ -312,17 +313,50 @@ struct TvIndex {
     this.loadingHome = false;
   }
 
-  /** 合集按服务器聚合，不依赖后端是否额外配置合集分库。 */
-  private visibleLibraries(): MpMediaServerLibrary[] {
-    if (this.activeTab !== 'collections') { return this.libraries; }
+  /** 将内部保留名转换为智慧屏展示名称。 */
+  private tvServerLabel(server: string): string {
+    return server === 'MoviePilot Local' ? '本地' : server;
+  }
+
+  /** 提取当前媒体库中包含的所有不重复服务器名称。 */
+  private libraryServerNames(): string[] {
     const seen = new Set<string>();
-    const servers: MpMediaServerLibrary[] = [];
+    const names: string[] = [];
     this.libraries.forEach((lib: MpMediaServerLibrary) => {
-      if (seen.has(lib.serverName)) { return; }
-      seen.add(lib.serverName);
-      servers.push({ id: '', type: 'BoxSet', serverName: lib.serverName, name: lib.serverName, imageUrl: '' });
+      if (lib.serverName.length > 0 && !seen.has(lib.serverName)) {
+        seen.add(lib.serverName);
+        names.push(lib.serverName);
+      }
     });
-    return servers;
+    return names;
+  }
+
+  /** 合集按服务器聚合（跳过不支持合集的本地库）；媒体库按当前选中服务器过滤分库。 */
+  private visibleLibraries(): MpMediaServerLibrary[] {
+    if (this.activeTab === 'collections') {
+      const seen = new Set<string>();
+      const servers: MpMediaServerLibrary[] = [];
+      this.libraries.forEach((lib: MpMediaServerLibrary) => {
+        if (lib.serverName === 'MoviePilot Local' || lib.serverType === 'local' || seen.has(lib.serverName)) { return; }
+        seen.add(lib.serverName);
+        servers.push({ id: '', type: 'BoxSet', serverName: lib.serverName, name: this.tvServerLabel(lib.serverName), imageUrl: '' });
+      });
+      return servers;
+    }
+    if (this.selectedLibServer.length > 0) {
+      const filtered = this.libraries.filter((lib: MpMediaServerLibrary) => lib.serverName === this.selectedLibServer);
+      if (filtered.length > 0) { return filtered; }
+    }
+    return this.libraries;
+  }
+
+  /** 在多服务器模式下切换活动服务器，并自动选中该服务器的首个分库。 */
+  private selectLibraryServer(serverName: string): void {
+    if (serverName === this.selectedLibServer) { return; }
+    const first = this.libraries.find((lib: MpMediaServerLibrary) => lib.serverName === serverName);
+    if (first) {
+      this.selectLibrary(first).catch(() => {});
+    }
   }
 
   /** 切换库时立即清空旧候选，避免加载失败后从其他库发起播放。 */
@@ -348,6 +382,7 @@ struct TvIndex {
       if (direction < 0) { this.previousPages.pop(); }
       this.libraryOffset = offset;
       this.nextOffset = page.hasMore && page.nextStartIndex > offset ? page.nextStartIndex : 0;
+      this.libraryTotalCount = page.totalCount;
       this.libraryItems = page.items;
       if (this.libraryItems.length > 0 && this.activeTab === 'library') {
         this.backdropUrl = this.libraryItems[0].backdropUrl || this.libraryItems[0].posterUrl;
@@ -595,6 +630,9 @@ struct TvIndex {
   }
 
   private currentLibCountText(): string {
+    if (this.libraryTotalCount >= 0) {
+      return `${this.libraryTotalCount} 项`;
+    }
     for (let i = 0; i < this.libraries.length; i++) {
       if (this.libraries[i].id === this.selectedLibId && this.libraries[i].serverName === this.selectedLibServer) {
         const cnt = this.libraries[i].itemCount || this.libraryItems.length;
@@ -748,7 +786,7 @@ struct TvIndex {
                     };
                   }
                 })
-                if (this.heroMedia.id.length > 0 && this.heroMedia.inLibrary) {
+                if (this.heroMedia.id.length > 0 && this.heroMedia.inLibrary && this.heroMedia.type !== '电视剧') {
                   TvPillButton({
                     label: '立即播放',
                     onTap: () => {
@@ -776,7 +814,7 @@ struct TvIndex {
                   ListItem() {
                     TvLandscapeCard({
                       title: cw.title,
-                      subtitle: cw.subtitle || cw.serverName,
+                      subtitle: cw.subtitle || this.tvServerLabel(cw.serverName),
                       imageUrl: cw.backdropUrl || cw.posterUrl,
                       badge: cw.percent > 0 && cw.percent < 100 ? `看到 ${cw.percent}%` : '',
                       progress: cw.percent,
@@ -896,10 +934,26 @@ struct TvIndex {
     Column({ space: 12 }) {
       if (this.libraries.length > 0) {
         Row({ space: 10 }) {
-          if (this.selectedLibServer.length > 0 && this.activeTab !== 'collections') {
+          if (this.activeTab !== 'collections' && this.libraryServerNames().length > 1) {
+            Row({ space: 2 }) {
+              ForEach(this.libraryServerNames(), (srv: string) => {
+                TvPillButton({
+                  label: this.tvServerLabel(srv),
+                  selected: this.selectedLibServer === srv,
+                  selectedWhite: true,
+                  ghost: true,
+                  onTap: () => { this.selectLibraryServer(srv); }
+                })
+              }, (srv: string) => `srv_${srv}`)
+            }
+            .padding({ left: 4, right: 4, top: 3, bottom: 3 })
+            .borderRadius(999)
+            .backgroundColor(TvColors.GLASS_CAPSULE)
+            .border({ width: 0.8, color: TvColors.HAIRLINE })
+          } else if (this.selectedLibServer.length > 0 && this.activeTab !== 'collections') {
             Row({ space: 6 }) {
               Column().width(6).height(6).borderRadius(3).backgroundColor(TvColors.SUCCESS)
-              Text(this.selectedLibServer).fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(TvColors.TEXT_PRIMARY)
+              Text(this.tvServerLabel(this.selectedLibServer)).fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(TvColors.TEXT_PRIMARY)
             }
             .padding({ left: 12, right: 12, top: 7, bottom: 7 })
             .borderRadius(999)
@@ -907,29 +961,33 @@ struct TvIndex {
             .border({ width: 0.8, color: TvColors.HAIRLINE })
           }
 
-          Row({ space: 2 }) {
-            ForEach(this.visibleLibraries(), (lib: MpMediaServerLibrary) => {
-              TvPillButton({
-                label: lib.name,
-                selected: this.selectedLibId === lib.id && this.selectedLibServer === lib.serverName,
-                selectedWhite: true,
-                ghost: true,
-                onTap: () => {
-                  this.selectLibrary(lib).catch(() => {});
-                }
-              })
-            }, (lib: MpMediaServerLibrary) => `${lib.serverName}_${lib.id}`)
+          Scroll() {
+            Row({ space: 2 }) {
+              ForEach(this.visibleLibraries(), (lib: MpMediaServerLibrary) => {
+                TvPillButton({
+                  label: lib.name,
+                  selected: this.selectedLibId === lib.id && this.selectedLibServer === lib.serverName,
+                  selectedWhite: true,
+                  ghost: true,
+                  onTap: () => {
+                    this.selectLibrary(lib).catch(() => {});
+                  }
+                })
+              }, (lib: MpMediaServerLibrary) => `${lib.serverName.length}:${lib.serverName}|${lib.id}`)
+            }
+            .padding({ left: 4, right: 4, top: 3, bottom: 3 })
           }
-          .padding({ left: 4, right: 4, top: 3, bottom: 3 })
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
           .borderRadius(999)
           .backgroundColor(TvColors.GLASS_CAPSULE)
           .border({ width: 0.8, color: TvColors.HAIRLINE })
+          .layoutWeight(1)
 
-          Blank()
           TvPillButton({
-            label: this.sortBy === 'name' ? '名称' : '最新',
+            label: this.sortBy === 'name' ? '名称' : (this.sortBy === 'rating' ? '评分' : '最新'),
             onTap: () => {
-              this.sortBy = this.sortBy === 'name' ? 'date_created' : 'name';
+              this.sortBy = this.sortBy === 'date_created' ? 'rating' : (this.sortBy === 'rating' ? 'name' : 'date_created');
               this.loadLibraryPage(this.selectedLibServer, this.selectedLibId).catch(() => {});
             }
           })
@@ -959,6 +1017,12 @@ struct TvIndex {
       if (this.loadingLib && this.libraryItems.length === 0) {
         Column() { LoadingProgress().width(42).height(42).color(TvColors.PRIMARY_FILL) }
           .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
+      } else if (this.libraryItems.length === 0) {
+        Column({ space: 8 }) {
+          Text(this.activeTab === 'collections' ? '当前服务器暂无合集' : '当前媒体库暂无可展示的影片')
+            .fontSize(15).fontColor(TvColors.TEXT_SECONDARY)
+        }
+        .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else {
         Grid() {
           ForEach(this.libraryItems, (item: MpMediaItem) => {
@@ -967,7 +1031,7 @@ struct TvIndex {
                 title: item.title,
                 subtitle: item.year || item.type,
                 imageUrl: item.posterUrl || item.backdropUrl,
-                badge: item.vote > 0 ? `★ ${item.vote.toFixed(1)}` : '',
+                badge: item.played ? '已看' : (item.vote > 0 ? `★ ${item.vote.toFixed(1)}` : ''),
                 cardWidth: 0,
                 onCardFocus: () => { this.backdropUrl = item.backdropUrl || item.posterUrl; },
                 onTap: () => {

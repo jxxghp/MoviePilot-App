@@ -52,6 +52,16 @@ private struct NativeMediaLibraryPreferences: Codable {
     return "moviepilot.media-library.preferences.v1.\(encoded)"
   }
 
+  /// 在同一账号下保存当前服务器的上次分库，供切换服务器时恢复。
+  static func lastLibraryKey(scope: NativeSessionScope, server: String) -> String {
+    key(scope: scope, server: server, library: nil) + ".last-library"
+  }
+
+  /// 使用本地化展示名，保留请求和历史所需的服务器标识。
+  static func displayServer(_ server: String, local: String) -> String {
+    server == LocalPlaybackOutbox.server ? local : server
+  }
+
   /// 读取分库偏好，坏记录回退到默认排序和筛选。
   static func restore(key: String) -> Self {
     guard
@@ -89,6 +99,8 @@ struct NativeMediaServerLibraryPage: View {
   @State private var activeLibraryType: String?
 
   @State private var servers: [MediaServerClientSummary] = []
+  @State private var libraryListRequestID = UUID()
+  @State private var serverSwitchID = UUID()
   @State private var libraries: [MediaServerLibrarySummary] = []
   @State private var filterOptions = MediaServerFilterOptionsDTO()
 
@@ -124,6 +136,7 @@ struct NativeMediaServerLibraryPage: View {
   @Environment(\.horizontalSizeClass) private var horizontalSizeClass
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.locale) private var locale
   @ObservedObject private var appearance = NativeAppearanceStore.shared
 
   private let pageSize = 30
@@ -407,43 +420,53 @@ struct NativeMediaServerLibraryPage: View {
             ForEach(servers) { client in
               Button {
                 guard client.name != activeServer else { return }
-                activeServer = client.name
-                activeServerType = client.type
-                activeLibraryID = nil
-                activeLibraryName = client.name
-                activeLibraryType = nil
-                resetFiltersForSwitch()
-                Task {
-                  await loadLibrariesForActiveServer(selectFirstIfMissing: true)
-                  await loadFilters()
-                  await reloadItems()
-                }
+                Task { await switchServer(client) }
               } label: {
                 if client.name == activeServer {
-                  Label(client.name, systemImage: "checkmark")
+                  Label(displayServer(client.name), systemImage: "checkmark")
                 } else {
-                  Text(client.name)
+                  Text(displayServer(client.name))
                 }
               }
             }
           } label: {
-            libraryTabLabel(
-              title: activeServer,
-              symbol: "server.rack",
-              isSelected: true
-            )
+            HStack(spacing: 6) {
+              NativeBrandIcon(
+                kind: .mediaServer,
+                type: activeServerType ?? (activeServer == LocalPlaybackOutbox.server ? "local" : activeServer),
+                size: 16,
+                cornerRadius: 4
+              )
+              Text(displayServer(activeServer))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+              Image(systemName: "chevron.up.chevron.down")
+                .font(.caption2.weight(.bold))
+                .opacity(0.75)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.primary.opacity(colorScheme == .light ? 0.08 : 0.14), in: Capsule())
+            .overlay {
+              Capsule().strokeBorder(.primary.opacity(0.22), lineWidth: 0.8)
+            }
           }
           .accessibilityIdentifier("native-mediaserver-server-switcher")
+
+          if !libraries.isEmpty {
+            Capsule()
+              .fill(.primary.opacity(0.18))
+              .frame(width: 1, height: 18)
+              .padding(.horizontal, 2)
+          }
         }
 
         ForEach(libraries) { lib in
           let selected = activeLibraryID == lib.libraryID && !lib.libraryID.isEmpty
           Button {
             guard activeLibraryID != lib.libraryID else { return }
-            activeLibraryID = lib.libraryID
-            activeLibraryName = lib.displayName
-            activeLibraryType = lib.type
-            resetFiltersForSwitch()
+            selectLibrary(lib)
             Task {
               await loadFilters()
               await reloadItems()
@@ -611,7 +634,8 @@ struct NativeMediaServerLibraryPage: View {
   /// 当前筛选结果数量与来源服务器提示行。
   private var summaryHeader: some View {
     HStack {
-      Text(totalCount > 0 ? "共 \(totalCount) 项 · \(activeServer)" : activeServer)
+      let serverDisplay = displayServer(activeServer)
+      Text(totalCount > 0 ? "共 \(totalCount) 项 · \(serverDisplay)" : serverDisplay)
         .font(.caption.weight(.medium))
         .foregroundStyle(.primary.opacity(0.62))
       Spacer(minLength: 0)
@@ -863,6 +887,50 @@ struct NativeMediaServerLibraryPage: View {
     return supported.isEmpty ? MediaServerBrowseSort.allCases : supported
   }
 
+  /// 本地名称遵循应用当前语言设置，而非硬编码系统区域。
+  private func displayServer(_ server: String) -> String {
+    NativeMediaLibraryPreferences.displayServer(server, local: L10n.text("本地"))
+  }
+
+  /// 更新同一服务器内的分库，搜索词不跨库复用。
+  private func selectLibrary(_ library: MediaServerLibrarySummary) {
+    activeLibraryID = library.libraryID
+    activeLibraryName = library.displayName
+    activeLibraryType = library.type
+    UserDefaults.standard.set(library.libraryID, forKey: NativeMediaLibraryPreferences.lastLibraryKey(
+      scope: session.scope, server: activeServer))
+    resetFiltersForSwitch()
+  }
+
+  /// 清除旧服务器的标签和内容，只有当前服务器的响应可以恢复选择。
+  private func switchServer(_ client: MediaServerClientSummary) async {
+    guard client.name != activeServer else { return }
+    let server = client.name
+    activeServer = server
+    activeServerType = client.type
+    activeLibraryID = nil
+    activeLibraryName = displayServer(server)
+    activeLibraryType = nil
+    libraries = []
+    items = []
+    totalCount = 0
+    hasMore = false
+    loadFailed = false
+    firstStartIndex = 0
+    indexEntries = []
+    indexSnapshot = nil
+    selectedLetter = nil
+    isLoading = true
+    resetFiltersForSwitch()
+    let switchID = UUID()
+    serverSwitchID = switchID
+    await loadLibrariesForActiveServer(selectFirstIfMissing: true)
+    guard activeServer == server, serverSwitchID == switchID else { return }
+    async let filters: Void = loadFilters()
+    async let items: Void = reloadItems()
+    _ = await (filters, items)
+  }
+
   /// 切换媒体库前清理页面搜索，并恢复目标分库的本机设置。
   private func resetFiltersForSwitch() {
     refreshTask?.cancel()
@@ -904,6 +972,10 @@ struct NativeMediaServerLibraryPage: View {
       {
         activeServer = matched.name
         activeServerType = matched.type
+        activeLibraryID = nil
+        activeLibraryName = displayServer(matched.name)
+        activeLibraryType = nil
+        libraries = []
         resetFiltersForSwitch()
         if let cachedLibs: [MediaServerLibrarySummary] = NativePageDataCache.shared.get(
           "mediaserver|sync-libraries|\(matched.name)", session: session)
@@ -913,7 +985,7 @@ struct NativeMediaServerLibraryPage: View {
         serverNormalized = true
       }
     }
-    await loadLibrariesForActiveServer(selectFirstIfMissing: false)
+    await loadLibrariesForActiveServer(selectFirstIfMissing: serverNormalized)
     if serverNormalized {
       async let filtersRefresh: Void = loadFilters()
       async let itemsRefresh: Void = reloadItems()
@@ -929,6 +1001,8 @@ struct NativeMediaServerLibraryPage: View {
       return
     }
     let requestedServer = activeServer
+    let requestID = UUID()
+    libraryListRequestID = requestID
     let cacheKey = "mediaserver|sync-libraries|\(requestedServer)"
     if libraries.isEmpty,
       let cached: [MediaServerLibrarySummary] = NativePageDataCache.shared.get(
@@ -947,15 +1021,25 @@ struct NativeMediaServerLibraryPage: View {
       let list = try? await session.request(
         endpoint, as: [MediaServerLibrarySummary].self, requiring: .init(category: .discovery)
       ).value
-    else { return }
-    guard activeServer == requestedServer else { return }
+    else {
+      if selectFirstIfMissing, activeLibraryID == nil, !libraries.isEmpty {
+        let saved = UserDefaults.standard.string(forKey: NativeMediaLibraryPreferences.lastLibraryKey(
+          scope: session.scope, server: requestedServer))
+        if let library = libraries.first(where: { $0.libraryID == saved }) ?? libraries.first {
+          selectLibrary(library)
+        }
+      }
+      return
+    }
+    guard activeServer == requestedServer, libraryListRequestID == requestID else { return }
     libraries = list.filter { policyStore.policy.allowsMediaType($0.type) }
     NativePageDataCache.shared.set(list, for: cacheKey, session: session)
-    if selectFirstIfMissing, activeLibraryID == nil, let first = libraries.first {
-      activeLibraryID = first.libraryID
-      activeLibraryName = first.displayName
-      activeLibraryType = first.type
-      preferences = .restore(key: preferenceKey)
+    if selectFirstIfMissing, activeLibraryID == nil {
+      let saved = UserDefaults.standard.string(forKey: NativeMediaLibraryPreferences.lastLibraryKey(
+        scope: session.scope, server: requestedServer))
+      if let library = libraries.first(where: { $0.libraryID == saved }) ?? libraries.first {
+        selectLibrary(library)
+      }
     }
   }
 
@@ -1243,14 +1327,15 @@ struct NativeMediaServerLibraryPage: View {
     }
     .disabled(isBusy)
 
-    Divider()
-
-    Button(role: .destructive) {
-      pendingDeleteItem = item
-    } label: {
-      Label(L10n.text("删除"), systemImage: "trash")
+    if activeServerType?.lowercased() != "local" && activeServer != LocalPlaybackOutbox.server {
+      Divider()
+      Button(role: .destructive) {
+        pendingDeleteItem = item
+      } label: {
+        Label(L10n.text("删除"), systemImage: "trash")
+      }
+      .disabled(isBusy)
     }
-    .disabled(isBusy)
   }
 
   /// 从后端读取当前用户的收藏条目集合，用于旧后端或切库时的收藏状态兜底。

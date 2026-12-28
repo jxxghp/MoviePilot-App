@@ -43,8 +43,33 @@ export struct TvMediaDetailView {
   @State private loading: boolean = true;
   @State private loadingEpisodes: boolean = false;
   @State private isFavorite: boolean = false;
+  @State private isPlayed: boolean = false;
   @State private isSubscribed: boolean = false;
   @State private statusTip: string = '';
+
+  /** 将内部保留名转换为智慧屏展示名称。 */
+  private tvServerLabel(server: string): string {
+    return server === 'MoviePilot Local' ? '本地' : server;
+  }
+
+  /** 优先选中正片首季，避免存在特别篇（第 0 季）时默认打开特别篇。 */
+  private defaultSeason(): MpMediaServerEpisode {
+    return this.seasons.find((s: MpMediaServerEpisode) => s.seasonNumber >= 1) ?? this.seasons[0];
+  }
+
+  /** 切换当前条目的已看状态并回写本地或外部媒体服务器。 */
+  private async togglePlayed(): Promise<void> {
+    if (!this.detail) { return; }
+    const target = !this.isPlayed;
+    this.isPlayed = target;
+    const res = await MoviePilotRepository.shared().setMediaServerPlayed(this.detail.server, this.detail.itemId, target);
+    if (res.success) {
+      this.statusTip = target ? '已标记为已看' : '已标记为未看';
+    } else {
+      this.isPlayed = !target;
+      this.statusTip = res.message || '观看状态更新失败';
+    }
+  }
 
   /** 两个起播入口共用同一集序，季末由播放器按需获取下一季。 */
   private seasonPlaybackQueue(parent: MpMediaServerDetail): HarmonyQueueItem[] {
@@ -75,6 +100,7 @@ export struct TvMediaDetailView {
       this.detail = loaded;
       if (loaded) {
         this.isFavorite = loaded.favorite === true;
+        this.isPlayed = loaded.played === true;
         this.onBackdropChanged(loaded.backdropUrl || loaded.posterUrl || loaded.thumbUrl);
         const isSeries = loaded.itemType.toLowerCase() === 'series' ||
           loaded.mediaType.includes('剧') || loaded.seasonCount > 0;
@@ -83,7 +109,7 @@ export struct TvMediaDetailView {
         if (isSeries) {
           this.seasons = await repo.fetchMediaServerSeasons(loaded.itemId, loaded.server);
           if (this.autoOpenFirstSeason && this.seasons.length > 0) {
-            await this.openSeason(this.seasons[0]);
+            await this.openSeason(this.defaultSeason());
           }
         }
         if (isBoxSet) {
@@ -197,6 +223,8 @@ export struct TvMediaDetailView {
                   title: ep.episodeNumber > 0 ? `第 ${ep.episodeNumber} 集 · ${ep.title}` : ep.title,
                   subtitle: ep.durationMs > 0 ? `${Math.round(ep.durationMs / 60000)} 分钟` : ep.overview,
                   imageUrl: ep.thumbUrl || ep.backdropUrl || ep.posterUrl || (this.detail ? this.detail.backdropUrl : ''),
+                  badge: ep.played ? '已看' : '',
+                  progress: ep.playedPercentage,
                   cardWidth: 0,
                   onCardFocus: () => { this.onBackdropChanged(ep.thumbUrl || ep.backdropUrl || ''); },
                   onTap: () => {
@@ -239,7 +267,7 @@ export struct TvMediaDetailView {
             if ((this.detail?.server || this.server).length > 0) {
               Row({ space: 6 }) {
                 Column().width(6).height(6).borderRadius(3).backgroundColor(TvColors.SUCCESS)
-                Text(this.detail?.server || this.server)
+                Text(this.tvServerLabel(this.detail?.server || this.server))
                   .fontSize(12.5).fontWeight(FontWeight.Medium).fontColor(TvColors.TEXT_PRIMARY)
               }
               .padding({ left: 13, right: 13, top: 6, bottom: 6 })
@@ -281,7 +309,7 @@ export struct TvMediaDetailView {
                   TvPillButton({
                     label: `浏览分季（${this.seasons.length} 季）`,
                     primary: true,
-                    onTap: () => { this.openSeason(this.seasons[0]).catch(() => {}); }
+                    onTap: () => { this.openSeason(this.defaultSeason()).catch(() => {}); }
                   })
                 } else if (this.boxsetItems.length > 0) {
                   TvPillButton({
@@ -294,7 +322,7 @@ export struct TvMediaDetailView {
                   })
                 } else {
                   TvPillButton({
-                    label: '立即播放',
+                    label: (this.detail.playedPercentage > 0 && !this.isPlayed) ? '继续播放' : '立即播放',
                     primary: true,
                     onTap: () => {
                       const d = this.detail!;
@@ -302,6 +330,10 @@ export struct TvMediaDetailView {
                     }
                   })
                 }
+                TvPillButton({
+                  label: this.isPlayed ? '已看' : '标为已看',
+                  onTap: () => { this.togglePlayed().catch(() => {}); }
+                })
                 TvPillButton({
                   label: this.isFavorite ? '已收藏' : '收藏',
                   onTap: () => { this.toggleFavorite().catch(() => {}); }

@@ -2148,6 +2148,10 @@ fun MediaServersSettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
     val owner by repository.globalSearchSession.collectAsState()
+    var showLocalLibrary by remember(owner) { mutableStateOf(false) }
+    if (showLocalLibrary) {
+        LocalLibrarySheet(repository, owner) { showLocalLibrary = false }
+    }
     var list by remember(owner) { mutableStateOf<List<MediaServerDraft>>(emptyList()) }
     val visible = list.filter { musicFeatureEnabled || it.service.type != "navidrome" }
     var isLoading by remember(owner) { mutableStateOf(true) }
@@ -2221,6 +2225,50 @@ fun MediaServersSettingsScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item(key = "local_library") {
+                    CinematicPanel(
+                        padding = 14.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showLocalLibrary = true },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            NativeEntityLogo(
+                                kind = "mediaserver",
+                                value = "local",
+                                size = 38.dp,
+                                cornerRadius = 10.dp,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = "本地媒体库",
+                                    color = colors.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "直接浏览和播放已授权的服务器影视目录",
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = colors.textMuted,
+                            )
+                        }
+                    }
+                }
                 if (failed) {
                     item { TextButton(onClick = { scope.launch { reload() } }) { Text("读取媒体服务器失败，点击重试") } }
                 } else if (visible.isEmpty()) {

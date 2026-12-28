@@ -42,14 +42,18 @@ struct TVLibraryView: View {
             if servers.count > 1 {
               Menu {
                 ForEach(servers) { srv in
-                  Button(srv.name) {
+                  Button(TVMediaAPI.displayServer(srv.name)) {
                     selectedServer = srv.name
                     selectedLibrary = nil
                     Task { await loadLibrariesAndFirstPage() }
                   }
                 }
               } label: {
-                Label(selectedServer.isEmpty ? "服务器" : selectedServer, systemImage: "server.rack")
+                Label(
+                  selectedServer.isEmpty ? "服务器" : TVMediaAPI.displayServer(selectedServer),
+                  systemImage: selectedServer == LocalPlaybackOutbox.server
+                    ? "folder.fill" : "server.rack"
+                )
               }
               .buttonStyle(TVPillButtonStyle(variant: .glass, horizontalPadding: 20, verticalPadding: 10))
             } else if !selectedServer.isEmpty {
@@ -57,7 +61,7 @@ struct TVLibraryView: View {
                 Circle()
                   .fill(Color(hex: 0x75E6A3))
                   .frame(width: 8, height: 8)
-                Text(selectedServer)
+                Text(TVMediaAPI.displayServer(selectedServer))
                   .font(.system(size: 18, weight: .semibold))
                   .foregroundStyle(Color.white.opacity(0.86))
               }
@@ -67,26 +71,29 @@ struct TVLibraryView: View {
             }
 
             if !libraries.isEmpty {
-              HStack(spacing: 4) {
-                ForEach(libraries) { lib in
-                  Button(lib.displayName) {
-                    selectedLibrary = lib
-                    Task { await loadPage(reset: true) }
-                  }
-                  .buttonStyle(
-                    TVTabItemButtonStyle(
-                      isSelected: selectedLibrary?.id == lib.id,
-                      horizontalPadding: 20,
-                      verticalPadding: 9
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                  ForEach(libraries) { lib in
+                    Button(lib.displayName) {
+                      selectedLibrary = lib
+                      Task { await loadPage(reset: true) }
+                    }
+                    .buttonStyle(
+                      TVTabItemButtonStyle(
+                        isSelected: selectedLibrary?.id == lib.id,
+                        horizontalPadding: 20,
+                        verticalPadding: 9
+                      )
                     )
-                  )
+                  }
                 }
+                .padding(5)
               }
-              .padding(5)
               .tvLiquidGlass(cornerRadius: 999, tintOpacity: 0.06, rimOpacity: 0.20, shadowOpacity: 0.26)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+              Spacer()
             }
-
-            Spacer()
 
             // 右侧状态与排序玻璃条
             HStack(spacing: 4) {
@@ -186,8 +193,14 @@ struct TVLibraryView: View {
     }
     .onChange(of: initialLibrary?.id) { _, _ in
       if let initialLibrary {
-        selectedLibrary = initialLibrary
-        Task { await loadPage(reset: true) }
+        if let targetServer = initialLibrary.server, !targetServer.isEmpty, targetServer != selectedServer {
+          selectedServer = targetServer
+          selectedLibrary = initialLibrary
+          Task { await loadLibrariesAndFirstPage() }
+        } else {
+          selectedLibrary = initialLibrary
+          Task { await loadPage(reset: true) }
+        }
       }
     }
   }

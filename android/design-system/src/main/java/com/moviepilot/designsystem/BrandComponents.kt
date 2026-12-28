@@ -802,6 +802,7 @@ fun resolveEntityLogoDrawable(kind: String, value: String): String {
         v.contains("zspace") || v.contains("极空间") -> "logo_zspace"
         v.contains("vyo") -> "logo_vyo"
         v.contains("emby") -> "logo_emby"
+        v == "local" || v.contains("moviepilot local") -> "brandmark"
         else -> "logo_mediaserver"
     }
 

@@ -81,7 +81,7 @@ import {
   MpCommunityState,
   MpCommunityMedal,
   MpSimpleSettingItem,
-  MpServiceConfig, MpMediaServerOptions, mediaServerOptions, validMediaServerOptions,
+  MpLocalFolder, MpLocalLibraries, MpServiceConfig, MpMediaServerOptions, mediaServerOptions, validMediaServerOptions,
   downloaderOptions, validDownloaderMapping, MpDownloaderOptions, MpDownloaderMapping,
   MpDirectoryConfig,
   MpDirectoryCategory,
@@ -2800,6 +2800,13 @@ export struct HarmonySettingsHubPage {
   private defaultRuleLoadSeq: number = 0;
   @State private showDownloadersSheet: boolean = false;
   @State private showMediaServersSheet: boolean = false;
+  @State private showLocalSheet: boolean = false;
+  @State private localSettings: MpLocalLibraries | undefined = undefined;
+  @State private localDraft: MpLocalFolder | undefined = undefined;
+  @State private localBusy: boolean = false;
+  @State private localError: string = '';
+  @State private localRatings: Record<string, string> = {};
+  private localOwner: number = -1;
   @State private showDirectoriesSheet: boolean = false;
   @State private noticeOwner: number = -1;
   @State private noticeBusy: boolean = false;
@@ -5675,6 +5682,318 @@ export struct HarmonySettingsHubPage {
     }.padding(20).width('100%').height('100%')
   }
 
+  /** 复制草稿时把分级白名单转成可编辑文本，保留空名单与无限制的区别。 */
+  private editLocal(row?: MpLocalFolder): void {
+    const draft: MpLocalFolder = row ? JSON.parse(JSON.stringify(row)) as MpLocalFolder :
+      { id: '', name: '', root: '', merge_group: '', users: [], allowed_ratings: {}, convert: false };
+    const values: Record<string, string> = {};
+    Object.keys(draft.allowed_ratings).forEach((key: string) => { values[key] = draft.allowed_ratings[key].join(', '); });
+    this.localRatings = values;
+    this.localDraft = draft;
+    this.localError = '';
+  }
+
+  /** 以不可变替换更新本地库草稿，确保 ArkUI @State 立即触发重绘。 */
+  private patchLocalDraft(patch: Partial<MpLocalFolder>): void {
+    if (!this.localDraft) { return; }
+    this.localDraft = {
+      id: patch.id !== undefined ? patch.id : this.localDraft.id,
+      name: patch.name !== undefined ? patch.name : this.localDraft.name,
+      root: patch.root !== undefined ? patch.root : this.localDraft.root,
+      merge_group: patch.merge_group !== undefined ? patch.merge_group : this.localDraft.merge_group,
+      users: patch.users !== undefined ? patch.users : this.localDraft.users.slice(),
+      allowed_ratings: patch.allowed_ratings !== undefined ? patch.allowed_ratings : this.localDraft.allowed_ratings,
+      convert: patch.convert !== undefined ? patch.convert : this.localDraft.convert
+    };
+  }
+
+  /** 以不可变替换更新单成员分级文本，确保输入框与开关同步响应。 */
+  private setLocalRating(key: string, value: string | undefined): void {
+    const next: Record<string, string> = {};
+    Object.keys(this.localRatings).forEach((k: string) => {
+      if (k !== key) { next[k] = this.localRatings[k]; }
+    });
+    if (value !== undefined) { next[key] = value; }
+    this.localRatings = next;
+  }
+
+  /** 返回按数字编号升序排列的本地成员键列表。 */
+  private sortedLocalMemberKeys(): string[] {
+    if (!this.localSettings) { return []; }
+    return Object.keys(this.localSettings.members).sort((a: string, b: string) => Number(a) - Number(b));
+  }
+
+  /** 只为当前勾选的成员提交分级限制，不原地修改草稿；过期回执不会覆盖其他实例。 */
+  private async requestLocal(action: string = '', preserveDraft: boolean = false): Promise<void> {
+    if (this.localBusy) { return; }
+    const owner = this.localOwner;
+    let command: MpLocalFolder | undefined = undefined;
+    if (action && this.localSettings) {
+      const source = this.localDraft ?? { id: '', name: '', root: '', merge_group: '', users: [], allowed_ratings: {}, convert: false };
+      const users = source.users.filter((id: number) => this.localSettings?.members[String(id)] !== undefined);
+      const values: Record<string, string[]> = {};
+      users.forEach((id: number) => {
+        const text = this.localRatings[String(id)];
+        if (text !== undefined) {
+          values[String(id)] = text.replace(/，/g, ',').split(',').map((s: string) => s.trim()).filter((s: string) => !!s);
+        }
+      });
+      command = {
+        id: source.id,
+        name: source.name.trim(),
+        root: source.root.trim(),
+        merge_group: source.merge_group.trim(),
+        users: users,
+        allowed_ratings: values,
+        convert: source.convert,
+        action: action,
+        revision: this.localSettings.revision
+      };
+    }
+    this.localError = '';
+    this.localBusy = true;
+    try {
+      const data = await MoviePilotRepository.shared().localLibraries(owner, command);
+      if (owner === this.localOwner) {
+        this.localSettings = data;
+        if (!preserveDraft) { this.localDraft = undefined; }
+        if (action === 'refresh' || action === 'save' || action === 'remove') {
+          const msg = action === 'refresh' ? '媒体库索引已刷新' : (action === 'remove' ? '已移除媒体库配置' : '媒体库配置已保存');
+          try { this.getUIContext().getPromptAction().showToast({ message: msg, duration: 1800 }); } catch { /* ignore */ }
+        }
+      }
+    } catch (err) {
+      this.localError = (err as Error).message;
+    } finally { this.localBusy = false; }
+  }
+
+  /** 用系统确认框移除索引配置，保留磁盘文件。 */
+  private confirmRemoveLocal(): void {
+    this.getUIContext().showAlertDialog({
+      title: '移除媒体库', message: '只移除配置，保留视频和观看记录。', autoCancel: true,
+      primaryButton: { value: '取消', action: () => {} },
+      secondaryButton: { value: '移除', fontColor: '#E84855', action: () => { this.requestLocal('remove'); } }
+    });
+  }
+
+  /** 目录授权与可选的分级限制分开选择，避免用空文本表示无限制。 */
+  @Builder
+  localMember(key: string) {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Checkbox().select(this.localDraft?.users.includes(Number(key)) === true).onChange((active: boolean) => {
+          if (this.localDraft) {
+            const uid = Number(key);
+            const nextUsers = active
+              ? (this.localDraft.users.includes(uid) ? this.localDraft.users.slice() : this.localDraft.users.concat([uid]))
+              : this.localDraft.users.filter((id: number) => id !== uid);
+            this.patchLocalDraft({ users: nextUsers });
+          }
+        })
+        Text(this.localSettings?.members[key] ?? key)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(mpPrimaryText(this.isDark))
+          .layoutWeight(1)
+        if (this.localDraft?.users.includes(Number(key))) {
+          Text('限制分级')
+            .fontSize(12)
+            .fontColor(mpSecondaryText(this.isDark))
+          Toggle({ type: ToggleType.Switch, isOn: this.localRatings[key] !== undefined })
+            .onChange((active: boolean) => {
+              this.setLocalRating(key, active ? (this.localRatings[key] ?? '') : undefined);
+            })
+        }
+      }.width('100%')
+      if (this.localDraft?.users.includes(Number(key)) && this.localRatings[key] !== undefined) {
+        TextInput({ text: this.localRatings[key], placeholder: '允许的分级，例如 G, PG（留空隐藏全部）' })
+          .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
+          .fontColor(mpPrimaryText(this.isDark))
+          .placeholderColor(mpSecondaryText(this.isDark))
+          .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+          .borderRadius(10)
+          .padding({ left: 12, right: 12 })
+          .onChange((value: string) => { this.setLocalRating(key, value); })
+      }
+    }
+    .width('100%')
+    .padding(10)
+    .borderRadius(12)
+    .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+  }
+
+  /** 复用服务管理的原生半屏弹窗与当前实例的管理员身份。 */
+  @Builder
+  localSheetBuilder() {
+    Column({ space: 12 }) {
+      HarmonySheetHeader({
+        title: this.localDraft ? (this.localDraft.id ? '编辑媒体库' : '添加媒体库') : '本地媒体库',
+        cancelText: this.localDraft ? '取消' : '关闭',
+        actionText: this.localDraft ? '保存' : '新增',
+        actionEnabled: !this.localBusy && !!this.localSettings &&
+          (!this.localDraft || (this.localDraft.name.trim().length > 0 && this.localDraft.root.trim().length > 0)),
+        onCancel: () => {
+          if (this.localDraft) { this.localDraft = undefined; this.localError = ''; } else { this.showLocalSheet = false; }
+        },
+        onAction: () => { if (this.localDraft) { this.requestLocal('save'); } else { this.editLocal(); } }
+      })
+      Scroll() {
+        Column({ space: 12 }) {
+          if (this.localBusy) {
+            Row({ space: 8 }) {
+              LoadingProgress().width(22).height(22)
+              Text('正在同步配置…').fontSize(13).fontColor(mpSecondaryText(this.isDark))
+            }.width('100%')
+          }
+          if (this.localError) {
+            CinematicPanel({ panelPadding: 12, cornerRadius: 14 }) {
+              Row({ space: 8 }) {
+                Text(this.localError)
+                  .fontSize(13)
+                  .fontColor('#E84855')
+                  .layoutWeight(1)
+                Text('重新读取')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.accentHex)
+                  .onClick(() => { this.requestLocal('', this.localDraft !== undefined); })
+              }.width('100%')
+            }
+          }
+          if (this.localDraft) {
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Column({ space: 10 }) {
+                Text('基本信息').fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                TextInput({ text: this.localDraft.name, placeholder: '库名称' })
+                  .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .placeholderColor(mpSecondaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .borderRadius(12)
+                  .onChange((s: string) => { this.patchLocalDraft({ name: s }); })
+                TextInput({ text: this.localDraft.root, placeholder: '服务器绝对路径（如 /media/movies）' })
+                  .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .placeholderColor(mpSecondaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .borderRadius(12)
+                  .onChange((s: string) => { this.patchLocalDraft({ root: s }); })
+                Text('填写服务器可读的绝对路径，建议只读挂载。')
+                  .fontSize(11)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .width('100%')
+              }.width('100%')
+            }
+
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Column({ space: 10 }) {
+                Text('版本合并与转码').fontSize(12).fontWeight(FontWeight.Medium).fontColor(mpSecondaryText(this.isDark)).width('100%')
+                TextInput({ text: this.localDraft.merge_group, placeholder: '合并组（可选）' })
+                  .keyboardAppearance(HarmonyDynamicLight.keyboardAppearance(this.isDark))
+                  .fontColor(mpPrimaryText(this.isDark))
+                  .placeholderColor(mpSecondaryText(this.isDark))
+                  .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                  .borderRadius(12)
+                  .onChange((s: string) => { this.patchLocalDraft({ merge_group: s }); })
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Text('允许按需转码').fontSize(14).fontWeight(FontWeight.Medium).fontColor(mpPrimaryText(this.isDark))
+                    Text('不支持原画格式时提供兼容流').fontSize(11).fontColor(mpSecondaryText(this.isDark))
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                  Toggle({ type: ToggleType.Switch, isOn: this.localDraft.convert })
+                    .onChange((v: boolean) => { this.patchLocalDraft({ convert: v }); })
+                }.width('100%')
+              }.width('100%')
+            }
+
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Column({ space: 10 }) {
+                Text('授权成员 · 默认仅管理员可见')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(mpSecondaryText(this.isDark))
+                  .width('100%')
+                if (this.sortedLocalMemberKeys().length === 0) {
+                  Text('当前暂无其他本地成员，此库仅管理员可见。')
+                    .fontSize(12)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .width('100%')
+                } else {
+                  ForEach(this.sortedLocalMemberKeys(), (key: string) => {
+                    this.localMember(key)
+                  }, (key: string) => `local_member_${key}`)
+                }
+              }.width('100%')
+            }
+
+            if (this.localDraft.id) {
+              Button('移除媒体库')
+                .type(ButtonType.Capsule)
+                .fontColor('#FFFFFF')
+                .backgroundColor('#E84855')
+                .width('100%')
+                .height(44)
+                .onClick(() => { this.confirmRemoveLocal(); })
+            }
+          } else if (this.localSettings) {
+            if (this.localSettings.folders.length === 0) {
+              CinematicPanel({ panelPadding: 18, cornerRadius: 16 }) {
+                Column({ space: 6 }) {
+                  Text('尚未配置本地媒体库')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(mpPrimaryText(this.isDark))
+                  Text('添加服务器上的影视目录后，家人即可在发现页与媒体库直接浏览、收藏和续播。')
+                    .fontSize(12)
+                    .fontColor(mpSecondaryText(this.isDark))
+                }.alignItems(HorizontalAlign.Start).width('100%')
+              }
+            } else {
+              ForEach(this.localSettings.folders, (row: MpLocalFolder) => {
+                Column() {
+                  CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+                    Row({ space: 12 }) {
+                      HarmonyEntityLogo({ kind: 'mediaserver', value: 'local', logoSize: 36, cornerRadius: 10 })
+                      Column({ space: 3 }) {
+                        Text(row.name)
+                          .fontSize(15)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(mpPrimaryText(this.isDark))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(row.root)
+                          .fontSize(12)
+                          .fontColor(mpSecondaryText(this.isDark))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        Text(`${row.users.length === 0 ? '仅管理员' : `${row.users.length} 位成员`}${row.convert ? ' · 允许转码' : ''}${row.merge_group ? ' · 组 ' + row.merge_group : ''}`)
+                          .fontSize(11)
+                          .fontColor(mpSecondaryText(this.isDark))
+                      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                      SymbolGlyph($r('sys.symbol.chevron_forward'))
+                        .fontSize(14)
+                        .fontColor([mpSecondaryText(this.isDark)])
+                    }.width('100%')
+                  }
+                }
+                .width('100%')
+                .onClick(() => { if (!this.localBusy) { this.editLocal(row); } })
+              }, (row: MpLocalFolder) => `local_folder_${row.id}`)
+
+              Button('刷新索引')
+                .type(ButtonType.Capsule)
+                .fontColor(mpPrimaryText(this.isDark))
+                .backgroundColor(HarmonyThemeColors.chipFill(this.isDark))
+                .width('100%')
+                .height(42)
+                .onClick(() => { this.requestLocal('refresh'); })
+            }
+          }
+        }.enabled(!this.localBusy).width('100%')
+      }.align(Alignment.Top).scrollBar(BarState.Off).layoutWeight(1)
+    }.padding(20).width('100%').height('100%')
+  }
+
   @Builder
   mediaServersSheetBuilder() {
     Column({ space: 12 }) {
@@ -5694,6 +6013,36 @@ export struct HarmonySettingsHubPage {
       })
       Scroll() {
         Column({ space: 10 }) {
+          Column() {
+            CinematicPanel({ panelPadding: 14, cornerRadius: 16 }) {
+              Row({ space: 12 }) {
+                HarmonyEntityLogo({ kind: 'mediaserver', value: 'local', logoSize: 36, cornerRadius: 10 })
+                Column({ space: 3 }) {
+                  Text('本地媒体库')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(mpPrimaryText(this.isDark))
+                  Text('直接浏览和播放已授权的服务器影视目录')
+                    .fontSize(12)
+                    .fontColor(mpSecondaryText(this.isDark))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_forward'))
+                  .fontSize(14)
+                  .fontColor([mpSecondaryText(this.isDark)])
+              }.width('100%')
+            }
+          }
+          .width('100%')
+          .onClick(() => {
+            this.showMediaServersSheet = false;
+            this.localOwner = MoviePilotRepository.shared().settingsSessionGeneration();
+            this.localSettings = undefined;
+            this.localDraft = undefined;
+            this.showLocalSheet = true;
+            this.requestLocal();
+          })
           if (this.loadingSummary && this.visibleServers().length === 0) {
             HarmonyCardGridSkeleton({
               variant: 'service',
@@ -9876,6 +10225,14 @@ export struct HarmonySettingsHubPage {
         backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
       }))
       Blank().width(0).height(0).bindSheet($$this.showDownloadersSheet, this.downloadersSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
+        detents: [SheetSize.LARGE],
+        preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
+        blurStyle: BlurStyle.COMPONENT_REGULAR,
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyThemeColors.overlayFallback(this.isDark)
+      }))
+      Blank().width(0).height(0).bindSheet($$this.showLocalSheet, this.localSheetBuilder(), HarmonyDynamicLight.sheetOptions(this.isDark, {
         detents: [SheetSize.LARGE],
         preferType: HarmonyAdaptiveLayout.sheetPreferType(this.windowWidthVp),
         blurStyle: BlurStyle.COMPONENT_REGULAR,

@@ -96,6 +96,7 @@ struct NativeBrandIcon: View {
       case "ugreen": return "logo-ugreen"
       case "zspace": return "logo-zspace"
       case "mediavault", "vyo": return "logo-vyo"
+      case "local", "moviepilot local": return "BrandMark"
       default: return "logo-mediaserver"
       }
     case .notification:

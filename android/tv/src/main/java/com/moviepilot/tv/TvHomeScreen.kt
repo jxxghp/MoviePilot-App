@@ -178,12 +178,16 @@ fun TvHomeScreen(
                                 }
                             },
                         )
-                        if (!srvItemId.isNullOrBlank()) {
+                        val heroPlayable = !srvItemId.isNullOrBlank() &&
+                            hero.type != "电视剧" &&
+                            !hero.type.equals("series", ignoreCase = true) &&
+                            !hero.type.equals("boxset", ignoreCase = true)
+                        if (heroPlayable) {
                             TvGlassPillButton(
                                 text = "立即播放",
                                 icon = Icons.Rounded.PlayArrow,
                                 onClick = {
-                                    onQuickPlayServerItem(srvItemId, srvName, hero.title, hero.posterPath ?: hero.backdropPath)
+                                    onQuickPlayServerItem(srvItemId!!, srvName, hero.title, hero.posterPath ?: hero.backdropPath)
                                 },
                             )
                         }
@@ -203,7 +207,7 @@ fun TvHomeScreen(
                         items(continueWatching, key = { "${it.server}_${it.id}" }) { cw ->
                             TvLandscapeCard(
                                 title = cw.title,
-                                subtitle = cw.subtitle.ifBlank { cw.server },
+                                subtitle = cw.subtitle.ifBlank { if (cw.server == "MoviePilot Local") "本地" else cw.server },
                                 imageUrl = cw.image,
                                 badge = if (cw.percent in 1..99) "看到 ${cw.percent}%" else "",
                                 progressFraction = if (cw.percent > 0) cw.percent / 100f else null,

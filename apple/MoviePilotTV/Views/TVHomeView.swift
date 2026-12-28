@@ -113,10 +113,15 @@ struct TVHomeView: View {
 
           if !libraries.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
-              TVSectionHeader(title: "我的媒体库", trailingText: activeServer)
+              let distinctServers = Set(libraries.compactMap(\.server).filter { !$0.isEmpty })
+              let trailingLabel =
+                distinctServers.count > 1
+                ? "全部服务器"
+                : TVMediaAPI.displayServer(activeServer)
+              TVSectionHeader(title: "我的媒体库", trailingText: trailingLabel)
               ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 24) {
-                  ForEach(Array(libraries.enumerated()), id: \.element.id) { idx, lib in
+                  ForEach(Array(libraries.enumerated()), id: \.offset) { idx, lib in
                     libraryGlassCard(lib, index: idx)
                   }
                 }
@@ -401,25 +406,48 @@ struct TVHomeView: View {
 
     do {
       let clients = try await api.fetchMediaServerClients()
-      let srv = clients.first?.name ?? ""
-      activeServer = srv
+      let serverNames = clients.map(\.name).filter { !$0.isEmpty }
+      activeServer = serverNames.first ?? ""
 
       async let discoverMoviesTask = (try? api.fetchDiscoverMovies(page: 1)) ?? []
-      if !srv.isEmpty {
-        async let libsTask = (try? api.fetchLibraries(server: srv)) ?? []
-        async let playingTask = (try? api.fetchPlaying(server: srv)) ?? []
-        async let latestTask = (try? api.fetchLatest(server: srv)) ?? []
-        async let favsTask = (try? api.fetchFavorites(server: srv)) ?? []
+      if !serverNames.isEmpty {
+        var allLibs: [TVMediaLibrary] = []
+        var allPlaying: [TVMediaCard] = []
+        var latestBuckets: [[TVMediaCard]] = []
+        var allFavs: [TVMediaCard] = []
 
-        let (libs, playing, recents, favs, hot) = await (
-          libsTask, playingTask, latestTask, favsTask, discoverMoviesTask
-        )
-        libraries = libs
-        continueWatching = playing
-        latest = recents
-        favorites = favs
-        discoverHot = hot
-        TVTopShelfStore.save(continueWatching: playing, latest: recents)
+        for srv in serverNames {
+          async let libsTask = (try? api.fetchLibraries(server: srv)) ?? []
+          async let playingTask = (try? api.fetchPlaying(server: srv)) ?? []
+          async let latestTask = (try? api.fetchLatest(server: srv)) ?? []
+          async let favsTask = (try? api.fetchFavorites(server: srv)) ?? []
+          let (libs, playing, recents, favs) = await (libsTask, playingTask, latestTask, favsTask)
+          allLibs.append(contentsOf: libs)
+          allPlaying.append(contentsOf: playing)
+          if !recents.isEmpty { latestBuckets.append(recents) }
+          allFavs.append(contentsOf: favs)
+        }
+
+        // 多服务器最近入库采用轮询交错合并，确保本地媒体库与外部服务器均能呈现在首屏。
+        var mergedLatest: [TVMediaCard] = []
+        var round = 0
+        while mergedLatest.count < 30 {
+          var appended = false
+          for bucket in latestBuckets where round < bucket.count {
+            mergedLatest.append(bucket[round])
+            appended = true
+            if mergedLatest.count >= 30 { break }
+          }
+          if !appended { break }
+          round += 1
+        }
+
+        libraries = allLibs
+        continueWatching = allPlaying
+        latest = mergedLatest
+        favorites = allFavs
+        discoverHot = await discoverMoviesTask
+        TVTopShelfStore.save(continueWatching: allPlaying, latest: mergedLatest)
       } else {
         discoverHot = await discoverMoviesTask
       }

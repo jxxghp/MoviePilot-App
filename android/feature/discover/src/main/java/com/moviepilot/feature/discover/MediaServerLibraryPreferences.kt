@@ -24,6 +24,14 @@ internal class MediaServerLibraryPreferenceStore(context: Context) {
         }
     }
 
+    /** 读取当前账号在指定页面或服务器的上次选择。 */
+    fun selection(key: String?): String = key?.let { storage.getString("$it.selection", "") }.orEmpty()
+
+    /** 按独立键保存服务器或分库选择。 */
+    fun saveSelection(key: String?, value: String) {
+        if (key != null) storage.edit().putString("$key.selection", value).apply()
+    }
+
     /** 恢复最新选项，遇到不支持的旧值或损坏记录时回退默认。 */
     fun restore(key: String?): MediaServerLibraryPreferences {
         if (key == null) return MediaServerLibraryPreferences()
@@ -50,3 +58,7 @@ internal class MediaServerLibraryPreferenceStore(context: Context) {
             .apply()
     }
 }
+
+/** 本地库仅替换展示名称，网络请求仍使用原服务器名称。 */
+internal fun mediaLibraryServerLabel(server: String, local: String): String =
+    if (server == "MoviePilot Local") local else server

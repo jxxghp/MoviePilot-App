@@ -94,6 +94,8 @@ struct NativeV2MainShell: View {
   @State private var showsModuleSheet = false
   @State private var pendingModuleRefetch = false
   @State private var latestServerName: String?
+  /// 当前发现页的授权来源顺序，翻页时保持与首屏一致。
+  @State private var latestServers: [String] = []
   @State private var loadingRailIDs: Set<String> = []
   @State private var lastTrailingActionAt: Date = .distantPast
   @State private var hasLoadedDiscoveryOnce = false
@@ -2459,6 +2461,8 @@ struct NativeV2MainShell: View {
       let server = primaryClient.name, !server.isEmpty
     {
       latestServerName = server
+      let sources = orderedClients.compactMap(\.name).filter { !$0.isEmpty }
+      latestServers = sources
       async let allPlayingTask: [(String, [NativeMediaServerPlayItem])] =
         withTaskGroup(of: (Int, String, [NativeMediaServerPlayItem]).self) { group in
           for (index, client) in orderedClients.enumerated() {
@@ -2474,7 +2478,7 @@ struct NativeV2MainShell: View {
           }
           return collected.sorted { $0.0 < $1.0 }.map { ($0.1, $0.2) }
         }
-      async let latestTask = try? requestMediaServerLatest(server: server, count: 20, page: 1)
+      async let latestTask = requestLatestPage(servers: sources, page: 1)
       async let allLibrariesTask: [(String, String?, [NativeMediaServerLibrary])] =
         withTaskGroup(of: (Int, String, String?, [NativeMediaServerLibrary]).self) { group in
           for (index, client) in orderedClients.enumerated() {
@@ -2519,8 +2523,8 @@ struct NativeV2MainShell: View {
           )
         }
       }
-      hasMoreLatest = (latestRows?.count ?? 0) >= 20
-      latestItems = (latestRows ?? []).compactMap { projectLatestItem($0, server: server) }
+      hasMoreLatest = latestRows.hasMore
+      latestItems = latestRows.items
       for media in latestItems {
         if let itemID = media.mediaServerItemID, !itemID.isEmpty {
           nextMediaServerItems[media.id] = .detail(
@@ -2549,6 +2553,7 @@ struct NativeV2MainShell: View {
       providers = mergedProviders
     } else {
       latestServerName = nil
+      latestServers = []
     }
 
     let (doubanMusic, doubanShowing, doubanTop, loadedPluginRails, favoriteRows) = await (
@@ -3036,6 +3041,32 @@ struct NativeV2MainShell: View {
     ).value
   }
 
+  /// 按绑定优先顺序交错各来源的同页条目，单台离线不影响其他库。
+  private func requestLatestPage(servers: [String], page: Int) async -> (
+    items: [NativeDiscoverMedia], hasMore: Bool
+  ) {
+    let batches = await withTaskGroup(of: (Int, [NativeMediaServerPlayItem]).self) { group in
+      for (index, name) in servers.enumerated() {
+        group.addTask {
+          let rows = try? await self.requestMediaServerLatest(server: name, count: 20, page: page)
+          return (index, rows ?? [])
+        }
+      }
+      var rows = Array(repeating: [NativeMediaServerPlayItem](), count: servers.count)
+      for await (index, batch) in group { rows[index] = batch }
+      return rows
+    }
+    var items: [NativeDiscoverMedia] = []
+    for position in 0..<(batches.map(\.count).max() ?? 0) {
+      for index in batches.indices where batches[index].indices.contains(position) {
+        if let item = projectLatestItem(batches[index][position], server: servers[index]) {
+          items.append(item)
+        }
+      }
+    }
+    return (items, batches.contains { $0.count >= 20 })
+  }
+
   /// 读取媒体服务器最新入库条目，支持 `page` 与 `count` 分页滚动加载。
   private func requestMediaServerLatest(
     server: String, count: Int = 20, page: Int? = nil
@@ -3284,10 +3315,7 @@ struct NativeV2MainShell: View {
     -> (items: [NativeDiscoverMedia], hasMore: Bool)
   {
     if railID == "latest" {
-      guard let server = latestServerName, !server.isEmpty else { return ([], false) }
-      let rows = try await requestMediaServerLatest(server: server, count: 20, page: page)
-      let projected = rows.compactMap { projectLatestItem($0, server: server) }
-      return (projected, rows.count >= 20)
+      return await requestLatestPage(servers: latestServers, page: page)
     }
     if railID == "favorites" {
       let rows = try await requestMediaServerFavorites(count: 20, page: page)
@@ -3383,7 +3411,7 @@ struct NativeV2MainShell: View {
     guard let name = item.name, !name.isEmpty else { return nil }
     let identifier = item.itemID?.value ?? item.id?.value ?? name
     return NativeDiscoverProvider(
-      id: "library|\(identifier)",
+      id: "library|\(server.utf8.count):\(server)|\(identifier)",
       name: name,
       itemCount: item.itemCount,
       artworkReference: item.image ?? item.imageList?.first,
@@ -3741,6 +3769,23 @@ struct NativeMediaArtwork: View {
     .accessibilityHidden(true)
   }
 
+  /// 只接受当前实例的本地库海报、背景图与剧照路径，重建受限端点，不转发任意查询或登录凭据。
+  private var localPoster: APIEndpoint? {
+    guard let raw = reference?.trimmingCharacters(in: .whitespacesAndNewlines),
+      raw.hasPrefix("/api/v1/mediaserver/chapter-image?"),
+      let parts = URLComponents(string: raw.replacingOccurrences(of: "+", with: "%20")),
+      let query = parts.queryItems, query.count == 3,
+      query.contains(URLQueryItem(name: "server", value: "MoviePilot Local")),
+      let indexVal = query.first(where: { $0.name == "index" })?.value,
+      ["-1", "-2", "-3"].contains(indexVal),
+      let id = query.first(where: { $0.name == "itemid" })?.value,
+      id.utf8.count == 32, id.allSatisfy({ $0.isASCII && $0.isHexDigit })
+    else { return nil }
+    return try? APIEndpoint(
+      path: ["mediaserver", "chapter-image"], query: query, responseContract: .payload,
+      maximumResponseBytes: 16 * 1024 * 1024)
+  }
+
   /// 规范化图片地址并构造持久化缓存键（按服务器实例、用户与尺寸隔离）。
   private func normalizedURL(using settings: APIImageSettings) -> URL? {
     guard let raw = reference?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3795,7 +3840,9 @@ struct NativeMediaArtwork: View {
     }
     let settings = await NativeGlobalImageSettingsStore.shared.ensureLoaded(using: session)
     guard !Task.isCancelled else { return }
-    guard let url = normalizedURL(using: settings) else {
+    let poster = localPoster
+    let url = normalizedURL(using: settings)
+    guard poster != nil || url != nil else {
       failedKey = key
       return
     }
@@ -3803,6 +3850,10 @@ struct NativeMediaArtwork: View {
     let decoded = await NativeMediaArtworkCache.shared.fetchAndCache(
       key: key, scopeDir: scopeDir, limit: limit
     ) {
+      if let poster {
+        return try await session.requestResourcePayload(poster).value
+      }
+      guard let url else { throw APIError.invalidEndpoint }
       let response = try await session.requestDisplayImage(
         url, maximumWidth: limit, useCookies: cookiesFlag)
       return response.data
@@ -3852,7 +3903,8 @@ struct NativeMediaArtwork: View {
         placeholderSurface
         Image(systemName: missingSymbolName)
           .font(.system(size: iconSize, weight: .medium))
-          .foregroundStyle(colorScheme == .light ? Color.primary.opacity(0.28) : Color.white.opacity(0.26))
+          .foregroundStyle(
+            colorScheme == .light ? Color.primary.opacity(0.28) : Color.white.opacity(0.26))
       }
     }
   }

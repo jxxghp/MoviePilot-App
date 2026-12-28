@@ -339,7 +339,7 @@ struct TVMediaDetailView: View {
             .frame(width: 8, height: 8)
           Text(
             isMediaServerEntry
-              ? (resolvedServer ?? "媒体库")
+              ? (resolvedServer.map(TVMediaAPI.displayServer) ?? "媒体库")
               : (isSubscribed ? "已订阅" : "未入库 · 可订阅")
           )
           .font(.system(size: 17, weight: .semibold))

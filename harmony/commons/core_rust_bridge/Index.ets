@@ -205,7 +205,7 @@ export {
   MpMusicTrackItem,
   MpMusicAlbumDetail,
   MpMusicArtistDetail,
-  MpServiceConfig, MpMediaServerOptions, mediaServerOptions, validMediaServerOptions,
+  MpLocalFolder, MpLocalLibraries, MpServiceConfig, MpMediaServerOptions, mediaServerOptions, validMediaServerOptions,
   downloaderOptions, validDownloaderMapping, MpDownloaderOptions, MpDownloaderMapping,
   MpDirectoryCategory,
   resolveDirectoryCategory,

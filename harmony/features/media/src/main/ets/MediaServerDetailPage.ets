@@ -1865,7 +1865,9 @@ export struct HarmonyMediaServerDetailPage {
                       logoSize: 14,
                       cornerRadius: 3
                     })
-                    Text((this.detail ? this.detail.server : this.item.serverName) || '媒体库')
+                    Text(((this.detail ? this.detail.server : this.item.serverName) === 'MoviePilot Local'
+                      ? '本地'
+                      : ((this.detail ? this.detail.server : this.item.serverName) || '媒体库')))
                       .fontSize(11)
                       .fontWeight(FontWeight.Bold)
                       .fontColor(Color.White)

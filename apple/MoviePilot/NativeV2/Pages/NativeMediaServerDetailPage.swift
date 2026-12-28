@@ -650,7 +650,7 @@ struct NativeMediaServerDetailPage: View {
           .background(appearance.accentColor.opacity(0.88), in: Capsule())
 
         if let serverName = resolvedServer, !serverName.isEmpty {
-          Text(serverName)
+          Text(serverName == LocalPlaybackOutbox.server ? L10n.text("本地") : serverName)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.primary.opacity(0.84))
             .padding(.horizontal, 8)

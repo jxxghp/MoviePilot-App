@@ -437,6 +437,7 @@ struct NativeDiscoverPage: View {
   @State private var selectedFeatureIndex = 0
   @State private var containerWidth: CGFloat = 0
   @State private var heroPager = NativeDiscoverHeroPager()
+  @State private var librarySource = ""
 
   /// 页面只消费已认证的业务投影与显式导航动作，默认缺图不发起无身份 URL 请求。
   init(
@@ -1143,7 +1144,7 @@ struct NativeDiscoverPage: View {
           )
         }
       }
-      if let onDeleteMediaServerItem {
+      if let onDeleteMediaServerItem, item.mediaServerName != "MoviePilot Local" {
         Divider()
         Button(role: .destructive) {
           onDeleteMediaServerItem(item)
@@ -1374,23 +1375,75 @@ struct NativeDiscoverPage: View {
     return nil
   }
 
-  /// 独立「媒体库」模块：展示媒体服务器封面横卡。
+  /// 按实例和账号隔离发现页的服务器筛选。
+  private var librarySourceKey: String {
+    "moviepilot.discover.library.source.\(session.scope.instanceID).\(session.scope.userID)"
+  }
+
+  /// 保留首次出现的顺序，避免刷新时把同一台服务器拆成多个入口。
+  private var librarySources: [String] {
+    var seen = Set<String>()
+    return content.providers.compactMap(\.server).filter { !$0.isEmpty && seen.insert($0).inserted }
+  }
+
+  /// 独立「媒体库」模块：按服务器筛选可见的媒体库封面。
   private var mediaLibrarySection: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    let activeSource = librarySources.contains(librarySource) ? librarySource : ""
+    let showServerBadge = librarySources.count > 1 && activeSource.isEmpty
+    return VStack(alignment: .leading, spacing: 14) {
       sectionHeader("媒体库")
+      if librarySources.count > 1 {
+        ScrollView(.horizontal) {
+          HStack(spacing: 8) {
+            ForEach([""] + librarySources, id: \.self) { server in
+              let label = server.isEmpty ? t("全部") : server == LocalPlaybackOutbox.server ? t("本地") : server
+              let isSelected = activeSource == server
+              Button {
+                librarySource = server
+                UserDefaults.standard.set(server, forKey: librarySourceKey)
+              } label: {
+                HStack(spacing: 5) {
+                  if !server.isEmpty {
+                    NativeBrandIcon(
+                      kind: .mediaServer,
+                      type: server == LocalPlaybackOutbox.server ? "local" : server,
+                      size: 16,
+                      cornerRadius: 4
+                    )
+                  }
+                  Text(label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isSelected ? .white : .primary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(
+                  isSelected ? Color.accentColor : Color.secondary.opacity(0.14),
+                  in: Capsule()
+                )
+              }
+              .buttonStyle(.plain)
+              .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+          }
+          .padding(.horizontal, legacyHorizontalPadding)
+        }
+        .modifier(NativeHorizontalEdgeMargins(horizontal: horizontalMargin))
+        .scrollIndicators(.hidden)
+      }
       ScrollView(.horizontal) {
         LazyHStack(alignment: .top, spacing: 12) {
-          ForEach(content.providers) { provider in
+          ForEach(content.providers.filter { activeSource.isEmpty || $0.server == activeSource }) { provider in
             Group {
               if let onOpenProvider {
                 Button {
                   onOpenProvider(provider.id)
                 } label: {
-                  providerArtwork(provider)
+                  providerArtwork(provider, showServerBadge: showServerBadge)
                 }
                 .buttonStyle(.plain)
               } else {
-                providerArtwork(provider)
+                providerArtwork(provider, showServerBadge: showServerBadge)
               }
             }
             .accessibilityElement(children: .combine)
@@ -1401,6 +1454,9 @@ struct NativeDiscoverPage: View {
       }
       .modifier(NativeHorizontalEdgeMargins(horizontal: horizontalMargin))
       .scrollIndicators(.hidden)
+    }
+    .task(id: librarySourceKey) {
+      librarySource = UserDefaults.standard.string(forKey: librarySourceKey) ?? ""
     }
   }
 
@@ -1453,24 +1509,83 @@ struct NativeDiscoverPage: View {
     }
   }
 
-  /// 媒体库卡片直接呈现服务端封面原图，不叠加名称遮罩，仅在右上角以轻透角标展示入库数量；与继续观看/本周趋势共用 16:9 尺寸。
-  private func providerArtwork(_ provider: NativeDiscoverProvider) -> some View {
-    ZStack(alignment: .topTrailing) {
+  /// 媒体库卡片在多服务器“全部”视图下展示左上角来源角标；本地库无内置文字横幅，底部叠加轻透名称栏避免无法区分分库。
+  private func providerArtwork(_ provider: NativeDiscoverProvider, showServerBadge: Bool = false) -> some View {
+    let isLocal = provider.server == LocalPlaybackOutbox.server
+    let serverLabel = provider.server.map { $0 == LocalPlaybackOutbox.server ? t("本地") : $0 } ?? ""
+    let showBottomTitle = isLocal || provider.artworkReference == nil
+    return ZStack {
       artwork(provider.artworkReference, .provider, provider.useCookies)
         .frame(width: cardWidth, height: cardHeight).clipped()
-      if let count = provider.itemCount {
-        Text(count.formatted(.number))
-          .font(.caption2.monospacedDigit().weight(.bold))
-          .foregroundStyle(.white)
-          .padding(.horizontal, 8)
-          .padding(.vertical, 3.5)
-          .background {
-            Capsule()
-              .fill(.ultraThinMaterial)
-              .overlay { Capsule().fill(Color.black.opacity(0.36)) }
-              .overlay { Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.6) }
+
+      if showBottomTitle {
+        VStack(spacing: 0) {
+          Spacer(minLength: 0)
+          LinearGradient(
+            colors: [.clear, Color.black.opacity(0.76)],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+          .frame(height: 54)
+        }
+        .allowsHitTesting(false)
+      }
+
+      VStack {
+        HStack(alignment: .top) {
+          if showServerBadge, !serverLabel.isEmpty {
+            HStack(spacing: 4) {
+              NativeBrandIcon(
+                kind: .mediaServer,
+                type: isLocal ? "local" : (provider.server ?? "mediaserver"),
+                size: 14,
+                cornerRadius: 4
+              )
+              Text(serverLabel)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3.5)
+            .background {
+              Capsule()
+                .fill(.ultraThinMaterial)
+                .overlay { Capsule().fill(Color.black.opacity(0.42)) }
+                .overlay { Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.6) }
+            }
           }
-          .padding(8)
+          Spacer(minLength: 4)
+          if let count = provider.itemCount {
+            Text(count.formatted(.number))
+              .font(.caption2.monospacedDigit().weight(.bold))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 8)
+              .padding(.vertical, 3.5)
+              .background {
+                Capsule()
+                  .fill(.ultraThinMaterial)
+                  .overlay { Capsule().fill(Color.black.opacity(0.36)) }
+                  .overlay { Capsule().strokeBorder(.white.opacity(0.24), lineWidth: 0.6) }
+              }
+          }
+        }
+        .padding(8)
+
+        Spacer(minLength: 0)
+
+        if showBottomTitle {
+          HStack {
+            Text(provider.name)
+              .font(.subheadline.weight(.bold))
+              .foregroundStyle(.white)
+              .lineLimit(1)
+              .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 12)
+          .padding(.bottom, 9)
+        }
       }
     }
     .clipShape(.rect(cornerRadius: 19))

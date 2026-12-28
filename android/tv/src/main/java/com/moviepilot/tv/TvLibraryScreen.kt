@@ -49,31 +49,61 @@ fun TvLibraryScreen(
     onBackdropChanged: (String?) -> Unit,
     onOpenServerItem: (itemId: String, server: String, title: String, poster: String?) -> Unit,
 ) {
-    var libraries by remember { mutableStateOf<List<MediaServerLibraryDto>>(emptyList()) }
+    var allLibraries by remember { mutableStateOf<List<MediaServerLibraryDto>>(emptyList()) }
+    var selectedServer by remember { mutableStateOf("") }
     var selectedLib by remember { mutableStateOf<MediaServerLibraryDto?>(null) }
     var items by remember { mutableStateOf<List<MediaServerBrowseItemDto>>(emptyList()) }
+    var totalCount by remember { mutableStateOf<Int?>(null) }
     var loadingLibs by remember { mutableStateOf(true) }
     var loadingItems by remember { mutableStateOf(false) }
+
+    fun displayServerName(server: String): String =
+        if (server == "MoviePilot Local") "本地" else server
 
     LaunchedEffect(repository, collections) {
         loadingLibs = true
         val libs = runCatching { repository.fetchMediaServerLibraries() }.getOrDefault(emptyList())
             .filterNot { it.type.equals("music", ignoreCase = true) }
         if (!isActive) return@LaunchedEffect
-        libraries = if (collections) {
-            libs.distinctBy { it.server }.map { MediaServerLibraryDto(server = it.server, name = it.server) }
-        } else libs
+        val prepared = if (collections) {
+            libs.filterNot { it.serverType.equals("local", ignoreCase = true) || it.server == "MoviePilot Local" }
+                .distinctBy { it.server }
+                .map { MediaServerLibraryDto(server = it.server, serverType = it.serverType, name = displayServerName(it.server)) }
+        } else {
+            libs
+        }
+        allLibraries = prepared
+        val servers = prepared.map { it.server }.filter { it.isNotBlank() }.distinct()
+        selectedServer = servers.firstOrNull().orEmpty()
         items = emptyList()
-        selectedLib = libraries.firstOrNull()
+        totalCount = null
+        selectedLib = if (collections) {
+            prepared.firstOrNull()
+        } else {
+            prepared.firstOrNull { it.server == selectedServer } ?: prepared.firstOrNull()
+        }
         loadingLibs = false
     }
 
-    var sort by remember { mutableStateOf("最新") }
-    var unplayed by remember { mutableStateOf(false) }
-    var offset by remember(selectedLib, sort, unplayed) { mutableStateOf(0) }
-    var next by remember(selectedLib, sort, unplayed) { mutableStateOf(0) }
-    var previous by remember(selectedLib, sort, unplayed) { mutableStateOf(emptyList<Int>()) }
-    LaunchedEffect(selectedLib, sort, unplayed, offset, collections) {
+    val servers = remember(allLibraries) {
+        allLibraries.map { it.server }.filter { it.isNotBlank() }.distinct()
+    }
+    val visibleLibraries = remember(allLibraries, selectedServer, collections) {
+        if (collections || selectedServer.isBlank()) allLibraries
+        else allLibraries.filter { it.server == selectedServer }
+    }
+
+    val sortCycle = remember { listOf("date_created" to "最新", "premiere_date" to "上映", "rating" to "评分", "name" to "名称") }
+    var sortIndex by remember { mutableStateOf(0) }
+    val playedCycle = remember { listOf("all" to "全部", "unplayed" to "未看", "played" to "已看") }
+    var playedIndex by remember { mutableStateOf(0) }
+    val currentSort = sortCycle[sortIndex]
+    val currentPlayed = playedCycle[playedIndex]
+
+    var offset by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(0) }
+    var next by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(0) }
+    var previous by remember(selectedLib, sortIndex, playedIndex) { mutableStateOf(emptyList<Int>()) }
+    LaunchedEffect(selectedLib, sortIndex, playedIndex, offset, collections) {
         val lib = selectedLib ?: return@LaunchedEffect
         loadingItems = true
         val page = runCatching {
@@ -81,15 +111,16 @@ fun TvLibraryScreen(
                 server = lib.server,
                 libraryId = lib.id.takeUnless { collections },
                 itemType = if (collections) "BoxSet" else null,
-                sortBy = if (sort == "名称") "name" else "date_created",
-                sortOrder = if (sort == "名称") "asc" else "desc",
-                playedFilter = if (unplayed) "unplayed" else "all",
+                sortBy = currentSort.first,
+                sortOrder = if (currentSort.first == "name") "asc" else "desc",
+                playedFilter = currentPlayed.first,
                 startIndex = offset,
                 limit = 60,
             )
         }.getOrNull()
         if (!isActive) return@LaunchedEffect
         next = page?.takeIf { it.hasMore && it.nextStartIndex > offset }?.nextStartIndex ?: 0
+        totalCount = page?.totalCount
         items = page?.items.orEmpty()
         val firstBg = items.firstOrNull()?.let { it.backdrop ?: it.poster ?: it.imageUrl }
         onBackdropChanged(firstBg)
@@ -97,7 +128,7 @@ fun TvLibraryScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (libraries.isNotEmpty() && selectedLib != null) {
+        if (visibleLibraries.isNotEmpty() && selectedLib != null) {
             val active = selectedLib!!
             Row(
                 modifier = Modifier
@@ -106,8 +137,20 @@ fun TvLibraryScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // ● Emby 轻量状态胶囊
-                if (!collections && active.server.isNotBlank()) {
+                // 多服务器切换（本地 / Emby / Jellyfin 等），单服务器时展示轻量状态胶囊
+                if (!collections && servers.size > 1) {
+                    TvSegmentedBar(
+                        items = servers,
+                        selected = selectedServer,
+                        labelOf = { displayServerName(it) },
+                        onSelect = { srv ->
+                            if (srv != selectedServer) {
+                                selectedServer = srv
+                                selectedLib = allLibraries.firstOrNull { it.server == srv }
+                            }
+                        },
+                    )
+                } else if (!collections && active.server.isNotBlank()) {
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
@@ -118,21 +161,32 @@ fun TvLibraryScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(TvPalette.Success))
-                        Text(active.server, color = TvPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            displayServerName(active.server),
+                            color = TvPalette.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
                 }
 
                 // 一体化玻璃分段媒体库胶囊
                 TvSegmentedBar(
-                    items = libraries,
+                    items = visibleLibraries,
                     selected = active,
                     labelOf = { it.name },
                     onSelect = { selectedLib = it },
                     modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
                 )
 
-                TvGlassPillButton(text = sort, onClick = { sort = if (sort == "名称") "最新" else "名称" })
-                TvGlassPillButton(text = if (unplayed) "未看" else "全部", onClick = { unplayed = !unplayed })
+                TvGlassPillButton(
+                    text = currentSort.second,
+                    onClick = { sortIndex = (sortIndex + 1) % sortCycle.size },
+                )
+                TvGlassPillButton(
+                    text = currentPlayed.second,
+                    onClick = { playedIndex = (playedIndex + 1) % playedCycle.size },
+                )
                 if (previous.isNotEmpty()) {
                     TvGlassPillButton(text = "上一页", enabled = !loadingItems, onClick = {
                         offset = previous.last()
@@ -146,9 +200,8 @@ fun TvLibraryScreen(
                     })
                 }
 
-                val countText = active.itemCount?.takeIf { it > 0 }?.let {
-                    "${NumberFormat.getIntegerInstance().format(it)} 项"
-                } ?: "${items.size} 项"
+                val effectiveCount = totalCount ?: active.itemCount ?: items.size
+                val countText = "${NumberFormat.getIntegerInstance().format(effectiveCount)} 项"
                 Text(countText, color = TvPalette.TextMuted, fontSize = 13.sp)
             }
         }

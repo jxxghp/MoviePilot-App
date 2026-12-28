@@ -76,8 +76,15 @@ final class NativeMediaPlaybackLauncher: ObservableObject {
 
   /// 将封面原始地址转换为当前实例受信任的图片代理或缓存地址，供原生播放器加载封面与锁屏海报。
   static func proxiedArtworkURL(session: NativeSession, raw: String?) -> URL? {
-    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty,
-      let source = URL(string: trimmed),
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty
+    else { return nil }
+    if trimmed.hasPrefix("/api/"), !trimmed.contains("..") {
+      guard let resolved = URL(string: trimmed, relativeTo: session.instance.address.url)?.absoluteURL,
+        WebOrigin(url: resolved) == WebOrigin(url: session.instance.address.url)
+      else { return nil }
+      return resolved
+    }
+    guard let source = URL(string: trimmed),
       let scheme = source.scheme?.lowercased(), ["http", "https"].contains(scheme),
       source.host != nil
     else { return nil }

@@ -616,19 +616,21 @@ fun DiscoverScreen(
                 }
             },
         )
-        HorizontalDivider()
-        DropdownMenuItem(
-            text = { Text(discoverStrings.text("删除"), color = colors.danger) },
-            leadingIcon = {
-                Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger)
-            },
-            onClick = {
-                dismiss()
-                if (server.isNotBlank() && itemId.isNotBlank()) {
-                    pendingDeleteServerCard = Triple(server, itemId, title)
-                }
-            },
-        )
+        if (server != "MoviePilot Local") {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(discoverStrings.text("删除"), color = colors.danger) },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = colors.danger)
+                },
+                onClick = {
+                    dismiss()
+                    if (server.isNotBlank() && itemId.isNotBlank()) {
+                        pendingDeleteServerCard = Triple(server, itemId, title)
+                    }
+                },
+            )
+        }
     }
 
     /** 详情入口与快捷订阅菜单，仅读回当前订阅后进入编辑。 */
@@ -873,6 +875,15 @@ fun DiscoverScreen(
     val visibleLatestItems = latestItems.filter { repository.allowsMediaType(it.type) }
     val visibleFavoriteItems = favoriteItems.filter { repository.allowsMediaType(it.type) }
     val visibleMediaLibraries = mediaLibraries.filter { repository.allowsMediaType(it.type) && (musicFeatureEnabled || it.serverType.lowercase() != "navidrome") }
+    val librarySources = visibleMediaLibraries.map { it.server }.filter { it.isNotBlank() }.distinct()
+    val librarySession by repository.session.collectAsState()
+    val libraryPreferences = remember(context) { MediaServerLibraryPreferenceStore(context.applicationContext) }
+    val librarySourceKey = remember(repository, librarySession) {
+        libraryPreferences.key((librarySession as? SessionState.Authenticated)?.let(repository::playbackStorageKey), "", "")
+    }
+    var librarySource by remember(librarySourceKey) { mutableStateOf(libraryPreferences.selection(librarySourceKey)) }
+    val activeLibrarySource = librarySource.takeIf { it in librarySources }.orEmpty()
+    val filteredLibraries = visibleMediaLibraries.filter { activeLibrarySource.isEmpty() || it.server == activeLibrarySource }
     val heroItems = trending.take(6)
     val pagerState = rememberPagerState(pageCount = { heroItems.size.coerceAtLeast(1) })
 
@@ -1348,7 +1359,12 @@ fun DiscoverScreen(
                                                                     size = 15.dp,
                                                                     cornerRadius = 4.dp,
                                                                 )
-                                                                Text(cw.server, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                                Text(
+                                                                    mediaLibraryServerLabel(cw.server, moviePilotText("本地")),
+                                                                    color = Color.White,
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                )
                                                             }
                                                         }
                                                         if (blurayPresence.containsKey(cwKey)) {
@@ -1757,14 +1773,16 @@ fun DiscoverScreen(
                                 }
                             }
 
-                            "libraries" -> if (visibleMediaLibraries.isNotEmpty()) {
+                            "libraries" -> if (filteredLibraries.isNotEmpty()) {
                                 item(key = "mod_libraries") {
-                                    val firstLib = visibleMediaLibraries.first()
+                                    val firstLib = filteredLibraries.first()
+                                    val showingAllServers = activeLibrarySource.isEmpty() && librarySources.size > 1
                                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                         NativeSectionHeader(
                                             title = moviePilotText("我的媒体库"),
-                                            subtitle = firstLib.server,
-                                            subtitleLeading = if (firstLib.server.isNotBlank()) {
+                                            subtitle = if (showingAllServers) moviePilotText("全部")
+                                            else mediaLibraryServerLabel(firstLib.server, moviePilotText("本地")),
+                                            subtitleLeading = if (!showingAllServers && firstLib.server.isNotBlank()) {
                                                 {
                                                     NativeEntityLogo(
                                                         kind = "mediaserver",
@@ -1777,11 +1795,29 @@ fun DiscoverScreen(
                                             onClickMore = { onOpenMediaLibrary(firstLib) },
                                             modifier = Modifier.padding(horizontal = margin),
                                         )
+                                        if (librarySources.size > 1) {
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = margin),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                items(listOf("") + librarySources, key = { it }) { server ->
+                                                    NativeAdaptivePill(
+                                                        title = if (server.isEmpty()) moviePilotText("全部")
+                                                            else mediaLibraryServerLabel(server, moviePilotText("本地")),
+                                                        selected = server == activeLibrarySource,
+                                                        onClick = {
+                                                            librarySource = server
+                                                            libraryPreferences.saveSelection(librarySourceKey, server)
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        }
                                         LazyRow(
                                             contentPadding = PaddingValues(horizontal = margin),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
-                                            items(visibleMediaLibraries, key = { "${it.server}_${it.id}" }) { lib ->
+                                            items(filteredLibraries, key = { it.server.length.toString() + ":" + it.server + it.id }) { lib ->
                                                 var coverLoaded by remember(lib.imageUrl) { mutableStateOf(false) }
                                                 // 纯净封面呈现（不叠标题遮罩避免挡住封面自带文字），左上角展示服务器品牌图标，右上角展示入库数量；与继续观看/本周趋势共用 16:9 尺寸。
                                                 Box(
@@ -1827,6 +1863,30 @@ fun DiscoverScreen(
                                                             onSuccess = { coverLoaded = true },
                                                             onError = { coverLoaded = false },
                                                         )
+                                                    }
+                                                    val isLocalLib = lib.serverType.equals("local", ignoreCase = true) ||
+                                                        lib.server == "MoviePilot Local"
+                                                    if (isLocalLib && coverLoaded) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomCenter)
+                                                                .fillMaxWidth()
+                                                                .background(
+                                                                    Brush.verticalGradient(
+                                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)),
+                                                                    ),
+                                                                )
+                                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                        ) {
+                                                            Text(
+                                                                text = lib.name,
+                                                                color = Color.White,
+                                                                fontSize = 14.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                            )
+                                                        }
                                                     }
                                                     if (lib.server.isNotBlank()) {
                                                         Box(

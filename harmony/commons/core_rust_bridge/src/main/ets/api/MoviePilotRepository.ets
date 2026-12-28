@@ -1279,6 +1279,26 @@ export function downloaderOptions(row: Record<string, Object>): MpDownloaderOpti
   };
 }
 
+/** 本地目录的配置快照，不传输服务器登录凭据。 */
+export interface MpLocalFolder {
+  id: string;
+  name: string;
+  root: string;
+  merge_group: string;
+  convert: boolean;
+  users: number[];
+  allowed_ratings: Record<string, string[]>;
+  revision?: string;
+  action?: string;
+}
+
+/** 目录与成员只能在原会话及原修订号下保存。 */
+export interface MpLocalLibraries {
+  revision: string;
+  folders: MpLocalFolder[];
+  members: Record<string, string>;
+}
+
 /** 媒体服务器的专有参数与实例级同步范围。 */
 export interface MpMediaServerOptions {
   interval: string;
@@ -4015,7 +4035,7 @@ export class MoviePilotRepository {
   /** 从所有已登录账号可用的接口读取服务器类型，并按当前会话缓存。 */
   private async mediaServerClientTypes(): Promise<Map<string, string>> {
     const cached = this.cachedMediaServers;
-    if (cached.size > 0) { return cached; }
+    // 授权和目录可从其他设备变更，刷新发现页时必须重新确认可见服务器。
     const owner = this.settingsSessionGeneration();
     const resp = await this.get(['mediaserver', 'clients']);
     const out = new Map<string, string>();
@@ -10588,6 +10608,22 @@ export class MoviePilotRepository {
     }
     const saved = await this.saveRawSettingArray('Downloaders', rows, true);
     return saved && owner === this.settingsSessionGeneration();
+  }
+
+  /** 只允许当前管理员使用原配置版本提交单个目录。 */
+  async localLibraries(owner: number, change?: MpLocalFolder): Promise<MpLocalLibraries> {
+    if (!this.canWriteMediaServer(owner)) { throw new Error('登录已切换'); }
+    const path = ['mediaserver', 'local-libraries'];
+    const response = change ? await this.postJson(path, JSON.stringify(change)) : await this.get(path);
+    if (!this.canWriteMediaServer(owner)) { throw new Error('登录已切换'); }
+    const data = asRec(parseJsonSafe(response.body));
+    const detail = data ? (strVal(data, 'detail') || strVal(data, 'message')) : '';
+    if (response.status === 409) { throw new Error(detail || '配置已更改，请重新读取'); }
+    if (response.status !== 200 || !data || data['success'] !== true) { throw new Error(detail || '请检查后端版本、目录和成员设置'); }
+    const value = data['data'] as MpLocalLibraries;
+    if (!value || !value.revision || !value.members || !Array.isArray(value.folders)) { throw new Error('配置格式无效'); }
+    this.cachedMediaServers = new Map<string, string>();
+    return value;
   }
 
   /** 完整读取媒体服务器，保留未知类型、大整数和隐藏实例。 */

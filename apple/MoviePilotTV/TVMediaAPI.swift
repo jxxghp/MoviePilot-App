@@ -158,11 +158,23 @@ final class TVMediaAPI {
     return try decoder.decode(T.self, from: data)
   }
 
+  /// 将内部保留的本地媒体库名称映射为大屏友好展示名。
+  static func displayServer(_ server: String) -> String {
+    server == LocalPlaybackOutbox.server ? "本地" : server
+  }
+
   /// 生成受当前实例代理/缓存保护的图片地址，供 `TVRemoteImage` 安全加载。
   static func imageURL(raw: String?, maxWidth: Int = 720) -> URL? {
     guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
       let address = TVSessionManager.shared.activeServerAddress
     else { return nil }
+    // 本地媒体库及本实例相对 API 路径优先解析为同源地址，避免误拼到 TMDB 域名。
+    if raw.hasPrefix("/api/"), !raw.contains("..") {
+      guard let resolved = URL(string: raw, relativeTo: address.url)?.absoluteURL,
+        let resolvedOrigin = WebOrigin(url: resolved), resolvedOrigin == address.origin
+      else { return nil }
+      return resolved
+    }
     // TMDB 相对路径自动补全
     let resolvedRaw: String
     if raw.hasPrefix("/") {
@@ -202,12 +214,15 @@ final class TVMediaAPI {
     try await requestDecoded([TVMediaServerClient].self, path: ["mediaserver", "clients"])
   }
 
-  /// 读取指定服务器的媒体库。
+  /// 读取指定服务器的媒体库（遵循隐藏分库配置）。
   func fetchLibraries(server: String) async throws -> [TVMediaLibrary] {
     try await requestDecoded(
       [TVMediaLibrary].self,
       path: ["mediaserver", "library"],
-      query: [URLQueryItem(name: "server", value: server)]
+      query: [
+        URLQueryItem(name: "server", value: server),
+        URLQueryItem(name: "hidden", value: "true"),
+      ]
     )
   }
 
